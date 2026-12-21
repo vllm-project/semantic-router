@@ -93,10 +93,10 @@ active release-plan tasks:
 ## Built-in Model Catalog Releases
 
 `config/catalog/manifest.yaml` and `config/catalog/resources/` are the authored
-catalog facts. Generation writes the distributable snapshot beside the recipe
-bundles under `config/recipes/built-in/latest/`. The CLI reads that tree in a
-source checkout; `make model-catalog-package-stage` creates an ignored package
-mirror only while building a wheel or sdist. Never edit or commit that staging
+catalog facts, and the routing recipes in `recipes/` are its virtual models.
+`make model-catalog-package-stage` composes the latest catalog's bundles from
+`recipes/` into an ignored package mirror while building a wheel or sdist, and
+copies the release snapshots beside them. Never edit or commit that staging
 tree.
 
 Immediately before a stable `vX.Y.Z` tag, create the matching catalog snapshot:
@@ -176,9 +176,10 @@ rather than resetting the comparison.
 ## Development Publication
 
 A merge to `main` publishes its commit once the `Main` run's automatic checks
-pass. A newer merge cancels an older merge's run while it is still queued or
-qualifying, so when merges land together only the newest publishes, and the
-cancelled commits get no SHA images; the newest run checks their changes too.
+pass. A run that started qualifying finishes; a newer merge waits behind it, and
+the newest waiting merge replaces an older waiting one. So when merges land
+together, the run in progress and the newest publish, and the replaced commits
+get no SHA images; the newest run checks their changes too.
 A publication that started always finishes. A publication is:
 
 - the six production images under the commit SHA, multi-arch where the image
@@ -268,6 +269,13 @@ contract without making roadmap, priority, or close decisions:
 - `accepted`, `ready-for-dev`, contributor-ready labels, priority, assignment,
   and milestones cannot bypass their prerequisites;
 - assignment moves accepted work to `in-progress`;
+- `/assign` and `/unassign` reconcile the commented issue in the command job
+  itself, because writes made with the workflow token do not start the `issues`
+  lifecycle job: an accepted issue with an assignee enters `in-progress` and
+  drops contributor-ready labels, and removing the last assignee clears
+  `in-progress`; command runs and manual assignment syncs for one issue are
+  serialized in the same queue (`queue: max`), and a command on any comment
+  line is recognized;
 - title-only issue edits validate naming without changing acceptance,
   assignment, priority, milestone, or delivery state;
 - non-trivial PRs must link accepted work with exactly one recognized owner.

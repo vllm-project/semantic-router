@@ -40,6 +40,7 @@ translation:
 | [d3-edge](./decision-3/d3-edge) | 0.595B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-lite](./decision-3/d3-lite) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-nano](./decision-3/d3-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
+| [d3.1-nano](./decision-3/d3-1-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
 | [d3-mini](./decision-3/d3-mini) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
 | [d3-flash](./decision-3/d3-flash) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
 | [d3](./decision-3/d3) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
@@ -73,11 +74,15 @@ translation:
 
 | 模型 | 参数量 | 回答的问题类型 | Span | 输入 | 显存 |
 | --- | --- | --- | --- | --- | --- |
+| [vela3-fast-vision](./vela-3/vela3-fast-vision) | 0.255B | choice, noul | — | text, image | 6 GiB |
 | [vela3-fast](./vela-3/vela3-fast) | 1.52B | choice, noul, span | router | text | 12 GiB |
+| [vela3.1-fast](./vela-3/vela3-1-fast) | 1.93B | choice, noul, span | router | text | 15 GiB |
 | [vela3-lite](./vela-3/vela3-lite) | 0.903B | choice, noul, score, span | router | text, image, video | 4 GiB |
 | [vela3-mini](./vela-3/vela3-mini) | 4.79B | choice, noul, score, span | router | text, image, video | 16 GiB |
 | [vela3-flash](./vela-3/vela3-flash) | 8.83B | choice, noul, score, span | router | text, image, video | 32 GiB |
 | [vela3-turbo](./vela-3/vela3-turbo) | 27.6B | choice, noul, score, span | router | text, image, video | 72 GiB |
+| [vela3.1-pico-150m](./vela-3/vela3-1-pico-150m) | 0.153B | choice, noul, span | router | text | 2 GiB |
+| [vela3.1-pico-380m](./vela-3/vela3-1-pico-380m) | 0.381B | choice, noul, span | router | text | 3 GiB |
 
 ### Vela 2.0
 

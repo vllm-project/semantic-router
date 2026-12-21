@@ -115,8 +115,8 @@ ROUTE reasoning_deep {
 
 ## Dashboard
 
-- `Config -> Projections` edits mappings in canonical config form
-- `Config -> Decisions` can reference mapping outputs with condition type `projection`
+- **Routing → Projections** edits mappings in canonical config form
+- **Routing → Decisions** can reference mapping outputs with condition type `projection`
 
 ## When to Use
 
@@ -137,4 +137,4 @@ Do not use mappings when:
 Mappings make no model or storage calls; they transform scores already computed
 for the request. Thresholds still inherit the uncertainty and calibration of
 their input signals. See a complete end-to-end example in the
-[`config/recipes/feedback/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/feedback/config.yaml).
+[`config/recipes/feedback/config.yaml`](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/feedback/config.yaml).

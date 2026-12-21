@@ -61,6 +61,9 @@ def home_of(harness: str, env: dict[str, str]) -> Path:
 # The header the Router pins a request's session with, ahead of the headers
 # global.router.headers.session_id_headers names; every launch sends its own.
 SESSION_HEADER = "x-vsr-session-id"
+# The same session, for the harness's vSR plugin: it files each tool call's timing
+# under the session the Router files the run under.
+SESSION_ENV = "VSR_SESSION_ID"
 CLAUDE_HEADERS = "ANTHROPIC_CUSTOM_HEADERS"
 # Claude Code arguments that pick the conversation, and so its session id.
 CLAUDE_PICKS_SESSION = ("--session-id", "-r", "--resume", "-c", "--continue")
@@ -165,11 +168,14 @@ def claude_session_args(args: list[str], session: str) -> list[str]:
     return ["--session-id", session]
 
 
-def claude_headers(env: dict[str, str], cwd: Path, session: str) -> str:
+def claude_headers(
+    env: dict[str, str], cwd: Path, value: str, name: str = SESSION_HEADER
+) -> str:
     """ANTHROPIC_CUSTOM_HEADERS: the lines Claude Code started in cwd would send,
-    with this session's header in place of one they hold. Claude Code takes the
-    variable whole from its local, project or user settings, the first that
-    sets it, else from env, and the launch's --settings replaces them all."""
+    with name: value, by default this session's header, in place of one they
+    hold. Claude Code takes the variable whole from its local, project or user
+    settings, the first that sets it, else from env, and the --settings of a
+    launch or a check replaces them all."""
     given = env.get(CLAUDE_HEADERS)
     project = cwd / ".claude"
     for path in (
@@ -181,14 +187,14 @@ def claude_headers(env: dict[str, str], cwd: Path, session: str) -> str:
             settings = hc._settings(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        value = settings.get("env", {}).get(CLAUDE_HEADERS)
-        given = value if isinstance(value, str) else given
+        found = settings.get("env", {}).get(CLAUDE_HEADERS)
+        given = found if isinstance(found, str) else given
     kept = [
         line
         for line in (given or "").splitlines()
-        if line.strip() and line.split(":", 1)[0].strip().lower() != SESSION_HEADER
+        if line.strip() and line.split(":", 1)[0].strip().lower() != name
     ]
-    return "\n".join([*kept, f"{SESSION_HEADER}: {session}"])
+    return "\n".join([*kept, f"{name}: {value}"])
 
 
 def codex_headers(session: str) -> list[str]:
@@ -251,8 +257,14 @@ def state(session: dict) -> dict:
     """What is left now of the launch's worktree: its uncommitted changes, the
     paths git ignores there, which git worktree remove deletes, and the commits
     on its HEAD that no branch and no remote has; and when connect made it, its
-    branch and the commits on it that no other branch and no remote has."""
+    branch and the commits on it that no other branch and no remote has.
+    Without git only whether the worktree exists is known."""
     path = Path(session["worktree"])
+    if shutil.which("git") is None:
+        return {
+            "worktree": "present" if path.is_dir() else "removed",
+            "git": "not on PATH",
+        }
     if not path.is_dir():
         found = {"worktree": "removed"}
     elif hc._git(path, "rev-parse", "--is-inside-work-tree").stdout.strip() != "true":
@@ -291,6 +303,10 @@ def _count(n: int | None, thing: str) -> str:
 
 def describe(found: dict) -> str:
     worktree = found["worktree"]
+    if "git" in found:
+        shown = [] if worktree == "present" else ["worktree removed"]
+        unknown = f"git state unknown: git is {found['git']}, and the state needs it"
+        return ", ".join([*shown, unknown])
     if worktree == "present":
         shown = [_count(found["changes"], "uncommitted change")]
         for key, thing in (
@@ -317,6 +333,8 @@ def cleanup(session: dict, found: dict) -> list[str]:
     first."""
     if not session.get("made_by_connect"):
         return ["none: this launch did not make the worktree"]
+    if "git" in found:
+        return [f"unknown: git is {found['git']}, and the cleanup steps need it"]
     present = found["worktree"] == "present"
     if present and found["changes"] != 0:
         return ["commit or discard the changes in it first"]

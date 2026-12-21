@@ -67,7 +67,11 @@ func (p *Profile) GetTestCases() []string {
 		"masking-agent-tool-loop",
 		"masking-scan-error-fails-closed",
 		"masking-own-rules",
+		"masking-placeholder-collisions",
 		"agent-session-holds-model",
+		"agent-session-holds-decision-on-tool-turns",
+		"agent-session-codex-side-calls",
+		"agent-session-moves-along-a-ladder",
 	}
 }
 

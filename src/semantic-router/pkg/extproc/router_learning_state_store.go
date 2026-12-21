@@ -6,10 +6,20 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/redisconn"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 var newRouterSessionStateStore = sessiontelemetry.NewRedisRouterSessionStateStore
+
+// newSharedRouterSessionStateStore builds the state store on global.stores.redis.
+var newSharedRouterSessionStateStore = func(shared *config.RedisConnectionConfig, store sessiontelemetry.RedisRouterSessionStoreConfig) (sessiontelemetry.RouterSessionStateStore, error) {
+	client, err := redisconn.NewClient(shared, redisconn.Options{Timeout: store.Timeout})
+	if err != nil {
+		return nil, err
+	}
+	return sessiontelemetry.NewRedisRouterSessionStateStoreWithClient(client, store)
+}
 
 func buildRouterLearningStateStore(cfg *config.RouterConfig) *sessiontelemetry.RouterSessionStateStoreSlot {
 	if cfg == nil {
@@ -22,16 +32,22 @@ func buildRouterLearningStateStore(cfg *config.RouterConfig) *sessiontelemetry.R
 	case "redis":
 		timeout := time.Duration(stateConfig.TimeoutMS) * time.Millisecond
 		ttl := time.Duration(stateConfig.TTLSeconds) * time.Second
-		store, err := newRouterSessionStateStore(
-			sessiontelemetry.RedisRouterSessionStoreConfig{
-				Address:   stateConfig.Redis.Address,
-				Password:  stateConfig.Redis.Password,
-				Database:  stateConfig.Redis.Database,
-				Timeout:   timeout,
-				TTL:       ttl,
-				KeyPrefix: stateConfig.Redis.KeyPrefix,
-			},
-		)
+		storeConfig := sessiontelemetry.RedisRouterSessionStoreConfig{
+			Address:   stateConfig.Redis.Address,
+			Password:  stateConfig.Redis.Password,
+			Database:  stateConfig.Redis.Database,
+			Timeout:   timeout,
+			TTL:       ttl,
+			KeyPrefix: stateConfig.Redis.KeyPrefix,
+		}
+		var store sessiontelemetry.RouterSessionStateStore
+		var err error
+		// A state store without an address of its own uses global.stores.redis.
+		if strings.TrimSpace(stateConfig.Redis.Address) == "" && cfg.SharedRedis.Configured() {
+			store, err = newSharedRouterSessionStateStore(cfg.SharedRedis, storeConfig)
+		} else {
+			store, err = newRouterSessionStateStore(storeConfig)
+		}
 		if err != nil {
 			logging.ComponentWarnEvent("extproc", "router_learning_state_store_fail_open", map[string]interface{}{
 				"backend": "redis",

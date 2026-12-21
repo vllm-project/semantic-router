@@ -27,6 +27,15 @@ const (
 	PricingSourceCatalogList = "catalog_list_price"
 )
 
+// Where a record's ActualCost came from.
+const (
+	// CostSourceBilled is the provider's own charge for the call, as its usage
+	// reported it.
+	CostSourceBilled = "billed"
+	// CostSourcePriced is the call's usage at the selected model's rates.
+	CostSourcePriced = "priced"
+)
+
 // How a record's baseline model was chosen.
 const (
 	// BaselineSourceConfigured is router_replay's cost_baseline_model.
@@ -46,7 +55,7 @@ const (
 	UnpricedPricingNotConfigured = "pricing_not_configured"
 	UnpricedCurrencyMismatch     = "currency_mismatch"
 	// UnpricedAttemptNotTraced is a Looper call whose price no attempt trace
-	// kept: past the trace bound, or made by an algorithm that traces none.
+	// kept: past the trace bound, or in a run that kept no trace.
 	// Its tokens are in the request's.
 	UnpricedAttemptNotTraced = "attempt_not_traced"
 	// UnpricedNotRecorded is a record that carries no cost accounting, such
@@ -71,12 +80,22 @@ type CostAccounting struct {
 	// PricingSource is where the selected model's rates came from, empty
 	// when the model has none.
 	PricingSource string `json:"pricing_source,omitempty"`
+	// CostSource is where ActualCost came from, billed or priced; empty when
+	// the call has no cost of its own, as a response cache hit.
+	CostSource string `json:"cost_source,omitempty"`
 	// CallerLogin marks a model served on the client's own provider login
 	// (auth.credential: caller): its cost is what the same tokens cost at API
 	// prices, not what the client's plan charges.
 	CallerLogin bool `json:"caller_login,omitempty"`
 	// UnpricedReason says why ActualCost is missing.
 	UnpricedReason string `json:"unpriced_reason,omitempty"`
+	// PartialUsage marks usage a stream reported before it was cut short,
+	// such as by the client: its input in full, its output only as far as the
+	// stream had counted it. ActualCost prices that much.
+	PartialUsage bool `json:"partial_usage,omitempty"`
+	// ReasoningTokens are the completion tokens the provider's usage says
+	// went to reasoning; absent when it reports none.
+	ReasoningTokens *int `json:"reasoning_tokens,omitempty"`
 	// BaselineSource is how the baseline was chosen. BaselineUnavailable says
 	// why a priced record has no baseline.
 	BaselineSource      string `json:"baseline_source,omitempty"`
@@ -84,6 +103,46 @@ type CostAccounting struct {
 	// RouterCalls are the model calls the Router made itself to serve the
 	// request, costed apart from ActualCost. Runtime tasks include their model.
 	RouterCalls []RouterCallCost `json:"router_calls,omitempty"`
+	// Budget is where the request left the tightest spend budget it belongs
+	// to (global.services.budgets).
+	Budget *BudgetAccounting `json:"budget,omitempty"`
+}
+
+// How a request's budget reservation ended.
+const (
+	// BudgetSettledUsage charged the call's priced usage.
+	BudgetSettledUsage = "usage"
+	// BudgetSettledEstimate charged the reservation: the call was answered
+	// but reported no usage that could be priced.
+	BudgetSettledEstimate = "estimate"
+	// BudgetSettledReleased charged nothing: no provider answered the call.
+	BudgetSettledReleased = "released"
+	// BudgetSettledPartialUsage charged the priced usage a stream reported
+	// before it was cut short (CostAccounting.PartialUsage).
+	BudgetSettledPartialUsage = "partial_usage"
+)
+
+// BudgetAccounting is a request's view of the tightest spend budget it
+// belongs to, in the budgets' currency.
+type BudgetAccounting struct {
+	// Scope is run, or user/<rule name>.
+	Scope    string  `json:"scope"`
+	Currency string  `json:"currency"`
+	Limit    float64 `json:"limit"`
+	// Remaining is what the budget had left once this request settled, or
+	// when it was refused. It falls below zero when calls cost more than
+	// their estimates.
+	Remaining float64 `json:"remaining"`
+	// Estimate is what the request's dispatch reserved, or would have.
+	Estimate float64 `json:"estimate"`
+	// Charged is what the request spent: its call and the Router model
+	// calls made for it. Absent until the reservation ends.
+	Charged *float64 `json:"charged,omitempty"`
+	// Settlement is how the reservation ended: usage, estimate or released.
+	Settlement string `json:"settlement,omitempty"`
+	// UnpricedCalls counts the calls admitted or made with no price in the
+	// budgets' currency, which spent nothing from the budget.
+	UnpricedCalls int `json:"unpriced_calls,omitempty"`
 }
 
 // RouterCallCost describes model calls the Router made itself. Cost sums
@@ -105,6 +164,7 @@ func cloneCostAccounting(value *CostAccounting) *CostAccounting {
 		return nil
 	}
 	result := *value
+	result.ReasoningTokens = cloneIntPtr(value.ReasoningTokens)
 	if value.RouterCalls != nil {
 		result.RouterCalls = make([]RouterCallCost, len(value.RouterCalls))
 		for i, call := range value.RouterCalls {
@@ -112,6 +172,11 @@ func cloneCostAccounting(value *CostAccounting) *CostAccounting {
 			call.UnpricedReasons = maps.Clone(call.UnpricedReasons)
 			result.RouterCalls[i] = call
 		}
+	}
+	if value.Budget != nil {
+		budget := *value.Budget
+		budget.Charged = cloneFloat64Ptr(budget.Charged)
+		result.Budget = &budget
 	}
 	return &result
 }

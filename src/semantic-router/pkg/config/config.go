@@ -19,6 +19,11 @@ const (
 	ConfigSourceKubernetes ConfigSource = "kubernetes"
 )
 
+// SupportedConfigSources lists the values global.router.config_source accepts.
+func SupportedConfigSources() []string {
+	return []string{string(ConfigSourceFile), string(ConfigSourceKubernetes)}
+}
+
 // Signal type constants for rule conditions.
 const (
 	SignalTypeKeyword       = "keyword"
@@ -49,6 +54,12 @@ const (
 	// (/v1/images/generations), used to sink responses hosted image_generation
 	// requests to diffusion backends.
 	APIFormatImages = string(apiregistry.Images)
+	// APIFormatImageEdits selects the OpenAI Image Edits API dialect
+	// (POST /v1/images/edits) served by diffusion edit backends such as vLLM-Omni.
+	APIFormatImageEdits = string(apiregistry.ImageEdits)
+	// APIFormatSpeech selects the OpenAI Speech API dialect
+	// (POST /v1/audio/speech) served by TTS backends such as vLLM-Omni.
+	APIFormatSpeech = string(apiregistry.Speech)
 	// APIFormatOpenAI and APIFormatAnthropic are aliases of
 	// APIFormatChatCompletions and APIFormatMessages.
 	APIFormatOpenAI    = "openai"
@@ -79,6 +90,8 @@ type RouterConfig struct {
 	// SkipExternalAssetValidation is set only for untrusted read-only
 	// validation requests, which must never trigger filesystem reads.
 	SkipExternalAssetValidation bool `yaml:"-" json:"-"`
+	// deferredRateLimitTypes identifies types kept for the Router by an editor parse.
+	deferredRateLimitTypes map[int]bool
 
 	// RoutingFragmentOnly marks a config parsed from a routing-only document,
 	// which carries no provider or global state. Validation that depends on
@@ -87,17 +100,21 @@ type RouterConfig struct {
 	RoutingFragmentOnly bool `yaml:"-" json:"-"`
 
 	// Static global configuration.
-	RoutingDefaults  RoutingDefaults `yaml:"-" json:"-"`
-	InlineModels     `yaml:",inline"`
-	SemanticCache    `yaml:"semantic_cache"`
-	Memory           MemoryConfig            `yaml:"memory"`
-	VectorStore      *VectorStoreConfig      `yaml:"vector_store,omitempty"`
-	ToolSessions     *ToolSessionStoreConfig `yaml:"tool_sessions,omitempty"`
-	ResponseAPI      ResponseAPIConfig       `yaml:"response_api"`
-	RouterReplay     RouterReplayConfig      `yaml:"router_replay"`
-	MaskingIdentity  MaskingIdentityConfig   `yaml:"-" json:"-"`
-	StartupStatus    StartupStatusConfig     `yaml:"startup_status"`
-	Looper           LooperConfig            `yaml:"looper,omitempty"`
+	RoutingDefaults RoutingDefaults `yaml:"-" json:"-"`
+	InlineModels    `yaml:",inline"`
+	SemanticCache   `yaml:"semantic_cache"`
+	Memory          MemoryConfig             `yaml:"memory"`
+	VectorStore     *VectorStoreConfig       `yaml:"vector_store,omitempty"`
+	ToolSessions    *ToolSessionStoreConfig  `yaml:"tool_sessions,omitempty"`
+	GuardVerdicts   *GuardVerdictStoreConfig `yaml:"guard_verdicts,omitempty"`
+	// SharedRedis is global.stores.redis, the connection Redis-backed stores
+	// without an address of their own use.
+	SharedRedis      *RedisConnectionConfig `yaml:"-" json:"-"`
+	ResponseAPI      ResponseAPIConfig      `yaml:"response_api"`
+	RouterReplay     RouterReplayConfig     `yaml:"router_replay"`
+	MaskingIdentity  MaskingIdentityConfig  `yaml:"-" json:"-"`
+	StartupStatus    StartupStatusConfig    `yaml:"startup_status"`
+	Looper           LooperConfig           `yaml:"looper,omitempty"`
 	LLMObservability `yaml:",inline"`
 	APIServer        `yaml:",inline"`
 	RouterOptions    `yaml:",inline"`
@@ -120,6 +137,7 @@ type RouterConfig struct {
 
 	Authz         AuthzConfig         `yaml:"authz,omitempty"`
 	RateLimit     RateLimitConfig     `yaml:"ratelimit,omitempty"`
+	Budgets       BudgetsConfig       `yaml:"budgets,omitempty"`
 	ManagementAPI ManagementAPIConfig `yaml:"management_api,omitempty"`
 
 	ConfigBaseDir string `yaml:"-"`
@@ -134,6 +152,8 @@ type RouterConfig struct {
 	// records for canonical export. Compiled results live in
 	// EffectiveModelRegistry.
 	Evaluation *CanonicalEvaluation `yaml:"-" json:"-"`
+	// Tag is the operator-chosen tag of the document (CanonicalConfig.Tag).
+	Tag string `yaml:"-" json:"-"`
 }
 
 // AuthzConfig configures how the router resolves per-user LLM API keys.
@@ -241,8 +261,8 @@ type Listener struct {
 	// APIs, when set, are the only APIs the listener serves, by API name (an
 	// alias reads as its API), each with its schema, models and settings;
 	// other paths answer 404. Omitted, the listener serves chat_completions,
-	// responses, messages and images with their default schemas, and not
-	// systemone.
+	// responses, messages, images and speech with their default schemas, and
+	// not systemone.
 	APIs ListenerAPIs `yaml:"apis,omitempty"`
 	// TLS, when set, makes a standalone Router serve this listener over TLS.
 	TLS *ListenerTLS `yaml:"tls,omitempty"`
@@ -284,18 +304,22 @@ type LLMObservability struct {
 }
 
 type RouterOptions struct {
-	RouterEnabled          *bool                `yaml:"router_enabled,omitempty"`
-	ListBackendModels      bool                 `yaml:"list_backend_models,omitempty"`
-	ClearRouteCache        bool                 `yaml:"clear_route_cache"`
-	StreamedBodyMode       bool                 `yaml:"streamed_body_mode,omitempty"`
-	MaxStreamedBodyBytes   int64                `yaml:"max_streamed_body_bytes,omitempty"`
-	StreamedBodyTimeoutSec int                  `yaml:"streamed_body_timeout_sec,omitempty"`
-	SkipProcessing         SkipProcessingConfig `yaml:"skip_processing,omitempty"`
-	AllowLossyTranslation  []string             `yaml:"allow_lossy_translation,omitempty"`
-	RoutingInput           RoutingInputConfig   `yaml:"routing_input,omitempty"`
-	Headers                RouterHeadersConfig  `yaml:"headers,omitempty"`
-	ContextWindow          ContextWindowConfig  `yaml:"context_window,omitempty"`
-	DrainTimeoutSeconds    *int                 `yaml:"drain_timeout_seconds,omitempty"`
+	RouterEnabled               *bool                `yaml:"router_enabled,omitempty"`
+	EntrypointsOnly             bool                 `yaml:"entrypoints_only,omitempty"`
+	ListBackendModels           bool                 `yaml:"list_backend_models,omitempty"`
+	ClearRouteCache             bool                 `yaml:"clear_route_cache"`
+	StreamedBodyMode            bool                 `yaml:"streamed_body_mode,omitempty"`
+	MaxStreamedBodyBytes        int64                `yaml:"max_streamed_body_bytes,omitempty"`
+	StreamedBodyTimeoutSec      int                  `yaml:"streamed_body_timeout_sec,omitempty"`
+	SkipProcessing              SkipProcessingConfig `yaml:"skip_processing,omitempty"`
+	AllowLossyTranslation       []string             `yaml:"allow_lossy_translation,omitempty"`
+	AllowRequestExtensionFields []string             `yaml:"allow_request_extension_fields,omitempty"`
+	HostedToolExecutors         []string             `yaml:"hosted_tool_executors,omitempty"`
+	MaxToolsPerRequest          int                  `yaml:"max_tools_per_request,omitempty"`
+	RoutingInput                RoutingInputConfig   `yaml:"routing_input,omitempty"`
+	Headers                     RouterHeadersConfig  `yaml:"headers,omitempty"`
+	ContextWindow               ContextWindowConfig  `yaml:"context_window,omitempty"`
+	DrainTimeoutSeconds         *int                 `yaml:"drain_timeout_seconds,omitempty"`
 }
 
 // RoutingEnabled controls the recipe pipeline independently of the frontend
@@ -374,4 +398,22 @@ type BackendModels struct {
 type ReasoningConfig struct {
 	DefaultReasoningEffort string                           `yaml:"default_reasoning_effort,omitempty"`
 	ReasoningFamilies      map[string]ReasoningFamilyConfig `yaml:"reasoning_families,omitempty"`
+	// ReasoningMinOutputTokens is providers.defaults.reasoning_min_output_tokens:
+	// a request that states no reasoning preference and sets a smaller output
+	// limit runs with reasoning off. Zero turns the rule off.
+	ReasoningMinOutputTokens int `yaml:"reasoning_min_output_tokens,omitempty"`
+	// ReasoningEffortPolicy is providers.defaults.reasoning_effort_policy:
+	// ReasoningEffortAlways (also when empty), ReasoningEffortWhenClientUnset
+	// or ReasoningEffortNever.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty"`
 }
+
+// The values of reasoning_effort_policy: a decision's reasoning always
+// replaces the client's, only where the client set no effort, or never, so
+// the request's reasoning goes as the client sent it, as to a model without
+// a reasoning family.
+const (
+	ReasoningEffortAlways          = "always"
+	ReasoningEffortWhenClientUnset = "when_client_unset"
+	ReasoningEffortNever           = "never"
+)

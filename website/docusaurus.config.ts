@@ -351,7 +351,11 @@ const config: Config = {
     locales: ['en', 'zh-Hans'],
     localeConfigs: {
       'en': { label: 'English', htmlLang: 'en-US' },
-      'zh-Hans': { label: '简体中文', htmlLang: 'zh-Hans' },
+      'zh-Hans': {
+        label: '简体中文',
+        htmlLang: 'zh-Hans',
+        baseUrl: '/zh-hans/',
+      },
     },
   },
 
@@ -578,7 +582,7 @@ const config: Config = {
         },
         {
           label: 'Community',
-          to: '/community/team',
+          to: '/community/contributor-guide',
           className: 'nav-primary',
           position: 'left',
         },
@@ -590,6 +594,10 @@ const config: Config = {
           className: 'nav-utility',
           position: 'right',
           items: [
+            {
+              label: 'Recipes',
+              href: 'https://recipes.vllm-sr.ai',
+            },
             {
               label: 'Model Hub',
               to: '/models',
@@ -639,6 +647,10 @@ const config: Config = {
             {
               label: 'Quick Start',
               to: '/docs/installation',
+            },
+            {
+              label: 'Contributor Guide',
+              to: '/community/contributor-guide',
             },
             {
               label: 'Governance',

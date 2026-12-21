@@ -34,6 +34,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	_, signalSpan := tracing.StartSpan(ctx.TraceContext, tracing.SpanSignalEvaluation)
 	defer signalSpan.End()
 	defer observeRoutingStage(ctx, "signals", signalStart)
+	defer ctx.timeStage(stageSignals, signalStart, "")
 
 	classifier := r.classifierForRequest(ctx)
 	if classifier == nil {
@@ -44,7 +45,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	facts := signalInput.requestFacts
 	var release func()
 	facts.Context, release = ctx.contextAdmission.signals(facts.Context)
-	signals, authzErr := classifier.EvaluateAllSignalsWithHeaders(classification.SignalEvaluationInput{
+	input := classification.SignalEvaluationInput{
 		ToolResultTexts:          signalInput.toolResultTexts,
 		ToolResultScanIncomplete: signalInput.toolResultScanIncomplete,
 		Text:                     signalInput.compressedText,
@@ -60,7 +61,14 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 		SkipCompressionSignals:   signalInput.skipCompressionSignals,
 		ConversationFacts:        signalInput.conversationFacts,
 		RequestFacts:             facts,
-	})
+	}
+	var signals *classification.SignalResults
+	var authzErr error
+	if signalInput.toolResultGuards != nil {
+		signals = classifier.EvaluateToolResultGuards(input, signalInput.toolResultGuards)
+	} else {
+		signals, authzErr = classifier.EvaluateAllSignalsWithHeaders(input)
+	}
 	release()
 	if admission := ctx.contextAdmission; admission != nil && admission.finished() {
 		if refusal := r.contextAdmissionRefusal(ctx); refusal != nil {
@@ -80,19 +88,26 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 
 	signalLatency := time.Since(signalStart).Milliseconds()
 	r.applySignalResultsToContext(ctx, signals)
-	ctx.ResponseStage = classification.ResponseInput{
+	ctx.routingSignalsRead = signalInput.toolResultGuards == nil
+	ctx.ResponseStage = responseStageInput(signalInput)
+	ensureContextTokenCount(ctx, signalInput)
+	logSignalEvaluationResults(ctx, signalLatency, signals)
+	logSignalPhaseTiming(ctx, signalLatency, signals)
+	observeSignalEvidence(ctx, signalSpan)
+	observeSignalDeployments(signalSpan, ctx.VSRSignalDeployments)
+	observeProjectionResults(ctx, signalSpan)
+	tracing.EndSignalSpan(signalSpan, collectMatchedSignalRules(signals), 0, signalLatency, false)
+	return signals, nil
+}
+
+// responseStageInput is what the request gives its response-stage rules.
+func responseStageInput(signalInput signalEvaluationInput) classification.ResponseInput {
+	return classification.ResponseInput{
 		Request: signalInput.currentUserText, PriorUserMessages: signalInput.priorUserMessages,
 		Turns: signalInput.requestFacts.Turns, ToolResultTexts: signalInput.toolResultTexts,
 		ToolResultsIncomplete: signalInput.toolResultScanIncomplete,
 		Images:                signalInput.requestFacts.Images, Videos: signalInput.requestFacts.Videos,
 	}
-	ensureContextTokenCount(ctx, signalInput)
-	logSignalEvaluationResults(ctx, signalLatency, signals)
-	logSignalPhaseTiming(ctx, signalLatency, signals)
-	observeSignalEvidence(ctx, signalSpan)
-	observeProjectionResults(ctx, signalSpan)
-	tracing.EndSignalSpan(signalSpan, collectMatchedSignalRules(signals), 0, signalLatency, false)
-	return signals, nil
 }
 
 func ensureContextTokenCount(ctx *RequestContext, signalInput signalEvaluationInput) {
@@ -161,6 +176,7 @@ func logSignalEvaluationResults(ctx *RequestContext, signalLatencyMs int64, sign
 		"conversation":   signals.MatchedConversationRules,
 		"metadata":       signals.MatchedMetadataRules,
 		"input_modality": signals.MatchedInputModalityRules,
+		"agent":          signals.MatchedAgentRules,
 		"decision":       signals.MatchedSystemOneRules,
 		"projection":     signals.MatchedProjectionRules,
 		"context_tokens": signals.TokenCount,
@@ -224,6 +240,7 @@ func (r *OpenAIRouter) runDecisionEngine(
 	// emit them here or both metrics will be double-counted.
 	decisionStart := time.Now()
 	defer observeRoutingStage(ctx, "decision", decisionStart)
+	defer ctx.timeStage(stageDecision, decisionStart, "")
 	defer func() {
 		logging.ComponentEvent("extproc", "decision_phase_timing", map[string]interface{}{
 			"request_id":  ctx.RequestID,
@@ -400,6 +417,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	defer func() {
 		observeAlgorithmSelection(ctx, span, model, selectionErr)
 		observeRoutingStage(ctx, "algorithm", started)
+		ctx.timeStage(stageSelection, started, "")
 		span.End()
 	}()
 	if result.Decision.GetFastResponseConfig() != nil {
@@ -424,6 +442,16 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	eligibleForFailover := eligibleModelRefs
+	move, moving := ctx.retentionMoves[decisionName]
+	if hold := ctx.toolTurnHold; hold != nil && !moving {
+		move, moving = hold.rung, true
+	}
+	if moving {
+		if eligibleModelRefs, err = rungCandidates(move, eligibleModelRefs, decisionName); err != nil {
+			return "", entropy.ReasoningDecision{}, err
+		}
+	}
 	if minimumErr := validateMinimumEligibleDecisionModels(
 		result.Decision,
 		eligibleModelRefs,
@@ -440,22 +468,45 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		result.Decision.CandidateIterations,
 		ctx,
 	)
-	if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
-		demand := candidateSelectionDemand(ctx, result.Decision)
+	// The context count adds the request's output limit for the window
+	// filters. Selection prices that limit as output, so it reads the input
+	// from the demand, which leaves the limit out.
+	demand := candidateSelectionDemand(ctx, result.Decision)
+	if demand.Known {
 		selCtx.InputTokens = demand.InputTokens
+	}
+	if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 		if demand.MaxOutputTokens != nil {
 			selCtx.ExpectedOutputTokens = int(*demand.MaxOutputTokens)
 		}
+	} else {
+		selCtx.ExpectedOutputTokens = decisionOutputBudget(ctx.SemanticRequest, result.Decision)
 	}
 	selCtx.CandidateDemands = ctx.AutomaticCandidateDemands
-	selectedModelRef, usedMethod, err := r.selectModelFromCandidates(
-		selCtx,
-		result.Decision.Algorithm,
-		ctx,
-	)
+	var selectedModelRef *config.ModelRef
+	var usedMethod string
+	switch hold := ctx.toolTurnHold; {
+	case hold != nil:
+		selectedModelRef, usedMethod, err = r.selectHeldCandidate(selCtx, hold, ctx)
+	case moving:
+		selectedModelRef, usedMethod, err = r.selectRungCandidate(selCtx, move, ctx)
+	default:
+		selectedModelRef, usedMethod, err = r.selectModelFromCandidates(selCtx, result.Decision.Algorithm, ctx)
+	}
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	if ctx.toolTurnHold == nil && !moving {
+		if gated, moved := r.applyFreshGate(ctx, result.Decision, selectedModelRef, eligibleModelRefs); moved {
+			selectedModelRef, usedMethod = gated, selectionMethodFreshGate
+		}
+	}
+	if ctx.toolTurnHold == nil {
+		if chosen, moved := r.applySessionPolicy(ctx, result.Decision, selectedModelRef, eligibleForFailover); moved {
+			selectedModelRef, usedMethod = chosen, selectionMethodSessionPolicy
+		}
+	}
+	selectedModelRef = r.moveOffFailedVendor(ctx, selectedModelRef, eligibleForFailover)
 	if selectedModelRef == nil {
 		if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 			return "", entropy.ReasoningDecision{}, selection.ErrNoEligibleCandidates
@@ -482,15 +533,14 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	logging.ComponentDebugEvent("extproc", "decision_model_selected", selectionFields)
 	ctx.VSRSelectedModel = selectedModel
 	ctx.VSRSelectionMethod = usedMethod
-	if orch := r.fallbackOrchestratorForContext(ctx); orch != nil && orch.Policy().Enabled {
-		ctx.FallbackRecord = orch.NewExecutionRecord(ctx.RequestID, decisionName, selectedModel)
+	reasoning = applyReasoningModeFromSelectedModel(selectedModelRef, decisionName, evaluationConfidence, ctx)
+	if reasoning.UseReasoning {
+		if reason := r.unstatedReasoningOffReason(ctx, selectedModelRef.Model); reason != "" {
+			reasoning.UseReasoning = false
+			ctx.VSRReasoningMode, ctx.VSRReasoningReason = "off", reason
+		}
 	}
-	return selectedModel, applyReasoningModeFromSelectedModel(
-		selectedModelRef,
-		decisionName,
-		evaluationConfidence,
-		ctx,
-	), nil
+	return selectedModel, reasoning, nil
 }
 
 func applyReasoningModeFromSelectedModel(

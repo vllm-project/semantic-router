@@ -162,6 +162,28 @@ export interface RateLimitConfig {
   providers?: RateLimitProviderConfig[]
 }
 
+export interface BudgetMatch {
+  user?: string
+  group?: string
+}
+
+/** A spend limit per user a rule matches, over a calendar window in UTC. */
+export interface UserBudget {
+  name: string
+  match?: BudgetMatch
+  limit: number
+  window: 'hour' | 'day' | 'week' | 'month'
+}
+
+/** global.services.budgets: spend budgets per agent run and per user. */
+export interface BudgetsConfig {
+  currency?: string
+  unpriced?: 'refuse' | 'allow'
+  output_reserve_tokens?: number
+  run?: { limit: number; idle_timeout_seconds?: number }
+  users?: UserBudget[]
+}
+
 export interface VectorStoreMemoryConfig {
   max_entries_per_store?: number
 }
@@ -206,12 +228,14 @@ export interface RouterCoreConfig {
   config_source?: string
   strategy?: string
   list_backend_models?: boolean
+  entrypoints_only?: boolean
   clear_route_cache?: boolean
   streamed_body?: StreamedBodyConfig
   skip_processing?: { enabled?: boolean }
   model_selection?: ModelSelectionConfig
   learning?: RouterLearningConfig
   allow_lossy_translation?: string[]
+  allow_request_extension_fields?: string[]
 }
 
 export interface CanonicalServiceGlobalConfig {
@@ -220,6 +244,7 @@ export interface CanonicalServiceGlobalConfig {
   observability?: ObservabilityConfig
   authz?: AuthzConfig
   ratelimit?: RateLimitConfig
+  budgets?: BudgetsConfig
   management_api?: Record<string, unknown>
   router_replay?: RouterReplayConfig
   startup_status?: Record<string, unknown>
@@ -356,6 +381,11 @@ export interface RouterLearningConfig {
       min_turns_before_switch?: number
       switch_margin?: number
       stability_weight?: number
+      cache_economics?: {
+        enabled?: boolean
+        cache_ttl_seconds?: number
+        default_remaining_turns?: number
+      }
     }
     release?: {
       enabled?: boolean

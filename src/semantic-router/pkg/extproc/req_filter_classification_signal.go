@@ -26,6 +26,9 @@ type signalEvaluationInput struct {
 	conversationFacts        classification.ConversationFacts
 	requestFacts             classification.RequestFacts
 	compression              promptCompressionRun
+	// toolResultGuards, when set, are the only rules evaluated: the recipe's
+	// tool-result guards on a tool turn that holds its decision.
+	toolResultGuards map[string]bool
 }
 
 // promptCompressionRun reports what prompt compression did to the evaluation
@@ -64,6 +67,8 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			LastAssistantToolCall:     history.lastAssistantToolCall,
 			LastUserAfterToolResult:   history.lastUserAfterToolResult,
 			FailedToolResults:         history.failedToolResults,
+			InvalidToolCalls:          history.invalidToolCalls,
+			TurnOutcome:               history.turnOutcome,
 		},
 		requestFacts: classification.RequestFacts{
 			JailbreakInput:         history.jailbreakInput,
@@ -77,6 +82,7 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			InputModality:          history.inputModality,
 			Turns:                  append([]classification.ConversationTurn(nil), history.turns...),
 			Images:                 append([]string(nil), history.images...),
+			CurrentUserImages:      history.currentUserImages,
 			Videos:                 append([]string(nil), history.userVideos...),
 		},
 	}
@@ -151,14 +157,17 @@ func (r *OpenAIRouter) applySignalResultsToContext(ctx *RequestContext, signals 
 	ctx.VSRMatchedConversation = signals.MatchedConversationRules
 	ctx.VSRMatchedMetadata = signals.MatchedMetadataRules
 	ctx.VSRMatchedInputModality = signals.MatchedInputModalityRules
+	ctx.VSRMatchedAgent = signals.MatchedAgentRules
 	ctx.VSRMatchedDecisionModel = signals.ReportedMatches(config.SignalTypeSystemOne)
 	ctx.VSRMatchedProjection = signals.MatchedProjectionRules
 	ctx.VSRProjectionScores = cloneReplayFloat64Map(signals.ProjectionScores)
 	ctx.VSRSignalConfidences = cloneReplayFloat64Map(signals.SignalConfidences)
 	ctx.VSRSignalValues = cloneReplayFloat64Map(signals.SignalValues)
 	ctx.VSRSignalErrors = cloneReplayStringMap(signals.SignalErrors)
+	ctx.VSRSignalDeployments = cloneReplayStringMap(signals.SignalDeployments)
 	ctx.VSRSignalErrorMatches = cloneReplayBoolMap(signals.SignalErrorMatches)
 	ctx.VSRScanCoverage = cloneReplayStringMap(signals.ScanCoverage)
+	ctx.VSRSkippedQuestions = cloneReplayStringMap(signals.SkippedQuestions)
 	ctx.VSRProjectionTrace = cloneProjectionTraceForReplay(signals.ProjectionTrace)
 	ctx.RoutedSignals = signals.Matches()
 
@@ -246,6 +255,7 @@ func collectMatchedSignalRules(signals *classification.SignalResults) []string {
 	allMatchedRules = append(allMatchedRules, signals.MatchedConversationRules...)
 	allMatchedRules = append(allMatchedRules, signals.MatchedMetadataRules...)
 	allMatchedRules = append(allMatchedRules, signals.MatchedInputModalityRules...)
+	allMatchedRules = append(allMatchedRules, signals.MatchedAgentRules...)
 	allMatchedRules = append(allMatchedRules, signals.MatchedSystemOneRules...)
 	allMatchedRules = append(allMatchedRules, signals.MatchedProjectionRules...)
 	return allMatchedRules

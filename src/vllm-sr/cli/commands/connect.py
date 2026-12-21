@@ -7,6 +7,7 @@ import os
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import textwrap
@@ -16,12 +17,20 @@ from pathlib import Path
 import click
 import yaml
 
+from cli import harness_agy as ha
 from cli import harness_check as hk
 from cli import harness_connect as hc
+from cli import harness_dsh as hd
+from cli import harness_openclaw as hw
+from cli import harness_opencode as ho
 from cli import harness_pi as hp
+from cli import harness_requirements as hr
 from cli import harness_router_check as rc
 from cli import harness_session as hs
-from cli.chat_client import resolve_chat_base_url
+from cli.chat_client import _listener_host_port, resolve_chat_base_url
+from cli.commands import runtime
+from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
+from cli.router_management_client import RouterManagementClient, RouterManagementError
 from cli.runtime_management_config import _configured_management_port
 from cli.runtime_stack import resolve_runtime_stack
 from cli.terminal import echo, fields, heading, output_width, success, warning
@@ -29,22 +38,41 @@ from cli.terminal import echo, fields, heading, output_width, success, warning
 # The vSR plugin's marketplace: this repository on GitHub.
 VSR_SOURCE = "vllm-project/semantic-router"
 
-# Each harness's name, and the provider whose login it sends a gateway (Pi sends
-# only the key its models.json names).
-HARNESS_LOGINS = {
-    "claude-code": ("Claude Code", "anthropic"),
-    "codex": ("Codex", "openai"),
-    "pi": ("Pi", None),
-}
+
+def _title(harness: str) -> str:
+    """The harness's name in a sentence, as the harness layer gives it."""
+    return hr.get(harness).name
 
 
-def _options(command, launch_and_vsr: bool = True):
+def _own_login(harness: str) -> str | None:
+    """The provider whose login the harness sends a gateway, when it sends one
+    (Pi picks among its own logins, and otherwise sends only the key its
+    models.json names)."""
+    return hr.get(harness).login
+
+
+def _options(
+    command,
+    launch_and_vsr: bool = True,
+    launch: bool | None = None,
+    key_command: bool = True,
+):
     """The options every harness takes; without launch_and_vsr, those only Claude
     Code and Codex take are left out: Pi has no vSR plugin, and no command-line
-    setting that adds a provider for one session."""
+    setting that adds a provider for one session. launch (by default
+    launch_and_vsr) adds --launch and the harness's own arguments, without
+    --worktree and --home for a harness that takes neither; without key_command,
+    --key-command is left out for a harness with no key helper."""
+    launch = launch_and_vsr if launch is None else launch
 
     def theirs(option):
         return option if launch_and_vsr else None
+
+    def launched(option):
+        return option if launch else None
+
+    def keyed(option):
+        return option if key_command else None
 
     for option in reversed(
         [
@@ -61,6 +89,12 @@ def _options(command, launch_and_vsr: bool = True):
                 "--base-url",
                 default=None,
                 help="The gateway's origin; otherwise derived from --config.",
+            ),
+            click.option(
+                "--serve/--no-serve",
+                default=True,
+                help="Start the Router with vllm-sr serve --config when nothing answers"
+                " at the configuration's first listener. Never with --base-url.",
             ),
             click.option(
                 "--model",
@@ -119,7 +153,7 @@ def _options(command, launch_and_vsr: bool = True):
                 " report each step. Spends a few short model calls on your login or"
                 " key.",
             ),
-            theirs(
+            launched(
                 click.option(
                     "--launch",
                     is_flag=True,
@@ -152,19 +186,21 @@ def _options(command, launch_and_vsr: bool = True):
                     " login. Nothing is copied into it.",
                 )
             ),
-            click.option(
-                "--key-command",
-                metavar="CMD",
-                default=None,
-                help="A shell command that prints the listener's API key, in place of"
-                " --api-key-env: written as the harness's own key helper (Claude"
-                " Code's apiKeyHelper, the Codex provider's auth command, Pi's"
-                ' "!command" apiKey), which the harness runs itself: Claude Code and'
-                " Codex again every 5 minutes by default, Pi before each request."
-                " connect itself runs it only when it calls the gateway, and never"
-                " shows or writes what it prints.",
+            keyed(
+                click.option(
+                    "--key-command",
+                    metavar="CMD",
+                    default=None,
+                    help="A shell command that prints the listener's API key, in place of"
+                    " --api-key-env: written as the harness's own key helper (Claude"
+                    " Code's apiKeyHelper, the Codex provider's auth command, Pi's"
+                    ' "!command" apiKey), which the harness runs itself: Claude Code and'
+                    " Codex again every 5 minutes by default, Pi before each request."
+                    " connect itself runs it only when it calls the gateway, and never"
+                    " shows or writes what it prints.",
+                )
             ),
-            theirs(click.argument("harness_args", nargs=-1, type=click.UNPROCESSED)),
+            launched(click.argument("harness_args", nargs=-1, type=click.UNPROCESSED)),
         ]
     ):
         if option:
@@ -191,9 +227,26 @@ def connect() -> None:
     is_flag=True,
     help="Also show in Claude Code's status line which models answered, the last first.",
 )
+@click.option(
+    "--delegate",
+    type=click.Choice(["codex"]),
+    default=None,
+    help="Also let Claude Code hand a task to Codex, which works on its own default"
+    " config and login: installs OpenAI's Codex plugin and keeps Claude Code's"
+    " variables out of the commands Codex runs. Needs --key-command for a keyed"
+    " listener, so the gateway key never sits in Claude Code's env.",
+)
+@click.option(
+    "--delegate-source",
+    default=hc.CODEX_PLUGIN_SOURCE,
+    show_default=True,
+    help="Where the Codex plugin installs from with --delegate codex: a"
+    " marketplace's owner/repo, Git URL, or a local checkout.",
+)
 def claude_code(
     router_config,
     base_url,
+    serve,
     model,
     api_key_env,
     dry_run,
@@ -210,6 +263,8 @@ def claude_code(
     harness_args,
     scope,
     status_line,
+    delegate,
+    delegate_source,
 ):
     """Route Claude Code's model calls through the gateway."""
     env = dict(os.environ)
@@ -223,11 +278,15 @@ def claude_code(
         worktree,
         harness_home,
         "claude-code",
+        delegate,
     )
     if undo:
-        _undo(path.parent)
+        _undo(path.parent, dry_run)
         return
+    if delegate:
+        _require_clients("claude", "codex")
     gateway, doc = _gateway(router_config, base_url)
+    _start_router(gateway, router_config, base_url, serve, dry_run)
     token, from_env = hc.token_from(env, api_key_env)
     login = _caller_login("claude-code", doc, model)
     # a key command gives the key, so the variable may be unset
@@ -236,6 +295,15 @@ def claude_code(
         # the Router presents Claude Code's own login to Anthropic, or Claude Code
         # runs the key command itself, and a gateway token would go in its place
         token, from_env = "", False
+    if delegate and from_env:
+        # the settings' env reaches every program Claude Code starts: the
+        # plugin's Codex, and each command Codex runs
+        raise click.ClickException(
+            f"--delegate codex would leave the key from ${api_key_env} in Claude"
+            " Code's settings env, which reaches Codex and every command it runs."
+            " Give Claude Code a command that prints the key instead, such as"
+            " --key-command 'pass show vllm-sr/gateway'. Nothing was written."
+        )
     # the harness runs the key command in its session, so the probe's run does too
     session = hs.session_env("claude-code", env, harness_home)
     key = _key(
@@ -246,9 +314,14 @@ def claude_code(
         where and where.here,
         check or not dry_run,
     )
+    live = _from_running_router(router_config, base_url) and bool(
+        key or not key_command
+    )
+    _require_ready(gateway, doc, model, key or token, live, login)
     context_window, notes = _context_window(doc, model, context_window)
     values = hc.claude_env(gateway, model, token, key_command)
     values["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(rc.output_limit(doc, model))
+    values, notes = _web_search(path, doc, model, values, notes)
     if context_window:
         values["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(context_window)
     if launch:
@@ -296,6 +369,11 @@ def claude_code(
         script, values["statusLine"] = hc.status_line(path)
         changes.append(script)
     changes.append(hc.Change(path, "json-env", values))
+    steps = []
+    if delegate:
+        changes.append(_codex_shell_change(env))
+        notes.append(_codex_default_note(env))
+        steps = _codex_plugin_steps(env, delegate_source)
     label = f"<${api_key_env}>" if from_env else token
     options, plugin_id, state = _vsr_claude_start(
         env, gateway, doc, vsr, from_env, api_key_env, key_command
@@ -316,9 +394,10 @@ def claude_code(
         notes,
         plan,
         model,
+        [shlex.join(argv) for _, _, argv in steps],
     ):
         if check:
-            text = hc.set_json_env("", values)
+            text = _checked_claude_settings("", values, env)
             _check(
                 "claude-code",
                 lambda private, _: hk.claude_argv(
@@ -338,6 +417,8 @@ def claude_code(
             ),
             plan,
         )
+    if delegate:
+        _install_codex_plugin(env, steps, path.parent)
     if scope == "project":
         for kept in hc.keep_out_of_git([path, path.parent / hc.MANIFEST], Path.cwd()):
             echo(f"Added {kept} to this repository's .git/info/exclude.")
@@ -373,9 +454,17 @@ def claude_code(
         )
     _probe_or_say_why(gateway, "claude-code", model, key or token, doc)
     if check:
-        settings = path.absolute()  # the harness runs in a directory of its own
-        _check("claude-code", lambda *_: hk.claude_argv(settings), env, secrets)
+        # the settings connect wrote, with the check's own mark beside them
+        text = _checked_claude_settings(path.read_text(encoding="utf-8"), {}, env)
+        _check(
+            "claude-code",
+            lambda private, _: hk.claude_argv(_private(private, "settings.json", text)),
+            env,
+            secrets,
+        )
     echo("Start a new Claude Code session to use it.")
+    if delegate:
+        echo("There, /codex:rescue <task> hands a task to Codex.")
 
 
 @connect.command("codex")
@@ -393,9 +482,24 @@ def claude_code(
     " of a profile, since the Codex app reads that file and no profile. This"
     " changes the default for the Codex CLI too; --undo takes it back.",
 )
+@click.option(
+    "--delegate",
+    type=click.Choice(["claude-code"]),
+    default=None,
+    help="Also let Codex ask Claude Code, read-only, through Claude Code's own MCP"
+    " server, which answers on Claude Code's own login or key.",
+)
+@click.option(
+    "--delegate-edits",
+    is_flag=True,
+    help="With --delegate claude-code, also add a skill that hands Claude Code one"
+    " task that may edit files: claude -p, which Codex asks to run outside its"
+    " sandbox.",
+)
 def codex(
     router_config,
     base_url,
+    serve,
     model,
     api_key_env,
     dry_run,
@@ -412,6 +516,8 @@ def codex(
     harness_args,
     profile,
     app,
+    delegate,
+    delegate_edits,
 ):
     """Route Codex through the gateway, with a profile or (--app) as its default.
 
@@ -421,6 +527,8 @@ def codex(
     home = hc.codex_home(env)
     if app and launch:
         raise click.UsageError("--launch writes nothing, so it does not take --app")
+    if delegate_edits and not delegate:
+        raise click.UsageError("--delegate-edits goes with --delegate claude-code")
     where = _check_launch(
         launch,
         harness_args,
@@ -429,24 +537,16 @@ def codex(
         worktree=worktree,
         home=harness_home,
         harness="codex",
+        delegate=delegate,
     )
     if undo:
-        _undo(home)
+        _undo(home, dry_run)
         return
+    if delegate:
+        _require_clients("claude")
     gateway, doc = _gateway(router_config, base_url)
+    _start_router(gateway, router_config, base_url, serve, dry_run)
     token, from_env = hc.token_from(env, api_key_env)
-    login = _caller_login("codex", doc, model)
-    _require_key(doc, base_url, from_env, api_key_env, login or key_command)
-    if login or key_command:
-        # the Router presents Codex's own ChatGPT login or API key to OpenAI, or
-        # Codex runs the key command itself, and a gateway key would go in its place
-        token, from_env = "", False
-    # the harness runs the key command in its session, so the probe's run does too
-    session = hs.session_env("codex", env, harness_home)
-    key = _key(
-        "codex", key_command, login, session, where and where.here, check or not dry_run
-    )
-    key_env = api_key_env if from_env else None
     context_window, notes = _context_window(doc, model, context_window)
     entrypoint = next(
         (
@@ -490,6 +590,30 @@ def codex(
         memory_model,
         memory_window,
     )
+    # the entrypoints Codex calls: reviews go to review_model only through the
+    # catalog, memories always to memory_model
+    login = _caller_login(
+        "codex",
+        doc,
+        model,
+        review_model=review_model if catalog else None,
+        memory_model=memory_model,
+    )
+    _require_key(doc, base_url, from_env, api_key_env, login or key_command)
+    if login or key_command:
+        # the Router presents Codex's own ChatGPT login or API key to OpenAI, or
+        # Codex runs the key command itself, and a gateway key would go in its place
+        token, from_env = "", False
+    # the harness runs the key command in its session, so the probe's run does too
+    session = hs.session_env("codex", env, harness_home)
+    key = _key(
+        "codex", key_command, login, session, where and where.here, check or not dry_run
+    )
+    live = _from_running_router(router_config, base_url) and bool(
+        key or not key_command
+    )
+    _require_ready(gateway, doc, model, key or token, live, login)
+    key_env = api_key_env if from_env else None
     if launch:
         # Codex reads the key from key_env or its command, so it stays off the
         # command line
@@ -530,7 +654,23 @@ def codex(
             )
     else:
         change = hc.codex_change(home, profile, *settings, key_command, memory_model)
-    changes = [change]
+    changes = [hc.with_claude_mcp(change) if delegate else change]
+    if delegate:
+        notes.append(
+            "Codex asks Claude Code, read-only, through the MCP server claude:"
+            " Claude Code's own `claude mcp serve`,"
+            " which answers on Claude Code's own login or key ($CLAUDE_CONFIG_DIR,"
+            " else ~/.claude). Only its Agent tool is on, approved ahead, and Codex"
+            " waits up to 300 seconds for it."
+        )
+    if delegate_edits:
+        changes.append(hc.claude_skill(home))
+        notes.append(
+            f"The {hc.CLAUDE_SKILL} skill hands Claude Code one task that may edit"
+            " files, when you ask for it: Codex runs claude -p once, with edit tools"
+            " only for a task that asks for edits, and asks you before it runs the"
+            " command outside its sandbox."
+        )
     if catalog_path:
         text = json.dumps(catalog, indent=2) + "\n"
         changes.append(hc.Change(catalog_path, "file", {"file": text}))
@@ -593,7 +733,10 @@ def codex(
                 _management_url(gateway, doc),
             )
         return
-    if options and _vsr_step(lambda: [_must(argv, env) for argv in install], plan):
+    vsr_set_up = bool(options) and _vsr_step(
+        lambda: [_must(argv, env) for argv in install], plan
+    )
+    if vsr_set_up:
         success(
             f"vSR: the Codex plugin asks {options['runtimeModel']} at {options['runtimeUrl']}."
         )
@@ -639,6 +782,15 @@ def codex(
         # model_catalog_json is read only when Codex starts (0.166)
         echo("Restart the Codex app so it reads the new model catalog.")
     echo(f"Start Codex with: {shlex.join(['codex', *selected])}")
+    if vsr_set_up:
+        # Trusting a plugin's hooks is the person's consent, so connect says how
+        # and never trusts them itself.
+        echo(CODEX_HOOK_TRUST)
+    if delegate:
+        echo(
+            "There, ask it to ask Claude Code"
+            + (", or to have Claude Code make an edit." if delegate_edits else ".")
+        )
 
 
 # Seconds the status waits for the gateway's basic reply.
@@ -651,8 +803,9 @@ def status(as_json):
     """Show what connect manages for each harness now, and whether it still holds.
 
     Read from the undo records beside Claude Code's settings (user and project),
-    in the Codex home and in Pi's agent directory; the gateway gets one short
-    request per connection.
+    in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
+    configuration, each DeepSeek Harness profile and Antigravity's
+    configuration; the gateway gets one short request per connection.
     """
     env = dict(os.environ)
     cwd = Path.cwd()
@@ -663,6 +816,12 @@ def status(as_json):
         ],
         "codex": [hc.codex_home(env)],
         "pi": [hp.agent_dir(env)],
+        "opencode": [ho.config_dir(env)],
+        "openclaw": [hw.config_path(env).parent],
+        # every profile connect may have written, the default one when there is none
+        "deepseek-harness": sorted((hd.home(env) / "profiles").glob("*/"))
+        or [hd.profile_dir(env, hd.DEFAULT_PROFILE)],
+        "antigravity": [ha.config_path(env).parent],
     }
     found = []
     for harness, listed in places.items():
@@ -706,7 +865,8 @@ def sessions(as_json):
     it are shown, but nothing is removed here. No step is offered while the
     worktree has uncommitted changes or commits on a detached HEAD, the branch
     is not deleted while it has commits no other branch or remote has, and the
-    steps say first when the removal deletes files git ignores there.
+    steps say first when the removal deletes files git ignores there. Without
+    git on PATH, each session is listed with that state unknown and no step.
     """
     try:
         found = [{**session, "state": hs.state(session)} for session in hs.recorded()]
@@ -735,7 +895,14 @@ def _aligned(rows: list[tuple[str, str]]) -> None:
 
 def _connections(folder: Path, cwd: Path) -> list[dict]:
     try:
-        return hc.connections(folder, cwd) + hp.connections(folder)
+        return (
+            hc.connections(folder, cwd)
+            + hp.connections(folder)
+            + ho.connections(folder)
+            + hw.connections(folder)
+            + hd.connections(folder)
+            + ha.connections(folder)
+        )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise click.ClickException(
             f"cannot read {folder / hc.MANIFEST}: {exc!r}"
@@ -750,14 +917,21 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
     if not gateway or not model:
         return {"state": "not probed", "detail": "the record names no gateway or model"}
     if entry["login"] == "own login":
-        name = HARNESS_LOGINS[harness][0]
+        name = _title(harness)
         return {
             "state": "not probed",
             "detail": f"the gateway answers only on the login {name} itself sends",
         }
     # the file of a Codex (profile or shared config.toml) or Pi connection that
     # says where it sends
-    where = {"codex": "config.toml", "pi": "models.json"}.get(harness)
+    where = {
+        "codex": "config.toml",
+        "pi": "models.json",
+        "opencode": ho.FILE,
+        "openclaw": hw.FILE,
+        "deepseek-harness": hd.FILE,
+        "antigravity": ha.FILE,
+    }.get(harness)
     moved = [
         item["path"]
         for item in entry["files"]
@@ -773,12 +947,15 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
         return {"state": "failed", "detail": hp.STORED_KEY}
     key_env = entry.get("key_env")
     if key_env and not env.get(key_env):
-        name = HARNESS_LOGINS[harness][0]
+        name = _title(harness)
         return {
             "state": "not probed",
             "detail": f"${key_env} is not set, and {name} sends the key from it",
         }
     token = env.get(key_env) if key_env else hc.NO_KEY
+    if harness == "antigravity":
+        # agy sends the key its configuration holds, which connect wrote there
+        token = ha.stored_key(Path(entry["files"][0]["path"])) or hc.NO_KEY
     command = entry.get("key_command")
     if harness == "claude-code":
         # where to, for which model and with which key, from one read of the
@@ -822,7 +999,7 @@ def _show_status(entry: dict) -> None:
     if not entry["connected"]:
         echo(f"{harness}: not connected (no record in {', '.join(entry['looked_in'])})")
         return
-    name = HARNESS_LOGINS[harness][0]
+    name = _title(harness)
     codex = harness == "codex"
     where = {
         "claude-code": f"{entry.get('scope')} scope",
@@ -832,6 +1009,10 @@ def _show_status(entry: dict) -> None:
             else "config.toml, its default"
         ),
         "pi": f"provider {entry.get('provider')}",
+        "opencode": f"provider {hc.PROVIDER}",
+        "openclaw": f"provider {hc.PROVIDER}",
+        "deepseek-harness": f"profile {entry.get('profile')}",
+        "antigravity": "gateway mode",
     }[harness]
     heading(f"{harness} ({where})")
     window = entry["context_window"]
@@ -873,12 +1054,22 @@ def _show_status(entry: dict) -> None:
         rows.append((label, f"{item['path']} sets {', '.join(item['keys'])}{trusted}"))
     if entry.get("plugins"):
         rows.append(("vSR plugin", ", ".join(entry["plugins"])))
+    if delegate := entry.get("delegate"):
+        rows.append(("delegates to", _delegation(delegate)))
     probe = entry["probe"]
     rows.append(("gateway now", f"{probe['state']}: {probe['detail']}"))
     # not wrapped, so a path stays whole to copy
     width = max(len(label) for label, _ in rows)
     for label, value in rows:
         echo(f"  {label:<{width}}  {value}")
+
+
+def _delegation(delegate: dict) -> str:
+    if delegate["to"] == "codex":
+        by = "connect" if delegate["installed_by_connect"] else "you"
+        return f"codex: plugin {delegate['plugin']} (installed by {by})"
+    edits = f", edits through the skill {hc.CLAUDE_SKILL}" if delegate["edits"] else ""
+    return f"claude-code: MCP server claude, read-only{edits}"
 
 
 def _chatgpt_caller_backend(doc) -> bool:
@@ -934,6 +1125,7 @@ def _run(
     notes=(),
     plan=(),
     model=None,
+    delegation=(),
 ):
     """Show the changes, check the Router configuration, and write; False on a dry run."""
     heading(f"vllm-sr connect {harness}")
@@ -946,9 +1138,16 @@ def _run(
             diff = change.diff(old, change.new_text(old=old or ""), key_label)
             echo(diff or f"{change.path}: no change")
     except ValueError as exc:
+        what = (
+            "lose what it cannot read back"
+            if change.kind == "yaml-entries"
+            else "lose its comments or trailing commas"
+        )
+        kind = "plain YAML" if change.kind == "yaml-entries" else "plain JSON"
+        them = "it" if change.kind == "yaml-entries" else "them"
         raise click.ClickException(
-            f"{change.path} is not plain JSON ({exc}). connect would lose its"
-            " comments or trailing commas, so remove them or edit the file yourself."
+            f"{change.path} is not {kind} ({exc}). connect would {what}, so"
+            f" remove {them} or edit the file yourself."
         ) from exc
     _check_router(harness, doc, model)
     for note in notes:
@@ -956,6 +1155,10 @@ def _run(
     if plan:
         echo("vSR (System One) beside it, then:")
         for line in plan:
+            echo(f"  {line}")
+    if delegation:
+        echo("So Claude Code can hand a task to Codex, then:")
+        for line in delegation:
             echo(f"  {line}")
     if dry_run:
         echo("Dry run: nothing was written.")
@@ -984,6 +1187,7 @@ def _check_launch(
     worktree=None,
     home=None,
     harness="",
+    delegate=None,
 ) -> hs.Workspace | None:
     """Refuse options that do not go together, and give the worktree --launch
     starts the harness in: checked to be one, or planned when it is new."""
@@ -1002,8 +1206,8 @@ def _check_launch(
         raise click.UsageError(
             "--undo leaves nothing to check, so it does not take --check"
         )
-    if launch and (undo or status_line):
-        flag = "--undo" if undo else "--status-line"
+    if launch and (undo or status_line or delegate):
+        flag = "--undo" if undo else "--status-line" if status_line else "--delegate"
         raise click.UsageError(f"--launch writes nothing, so it does not take {flag}")
     if not launch:
         return None
@@ -1022,7 +1226,7 @@ def _key(harness, key_command, login, env, cwd, needed) -> str | None:
     if login:
         raise click.UsageError(
             "--key-command fetches a gateway key, but this gateway takes"
-            f" {HARNESS_LOGINS[harness][0]}'s own login instead."
+            f" {_title(harness)}'s own login instead."
         )
     if not needed:
         return None
@@ -1035,7 +1239,7 @@ def _key(harness, key_command, login, env, cwd, needed) -> str | None:
 
 
 def _key_note(harness: str, key_command: str) -> str:
-    name = HARNESS_LOGINS[harness][0]
+    name = _title(harness)
     setting = (
         hc.KEY_HELPER
         if harness == "claude-code"
@@ -1054,6 +1258,15 @@ def _vsr_without_key(key_env: str) -> str:
     )
 
 
+def _checked_claude_settings(text: str, values: dict, env: dict) -> str:
+    """Claude Code settings for the check's run: text with values, sending the
+    custom headers Claude Code would send and x-vsr-probe, so Router Replay
+    records the run as a check and lists no run for it. The settings connect
+    writes for normal use never carry it."""
+    headers = hs.claude_headers(env, Path.cwd(), rc.PROBE_VALUE, rc.PROBE_HEADER)
+    return hc.set_json_env(text, {**values, hs.CLAUDE_HEADERS: headers})
+
+
 def _private(directory: Path, name: str, text: str) -> Path:
     """A file only its owner can read, in a temporary directory."""
     hc.write_private(directory / name, text)
@@ -1067,7 +1280,7 @@ def _check(
     directory, and report each step. argv_for(private, work) gives its command
     line and writes any file it needs into the private directory, which the
     harness does not work in."""
-    name = HARNESS_LOGINS[harness][0]
+    name = _title(harness)
     heading(f"vllm-sr connect {harness} --check")
     echo(
         f"Runs {name} once on a tiny task through the gateway. This spends a few"
@@ -1091,6 +1304,35 @@ def _check(
             )
         )
     success(f"{name} works through the gateway.")
+
+
+def _web_search(path, doc, model, values, notes) -> tuple[dict, list[str]]:
+    """Claude Code's settings values and notes with WebSearch denied when no model
+    the entrypoint reaches has a backend that runs Anthropic's or OpenAI's web
+    search, since every search would fail, and with the rule taken out again
+    once one does, when connect added it. A rule the user wrote stays."""
+    served = rc.web_search_served(doc, model)
+    text = hc.read(path) or ""
+    needs = (
+        "an anthropic or anthropic-compatible backend, or a Responses one that"
+        " runs OpenAI's web search, one of which web search needs"
+    )
+    if served is False:
+        values = {**values, hc.CLAUDE_DENY: hc.claude_denied(text)}
+        return values, [
+            *notes,
+            f"WebSearch: denied, since no model {model} reaches has {needs}.",
+        ]
+    denied = set(hc.CLAUDE_DENIED_TOOLS) & set(hc.claude_deny_rules(text))
+    if served and denied and hc.claude_denial_owned(path):
+        values = {**values, hc.CLAUDE_DENY: hc.claude_denied(text, deny=False)}
+        note = (
+            f"WebSearch: allowed again, since {model} now reaches a model with"
+            f" {needs}, so the deny rule an earlier vllm-sr connect added is taken"
+            " out."
+        )
+        return values, [*notes, note]
+    return values, notes
 
 
 def _context_window(doc, model, given) -> tuple[int | None, list[str]]:
@@ -1192,6 +1434,8 @@ def _launch(
             hc.write_private(path, json.dumps(settings, indent=2))
         _probe_or_say_why(gateway, harness, model, token, doc, written=False)
         env = dict(os.environ) if env is None else env
+        if session_id:
+            env = {**env, hs.SESSION_ENV: session_id}
         try:
             if where.new:
                 hs.add(where)
@@ -1221,9 +1465,171 @@ def _launch(
     raise click.exceptions.Exit(code)
 
 
+def _launch_with(
+    harness, argv_for, doc, gateway, model, token, notes, dry_run, overlay, home
+) -> None:
+    """Probe the gateway, then run the harness through it in this directory, with
+    overlay over this environment carrying what its settings would, record the
+    session, and exit with its status. argv_for(private) gives the command line,
+    writing any file it names into a private directory that is removed when the
+    harness exits. Nothing of the harness's own is written."""
+    heading(f"vllm-sr connect {harness} --launch")
+    _check_router(harness, doc, model)
+    for note in notes:
+        echo(note)
+    with tempfile.TemporaryDirectory(prefix="vllm-sr-launch-") as private:
+        argv = argv_for(Path(private))
+        found = shutil.which(argv[0])
+        if found is None:
+            raise click.ClickException(f"{argv[0]} is not on PATH.")
+        echo(f"Starts: {shlex.join(argv)}")
+        if dry_run:
+            echo("Dry run: nothing was started.")
+            raise click.exceptions.Exit(0)
+        _probe_or_say_why(gateway, harness, model, token, doc, written=False)
+        session_id = overlay.get(hs.SESSION_ENV) or hs.session_id()
+        env = {**os.environ, **overlay, hs.SESSION_ENV: session_id}
+        where = hs.Workspace(Path.cwd())
+        try:
+            session = hs.record(session_id, harness, where, home, gateway, model)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(f"{exc}, so {argv[0]} was not started.") from exc
+        heading(f"Session {session_id}")
+        _aligned(hs.rows(session))
+        child = subprocess.Popen([found, *argv[1:]], cwd=where.path, env=env)
+
+        # as _launch: Ctrl-C belongs to the harness, a stop reaches it through
+        # this process, which outlives it to remove the private directory
+        def forward(signum, _frame):
+            child.send_signal(signum)
+
+        handlers = {signal.SIGINT: signal.SIG_IGN, signal.SIGHUP: forward}
+        handlers[signal.SIGTERM] = forward
+        previous = {signum: signal.signal(signum, h) for signum, h in handlers.items()}
+        try:
+            code = child.wait()
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+    raise click.exceptions.Exit(code)
+
+
+def _from_running_router(router_config: Path, base_url: str | None) -> bool:
+    """Whether connect reads the configuration from the local Router that runs
+    now: no --base-url, and no --config given or found here."""
+    given = click.get_current_context().get_parameter_source("router_config")
+    explicit = given not in (None, click.core.ParameterSource.DEFAULT)
+    return not base_url and not explicit and not router_config.is_file()
+
+
+def _running_router() -> tuple[str, dict]:
+    """The local Router's gateway and the configuration it serves now, read
+    through its management API as vllm-sr config get reads it."""
+    client = RouterManagementClient(timeout=10)
+    try:
+        doc = client.get_config().payload
+    except RouterManagementError as exc:
+        raise click.ClickException(
+            f"There is no config.yaml here, and no local Router answers ({exc})."
+            " Start one with vllm-sr serve --recipe <ID or link>, bind its models in"
+            " the Dashboard, then run this again; or name a configuration with"
+            " --config, or a gateway with --base-url."
+        ) from exc
+    listeners = [
+        one for one in (doc or {}).get("listeners") or [] if isinstance(one, dict)
+    ]
+    if not isinstance(doc, dict) or not listeners:
+        raise click.ClickException(
+            f"The local Router at {client.base_url} serves no listener to connect to."
+        )
+    host, port = _listener_host_port(listeners[0])
+    scheme = "https" if listeners[0].get("tls") else "http"
+    return f"{scheme}://{host}:{port}", doc
+
+
+def _require_ready(gateway, doc, model, token, live, login=False) -> None:
+    """Refuse a Router that cannot serve every decision a request for model can
+    take: one still in setup, a decision with no model bound, and, live, one whose
+    bound models all fail a basic reply now. A decision that answers by itself,
+    as a block does, needs none. Nothing has been written when this refuses."""
+    if doc is None:
+        return
+    dashboard = resolve_runtime_stack().dashboard_url
+    if isinstance(doc.get("setup"), dict):
+        raise click.ClickException(
+            f"The Router at {gateway} is still in setup. Bind each decision's models"
+            f" in the Dashboard ({dashboard}), activate them, then run this again."
+            " Nothing was written."
+        )
+    bindings = rc.decision_bindings(doc, model)
+    unbound = [b.name for b in bindings if not b.models and not b.answers_itself]
+    if unbound:
+        raise click.ClickException(
+            f"{_how_many(unbound, bindings, model)} no model bound: {', '.join(unbound)}."
+            f" Bind {'it' if len(unbound) == 1 else 'them'} in the Dashboard"
+            f" ({dashboard}), or in the configuration, then run this again. Nothing"
+            " was written."
+        )
+    if not live:
+        return
+    if login:
+        echo(
+            "Decisions: not checked one by one, since the gateway answers only on the"
+            " harness's own login."
+        )
+        return
+    needed = [b for b in bindings if not b.answers_itself]
+    replies = rc.model_replies(
+        gateway, sorted({m for b in needed for m in b.models}), token
+    )
+    refused = [r for r in replies.values() if "model_not_allowed" in r.detail]
+    if replies and len(refused) == len(replies):
+        echo(
+            "Decisions: not checked one by one, since the gateway's listener does not"
+            " take a model's own name; the probes below go through the entrypoint."
+        )
+        return
+    dead = [b for b in needed if not any(replies[m].ok for m in b.models)]
+    if dead:
+        lines = [
+            f"- {b.name}: "
+            + "; ".join(
+                f"{m}: {hk.shown(replies[m].detail, [token])}" for m in b.models
+            )
+            for b in dead
+        ]
+        raise click.ClickException(
+            f"{_how_many(dead, bindings, model)} no model that answers now:\n"
+            + "\n".join(lines)
+            + f"\nFix {'its' if len(dead) == 1 else 'their'} models in the Dashboard"
+            f" ({dashboard}), or bind others, then run this again. Nothing was"
+            " written."
+        )
+    which = (
+        f"the one decision {model} can take has"
+        if len(needed) == 1
+        else f"each of the {len(needed)} decisions {model} can take has"
+    )
+    success(f"Decisions: {which} a model that answers.")
+
+
+def _how_many(some: list, bindings: list, model: str) -> str:
+    """How many of the decisions model can take some holds, as a sentence's
+    subject and verb: "2 of the 21 decisions vllm-sr/auto can take have"."""
+    if len(some) == len(bindings) == 1:
+        return f"The one decision {model} can take has"
+    if len(some) == len(bindings):
+        return f"All {len(some)} decisions {model} can take have"
+    verb = "has" if len(some) == 1 else "have"
+    return f"{len(some)} of the {len(bindings)} decisions {model} can take {verb}"
+
+
 def _gateway(router_config: Path, base_url: str | None) -> tuple[str, dict | None]:
     """The gateway's origin, from --base-url or the configuration's first listener,
-    and the configuration when there is one to check."""
+    and the configuration when there is one to check: the file, or, with none here
+    and no --config, the one the local Router serves now."""
+    if _from_running_router(router_config, base_url):
+        return _running_router()
     doc = None
     if router_config.is_file():
         try:
@@ -1237,6 +1643,41 @@ def _gateway(router_config: Path, base_url: str | None) -> tuple[str, dict | Non
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     return gateway, doc
+
+
+def _start_router(
+    gateway: str, router_config: Path, base_url, serve: bool, dry_run: bool
+) -> None:
+    """Start the Router from the configuration with vllm-sr serve when nothing
+    answers at its first listener; a gateway named by --base-url is never started.
+    It starts the images this machine has, pulling only those it lacks, so a
+    locally built image serves as it is; vllm-sr serve pulls newer ones."""
+    if not serve or base_url or not router_config.is_file() or _answers(gateway):
+        return
+    command = (
+        f"vllm-sr serve --config {shlex.quote(str(router_config))}"
+        f" --image-pull-policy {IMAGE_PULL_POLICY_IF_NOT_PRESENT}"
+    )
+    if dry_run:
+        echo(f"Router: nothing answers at {gateway}; would start it with {command}.")
+        return
+    echo(f"Router: nothing answers at {gateway}; starting it with {command}.")
+    click.get_current_context().invoke(
+        runtime.serve,
+        config=str(router_config),
+        image_pull_policy=IMAGE_PULL_POLICY_IF_NOT_PRESENT,
+    )
+
+
+def _answers(gateway: str) -> bool:
+    """Whether anything accepts a connection at the gateway's host and port."""
+    url = urllib.parse.urlsplit(gateway)
+    port = url.port or (443 if url.scheme == "https" else 80)
+    try:
+        with socket.create_connection((url.hostname, port), timeout=2):
+            return True
+    except OSError:
+        return False
 
 
 def _require_key(doc, base_url, from_env, api_key_env, login) -> None:
@@ -1274,6 +1715,15 @@ def _check_router(harness: str, doc: dict | None, model: str | None = None) -> N
 
 # vSR beside the agent (System One): the plugin, from this repository's marketplace.
 VSR_PLUGIN = "vsr@vllm-sr"
+# Codex 0.166 runs a plugin's hooks only once a person trusted them in its terminal
+# UI, and codex exec skips untrusted hooks without a word.
+CODEX_HOOK_TRUST = (
+    "There, trust the vSR hooks once when Codex says they are new or changed"
+    " (Trust all and continue, or Review hooks), and again after a plugin update."
+    " Until then Codex runs none of them, codex exec included, which never asks:"
+    " no guard before a command, no redact or shield on its output, no turn line"
+    " and no tool timing in the run view."
+)
 
 
 def _installs(harness_cli: str, source: str) -> list[list[str]]:
@@ -1332,6 +1782,10 @@ def _vsr_claude_start(env, gateway, doc, vsr, from_env, key_env, key_command=Non
             f" listener's key, or remove the token with /plugin configure {plugin_id}."
         )
         return None, None, None
+    if options and (state is None or "managementUrl" in state[0]):
+        # each tool call's timing goes to the Router's run view; a plugin from
+        # before that has no such option
+        options = {**options, "managementUrl": _management_url(gateway, doc)}
     return options, plugin_id, state
 
 
@@ -1492,6 +1946,80 @@ def _plugin_state(
     return strings, configured
 
 
+def _require_clients(*names: str) -> None:
+    """Refuse --delegate before anything is written when a client it needs is
+    missing: each runs the other through its own command."""
+    for name in names:
+        if shutil.which(name) is None:
+            raise click.ClickException(
+                f"--delegate needs {name}, which is not on PATH. Nothing was written."
+            )
+
+
+def _claude_listed(env: dict[str, str], kind: str) -> set[str]:
+    """The plugins (by id) or marketplaces (by name) Claude Code has."""
+    argv = ["claude", "plugin", *(["marketplace"] if kind == "marketplaces" else [])]
+    listed = _json_of([*argv, "list", "--json"], env)
+    field = "id" if kind == "plugins" else "name"
+    return {str(e.get(field)) for e in listed or [] if isinstance(e, dict)}
+
+
+def _codex_plugin_steps(env: dict[str, str], source: str) -> list[tuple]:
+    """What installs OpenAI's Codex plugin in Claude Code's own CLI: each step's
+    kind and name, as recorded for --undo, and its command; none when it is there."""
+    if hc.CODEX_PLUGIN in _claude_listed(env, "plugins"):
+        return []
+    steps = [
+        ("plugins", hc.CODEX_PLUGIN, ["claude", "plugin", "install", hc.CODEX_PLUGIN])
+    ]
+    if hc.CODEX_MARKETPLACE not in _claude_listed(env, "marketplaces"):
+        add = ["claude", "plugin", "marketplace", "add", source]
+        steps.insert(0, ("marketplaces", hc.CODEX_MARKETPLACE, add))
+    return steps
+
+
+def _install_codex_plugin(env, steps, manifest_dir: Path) -> None:
+    """Install the Codex plugin after the settings are written, recording each
+    step that ran; a failure leaves the settings and says what to run."""
+    for index, (kind, name, argv) in enumerate(steps):
+        try:
+            _must(argv, env)
+        except click.ClickException as exc:
+            warning(f"The Codex plugin is not installed: {exc.message}. Run:")
+            for _, _, left in steps[index:]:
+                echo(f"  {shlex.join(left)}")
+            return
+        hc.record_install(manifest_dir, kind, name)
+    success(f"{hc.CODEX_PLUGIN} hands Claude Code's tasks to Codex.")
+
+
+def _codex_shell_change(env: dict[str, str]) -> hc.Change:
+    try:
+        return hc.codex_shell_change(hc.codex_home(env))
+    except ValueError as exc:
+        raise click.ClickException(
+            f"{hc.codex_home(env) / 'config.toml'} cannot get the shell setting"
+            f" --delegate codex adds: {exc}. Nothing was written."
+        ) from exc
+
+
+def _codex_default_note(env: dict[str, str]) -> str:
+    """Where the Codex the plugin runs sends its model calls: the plugin runs it
+    with Codex's default config, never a profile."""
+    gateway = hc.codex_default_gateway(hc.codex_home(env))
+    if gateway:
+        return (
+            f"Codex's default config sends to {gateway}, so the Codex the plugin"
+            " runs works there, on Codex's own key or login."
+        )
+    return (
+        "The Codex plugin runs codex with no profile, and Codex's default"
+        f" config ({hc.codex_home(env) / 'config.toml'}) sends to no vLLM-SR gateway,"
+        " so Codex works on its own login, if it has one. Run vllm-sr connect codex"
+        " --app to send it through a gateway."
+    )
+
+
 def _json_of(argv: list[str], env: dict[str, str]):
     try:
         result = subprocess.run(
@@ -1502,27 +2030,35 @@ def _json_of(argv: list[str], env: dict[str, str]):
         return None
 
 
-def _caller_login(harness: str, doc: dict | None, model: str) -> bool:
-    """Whether the gateway presents the harness's own login upstream for model.
-    A gateway that presents another provider's login refuses every call of the
-    harness, so nothing is written for it."""
-    provider = rc.caller_provider(doc, model)
-    if provider is None:
-        return False
-    name, own = HARNESS_LOGINS[harness]
-    if provider != own:
-        raise click.ClickException(
-            f"The gateway presents each client's own {provider} login upstream, and"
-            f" {name} sends its {own} login, so every call would be refused. Point"
-            f" {name} at a gateway whose caller backends name {own}."
-        )
-    return True
+def _caller_login(harness: str, doc: dict | None, model: str, **called) -> bool:
+    """Whether the gateway presents the harness's own login upstream for model
+    or another entrypoint the harness calls, given in called by its setting
+    (Codex's review_model and memory_model). A gateway that presents another
+    provider's login for one of them refuses every call to it, so nothing is
+    written for it."""
+    name, own = _title(harness), _own_login(harness)
+    login = False
+    for setting, entrypoint in {None: model, **called}.items():
+        provider = rc.caller_provider(doc, entrypoint) if entrypoint else None
+        if provider is not None and provider != own:
+            reached = (
+                f" for {entrypoint}, the {setting} of {model}," if setting else ","
+            )
+            calls = "every call to it" if setting else "every call"
+            raise click.ClickException(
+                f"The gateway presents each client's own {provider} login upstream"
+                f"{reached} and {name} sends its {own} login, so {calls} would be"
+                f" refused. Point {name} at a gateway whose caller backends name"
+                f" {own}."
+            )
+        login = login or provider == own
+    return login
 
 
 def _probe_or_say_why(gateway, harness, model, token, doc, written=True) -> None:
     if rc.caller_provider(doc, model) is not None:
         echo(
-            f"Not probed: the gateway answers only on the login {HARNESS_LOGINS[harness][0]}"
+            f"Not probed: the gateway answers only on the login {_title(harness)}"
             " itself sends, which this command does not hold."
         )
         return
@@ -1545,8 +2081,10 @@ def _probe(
                     " command again."
                 )
             )
-        success(
-            f"{result.name}: ok (model {result.model or 'not reported'}; {result.detail})"
+        report = success if result.tested else warning
+        report(
+            f"{result.name}: {'ok' if result.tested else 'not tested'}"
+            f" (model {result.model or 'not reported'}; {result.detail})"
         )
         for note in result.warnings:
             echo(
@@ -1559,22 +2097,51 @@ def _probe(
             )
 
 
-def _undo(manifest_dir: Path) -> None:
+def _undo(manifest_dir: Path, dry_run: bool = False) -> None:
     env = dict(os.environ)
-    # every plugin is read before anything is undone, so a failed read keeps the record
-    for plugin_id, back in hc.plugin_undo(
-        manifest_dir, lambda one: _plugin_state(env, one)[0]
-    ):
-        if back:
-            _must(
-                ["claude", "plugin", "configure", plugin_id, "--values-stdin"],
-                env,
-                json.dumps(back),
-            )
-            echo(f"restored {plugin_id}: {', '.join(sorted(back))}")
+    # One plan, which a dry run prints and --undo carries out, so the two agree.
+    # Every plugin is read before anything is undone, so a failed read keeps the
+    # record: the options to set back, then what connect installed, the plugins
+    # before their marketplace, each only while Claude Code still has it.
+    steps = [
+        (
+            "restore",
+            "restored",
+            f"{plugin_id}: {', '.join(sorted(back))}",
+            ["claude", "plugin", "configure", plugin_id, "--values-stdin"],
+            json.dumps(back),
+        )
+        for plugin_id, back in hc.plugin_undo(
+            manifest_dir, lambda one: _plugin_state(env, one)[0]
+        )
+        if back
+    ]
+    added = hc.installed(manifest_dir)
+    if added and shutil.which("claude") is None:
+        raise click.ClickException(
+            "connect installed a Claude Code plugin here, and claude is not on PATH"
+            " to remove it, so nothing was undone."
+        )
+    removing = (("plugins", ["uninstall"]), ("marketplaces", ["marketplace", "remove"]))
+    for kind, verb in removing:
+        listed = _claude_listed(env, kind) if added.get(kind) else set()
+        steps += [
+            ("remove", "removed", name, ["claude", "plugin", *verb, name], None)
+            for name in added.get(kind, [])
+            if name in listed
+        ]
+    for would, did, what, argv, stdin in steps:
+        if dry_run:
+            echo(f"would {would} {what}")
+            continue
+        _must(argv, env, stdin)
+        echo(f"{did} {what}")
     try:
-        for line in hc.undo_changes(manifest_dir):
+        for line in hc.undo_changes(manifest_dir, write=not dry_run):
             echo(line)
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
+    if dry_run:
+        echo("Dry run: nothing was undone.")
+        return
     success("Undone.")

@@ -9,6 +9,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/tasks"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/postgres"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/projectiontrace"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/retention"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
@@ -30,8 +31,13 @@ type Signal struct {
 	Conversation  []string `json:"conversation,omitempty"`
 	Metadata      []string `json:"metadata,omitempty"`
 	InputModality []string `json:"input_modality,omitempty"`
+	Agent         []string `json:"agent,omitempty"`
 	Decision      []string `json:"decision,omitempty"`
 }
+
+// OutcomeSourceFallback is the source of the outcome a fallback chain
+// appends to the record of the request it ran for.
+const OutcomeSourceFallback = "fallback"
 
 // Outcome captures typed post-route feedback linked to a replay record.
 type Outcome struct {
@@ -69,7 +75,15 @@ type ToolTrace struct {
 	// the timeline when StepsTruncated is true. Zero when no truncation
 	// happened.
 	DroppedStepCount int `json:"dropped_step_count,omitempty"`
+	// OfferedTools names the tools the request offered the model, an MCP
+	// tool with its server as the backend saw it, at most MaxOfferedTools of
+	// them: names only, never their schemas or descriptions.
+	OfferedTools []string `json:"offered_tools,omitempty"`
 }
+
+// MaxOfferedTools bounds the tool names a record keeps of what a request
+// offered.
+const MaxOfferedTools = 256
 
 // ToolTraceStep represents a single step in a request-local tool-calling flow.
 type ToolTraceStep struct {
@@ -182,6 +196,27 @@ type RequestDemandSnapshot struct {
 	RequestGeneration    uint64 `json:"request_generation"`
 }
 
+type FinalAdmissionDiagnostics struct {
+	Model                string `json:"model"`
+	RequestPart          string `json:"request_part,omitempty"`
+	Source               string `json:"source"`
+	Verdict              string `json:"verdict"`
+	PromptTokens         int    `json:"prompt_tokens,omitempty"`
+	PromptTokenBound     int    `json:"prompt_token_bound,omitempty"`
+	ReservedOutputTokens *int   `json:"reserved_output_tokens,omitempty"`
+	ContextWindow        int    `json:"context_window,omitempty"`
+	ExcludedCandidates   int    `json:"excluded_candidates,omitempty"`
+}
+
+func (a *FinalAdmissionDiagnostics) Clone() *FinalAdmissionDiagnostics {
+	if a == nil {
+		return nil
+	}
+	clone := *a
+	clone.ReservedOutputTokens = cloneIntPtr(a.ReservedOutputTokens)
+	return &clone
+}
+
 // RouteDiagnostics summarizes the final route, Router Learning protection,
 // and memory outcome in a stable replay-facing shape. Detailed per-candidate
 // learning diagnostics live in the typed Learning block.
@@ -195,6 +230,7 @@ type RouteDiagnostics struct {
 	FusionQuorum                   *FusionQuorumDiagnostics             `json:"fusion_quorum,omitempty"`
 	Looper                         *LooperDiagnostics                   `json:"looper,omitempty"`
 	PreparedDispatch               *PreparedDispatchReceipt             `json:"prepared_dispatch,omitempty"`
+	FinalAdmission                 *FinalAdmissionDiagnostics           `json:"final_admission,omitempty"`
 	OriginalModel                  string                               `json:"original_model,omitempty"`
 	ProposalModel                  string                               `json:"proposal_model,omitempty"`
 	PreviousModel                  string                               `json:"previous_model,omitempty"`
@@ -232,8 +268,41 @@ type RouteDiagnostics struct {
 	RequestDemandSnapshots         []RequestDemandSnapshot              `json:"request_demand_snapshots,omitempty"`
 	Annotations                    map[string]interface{}               `json:"annotations,omitempty"`
 	SignalErrors                   map[string]string                    `json:"signal_errors,omitempty"`
+	SignalDeployments              map[string]string                    `json:"signal_deployments,omitempty"`
 	AppliedUnknownPolicies         map[string]string                    `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking                *DecisionRanking                     `json:"decision_ranking,omitempty"`
+	Retention                      *retention.Outcome                   `json:"retention,omitempty"`
+	// SkippedQuestions are the recipe's request-stage decision-model
+	// questions (systemone rules) the request did not ask, by rule, with why:
+	// not_needed, tool_turn or no_input.
+	SkippedQuestions map[string]string `json:"skipped_questions,omitempty"`
+	StageTimings     *StageTimings     `json:"stage_timings,omitempty"`
+	// PassedOver are the decision's candidates selection passed over for one
+	// that runs the request's hosted tools.
+	PassedOver []PassedOverCandidate `json:"passed_over,omitempty"`
+	// HostedToolExecutor is the hosted tool executor routing sent a request
+	// made for hosted tools no candidate of its decision runs, and why.
+	HostedToolExecutor *HostedToolExecution `json:"hosted_tool_executor,omitempty"`
+	// UpstreamError is the upstream error reply the request got, without its
+	// text.
+	UpstreamError *UpstreamError `json:"upstream_error,omitempty"`
+}
+
+// HostedToolExecution names the hosted tool executor routing sent a request
+// to and why: no candidate of its decision runs the hosted tools it is made
+// for. After a fallback, the record's SelectedModel names the one that
+// answered.
+type HostedToolExecution struct {
+	Model  string `json:"model"`
+	Reason string `json:"reason"`
+}
+
+// PassedOverCandidate is a candidate selection passed over for one that runs
+// the request's hosted tools, with the tool field it could not carry and why.
+type PassedOverCandidate struct {
+	Model  string `json:"model"`
+	Field  string `json:"field"`
+	Reason string `json:"reason"`
 }
 
 // DecisionRanking records how selection ordered the matched decisions,
@@ -266,12 +335,16 @@ type HallucinationSpan struct {
 
 // Record represents a routing decision record with metadata and captured payloads.
 type Record struct {
-	ID                       string                 `json:"id"`
-	Timestamp                time.Time              `json:"timestamp"`
-	RequestID                string                 `json:"request_id,omitempty"`
-	RequestKind              string                 `json:"request_kind,omitempty"`
+	ID          string      `json:"id"`
+	Timestamp   time.Time   `json:"timestamp"`
+	RequestID   string      `json:"request_id,omitempty"`
+	RequestKind RequestKind `json:"request_kind,omitempty"`
+	// ClientProtocol is the wire format the client called the Router with:
+	// openai.chat.v1, openai.responses.v1 or anthropic.messages.v1.
+	ClientProtocol           string                 `json:"client_protocol,omitempty"`
 	Review                   *Review                `json:"review,omitempty"`
 	SessionID                string                 `json:"session_id,omitempty"`
+	SessionName              string                 `json:"session_name,omitempty"`
 	TurnIndex                int                    `json:"turn_index"`
 	PreviousResponseID       string                 `json:"previous_response_id,omitempty"`
 	ConversationID           string                 `json:"conversation_id,omitempty"`
@@ -283,6 +356,10 @@ type Record struct {
 	OriginalModel            string                 `json:"original_model,omitempty"`
 	SelectedModel            string                 `json:"selected_model,omitempty"`
 	ReasoningMode            string                 `json:"reasoning_mode,omitempty"`
+	ReasoningEffort          string                 `json:"reasoning_effort,omitempty"`
+	ReasoningEffortSource    string                 `json:"reasoning_effort_source,omitempty"`
+	LadderMove               string                 `json:"ladder_move,omitempty"`
+	TurnKind                 string                 `json:"turn_kind,omitempty"`
 	ConfidenceScore          float64                `json:"confidence_score,omitempty"`
 	SelectionMethod          string                 `json:"selection_method,omitempty"`
 	RouteDiagnostics         *RouteDiagnostics      `json:"route_diagnostics,omitempty"`
@@ -306,10 +383,14 @@ type Record struct {
 	EndedAt                  *time.Time             `json:"ended_at,omitempty"`
 	DurationMS               int64                  `json:"duration_ms,omitempty"`
 	TerminalReason           string                 `json:"terminal_reason,omitempty"`
-	FromCache                bool                   `json:"from_cache,omitempty"`
-	Streaming                bool                   `json:"streaming,omitempty"`
-	RequestBodyTruncated     bool                   `json:"request_body_truncated,omitempty"`
-	ResponseBodyTruncated    bool                   `json:"response_body_truncated,omitempty"`
+	// Disposition is who answered a settled request, as the Router reads it
+	// when it serves the record: DispositionRefused, DispositionUnanswered or
+	// DispositionAnswered. Records do not store it.
+	Disposition           string `json:"disposition,omitempty"`
+	FromCache             bool   `json:"from_cache,omitempty"`
+	Streaming             bool   `json:"streaming,omitempty"`
+	RequestBodyTruncated  bool   `json:"request_body_truncated,omitempty"`
+	ResponseBodyTruncated bool   `json:"response_body_truncated,omitempty"`
 
 	// The agent's own ids for the thread and turn a request belongs to, as
 	// Codex names them in its turn metadata. ParentTurnID is the turn that
@@ -317,6 +398,21 @@ type Record struct {
 	ThreadID     string `json:"thread_id,omitempty"`
 	TurnID       string `json:"turn_id,omitempty"`
 	ParentTurnID string `json:"parent_turn_id,omitempty"`
+	// Agent is the agent of the run, SessionID, that sent the request, and
+	// ParentRequestID the client request a Looper hop was made for.
+	Agent           *AgentIdentity `json:"agent,omitempty"`
+	ParentRequestID string         `json:"parent_request_id,omitempty"`
+	// SessionNameFromPrompt marks a SessionName the main agent's first prompt
+	// gave, which a name the harness gave outranks.
+	SessionNameFromPrompt bool `json:"session_name_from_prompt,omitempty"`
+	// ImageCount is the images in the request's newest turn, after its last
+	// assistant message, and HistoryImageCount the images before it.
+	ImageCount        int `json:"image_count,omitempty"`
+	HistoryImageCount int `json:"history_image_count,omitempty"`
+
+	// RequestedModel is the model the client named when its listener's
+	// unserved_models routed the request as OriginalModel.
+	RequestedModel string `json:"requested_model,omitempty"`
 
 	// Guardrails
 	GuardrailsEnabled bool `json:"guardrails_enabled,omitempty"`
@@ -457,6 +553,9 @@ type Enricher interface {
 
 	// UpdateToolTrace updates the request-local tool-calling timeline for an existing record.
 	UpdateToolTrace(ctx context.Context, id string, trace ToolTrace) error
+
+	// UpdateSessionName stores the name an existing record's answer gave its session.
+	UpdateSessionName(ctx context.Context, id string, name string) error
 }
 
 // StoredPrompt is a record's prompt as it is kept: the text and, when the text
@@ -480,6 +579,9 @@ type Storage interface {
 	Writer
 	Reader
 	Enricher
+	ServedModelWriter
+	StageTimingWriter
+	UpstreamErrorWriter
 	ReviewWriter
 	io.Closer
 }
@@ -563,6 +665,7 @@ func cloneToolTrace(trace *ToolTrace) *ToolTrace {
 	}
 	cloned := *trace
 	cloned.ToolNames = cloneStringSlice(trace.ToolNames)
+	cloned.OfferedTools = cloneStringSlice(trace.OfferedTools)
 	cloned.Steps = cloneToolTraceSteps(trace.Steps)
 	return &cloned
 }
@@ -585,6 +688,7 @@ func cloneSignal(signal Signal) Signal {
 		Conversation:  cloneStringSlice(signal.Conversation),
 		Metadata:      cloneStringSlice(signal.Metadata),
 		InputModality: cloneStringSlice(signal.InputModality),
+		Agent:         cloneStringSlice(signal.Agent),
 		Decision:      cloneStringSlice(signal.Decision),
 	}
 }
@@ -605,6 +709,7 @@ func cloneRecord(record Record) Record {
 	cloned.SessionPolicy = cloneInterfaceMap(record.SessionPolicy)
 	cloned.ToolTrace = cloneToolTrace(record.ToolTrace)
 	cloned.Review = CloneReview(record.Review)
+	cloned.Agent = cloneAgentIdentity(record.Agent)
 	cloned.PIIEntities = cloneStringSlice(record.PIIEntities)
 	cloned.HallucinationSpans = cloneStringSlice(record.HallucinationSpans)
 	cloned.HallucinationSpanDetails = cloneHallucinationSpanDetails(record.HallucinationSpanDetails)
@@ -665,14 +770,25 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 	cloned.FusionQuorum = cloneFusionQuorumDiagnostics(value.FusionQuorum)
 	cloned.SelectionTrace = value.SelectionTrace.Clone()
 	cloned.Looper = cloneLooperDiagnostics(value.Looper)
+	cloned.FinalAdmission = value.FinalAdmission.Clone()
 	if value.PreparedDispatch != nil {
 		receipt := *value.PreparedDispatch
 		cloned.PreparedDispatch = &receipt
 	}
 	cloned.RequestDemandSnapshots = append([]RequestDemandSnapshot(nil), value.RequestDemandSnapshots...)
+	cloned.PassedOver = append([]PassedOverCandidate(nil), value.PassedOver...)
+	if value.HostedToolExecutor != nil {
+		executor := *value.HostedToolExecutor
+		cloned.HostedToolExecutor = &executor
+	}
+	cloned.UpstreamError = value.UpstreamError.clone()
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
+	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)
 	cloned.AppliedUnknownPolicies = cloneStringMap(value.AppliedUnknownPolicies)
+	cloned.SkippedQuestions = cloneStringMap(value.SkippedQuestions)
+	cloned.StageTimings = value.StageTimings.clone()
+	cloned.Retention = value.Retention.Clone()
 	if value.DecisionRanking != nil {
 		ranking := *value.DecisionRanking
 		cloned.DecisionRanking = &ranking

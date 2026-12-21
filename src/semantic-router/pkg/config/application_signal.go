@@ -50,12 +50,23 @@ type FactCheckRule struct {
 // predicate. A rule without labels matches nothing itself; its conditions
 // name one.
 type UserFeedbackRule struct {
-	Name        string            `yaml:"name"`
-	Description string            `yaml:"description,omitempty"`
-	Labels      []string          `yaml:"labels,omitempty"`
-	Predicate   *NumericPredicate `yaml:"predicate,omitempty"`
-	Deployment  string            `yaml:"deployment,omitempty"`
-	TimeoutMs   int               `yaml:"timeout_ms,omitempty"`
+	Name        string                `yaml:"name"`
+	Description string                `yaml:"description,omitempty"`
+	Labels      []string              `yaml:"labels,omitempty"`
+	Predicate   *NumericPredicate     `yaml:"predicate,omitempty"`
+	Input       UserFeedbackRuleInput `yaml:"input,omitempty"`
+	Deployment  string                `yaml:"deployment,omitempty"`
+	TimeoutMs   int                   `yaml:"timeout_ms,omitempty"`
+}
+
+// UserFeedbackRuleInput adds to the current user turn and the answer it
+// replies to, which a user_feedback rule always reads, the last HistoryTurns
+// earlier user instructions, and says how the state goes and how much of
+// each turn it carries (SystemOneInput).
+type UserFeedbackRuleInput struct {
+	HistoryTurns  int    `yaml:"history_turns,omitempty"`
+	Render        string `yaml:"render,omitempty" jsonschema:"enum=parts,enum=text"`
+	MaxStateBytes int    `yaml:"max_state_bytes,omitempty"`
 }
 
 // JailbreakRule matches a prompt injection or jailbreak attempt in the
@@ -83,10 +94,12 @@ type JailbreakRule struct {
 	OnUnknown string `yaml:"on_unknown,omitempty" jsonschema:"enum=match,enum=no_match"`
 }
 
-// JailbreakRuleInput adds the earlier user turns to the text a jailbreak rule
-// reads.
+// JailbreakRuleInput adds to the current user turn a jailbreak rule reads: the
+// earlier user turns, and the tool results returned in the current turn, which
+// a rule reads only when asked, as a pii rule does.
 type JailbreakRuleInput struct {
-	History bool `yaml:"history,omitempty"`
+	History     bool `yaml:"history,omitempty"`
+	ToolResults bool `yaml:"tool_results,omitempty"`
 }
 
 // SafetyRule matches harmful content in the request or, at the response
@@ -174,9 +187,15 @@ type TurnRelationRule struct {
 }
 
 // TurnRelationRuleInput is how many turns before the current one a
-// turn_relation rule reads (default 4).
+// turn_relation rule reads (default 4). HistoryTurns reads the last N
+// earlier user instructions instead of those turns, unless PreviousTurns is
+// also set; Render and MaxStateBytes say how the state goes and how much of
+// each turn it carries (SystemOneInput).
 type TurnRelationRuleInput struct {
-	PreviousTurns int `yaml:"previous_turns,omitempty"`
+	PreviousTurns int    `yaml:"previous_turns,omitempty"`
+	HistoryTurns  int    `yaml:"history_turns,omitempty"`
+	Render        string `yaml:"render,omitempty" jsonschema:"enum=parts,enum=text"`
+	MaxStateBytes int    `yaml:"max_state_bytes,omitempty"`
 }
 
 // ComplexityRule matches how difficult the request is: easy, medium or

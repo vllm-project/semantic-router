@@ -32,11 +32,17 @@ const (
 	responsesOutputReasoning responsesOutputKind = "reasoning"
 	responsesOutputTool      responsesOutputKind = "tool"
 	responsesOutputImage     responsesOutputKind = "image_generation"
+	// responsesOutputHostedTool is a hosted tool's item, such as a web search
+	// call, which streams as written.
+	responsesOutputHostedTool responsesOutputKind = "hosted_tool"
 )
 
 type responsesOutputKey struct {
 	item int
 	kind responsesOutputKind
+	// segment numbers the outputs an item's content of one kind streams into:
+	// content that resumes after its output closed starts the next one.
+	segment int
 }
 
 type responsesContentScope string
@@ -77,6 +83,7 @@ type responsesStreamEncoder struct {
 	outputIndexes          map[responsesOutputKey]int
 	outputIDs              map[responsesOutputKey]string
 	outputStarted          map[responsesOutputKey]bool
+	outputDone             map[responsesOutputKey]bool
 	toolArgumentsEmitted   map[int]int
 	itemOutputKeys         map[int][]responsesOutputKey
 	neutralItemIDs         map[int]string
@@ -90,8 +97,30 @@ type responsesStreamEncoder struct {
 	contentCitations       map[streamContentKey][]llmprotocol.Citation
 	completedOutput        map[int]json.RawMessage
 	imageProgressCompleted map[responsesOutputKey]bool
-	responseStarted        bool
-	wireSequence           uint64
+	// hostedItems is each hosted tool output's item as it started.
+	hostedItems     map[responsesOutputKey]json.RawMessage
+	responseStarted bool
+	createdAt       int64
+	// outputSegments is the latest segment of an item's outputs of one kind,
+	// keyed by the first of them; contentSegments is the segment each content
+	// block last streamed into.
+	outputSegments  map[responsesOutputKey]int
+	contentSegments map[streamContentKey]int
+	// openOutputs are the started outputs that are not done, in output order;
+	// activeOutput is the one the stream is in.
+	openOutputs     []responsesOutputKey
+	activeOutput    responsesOutputKey
+	hasActiveOutput bool
+	// heldMessage is the last completed message, whose done event waits for
+	// the next output or the end of the stream to show whether the output
+	// limit ended it.
+	heldMessage  *responsesHeldItem
+	wireSequence uint64
+}
+
+type responsesHeldItem struct {
+	outputIndex int
+	item        responsesItemWire
 }
 
 func (OpenAIResponsesCodec) NewDecoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamDecoder {
@@ -112,11 +141,14 @@ func (OpenAIResponsesCodec) NewDecoder(context llmprotocol.StreamContext, policy
 }
 
 func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
-	return &responsesStreamEncoder{
+	return newSearchTranslatingEncoder(&responsesStreamEncoder{
 		streamState:            streamState{context: context, policy: policy},
 		outputIndexes:          make(map[responsesOutputKey]int),
 		outputIDs:              make(map[responsesOutputKey]string),
 		outputStarted:          make(map[responsesOutputKey]bool),
+		outputDone:             make(map[responsesOutputKey]bool),
+		outputSegments:         make(map[responsesOutputKey]int),
+		contentSegments:        make(map[streamContentKey]int),
 		toolArgumentsEmitted:   make(map[int]int),
 		itemOutputKeys:         make(map[int][]responsesOutputKey),
 		neutralItemIDs:         make(map[int]string),
@@ -129,7 +161,8 @@ func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy
 		contentCitations:       make(map[streamContentKey][]llmprotocol.Citation),
 		completedOutput:        make(map[int]json.RawMessage),
 		imageProgressCompleted: make(map[responsesOutputKey]bool),
-	}
+		hostedItems:            make(map[responsesOutputKey]json.RawMessage),
+	}, llmprotocol.OpenAIResponsesV1)
 }
 
 type responsesEventWire struct {
@@ -207,11 +240,11 @@ func (decoder *responsesStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		return nil, nil, err
 	}
 	frames, err := decoder.framer.Push(chunk)
-	if err != nil {
-		return nil, nil, err
-	}
 	var events []llmprotocol.Event
 	var diagnostics llmprotocol.Diagnostics
+	// The framer hands back the frames it accepted before the read hit the
+	// frame limit; decode them and deliver them with the error, like a split
+	// read would.
 	for _, frame := range frames {
 		decoded, frameDiagnostics, decodeErr := decoder.pushFrame(frame)
 		events = append(events, decoded...)
@@ -219,6 +252,9 @@ func (decoder *responsesStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		if decodeErr != nil {
 			return events, diagnostics, decodeErr
 		}
+	}
+	if err != nil {
+		return events, diagnostics, err
 	}
 	return events, diagnostics, nil
 }
@@ -424,6 +460,8 @@ func (decoder *responsesStreamDecoder) validateResponsesEventItemType(wire respo
 	case "response.image_generation_call.in_progress", "response.image_generation_call.generating",
 		"response.image_generation_call.partial_image", "response.image_generation_call.completed":
 		expected = "image_generation_call"
+	case "response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
+		expected = "web_search_call"
 	}
 	if expected != "" && decoder.itemTypes[*wire.OutputIndex] != expected {
 		return invalidProviderResponse(
@@ -539,6 +577,7 @@ func isSupportedResponsesEvent(eventType string) bool {
 		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
 		"response.image_generation_call.in_progress", "response.image_generation_call.generating",
 		"response.image_generation_call.partial_image", "response.image_generation_call.completed",
+		"response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed",
 		// Not in the published inventory: ChatGPT's Codex backend sends it.
 		"response.metadata":
 		return true

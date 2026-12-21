@@ -24,12 +24,17 @@ describe('config page model catalog support', () => {
   })
 
   it('resolves entrypoints without duplicating model resources per release header', () => {
-    const entrypoint = { model_names: ['vllm-sr/mom-v1-blend'], recipe: 'balance' }
+    const entrypoint = {
+      model_names: ['vllm-sr/software-engineering'],
+      recipe: 'software-engineering',
+    }
 
     expect(catalogSnapshotsForEntrypoint(catalog, entrypoint).map((item) => item.id)).toEqual([
-      'vllm-sr/mom-v1-blend',
+      'vllm-sr/software-engineering',
     ])
-    expect(preferredCatalogModelForEntrypoint(catalog, entrypoint)?.id).toBe('vllm-sr/mom-v1-blend')
+    expect(preferredCatalogModelForEntrypoint(catalog, entrypoint)?.id).toBe(
+      'vllm-sr/software-engineering',
+    )
   })
 
   it('does not mislabel a custom entrypoint as a verified built-in model', () => {
@@ -69,6 +74,7 @@ describe('effective model API format', () => {
       'responses',
       'messages',
       'images',
+      'speech',
       'systemone',
     ])
   })
@@ -124,9 +130,18 @@ describe('effective model API format', () => {
     expect(effectiveModelAPIFormat({ ...model, backend_refs: [] }, catalog).error).toMatch(
       /backend/,
     )
-    expect(effectiveModelAPIFormat({ ...model, api_format: 'speech' }, catalog).error).toMatch(
-      /Unsupported/,
-    )
+    expect(
+      effectiveModelAPIFormat({ ...model, api_format: 'not-an-api' as 'speech' }, catalog).error,
+    ).toMatch(/Unsupported/)
+    expect(
+      effectiveModelAPIFormat({ ...model, api_format: 'speech' }, fixture([chat])).error,
+    ).toMatch(/cannot create/)
+    const speaking = fixture(['openai/audio-speech@1'])
+    speaking.providers[0].protocols = ['openai/audio-speech@1']
+    speaking.providers[0].supported_operations = ['openai/audio-speech@1#create']
+    expect(effectiveModelAPIFormat({ ...model, api_format: 'speech' }, speaking)).toEqual({
+      format: 'speech',
+    })
     const noCreate = fixture([chat])
     noCreate.providers[0].supported_operations = []
     expect(effectiveModelAPIFormat(model, noCreate).error).toMatch(/cannot create/)

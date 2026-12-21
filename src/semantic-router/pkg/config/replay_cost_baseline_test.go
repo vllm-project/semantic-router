@@ -176,6 +176,12 @@ func TestModelsOnAClaudeOrChatGPTLoginTakeTheirListPrice(t *testing.T) {
         - {name: chatgpt, endpoint: "https://chatgpt.com/backend-api/codex", provider: openai, auth: {credential: caller}}`,
 			want: ModelPricing{Currency: "USD", PromptPer1M: 5, CompletionPer1M: 30, CachedInputPer1M: 0.5},
 		},
+		"terra native ID after promotion to a card": {
+			model: `provider_model_id: gpt-6.1-terra
+      backend_refs:
+        - {name: openai, provider: openai, auth: {credential: caller}}`,
+			want: ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 5, CachedInputPer1M: 0.05, CacheWritePer1M: rate(1.25)},
+		},
 		// A model ID with only a price list entry, no card.
 		"chatgpt price list": {
 			model: `provider_model_id: gpt-6.1-sol
@@ -327,5 +333,27 @@ func TestRouterReplayCostBaselineModelSurvivesCanonicalExport(t *testing.T) {
 	// as the operator's pricing.
 	if provenance, priced := reloaded.ModelPricingProvenance("astra"); !priced || !provenance.CatalogListPrice {
 		t.Fatalf("exported astra provenance = %+v, %v", provenance, priced)
+	}
+}
+
+// The Dashboard validates a configuration's global block alone, with no
+// providers.models in scope (resolveTransportGlobal builds version + global).
+// A cost_baseline_model names a providers.models entry, a cross-section
+// reference the whole config resolves, so the global-only parse must defer it
+// to the whole-config load, not reject a model it cannot see. The whole
+// config, which has the models, still rejects a baseline that names none.
+func TestCostBaselineModelDefersWhenNoModelsAreInScope(t *testing.T) {
+	globalOnly := []byte("version: v0.5\n" +
+		"global:\n" +
+		"  plugins:\n" +
+		"    - type: router_replay\n" +
+		"      configuration:\n" +
+		"        cost_baseline_model: astra\n")
+	if _, err := ParseGlobalYAMLBytesWithoutEnvExpansion(globalOnly); err != nil {
+		t.Fatalf("global-only parse rejected a cost_baseline_model it cannot resolve: %v", err)
+	}
+	if _, err := ParseYAMLBytes(costBaselineDocument("missing")); err == nil ||
+		!strings.Contains(err.Error(), `"missing" is not a configured model`) {
+		t.Fatalf("whole-config load must still reject a missing baseline: %v", err)
 	}
 }

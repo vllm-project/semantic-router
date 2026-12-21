@@ -7,7 +7,7 @@ import (
 
 func validateProjectionContracts(cfg *RouterConfig) (err error) {
 	defer func() { err = cfg.inRecipe(err) }()
-	if err := validateProjectionPartitions(cfg); err != nil {
+	if err = validateProjectionPartitions(cfg); err != nil {
 		return err
 	}
 	scoreNames, err := validateProjectionScores(cfg)
@@ -262,6 +262,12 @@ func validateProjectionScoreInput(
 	if strings.EqualFold(input.Type, SignalTypeProjection) {
 		return validateProjectionInputProjectionRef(scoreName, input, outputToSource)
 	}
+	if strings.EqualFold(input.Type, ProjectionInputImageFeatures) {
+		if IsImageFeatureProjectionInput(input.Name, input.ValueSource) {
+			return nil
+		}
+		return fmt.Errorf("projections.scores[%q]: image_features requires blur or edge_density and value_source raw", scoreName)
+	}
 	if strings.EqualFold(input.Type, SignalTypeSystemOne) {
 		if err := validateSystemOneProjectionInput(cfg, scoreName, input); err != nil {
 			return err
@@ -394,6 +400,7 @@ func projectionDeclaredSignals(cfg *RouterConfig) map[string]map[string]struct{}
 		SignalTypeConversation:  collectConversationRuleNames(cfg.ConversationRules),
 		SignalTypeMetadata:      collectMetadataRuleNames(cfg.MetadataRules),
 		SignalTypeInputModality: collectInputModalityRuleNames(cfg.InputModalityRules),
+		SignalTypeAgent:         collectAgentRuleNames(cfg.AgentRules),
 		SignalTypeSystemOne:     collectSystemOneRuleNames(cfg.SystemOneRules),
 	}
 	for _, spec := range cfg.applicationRuleSpecs() {

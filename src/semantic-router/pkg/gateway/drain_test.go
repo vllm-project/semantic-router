@@ -103,8 +103,7 @@ func waitForDrainSignal(t *testing.T, signal <-chan struct{}, failure string) {
 }
 
 // A drain waits for a request in flight on every protocol a listener serves,
-// h2c too, whose connection the server's Shutdown neither waits for nor
-// closes, and ends as soon as the request does.
+// and ends as soon as the request does.
 func TestDrainWaitsForARequestInFlightOnEveryProtocol(t *testing.T) {
 	for _, protocol := range []string{"HTTP/1.1", "h2c", "HTTP/2 over TLS"} {
 		t.Run(protocol, func(t *testing.T) {
@@ -163,10 +162,11 @@ func TestDrainEndsAtItsDeadlineAndCountsTheRequestsLeft(t *testing.T) {
 				t.Fatalf("InFlight() = %d, want 2", inFlight)
 			}
 
+			// The deadline counts from begun, which the wait is measured from.
 			const deadline = 400 * time.Millisecond
-			ctx, cancel := context.WithTimeout(context.Background(), deadline)
-			defer cancel()
 			begun := time.Now()
+			ctx, cancel := context.WithDeadline(context.Background(), begun.Add(deadline))
+			defer cancel()
 			_ = server.Shutdown(ctx)
 			left := handler.Drain(ctx)
 			if waited := time.Since(begun); waited < deadline || waited > deadline+3*time.Second {
@@ -218,9 +218,9 @@ func TestShutdownSendsAGoAwayOnAnH2CConnection(t *testing.T) {
 		_ = server.Shutdown(ctx)
 		drained <- handler.Drain(ctx)
 	}()
-	for until := time.Now().Add(5 * time.Second); !cc.State().Closing; time.Sleep(10 * time.Millisecond) {
+	for until := time.Now().Add(5 * time.Second); cc.CanTakeNewRequest(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(until) {
-			t.Fatal("the h2c connection got no GOAWAY when the server began to shut down")
+			t.Fatal("the h2c connection still accepts streams after server shutdown began")
 		}
 	}
 	close(release)

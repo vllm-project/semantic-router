@@ -457,7 +457,7 @@ global:
 	if !cfg.ResponseAPI.Enabled {
 		t.Fatal("expected sparse global override to preserve default response_api.enabled=true")
 	}
-	if cfg.ResponseAPI.StoreBackend != "redis" {
+	if cfg.ResponseAPI.StoreBackend != "memory" {
 		t.Fatalf("expected response api backend to keep default, got %q", cfg.ResponseAPI.StoreBackend)
 	}
 	if cfg.ResponseAPI.TTLSeconds != 86400 {
@@ -731,6 +731,60 @@ global:
 	}
 }
 
+const configSourceDocument = `
+version: v0.5
+listeners: []
+providers:
+  defaults: {}
+recipes:
+  - name: default
+    signals: {}
+global:
+  router:
+    config_source: `
+
+// Only the exact value kubernetes starts the CRD controller, so a misspelled
+// source must not load as a file configuration.
+func TestParseYAMLBytesRefusesUnknownRouterConfigSource(t *testing.T) {
+	for _, source := range []string{"file", "kubernetes"} {
+		cfg, err := ParseYAMLBytes([]byte(configSourceDocument + source + "\n"))
+		if err != nil || string(cfg.ConfigSource) != source {
+			t.Fatalf("config_source %q: %v", source, err)
+		}
+	}
+	for _, source := range []string{"kubrenetes", "Kubernetes", "k8s"} {
+		cfg, err := ParseYAMLBytes([]byte(configSourceDocument + source + "\n"))
+		want := `global.router.config_source: "` + source + `" is not supported, use one of: file, kubernetes`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("config_source %q: error %v, want %q", source, err, want)
+		}
+		if cfg != nil {
+			t.Errorf("config_source %q: an invalid config was returned", source)
+		}
+	}
+}
+
+// A load that keeps environment references as written cannot judge a
+// config_source written as one; the Router's own load resolves it and does.
+func TestParseYAMLBytesChecksRouterConfigSourceAfterEnvExpansion(t *testing.T) {
+	document := []byte(configSourceDocument + "${VSR_TEST_CONFIG_SOURCE}\n")
+	if _, err := ParseYAMLBytesWithoutEnvExpansion(document); err != nil {
+		t.Fatalf("a load that keeps the reference refuses it: %v", err)
+	}
+
+	t.Setenv("VSR_TEST_CONFIG_SOURCE", "kubernetes")
+	cfg, err := ParseYAMLBytes(document)
+	if err != nil || cfg.ConfigSource != ConfigSourceKubernetes {
+		t.Fatalf("reference to kubernetes: %v", err)
+	}
+
+	t.Setenv("VSR_TEST_CONFIG_SOURCE", "kubrenetes")
+	want := `global.router.config_source: "kubrenetes" is not supported, use one of: file, kubernetes`
+	if _, err := ParseYAMLBytes(document); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("reference to kubrenetes: error %v, want %q", err, want)
+	}
+}
+
 func TestParseYAMLBytesParsesCanonicalLoRACatalog(t *testing.T) {
 	canonicalYAML := []byte(`
 version: v0.5
@@ -783,5 +837,41 @@ recipes:
 	}
 	if cfg.Decisions[0].ModelRefs[0].LoRAName != "sql-expert" {
 		t.Fatalf("expected lora_name to survive parse, got %q", cfg.Decisions[0].ModelRefs[0].LoRAName)
+	}
+}
+
+// A configuration written when the Responses store defaulted to Redis names
+// only the Redis server. Leaving store_backend out keeps that store; with no
+// server named, the default is memory.
+func TestResponseAPIStoreDefaultsToTheRedisServerItNames(t *testing.T) {
+	for redis, want := range map[string]string{
+		"":                                  "memory",
+		"redis: {address: redis:6379}":      "redis",
+		"redis: {cluster_addresses: [a:1]}": "redis",
+		"redis: {config_path: redis.yaml}":  "redis",
+	} {
+		cfg, err := ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - name: chat
+      provider_model_id: chat
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+          provider: vllm
+recipes:
+  - name: default
+global:
+  services:
+    response_api:
+      enabled: true
+      ` + redis + `
+`))
+		if err != nil {
+			t.Fatalf("%q: %v", redis, err)
+		}
+		if got := cfg.ResponseAPI.StoreBackend; got != want {
+			t.Errorf("%q: store_backend = %q, want %q", redis, got, want)
+		}
 	}
 }

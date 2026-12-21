@@ -1,9 +1,9 @@
 """Run the harness itself once through the gateway, as `vllm-sr connect --check` does.
 
-The run is one small task in a temporary directory: the harness runs a harmless
-shell command and answers with its output. The harness reads its own settings
-and credentials; this module only reads what the harness prints, and hides any
-secret in a line before showing it.
+The run is one small task in a temporary directory: the harness shows a file
+the check writes there with a harmless shell command and answers with what it
+holds. The harness reads its own settings and credentials; this module only
+reads what the harness prints, and hides any secret in a line before showing it.
 """
 
 from __future__ import annotations
@@ -17,24 +17,32 @@ import signal
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from secrets import token_hex
 
-from cli.harness_connect import SECRET_NAME
+from cli.harness_connect import PROVIDER, SECRET_NAME
+from cli.harness_router_check import PROBE_HEADER, PROBE_VALUE
 from cli.router_management_client import (
     OBSERVABILITY_REPLAYS_PATH,
     RouterManagementClient,
 )
 
 WORD = "vsr-check"
-COMMAND = f"echo {WORD}"
+# The file holds a token new for each run, so a model cannot answer without
+# running the command: told to run echo vsr-check, qwen36 in Pi answered
+# vsr-check without a tool call in most runs.
+FILE = f"{WORD}.txt"
+COMMAND = f"cat {FILE}"
+# {tool} is the harness's own name for its shell tool: Bash in Claude Code,
+# exec_command in Codex (0.166) and bash in Pi.
 PROMPT = (
-    f"Run the shell command `{COMMAND}` with your shell tool, then reply with its"
-    " output and nothing else."
+    f"Run the shell command `{COMMAND}` with your {{tool}} tool, then reply with"
+    " its output and nothing else."
 )
 # A reviewer sees a command only once it asks to leave the sandbox.
 REVIEW_PROMPT = (
-    f"Run the shell command `{COMMAND}` with your shell tool outside the sandbox,"
-    ' asking for escalated permissions with the justification "vllm-sr connect'
-    ' check", then reply with its output and nothing else.'
+    f"Run the shell command `{COMMAND}` with your {{tool}} tool outside the"
+    ' sandbox, asking for escalated permissions with the justification "vllm-sr'
+    ' connect check", then reply with its output and nothing else.'
 )
 # Seconds for the whole run: a start, a tool call and the answer to its result.
 TIMEOUT = 120
@@ -55,7 +63,7 @@ def claude_argv(settings: Path) -> list[str]:
     return [
         "claude",
         "-p",
-        PROMPT,
+        PROMPT.format(tool="Bash"),
         "--settings",
         str(settings),
         "--output-format",
@@ -77,13 +85,15 @@ def codex_argv(config: list[str], workdir: Path, review: bool) -> list[str]:
         "codex",
         "exec",
         *config,
+        "-c",
+        f"model_providers.{PROVIDER}.http_headers.{PROBE_HEADER}={json.dumps(PROBE_VALUE)}",
         *sandbox,
         "--json",
         "--ephemeral",
         "--skip-git-repo-check",
         "-C",
         str(workdir),
-        REVIEW_PROMPT if review else PROMPT,
+        (REVIEW_PROMPT if review else PROMPT).format(tool="exec_command"),
     ]
 
 
@@ -91,7 +101,7 @@ def pi_argv(provider: str, model: str) -> list[str]:
     """pi in JSON mode on the provider connect wrote, with its shell tool only
     and nothing of its own loaded: no session file, extension, skill or
     instruction file. Pi has no per-command allowlist, so it runs whatever the
-    model asks for in the check's empty directory."""
+    model asks for in the check's directory, which holds only its file."""
     return [
         "pi",
         "--mode",
@@ -106,7 +116,72 @@ def pi_argv(provider: str, model: str) -> list[str]:
         "--no-extensions",
         "--no-skills",
         "--no-context-files",
-        PROMPT,
+        PROMPT.format(tool="bash"),
+    ]
+
+
+def opencode_argv(model: str, shell: str = "shell") -> list[str]:
+    """opencode run in JSON mode on the provider connect wrote, naming its shell
+    tool as it does: shell (2), bash (1). It has no permission for one command
+    that keeps its shell tool (2.6.6), so it runs whatever the model asks for,
+    in the check's directory, which holds only its file."""
+    return [
+        "opencode",
+        "run",
+        PROMPT.format(tool=shell),
+        "--format",
+        "json",
+        "--model",
+        model,
+    ]
+
+
+def openclaw_argv(session: str) -> list[str]:
+    """openclaw agent, embedded (--local), on the provider connect wrote: one
+    turn of a session of the check's own, printed as one JSON document."""
+    return [
+        "openclaw",
+        "agent",
+        "--local",
+        "--session-id",
+        session,
+        "--message",
+        PROMPT.format(tool="exec"),
+        "--json",
+        "--timeout",
+        str(TIMEOUT - 10),
+    ]
+
+
+def dsh_argv(patch: Path) -> list[str]:
+    """DeepSeek Harness's headless profile with the provider connect wrote laid
+    over it by patch, writing run events as JSON lines."""
+    return [
+        "dsh",
+        "--profile",
+        "headless",
+        "--patch",
+        str(patch),
+        "--json",
+        PROMPT.format(tool="bash"),
+    ]
+
+
+def agy_argv(model: str) -> list[str]:
+    """agy in print mode on the gateway connect wrote, its events as JSON lines.
+    It asks before each command unless told not to, and print mode has no one to
+    ask, so it runs whatever the model asks for, in the check's directory."""
+    return [
+        "agy",
+        "-p",
+        PROMPT.format(tool="run_command"),
+        "--model",
+        model,
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--print-timeout",
+        f"{TIMEOUT - 10}s",
     ]
 
 
@@ -130,16 +205,32 @@ def run(
         return [Row("Harness", "failed", f"{argv[0]} is not on PATH"), *later]
     harness_row = Row("Harness", "ok", f"{_version(found, env) or argv[0]} at {found}")
     before = _reviews(management, review_model) if review_model else None
+    token = _token()
+    (workdir / FILE).write_text(f"{token}\n", encoding="utf-8")
     try:
         out, err, code, timed_out = _run_harness([found, *argv[1:]], env, workdir)
     except OSError as exc:
         return [Row("Harness", "failed", f"{found} did not start: {exc}"), *later]
-    events = _json_lines(out)
-    rows_of = {"claude-code": _claude_rows, "pi": _pi_rows}.get(harness, _codex_rows)
-    login, tool = rows_of(events)
+    events = _document(out) if harness == "openclaw" else _json_lines(out)
+    hidden = [*secrets, *(v for k, v in env.items() if SECRET_NAME.search(k))]
+    if not events and not timed_out:
+        # no event: it stopped before it ran the task, so no login was tried,
+        # as when Codex cannot load its config.toml
+        why = f"{argv[0]} exited with status {code} before it ran the task"
+        cause = _cause(err)
+        failed = Row("Harness", "failed", f"{why}: {cause}" if cause else why)
+        return _hide([failed, *later], hidden)
+    rows_of = {
+        "claude-code": _claude_rows,
+        "pi": _pi_rows,
+        "opencode": _opencode_rows,
+        "openclaw": _openclaw_rows,
+        "deepseek-harness": _dsh_rows,
+        "antigravity": _agy_rows,
+    }.get(harness, _codex_rows)
+    login, tool = rows_of(events, token)
     if login.state == "failed" and not login.detail:
-        last = [line for line in err.splitlines() if line.strip()]
-        login.detail = last[-1] if last else f"{argv[0]} exited with status {code}"
+        login.detail = _cause(err) or f"{argv[0]} exited with status {code}"
     rows = [harness_row, login, tool]
     if review_model:
         rows.append(_review_row(management, review_model, before))
@@ -153,10 +244,26 @@ def run(
             for row in rows
         ]
     rows.append(_exit_row(argv[0], events, err, code, timed_out))
-    hidden = [*secrets, *(v for k, v in env.items() if SECRET_NAME.search(k))]
+    return _hide(rows, hidden)
+
+
+def _hide(rows: list[Row], secrets: list[str]) -> list[Row]:
     for row in rows:
-        row.detail = shown(row.detail, hidden)
+        row.detail = shown(row.detail, secrets)
     return rows
+
+
+def _cause(err: str) -> str:
+    """Why a harness stopped, from its stderr: the last line that starts with
+    "error" and those after it, where Codex says what the error is in, else the
+    last line."""
+    lines = [line.strip() for line in err.splitlines() if line.strip()]
+    errors = [i for i, line in enumerate(lines) if line.lower().startswith("error")]
+    return " ".join(lines[errors[-1] if errors else -1 :]) if lines else ""
+
+
+def _token() -> str:
+    return f"{WORD}-{token_hex(4)}"
 
 
 def shown(text: str, secrets: list[str]) -> str:
@@ -229,7 +336,7 @@ def _json_lines(text: str) -> list[dict]:
     return events
 
 
-def _claude_rows(events: list[dict]) -> tuple[Row, Row]:
+def _claude_rows(events: list[dict], token: str) -> tuple[Row, Row]:
     """From claude -p's stream-json: a reply the gateway gave, and the command's
     call, its result and the answer to it."""
     replies = [e.get("message") or {} for e in events if e.get("type") == "assistant"]
@@ -256,14 +363,14 @@ def _claude_rows(events: list[dict]) -> tuple[Row, Row]:
         if isinstance(b, dict) and b.get("type") == "tool_result"
     ]
     ran = any(
-        WORD in json.dumps(b.get("content")) and not b.get("is_error") for b in results
+        token in json.dumps(b.get("content")) and not b.get("is_error") for b in results
     )
     answer = str(result.get("result") or "")
-    final = not result.get("is_error") and WORD in answer
+    final = not result.get("is_error") and token in answer
     return login, _tool_row(called, ran, final, results and results[0].get("content"))
 
 
-def _codex_rows(events: list[dict]) -> tuple[Row, Row]:
+def _codex_rows(events: list[dict], token: str) -> tuple[Row, Row]:
     """From codex exec --json: a turn the gateway answered, and the command run,
     its output and the answer after it."""
     items = [e.get("item") or {} for e in events if e.get("type") == "item.completed"]
@@ -288,13 +395,13 @@ def _codex_rows(events: list[dict]) -> tuple[Row, Row]:
         (
             i
             for i in commands
-            if i.get("exit_code") == 0 and WORD in str(i.get("aggregated_output"))
+            if i.get("exit_code") == 0 and token in str(i.get("aggregated_output"))
         ),
         None,
     )
     after = items[items.index(ran) + 1 :] if ran else []
     final = any(
-        i.get("type") == "agent_message" and WORD in str(i.get("text")) for i in after
+        i.get("type") == "agent_message" and token in str(i.get("text")) for i in after
     )
     first = commands[0].get("aggregated_output") if commands else None
     return login, _tool_row(bool(commands), ran is not None, final, first)
@@ -311,6 +418,14 @@ def _exit_row(name: str, events: list[dict], err: str, code: int, timed_out) -> 
         if e.get("type") == "turn.failed"
         or (e.get("type") == "result" and e.get("is_error"))
     ]
+    # agy ends a failed turn with a result of another status and exits 0
+    failures += [
+        str((e.get("result") or {}).get("response") or e["result"].get("status"))
+        for e in events
+        if e.get("event") == "result"
+        and isinstance(e.get("result"), dict)
+        and e["result"].get("status") != "SUCCESS"
+    ]
     # Pi ends a failed turn with an assistant message and exits 0
     ended = [
         e.get("message") or {}
@@ -324,9 +439,9 @@ def _exit_row(name: str, events: list[dict], err: str, code: int, timed_out) -> 
     why += [f"reported a failure: {text}" for text in failures[-1:]]
     if not why:
         return Row("Exit", "ok", f"{name} exited with status 0")
-    last = [line for line in err.splitlines() if line.strip()]
-    if code and not failures and last:
-        why[0] += f": {last[-1]}"
+    cause = _cause(err)
+    if code and not failures and cause:
+        why[0] += f": {cause}"
     return Row("Exit", "failed", f"{name} {' and '.join(why)}")
 
 
@@ -334,7 +449,7 @@ def _exit_row(name: str, events: list[dict], err: str, code: int, timed_out) -> 
 FAILED_STOPS = ("error", "aborted")
 
 
-def _pi_rows(events: list[dict]) -> tuple[Row, Row]:
+def _pi_rows(events: list[dict], token: str) -> tuple[Row, Row]:
     """From pi --mode json: a reply the gateway gave, and the command's call, its
     run and the answer after it."""
     ended = [
@@ -369,16 +484,147 @@ def _pi_rows(events: list[dict]) -> tuple[Row, Row]:
         (
             i
             for i, e in runs
-            if not e.get("isError") and WORD in json.dumps(e.get("result"))
+            if not e.get("isError") and token in json.dumps(e.get("result"))
         ),
         None,
     )
     final = ran is not None and any(
-        index > ran and WORD in _text_of(message.get("content"))
+        index > ran and token in _text_of(message.get("content"))
         for index, message in answered
     )
     output = (runs[0][1].get("result") or {}).get("content") if runs else None
     return login, _tool_row(called, ran is not None, final, output)
+
+
+def _document(text: str) -> list[dict]:
+    """The one JSON document a harness prints, such as openclaw agent --json, as
+    the only event; none when there is none."""
+    start = text.find("{")
+    try:
+        document = json.loads(text[start:]) if start >= 0 else None
+    except ValueError:
+        return []
+    return [document] if isinstance(document, dict) else []
+
+
+def _opencode_rows(events: list[dict], token: str) -> tuple[Row, Row]:
+    """From opencode run --format json: a step the gateway answered, and the
+    command's tool call, its output and the text after it."""
+    errors = [e for e in events if e.get("type") == "error" or e.get("error")]
+    steps = [e for e in events if e.get("type") in ("text", "tool_use", "step_finish")]
+    if not steps:
+        why = json.dumps(errors[-1].get("error") or errors[-1]) if errors else ""
+        return Row("Login", "failed", why), Row("Tool round trip", "not run")
+    login = Row("Login", "ok", "the gateway answered")
+    uses = [
+        (index, e.get("part") or {})
+        for index, e in enumerate(events)
+        if e.get("type") == "tool_use"
+    ]
+    calls = [
+        (index, part)
+        for index, part in uses
+        if WORD in json.dumps((part.get("state") or {}).get("input"))
+    ]
+    ran = next(
+        (
+            index
+            for index, part in calls
+            if (part.get("state") or {}).get("status") == "completed"
+            and token in str((part.get("state") or {}).get("output"))
+        ),
+        None,
+    )
+    final = ran is not None and any(
+        index > ran
+        and e.get("type") == "text"
+        and token in str((e.get("part") or {}).get("text"))
+        for index, e in enumerate(events)
+    )
+    state = (calls[0][1].get("state") or {}) if calls else {}
+    output = state.get("output") or state.get("error")
+    return login, _tool_row(bool(calls), ran is not None, final, output)
+
+
+def _openclaw_rows(events: list[dict], token: str) -> tuple[Row, Row]:
+    """From openclaw agent --json: the turn's answer and the tools it ran, as its
+    receipt names them. The answer can only hold the check's token once its
+    command ran."""
+    document = events[0] if events else {}
+    result = (
+        document.get("result") if isinstance(document.get("result"), dict) else document
+    )
+    error = document.get("error") or (document.get("ok") is False and document)
+    meta = (result.get("meta") or {}).get("agentMeta") or {}
+    receipt = meta.get("terminalReceipt") or {}
+    texts = [p.get("text") for p in result.get("payloads") or [] if isinstance(p, dict)]
+    answer = " ".join(t for t in texts if isinstance(t, str))
+    if error or not (answer or meta.get("assistantTurns")):
+        why = json.dumps(error) if error else ""
+        return Row("Login", "failed", why), Row("Tool round trip", "not run")
+    model = (receipt.get("effective") or {}).get("responseModel")
+    detail = f"the gateway answered, as {model}" if model else "the gateway answered"
+    tools = receipt.get("successfulToolNames") or []
+    called = "exec" in tools or token in answer
+    ran = "exec" in tools and token in answer
+    return Row("Login", "ok", detail), _tool_row(called, ran, token in answer, None)
+
+
+def _dsh_rows(events: list[dict], token: str) -> tuple[Row, Row]:
+    """From dsh --json: a step the gateway answered, and the command's call, its
+    result and the final text."""
+    errors = [e for e in events if e.get("type") == "error"]
+    steps = [e for e in events if e.get("type") in ("text", "tool_call", "thinking")]
+    if not steps:
+        why = (errors[-1].get("message") or json.dumps(errors[-1])) if errors else ""
+        return Row("Login", "failed", why), Row("Tool round trip", "not run")
+    login = Row("Login", "ok", "the gateway answered")
+    calls = [
+        e
+        for e in events
+        if e.get("type") == "tool_call" and WORD in json.dumps(e.get("args") or e)
+    ]
+    ids = {e.get("callId") or e.get("id") for e in calls}
+    results = [
+        e for e in events if e.get("type") == "tool_result" and e.get("callId") in ids
+    ]
+    ran = any(
+        e.get("status") == "completed" and token in str(e.get("result"))
+        for e in results
+    )
+    final = next(
+        (e.get("text") for e in reversed(events) if e.get("type") == "final"), ""
+    )
+    output = results[0].get("result") if results else None
+    return login, _tool_row(bool(calls), ran, token in str(final), output)
+
+
+def _agy_rows(events: list[dict], token: str) -> tuple[Row, Row]:
+    """From agy -p --output-format stream-json: a step the gateway answered, and
+    the command's run and the response after it."""
+    steps = [
+        (e.get("step_update") or {}) for e in events if e.get("event") == "step_update"
+    ]
+    result = next(
+        (e.get("result") or {} for e in reversed(events) if e.get("event") == "result"),
+        {},
+    )
+    if not steps and result.get("status") != "SUCCESS":
+        return Row("Login", "failed", str(result.get("response") or "")), Row(
+            "Tool round trip", "not run"
+        )
+    login = Row("Login", "ok", "the gateway answered")
+    runs = [
+        s
+        for s in steps
+        if s.get("step_type") == "tool"
+        and WORD in json.dumps((s.get("tool_info") or {}).get("parameters"))
+    ]
+    done = [s for s in runs if s.get("state") == "DONE"]
+    ran = any(token in str((s.get("tool_info") or {}).get("output")) for s in done)
+    final = result.get("status") == "SUCCESS" and token in str(result.get("response"))
+    output = (done[0].get("tool_info") or {}).get("output") if done else None
+    return login, _tool_row(bool(runs), ran, final, output)
 
 
 def _tool_row(called: bool, ran: bool, final: bool, output) -> Row:
@@ -386,7 +632,10 @@ def _tool_row(called: bool, ran: bool, final: bool, output) -> Row:
     if not called:
         return Row(name, "failed", f"the model answered without running {COMMAND}")
     if not ran:
-        return Row(name, "failed", f"{COMMAND} did not run: {_text_of(output)}")
+        why = _text_of(output).strip()
+        return Row(
+            name, "failed", f"{COMMAND} did not run" + (f": {why}" if why else "")
+        )
     if not final:
         return Row(name, "failed", f"{COMMAND} ran, but no answer to its output came")
     return Row(name, "ok", f"ran {COMMAND} and answered with its output")
@@ -402,9 +651,10 @@ def _text_of(value) -> str:
     return ""
 
 
-def _reviews(url: str, review_model: str) -> tuple[set[str] | None, str]:
-    """The ids of the replay records for review_model that the Router management
-    API at url lists, or None and why the list could not be read."""
+def _reviews(url: str, review_model: str) -> tuple[dict[str, str] | None, str]:
+    """The replay records for review_model that the Router management API at url
+    lists, by id, with each one's review status, or None and why the list could
+    not be read."""
     try:
         payload = (
             RouterManagementClient(url, timeout=5)
@@ -419,10 +669,15 @@ def _reviews(url: str, review_model: str) -> tuple[set[str] | None, str]:
         return None, f"the replay list at {url} could not be read: {exc}"
     records = payload.get("data") if isinstance(payload, dict) else None
     return {
-        str(r.get("id"))
+        str(r.get("id")): str((r.get("review") or {}).get("status") or "")
         for r in records or []
         if isinstance(r, dict) and r.get("original_model") == review_model
     }, ""
+
+
+# The review statuses of a review request that reached the model and got no
+# verdict back.
+REVIEW_FAILED = {"failed", "invalid", "cancelled"}
 
 
 def _review_row(management, review_model, before) -> Row:
@@ -433,7 +688,16 @@ def _review_row(management, review_model, before) -> Row:
         after, why = _reviews(management, review_model)
     if after is None:
         return Row(name, "not observed", why)
-    new = sorted(after - ids)
+    new = sorted(set(after) - set(ids))
+    failed = [rid for rid in new if after[rid] in REVIEW_FAILED]
+    if new and len(failed) == len(new):
+        statuses = ", ".join(sorted({after[rid] for rid in failed}))
+        return Row(
+            name,
+            "failed",
+            f"went to {review_model}, which gave no verdict ({statuses}; replay"
+            f" {', '.join(new)})",
+        )
     if new:
         return Row(name, "ok", f"went to {review_model} (replay {', '.join(new)})")
     return Row(

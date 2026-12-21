@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
+	"github.com/vllm-project/semantic-router/dashboard/backend/recipesetup"
 	"github.com/vllm-project/semantic-router/dashboard/backend/safefetch"
 	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -29,6 +33,15 @@ type SetupStateResponse struct {
 	HasModels    bool   `json:"hasModels"`
 	HasDecisions bool   `json:"hasDecisions"`
 	CanActivate  bool   `json:"canActivate"`
+	// PublicBaseURL is the gateway address clients use, as the deployment
+	// declares it in VLLM_SR_PUBLIC_BASE_URL; omitted when it declares none.
+	PublicBaseURL string `json:"publicBaseUrl,omitempty"`
+	// PublicRequiresKey reports VLLM_SR_PUBLIC_REQUIRES_KEY: clients of the
+	// public address send an API key.
+	PublicRequiresKey bool `json:"publicRequiresKey,omitempty"`
+	// Recipe is the recipe `vllm-sr serve --recipe` started, while its models
+	// are being set up; the Router already runs it then.
+	Recipe *recipesetup.Selection `json:"recipe,omitempty"`
 }
 
 // unreadableConfigReason is used when this handler cannot decode the router
@@ -56,6 +69,14 @@ type SetupActivateResponse struct {
 	Status    string `json:"status"`
 	SetupMode bool   `json:"setupMode"`
 	Message   string `json:"message,omitempty"`
+	// GeneratedRuntimeHash is the document this activation saved, when a
+	// live-reload deployment reports it pending: the client waits for the
+	// Router to report that same hash active instead of treating an already
+	// healthy Router as serving the saved config.
+	GeneratedRuntimeHash string `json:"generated_runtime_hash,omitempty"`
+	// Warnings are the keys the save kept as written, or moved into a new key
+	// Secret entry the running pods read only when they start.
+	Warnings []routerconfig.ConfigWarning `json:"warnings,omitempty"`
 }
 
 type SetupImportRemoteRequest struct {
@@ -78,6 +99,7 @@ type setupConfigSummary struct {
 }
 
 func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) http.HandlerFunc {
+	public := publicEndpointFromEnv()
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -86,7 +108,7 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 
 		resolution := setupResolver.Resolve()
 
-		configFile, err := readSetupConfigFile(configPath)
+		facts, err := setupConfigFactsOf(configPath)
 		if err != nil {
 			// The setup state resolved, so answer rather than 500. The frontend
 			// already coerces a failed fetch to "not in setup mode" silently;
@@ -101,26 +123,70 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 				reason = unreadableConfigReason
 			}
 			writeSetupStateResponse(w, SetupStateResponse{
-				SetupMode: resolution.Active,
-				Reason:    reason,
+				SetupMode:         resolution.Active,
+				Reason:            reason,
+				ListenerPort:      listenerPortFromListenersBlock(configPath),
+				PublicBaseURL:     public.baseURL,
+				PublicRequiresKey: public.requiresKey,
+				Recipe:            resolution.Recipe,
 			})
 			return
 		}
 
-		summary := summarizeSetupConfig(&configFile.CanonicalConfig)
 		resp := SetupStateResponse{
-			SetupMode:    resolution.Active,
-			Reason:       resolution.Reason,
-			ListenerPort: firstListenerPort(configFile),
-			Models:       summary.Models,
-			Decisions:    summary.Decisions,
-			HasModels:    summary.Models > 0,
-			HasDecisions: summary.Decisions > 0,
-			CanActivate:  summary.Models > 0 && summary.Decisions > 0,
+			SetupMode:         resolution.Active,
+			Reason:            resolution.Reason,
+			ListenerPort:      facts.ListenerPort,
+			Models:            facts.Models,
+			Decisions:         facts.Decisions,
+			HasModels:         facts.Models > 0,
+			HasDecisions:      facts.Decisions > 0,
+			CanActivate:       facts.Models > 0 && facts.Decisions > 0,
+			PublicBaseURL:     public.baseURL,
+			PublicRequiresKey: public.requiresKey,
+			Recipe:            resolution.Recipe,
 		}
 
 		writeSetupStateResponse(w, resp)
 	}
+}
+
+// setupConfigFacts are what the setup state and Status read from the config
+// file: its size in models and decisions, and its first listener.
+type setupConfigFacts struct {
+	ListenerPort    int
+	ListenerAddress string
+	ListenerTLS     bool
+	Models          int
+	Decisions       int
+}
+
+// setupConfigFactsOf reads those facts from the config file, decoding and
+// summarizing a large configuration once per revision: every page load asks
+// for them before the first page renders.
+func setupConfigFactsOf(configPath string) (setupConfigFacts, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	encoded, err := configViews.get(fmt.Sprintf("setup:%x", sha256.Sum256(data)), func() ([]byte, error) {
+		configFile, decodeErr := decodeConfigDocument[setupConfigFile](data)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		summary := summarizeSetupConfig(&configFile.CanonicalConfig)
+		facts := setupConfigFacts{ListenerPort: firstListenerPort(&configFile), Models: summary.Models, Decisions: summary.Decisions}
+		if listeners := configFile.Listeners; len(listeners) > 0 {
+			facts.ListenerAddress, facts.ListenerTLS = listeners[0].Address, listeners[0].TLS != nil
+		}
+		return json.Marshal(facts)
+	})
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	var facts setupConfigFacts
+	err = json.Unmarshal(encoded, &facts)
+	return facts, err
 }
 
 func writeSetupStateResponse(w http.ResponseWriter, resp SetupStateResponse) {
@@ -253,7 +319,8 @@ func SetupActivateHandler(
 			return
 		}
 
-		if yamlData, _, err = persistConfig(configPath, yamlData); err != nil {
+		yamlData, saveWarnings, err := persistConfig(configPath, yamlData)
+		if err != nil {
 			writeConfigPersistenceError(w, err)
 			return
 		}
@@ -263,7 +330,25 @@ func SetupActivateHandler(
 			_ = json.NewEncoder(w).Encode(SetupActivateResponse{
 				Status:    "persisted",
 				SetupMode: true,
-				Message:   "Setup saved to the Kubernetes ConfigMap. Roll out Router and Envoy to activate it.",
+				Message:   "Setup saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
+				Warnings:  saveWarnings,
+			})
+			return
+		}
+		if configLiveReload() {
+			// The running Router reads the saved setup after the kubelet
+			// syncs the directory mount; the local mount still holds the
+			// previous revision, so do not parse or sync it here. The client
+			// waits for this document's hash to become active rather than
+			// treating an already-healthy Router as serving it.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(SetupActivateResponse{
+				Status:               "pending",
+				SetupMode:            true,
+				Message:              configLiveReloadPendingMessage,
+				GeneratedRuntimeHash: fmt.Sprintf("%x", sha256.Sum256(yamlData)),
+				Warnings:             saveWarnings,
 			})
 			return
 		}
@@ -296,6 +381,7 @@ func SetupActivateHandler(
 			Status:    "success",
 			SetupMode: false,
 			Message:   setupActivatedMessage(configPath),
+			Warnings:  saveWarnings,
 		}); err != nil {
 			http.Error(w, "Failed to encode response", http.StatusInternalServerError)
 		}
@@ -412,6 +498,30 @@ func firstListenerPort(configFile *setupConfigFile) int {
 		return 0
 	}
 	return configFile.Listeners[0].Port
+}
+
+// listenersBlock is the only part of the config listenerPortFromListenersBlock
+// decodes, so a config the full schema rejects (for example an older schema
+// version) still reports the port its Router will listen on.
+type listenersBlock struct {
+	Listeners []struct {
+		Port int `yaml:"port"`
+	} `yaml:"listeners"`
+}
+
+// listenerPortFromListenersBlock returns the first listener's port, or 0 when
+// the config cannot be read or declares none. Like the setup resolver, it
+// decodes one block alone and never surfaces the parser error.
+func listenerPortFromListenersBlock(configPath string) int {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return 0
+	}
+	var block listenersBlock
+	if err := yaml.Unmarshal(data, &block); err != nil || len(block.Listeners) == 0 {
+		return 0
+	}
+	return block.Listeners[0].Port
 }
 
 func buildSetupCandidateConfig(

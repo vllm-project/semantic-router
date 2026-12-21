@@ -123,6 +123,9 @@ func validateForwardedIdentityHeaders(cfg *RouterConfig) error {
 		if trimmed := strings.TrimSpace(field.name); trimmed != "" && !httpguts.ValidHeaderFieldName(trimmed) {
 			return fmt.Errorf("global.services.authz.identity.%s %q is not an HTTP header name", field.key, trimmed)
 		}
+		if err := listenerHeaderReserved("global.services.authz.identity."+field.key, field.name); err != nil {
+			return err
+		}
 	}
 	identity := cfg.Authz.Identity.HeaderNames()
 	check := func(path string, names []string) error {

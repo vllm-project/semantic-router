@@ -36,11 +36,12 @@ def _record(record_id, session, entrypoint, model, cost=None, currency="USD", **
 
 # The second record again at the top of the second page, as when a record is
 # stored between two pages of the newest-first list: it is counted once.
+DONE, FAILED = {"lifecycle_state": "completed"}, {"lifecycle_state": "failed"}
 RECORDS = [
-    _record("r1", "s1", "vllm-sr/auto", "qwen-msg", 0.00015),
-    _record("r2", "s1", "vllm-sr/auto", "qwen-msg", 0.00015),
-    _record("r2", "s1", "vllm-sr/auto", "qwen-msg", 0.00015),
-    _record("r3", "s2", "vllm-sr/review", "qwen-chat", 0.00012),
+    _record("r1", "s1", "vllm-sr/auto", "qwen-msg", 0.00015, **DONE),
+    _record("r2", "s1", "vllm-sr/auto", "qwen-msg", 0.00015, **DONE),
+    _record("r2", "s1", "vllm-sr/auto", "qwen-msg", 0.00015, **DONE),
+    _record("r3", "s2", "vllm-sr/review", "qwen-chat", 0.00012, **FAILED),
 ]
 
 AGGREGATE = {
@@ -177,7 +178,7 @@ def test_usage_summarizes_today_from_the_default_management_api(router, monkeypa
 def test_usage_rows_count_and_price_their_own_requests(router):
     # qwen-chat is the entrypoint of r1 and the selected model of r1 to r3;
     # each row adds its requests' own priced costs, Router calls included, per
-    # currency, and a Looper hop's cost belongs to the request that made it
+    # currency, and a Looper hop belongs to the request that made it
     hop = {"cost_accounting": {"unpriced_reason": "counted_in_parent"}}
     decision = {"kind": "decision_model", "calls": 1, "cost": 0.5, "currency": "usd"}
     router["records"] = [
@@ -203,14 +204,80 @@ def test_usage_rows_count_and_price_their_own_requests(router):
     models = lines[lines.index("Top models") + 1 : lines.index("Top entrypoints")]
     assert models == [
         "qwen-chat 3 requests, 4.000000 EUR, 3.500000 USD",
-        "qwen-msg 2 requests, no price",
+        "qwen-msg 1 request, no price",
     ]
     assert lines[lines.index("Top entrypoints") + 1 :] == [
-        "vllm-sr/auto 4 requests, 4.000000 EUR, 2.500000 USD, 1 with no price",
+        "vllm-sr/auto 3 requests, 4.000000 EUR, 2.500000 USD, 1 with no price",
         "qwen-chat 1 request, 1.000000 USD",
     ]
     # no aggregate per row: the rows come from the window's records
     assert not [query for _, query, _ in router["seen"] if "model" in query]
+
+
+def test_usage_counts_a_looper_request_once_with_its_hops_in_it(router):
+    # one request to a ratings decision of two models, as the Router records
+    # it: the request, which carries the hops' calls, and a record per hop
+    hop = {"cost_accounting": {"unpriced_reason": "counted_in_parent"}, **DONE}
+    calls = {"kind": "looper", "calls": 2, "unpriced_calls": 2}
+    router["records"] = [
+        _record("h1", "s1", "Ratings", "qwen-chat", **hop),
+        _record("h2", "s1", "Ratings", "premium-ref", **hop),
+        _record(
+            "p1",
+            "s1",
+            "vllm-sr/rate",
+            "premium-ref",
+            cost_accounting={"router_calls": [calls]},
+            **DONE,
+        ),
+    ]
+    lifecycle = {**AGGREGATE["lifecycle"], "completed": 3, "failed": 0}
+    router["aggregate"] = {**AGGREGATE, "record_count": 3, "lifecycle": lifecycle}
+
+    lines = _lines(_usage(router))
+    assert "Requests 1: 1 completed, 0 failed, 0 aborted" in lines
+    assert lines[lines.index("Top models") + 1 :] == [
+        "premium-ref 1 request, no price",
+        "Top entrypoints",
+        "vllm-sr/rate 1 request, no price",
+    ]
+    summary = json.loads(_usage(router, "--json").output)
+    assert summary["requests"]["total"] == summary["requests"]["completed"] == 1
+    # a row with no price has every request of it unpriced, as the text says
+    row = {"requests": 1, "spend": {}, "unpriced": 1, "refused": 0, "unanswered": 0}
+    assert summary["models"] == [{"name": "premium-ref", **row}]
+    assert summary["entrypoints"] == [{"name": "vllm-sr/rate", **row}]
+
+
+def test_usage_does_not_count_a_refused_or_unanswered_request_as_unpriced(router):
+    # the Router serves each record with its disposition, the rule its own
+    # aggregate counts by: a request it refused before any model answered and
+    # one no provider answered cost nothing; one a provider answered with an
+    # error and no usage stays unpriced
+    refused = {**FAILED, "response_status": 400, "disposition": "refused"}
+    reset = {**FAILED, "response_status": 503, "disposition": "unanswered"}
+    answered = {**FAILED, "response_status": 400, "disposition": "answered"}
+    router["records"] = [
+        _record("r1", "s1", "vllm-sr/auto", "qwen-msg", 0.0002, **DONE),
+        _record("r2", "s1", "vllm-sr/auto", "qwen-msg", **refused),
+        _record("r6", "s1", "vllm-sr/auto", "", **refused),
+        _record("r3", "s1", "vllm-sr/auto", "", **refused),
+        # a response guard's refusal of a priced answer cost what it cost
+        _record("r4", "s1", "vllm-sr/auto", "qwen-msg", 0.0002, **answered),
+        _record("r5", "s1", "vllm-sr/auto", "qwen-msg", **FAILED, response_status=502),
+        _record("r7", "s1", "vllm-sr/auto", "qwen-msg", **reset),
+        _record("r8", "s1", "vllm-sr/auto", "qwen-msg", **answered),
+    ]
+    router["aggregate"] = {**AGGREGATE, "record_count": 8}
+
+    lines = _lines(_usage(router))
+    assert lines[lines.index("Top models") + 1 :] == [
+        "qwen-msg 6 requests, 0.000400 USD, 2 with no price,"
+        " 1 refused before any model answered, 1 no provider answered",
+        "Top entrypoints",
+        "vllm-sr/auto 8 requests, 0.000400 USD, 2 with no price,"
+        " 3 refused before any model answered, 1 no provider answered",
+    ]
 
 
 def test_usage_json_reads_a_duration_window(router):
@@ -231,10 +298,30 @@ def test_usage_json_reads_a_duration_window(router):
     }
     assert summary["sessions"] == 2
     assert summary["cost"] == AGGREGATE["summary"]["by_currency"]
+    # a session of only side requests, such as a title, is no run, as Runs counts
+    title = _record(
+        "t1", "s9", "vllm-sr/auto", "qwen-msg", request_kind="session_title"
+    )
+    router["records"] = [*RECORDS, title]
+    assert json.loads(_usage(router, "--json").output)["sessions"] == 2
     assert summary["reviews"] == AGGREGATE["reviews"]
     assert summary["models"] == [
-        {"name": "qwen-msg", "requests": 2, "spend": {"USD": 0.0003}, "unpriced": 0},
-        {"name": "qwen-chat", "requests": 1, "spend": {"USD": 0.00012}, "unpriced": 0},
+        {
+            "name": "qwen-msg",
+            "requests": 2,
+            "spend": {"USD": 0.0003},
+            "unpriced": 0,
+            "refused": 0,
+            "unanswered": 0,
+        },
+        {
+            "name": "qwen-chat",
+            "requests": 1,
+            "spend": {"USD": 0.00012},
+            "unpriced": 0,
+            "refused": 0,
+            "unanswered": 0,
+        },
     ]
     assert [row["name"] for row in summary["entrypoints"]] == [
         "vllm-sr/auto",
@@ -243,8 +330,7 @@ def test_usage_json_reads_a_duration_window(router):
 
 
 def test_usage_shows_requests_in_an_unknown_state(router):
-    lifecycle = {**AGGREGATE["lifecycle"], "completed": 1, "unknown": 1}
-    router["aggregate"] = {**AGGREGATE, "lifecycle": lifecycle}
+    router["records"] = [RECORDS[0], {**RECORDS[1], "lifecycle_state": ""}, RECORDS[3]]
 
     result = _usage(router)
 

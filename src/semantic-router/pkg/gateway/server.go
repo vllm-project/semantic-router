@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c"
 	"golang.org/x/net/netutil"
 )
 
@@ -24,7 +22,7 @@ type ServerOptions struct {
 	MaxConnections int
 	// TLS, when set, serves the listener over TLS, with HTTP/2 or HTTP/1.1
 	// negotiated by ALPN. Without it the listener speaks cleartext HTTP/1.1
-	// and h2c.
+	// and prior-knowledge HTTP/2 (h2c).
 	TLS *tls.Config
 }
 
@@ -36,8 +34,8 @@ const (
 )
 
 // NewServer returns an HTTP server for handler that speaks HTTP/1.1 and,
-// like Envoy's automatic codec, HTTP/2: over cleartext (h2c), or by ALPN
-// when the listener serves TLS.
+// like Envoy's automatic codec, HTTP/2: prior-knowledge h2c over cleartext, or
+// by ALPN when the listener serves TLS.
 func NewServer(handler http.Handler, opts ServerOptions) *http.Server {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = DefaultIdleTimeout
@@ -53,14 +51,10 @@ func NewServer(handler http.Handler, opts ServerOptions) *http.Server {
 		TLSConfig:         opts.TLS,
 	}
 	if opts.TLS == nil {
-		h2 := &http2.Server{IdleTimeout: opts.IdleTimeout}
-		// Configured, the h2c connections take part in the server's Shutdown,
-		// which sends each a GOAWAY so that its client opens no new stream on
-		// it. ConfigureServer also prepares the server for TLS, which Serve
-		// would then expect.
-		_ = http2.ConfigureServer(server, h2)
-		server.TLSConfig, server.TLSNextProto = nil, nil
-		server.Handler = h2c.NewHandler(handler, h2)
+		protocols := new(http.Protocols)
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		server.Protocols = protocols
 	}
 	return server
 }

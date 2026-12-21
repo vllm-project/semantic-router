@@ -14,8 +14,13 @@ import (
 // RequestFacts carries untrusted request-envelope facts used by signal
 // extraction. Trusted identity remains owned by the authz header path.
 type RequestFacts struct {
-	Metadata map[string]string
-	Context  context.Context
+	CurrentUserImages []string // Bounded list of current-turn inline image candidates.
+	Metadata          map[string]string
+	Context           context.Context
+
+	// Agent is the agent the request belongs to, read from its harness's
+	// headers for the agent signal.
+	Agent AgentFacts
 
 	// JailbreakInput, when present, supplies role-scoped Guard content separately
 	// from the general routing text. Nil preserves flat-text classifier callers.
@@ -51,6 +56,11 @@ type RequestFacts struct {
 	Turns  []ConversationTurn
 	Images []string
 	Videos []string
+
+	// SessionMemory is the summary of the session's tasks the Router
+	// remembers, rendered for this request only; systemone rules that read
+	// input.session_memory read it.
+	SessionMemory string
 }
 
 // InputModalityFacts counts content parts per input modality across the
@@ -61,6 +71,7 @@ type InputModalityFacts struct {
 	ImageContentCount int
 	AudioContentCount int
 	VideoContentCount int
+	FileContentCount  int
 }
 
 func (c *Classifier) evaluateMetadataSignal(

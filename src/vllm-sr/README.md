@@ -120,8 +120,8 @@ ingress or port-forwarded gateway. It is not the Router management API used by
 
 The CLI reads canonical v0.3 YAML with
 `version/listeners/providers/routing/global`. Author a file directly, start
-from a [maintained Recipe](../../config/recipes/README.md), or fork a bundled
-virtual model.
+from a [routing recipe](../../recipes/README.md) (`vllm-sr serve --recipe <id>`
+or `vllm-sr recipe export <id>`), or fork a bundled virtual model.
 
 ```bash
 vllm-sr config validate --config config.yaml
@@ -171,8 +171,8 @@ vllm-sr serve --config recipe.yaml --recipe-env PROVIDER_API_KEY
 
 ## Connect Models and build Mixture-of-Models
 
-Run `vllm-sr serve`, connect provider Models in Dashboard, then open **Build →
-Mixture-of-Models** and create a model from a built-in or configured Recipe by
+Run `vllm-sr serve`, connect provider Models in Dashboard, then open
+**Routing → Recipes** and create a model from a built-in or configured Recipe by
 assigning Models to its decisions. Dashboard keeps provider connection details
 separate from reusable routing policy and exposes the published names through
 `/v1/models`.

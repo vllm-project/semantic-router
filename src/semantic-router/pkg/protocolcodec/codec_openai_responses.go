@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -22,7 +23,7 @@ func (OpenAIResponsesCodec) Capabilities() llmprotocol.CapabilitySet {
 		llmprotocol.CapabilityReasoningEffort, llmprotocol.CapabilityRequestMetadata,
 		llmprotocol.CapabilityRequestStorage, llmprotocol.CapabilityAutomaticStorage,
 		llmprotocol.CapabilityConversationState,
-		llmprotocol.CapabilityTextVerbosity,
+		llmprotocol.CapabilityTextVerbosity, llmprotocol.CapabilityServerTools,
 	)
 }
 
@@ -140,9 +141,22 @@ type responsesItemWire struct {
 	Phase            json.RawMessage `json:"phase,omitempty"`
 	EncryptedContent json.RawMessage `json:"encrypted_content,omitempty"`
 	Result           *string         `json:"result,omitempty"`
+	Action           json.RawMessage `json:"action,omitempty"`
+	// The settings an image generation item reports beside its result. A
+	// history item reaches the backend without them, as the API takes it.
+	Background    json.RawMessage `json:"background,omitempty"`
+	OutputFormat  json.RawMessage `json:"output_format,omitempty"`
+	Quality       json.RawMessage `json:"quality,omitempty"`
+	RevisedPrompt json.RawMessage `json:"revised_prompt,omitempty"`
+	Size          json.RawMessage `json:"size,omitempty"`
+	// raw is a hosted tool's item as written, which it encodes as.
+	raw json.RawMessage
 }
 
 func (wire responsesItemWire) MarshalJSON() ([]byte, error) {
+	if len(wire.raw) > 0 {
+		return wire.raw, nil
+	}
 	type itemAlias responsesItemWire
 	body, err := json.Marshal(itemAlias(wire))
 	if err != nil {
@@ -231,11 +245,13 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if err := decodeWire(body, &wire, policy); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
+	dropped := dropNoOpRequestFields(map[string]*json.RawMessage{
+		"service_tier": &wire.ServiceTier, "safety_identifier": &wire.SafetyIdentifier,
+	})
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"background": wire.Background, "context_management": wire.ContextManagement,
 		"max_tool_calls": wire.MaxToolCalls, "moderation": wire.Moderation, "prompt": wire.Prompt,
-		"prompt_cache_retention": wire.PromptCacheRetention,
-		"prompt_cache_options":   wire.PromptCacheOptions, "safety_identifier": wire.SafetyIdentifier,
+		"prompt_cache_options": wire.PromptCacheOptions, "safety_identifier": wire.SafetyIdentifier,
 		"service_tier": wire.ServiceTier,
 		"top_logprobs": wire.TopLogprobs,
 	}); err != nil {
@@ -245,6 +261,7 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
+	appendNoOpFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, dropped)
 	if wire.MaxOutputTokens != nil && *wire.MaxOutputTokens < 16 {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, llmprotocol.NewError(
 			llmprotocol.ErrorInvalidRequest,
@@ -258,6 +275,9 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
 	request := decodeResponsesBaseRequest(wire, conversationID)
+	if err := decodePromptCacheRetention(wire.PromptCacheRetention, &request.PromptCacheRetention); err != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
+	}
 	sourceGeneration := request.Generation
 	if err := decodeResponsesReasoningRequest(wire.Reasoning, &request); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
@@ -271,6 +291,9 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if err := decodeResponsesTools(wire.Tools, &request, policy, &diagnostics); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
+	if err := decodeResponsesInputItemTools(&request, policy, &diagnostics); err != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
+	}
 	if err := decodeResponsesRequestOptions(wire, &request, policy); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
@@ -278,9 +301,15 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if !request.ToolNameOrigins.Flattened() {
 		request.ToolNameOrigins = nil
 	}
-	// Flattening a namespace advances request.Generation, which retires the replay
-	// claim on source bytes that still carry the namespace.
-	return request, requestEnvelope(llmprotocol.OpenAIResponsesV1, body, sourceGeneration, policy), diagnostics, nil
+	if len(dropped) > 0 {
+		request.Generation++
+	}
+	// Flattening a namespace or dropping a no-op value advances
+	// request.Generation, which retires the replay claim on source bytes that
+	// still carry them.
+	envelope := requestEnvelope(llmprotocol.OpenAIResponsesV1, body, sourceGeneration, policy)
+	envelope.ResponseRender.RequestEcho = responsesRequestEcho(wire)
+	return request, envelope, diagnostics, nil
 }
 
 // decodeResponsesDroppedFields reports client telemetry that is not model input.
@@ -308,16 +337,22 @@ func decodeResponsesInclude(raw json.RawMessage, policy llmprotocol.Policy) ([]s
 		return nil, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_include", "Responses include must be an array of strings", err)
 	}
 	for _, value := range values {
-		if value != "reasoning.encrypted_content" {
+		if value != responsesIncludeEncryptedReasoning && value != responsesIncludeSearchSources {
 			return nil, rejectUnsupportedRequestField("include", raw)
 		}
 	}
 	return values, nil
 }
 
+const (
+	responsesIncludeEncryptedReasoning = "reasoning.encrypted_content"
+	responsesIncludeSearchSources      = "web_search_call.action.sources"
+)
+
 func decodeResponsesBaseRequest(wire responsesRequestWire, conversationID string) llmprotocol.Request {
 	request := llmprotocol.Request{
-		IncludeEncryptedReasoning: responsesRequestsEncryptedReasoning(wire.Include),
+		IncludeEncryptedReasoning: responsesIncludes(wire.Include, responsesIncludeEncryptedReasoning),
+		IncludeWebSearchSources:   responsesIncludes(wire.Include, responsesIncludeSearchSources),
 		Generation:                1, Model: wire.Model, Stream: wire.Stream, Metadata: wire.Metadata,
 		EndUserID: wire.User, PreviousResponseID: wire.PreviousResponseID, ConversationID: conversationID,
 		Truncation: wire.Truncation, PromptCacheKey: wire.PromptCacheKey,
@@ -338,10 +373,14 @@ func decodeResponsesReasoningRequest(reasoning *responsesReasoningWire, request 
 	request.ReasoningEffort = reasoning.Effort
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"reasoning.mode":             reasoning.Mode,
-		"reasoning.context":          reasoning.Context,
 		"reasoning.generate_summary": reasoning.GenerateSummary,
 	}); err != nil {
 		return err
+	}
+	if len(reasoning.Context) > 0 && !bytes.Equal(bytes.TrimSpace(reasoning.Context), []byte("null")) {
+		if err := json.Unmarshal(reasoning.Context, &request.ReasoningContext); err != nil || request.ReasoningContext == "" {
+			return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_reasoning_context", "reasoning context must be auto, current_turn, or all_turns", err)
+		}
 	}
 	if len(reasoning.Summary) == 0 || bytes.Equal(bytes.TrimSpace(reasoning.Summary), []byte("null")) {
 		return nil
@@ -418,8 +457,15 @@ func decodeResponsesTool(
 	if toolType == "namespace" {
 		return decodeResponsesNamespaceTool(body, request, policy, diagnostics)
 	}
+	if llmprotocol.IsResponsesWebSearchType(toolType) {
+		request.Tools = append(request.Tools, llmprotocol.Tool{
+			Kind: llmprotocol.ToolKindServer, Name: toolType, Raw: append(json.RawMessage(nil), body...),
+			RawFormat: llmprotocol.OpenAIResponsesV1,
+		})
+		return nil
+	}
 	if toolType != "function" {
-		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "only function tools enter the model protocol", nil)
+		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "Responses tool type "+strconv.Quote(toolType)+" is unsupported; only function, custom and image_generation tools enter the model protocol", nil)
 	}
 	return decodeResponsesFunctionTool(body, request, policy, diagnostics)
 }
@@ -503,7 +549,13 @@ func decodeResponsesFunctionTool(
 		return err
 	}
 	schema := tool.Parameters
-	if len(schema) == 0 {
+	if !jsonFieldPresent(schema) {
+		// Typed clients send null for a function without arguments. Replacing
+		// it advances request.Generation, which retires the replay claim on
+		// source bytes that still carry the null.
+		if len(schema) != 0 {
+			request.Generation++
+		}
 		schema = json.RawMessage(`{"type":"object"}`)
 	}
 	request.Tools = append(request.Tools, llmprotocol.Tool{

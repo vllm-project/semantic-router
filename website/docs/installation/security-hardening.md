@@ -153,7 +153,7 @@ namespace and release ownership discipline for every manually managed Secret.
 
 ### Keys saved from the Dashboard or the management API
 
-A key you enter in the Dashboard, in **Connect Models** or in a backend's
+A key you enter in the Dashboard, in **Connect model** or in a backend's
 **API key** field, never lands in the configuration, and neither does one in a
 file you apply with `vllm-sr config apply` (`PUT` or `PATCH /api/v1/config`).
 Each save moves every literal backend `api_key`, and every literal listener
@@ -161,7 +161,11 @@ Each save moves every literal backend `api_key`, and every literal listener
 reference in its place. The configuration, its history, and every version a
 rollback can restore then hold only references. Your local file is sent as it
 is and never rewritten. An environment reference such as `${OPENAI_API_KEY}`
-stays as written.
+stays as written. The configuration file a save replaces keeps its mode,
+owner and group, so a `config.yaml` you keep at mode `600` stays private. A
+writer that cannot keep the owner, such as the Dashboard's own user replacing
+a file the host user owns, writes it with mode `644`, so that owner can still
+read it.
 
 - **A local file.** The key goes into a new mode `600` file, in a directory
   created with mode `700` beside the configuration file the Router reads:
@@ -199,26 +203,43 @@ stays as written.
 - **`--gateway extproc`.** A listener's keys stay in `api_keys`, as written:
   the CLI writes them into the Envoy configuration it generates. Write them as
   `"${NAME}"` references to keep them out of the Router's configuration.
-- **Your own file, copied as written.** `vllm-sr serve`, and the fallback of
-  `vllm-sr config apply` when a change needs a restart, copy the file you give
-  them into `.vllm-sr/runtime-config.yaml` as it is, so the Router loads it at
-  its next start, and the Router's configuration history records that load.
-  No key store runs on that path, so a literal key you wrote in your own file
-  is in that copy and that history entry too, until the next Dashboard or
-  management API save moves it. Keep keys out of your own file with
+- **Your own file, copied as written.** `vllm-sr serve` copies the file you
+  give it into `.vllm-sr/runtime-config.yaml` as it is, so the Router loads it
+  at its next start, and the Router's configuration history records that load.
+  When a change needs a restart, `vllm-sr config apply` saves that copy beside
+  it, in `.vllm-sr/runtime-config.pending-restart.json`, until the next `serve`
+  moves it in. No key store runs on that path, so a literal key you wrote in
+  your own file is in those copies and that history entry too, until the next
+  Dashboard or management API save moves it. Keep keys out of your own file with
   `${NAME}` or `auth.api_key_file`.
 
 A Dashboard user without the `config.secrets.read` permission, such as the
-Write role, sees a saved key's reference but never the key. Such a user can
-save `auth.api_key_file`, or the key Secret's `VSR_KEY_` variable, only where
-the saved configuration already uses it, on the same destination (`endpoint`,
-`provider`, `protocol` and the other fields a redacted key is checked on).
-Moving that backend to another host, naming the reference from another
-backend, or naming a file the configuration does not use is refused with
-`403`, since the Router would send what it reads there. To send a key
-somewhere new, enter the key itself. A user with `config.secrets.read` can
-name any key file. A variable you wrote yourself, such as `${OPENAI_API_KEY}`,
-is not a saved key and is not checked.
+Write role, sees a reference but never what it reads, while the Router sends
+what it reads. The Router expands every variable of its environment across the
+whole document, not only a credential field, so an environment reference is a
+value the writer cannot see wherever it sits: a backend `api_key`, a store
+`password`, an `auth.api_key_env`, but also a `chat_path`, a header, a plugin
+prompt or any other string. A reference is `auth.api_key_file`,
+`auth.api_key_env` of any name, or an environment reference (`${NAME}` or
+`$NAME`, with or without a default) in any value the Router expands, anywhere
+in the configuration. Such a user can save a reference only where the saved
+configuration already uses it, on the same destination (`endpoint`,
+`provider`, `protocol` and the other fields a redacted key is checked on). A
+listener's `api_keys` and `api_key_files` check what clients send and are not
+included. Naming a new reference, moving the backend, plugin or store that
+names one to another host, or naming a file the configuration does not use is
+refused with `403`. To send a value somewhere new, enter the value itself. A
+user with `config.secrets.read` can name any reference.
+
+A Recipe package carries its own configuration, which can bind an environment
+reference the same way. Activating one makes the Router load and expand it, so
+a user without `config.secrets.read` may not activate a Recipe whose
+configuration binds any environment reference (such as a provider key in
+`auth.api_key_env`), even one an operator allowlisted with `--recipe-env`. The
+operator allowlist still bounds which names any Recipe may bind at all; this
+adds that only a secret-reading user chooses to activate a Recipe that reads a
+value with it. A Recipe that binds none activates with the Write role as
+before.
 
 ### Move an existing literal key
 
@@ -324,7 +345,8 @@ headers:
   (`global.services.authz.identity.user_id_header`).
 - **A dedicated header.** Configuration rejects a `header` that carries a
   client credential (`Authorization`, `api-key`, `x-api-key` and similar) or
-  an identity header.
+  an identity header. It also rejects `x-vsr-listener`, where an Envoy gateway
+  names its listener to the Router.
 
 #### Where it goes
 
@@ -392,7 +414,7 @@ Claude Code its Claude subscription, Codex its ChatGPT login. With
 `credential: caller` on a backend of that provider, the Router routes the
 request and presents that login in the header the client sent it in, so the
 gateway holds no key and the plan behind that login pays for the calls. The
-Dashboard's Insights record every call as for any gateway traffic.
+Dashboard's **Requests** page records every call as for any gateway traffic.
 
 ```yaml
 providers:
@@ -453,13 +475,13 @@ API: Messages for Anthropic, Responses or Chat Completions for OpenAI. A request
 that reaches a caller backend without a login, or on another provider's API, is
 answered `401` with `caller_credential_missing`, so a Claude login never reaches
 OpenAI and a ChatGPT login never reaches Anthropic. A Responses backend is sent
-`store: false`: the Router keeps response state itself, and ChatGPT's Codex
-backend refuses a request without it. The Router keeps the login and the
-`chatgpt-account-id` beside it for the request only, in memory, and sends the
-account only to OpenAI: it does not log them, and takes both out of an upstream
-error body or a stored response that echoes them. A caller backend's `401`,
-`403` or `429` speaks of one person's login or plan, so it never opens the
-circuit breaker other requests share.
+`store: false` here whatever the client sent: the Router keeps response state
+itself, and ChatGPT's Codex backend refuses a request without it. The Router
+keeps the login and the `chatgpt-account-id` beside it for the request only, in
+memory, and sends the account only to OpenAI: it does not log them, and takes
+both out of an upstream error body or a stored response that echoes them. A
+caller backend's `401`, `403` or `429` speaks of one person's login or plan, so
+it never opens the circuit breaker other requests share.
 
 A login is for its owner's own use, and the provider's terms for it apply to
 every call made with it. Anthropic documents Claude Code on a gateway with only

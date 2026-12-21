@@ -17,18 +17,25 @@ func validateGlobalRouterLearningConfig(cfg *RouterConfig) error {
 	if err := validateRouterLearningAdaptationConfig(cfg.RouterLearning.Adaptation); err != nil {
 		return err
 	}
-	if err := validateRouterLearningProtectionConfig(cfg.RouterLearning.Protection, cfg.Headers.SessionIDHeaderNames()); err != nil {
+	if err := validateRouterLearningProtectionConfig(
+		cfg.RouterLearning.Protection, cfg.Headers.SessionIDHeaderNames(), cfg.Authz.Identity.HeaderNames(),
+	); err != nil {
 		return err
 	}
-	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore)
+	if err := validateSessionPolicyConfig(cfg); err != nil {
+		return err
+	}
+	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore, cfg.SharedRedis.Configured())
 }
 
-func validateRouterLearningStateStoreConfig(cfg RouterLearningStateStoreConfig) error {
+// validateRouterLearningStateStoreConfig checks the state store; with shared,
+// a redis store without an address uses global.stores.redis.
+func validateRouterLearningStateStoreConfig(cfg RouterLearningStateStoreConfig, shared bool) error {
 	switch strings.TrimSpace(cfg.Backend) {
 	case "", "local":
 	case "redis":
-		if strings.TrimSpace(cfg.Redis.Address) == "" {
-			return fmt.Errorf("global.router.learning.state_store.redis.address is required for redis backend")
+		if strings.TrimSpace(cfg.Redis.Address) == "" && !shared {
+			return fmt.Errorf("global.router.learning.state_store.redis.address, or global.stores.redis, is required for redis backend")
 		}
 	default:
 		return fmt.Errorf(
@@ -79,18 +86,19 @@ func validateRouterLearningAdaptationConfig(cfg RouterLearningAdaptationConfig) 
 		return err
 	}
 	switch strings.TrimSpace(cfg.Strategy) {
-	case "", RouterLearningStrategyRoutingSampling:
+	case "", RouterLearningStrategyRoutingSampling, RouterLearningStrategySuccessConstrained:
 	default:
 		return fmt.Errorf(
-			"global.router.learning.adaptation.strategy must be %q, got %q",
+			"global.router.learning.adaptation.strategy must be %q or %q, got %q",
 			RouterLearningStrategyRoutingSampling,
+			RouterLearningStrategySuccessConstrained,
 			cfg.Strategy,
 		)
 	}
 	return nil
 }
 
-func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, sessionHeaders []string) error {
+func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
 	if err := validateProtectionScope(
 		"global.router.learning.protection.scope",
 		cfg.Scope,
@@ -107,7 +115,19 @@ func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, 
 	if cfg.Identity.Headers.Agent != nil && strings.TrimSpace(*cfg.Identity.Headers.Agent) == "" {
 		return fmt.Errorf("global.router.learning.protection.identity.headers.agent cannot be empty")
 	}
-	if err := validateProtectionRelease(cfg, sessionHeaders); err != nil {
+	switch cfg.Identity.Body {
+	case "", RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore:
+	default:
+		return fmt.Errorf("global.router.learning.protection.identity.body must be %q or %q, got %q",
+			RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore, cfg.Identity.Body)
+	}
+	switch cfg.Identity.Synthesize {
+	case "", RouterLearningIdentitySynthesizeNone, RouterLearningIdentitySynthesizeConversationStart:
+	default:
+		return fmt.Errorf("global.router.learning.protection.identity.synthesize must be %q or %q, got %q",
+			RouterLearningIdentitySynthesizeNone, RouterLearningIdentitySynthesizeConversationStart, cfg.Identity.Synthesize)
+	}
+	if err := validateProtectionRelease(cfg, sessionHeaders, authzIdentityHeaders); err != nil {
 		return err
 	}
 
@@ -144,7 +164,21 @@ func validateProtectionTuning(prefix string, tuning RouterLearningProtectionTuni
 	}); err != nil {
 		return err
 	}
+	if err := validateCacheEconomicsTuning(prefix+".cache_economics", tuning.CacheEconomics); err != nil {
+		return err
+	}
 	return validateProgressGateTuning(prefix+".progress_gate", tuning.ProgressGate)
+}
+
+func validateCacheEconomicsTuning(prefix string, tuning *CacheEconomicsTuning) error {
+	cfg := tuning.EffectiveConfig()
+	if cfg.CacheTTLSeconds < 1 || cfg.CacheTTLSeconds > 86400 {
+		return fmt.Errorf("%s.cache_ttl_seconds must be between 1 and 86400", prefix)
+	}
+	if cfg.DefaultRemainingTurns < 1 {
+		return fmt.Errorf("%s.default_remaining_turns must be at least 1", prefix)
+	}
+	return nil
 }
 
 // validateProgressGateTuning checks the switch-gate knobs, including the two
@@ -329,9 +363,11 @@ func isLookupTableConfigConfigured(cfg LookupTableConfig) bool {
 }
 
 // validateProtectionRelease checks the release header against the headers
-// protection reads identity from; sessionHeaders carry the session id when
-// identity.headers.session names none.
-func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeaders []string) error {
+// protection reads identity from, and against authzIdentityHeaders, the
+// headers global.services.authz.identity reads the caller from;
+// sessionHeaders carry the session id when identity.headers.session names
+// none.
+func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
 	const field = "global.router.learning.protection.release"
 	release := cfg.Release
 	if release.Header != nil {
@@ -356,6 +392,12 @@ func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeader
 			if strings.EqualFold(header, name) {
 				return fmt.Errorf("%s.header %q must differ from identity header %s", field, header, identity)
 			}
+		}
+	}
+	// The authenticator sets these on every authenticated request.
+	for _, name := range authzIdentityHeaders {
+		if strings.EqualFold(header, name) {
+			return fmt.Errorf("%s.header %q must differ from authz identity header %q (global.services.authz.identity)", field, header, name)
 		}
 	}
 	if release.MinUserTurnsBetween != nil && *release.MinUserTurnsBetween < 0 {

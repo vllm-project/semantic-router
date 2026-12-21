@@ -45,10 +45,11 @@ func redactPayload(payload any) bool {
 	}
 }
 
-// redactObjectPayload redacts a record, a list's records, and a trajectory's
-// messages and routes. A trajectory route repeats a record's route
-// diagnostics and the agent hash from its session policy, so it is redacted
-// the same way.
+// redactObjectPayload redacts a record, a list's records or runs, a
+// trajectory's messages and routes, and a run's summary and calls. A
+// trajectory route repeats a record's route diagnostics and the agent hash
+// from its session policy, and a run what its records hold, so they are
+// redacted the same way.
 func redactObjectPayload(payload map[string]any) bool {
 	changed := redactRecordMap(payload)
 	for _, list := range []struct {
@@ -56,14 +57,68 @@ func redactObjectPayload(payload map[string]any) bool {
 		redact func(map[string]any) bool
 	}{
 		{"messages", redactTrajectoryMessageMap},
-		{"data", redactRecordMap},
+		{"data", redactRecordOrRunMap},
 		{"routes", redactRouteDiagnosticsMap},
+		{"calls", redactRunCallMap},
 	} {
 		if items, ok := payload[list.field].([]any); ok && redactEach(items, list.redact) {
 			changed = true
 		}
 	}
+	if redactNestedMap(payload, "run", redactRecordOrRunMap) {
+		changed = true
+	}
 	return changed
+}
+
+func redactRecordOrRunMap(item map[string]any) bool {
+	changed := redactRecordMap(item)
+	return redactRunSummaryMap(item) || changed
+}
+
+// redactRunSummaryMap clears a run's agent hashes and the text of the
+// outcomes reported for it, keeping its tree, labels and counts. Its prompt
+// and session name are cleared with a record's fields.
+func redactRunSummaryMap(run map[string]any) bool {
+	changed := false
+	if agents, ok := run["agents"].([]any); ok && redactEach(agents, redactAgentIdentityMap) {
+		changed = true
+	}
+	outcome, _ := run["outcome"].(map[string]any)
+	if reported, ok := outcome["reported"].([]any); ok && redactEach(reported, func(item map[string]any) bool {
+		return redactOutcomes([]any{item["outcome"]})
+	}) {
+		changed = true
+	}
+	return changed
+}
+
+// redactRunCallMap clears a run call's protection and Looper reason, its
+// reported outcomes' text and its tool calls' arguments, which keep their
+// names and statuses as a record's tool trace does, and its Looper hops' too.
+func redactRunCallMap(call map[string]any) bool {
+	changed := clearStringField(call, "reason")
+	if redactOutcomes(call["outcomes"]) {
+		changed = true
+	}
+	if tools, ok := call["tool_calls"].([]any); ok && redactEach(tools, func(tool map[string]any) bool {
+		cleared := clearStringField(tool, "summary")
+		return clearStringField(tool, "arguments") || cleared
+	}) {
+		changed = true
+	}
+	if hops, ok := call["hops"].([]any); ok && redactEach(hops, redactRunCallMap) {
+		changed = true
+	}
+	return changed
+}
+
+// redactAgentIdentityMap clears the hashes of the agent ids a harness sent,
+// and what its spawning tool call asked it for.
+func redactAgentIdentityMap(agent map[string]any) bool {
+	changed := clearStringField(agent, "id")
+	changed = clearStringField(agent, "task") || changed
+	return clearStringField(agent, "parent_id") || changed
 }
 
 func redactEach(items []any, redact func(map[string]any) bool) bool {
@@ -124,6 +179,9 @@ func redactRecordMap(record map[string]any) bool {
 	if clearObjectField(record, "session_policy") {
 		changed = true
 	}
+	if redactNestedMap(record, "agent", redactAgentIdentityMap) {
+		changed = true
+	}
 	if redactNestedMap(record, "route_diagnostics", redactRouteDiagnosticsMap) {
 		changed = true
 	}
@@ -162,7 +220,7 @@ func redactReviewMap(review map[string]any) bool {
 
 func clearRecordPayloadFields(record map[string]any) bool {
 	changed := false
-	for _, field := range []string{"request_body", "response_body", "prompt", "prompt_original_sha256", "tool_definitions"} {
+	for _, field := range []string{"request_body", "response_body", "prompt", "prompt_original_sha256", "tool_definitions", "session_name"} {
 		if clearStringField(record, field) {
 			changed = true
 		}
@@ -246,12 +304,19 @@ func redactRouteDiagnosticsMap(diagnostics map[string]any) bool {
 			changed = true
 		}
 	}
-	for _, field := range []string{"annotations", "signal_errors", "looper"} {
+	for _, field := range []string{"annotations", "signal_errors", "signal_deployments", "looper"} {
 		if clearObjectField(diagnostics, field) {
 			changed = true
 		}
 	}
 	if deleteField(diagnostics, "prepared_dispatch") {
+		changed = true
+	}
+	// The status, type and code of an upstream error stay; its message is
+	// the provider's words about the request.
+	if redactNestedMap(diagnostics, "upstream_error", func(upstreamError map[string]any) bool {
+		return clearStringField(upstreamError, "message")
+	}) {
 		changed = true
 	}
 	return changed
