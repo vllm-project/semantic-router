@@ -33,6 +33,7 @@ from .fault_contract import validate_fault_schedule_entry
 from .native_output import configure as configure_output_policy
 
 MAX_PARAMETER_BYTES = 65536
+MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
 MAX_INFERENCE_CALLS = 256
 MAX_CONCURRENCY = 32
 STATELESS = "stateless"
@@ -115,6 +116,10 @@ def compact_manifest(manifest):
     if not isinstance(manifest, dict) or "dataset" not in manifest:
         return manifest
     return {key: value for key, value in manifest.items() if key != "cases"}
+
+
+def run_request_body(manifest: dict, idempotency_key: str | None = None) -> dict:
+    return {"manifest": manifest, "idempotency_key": idempotency_key}
 
 
 def catalog():

@@ -113,12 +113,17 @@ def home():
     )
 
 
-def harness_paths(benchmark):
+def harness_environment(benchmark: str) -> str:
     if (
         benchmark.startswith("legacy-")
         and benchmark.removeprefix("legacy-") in CONFIGURATIONS
     ):
-        benchmark = ENVIRONMENT
+        return ENVIRONMENT
+    return benchmark
+
+
+def harness_paths(benchmark):
+    benchmark = harness_environment(benchmark)
     spec = PACKAGES[benchmark]
     root = Path(
         os.environ.get(
