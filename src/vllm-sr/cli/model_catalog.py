@@ -58,6 +58,11 @@ from cli.model_catalog_validation import (
     _validate_manifest_security,
 )
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - native Windows stages the catalog unlocked.
+    fcntl = None  # type: ignore[assignment]
+
 __all__ = [
     "CATALOG_SCHEMA",
     "DEFAULT_CHANNEL",
@@ -517,9 +522,7 @@ def _stage_source_checkout(repository_root: Path, assets: Path) -> bool:
 
 @contextlib.contextmanager
 def _directory_lock(directory: Path) -> Iterator[None]:
-    try:
-        import fcntl
-    except ImportError:  # no flock (Windows): stage unlocked
+    if fcntl is None:
         yield
         return
     descriptor = os.open(directory, os.O_RDONLY)
