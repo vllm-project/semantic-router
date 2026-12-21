@@ -71,7 +71,11 @@ def commands(target: str, output: Path) -> list[list[str]]:
             ["make", target, f"AGENT_PLUGINS_TEST_REPORT={output / 'plugin-tests.log'}"]
         ]
     if target == "model-runtime-test":
-        return [["make", "model-runtime-install"], ["make", target]]
+        return [
+            ["make", "model-runtime-install"],
+            ["make", target],
+            ["make", "model-runtime-fresh-check"],
+        ]
     if target in {
         "vllm-sr-test",
         "harness-check",
