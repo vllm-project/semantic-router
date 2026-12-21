@@ -1,6 +1,7 @@
 // The compact data a page hands its client builder: only what the selectors, the diagram and
 // the commands read, keyed by id. Build time only.
 import { answers, byId } from "./content.js";
+import { groupOf, ruleText } from "./rules.js";
 
 const keyed = (items) => Object.fromEntries(items.filter(Boolean).map((x) => [x.id, x]));
 
@@ -48,10 +49,26 @@ function harnessCard(h) {
   };
 }
 
+// What the diagram reads of a style's setup(): each decision's binding and the step it starts on
+// (a ladder move starts on none), and the style's levels and pools.
+function diagramSetup(setup) {
+  if (!setup) return null;
+  return {
+    levels: setup.levels,
+    pools: setup.pools,
+    decisions: setup.decisions.map((d) => ({
+      name: d.name,
+      binding: d.binding,
+      steps: d.binding?.ladder ? [] : (d.steps || []).slice(0, 1).map((s) => ({ level: s.level, pool: s.pool, effort: s.effort, recommended: s.recommended })),
+    })),
+  };
+}
+
 export function routerData(content, recipe) {
   const offered = decisionModelsFor(content, recipe);
   const scores = recipe.decisionModel.scores;
   const supported = recipe.packs.supported.filter((id) => byId(content.packs, id));
+  const setups = content.setups[recipe.id] || {};
   return {
     recipe: {
       id: recipe.id,
@@ -66,11 +83,14 @@ export function routerData(content, recipe) {
       harnesses: content.harnesses.map((h) => h.id),
       prompts: recipe.prompts,
       examplePrompt: recipe.examplePrompt,
-      // What the diagram draws: each decision's rule, move and example prompts, and the ladder.
-      decisions: recipe.decisions,
+      // What the diagram draws: each decision's group, rule in words, move and example prompts,
+      // and the ladder.
+      decisions: recipe.decisions.map((d) => ({
+        name: d.name, description: d.description, move: d.move, prompts: d.prompts,
+        group: groupOf(d), rule: ruleText(d.rules, recipe.signals),
+      })),
       ladder: recipe.ladder,
       bindings: recipe.bindings,
-      signals: recipe.signals,
     },
     packs: keyed(supported.map((id) => byId(content.packs, id))),
     decisionModels: keyed(offered.all.map((dm) => ({
@@ -82,8 +102,8 @@ export function routerData(content, recipe) {
     platforms: content.taxonomy.platforms,
     harnesses: keyed(content.harnesses.map(harnessCard)),
     levels: content.taxonomy.levels,
-    // style -> compose.py's setup(): each decision's binding and steps with the style's models.
-    setups: content.setups[recipe.id] || {},
+    // style -> what the diagram reads of compose.py's setup().
+    setups: Object.fromEntries(Object.entries(setups).map(([style, s]) => [style, diagramSetup(s)])),
     // style -> harness -> whether connect's Router check passed; null when the matrix didn't run.
     connect: content.connect ? content.connect[recipe.id] || {} : null,
   };

@@ -20,8 +20,8 @@ export function diagramModel(recipe, setup, levels) {
     return {
       name: d.name,
       description: d.description,
-      group: groupOf(d),
-      rule: ruleText(d.rules, recipe.signals),
+      group: d.group || groupOf(d),
+      rule: d.rule || ruleText(d.rules, recipe.signals),
       move: d.move || null,
       prompts: d.prompts || 0,
       target,
