@@ -1,8 +1,8 @@
 """Bindings (C4+C5 template path) unit tests - sub-issue-8 §2.7 golden scenarios.
 
-All subprocess boundaries are faked (recipe builtin list/init via run_json,
-config validate via monkeypatched validate_config), so the suite is
-deterministic and platform-independent.
+The planner runs on a synthetic template in the shape recipe_template
+returns; the composer and config validate are faked where a test needs only
+the plan, and one test composes the checkout's software-engineering recipe.
 """
 
 from __future__ import annotations
@@ -14,46 +14,85 @@ from pathlib import Path
 import pytest
 import yaml
 from recipe_lab.authoring import bindings as bindings_mod
-from recipe_lab.core.contract import ContractError
+from recipe_lab.core.contract import LONG_CONTEXT_MIN_TOKENS, ContractError
 from recipe_lab.run.observe_lanes import (
     capability_satisfied,
     lane_requirements,
 )
 
 API_VERSION = "recipe-lab/v1alpha1"
+NO_NEED = {"capabilities": (), "min_context_window": None}
 
-# A small template with the shapes the golden scenarios need: three
-# single-candidate measured lanes, one unmeasured lane, one two-candidate
-# lane (frontier semantics), and an immediate lane.
+
+def _lane(group, *, capabilities=(), window=None):
+    return {
+        "immediate": False,
+        "minimum_candidates": 1,
+        "groups": [group],
+        "requirement": {
+            "capabilities": tuple(capabilities),
+            "min_context_window": window,
+        },
+    }
+
+
+# A small template with the shapes the golden scenarios need: measured lanes
+# on two levels, unmeasured lanes, a level with two positions (frontier
+# semantics), a long-context level and a vision pool.
 TEMPLATE_LANES = {
-    "code": {"algorithm": "static", "minimum_candidates": 1, "immediate": False},
-    "hard": {"algorithm": "multi_factor", "minimum_candidates": 1, "immediate": False},
-    "facts": {"algorithm": "static", "minimum_candidates": 1, "immediate": False},
-    "fast": {"algorithm": "static", "minimum_candidates": 1, "immediate": False},
-    "frontier": {"algorithm": "decision", "minimum_candidates": 2, "immediate": False},
-    "vision": {"algorithm": "static", "minimum_candidates": 1, "immediate": False},
-    "agentic": {"algorithm": "static", "minimum_candidates": 1, "immediate": False},
-    "standard": {
-        "algorithm": "multi_factor",
-        "minimum_candidates": 1,
-        "immediate": False,
-    },
-    "long_context": {
-        "algorithm": "static",
-        "minimum_candidates": 1,
-        "immediate": False,
-    },
-    "recovery": {"algorithm": "static", "minimum_candidates": 1, "immediate": False},
+    "code": _lane("strong"),
+    "hard": _lane("strong"),
+    "agentic": _lane("strong", capabilities=("tools",)),
+    "facts": _lane("fast"),
+    "fast": _lane("fast"),
+    "standard": _lane("fast"),
+    "recovery": _lane("fast"),
+    "frontier": _lane("max"),
+    "long_context": _lane("long", window=LONG_CONTEXT_MIN_TOKENS),
+    "vision": _lane("vision", capabilities=("vision",)),
+}
+
+
+def _group(kind, positions, lanes, requirement=NO_NEED):
+    return {
+        "kind": kind,
+        "positions": positions,
+        "recommended": [],
+        "requirement": requirement,
+        "lanes": lanes,
+    }
+
+
+TEMPLATE_GROUPS = {
+    "strong": _group(
+        "level",
+        1,
+        ["code", "hard", "agentic"],
+        {"capabilities": ("tools",), "min_context_window": None},
+    ),
+    "fast": _group("level", 1, ["facts", "fast", "standard", "recovery"]),
+    "max": _group("level", 2, ["frontier"]),
+    "long": _group(
+        "level",
+        1,
+        ["long_context"],
+        {"capabilities": (), "min_context_window": LONG_CONTEXT_MIN_TOKENS},
+    ),
+    "vision": _group(
+        "pool", 1, ["vision"], {"capabilities": ("vision",), "min_context_window": None}
+    ),
 }
 
 
 def fake_template():
     return {
-        "bundle": "mom-v1",
         "recipe": "balance",
+        "style": "fixture",
+        "version": "1.0.0",
         "sha256": "sha256:template",
-        "catalog_version": "latest",
-        "lanes": dict(TEMPLATE_LANES),
+        "recipes_root": "unused",
+        "lanes": copy.deepcopy(TEMPLATE_LANES),
+        "groups": copy.deepcopy(TEMPLATE_GROUPS),
     }
 
 
@@ -104,7 +143,7 @@ def write_spec(
         "attribution": {"oracle_policy": {"math": "local/model-a"}},
         "budget": {"rounds": 1, "max_minutes_per_trial": 30},
         "models": models,
-        "template": {"bundle": "mom-v1", "recipe": "balance"},
+        "template": {"recipe": "software-engineering"},
         "providers_config": "providers.yaml",
         "bootstrap": {"min_lane_cases": min_lane_cases},
     }
@@ -213,33 +252,59 @@ def write_profile(
     return profile_dir
 
 
-def fake_run_json_factory(outputs: dict[str, str]):
-    """A run_json stand-in: any `init` argv writes the canned output file."""
+def fake_compose(monkeypatch, *, recipe_extra=None, global_extra=None):
+    """The composer stand-in: each lane takes its first group's models."""
+    calls = []
 
-    def run_json(argv, *, timeout_s, what):
-        if "init" in argv:
-            out = argv[argv.index("--output") + 1]
-            Path(out).write_text(
-                outputs.get("init", "version: v0.5\n"), encoding="utf-8"
-            )
-            return {"valid": True}
-        return {"bundles": []}
+    def compose(template, bindings, providers, **kwargs):
+        calls.append({"bindings": bindings, "providers": providers, **kwargs})
+        bound = {name for names in bindings.values() for name in names}
+        recipe = {
+            "name": template["recipe"],
+            "decisions": [
+                {
+                    "name": lane,
+                    "modelRefs": [{"model": m} for m in bindings[info["groups"][0]]],
+                }
+                for lane, info in sorted(template["lanes"].items())
+                if bindings.get(info["groups"][0])
+            ],
+        }
+        recipe.update(recipe_extra or {})
+        return {
+            "version": "v0.5",
+            "providers": {"models": [dict(p) for p in providers if p["name"] in bound]},
+            "recipes": [recipe],
+            "entrypoints": [
+                {
+                    "model_names": [f"vllm-sr/{template['recipe']}"],
+                    "recipe": template["recipe"],
+                }
+            ],
+            "global": {
+                "model_catalog": {"system": {"decision_model": {"deployment": "dm"}}},
+                **(global_extra or {}),
+            },
+        }
 
-    return run_json
+    monkeypatch.setattr(bindings_mod, "compose_bound", compose)
+    monkeypatch.setattr(
+        bindings_mod,
+        "render",
+        lambda template, config: yaml.safe_dump(config, sort_keys=False),
+    )
+    monkeypatch.setattr(bindings_mod, "template_info", lambda **kwargs: fake_template())
+    return calls
 
 
-def plan(tmp_path, *, profile_dir, lam, exclude=(), spec_path=None):
+def plan(tmp_path, *, profile_dir, lam, spec_path=None, template=None):
     spec_path = spec_path or write_spec(tmp_path)
     from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     profile = json.loads((profile_dir / "profile.json").read_text(encoding="utf-8"))
     return bindings_mod.plan_bindings(
-        spec=spec,
-        profile=profile,
-        template=fake_template(),
-        lam=lam,
-        exclude=exclude,
+        spec=spec, profile=profile, template=template or fake_template(), lam=lam
     )
 
 
@@ -277,89 +342,108 @@ def test_golden_small_lambda_binds_strong_model_to_hard_lanes(tmp_path):
     assert plans["code"]["selected"] == ["local/model-b"]
     assert plans["hard"]["selected"] == ["local/model-b"]
     assert plans["fast"]["selected"] == ["local/model-a"]
-    # unmeasured lane (frontier n=0 < 20): default rule by overall score,
-    # marked untested.
+    groups = result["groups"]
+    # The strong level serves code and hard: B wins both.
+    assert groups["strong"]["selected"] == ["local/model-b"]
+    assert groups["strong"]["measured_lanes"] == ["code", "hard"]
+    # The fast level weighs facts (B +0.02) against fast (A +0.01) by cases.
+    assert groups["fast"]["selected"] == ["local/model-b"]
+    # unmeasured lane (frontier n=0 < 20): its level is ranked by the
+    # overall score, marked untested.
     assert plans["frontier"]["measured"] is False
-    assert plans["frontier"]["selected"] == ["local/model-b", "local/model-a"]
-    assert "unmeasured" in plans["frontier"]["basis"]
+    assert groups["max"]["measured"] is False
+    assert groups["max"]["selected"] == ["local/model-b", "local/model-a"]
+    assert "unmeasured" in groups["max"]["basis"]
+    assert result["bindings"]["strong"] == ["local/model-b"]
     assert result["routing_space"]["verdict"] == "route"
 
 
 def test_golden_large_lambda_rebinds_hard_to_cheapest(tmp_path):
     profile_dir = golden_profile(tmp_path)
-    # lambda = 100: 0.30 accuracy advantage (code) < 100 * (0.004-0.001) = 0.3
-    # normalized cost gap 1.0 vs 0.25 -> hard's 0.30 advantage loses to 0.75.
+    # lambda = 100: hard: A 0.55-25=-24.45 vs B 0.85-100=-99.15 -> A wins.
     result = plan(tmp_path, profile_dir=profile_dir, lam=100.0)
     plans = result["plans"]
-    # code keeps B (0.30 advantage vs 0.75 cost penalty? 0.90-100*1.0=-10 vs
-    # 0.60-100*0.25=-24.4 -> B still wins); hard: A 0.55-25=-24.45 vs B
-    # 0.85-100=-99.15 -> A wins.
     assert plans["hard"]["selected"] == ["local/model-a"]
     assert plans["fast"]["selected"] == ["local/model-a"]
+    assert result["groups"]["strong"]["selected"] == ["local/model-a"]
+    assert result["groups"]["fast"]["selected"] == ["local/model-a"]
 
 
-def test_frontier_requires_two_distinct_candidates(tmp_path):
+def test_a_level_with_two_positions_takes_two_distinct_models(tmp_path):
     profile_dir = golden_profile(tmp_path)
-    result = plan(tmp_path, profile_dir=profile_dir, lam=0.0)
-    selected = result["plans"]["frontier"]["selected"]
+    selected = plan(tmp_path, profile_dir=profile_dir, lam=0.0)["groups"]["max"][
+        "selected"
+    ]
     assert len(selected) == 2
     assert len(set(selected)) == 2
 
 
-def test_capability_filter_refuses_unsatisfied_lane_without_explicit_exclude(tmp_path):
+def test_capability_filter_refuses_a_lane_no_model_can_serve(tmp_path):
     profile_dir = golden_profile(tmp_path)
     spec_path = write_spec(tmp_path, capabilities={})
-    from recipe_lab.core.contract import ExperimentSpec
-
-    spec = ExperimentSpec.from_yaml(spec_path)
     with pytest.raises(ContractError, match="agentic"):
-        bindings_mod.plan_bindings(
-            spec=spec,
-            profile=json.loads(
-                (profile_dir / "profile.json").read_text(encoding="utf-8")
-            ),
-            template=fake_template(),
-            lam=0.0,
-        )
+        plan(tmp_path, profile_dir=profile_dir, lam=0.0, spec_path=spec_path)
 
 
-def test_capability_filter_with_explicit_exclude(tmp_path):
+def test_capability_filter_keeps_only_capable_models(tmp_path):
     profile_dir = golden_profile(tmp_path)
     spec_path = write_spec(
         tmp_path,
         capabilities={
-            "local/model-a": {
-                "vision": True,
-                "tools": True,
-                "context_window": 262144,
-            },
+            "local/model-a": {"vision": True, "tools": True, "context_window": 262144},
             "local/model-b": {"tools": True, "context_window": 262144},
         },
     )
     result = plan(tmp_path, profile_dir=profile_dir, lam=0.0, spec_path=spec_path)
-    # vision now has one eligible model (A); agentic has both.
+    # vision has one eligible model (A); agentic has both.
     assert result["plans"]["vision"]["selected"] == ["local/model-a"]
+    assert result["groups"]["vision"]["selected"] == ["local/model-a"]
     assert result["plans"]["agentic"]["measured"] is False
     assert len(result["plans"]["agentic"]["selected"]) == 1
 
 
+def test_a_group_no_model_can_serve_names_what_it_needs(tmp_path):
+    profile_dir = golden_profile(tmp_path)
+    template = fake_template()
+    template["lanes"] = {"code": template["lanes"]["code"]}
+    template["groups"] = {
+        "strong": _group(
+            "level",
+            1,
+            ["code"],
+            {"capabilities": ("vision",), "min_context_window": None},
+        )
+    }
+    spec_path = write_spec(
+        tmp_path,
+        capabilities={
+            "local/model-a": {"tools": True},
+            "local/model-b": {"tools": True},
+        },
+    )
+    with pytest.raises(ContractError, match="level 'strong' needs capabilities"):
+        plan(
+            tmp_path,
+            profile_dir=profile_dir,
+            lam=0.0,
+            spec_path=spec_path,
+            template=template,
+        )
+
+
 def test_long_context_requires_declared_window(tmp_path):
-    requirement = lane_requirements("long_context")
+    requirement = lane_requirements(fake_template(), "long_context")
     from recipe_lab.core.contract import ModelCapabilities
 
     assert not capability_satisfied(
         requirement, ModelCapabilities(context_window=131072)
     )
     assert capability_satisfied(requirement, ModelCapabilities(context_window=262144))
-    # Unlisted lanes carry no requirement.
-    assert lane_requirements("fast") == {
-        "capabilities": (),
-        "min_context_window": None,
-    }
+    # Lanes the template does not declare carry no requirement.
+    assert lane_requirements(fake_template(), "absent") == NO_NEED
 
 
-def test_tools_lane_never_binds_a_model_without_tool_capability(tmp_path):
-    # The Speed and Cost recipes route tool traffic to their `tools` lane.
+def test_a_tools_group_never_binds_a_model_without_tool_capability(tmp_path):
     # Model A scores higher there but cannot call tools: it must not be
     # picked, measured or not.
     profile_dir = write_profile(
@@ -383,21 +467,26 @@ def test_tools_lane_never_binds_a_model_without_tool_capability(tmp_path):
             "local/model-b": {"tools": True, "context_window": 262144},
         },
     )
-    from recipe_lab.core.contract import ExperimentSpec
-
-    template = {
-        "recipe": "speed",
-        "lanes": {"tools": {"immediate": False, "minimum_candidates": 1}},
+    template = fake_template()
+    template["lanes"] = {"tools": _lane("strong", capabilities=("tools",))}
+    template["groups"] = {
+        "strong": _group(
+            "level",
+            1,
+            ["tools"],
+            {"capabilities": ("tools",), "min_context_window": None},
+        )
     }
-    result = bindings_mod.plan_bindings(
-        spec=ExperimentSpec.from_yaml(spec_path),
-        profile=json.loads((profile_dir / "profile.json").read_text(encoding="utf-8")),
-        template=template,
+    result = plan(
+        tmp_path,
+        profile_dir=profile_dir,
         lam=0.0,
+        spec_path=spec_path,
+        template=template,
     )
-    plan = result["plans"]["tools"]
-    assert plan["measured"] is True
-    assert plan["selected"] == ["local/model-b"]
+    assert result["plans"]["tools"]["measured"] is True
+    assert result["plans"]["tools"]["selected"] == ["local/model-b"]
+    assert result["groups"]["strong"]["selected"] == ["local/model-b"]
 
 
 def test_no_routing_space_report_and_no_candidates(tmp_path, monkeypatch):
@@ -416,93 +505,77 @@ def test_no_routing_space_report_and_no_candidates(tmp_path, monkeypatch):
         "local/model-b": {"accuracy": 0.95, "cost_per_question": 0.004},
     }
     profile_dir = write_profile(tmp_path, lane_stats=lane_stats, overall=overall)
-    spec_path = write_spec(tmp_path, lambdas=[0.0])
     from recipe_lab.core.contract import ExperimentSpec
 
-    spec = ExperimentSpec.from_yaml(spec_path)
-    monkeypatch.setattr(bindings_mod, "template_info", lambda **kwargs: fake_template())
+    spec = ExperimentSpec.from_yaml(write_spec(tmp_path, lambdas=[0.0]))
+    calls = fake_compose(monkeypatch)
     result = bindings_mod.run_bindings(
         spec=spec,
         profile_dir=profile_dir,
         out_dir=tmp_path / "cands",
         lambdas_raw=None,
         vllm_sr_bin="unused",
-        run_json=fake_run_json_factory({}),
     )
     assert result["candidates"] == []
+    assert calls == []
     assert result["routing_space"]["verdict"] == "no_routing_space"
     assert "No benefit to routing" in result["report"]
 
 
-def test_run_bindings_generates_and_validates_candidates(tmp_path, monkeypatch):
+def test_run_bindings_composes_and_validates_candidates(tmp_path, monkeypatch):
     profile_dir = golden_profile(tmp_path)
-    spec_path = write_spec(
-        tmp_path,
-        capabilities={
-            "local/model-a": {
-                "vision": True,
-                "tools": True,
-                "context_window": 262144,
-            },
-            "local/model-b": {"tools": True, "context_window": 262144},
-        },
-        lambdas=[0.0, 100.0],
-    )
     from recipe_lab.core.contract import ExperimentSpec
 
-    spec = ExperimentSpec.from_yaml(spec_path)
-    monkeypatch.setattr(bindings_mod, "template_info", lambda **kwargs: fake_template())
-    captured: list[list[str]] = []
-
-    def run_json(argv, *, timeout_s, what):
-        captured.append(list(argv))
-        if "init" in argv:
-            out = Path(argv[argv.index("--output") + 1])
-            out.write_text("version: v0.5\n", encoding="utf-8")
-            return {"valid": True}
-        return {"bundles": []}
-
-    monkeypatch.setattr(bindings_mod, "validate_config", lambda path, bin: None)
+    spec = ExperimentSpec.from_yaml(write_spec(tmp_path, lambdas=[0.0, 100.0]))
+    calls = fake_compose(monkeypatch)
+    validated = []
+    monkeypatch.setattr(
+        bindings_mod, "validate_config", lambda path, binary: validated.append(path)
+    )
     result = bindings_mod.run_bindings(
         spec=spec,
         profile_dir=profile_dir,
         out_dir=tmp_path / "cands",
         lambdas_raw=None,
         vllm_sr_bin="fake-vllm-sr",
-        run_json=run_json,
     )
     assert [c["lambda"] for c in result["candidates"]] == [0.0, 100.0]
-    inits = [argv for argv in captured if "init" in argv]
-    assert len(inits) == 2
-    for argv in inits:
-        assert "--config" in argv and "--bindings" in argv
-        assert "--model-name" in argv
-        assert (
-            argv[argv.index("--catalog-version") + 1]
-            == result["template"]["catalog_version"]
-        )
+    assert len(calls) == 2 and len(validated) == 2
+    assert all(call["platform"] == "cpu" for call in calls)
+    # The bound models' entries come from the eval copy of providers_config.
+    eval_copy = yaml.safe_load((tmp_path / "cands" / "providers-eval.yaml").read_text())
+    assert calls[0]["providers"] == eval_copy["providers"]["models"]
     # A canonical provider config rides into the eval copy verbatim: the
     # response cache store has no switch (a decision mounts the plugin or it
     # does not), so nothing is written to turn it off.
-    eval_copy = yaml.safe_load(
-        (tmp_path / "cands" / "providers-eval.yaml").read_text(encoding="utf-8")
-    )
     original = yaml.safe_load((tmp_path / "providers.yaml").read_text(encoding="utf-8"))
     assert eval_copy == original
-    # Bindings are the raw {lane: refs} mapping init consumes.
+    # Bindings are each group's models, in order.
     bindings_doc = yaml.safe_load(
-        (tmp_path / "cands" / "bindings-lambda-0.yaml").read_text(encoding="utf-8")
+        (tmp_path / "cands" / "bindings-lambda-0.yaml").read_text()
     )
-    assert bindings_doc["frontier"][0]["model"]
-    assert bindings_doc["code"] == [{"model": "local/model-b"}]
-    # Sidecar records the template hash and the per-lane basis.
+    assert bindings_doc["strong"] == ["local/model-b"]
+    assert len(bindings_doc["max"]) == 2
+    # The candidate is the provider config serving the composed recipe.
+    candidate = yaml.safe_load(
+        (tmp_path / "cands" / "candidate-lambda-0.yaml").read_text()
+    )
+    assert candidate["listeners"] == original["listeners"]
+    assert candidate["recipes"][0]["name"] == "balance"
+    (entrypoint,) = candidate["entrypoints"]
+    assert bindings_mod.OBSERVE_MODEL_NAME in entrypoint["model_names"]
+    assert candidate["global"]["model_catalog"]["system"]["decision_model"] == {
+        "deployment": "dm"
+    }
+    # Sidecar records the template digest, each lane's and group's basis.
     sidecar = json.loads(
         (tmp_path / "cands" / "bindings-lambda-0.provenance.json").read_text(
             encoding="utf-8"
         )
     )
     assert sidecar["template"]["sha256"] == "sha256:template"
-    assert sidecar["lanes"]["frontier"]["measured"] is False
+    assert sidecar["composition"]["platform"] == "cpu"
+    assert sidecar["groups"]["max"]["measured"] is False
     assert sidecar["unmeasured_lanes"] == [
         "agentic",
         "frontier",
@@ -511,6 +584,50 @@ def test_run_bindings_generates_and_validates_candidates(tmp_path, monkeypatch):
         "standard",
         "vision",
     ]
+    assert sidecar["unmeasured_groups"] == ["long", "max", "vision"]
+
+
+def test_run_bindings_composes_the_software_engineering_recipe(tmp_path, monkeypatch):
+    """The real template and composer: every group bound, every decision served."""
+    from recipe_lab.authoring.recipe_template import template_info
+    from recipe_lab.core.contract import ExperimentSpec
+
+    template = template_info(recipe="software-engineering")
+    lane_stats = {
+        lane: {
+            "n": 50,
+            "local/model-a": {"accuracy": a, "cost_per_question": 0.001},
+            "local/model-b": {"accuracy": b, "cost_per_question": 0.004},
+        }
+        for lane, a, b in (("plan", 0.55, 0.9), ("quick", 0.85, 0.84))
+    }
+    overall = {
+        "local/model-a": {"accuracy": 0.7, "cost_per_question": 0.001},
+        "local/model-b": {"accuracy": 0.87, "cost_per_question": 0.004},
+    }
+    profile_dir = write_profile(tmp_path, lane_stats=lane_stats, overall=overall)
+    spec = ExperimentSpec.from_yaml(write_spec(tmp_path, lambdas=[0.0]))
+    monkeypatch.setattr(bindings_mod, "validate_config", lambda path, binary: None)
+    result = bindings_mod.run_bindings(
+        spec=spec,
+        profile_dir=profile_dir,
+        out_dir=tmp_path / "cands",
+        lambdas_raw=None,
+        vllm_sr_bin="unused",
+    )
+    (candidate,) = result["candidates"]
+    config = yaml.safe_load(Path(candidate["candidate"]).read_text(encoding="utf-8"))
+    (recipe,) = config["recipes"]
+    assert {d["name"] for d in recipe["decisions"]} == set(template["lanes"])
+    plan_refs = next(d for d in recipe["decisions"] if d["name"] == "plan")["modelRefs"]
+    assert plan_refs[0]["model"] == "local/model-b"
+    pictures = next(d for d in recipe["decisions"] if d["name"] == "pictures")[
+        "modelRefs"
+    ]
+    assert [ref["model"] for ref in pictures] == ["local/model-a"]
+    served = {model["name"]: model for model in config["providers"]["models"]}
+    assert served["local/model-b"]["backend_refs"][0]["endpoint"] == "127.0.0.1:9001"
+    assert result["template"]["recipe"] == "software-engineering"
 
 
 def test_lambda_above_zero_without_costs_is_rejected(tmp_path):
@@ -555,24 +672,6 @@ def test_lambda_above_zero_without_costs_is_rejected(tmp_path):
             ),
             template=fake_template(),
             lam=0.5,
-        )
-
-
-def test_unknown_exclude_lane_is_rejected(tmp_path):
-    profile_dir = golden_profile(tmp_path)
-    spec_path = write_spec(tmp_path)
-    from recipe_lab.core.contract import ExperimentSpec
-
-    spec = ExperimentSpec.from_yaml(spec_path)
-    with pytest.raises(ContractError, match="does not declare"):
-        bindings_mod.plan_bindings(
-            spec=spec,
-            profile=json.loads(
-                (profile_dir / "profile.json").read_text(encoding="utf-8")
-            ),
-            template=fake_template(),
-            lam=0.0,
-            exclude=("nonexistent-lane",),
         )
 
 
@@ -683,21 +782,11 @@ def test_routing_space_classifies_unmeasured_and_unpriced_lanes():
 
 def test_bindings_output_is_byte_stable(tmp_path, monkeypatch):
     profile_dir = golden_profile(tmp_path)
-    spec_path = write_spec(tmp_path, lambdas=[0.0])
     from recipe_lab.core.contract import ExperimentSpec
 
-    spec = ExperimentSpec.from_yaml(spec_path)
-    monkeypatch.setattr(bindings_mod, "template_info", lambda **kwargs: fake_template())
+    spec = ExperimentSpec.from_yaml(write_spec(tmp_path, lambdas=[0.0]))
+    fake_compose(monkeypatch)
     monkeypatch.setattr(bindings_mod, "validate_config", lambda path, bin: None)
-
-    def run_json(argv, *, timeout_s, what):
-        if "init" in argv:
-            Path(argv[argv.index("--output") + 1]).write_text(
-                "version: v0.5\n", encoding="utf-8"
-            )
-            return {"valid": True}
-        return {"bundles": []}
-
     digests = []
     for run in ("run1", "run2"):
         out = tmp_path / run
@@ -707,7 +796,6 @@ def test_bindings_output_is_byte_stable(tmp_path, monkeypatch):
             out_dir=out,
             lambdas_raw=None,
             vllm_sr_bin="fake-vllm-sr",
-            run_json=run_json,
         )
         # Volatile fields (absolute output paths, hash-of-paths) are excluded;
         # everything selection-relevant must be identical across runs.
@@ -716,11 +804,13 @@ def test_bindings_output_is_byte_stable(tmp_path, monkeypatch):
             "routing_space",
             "measured_lanes",
             "unmeasured_lanes",
-            "excluded_lanes",
+            "unmeasured_groups",
             "lanes",
+            "groups",
         )
         digests.append(
             (out / "bindings-lambda-0.yaml").read_bytes()
+            + (out / "candidate-lambda-0.yaml").read_bytes()
             + json.dumps(
                 {
                     k: v
@@ -755,40 +845,28 @@ def test_bindings_checks_rendered_strict_model_cards(tmp_path, monkeypatch, bad_
     if bad_card:
         del models[1][bad_card]
     providers_path.write_text(yaml.safe_dump(providers))
-    template = fake_template()
-    monkeypatch.setattr(bindings_mod, "template_info", lambda **kw: template)
-    monkeypatch.setattr(bindings_mod, "validate_config", lambda path, binary: None)
-
-    def render(argv, **kw):
-        doc = yaml.safe_load(Path(argv[argv.index("--config") + 1]).read_text())
-        assigned = yaml.safe_load(Path(argv[argv.index("--bindings") + 1]).read_text())
-        doc["recipes"] = [
-            {
-                "name": template["recipe"],
-                "candidate_requirements": {
-                    "context": "known_limits",
-                    "capabilities": "declared",
-                },
-                "decisions": [
-                    {"name": name, "modelRefs": refs} for name, refs in assigned.items()
-                ],
+    fake_compose(
+        monkeypatch,
+        recipe_extra={
+            "candidate_requirements": {
+                "context": "known_limits",
+                "capabilities": "declared",
             }
-        ]
-        Path(argv[argv.index("--output") + 1]).write_text(yaml.safe_dump(doc))
-        return {}
-
+        },
+    )
+    monkeypatch.setattr(bindings_mod, "validate_config", lambda path, binary: None)
     kwargs = {
         "spec": spec,
         "profile_dir": profile,
         "out_dir": tmp_path / "out",
         "lambdas_raw": "0",
         "vllm_sr_bin": "fixture",
-        "run_json": render,
     }
     if bad_card:
+        # The strong level binds B alone, so code and hard have no eligible model.
         with pytest.raises(ContractError) as exc:
             bindings_mod.run_bindings(**kwargs)
-        assert "frontier: 1/2 eligible" in str(exc.value)
+        assert "code: 0/1 eligible" in str(exc.value)
         assert "local/model-b" in str(exc.value)
         assert bad_card in str(exc.value)
     else:
@@ -915,21 +993,19 @@ def test_bindings_validates_and_hashes_effective_replay_store(tmp_path, monkeypa
     from recipe_lab.core.contract import ExperimentSpec, dataset_content_hash
 
     spec = ExperimentSpec.from_yaml(write_spec(tmp_path))
-    template = fake_template()
-    monkeypatch.setattr(bindings_mod, "template_info", lambda **kw: template)
-    validated = []
-
-    def render(argv, **kw):
-        doc = yaml.safe_load(Path(argv[argv.index("--config") + 1]).read_text())
-        doc["global"]["services"] = {
-            "router_replay": {
-                "enabled": True,
-                "store_backend": "postgres",
-                "ttl_seconds": 600,
+    fake_compose(
+        monkeypatch,
+        global_extra={
+            "services": {
+                "router_replay": {
+                    "enabled": True,
+                    "store_backend": "postgres",
+                    "ttl_seconds": 600,
+                }
             }
-        }
-        Path(argv[argv.index("--output") + 1]).write_text(yaml.safe_dump(doc))
-        return {}
+        },
+    )
+    validated = []
 
     def validate(path, binary):
         settings = yaml.safe_load(path.read_text())["global"]["services"][
@@ -950,7 +1026,6 @@ def test_bindings_validates_and_hashes_effective_replay_store(tmp_path, monkeypa
         out_dir=tmp_path / "out",
         lambdas_raw="0",
         vllm_sr_bin="fixture",
-        run_json=render,
     )
     sidecar = json.loads(Path(result["candidates"][0]["provenance"]).read_text())
     assert validated == [sidecar["candidate"]["sha256"]]

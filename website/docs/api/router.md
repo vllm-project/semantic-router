@@ -31,6 +31,10 @@ queries. See [Router management API](./apiserver).
 | `POST` | `/v1/systemone`, `/v1/decisions` | Native System One | Direct decision models or explicitly published native recipes on a standalone listener |
 | `GET` | `/v1/systemone/models` | Native model discovery | Lists that listener's published System One models |
 
+Model discovery returns the models visible to the caller. An empty listing
+returns `200` with `data: []` in the OpenAI response format. Catalog responses
+carry `Cache-Control: no-store`.
+
 `GET /v1/responses/{id}/input_items` includes nonempty stored `instructions` as a
 system-message item before the stored input items. Item IDs, `first_id`, and
 `last_id` remain stable across repeated reads of an unchanged stored response.
@@ -52,8 +56,8 @@ request, with each part's image as `data_base64`, to the model. On
 `/v1/systemone` a request with a failed question is answered as a whole with
 `question_failed`, the question's `question_error`, fixed `reason` and ID
 (in a batch, also its entry as `state`), while `/v1/decisions` answers each
-question in place. A model the listener does
-not publish returns `403` `model_not_allowed` with the models it does publish.
+question in place. When a model is outside the listener's grant, it returns
+`403` `model_not_allowed` and includes any model names visible to the caller.
 See [System One compatibility](../model-runtime/reference/http-api.md#system-one-compatibility)
 for assets, Box, track and long context.
 
@@ -532,6 +536,7 @@ decision, or request content:
 | `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance#when-the-decision-model-is-overloaded). |
 | `decision_unresolved` | 503 | `server_error` | A decision could not be evaluated because a signal it needs was unavailable, and its `rules.on_unknown` is `fail_request`. The `on_unknown` member of `x-vsr-trace` names the decision. |
 | `no_eligible_model` | 503 | `server_error` | The selection policy rejected every candidate model of the matched decision. |
+| `model_not_ready` | 503 | `server_error` | The request reaches a model with no backend yet: its `providers.models` entry has no `backend_refs`, as every model of a recipe started with `vllm-sr serve --recipe` has until the Dashboard's setup binds it. A request that names such a model gets this too, not `model_not_found`. The message is `the model has no backend yet; finish setup in the Dashboard, then try again`. Anthropic Messages clients get `api_error`. |
 | `image_route_required` | 400 | `invalid_request_error` | An [Images API](#images-api) request reached no decision whose output is an image. |
 | `image_generation_forbidden` | 400 | `invalid_request_error` | The matched decision answers with a generated image, and the request's `tool_choice` is `none`. |
 | `tool_selection_failed` | 503 | `server_error` | The matched decision's [tool selection](../tutorials/plugin/tools.md#selection) failed or timed out, and its `select.on_error` is `fail`. |
@@ -651,8 +656,17 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 | `GET` | `/api/v1/observability/replays/run?session_id=...` | Read one agent run as a tree of its agents and calls |
 | `GET` | `/api/v1/observability/replays/models` | List the configured models with the label the Dashboard's **Requests** page shows for each, no two alike |
 
-The runs list takes the list's filters, `limit` and `offset`; a run reads every
-recipe of its session. See
+The runs list takes the list's filters, `limit` and `offset`, and reads a
+window: `since` is a window back from now (`24h`, `90m`, `7d`, up to the
+retention) or an RFC 3339 time, read as the window back to it to the minute,
+and defaults to `24h`. Each answer comes from the window's last finished scan,
+which the Router refreshes in the background once it is 30 seconds old, so a
+read waits only when nobody has read that window yet; `refreshed_at` says when
+that scan finished and `since` where its window started. A run reads every
+recipe of its session, and comes from the Router's last read of that session,
+refreshed the same way, with its own `refreshed_at`. Of each call's tool trace
+the run reads only what the call adds to the conversation, so a long session's
+run stays quick to read. See
 [Agent runs](../tutorials/plugin/router-replay#agent-runs) for both responses
 and [Model labels](../tutorials/plugin/router-replay#model-labels) for the
 labels.

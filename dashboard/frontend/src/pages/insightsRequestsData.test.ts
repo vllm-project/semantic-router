@@ -8,6 +8,7 @@ import {
   hasAnyFilter,
   hasClientFilters,
   matchesClientFilters,
+  readInsightsTab,
   readRequestFilters,
   requestRangeSince,
   serverQuery,
@@ -16,6 +17,19 @@ import {
 } from './insightsRequestsData'
 
 const read = (query: string) => readRequestFilters(new URLSearchParams(query))
+
+describe('Requests tabs', () => {
+  it('opens the Sessions tab by its name and by the Agent runs name links still carry', () => {
+    const tab = (query: string) => readInsightsTab(new URLSearchParams(query))
+    expect(tab('tab=sessions')).toBe('sessions')
+    expect(tab('tab=runs')).toBe('sessions')
+    expect(tab('view=runs')).toBe('sessions')
+    expect(tab('tab=reviews')).toBe('reviews')
+    // the Requests tab's own grouping by session stays on the Requests tab
+    expect(tab('view=sessions')).toBe('requests')
+    expect(tab('')).toBe('requests')
+  })
+})
 
 describe('request list filters', () => {
   it('opens on the last day, and a session or a Codex turn in full', () => {
@@ -116,6 +130,8 @@ describe('the harness filter', () => {
       'cursor',
       'openclaw',
       'deepseek_harness',
+      'antigravity',
+      'pi',
       'api_client',
     ])
     expect(harnessFilterValues(null, [])[0].count).toBeUndefined()
@@ -127,5 +143,30 @@ describe('the harness filter', () => {
       { value: 'opencode', count: 0 },
       { value: 'api_client', count: 51234 },
     ])
+  })
+})
+
+describe('literal search term all', () => {
+  const write = (query: string, patch: Parameters<typeof writeRequestFilters>[1]) =>
+    writeRequestFilters(new URLSearchParams(query), patch).toString()
+
+  it('keeps the search term all in the URL and the Replay API query', () => {
+    expect(write('', { search: 'all' })).toBe('q=all')
+    expect(write('page=3', { search: 'all' })).toBe('q=all')
+    expect(read('q=all').search).toBe('all')
+    const query = new URLSearchParams(serverQuery(read(write('', { search: 'all' })), undefined))
+    expect(query.get('search')).toBe('all')
+  })
+
+  it('still clears the search when the box is emptied', () => {
+    expect(write('q=all', { search: '' })).toBe('')
+    expect(write('q=router', { search: '' })).toBe('')
+  })
+
+  it('still treats all as clearing the cache filter', () => {
+    expect(write('cache=cached', { cache: 'all' })).toBe('')
+    expect(write('q=all&cache=cached', { cache: 'all' })).toBe('q=all')
+    expect(write('q=all', { cache: 'cached' })).toBe('q=all&cache=cached')
+    expect(read(write('q=all', { cache: 'cached' })).cache).toBe('cached')
   })
 })

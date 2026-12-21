@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/vllm-project/semantic-router/e2e/pkg/helm"
@@ -34,7 +36,7 @@ func init() {
 }
 
 // testStandaloneHelmUpgrade installs the published chart with the profile's
-// values, upgrades that release in place to the source chart, and requires
+// values, upgrades that release to the source chart, and requires
 // the Router it rolls out to route a chat completion. Both charts default to
 // the development image, which the profile points at this run's Router.
 func testStandaloneHelmUpgrade(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions) (err error) {
@@ -59,7 +61,7 @@ func testStandaloneHelmUpgrade(ctx context.Context, client *kubernetes.Clientset
 
 	release.Chart = helm.SemanticRouterRelease.Chart
 	release.Version = ""
-	if err = deployer.Install(ctx, release); err != nil {
+	if err = upgradeStandaloneRouter(ctx, client, deployer, release); err != nil {
 		return fmt.Errorf("upgrade to the source chart: %w", err)
 	}
 	if err = waitForRollout(ctx, client, upgradeNamespace, upgradeRelease, 30*time.Minute); err != nil {
@@ -74,6 +76,55 @@ func testStandaloneHelmUpgrade(ctx context.Context, client *kubernetes.Clientset
 		return fmt.Errorf("after the upgrade: %w", err)
 	}
 	return reply.servedBy(standalonePrimaryModel, standaloneDefaultRoute)
+}
+
+func upgradeStandaloneRouter(ctx context.Context, client *kubernetes.Clientset, deployer *helm.Deployer, release helm.InstallOptions) error {
+	const component = "app.kubernetes.io/component"
+	deployments := client.AppsV1().Deployments(release.Namespace)
+	installed, lookupErr := deployments.Get(ctx, release.ReleaseName, metav1.GetOptions{})
+	if lookupErr != nil {
+		return lookupErr
+	}
+	if installed.Spec.Selector.MatchLabels[component] != "router" {
+		if installed.Spec.Template.Labels[component] != "router" {
+			return errors.New("published Router Pods lack the component label required for migration")
+		}
+		err := deployer.Install(ctx, release)
+		if err == nil {
+			return errors.New("upgrade unexpectedly accepted the legacy Router selector")
+		}
+		if !strings.Contains(err.Error(), "legacy immutable selector") {
+			return fmt.Errorf("expected the Router selector migration diagnostic: %w", err)
+		}
+		// Follow the chart's one-time migration, leaving the ReplicaSets in place.
+		orphan := metav1.DeletePropagationOrphan
+		if err := deployments.Delete(ctx, installed.Name, metav1.DeleteOptions{
+			PropagationPolicy: &orphan,
+			Preconditions:     &metav1.Preconditions{UID: &installed.UID},
+		}); err != nil {
+			return fmt.Errorf("orphan the legacy Router Deployment: %w", err)
+		}
+		if err := wait.PollUntilContextTimeout(ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+			_, err := deployments.Get(ctx, installed.Name, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				return true, nil
+			}
+			return false, err
+		}); err != nil {
+			return fmt.Errorf("wait for the legacy Router Deployment to be deleted: %w", err)
+		}
+	}
+	if err := deployer.Install(ctx, release); err != nil {
+		return err
+	}
+	upgraded, err := deployments.Get(ctx, installed.Name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if upgraded.Spec.Selector.MatchLabels[component] != "router" {
+		return errors.New("upgraded Deployment does not select Router Pods by component")
+	}
+	return nil
 }
 
 func cleanupHelmUpgradeRelease(client *kubernetes.Clientset, deployer *helm.Deployer, release, namespace string) (err error) {

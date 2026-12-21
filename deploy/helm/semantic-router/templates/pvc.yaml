@@ -5,7 +5,7 @@
 {{- if $lookupCurrent }}
 {{- $current = lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) (include "semantic-router.pvcName" .) | default (dict) }}
 {{- end }}
-{{- $clusterDefaultSource := and (not .Values.persistence.storageClassName) (or (not .Release.IsUpgrade) (eq (dig "metadata" "annotations" "semantic-router.vllm.ai/storage-class-source" "" $current) "cluster-default")) }}
+{{- $clusterDefaultSource := and (not .Values.persistence.storageClassName) (or (not $current) (eq (dig "metadata" "annotations" "semantic-router.vllm.ai/storage-class-source" "" $current) "cluster-default")) }}
 {{- $annotations := dict }}
 {{- with .Values.persistence.annotations }}
 {{- $annotations = merge $annotations (deepCopy .) }}

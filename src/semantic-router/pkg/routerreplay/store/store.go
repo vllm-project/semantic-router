@@ -35,6 +35,10 @@ type Signal struct {
 	Decision      []string `json:"decision,omitempty"`
 }
 
+// OutcomeSourceFallback is the source of the outcome a fallback chain
+// appends to the record of the request it ran for.
+const OutcomeSourceFallback = "fallback"
+
 // Outcome captures typed post-route feedback linked to a replay record.
 type Outcome struct {
 	Timestamp      time.Time         `json:"timestamp,omitempty"`
@@ -268,6 +272,37 @@ type RouteDiagnostics struct {
 	AppliedUnknownPolicies         map[string]string                    `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking                *DecisionRanking                     `json:"decision_ranking,omitempty"`
 	Retention                      *retention.Outcome                   `json:"retention,omitempty"`
+	// SkippedQuestions are the recipe's request-stage decision-model
+	// questions (systemone rules) the request did not ask, by rule, with why:
+	// not_needed, tool_turn or no_input.
+	SkippedQuestions map[string]string `json:"skipped_questions,omitempty"`
+	StageTimings     *StageTimings     `json:"stage_timings,omitempty"`
+	// PassedOver are the decision's candidates selection passed over for one
+	// that runs the request's hosted tools.
+	PassedOver []PassedOverCandidate `json:"passed_over,omitempty"`
+	// HostedToolExecutor is the hosted tool executor routing sent a request
+	// made for hosted tools no candidate of its decision runs, and why.
+	HostedToolExecutor *HostedToolExecution `json:"hosted_tool_executor,omitempty"`
+	// UpstreamError is the upstream error reply the request got, without its
+	// text.
+	UpstreamError *UpstreamError `json:"upstream_error,omitempty"`
+}
+
+// HostedToolExecution names the hosted tool executor routing sent a request
+// to and why: no candidate of its decision runs the hosted tools it is made
+// for. After a fallback, the record's SelectedModel names the one that
+// answered.
+type HostedToolExecution struct {
+	Model  string `json:"model"`
+	Reason string `json:"reason"`
+}
+
+// PassedOverCandidate is a candidate selection passed over for one that runs
+// the request's hosted tools, with the tool field it could not carry and why.
+type PassedOverCandidate struct {
+	Model  string `json:"model"`
+	Field  string `json:"field"`
+	Reason string `json:"reason"`
 }
 
 // DecisionRanking records how selection ordered the matched decisions,
@@ -300,10 +335,13 @@ type HallucinationSpan struct {
 
 // Record represents a routing decision record with metadata and captured payloads.
 type Record struct {
-	ID                       string                 `json:"id"`
-	Timestamp                time.Time              `json:"timestamp"`
-	RequestID                string                 `json:"request_id,omitempty"`
-	RequestKind              RequestKind            `json:"request_kind,omitempty"`
+	ID          string      `json:"id"`
+	Timestamp   time.Time   `json:"timestamp"`
+	RequestID   string      `json:"request_id,omitempty"`
+	RequestKind RequestKind `json:"request_kind,omitempty"`
+	// ClientProtocol is the wire format the client called the Router with:
+	// openai.chat.v1, openai.responses.v1 or anthropic.messages.v1.
+	ClientProtocol           string                 `json:"client_protocol,omitempty"`
 	Review                   *Review                `json:"review,omitempty"`
 	SessionID                string                 `json:"session_id,omitempty"`
 	SessionName              string                 `json:"session_name,omitempty"`
@@ -319,6 +357,9 @@ type Record struct {
 	SelectedModel            string                 `json:"selected_model,omitempty"`
 	ReasoningMode            string                 `json:"reasoning_mode,omitempty"`
 	ReasoningEffort          string                 `json:"reasoning_effort,omitempty"`
+	ReasoningEffortSource    string                 `json:"reasoning_effort_source,omitempty"`
+	LadderMove               string                 `json:"ladder_move,omitempty"`
+	TurnKind                 string                 `json:"turn_kind,omitempty"`
 	ConfidenceScore          float64                `json:"confidence_score,omitempty"`
 	SelectionMethod          string                 `json:"selection_method,omitempty"`
 	RouteDiagnostics         *RouteDiagnostics      `json:"route_diagnostics,omitempty"`
@@ -539,6 +580,8 @@ type Storage interface {
 	Reader
 	Enricher
 	ServedModelWriter
+	StageTimingWriter
+	UpstreamErrorWriter
 	ReviewWriter
 	io.Closer
 }
@@ -733,10 +776,18 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 		cloned.PreparedDispatch = &receipt
 	}
 	cloned.RequestDemandSnapshots = append([]RequestDemandSnapshot(nil), value.RequestDemandSnapshots...)
+	cloned.PassedOver = append([]PassedOverCandidate(nil), value.PassedOver...)
+	if value.HostedToolExecutor != nil {
+		executor := *value.HostedToolExecutor
+		cloned.HostedToolExecutor = &executor
+	}
+	cloned.UpstreamError = value.UpstreamError.clone()
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)
 	cloned.AppliedUnknownPolicies = cloneStringMap(value.AppliedUnknownPolicies)
+	cloned.SkippedQuestions = cloneStringMap(value.SkippedQuestions)
+	cloned.StageTimings = value.StageTimings.clone()
 	cloned.Retention = value.Retention.Clone()
 	if value.DecisionRanking != nil {
 		ranking := *value.DecisionRanking

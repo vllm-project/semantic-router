@@ -255,52 +255,54 @@ class ModelStorageTest(unittest.TestCase):
                     requests,
                 )
 
-    def test_upgrade_of_cluster_default_claim_keeps_storage_class_omitted(
-        self,
-    ) -> None:
+    def test_claim_created_on_upgrade_keeps_storage_class_omitted(self) -> None:
+        values = {"persistence": {"annotations": {"example.com/keep": "yes"}}}
+        with pvc_api(storage_class=None, status=HTTPStatus.NOT_FOUND) as (
+            endpoint,
+            create_requests,
+        ):
+            result = upgrade_render(endpoint=endpoint, values=values)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        created = yaml.safe_load(result.stdout)
+
         with pvc_api(
             storage_class="standard",
-            annotations={STORAGE_CLASS_SOURCE_ANNOTATION: CLUSTER_DEFAULT_SOURCE},
-        ) as (endpoint, requests):
-            result = upgrade_render(
-                endpoint=endpoint,
-                values={
-                    "persistence": {
-                        "storageClassName": "",
-                        "annotations": {"example.com/keep": "yes"},
-                    }
-                },
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            claim = yaml.safe_load(result.stdout)
-            self.assertNotIn("storageClassName", claim["spec"])
-            self.assertEqual(
-                claim["metadata"]["annotations"],
-                {
-                    "example.com/keep": "yes",
-                    STORAGE_CLASS_SOURCE_ANNOTATION: CLUSTER_DEFAULT_SOURCE,
-                },
-            )
-            self.assertIn(
-                f"/api/v1/namespaces/default/persistentvolumeclaims/{CLAIM}",
-                requests,
-            )
+            annotations=created["metadata"].get("annotations"),
+        ) as (endpoint, bound_requests):
+            result = upgrade_render(endpoint=endpoint, values=values)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
-    @patch.dict(in_dict=os.environ, values={"HELM_NAMESPACE": "test-namespace"})
-    def test_upgrade_without_a_class_leaves_it_unspecified(self) -> None:
-        for status in (HTTPStatus.OK, HTTPStatus.NOT_FOUND):
-            with self.subTest(status=status), pvc_api(
-                storage_class=None, status=status
-            ) as (endpoint, requests):
-                result = upgrade_render(endpoint=endpoint)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn(
-                    "storageClassName", yaml.safe_load(result.stdout)["spec"]
-                )
+        for stage, claim, requests in (
+            ("creation", created, create_requests),
+            ("after binding", yaml.safe_load(result.stdout), bound_requests),
+        ):
+            with self.subTest(stage=stage):
                 self.assertIn(
                     f"/api/v1/namespaces/default/persistentvolumeclaims/{CLAIM}",
                     requests,
                 )
+                self.assertNotIn("storageClassName", claim["spec"])
+                self.assertEqual(
+                    claim["metadata"].get("annotations", {}),
+                    {
+                        "example.com/keep": "yes",
+                        STORAGE_CLASS_SOURCE_ANNOTATION: CLUSTER_DEFAULT_SOURCE,
+                    },
+                )
+
+    @patch.dict(in_dict=os.environ, values={"HELM_NAMESPACE": "test-namespace"})
+    def test_existing_unmarked_claim_without_a_class_stays_unspecified(self) -> None:
+        with pvc_api(storage_class=None) as (endpoint, requests):
+            result = upgrade_render(endpoint=endpoint)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        claim = yaml.safe_load(result.stdout)
+        self.assertNotIn("storageClassName", claim["spec"])
+        self.assertNotIn(
+            STORAGE_CLASS_SOURCE_ANNOTATION, claim["metadata"].get("annotations", {})
+        )
+        self.assertIn(
+            f"/api/v1/namespaces/default/persistentvolumeclaims/{CLAIM}", requests
+        )
 
     def test_upgrade_explicit_values_do_not_look_up_the_claim(self) -> None:
         for storage_class, expected in (("fast", "fast"), ("-", "")):
@@ -312,9 +314,11 @@ class ModelStorageTest(unittest.TestCase):
                     values={"persistence": {"storageClassName": storage_class}},
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(
-                    yaml.safe_load(result.stdout)["spec"]["storageClassName"],
-                    expected,
+                claim = yaml.safe_load(result.stdout)
+                self.assertEqual(claim["spec"]["storageClassName"], expected)
+                self.assertNotIn(
+                    STORAGE_CLASS_SOURCE_ANNOTATION,
+                    claim["metadata"].get("annotations", {}),
                 )
                 self.assertFalse(
                     any("/persistentvolumeclaims/" in path for path in requests)

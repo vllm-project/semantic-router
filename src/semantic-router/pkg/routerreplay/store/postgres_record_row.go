@@ -153,8 +153,15 @@ func preparePostgresInsertRecord(record Record) (Record, error) {
 		}
 		record.ID = id
 	}
+	// The zone-less columns keep a time's wall clock and drop its zone, so
+	// every time is written as UTC.
 	if record.Timestamp.IsZero() {
-		record.Timestamp = time.Now().UTC()
+		record.Timestamp = time.Now()
+	}
+	record.Timestamp = record.Timestamp.UTC()
+	if record.EndedAt != nil {
+		endedAt := record.EndedAt.UTC()
+		record.EndedAt = &endedAt
 	}
 	if record.LifecycleState == "" {
 		record.LifecycleState = LifecycleInProgress
