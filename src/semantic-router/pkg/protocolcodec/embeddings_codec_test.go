@@ -321,31 +321,105 @@ func TestEmbeddingsEngineRefusesCrossFormatTranslation(t *testing.T) {
 	}
 }
 
-// A name whitelisted as a request extension for chat stays a 400 on the
-// Embeddings API, and cannot carry a field past the codec's checks.
-func TestEmbeddingsIgnoresTheRequestExtensionWhitelist(t *testing.T) {
+func embeddingsEngineWithExtensions(t *testing.T, names ...string) *Engine {
+	t.Helper()
 	policy := llmprotocol.DefaultPolicy()
-	policy.AllowedRequestExtensions = []string{"truncate_prompt_tokens", "dimensions", "model"}
+	policy.AllowedRequestExtensions = names
 	engine, err := NewEngine(NewBuiltinRegistry(), policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{
-		"extension field":    `{"model":"m","input":"hi","truncate_prompt_tokens":5}`,
-		"invalid dimensions": `{"model":"m","input":"hi","dimensions":-3}`,
+	return engine
+}
+
+func swapEmbeddingsModel(request *llmprotocol.Request) error {
+	request.Model = embeddingsBackendModel
+	return nil
+}
+
+// A backend extension that global.router.allow_request_extension_fields does
+// not list stays a 400, so the Embeddings API keeps failing closed by default.
+func TestEmbeddingsRefusesAnUnlistedRequestExtension(t *testing.T) {
+	body := []byte(`{"model":"m","input":"hi","truncate_prompt_tokens":5}`)
+	for name, listed := range map[string][]string{
+		"no list":    nil,
+		"other name": {"vllm_xargs"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, translateErr := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(body), nil)
-			assertProtocolErrorCategory(t, translateErr, llmprotocol.ErrorInvalidRequest)
+			engine := embeddingsEngineWithExtensions(t, listed...)
+			_, err := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, body, swapEmbeddingsModel)
+			assertProtocolErrorCategory(t, err, llmprotocol.ErrorInvalidRequest)
 		})
 	}
-	body := `{"model":"m","input":"hi","dimensions":8}`
-	result, err := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(body), func(request *llmprotocol.Request) error {
-		request.Model = embeddingsBackendModel
-		return nil
+}
+
+// A listed backend extension, such as vLLM's truncate_prompt_tokens, reaches
+// the backend once, with the value the client sent, whether the Router
+// translates the request or decodes, mutates and re-encodes it as ingress does.
+func TestEmbeddingsForwardsAListedRequestExtension(t *testing.T) {
+	engine := embeddingsEngineWithExtensions(t, "truncate_prompt_tokens")
+	body := `{"model":"public-embed","input":["a","b"],"dimensions":64,"truncate_prompt_tokens":5}`
+	assertForwarded := func(t *testing.T, encoded []byte) {
+		t.Helper()
+		assertOnlyEmbeddingsModelChanged(t, body, encoded)
+		if count := strings.Count(string(encoded), `"truncate_prompt_tokens"`); count != 1 {
+			t.Fatalf("truncate_prompt_tokens appears %d times in %s, want once", count, encoded)
+		}
+	}
+
+	t.Run("translate", func(t *testing.T) {
+		translated, err := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(body), swapEmbeddingsModel)
+		if err != nil {
+			t.Fatalf("TranslateRequest: %v", err)
+		}
+		assertForwarded(t, translated.Body)
 	})
+
+	t.Run("decode for mutation then encode", func(t *testing.T) {
+		request, envelope, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIEmbeddingsV1, []byte(body))
+		if err != nil {
+			t.Fatalf("DecodeRequestForMutation: %v", err)
+		}
+		if got := string(request.ExtensionFields["truncate_prompt_tokens"]); got != "5" {
+			t.Fatalf("captured truncate_prompt_tokens = %q, want 5", got)
+		}
+		if _, inFields := request.Embeddings.Fields["truncate_prompt_tokens"]; inFields {
+			t.Fatal("an extension must not become an embeddings option")
+		}
+		if err := swapEmbeddingsModel(&request); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := engine.EncodeRequest(llmprotocol.OpenAIEmbeddingsV1, request, envelope)
+		if err != nil {
+			t.Fatalf("EncodeRequest: %v", err)
+		}
+		assertForwarded(t, encoded.Body)
+	})
+}
+
+// Listing a standard field changes nothing: it is decoded and checked as a
+// standard field, so the list cannot carry an invalid value past the codec.
+// A name that is not listed still fails closed next to a listed one.
+func TestEmbeddingsListedStandardFieldsKeepTheirChecks(t *testing.T) {
+	engine := embeddingsEngineWithExtensions(t, "truncate_prompt_tokens", "dimensions", "model", "input", "encoding_format", "user")
+	for name, body := range map[string]string{
+		"invalid dimensions":      `{"model":"m","input":"hi","dimensions":-3}`,
+		"invalid encoding_format": `{"model":"m","input":"hi","encoding_format":"int8"}`,
+		"invalid user":            `{"model":"m","input":"hi","user":7}`,
+		"empty input":             `{"model":"m","input":""}`,
+		"missing input":           `{"model":"m","truncate_prompt_tokens":5}`,
+		"unlisted next to listed": `{"model":"m","input":"hi","truncate_prompt_tokens":5,"priority":1}`,
+		"duplicate extension":     `{"model":"m","input":"hi","truncate_prompt_tokens":5,"truncate_prompt_tokens":6}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(body), swapEmbeddingsModel)
+			assertProtocolErrorCategory(t, err, llmprotocol.ErrorInvalidRequest)
+		})
+	}
+	body := `{"model":"m","input":"hi","dimensions":8,"user":"u"}`
+	result, err := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(body), swapEmbeddingsModel)
 	if err != nil {
-		t.Fatalf("a whitelisted standard field must still decode normally: %v", err)
+		t.Fatalf("a listed standard field must still decode normally: %v", err)
 	}
 	assertOnlyEmbeddingsModelChanged(t, body, result.Body)
 }

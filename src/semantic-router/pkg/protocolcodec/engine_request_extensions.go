@@ -23,9 +23,7 @@ import (
 // Bodies that are not objects, or that do not parse, come back unchanged so
 // the codec reports the original problem instead of a capture artifact.
 func captureRequestExtensions(format llmprotocol.WireFormat, body []byte, policy llmprotocol.Policy) (map[string]json.RawMessage, []byte, error) {
-	// The Embeddings API takes only its standard fields: a whitelisted name
-	// stays in the body, where the codec refuses it.
-	if format == llmprotocol.OpenAIEmbeddingsV1 || len(policy.AllowedRequestExtensions) == 0 || len(body) == 0 || len(body) > policy.Limits.BodyBytes {
+	if len(policy.AllowedRequestExtensions) == 0 || len(body) == 0 || len(body) > policy.Limits.BodyBytes {
 		return nil, body, nil
 	}
 	allowed := make(map[string]bool, len(policy.AllowedRequestExtensions))
@@ -203,6 +201,7 @@ var declaredTopLevelMembers = sync.OnceValue(func() map[llmprotocol.WireFormat]m
 		llmprotocol.OpenAIResponsesV1:   responsesRequestWire{},
 		llmprotocol.AnthropicMessagesV1: anthropicRequestWire{},
 		llmprotocol.OpenAIImagesV1:      imagesRequestWire{},
+		llmprotocol.OpenAIEmbeddingsV1:  embeddingsRequestWire{},
 	}
 	declared := make(map[llmprotocol.WireFormat]map[string]bool, len(table))
 	for format, specimen := range table {
