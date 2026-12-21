@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { Cpu } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { PillGroup, StateIcon, StateLegend } from "@/components/ui";
-import { STATES, hardwareState } from "@/lib/hardware";
+import { STATES, hardwareState, unsupportedReasons } from "@/lib/hardware";
 import { brandLogo } from "@/lib/logos";
 
 const BRAND_ORDER = ["CPU", "AMD", "NVIDIA"];
@@ -32,6 +32,8 @@ export function HardwarePicker({ hardware, dm, value, onChange, lockUnsupported 
     return [...groups].sort((a, b) => BRAND_ORDER.indexOf(a[0]) - BRAND_ORDER.indexOf(b[0]));
   }, [hardware]);
   const selected = hardwareState(dm, hardware[value], hardware);
+  // Locked hardware can't be picked to read its reason, so the reasons are listed.
+  const reasons = useMemo(() => (lockUnsupported && dm ? unsupportedReasons(dm, hardware) : []), [lockUnsupported, dm, hardware]);
   return (
     <div className="space-y-2">
       <div className="space-y-1.5">
@@ -71,6 +73,12 @@ export function HardwarePicker({ hardware, dm, value, onChange, lockUnsupported 
         </span>
         {selected.reason && <span className="text-muted-foreground">· {selected.reason}</span>}
       </p>
+      {reasons.map((r) => (
+        <p key={r} className="text-[12px] leading-snug flex items-center gap-x-1.5 text-muted-foreground">
+          <StateIcon state="unsupported" />
+          {r}
+        </p>
+      ))}
     </div>
   );
 }

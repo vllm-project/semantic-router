@@ -5,7 +5,7 @@ import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { engineSelection, routerSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
-import { hardwareState } from "../../src/lib/hardware.js";
+import { hardwareState, unsupportedReasons } from "../../src/lib/hardware.js";
 import { modeAnimation } from "../../src/lib/catalog.js";
 import { groupOf, ruleText } from "../../src/lib/rules.js";
 import { diagramModel, layoutDiagram, stepText } from "../../src/lib/diagram.js";
@@ -214,9 +214,9 @@ test("hardware is verified, not yet verified, or not supported, each with its re
   assert.deepEqual(hardwareState(flash, HW.mi300x, HW), { state: "verified" });
   assert.deepEqual(hardwareState(flash, HW.mi355x, HW), { state: "unverified", reason: "Verified on MI300X and MI325X" });
   assert.deepEqual(hardwareState(flash, HW.h100, HW), { state: "unverified" });
-  assert.deepEqual(hardwareState(flash, HW.rtx_4090, HW), { state: "unsupported", reason: "Needs 32 GiB per GPU; one RTX 4090 has 24 GB" });
+  assert.deepEqual(hardwareState(flash, HW.rtx_4090, HW), { state: "unsupported", kind: "memory", reason: "Needs 32 GiB per GPU; one RTX 4090 has 24 GB" });
   const noCuda = { ...flash, serving: { cpu: {}, amd: {} } };
-  assert.deepEqual(hardwareState(noCuda, HW.h100, HW), { state: "unsupported", reason: "No d3-flash build for NVIDIA" });
+  assert.deepEqual(hardwareState(noCuda, HW.h100, HW), { state: "unsupported", kind: "build", reason: "No d3-flash build for NVIDIA" });
   // 72 GiB is 77.3 GB: it fits an H100's 80 GB.
   const big = { ...flash, memoryGib: 72, platforms: { nvidia: "verified" }, testedOn: ["h100"] };
   assert.deepEqual(hardwareState(big, HW.h100, HW), { state: "verified" });
@@ -229,6 +229,16 @@ test("a claim no record names isn't shown as verified, and the state never carri
   for (const hw of Object.values(HW)) {
     assert.doesNotMatch(JSON.stringify(hardwareState(flash, hw, HW)), /record/i);
   }
+});
+
+test("the hardware a model can't use is listed with one line per reason", () => {
+  const big = { ...flash, title: "d3-turbo", memoryGib: 72, serving: { cpu: {}, nvidia: {} } };
+  const more = { ...HW, l40s: { id: "l40s", platform: "nvidia", displayName: "L40S", brand: "NVIDIA", perGpuGb: 48 } };
+  assert.deepEqual(unsupportedReasons(big, more), [
+    "No d3-turbo build for AMD Instinct",
+    "Not supported on RTX 4090 and L40S: needs 72 GiB per GPU",
+  ]);
+  assert.deepEqual(unsupportedReasons({ ...flash, memoryGib: 8 }, HW), []);
 });
 
 const animationContent = (cpuDefault) => ({

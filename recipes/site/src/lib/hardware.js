@@ -37,12 +37,25 @@ export function hardwareState(dm, hw, hardware = {}) {
   const platform = hw.platform;
   const where = PLATFORM_WORDS[platform] || hw.brand || hw.displayName;
   if (!platform || !dm.serving?.[platform]) {
-    return { state: "unsupported", reason: `No ${dm.title} build for ${where}` };
+    return { state: "unsupported", kind: "build", reason: `No ${dm.title} build for ${where}` };
   }
   if (!fits(dm, hw)) {
-    return { state: "unsupported", reason: `Needs ${dm.memoryGib} GiB per GPU; one ${hw.displayName} has ${hw.perGpuGb} GB` };
+    return { state: "unsupported", kind: "memory", reason: `Needs ${dm.memoryGib} GiB per GPU; one ${hw.displayName} has ${hw.perGpuGb} GB` };
   }
   if (verifiedOn(dm, hw)) return { state: "verified" };
   const elsewhere = Object.values(hardware).filter((h) => h.platform === platform && h.id !== hw.id && verifiedOn(dm, h)).map((h) => h.displayName);
   return elsewhere.length ? { state: "unverified", reason: `Verified on ${listOf(elsewhere)}` } : { state: "unverified" };
+}
+
+// Why the model doesn't run on the hardware it can't use, one line per reason: each platform it
+// has no build for, and the hardware whose GPUs are too small for it.
+export function unsupportedReasons(dm, hardware) {
+  const builds = new Set();
+  const small = [];
+  for (const h of Object.values(hardware)) {
+    const s = hardwareState(dm, h);
+    if (s.kind === "build") builds.add(s.reason);
+    if (s.kind === "memory") small.push(h.displayName);
+  }
+  return [...builds, ...(small.length ? [`Not supported on ${listOf(small)}: needs ${dm.memoryGib} GiB per GPU`] : [])];
 }
