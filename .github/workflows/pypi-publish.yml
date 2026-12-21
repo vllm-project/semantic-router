@@ -129,7 +129,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.dev.outputs.version || inputs.version }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install build==1.6.1 twine==7.0.0 PyYAML==6.0.3
+          python -m pip install build==1.6.1 twine==7.0.0 PyYAML==6.0.3 jsonschema==4.26.0
           if [[ "$PACKAGE_CHANNEL" == "stable" ]]; then
             python ../../tools/release/snapshot_model_catalog.py \
               --check --version "$RELEASE_VERSION"

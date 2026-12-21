@@ -6,6 +6,7 @@ import (
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
+	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -87,9 +88,13 @@ func declaresModelWithoutBackend(cfg *config.RouterConfig, model string) bool {
 // does, which its SDKs read as an unknown model, not a credential problem.
 // The message names the model the client sent.
 func modelNotFoundFailure(model string) routingFailure {
+	message := fmt.Sprintf("The model `%s` does not exist or you do not have access to it.", model)
+	if modelcatalog.RetiredBuiltInModel(model) {
+		message = fmt.Sprintf("The model `%s` does not exist: %s", model, modelcatalog.RetiredBuiltInModelMessage(model))
+	}
 	return routingFailure{
 		status: http.StatusNotFound, category: llmprotocol.ErrorNotFound,
-		code: "model_not_found", message: fmt.Sprintf("The model `%s` does not exist or you do not have access to it.", model),
+		code: "model_not_found", message: message,
 	}
 }
 

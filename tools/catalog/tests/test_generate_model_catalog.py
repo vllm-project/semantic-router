@@ -49,15 +49,8 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_repository_catalog_validates_and_renders_every_projection(self) -> None:
-        outputs = catalog.render_outputs()
-        self.assertEqual(
-            set(outputs),
-            {
-                catalog.RECIPE_MANIFEST,
-                catalog.GO_OUTPUT,
-                catalog.WEBSITE_OUTPUT,
-            },
-        )
+        outputs, cli_manifest = catalog._render()
+        self.assertEqual(set(outputs), {catalog.GO_OUTPUT, catalog.WEBSITE_OUTPUT})
         self.assertEqual(catalog.check(outputs), 0)
         public_snapshot = json.loads(outputs[catalog.WEBSITE_OUTPUT])
         self.assertNotIn("inventory", public_snapshot)
@@ -70,7 +63,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                 for result in public_snapshot["index_results"]
             )
         )
-        runtime_manifest = yaml.safe_load(outputs[catalog.RECIPE_MANIFEST])
+        runtime_manifest = yaml.safe_load(cli_manifest)
         self.assertNotIn("inventory", runtime_manifest)
         self.assertNotIn("evaluation_coverage", runtime_manifest)
         self.assertTrue(
@@ -1063,7 +1056,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
         self.assertEqual(
             provider["presentation"],
-            {"logo": "monogram", "monogram": "Cf", "monochrome": False},
+            {"logo": "package:cloudflare", "monogram": "Cf", "monochrome": False},
         )
         self.assertEqual(
             provider["conformance"],

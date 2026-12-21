@@ -51,7 +51,7 @@ def translate_config_to_helm_values(
     source_config_file: str | None = None,
     image: str | None = None,
     pull_policy: str | None = None,
-    enable_observability: bool = True,
+    enable_observability: bool | None = True,
     profile_values: dict | None = None,
     env_vars: dict[str, str] | None = None,
     env_secret_name: str | None = None,
@@ -88,10 +88,15 @@ def translate_config_to_helm_values(
         mapped = policy_map.get(pull_policy.lower(), pull_policy)
         values.setdefault("image", {})["pullPolicy"] = mapped
 
-    _translate_observability(enable_observability, values)
+    # None defers to the profile: only an explicit CLI choice overrides it.
+    if enable_observability is not None:
+        _translate_observability(enable_observability, values)
 
     if profile_values:
         values = _deep_merge(profile_values, values)
+
+    if enable_observability is None:
+        _default_observability(values)
 
     _apply_cli_deployment_overrides(
         values,
@@ -634,6 +639,13 @@ def _environment_reference_names(
                 )
             )
     return names
+
+
+def _default_observability(values: dict) -> None:
+    """Enable the observability flags the profile left unset."""
+    deps = values.setdefault("dependencies", {}).setdefault("observability", {})
+    for name in ("jaeger", "prometheus", "grafana"):
+        deps.setdefault(name, {}).setdefault("enabled", True)
 
 
 def _translate_observability(enable: bool, values: dict) -> None:

@@ -20,6 +20,7 @@ const (
 	AgentHarnessOpenClaw        = "openclaw"
 	AgentHarnessAntigravity     = "antigravity"
 	AgentHarnessPi              = "pi"
+	AgentHarnessCopilotCLI      = "copilot_cli"
 )
 
 // The request classes Claude Code documents for x-claude-code-request-class.
@@ -56,7 +57,7 @@ func SupportedAgentHarnesses() []string {
 	return []string{
 		AgentHarnessClaudeCode, AgentHarnessCodex, AgentHarnessOpenCode, AgentHarnessDeepSeekHarness,
 		AgentHarnessCursor, AgentHarnessOpenClaw, AgentHarnessAntigravity,
-		AgentHarnessPi,
+		AgentHarnessPi, AgentHarnessCopilotCLI,
 	}
 }
 

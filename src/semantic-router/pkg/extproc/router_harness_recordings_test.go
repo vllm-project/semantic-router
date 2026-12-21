@@ -32,8 +32,9 @@ var recordedWireFormats = map[string]llmprotocol.WireFormat{
 	"/v1/responses":        llmprotocol.OpenAIResponsesV1,
 }
 
-// harnessRecording is one recorded session.
+// harnessRecording is one recorded session, named by its file.
 type harnessRecording struct {
+	name     string
 	Client   string                `json:"client"`
 	Version  string                `json:"version"`
 	Path     string                `json:"path"`
@@ -72,6 +73,7 @@ func loadHarnessRecordings(t *testing.T) []harnessRecording {
 		var recording harnessRecording
 		require.NoError(t, decoder.Decode(&recording), path)
 		require.Contains(t, recordedWireFormats, recording.endpoint(), path)
+		recording.name = strings.TrimSuffix(filepath.Base(path), ".json")
 		recordings = append(recordings, recording)
 	}
 	return recordings
@@ -120,7 +122,7 @@ func requireSameIdentity(t *testing.T, seen map[string]string, label, id, at str
 // names.
 func TestRecordedHarnessSessionsAreRecognized(t *testing.T) {
 	for _, recording := range loadHarnessRecordings(t) {
-		t.Run(recording.Client+"-"+recording.Version, func(t *testing.T) {
+		t.Run(recording.name, func(t *testing.T) {
 			sessions, agents := map[string]string{}, map[string]string{}
 			format := recordedWireFormats[recording.endpoint()]
 			for index, call := range recording.Requests {
@@ -155,7 +157,7 @@ var harnessHoldReasons = map[string]string{
 // instruction's step, and decides every other request.
 func TestRecordedHarnessSessionsHoldTheirSteps(t *testing.T) {
 	for _, recording := range loadHarnessRecordings(t) {
-		t.Run(recording.Client+"-"+recording.Version, func(t *testing.T) {
+		t.Run(recording.name, func(t *testing.T) {
 			starts := slices.Repeat([]string{"start"}, 4*len(recording.Requests))
 			router, _ := compactionRouter(t, starts...)
 			format := recordedWireFormats[recording.endpoint()]

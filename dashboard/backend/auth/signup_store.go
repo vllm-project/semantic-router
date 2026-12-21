@@ -138,8 +138,8 @@ func (s *Store) ListSignups(ctx context.Context, search string, page, limit int)
 	if search != "" {
 		terms := make([]string, 0, 6)
 		for _, folding := range searchFoldings(search) {
-			pattern := "%" + strings.NewReplacer("%", "", "_", "").Replace(folding) + "%"
-			terms = append(terms, "lower(u.email) LIKE ?", "lower(u.name) LIKE ?", "s.network_hash LIKE ?")
+			pattern := auditLogLikePattern(folding)
+			terms = append(terms, `lower(u.email) LIKE ? ESCAPE '\'`, `lower(u.name) LIKE ? ESCAPE '\'`, `s.network_hash LIKE ? ESCAPE '\'`)
 			args = append(args, pattern, pattern, pattern)
 		}
 		where += " WHERE " + strings.Join(terms, " OR ")
