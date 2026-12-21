@@ -7,7 +7,7 @@ CONFIG = "4" * 64
 DRAFT = {
     "schema": "recipe-lab-recipe-draft-v1",
     "status": "statically_validated",
-    "template": {"recipe": "software-engineering", "style": "frontier-api"},
+    "template": {"recipe": "software-engineering", "style": "open-weights"},
     "public_model": "lab/router",
     "router_warning_count": 1,
     "bindings": {"fast": ["tiny", "large"], "strong": ["large"], "vision": ["large"]},

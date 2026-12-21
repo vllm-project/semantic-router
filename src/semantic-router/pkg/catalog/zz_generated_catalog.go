@@ -193157,7 +193157,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -193169,7 +193169,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "anthropic/claude-haiku-5.5"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193181,7 +193181,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -193193,7 +193193,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "zai/glm-5.3-flash"
           ],
           "required": true,
           "traits": [
@@ -193205,7 +193205,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193217,7 +193217,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -193229,7 +193229,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "google/gemini-4-argon"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -193241,7 +193241,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -193253,8 +193253,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free-tier",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite",
-            "anthropic/claude-haiku-5.5"
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193265,8 +193265,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5",
-            "google/gemini-4-hydrogen"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193282,7 +193282,7 @@ const builtInCatalogJSON = `{
         "hr"
       ],
       "verification": {
-        "asset_sha256": "sha256:35e9ef55fb9e1f8209eac21fb393f5e687877a1c2b3d19f7575b6c6f33f83afe",
+        "asset_sha256": "sha256:11ae4e2a1222799f85fe27f69870df70982c1c89bfa808497aa6e12b5425eccb",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193329,7 +193329,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -193341,7 +193341,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "anthropic/claude-haiku-5.5"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193353,7 +193353,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -193365,7 +193365,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "zai/glm-5.3-flash"
           ],
           "required": true,
           "traits": [
@@ -193377,7 +193377,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193389,7 +193389,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -193401,7 +193401,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "google/gemini-4-argon"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -193413,7 +193413,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "anthropic/claude-fable-5.2"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -193425,7 +193425,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max.1",
           "recommended_pool": [
-            "openai/gpt-6.2-astra"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -193437,8 +193437,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free-tier",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite",
-            "anthropic/claude-haiku-5.5"
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193449,8 +193449,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5",
-            "google/gemini-4-hydrogen"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193466,7 +193466,7 @@ const builtInCatalogJSON = `{
         "rtl"
       ],
       "verification": {
-        "asset_sha256": "sha256:d5b69c0f080163ff41cbc8f3ec23eaa1162211a665746ca1a6aa3a9e7b2792be",
+        "asset_sha256": "sha256:c47608e0bd8f50049d6452e4adfc8f40cc4fc375bc3f0345913c813b1a4bffb4",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193513,7 +193513,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -193525,7 +193525,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "anthropic/claude-haiku-5.5"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193537,7 +193537,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -193549,7 +193549,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "zai/glm-5.3-flash"
           ],
           "required": true,
           "traits": [
@@ -193561,7 +193561,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193573,7 +193573,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -193585,7 +193585,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "google/gemini-4-argon"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -193597,7 +193597,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "openai/gpt-6.2-sol"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -193609,8 +193609,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free-tier",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite",
-            "anthropic/claude-haiku-5.5"
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193621,8 +193621,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5",
-            "google/gemini-4-hydrogen"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193638,7 +193638,7 @@ const builtInCatalogJSON = `{
         "operations"
       ],
       "verification": {
-        "asset_sha256": "sha256:6d6934b5c1559d960ad5bc9f552112698f8540ae95f39a20d2301b0914d51d64",
+        "asset_sha256": "sha256:70f0e95ff8bb13384abc38aaf5eaa436e22132f2908c7d6b10c9f9933237130c",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193685,7 +193685,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -193697,7 +193697,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "anthropic/claude-haiku-5.5"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193709,7 +193709,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -193721,7 +193721,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "zai/glm-5.3-flash"
           ],
           "required": true,
           "traits": [
@@ -193733,7 +193733,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193745,7 +193745,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -193757,7 +193757,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "google/gemini-4-neon"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -193769,7 +193769,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -193781,7 +193781,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max.1",
           "recommended_pool": [
-            "openai/gpt-6.2-astra"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -193793,8 +193793,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free-tier",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite",
-            "anthropic/claude-haiku-5.5"
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193805,8 +193805,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5",
-            "google/gemini-4-hydrogen"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193822,7 +193822,7 @@ const builtInCatalogJSON = `{
         "spreadsheets"
       ],
       "verification": {
-        "asset_sha256": "sha256:eef1145b6f8cba981a976b556623850e57f7d6f76de51cf6e4684f0bc3b5ae0e",
+        "asset_sha256": "sha256:282812666c4f08339a836f56504f08fb8a07fbd2d47ee5b214f2705349f83edc",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193835,7 +193835,7 @@ const builtInCatalogJSON = `{
         "tools",
         "multimodal"
       ],
-      "description": "Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud.",
+      "description": "Personal AI and on-prem teams: everyday and private work stays on the local levels, and only hard or failed work climbs to the strong ones, local or in the cloud.",
       "display_name": "Private Assistant",
       "distribution": {
         "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/private-assistant",
@@ -193881,7 +193881,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "google/gemma-4-26b-a4b-it"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193893,7 +193893,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemma-4-e4b-it"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -193905,7 +193905,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general",
           "recommended_pool": [
-            "qwen/qwen3.8-27b"
+            "zai/glm-5.3-flash"
           ],
           "required": true,
           "traits": [
@@ -193917,7 +193917,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general.1",
           "recommended_pool": [
-            "google/gemma-4-26b-a4b-it"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -193929,7 +193929,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -193941,7 +193941,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "openai/gpt-6.2-sol"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -193953,7 +193953,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -193965,7 +193965,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max.1",
           "recommended_pool": [
-            "openai/gpt-6.2-astra"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -193978,7 +193978,7 @@ const builtInCatalogJSON = `{
           "name": "free-tier",
           "recommended_pool": [
             "google/gemma-4-e4b-it",
-            "google/gemma-4-26b-a4b-it"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -193989,8 +193989,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "qwen/qwen3.8-27b",
-            "google/gemma-4-26b-a4b-it"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -194007,7 +194007,7 @@ const builtInCatalogJSON = `{
         "sovereign"
       ],
       "verification": {
-        "asset_sha256": "sha256:980f21f670618cddb8305e0770e60a3050513b48c3ecdf2ada9cf2b9f9707e15",
+        "asset_sha256": "sha256:25f470c52f5fd355cd11cc37fdcb801dd3ee75c2c0538d700b6dcd950e7bb038",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194054,7 +194054,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -194066,7 +194066,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "anthropic/claude-haiku-5.5"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -194078,7 +194078,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -194090,7 +194090,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "zai/glm-5.3-flash"
           ],
           "required": true,
           "traits": [
@@ -194102,7 +194102,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general.1",
           "recommended_pool": [
-            "google/gemini-4-hydrogen"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -194114,7 +194114,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -194126,7 +194126,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "google/gemini-4-carbon"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -194138,7 +194138,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "anthropic/claude-fable-5.2"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -194150,7 +194150,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max.1",
           "recommended_pool": [
-            "openai/gpt-6.2-astra"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -194162,8 +194162,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free-tier",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite",
-            "anthropic/claude-haiku-5.5"
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -194174,8 +194174,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5",
-            "google/gemini-4-hydrogen"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -194191,7 +194191,7 @@ const builtInCatalogJSON = `{
         "experiments"
       ],
       "verification": {
-        "asset_sha256": "sha256:135c36358b831bafaa1ba8e81b1163d21e4c4e94dd2bd2e13d5fa87832edc85a",
+        "asset_sha256": "sha256:bb68266972f32f1291c56914d898b5ed8a82b99c7b964fe39a4238a0ff84599c",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194238,7 +194238,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -194250,7 +194250,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "anthropic/claude-haiku-5.5"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -194262,7 +194262,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -194274,7 +194274,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -194286,7 +194286,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "google/gemini-4-hydrogen"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -194298,7 +194298,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -194310,7 +194310,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max.1",
           "recommended_pool": [
-            "openai/gpt-6.2-astra"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -194322,8 +194322,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free-tier",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite",
-            "anthropic/claude-haiku-5.5"
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -194334,8 +194334,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5",
-            "google/gemini-4-hydrogen"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -194351,7 +194351,7 @@ const builtInCatalogJSON = `{
         "marketing"
       ],
       "verification": {
-        "asset_sha256": "sha256:d01f54396dde78f7c5e81014a840f33912e2e3dfbd60a790e0a41dfce8bc7f3b",
+        "asset_sha256": "sha256:5e0cc02a679fd90158c968899aa0b88f7373d053b8dc06599e78f698f99ff1b3",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194398,7 +194398,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -194410,7 +194410,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "anthropic/claude-haiku-5.5"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -194422,7 +194422,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -194434,7 +194434,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "zai/glm-5.3-flash"
           ],
           "required": true,
           "traits": [
@@ -194446,7 +194446,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general.1",
           "recommended_pool": [
-            "google/gemini-4-hydrogen"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -194458,7 +194458,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -194470,7 +194470,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "google/gemini-4-argon"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -194482,7 +194482,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "anthropic/claude-fable-5.2"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -194494,7 +194494,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max.1",
           "recommended_pool": [
-            "openai/gpt-6.2-astra"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -194506,8 +194506,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free-tier",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite",
-            "anthropic/claude-haiku-5.5"
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -194518,8 +194518,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5",
-            "google/gemini-4-hydrogen"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -194535,7 +194535,7 @@ const builtInCatalogJSON = `{
         "debugging"
       ],
       "verification": {
-        "asset_sha256": "sha256:ac38974d354e721a14f8a74abb911286c590d7a069025def98dfcf5c17124722",
+        "asset_sha256": "sha256:26b39abf4ebfe916149ee329b8c28530eae8a1c7da80f71ae82173ebc0e0ac2c",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194582,7 +194582,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -194594,7 +194594,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast",
           "recommended_pool": [
-            "anthropic/claude-haiku-5.5"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -194606,7 +194606,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "fast.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "google/gemma-4-26b-a4b-it"
           ],
           "required": true,
           "traits": [
@@ -194618,7 +194618,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
+            "zai/glm-5.3-flash"
           ],
           "required": true,
           "traits": [
@@ -194630,7 +194630,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "general.1",
           "recommended_pool": [
-            "google/gemini-3.8-flash"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -194642,7 +194642,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong",
           "recommended_pool": [
-            "anthropic/claude-opus-5.5"
+            "deepseek/deepseek-v4.1-flash"
           ],
           "required": true,
           "traits": [
@@ -194654,7 +194654,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "strong.1",
           "recommended_pool": [
-            "google/gemini-4-argon"
+            "moonshot/kimi-k2.6"
           ],
           "required": true,
           "traits": [
@@ -194666,7 +194666,7 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "max",
           "recommended_pool": [
-            "openai/gpt-6.2-sol"
+            "moonshot/kimi-k3"
           ],
           "required": true,
           "traits": [
@@ -194678,8 +194678,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "free-tier",
           "recommended_pool": [
-            "google/gemini-3.5-flash-lite",
-            "anthropic/claude-haiku-5.5"
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
@@ -194690,8 +194690,8 @@ const builtInCatalogJSON = `{
           "minimum_candidates": 1,
           "name": "vision",
           "recommended_pool": [
-            "anthropic/claude-sonnet-5.5",
-            "google/gemini-4-hydrogen"
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
@@ -194706,7 +194706,7 @@ const builtInCatalogJSON = `{
         "customer-engineering"
       ],
       "verification": {
-        "asset_sha256": "sha256:bf242435a10243a8a1248d62c4c1273dbd3f83c90486e67cff837ab1cdc560bd",
+        "asset_sha256": "sha256:f62dc0c59856e9774251fc9134f8af8f0f5d98430d556fc205ff45a9fa20ca2a",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }

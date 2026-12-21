@@ -24,7 +24,7 @@ def template():
 
 
 def test_lanes_are_decisions_and_groups_are_levels_and_pools(template):
-    assert template["style"] == "frontier-api"
+    assert template["style"] == "open-weights"
     assert template["sha256"].startswith("sha256:")
     assert template["lanes"]["plan"]["groups"] == ["strong"]
     assert template["lanes"]["pictures"]["groups"] == ["vision"]
