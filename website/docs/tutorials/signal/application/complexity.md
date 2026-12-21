@@ -1,3 +1,7 @@
+---
+title: Complexity Signal
+---
+
 # Complexity Signal
 
 ## Overview

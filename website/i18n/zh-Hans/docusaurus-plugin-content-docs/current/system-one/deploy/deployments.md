@@ -1,5 +1,5 @@
 ---
-title: 选择部署
+title: 选择 System One 部署方式
 sidebar_label: 选择部署
 sidebar_position: 1
 description: 在本地运行决策模型、附加你自己运行的运行时，或询问远程 System One API，以及 Router 在加载时检查什么。
@@ -10,7 +10,7 @@ translation:
   outdated: false
 ---
 
-# 选择部署 {#choose-a-deployment}
+# 选择 System One 部署方式 {#choose-a-deployment}
 
 每个 System One 问题都由一个**部署**回答：`global.model_catalog.deployments` 中的一个命名条目，说明由哪个模型回答以及它在哪里运行。部署只需声明一次，然后在使用它的地方引用其名称。
 

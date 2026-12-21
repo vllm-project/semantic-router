@@ -1,3 +1,7 @@
+---
+title: Language Signal
+---
+
 # Language Signal
 
 ## Overview

@@ -1,3 +1,7 @@
+---
+title: "Release note: the built-in models are the routing recipes"
+---
+
 # Release note: the built-in models are the routing recipes
 
 This release replaces the MoM V1 models and the standalone recipes under

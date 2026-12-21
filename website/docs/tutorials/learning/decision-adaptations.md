@@ -1,3 +1,7 @@
+---
+title: Decision Adaptations
+---
+
 # Decision Adaptations
 
 ## Overview

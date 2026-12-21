@@ -1,3 +1,7 @@
+---
+title: Response Cache
+---
+
 # Response Cache
 
 ## Overview

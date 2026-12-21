@@ -1,3 +1,7 @@
+---
+title: Session Routing Memory
+---
+
 # Session Routing Memory
 
 ## Overview

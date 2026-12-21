@@ -1,3 +1,7 @@
+---
+title: Stores and Tools
+---
+
 # Stores and Tools
 
 ## Overview

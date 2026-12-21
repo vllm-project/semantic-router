@@ -1,3 +1,7 @@
+---
+title: Composite Decisions
+---
+
 # Composite Decisions
 
 ## Overview

@@ -1,3 +1,7 @@
+---
+title: Domain Signal
+---
+
 # Domain Signal
 
 ## Overview

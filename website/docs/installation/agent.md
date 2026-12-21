@@ -1,7 +1,7 @@
 ---
-sidebar_position: 2
 title: Install with an agent
-description: Give a coding agent one prompt to install, configure and verify vLLM Semantic Router on a CPU or GPU host or a Kubernetes cluster, then to maintain, troubleshoot and tune it, through its CLI and Router API.
+sidebar_label: Install with an agent
+description: Give a coding agent one prompt to install, configure and verify vLLM Semantic Router, then use focused skills to operate, diagnose, benchmark and tune it.
 ---
 
 import CodeBlock from '@theme/CodeBlock'
@@ -12,156 +12,94 @@ import {
 
 # Install with an agent
 
-Paste this prompt into a coding agent with terminal access to the target machine:
+Paste this prompt into a coding agent with terminal access to the target
+machine:
 
 <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
 
-The <a href={AGENT_SKILL_PATH}>vLLM SR Skill</a> takes the agent from a host
-with Docker to a verified, routed request, and stays useful afterwards: the
-same skill upgrades the stack, migrates a configuration to v0.5, diagnoses
-failures and tunes routing. Dashboard and Playground checks are optional.
-Add the model endpoint to use, such as a local
-Ollama or vLLM server or a hosted API, and any constraints; the agent asks
-before it changes anything outside the stack.
+The prompt points to the <a href={AGENT_SKILL_PATH}>vLLM SR skill</a>, which
+takes the agent from a host with Docker to a verified, routed request on a
+CPU or GPU host or a Kubernetes cluster. Tell the agent which models to use,
+such as a local Ollama or vLLM server or a hosted API, and any constraints;
+it asks before it changes anything outside the stack. The same skill later
+upgrades the stack, migrates a configuration, diagnoses failures and tunes
+routing.
 
-Once the Router is running, [connect your agent harness](agent-harness).
-For other tasks and contributor workflows, use the
-[skill catalog](https://github.com/vllm-project/semantic-router/blob/main/tools/agent/skills/README.md).
-For a focused local `vllm-sr serve` walkthrough, use the
-[Serve skill](https://vllm-sr.ai/install/agent/vllm-sr-serve/SKILL.md).
-To verify which decision model answers a recipe's signals, use the
-[Decision-model skill](https://vllm-sr.ai/install/agent/vllm-sr-decision-model/SKILL.md).
-For a reviewable workload-to-recipe configuration, use the
-[Configure-recipe skill](https://vllm-sr.ai/install/agent/vllm-sr-configure-recipe/SKILL.md).
-To explain a route, fallback, or delivery failure, use the
-[Routing-diagnosis skill](https://vllm-sr.ai/install/agent/vllm-sr-diagnose-routing/SKILL.md).
-For a bounded, reproducible sr-bench run, use the
-[Benchmark skill](https://vllm-sr.ai/install/agent/vllm-sr-benchmark/SKILL.md).
-For a paired A/B verdict from compatible runs, use the
-[Comparison skill](https://vllm-sr.ai/install/agent/vllm-sr-compare-configurations/SKILL.md).
-For a measured recipe improvement and calibration handoff, use the
-[Tune-recipe skill](https://vllm-sr.ai/install/agent/vllm-sr-tune-recipe/SKILL.md).
-The [skill workflows guide](agent-skills) shows how these fit together and
-which evidence each one produces.
+Once the Router runs, [connect your agent harness](agent-harness) to it.
 
-:::note Release channel
-The Skill follows `main`, as these pages do. It installs the stable release
-when that release reads the v0.5 configuration (`vllm-sr config schema`
-reports `"config_version": "v0.5"`), and the development channel otherwise,
-and tells you which one it installed.
-:::
-
-## What the Skill covers
-
-The skill is a short router over six tasks. Each task states its
-preconditions, the reference with its steps, what the output must contain
-(exit codes, JSON fields, header values), what to do when a step fails, and
-when to stop and ask you.
+## What the skill covers
 
 | Task | What the agent does |
 | --- | --- |
-| Deploy | Installs the CLI, writes and validates a configuration, starts the stack on Docker (CPU, AMD or NVIDIA) or Kubernetes (Helm or the operator), and checks it |
-| Configure | Changes models, signals, decisions, plugins, recipes or entrypoints of a running stack with `config validate`, `config plan` and `config apply` |
-| Verify | Previews routing, probes the routed path, reads the response headers and checks that the decision model is ready |
-| Maintain | Upgrades, runs `vllm-sr config migrate` for v0.5, rolls back configuration versions, backs up and restores, rotates secrets, reads logs and health, removes the stack |
-| Troubleshoot | Matches a symptom to a check and a fix, including the v0.5 load errors, a decision model that isn't ready, header trust and image routes |
-| Optimize | Chooses the decision model and its hardware, tunes recipes, caches and judge caps, and measures quality, latency and cost with a short sr-bench run |
+| Deploy | Installs the CLI, writes and validates a configuration, starts the stack on Docker or Kubernetes, and checks it |
+| Configure | Changes models, signals, decisions, plugins, recipes or entrypoints with `config validate`, `config plan` and `config apply` |
+| Verify | Previews routing, probes the routed path, reads the response headers and checks the decision model |
+| Maintain | Upgrades, migrates to v0.5, rolls back configuration versions, backs up and restores, rotates secrets, and removes the stack |
+| Troubleshoot | Matches a symptom to a check and a fix |
+| Optimize | Chooses the decision model and its hardware, tunes recipes, and measures quality, latency and cost |
 
-## A first install
+A first install runs a read-only preflight (Docker, memory, disk, ports, GPUs
+and any running stack), chooses the platform and release channel, writes and
+validates a configuration with one keyword route and one route the decision
+model judges, starts the stack, and verifies it: status, readiness, a route
+preview, a routed request with its `x-vsr-*` headers, and a route probe. It
+hands off the version, the configuration path, the endpoints and what each
+check returned. Every step is safe to rerun.
 
-1. **Preflight**, without changing anything: Docker access and memory, Python
-   and its `venv` support, free disk and ports, AMD or NVIDIA GPU devices, and
-   any `vllm-sr` stack that already runs.
-2. **Chooses the path:** the release channel; the platform (`--platform rocm`
-   or `cuda` when the host has those GPUs, `--platform cpu` when you keep them
-   for other work); standalone mode, or `--gateway extproc` when you need
-   Envoy; Docker or Kubernetes; and the model endpoint, checked the way the
-   Router container will reach it.
-3. **Installs the CLI** with the curl installer, without starting a stack, and
-   checks that it reads the v0.5 configuration.
-4. **Writes a configuration** for your model, with the inference API bound to
-   `127.0.0.1`, one keyword route, and one route that the decision model
-   judges (a `domains` rule), and validates it with `vllm-sr config validate`.
-5. **Starts the stack** with `vllm-sr serve --config config.yaml`, never in
-   setup mode, which would wait for a person. The first start downloads the
-   default decision model, vela3-fast, which holds about 7 GB on the CPU.
-6. **Verifies it** against explicit criteria: `vllm-sr status`,
-   `GET /v1/models`, the decision model's readiness, `vllm-sr route preview`
-   for both routes, a routed request with its `x-vsr-selected-decision`,
-   `x-vsr-selected-model` and `x-vsr-response-path` headers, and
-   `vllm-sr route probe`. On a GPU host it also serves one decision model on
-   the GPU in engine mode.
-7. **Hands off** the version and channel, the configuration path, the
-   endpoints, the decision model, the Dashboard's first-administrator step,
-   and what each check returned.
+## Focused skills
 
-Every step is safe to rerun: an existing configuration or running stack is
-verified, not replaced.
+For a narrower task, give the agent one of these. Each loads without a
+repository checkout.
 
-## Direct contracts
+| Goal | Skill | Evidence it keeps |
+| --- | --- | --- |
+| Start a local Router or decision model | [Serve](https://vllm-sr.ai/install/agent/vllm-sr-serve/SKILL.md) | Configuration, platform, status, readiness and a routed or System One probe |
+| Resolve model-backed signals | [Decision model](https://vllm-sr.ai/install/agent/vllm-sr-decision-model/SKILL.md) | Question-to-deployment map, inventory, answer and trace |
+| Propose a workload policy | [Configure recipe](https://vllm-sr.ai/install/agent/vllm-sr-configure-recipe/SKILL.md) | Baseline, candidate diff, validate and plan results |
+| Explain a wrong route or failed answer | [Diagnose routing](https://vllm-sr.ai/install/agent/vllm-sr-diagnose-routing/SKILL.md) | Pinned request, preview, probe, headers and the first failing boundary |
+| Measure a frozen workload | [Benchmark](https://vllm-sr.ai/install/agent/vllm-sr-benchmark/SKILL.md) | Dataset and plan digests, run ID, coverage and report |
+| Judge an A/B result | [Compare configurations](https://vllm-sr.ai/install/agent/vllm-sr-compare-configurations/SKILL.md) | Compatible run IDs, paired cases, uncertainty and cost basis |
+| Improve a maintained recipe | [Tune recipe](https://vllm-sr.ai/install/agent/vllm-sr-tune-recipe/SKILL.md) | Diagnostic case, guard floors, candidate diff and before-and-after runs |
 
-The agent works against the same contracts used by the CLI and Dashboard.
+The [operations skill](https://vllm-sr.ai/install/agent/vllm-sr/SKILL.md) is
+the one the prompt above loads. The
+[skill catalog](https://github.com/vllm-project/semantic-router/blob/main/tools/agent/skills/README.md)
+also lists contributor skills.
+
+## What the agent works against
+
+The agent uses the same contracts as the CLI and the Dashboard:
 
 | Purpose | CLI or Router contract |
 | --- | --- |
 | Discover operations | `GET /api/v1?audience=agent&visibility=primary` |
 | Inspect an operation | `GET /openapi.json?path=...&method=...` |
 | Discover configuration | `vllm-sr config schema` or `GET /api/v1/config/schema` |
-| Discover packaged Recipes | `vllm-sr recipe builtin list` |
-| First launch | `vllm-sr config validate`, then `vllm-sr serve --config config.yaml` |
+| Discover packaged recipes | `vllm-sr recipe builtin list` |
 | Check the stack | `vllm-sr status`, `GET /ready` |
 | Check the decision model | `GET /api/v1/inventory/model-runtime` |
-| Plan an existing-stack change | `vllm-sr config validate`, then `vllm-sr config plan` |
-| Apply a hot-reloadable change | `vllm-sr config apply`, which plans again before applying |
-| Move a configuration to v0.5 | `vllm-sr config migrate` |
+| Plan and apply a change | `vllm-sr config validate`, `vllm-sr config plan`, `vllm-sr config apply` |
 | List and restore versions | `vllm-sr config versions`, `vllm-sr config rollback` |
-| Test routing logic | `vllm-sr route preview` |
-| Test the complete data path | `vllm-sr route probe` |
-| Serve a decision model alone | `vllm-sr serve ARTIFACT --engine` |
+| Test routing logic, then the data path | `vllm-sr route preview`, then `vllm-sr route probe` |
 | Measure quality, latency and cost | `vllm-sr benchmark plan`, `vllm-sr benchmark run` |
 
-The management origin, port 8080 on a local stack, serves health, discovery,
-configuration, and OpenAPI. The inference listener, port 8899, separately
-serves the [supported inference protocols](protocol-compatibility). An agent
-must discover both rather than infer one from the other.
+The management API (port 8080 on a local stack) serves health, discovery,
+configuration and OpenAPI; the inference listener (port 8899) serves the
+[model APIs](protocol-compatibility). An agent discovers both rather than
+inferring one from the other.
 
 ## Safety boundaries
 
-- Keep API keys and provider credentials in environment variables; do not put
-  secret values in prompts, YAML, command arguments, or logs.
-- Keep changes within the requested deployment and existing authorization;
-  obtain missing authorization before installing packages, publishing a port
-  beyond loopback, stopping or upgrading a stack you run, deleting volumes or
-  state, or disrupting an unrelated service such as a stack the agent didn't
-  start.
-- A routing preview runs routing signals without backend generation. A route
-  probe is the end-to-end check that reaches the selected backend.
-- Use the running Router's discovery, schema, and OpenAPI responses as the
+- API keys and provider credentials stay in environment variables, never in
+  prompts, YAML, command arguments or logs.
+- The agent asks before it installs packages, publishes a port beyond
+  loopback, stops or upgrades a stack you run, deletes volumes or state, or
+  touches a service it didn't start.
+- A route preview runs the signals without calling a model; a route probe is
+  the end-to-end check through the selected backend.
+- The running Router's discovery, schema and OpenAPI answers are the
   authority for its installed version.
 
-For deeper configuration work, continue with the
+For deeper configuration work, see the
 [configuration contract](configuration-contract) and
-[configuration workflows](configuration-workflows); for v0.5, the
-[migration guide](migrate-to-v0-5) and [System One](../system-one/overview).
-For model and Mixture-of-Models evaluation, use the
-[agent evaluation loop](../benchmarking/agent-evaluation-loop).
-
-## Maintaining the Skill
-
-Each public skill has one authored source under
-[`tools/agent/skills/`](https://github.com/vllm-project/semantic-router/tree/main/tools/agent/skills).
-Edit the source and run `make agent-skill-sync`; do not edit its public copy.
-The generator checks linked documents and makes relative Markdown links
-absolute so a remote agent can load a reference without a checkout. Commit
-the generated files alongside their sources; the website publishes those
-static files directly.
-
-`make agent-skill-check`, pre-commit, and `make harness-check` reject missing or
-stale generated files. Two tests keep the Skill honest: the Router loads
-every YAML block of the Skill with its own configuration parser, and the CLI's
-unit suite parses every `vllm-sr` command line with the CLI's own argument
-parser and checks every command and option the prose names.
-
-Change the Skill together with the CLI behavior it describes, and follow it on a
-fresh host before publishing: its commands and expected outputs are the
-contract an agent runs.
+[configuration workflows](configuration-workflows).

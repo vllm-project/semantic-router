@@ -1,3 +1,7 @@
+---
+title: System Prompt
+---
+
 # System Prompt
 
 ## Overview

@@ -1,3 +1,7 @@
+---
+title: ReMoM (Reasoning for Mixture of Models)
+---
+
 # ReMoM (Reasoning for Mixture of Models)
 
 ## Overview

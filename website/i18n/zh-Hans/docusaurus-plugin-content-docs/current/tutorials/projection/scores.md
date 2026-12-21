@@ -1,4 +1,5 @@
 ---
+title: 分数
 is_mtpe: false
 sidebar_position: 3
 translation:

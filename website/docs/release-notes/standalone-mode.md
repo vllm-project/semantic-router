@@ -1,3 +1,7 @@
+---
+title: "Release note: standalone mode is the default"
+---
+
 # Release note: standalone mode is the default
 
 The first release that includes

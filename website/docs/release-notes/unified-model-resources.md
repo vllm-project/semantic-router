@@ -1,3 +1,7 @@
+---
+title: "Release note: one catalog for the models the Router asks"
+---
+
 # Release note: one catalog for the models the Router asks
 
 :::note

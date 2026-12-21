@@ -1,4 +1,5 @@
 ---
+title: Qdrant
 sidebar_position: 7
 ---
 

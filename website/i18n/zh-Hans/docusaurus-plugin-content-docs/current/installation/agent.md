@@ -1,10 +1,10 @@
 ---
 is_mtpe: false
-sidebar_position: 2
-title: 使用 Agent 安装
-description: 向编码 Agent 提供一条提示词，即可通过 CLI 和 Router API 在 CPU 或 GPU 主机或 Kubernetes 集群上安装、配置并验证 vLLM Semantic Router，之后再用它维护、排障和调优。
+title: 用 Agent 安装
+sidebar_label: 用 Agent 安装
+description: 用一条提示词让编程 agent 安装、配置并验证 vLLM Semantic Router，再用专项 skill 运维、诊断、评测和调优它。
 translation:
-  source_commit: "8e8840126a20bab8b92c38aafac91b7589eda187"
+  source_commit: "0638639a4a6eeb7241d2d0ebfffe9a221aef169c"
   source_file: "docs/installation/agent.md"
   outdated: false
 ---
@@ -15,82 +15,69 @@ import {
   AGENT_SKILL_PATH,
 } from '@site/src/data/installation'
 
-# 使用 Agent 安装
+# 用 Agent 安装 {#install-with-an-agent}
 
-将提示词粘贴到能使用目标机器终端的编码 Agent 中：
+把这条提示词粘贴给一个能访问目标机器终端的编程 agent：
 
 <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
 
-<a href={AGENT_SKILL_PATH}>vLLM SR Skill</a> 带领 Agent 从一台装有 Docker 的主机走到一条经过验证的路由请求，之后依然有用：同一个 Skill 负责升级栈、把配置迁移到 v0.5、诊断故障和调优路由。控制面板和 Playground 检查按需进行。请附上要使用的模型端点，例如本地的 Ollama 或 vLLM 服务、托管 API，以及部署约束；改动栈以外的任何东西之前，Agent 都会先询问。
+提示词指向 <a href={AGENT_SKILL_PATH}>vLLM SR skill</a>。它带着 agent 从一台装有 Docker 的主机出发，在 CPU、GPU 主机或 Kubernetes 集群上完成安装，直到一个经过路由的请求被验证通过。告诉 agent 要用哪些模型（例如本地的 Ollama、vLLM 服务或托管 API）以及有哪些约束；对服务之外的任何改动，它都会先征求你的同意。之后，同一个 skill 还能升级服务、迁移配置、诊断故障和调优路由。
 
-Router 启动后，[接入 Agent Harness](agent-harness)。
+Router 运行起来后，[接入你的 agent harness](agent-harness)。
 
-:::note 发布渠道
-Skill 与本文档一样跟随 `main`。稳定版能读取 v0.5 配置时（`vllm-sr config schema` 报告 `"config_version": "v0.5"`），它安装稳定版，否则安装开发渠道，并告诉你装的是哪一个。
-:::
-
-## Skill 覆盖的任务
-
-Skill 是一个简短的路由，指向六类任务。每类任务都写明前提条件、包含具体步骤的参考文档、输出必须包含什么（退出码、JSON 字段、响应头的值）、某一步失败时怎么做，以及何时停下来询问你。
+## Skill 涵盖的任务 {#what-the-skill-covers}
 
 | 任务 | Agent 做什么 |
 | --- | --- |
-| 部署 | 安装 CLI，编写并校验配置，在 Docker（CPU、AMD 或 NVIDIA）或 Kubernetes（Helm 或 Operator）上启动栈并检查 |
-| 配置 | 用 `config validate`、`config plan` 和 `config apply` 修改运行中的栈的模型、信号、决策、插件、配方或入口 |
-| 验证 | 预览路由，探测完整路由路径，读取响应头，并检查决策模型是否就绪 |
-| 维护 | 升级，运行 `vllm-sr config migrate` 迁移到 v0.5，回滚配置版本，备份与恢复，轮换密钥，查看日志与健康状态，移除栈 |
-| 排障 | 把症状对应到检查方法和修复方法，包括 v0.5 的加载错误、未就绪的决策模型、响应头信任和图像路由 |
-| 优化 | 选择决策模型及其硬件，调优配方、缓存和评判上限，并用一次简短的 sr-bench 运行衡量质量、延迟和成本 |
+| 部署 | 安装 CLI，编写并校验配置，在 Docker 或 Kubernetes 上启动服务并检查 |
+| 配置 | 用 `config validate`、`config plan` 和 `config apply` 修改模型、信号、决策、插件、配方或入口 |
+| 验证 | 预览路由，探测完整路由路径，读取响应头，检查决策模型 |
+| 维护 | 升级、迁移到 v0.5、回滚配置版本、备份与恢复、轮换密钥、移除服务 |
+| 排障 | 把症状对应到检查项和修复方法 |
+| 优化 | 选择决策模型及其硬件，调优配方，衡量质量、延迟和成本 |
 
-## 首次安装
+首次安装会先做只读的预检（Docker、内存、磁盘、端口、GPU，以及已在运行的服务），选择平台和发布渠道，编写并校验一份配置（一条关键词路由和一条由决策模型判断的路由），启动服务，然后逐项验证：状态、就绪、路由预览、带 `x-vsr-*` 响应头的路由请求，以及路由探测。最后交付版本、配置路径、端点和每项检查的结果。每一步都可以安全地重复执行。
 
-1. **预检**，不做任何改动：Docker 访问权限与内存、Python 及其 `venv` 支持、可用磁盘和端口、AMD 或 NVIDIA GPU 设备，以及已在运行的 `vllm-sr` 栈。
-2. **选择路径**：发布渠道；平台（主机有相应 GPU 时用 `--platform rocm` 或 `cuda`，GPU 要留作他用时用 `--platform cpu`）；standalone 模式，需要 Envoy 时用 `--gateway extproc`；Docker 或 Kubernetes；以及模型端点，并按 Router 容器访问它的方式检查连通性。
-3. **安装 CLI**：使用 curl 安装脚本，不启动栈，并检查它能读取 v0.5 配置。
-4. **编写配置**：面向你的模型，推理 API 绑定到 `127.0.0.1`，包含一条关键词路由和一条由决策模型判断的路由（一条 `domains` 规则），然后用 `vllm-sr config validate` 校验。
-5. **启动栈**：运行 `vllm-sr serve --config config.yaml`，绝不进入会等待人工操作的设置模式。首次启动会下载默认决策模型 vela3-fast，它在 CPU 上约占 7 GB 内存。
-6. **按明确标准验证**：`vllm-sr status`、`GET /v1/models`、决策模型是否就绪、两条路由的 `vllm-sr route preview`、一条路由请求及其 `x-vsr-selected-decision`、`x-vsr-selected-model` 和 `x-vsr-response-path` 响应头，以及 `vllm-sr route probe`。在 GPU 主机上，它还会以引擎模式在 GPU 上运行一个决策模型。
-7. **交付结果**：版本与渠道、配置路径、各端点、决策模型、控制面板创建第一个管理员的步骤，以及每项检查的结果。
+## 专项 skill {#focused-skills}
 
-每一步都可以安全地重复执行：已有的配置或正在运行的栈只会被验证，不会被替换。
+更聚焦的任务，可以把下面的某个 skill 交给 agent。每个 skill 都不需要仓库检出即可加载。
 
-## 直接契约
+| 目标 | Skill | 保留的证据 |
+| --- | --- | --- |
+| 启动本地 Router 或决策模型 | [Serve](https://vllm-sr.ai/install/agent/vllm-sr-serve/SKILL.md) | 配置、平台、状态、就绪情况，以及一次路由或 System One 探测 |
+| 解析由模型回答的信号 | [Decision model](https://vllm-sr.ai/install/agent/vllm-sr-decision-model/SKILL.md) | 问题到部署的映射、清单、答案和追踪 |
+| 提出工作负载策略 | [Configure recipe](https://vllm-sr.ai/install/agent/vllm-sr-configure-recipe/SKILL.md) | 基线、候选差异，以及 validate 和 plan 的结果 |
+| 解释错误的路由或失败的回答 | [Diagnose routing](https://vllm-sr.ai/install/agent/vllm-sr-diagnose-routing/SKILL.md) | 固定的请求、预览、探测、响应头，以及第一个出错的环节 |
+| 测量固定的工作负载 | [Benchmark](https://vllm-sr.ai/install/agent/vllm-sr-benchmark/SKILL.md) | 数据集和计划的摘要、运行 ID、覆盖率和报告 |
+| 判断 A/B 结果 | [Compare configurations](https://vllm-sr.ai/install/agent/vllm-sr-compare-configurations/SKILL.md) | 兼容的运行 ID、配对用例、不确定性和成本依据 |
+| 改进维护中的配方 | [Tune recipe](https://vllm-sr.ai/install/agent/vllm-sr-tune-recipe/SKILL.md) | 诊断用例、守护下限、候选差异，以及前后两次运行 |
 
-Agent 使用的契约与 CLI 和控制面板相同。
+上面的提示词加载的是[运维 skill](https://vllm-sr.ai/install/agent/vllm-sr/SKILL.md)。[Skill 目录](https://github.com/vllm-project/semantic-router/blob/main/tools/agent/skills/README.md)还列出了面向贡献者的 skill。
+
+## Agent 依赖的契约 {#what-the-agent-works-against}
+
+Agent 使用与 CLI 和 Dashboard 相同的契约：
 
 | 用途 | CLI 或 Router 契约 |
 | --- | --- |
-| 发现操作 | `GET /api/v1?audience=agent&visibility=primary` |
-| 检查某项操作 | `GET /openapi.json?path=...&method=...` |
-| 发现配置 | `vllm-sr config schema` 或 `GET /api/v1/config/schema` |
+| 发现可用操作 | `GET /api/v1?audience=agent&visibility=primary` |
+| 查看某个操作 | `GET /openapi.json?path=...&method=...` |
+| 发现配置结构 | `vllm-sr config schema` 或 `GET /api/v1/config/schema` |
 | 发现内置配方 | `vllm-sr recipe builtin list` |
-| 首次启动 | `vllm-sr config validate`，然后 `vllm-sr serve --config config.yaml` |
-| 检查栈 | `vllm-sr status`、`GET /ready` |
+| 检查服务 | `vllm-sr status`、`GET /ready` |
 | 检查决策模型 | `GET /api/v1/inventory/model-runtime` |
-| 规划已有部署的变更 | `vllm-sr config validate`，然后 `vllm-sr config plan` |
-| 应用可热重载的变更 | `vllm-sr config apply`，执行前会重新规划 |
-| 把配置迁移到 v0.5 | `vllm-sr config migrate` |
+| 规划并应用修改 | `vllm-sr config validate`、`vllm-sr config plan`、`vllm-sr config apply` |
 | 列出并恢复版本 | `vllm-sr config versions`、`vllm-sr config rollback` |
-| 测试路由逻辑 | `vllm-sr route preview` |
-| 测试完整数据路径 | `vllm-sr route probe` |
-| 单独运行一个决策模型 | `vllm-sr serve ARTIFACT --engine`（引擎模式） |
+| 先测路由逻辑，再测数据路径 | `vllm-sr route preview`，然后 `vllm-sr route probe` |
 | 衡量质量、延迟和成本 | `vllm-sr benchmark plan`、`vllm-sr benchmark run` |
 
-管理源（本地栈的 8080 端口）提供健康检查、发现、配置和 OpenAPI。推理监听器（8899 端口）单独提供[受支持的推理协议](protocol-compatibility)。Agent 必须分别发现两者，而不能从其中一个推断另一个。
+管理 API（本地服务的 8080 端口）提供健康检查、发现、配置和 OpenAPI；推理 listener（8899 端口）提供[模型 API](protocol-compatibility)。Agent 应分别发现这两者，而不是由一个推断另一个。
 
-## 安全边界
+## 安全边界 {#safety-boundaries}
 
-- 将 API 密钥和 provider 凭据保留在环境变量中；不要把密钥值写入提示词、YAML、命令参数或日志。
-- 将变更限制在目标部署和已有授权范围内；安装软件包、在回环地址之外开放端口、停止或升级你在运行的栈、删除卷或状态，或中断无关服务（例如不是 Agent 启动的栈）之前，先补齐缺少的授权。
-- 路由预览执行路由信号，但不执行后端生成。route probe 是到达所选后端的端到端检查。
-- 以正在运行的 Router 的发现、schema 和 OpenAPI 响应作为其已安装版本的权威来源。
+- API 密钥和提供方凭据只放在环境变量中，绝不出现在提示词、YAML、命令参数或日志里。
+- 在安装软件包、把端口开放到回环地址以外、停止或升级你在运行的服务、删除数据卷或状态，或动到不是它启动的服务之前，agent 会先征求同意。
+- 路由预览只运行信号，不调用模型；路由探测才是经过所选后端的端到端检查。
+- 正在运行的 Router 的发现、schema 和 OpenAPI 应答，是其已安装版本的权威依据。
 
-更深入的配置工作，请继续阅读[配置契约](configuration-contract)和[配置工作流](configuration-workflows)；关于 v0.5，请阅读[迁移指南](migrate-to-v0-5)和 [System One](../system-one/overview)。模型和 Mixture-of-Models 评估请使用 [Agent 评估循环](../benchmarking/agent-evaluation-loop)。
-
-## 维护 Skill
-
-唯一编写源位于 [`tools/agent/skills/vllm-sr-agent-operations/`](https://github.com/vllm-project/semantic-router/tree/main/tools/agent/skills/vllm-sr-agent-operations)，包含其参考文档。修改这些文件后运行 `make agent-skill-sync`，不要直接修改公开副本。在 Skill 及每份参考文档中使用绝对 URL，让任一副本都可独立安装。生成器调整公开 Skill 名称、检查链接文档，并将相对链接转换为绝对 URL。源文件与生成文件一同提交后，网站直接发布这些静态文件；远程 Agent 无须检出仓库即可加载参考文档。
-
-`make agent-skill-check`、pre-commit 和 `make harness-check` 会检查生成文件缺失或过期。另有两项测试保证 Skill 与实现一致：Router 用自己的配置解析器加载 Skill 中的每个 YAML 块；CLI 单元测试用 CLI 自己的参数解析器解析每条 `vllm-sr` 命令行，并检查正文提到的每个命令和选项都存在。
-
-Skill 应与它描述的 CLI 行为一起修改，并在发布前于一台全新主机上照着执行一遍：它的命令和预期输出就是 Agent 执行的契约。
+更深入的配置工作，见[配置契约](configuration-contract)和[配置工作流](configuration-workflows)。

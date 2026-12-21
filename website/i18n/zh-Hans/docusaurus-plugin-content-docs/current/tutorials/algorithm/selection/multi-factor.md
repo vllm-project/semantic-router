@@ -1,4 +1,5 @@
 ---
+title: 多因子选择
 is_mtpe: false
 translation:
   source_commit: "9562fd866077bf5f82142a31c03fddf0f63182cc"
@@ -143,7 +144,7 @@ quality:
 
 内置层级见 [Open Intelligence Index](../../../benchmarking/open-intelligence-index)，运维人员定义的证据见 [Custom evaluations](../../../benchmarking/custom-evaluations)。
 
-## 成本与 SLO
+## 成本与 SLO {#cost-and-slos}
 
 | 成本部分 | 来源 |
 | --- | --- |

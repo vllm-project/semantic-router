@@ -21,7 +21,7 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 - URL、权重、请求头、发现以及 producer 保留，请参阅[后端目标兼容性](backend-target-compatibility)；
 - 项目维护的技术栈、集成和硬件配置，请参阅[部署支持](support-matrix)。
 
-客户端连接设置、虚拟模型限制以及工具循环检查，请从[连接 agent harness](agent-harness) 开始。
+客户端连接设置、虚拟模型限制以及工具循环检查，请从[接入你的 agent](agent-harness) 开始。
 
 ## 面向客户端的协议 {#client-facing-protocols}
 
@@ -668,7 +668,7 @@ web_search = "disabled"
 
 - **原因。** 内置的 `openai` 提供方会先打开 Responses WebSocket，而 Router 不提供它。Codex CLI 0.163.0 会在每次运行开始时重试约六秒，然后才通过 HTTP 发送第一个轮次，并在之后的轮次之前再次尝试。在 `config.toml` 中定义的提供方从一开始就使用 HTTP，因为 `supports_websockets` 默认为 `false`。
 - **模型。** 同时把 `model` 设为一个 Router 入口，例如 `vllm-sr/auto`；不匹配任何入口的名称会被发往同名的后端模型。
-- **模型目录。** 使用 ChatGPT 登录时（`requires_openai_auth = true`，参见 [Agent Harness](agent-harness)），Codex 还会用 `GET /v1/models?client_version=…` 请求它自己的模型目录。Router 对该请求在模型列表旁回答一个空的 `models` 目录，因此 Codex 会保留其默认的模型元数据，而不会记录无法读取列表的日志。
+- **模型目录。** 使用 ChatGPT 登录时（`requires_openai_auth = true`，参见 [Agent harness 的 Router 设置](agent-harness-router#codex-on-its-own-chatgpt-login)），Codex 还会用 `GET /v1/models?client_version=…` 请求它自己的模型目录。Router 对该请求在模型列表旁回答一个空的 `models` 目录，因此 Codex 会保留其默认的模型元数据，而不会记录无法读取列表的日志。
 
 ```toml
 model = "vllm-sr/auto"

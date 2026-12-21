@@ -1,3 +1,7 @@
+---
+title: Jailbreak Signal
+---
+
 # Jailbreak Signal
 
 ## Overview

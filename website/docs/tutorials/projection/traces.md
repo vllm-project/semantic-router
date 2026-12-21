@@ -1,4 +1,5 @@
 ---
+title: Projection traces and replay
 sidebar_position: 5
 ---
 

@@ -1,3 +1,7 @@
+---
+title: Input Modality Signal
+---
+
 # Input Modality Signal
 
 ## Overview

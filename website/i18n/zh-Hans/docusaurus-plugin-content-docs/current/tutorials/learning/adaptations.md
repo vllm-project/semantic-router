@@ -1,4 +1,5 @@
 ---
+title: 自适应
 is_mtpe: false
 translation:
   source_commit: "ad233487"

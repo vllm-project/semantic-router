@@ -1,3 +1,7 @@
+---
+title: Content Safety
+---
+
 # Content Safety
 
 ## Overview

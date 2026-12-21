@@ -1,3 +1,7 @@
+---
+title: Streamed ExtProc and immediate responses
+---
+
 # Streamed ExtProc and immediate responses
 
 This guide explains how to run vLLM Semantic Router behind an Envoy-compatible gateway when request bodies are delivered to ExtProc in streamed mode, and how streamed clients receive Semantic Router immediate responses such as executor, `response_cache` and `fast_response` results.

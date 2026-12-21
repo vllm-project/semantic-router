@@ -1,3 +1,7 @@
+---
+title: Ratings
+---
+
 # Ratings
 
 ## Overview

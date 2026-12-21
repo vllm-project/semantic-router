@@ -1,3 +1,7 @@
+---
+title: Prompt Cache
+---
+
 # Prompt Cache
 
 ## Overview

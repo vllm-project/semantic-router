@@ -1,3 +1,7 @@
+---
+title: Metadata Signal
+---
+
 # Metadata Signal
 
 ## Overview

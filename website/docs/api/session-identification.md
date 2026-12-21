@@ -1,3 +1,7 @@
+---
+title: Session identification
+---
+
 # Session identification
 
 Router Learning protection requires a stable, explicit session identity for

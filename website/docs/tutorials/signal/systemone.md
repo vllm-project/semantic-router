@@ -1,3 +1,7 @@
+---
+title: System One Signal
+---
+
 # System One Signal
 
 ## Overview

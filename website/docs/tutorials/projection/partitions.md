@@ -1,4 +1,5 @@
 ---
+title: Partitions
 sidebar_position: 2
 ---
 

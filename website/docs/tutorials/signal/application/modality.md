@@ -1,3 +1,7 @@
+---
+title: Modality Signal
+---
+
 # Modality Signal
 
 ## Overview

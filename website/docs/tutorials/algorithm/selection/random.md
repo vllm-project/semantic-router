@@ -1,3 +1,7 @@
+---
+title: Random
+---
+
 # Random
 
 ## Overview

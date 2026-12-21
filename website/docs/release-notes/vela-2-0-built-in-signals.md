@@ -1,3 +1,7 @@
+---
+title: "Release note: the built-in signals default to Vela 2.0 0.3B"
+---
+
 # Release note: the built-in signals default to Vela 2.0 0.3B
 
 :::note

@@ -1,3 +1,7 @@
+---
+title: "Release note: choose the decision model"
+---
+
 # Release note: choose the decision model
 
 :::note

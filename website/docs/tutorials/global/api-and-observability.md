@@ -1,3 +1,7 @@
+---
+title: API and Observability
+---
+
 # API and Observability
 
 ## Overview

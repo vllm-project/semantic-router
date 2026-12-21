@@ -1,4 +1,5 @@
 ---
+title: Valkey Agentic Memory
 sidebar_position: 6
 ---
 

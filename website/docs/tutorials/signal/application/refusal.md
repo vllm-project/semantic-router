@@ -1,3 +1,7 @@
+---
+title: Refusal Signal
+---
+
 # Refusal Signal
 
 ## Overview

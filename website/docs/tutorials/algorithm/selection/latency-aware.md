@@ -1,3 +1,7 @@
+---
+title: Latency-Aware Selection
+---
+
 # Latency-Aware Selection
 
 ## Overview

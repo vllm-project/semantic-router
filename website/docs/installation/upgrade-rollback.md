@@ -1,4 +1,5 @@
 ---
+title: Upgrade and Rollback
 sidebar_position: 10
 ---
 

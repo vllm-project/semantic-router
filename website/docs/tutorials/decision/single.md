@@ -1,3 +1,7 @@
+---
+title: Single Condition Decisions
+---
+
 # Single Condition Decisions
 
 ## Overview

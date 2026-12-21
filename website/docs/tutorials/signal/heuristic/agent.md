@@ -1,3 +1,7 @@
+---
+title: Agent Signal
+---
+
 # Agent Signal
 
 ## Overview
