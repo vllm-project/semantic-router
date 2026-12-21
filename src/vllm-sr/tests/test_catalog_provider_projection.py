@@ -12,6 +12,8 @@ if str(CLI_ROOT) not in sys.path:
     sys.path.insert(0, str(CLI_ROOT))
 
 from cli.catalog_provider_projection import (  # noqa: E402
+    _api_format_for_protocol,
+    _protocol_for_api_format,
     project_provider_models_for_envoy,
 )
 from cli.config_generator import generate_envoy_config_from_user_config  # noqa: E402
@@ -291,6 +293,32 @@ recipes:
             config,
             str(tmp_path / "envoy.yaml"),
         )
+
+
+def test_image_edits_projects_as_authored_and_shares_the_images_protocol(tmp_path):
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        """
+version: v0.5
+listeners: []
+providers:
+  models:
+    - name: painter
+      api_format: image_edits
+      backend_refs:
+        - provider: vllm
+          endpoint: backend:8000
+recipes:
+  - name: default
+"""
+    )
+
+    (painter,) = project_provider_models_for_envoy(parse_user_config(str(config_path)))
+
+    assert painter.api_format == "image_edits"
+    assert _protocol_for_api_format("image_edits", "m") == "openai/images@1"
+    # a binding with no authored api_format reads back as images generation
+    assert _api_format_for_protocol("openai/images@1", "m") == "images"
 
 
 def test_catalog_openai_responses_binding_keeps_header_and_base_path(
