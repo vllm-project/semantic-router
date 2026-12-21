@@ -17,6 +17,62 @@ def comparison(setup, closed, parent="a"):
     )
 
 
+def test_fixed_usage_improvement_does_not_become_a_parent_constraint():
+    setup = study()
+    setup["ranking"] = {
+        "priorities": ["resolved", "seconds", "strong_requests"],
+        "time_tolerance_seconds": 0,
+    }
+    setup["baselines"]["ref"]["source"] = {"kind": "initial_parent"}
+    setup["baselines"]["control"] = {
+        "source": {"kind": "provider_endpoint"},
+        "strong_model": "large",
+        "objective": objectives.objective(
+            "cost",
+            {
+                "cost": {
+                    "guards": [{"metric": "resolved"}],
+                    "improve_all": [{"metric": "strong_requests"}],
+                }
+            },
+        ),
+    }
+
+    def run(seconds, count):
+        data = "\n".join(
+            json.dumps(
+                {
+                    "request_id": str(i),
+                    "response_headers": {"x-vsr-selected-model": "large"},
+                }
+            )
+            for i in range(count)
+        )
+        return [episode(seconds, usage=execution_usage.receipt(native=data.encode()))]
+
+    fixed = {"control": {"status": "not_met", "guards": [{"passed": True}]}}
+    local = parent_comparison.local_feedback(setup, run(10, 1), run(7, 2), fixed)
+    assert local["immediate_parent"]["relation"] == "better"
+    verdict = objectives.development_result(fixed, staged=True, local=local)
+    assert verdict[0] == "advance" and verdict[2] == 0
+    fixed["control"]["guards"][0]["passed"] = False
+    blocked = parent_comparison.local_feedback(setup, run(10, 1), run(7, 2), fixed)
+    assert objectives.development_result(fixed, staged=True, local=blocked)[0] == "drop"
+    fixed["control"]["guards"][0]["passed"] = True
+    assert (
+        objectives.acceptance(
+            parent_comparison.local_feedback(setup, run(10, 1), run(10, 2), fixed)
+        )
+        == "not_met"
+    )
+    assert (
+        objectives.acceptance(
+            parent_comparison.local_feedback(setup, run(10, 1), [episode(7)], fixed)
+        )
+        == "insufficient_evidence"
+    )
+
+
 def test_unqualified_seed_has_measured_rank_only_for_portfolio(monkeypatch):
     setup = study()
     setup["initial_parent_sha256"] = "origin"

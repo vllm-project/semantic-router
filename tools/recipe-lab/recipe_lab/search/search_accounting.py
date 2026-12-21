@@ -179,6 +179,7 @@ def enroll(ledger, args):
                         "stage_selection",
                         "initial_assessment",
                         "exploration_history",
+                        "portfolio_revision",
                         "cohort_evaluation",
                         "parent_evaluation",
                     }
@@ -202,6 +203,9 @@ def enroll(ledger, args):
         )
         folder.mkdir(exist_ok=True)
         result = dict(identity, enrollment=secrets.token_hex(32))
+        if result.get("parent_selection") == "portfolio":
+            # Existing schedules must reproduce their original advancement rules.
+            result["portfolio_revision"] = 2
         if exploration:
             # Paths are pinned at registration. Keep the existing preflight
             # digest and score-only enrollments reproducible.

@@ -12,7 +12,7 @@ from recipe_lab.core.loop_evidence import (
     sha,
 )
 from recipe_lab.evidence.schedule import canonical, episode_ids
-from recipe_lab.search import objectives, stability
+from recipe_lab.search import objectives, parent_comparison, stability
 
 
 def _unconditional(rules):
@@ -427,6 +427,11 @@ def development_context(
     ):
         # A smaller step towards all objectives may seed a later stage. Only
         # the original fixed thresholds can qualify a policy for freezing.
+        if enrollment.get("portfolio_revision") == 2:
+            result["local_feedback"] = parent_comparison.local_feedback(
+                enrollment, parent_cells, candidate, feedback
+            )
+            return result
         local = {}
         for key, item in enrollment["baselines"].items():
             goal = item["objective"]

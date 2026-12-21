@@ -1,6 +1,6 @@
 """Assess a measured edit against its immediate parent independently of freezing."""
 
-from recipe_lab.search import ranking, stability
+from recipe_lab.search import objectives, ranking, stability
 
 
 def _relation(policy, parent, candidate, protected_losses):
@@ -14,6 +14,50 @@ def _relation(policy, parent, candidate, protected_losses):
         [{"rank": parent, "result": "worse"}, {"rank": candidate, "result": "better"}],
         policy,
     )["result"]
+
+
+def local_feedback(enrollment, parent, candidate, fixed):
+    """Rank a step on its own parent. Fixed guards keep their own references."""
+    policy = enrollment["ranking"]
+    goals = enrollment["baselines"].values()
+    rules = {
+        r["metric"]: r for item in goals for r in objectives.rules(item["objective"])
+    }
+    goal = {
+        "id": "immediate_parent",
+        "guards": [
+            rule
+            for item in goals
+            if item["source"]["kind"] == "initial_parent"
+            for rule in item["objective"]["guards"]
+        ],
+        "improve_any": [
+            {**rules.get(metric, {"metric": metric}), "min_improvement": 0}
+            for metric in policy["priorities"]
+        ],
+    }
+    report = objectives.assess(
+        goal, parent, candidate, next(iter(goals))["strong_model"]
+    )
+    values = report.get("improve_any", [])
+    if values and all(r["gain"] is not None for r in values):
+
+        def rank(side):
+            return [
+                r[side] if r["metric"] == objectives.QUALITY else -r[side]
+                for r in values
+            ]
+
+        relation = _relation(policy, rank("reference"), rank("candidate"), [])
+        guards = [
+            *report["guards"],
+            *(r for b in fixed.values() for r in b.get("guards", [])),
+        ]
+        eligible = relation == "better" and all(r["passed"] for r in guards)
+        report.update(relation=relation, status="met" if eligible else "not_met")
+    else:
+        report["status"] = "insufficient_evidence"
+    return {"immediate_parent": report}
 
 
 def compare(enrollment, closed, stage, slot):

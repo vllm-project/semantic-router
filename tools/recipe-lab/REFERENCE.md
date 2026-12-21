@@ -1595,6 +1595,12 @@ A staged trial can still advance locally by improving on the current
 parent without meeting fixed improvement margins. This earns zero credit
 and cannot qualify the policy for freezing. Stage and freeze receipts
 distinguish `baseline_qualified` from `initial_parent_fallback`.
+New portfolio enrollments compare the immediate parent and candidate using
+the declared ranking and time tolerance. Each fixed guard must pass against
+its declared reference. Parent guards also apply to the immediate parent.
+For example, a required reduction in strong requests against a direct
+endpoint does not impose the same reduction against each intermediate
+parent. Protected task losses still prevent branch expansion.
 A fixed development measurement covers its own
 tasks and one repeat; uncovered cells produce `insufficient_evidence`. For a
 ledger comparison supply `loop compare --search-study STUDY` to bind this
