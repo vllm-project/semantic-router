@@ -263,6 +263,23 @@ func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Reque
 	return decision.response, call.err
 }
 
+// DecisionBreakerStates snapshots the circuit phase of every deployment that
+// has reached custom-signal failover admission. A deployment reports one of
+// "closed", "open" or "half_open"; one that has never been attempted is
+// omitted because it has no circuit state yet.
+func (r *RemoteSystemOne) DecisionBreakerStates() map[string]string {
+	if r == nil {
+		return nil
+	}
+	states := make(map[string]string, len(r.deployments))
+	for name, deployment := range r.deployments {
+		if state := deployment.breaker.state(); state != "" {
+			states[name] = state
+		}
+	}
+	return states
+}
+
 // ResetCache drops every cached answer, for a generation that takes over
 // this client from the one before it.
 func (r *RemoteSystemOne) ResetCache() {
@@ -324,6 +341,7 @@ func (d *systemOneDeployment) send(ctx context.Context, task *bundleTask) {
 		}
 		attempt, allowed := d.breaker.begin(d.breakerNow())
 		if !allowed {
+			systemOneSignalBreakerSkipsTotal.WithLabelValues(d.name).Inc()
 			task.deliver(nil, ErrDecisionCircuitOpen)
 			return
 		}

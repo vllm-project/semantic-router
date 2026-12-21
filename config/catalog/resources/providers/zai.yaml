@@ -23,6 +23,22 @@ presentation:
 conformance:
   status: unverified
 models:
+- catalog: zai/glm-5.4
+  relationship: first_party
+  id: glm-5.4
+  protocols:
+  - openai/chat-completions@1
+  reasoning_transport: thinking_object_effort
+  pricing:
+    currency: USD
+    prompt_per_1m: 1.4
+    cached_input_per_1m: 0.26
+    completion_per_1m: 4.4
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://docs.z.ai/api-reference/llm/chat-completion
 - catalog: zai/glm-5.1
   relationship: first_party
   id: glm-5.1

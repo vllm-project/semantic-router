@@ -52,7 +52,7 @@ vllm-sr dashboard
 
 ### 2. 选择配方 {#2-choose-a-recipe}
 
-打开 **Routing → Recipes**，选择 **Recipes** 标签页。配方描述路由逻辑，而不嵌入提供商 URL 或凭据。检查其决策和 probe，或从已维护的信号、投影和决策创建自定义配方。该标签页还列出随 vLLM-SR 安装、持续维护的内置配方；在其中一个上选择 **Create model** 即可发布它。
+打开 **Routing → Recipes**，选择 **Recipes** 标签页。配方描述路由逻辑，而不嵌入提供商 URL 或凭据。检查其决策和 probe，或从已维护的信号、投影和决策创建自定义配方。该标签页还列出随 vLLM-SR 安装的路由配方；在其中一个上选择 **Set up this recipe**，即可得到启动其设置的 `vllm-sr serve --recipe` 命令。
 
 ### 3. 发布 Mixture-of-Model {#3-publish-a-mixture-of-model}
 
@@ -76,7 +76,7 @@ curl -sS http://localhost:8899/v1/models
 curl http://localhost:8899/v1/chat/completions \
   -H 'content-type: application/json' \
   -d '{
-    "model": "vllm-sr/mom-v1-flash",
+    "model": "company/flash",
     "messages": [
       {"role": "user", "content": "Summarize the release notes."}
     ]

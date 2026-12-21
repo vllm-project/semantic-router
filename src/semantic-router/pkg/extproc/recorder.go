@@ -278,6 +278,7 @@ func buildReplayRoutingRecord(
 		SelectedModel:            replaySelectedModel(selectedModel),
 		ReasoningMode:            replayReasoningMode(ctx),
 		LadderMove:               requestLadderMove(ctx),
+		TurnKind:                 ctx.turnKind(),
 		ConfidenceScore:          ctx.VSRSelectedDecisionConfidence,
 		ConfidenceScoreAvailable: ctx.VSRSelectedDecisionConfidenceScored,
 		SelectionMethod:          ctx.VSRSelectionMethod,
@@ -604,9 +605,12 @@ func (r *OpenAIRouter) attachRouterReplayResponse(ctx *RequestContext, responseB
 	if isFinal {
 		state := routerreplay.LifecycleCompleted
 		reason := "response_complete"
-		if ctx.UpstreamStatusCode >= 400 {
+		switch {
+		case ctx.UpstreamStatusCode >= 400:
 			state = routerreplay.LifecycleFailed
 			reason = "upstream_error_response"
+		case refusalReachedClient(ctx):
+			reason = terminalReasonProviderRefusal
 		}
 		r.finalizeRouterReplay(ctx, state, reason)
 		if rec, ok := recorder.GetRecord(ctx.RouterReplayID); ok {

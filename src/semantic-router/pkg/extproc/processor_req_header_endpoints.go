@@ -156,6 +156,8 @@ func detectSourceFormat(path string, ctx *RequestContext) {
 		ctx.SourceFormat = llmprotocol.OpenAIResponsesV1
 	case normalizeRequestPath(path) == imagesGenerationsPath:
 		ctx.SourceFormat = llmprotocol.OpenAIImagesV1
+	case normalizeRequestPath(path) == imagesEditsPath:
+		ctx.SourceFormat = llmprotocol.OpenAIImageEditsV1
 	case normalizeRequestPath(path) == audioSpeechPath:
 		ctx.SourceFormat = llmprotocol.OpenAISpeechV1
 	default:

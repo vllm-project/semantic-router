@@ -58,7 +58,7 @@ import {
 } from './routingMemoryLayout'
 import { actionIcon, ruleInfo, sourceInfo, warmth } from './routingMemoryIcons'
 import { isOnPrem } from '../components/marks/brandMarks'
-import { ModelLabel, ModelMark } from '../components/marks/BrandMarks'
+import { ModelLabel, ModelMark } from '../components/marks/BrandMarks.tsx'
 import { useModelProviders } from '../components/marks/modelProviders'
 import { ChartFrame, HoverTip, LegendGroup, LegendSwatch, TipRow } from './RoutingMemoryChart'
 import RoutingMemoryMinimap from './RoutingMemoryMinimap'
