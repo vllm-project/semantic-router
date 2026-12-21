@@ -140,8 +140,7 @@ names the conversation, and a subagent's `<subagent_reminder>` block names the
 agent that invoked it. The Router files a subagent's calls under the
 conversation that invoked it, with the subagent's own conversation as the
 agent. A subagent that a subagent invoked is filed under that subagent. Its
-`/compact` summary keeps the conversation and is `compaction`. This was
-checked with agy 1.6.1 and 1.5.31 in enterprise gateway mode.
+`/compact` summary keeps the conversation and is `compaction`.
 
 Copilot CLI is known by its User-Agent, which starts with
 `copilot-agent-runtime/`. It sends its session in `x-client-session-id`, and
@@ -149,8 +148,7 @@ Copilot CLI is known by its User-Agent, which starts with
 a subagent its `task` tool launched, which is `subagent`, and
 `conversation-compaction` for its summary of the history, which is
 `compaction`; every other call is `main`. Its subagents name no id of their
-own, so they share one agent beside the main agent, and no subagent type. This
-was checked with Copilot CLI 1.0.129 on its bring-your-own-key provider.
+own, so they share one agent beside the main agent, and no subagent type.
 
 OpenClaw marks no request class either. OpenClaw 2026.12.16 compacts in the
 conversation itself, with its tools: its last user message, after the minute
@@ -199,8 +197,7 @@ with OpenClaw 2026.11.5 and with Cursor's recorded calls.
 Cursor CLI, run as `cursor-agent-local`, calls the gateway itself with
 `User-Agent: Cursor-CLI/<version>` and names its chat in `x-agent-id`. It is
 also `harness: cursor`, and that chat is its session, so its calls take the
-`main` role; its subagents send the same `x-agent-id` and take it too. This
-was checked with `cursor-agent-local` 2026.12.15.
+`main` role; its subagents send the same `x-agent-id` and take it too.
 
 ## Decision Usage
 

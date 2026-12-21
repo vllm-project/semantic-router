@@ -408,6 +408,20 @@ class RepositoryConfigTest(unittest.TestCase):
         )
         self.assertEqual(problems, [])
 
+    def test_version_notes_catch_any_tool_name(self):
+        config = yaml.safe_load(
+            (lint_docs.ROOT / lint_docs.CONFIG).read_text(encoding="utf-8")
+        )
+        smell = next(s for s in config["smells"] if s["id"] == "version-notes")
+        pattern = re.compile(smell["pattern"])
+        for note in (
+            "This was checked with Claude Code 2.1.325 and Codex CLI 0.166.0.",
+            "This was checked with agy 1.6.1 in enterprise gateway mode.",
+            "This was checked with `cursor-agent-local` 2026.12.15.",
+        ):
+            self.assertTrue(pattern.search(lint_docs.INLINE_CODE.sub(" ", note)), note)
+        self.assertFalse(pattern.search("Codex CLI 0.166 or later is required."))
+
     def test_every_smell_pattern_compiles_and_explains_itself(self):
         config = yaml.safe_load(
             (lint_docs.ROOT / lint_docs.CONFIG).read_text(encoding="utf-8")
