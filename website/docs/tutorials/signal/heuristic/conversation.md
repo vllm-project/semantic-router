@@ -1,5 +1,6 @@
 ---
 title: Conversation Signal
+description: conversation routes on chat structure and protocol facts, such as message count, developer instructions, available tools, explicit tool-use constraints, or an active tool loop.
 ---
 
 # Conversation Signal

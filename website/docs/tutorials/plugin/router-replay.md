@@ -1,5 +1,6 @@
 ---
 title: Router Replay
+description: "Use Router Replay to inspect requests in the Dashboard's Requests page: the selected route, model, token usage, response, and tool trajectory."
 ---
 
 # Router Replay

@@ -1,5 +1,6 @@
 ---
 title: 上下文信号
+description: context 检测需要更大有效上下文窗口的请求。
 is_mtpe: false
 translation:
   source_commit: "e56591a9cb24f073bf159927e87116ba6d278741"

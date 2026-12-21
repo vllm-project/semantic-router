@@ -1,5 +1,6 @@
 ---
 title: Authz Signal
+description: authz turns identity and policy bindings into reusable routing inputs under recipes[].signals.role_bindings.
 ---
 
 # Authz Signal

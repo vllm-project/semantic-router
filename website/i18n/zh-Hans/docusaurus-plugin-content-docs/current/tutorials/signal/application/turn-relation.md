@@ -1,5 +1,6 @@
 ---
 title: 轮次关系信号
+description: turn_relation 询问决策模型，当前用户轮次与之前的对话是什么关系。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"

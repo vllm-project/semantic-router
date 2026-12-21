@@ -1,5 +1,6 @@
 ---
 title: Adaptation
+description: Adaptation is online model-choice learning. It runs after the matched decision and base selector, then proposes a model from an allowed candidate set.
 ---
 
 # Adaptation

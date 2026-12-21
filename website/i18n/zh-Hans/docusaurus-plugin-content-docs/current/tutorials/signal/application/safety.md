@@ -1,5 +1,6 @@
 ---
 title: 安全信号
+description: safety 检测请求或模型答案中的有害内容，可选地按指定的危害类别检测。
 is_mtpe: false
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

@@ -1,5 +1,6 @@
 ---
 title: 请求参数
+description: request_params 是一个路由局部插件，在将 OpenAI Chat Completions 请求正文转发给后端之前进行校验和裁剪。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"

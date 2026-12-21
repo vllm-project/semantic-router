@@ -1,5 +1,6 @@
 ---
 title: Projection traces and replay
+description: Read the projection trace Router Replay records with a request, to see how partitions, scores and mappings behaved.
 sidebar_position: 5
 ---
 

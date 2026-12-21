@@ -1,5 +1,6 @@
 ---
 title: 多因子选择
+description: multi_factor 根据质量、延迟、成本和负载选择一个候选。
 is_mtpe: false
 translation:
   source_commit: "9562fd866077bf5f82142a31c03fddf0f63182cc"

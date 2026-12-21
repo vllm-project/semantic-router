@@ -1,5 +1,6 @@
 ---
 title: 输入模态信号
+description: input_modality 确定性匹配已解析请求中存在哪些输入种类——text、image、audio 或 video。
 is_mtpe: false
 translation:
   source_commit: "2e968c6bb62123c2cfbc239cc727f1e4d1d92b03"

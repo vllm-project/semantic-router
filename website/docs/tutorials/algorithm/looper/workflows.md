@@ -1,5 +1,6 @@
 ---
 title: Router Flow
+description: workflows runs a bounded, multi-step Router Flow behind one OpenAI-compatible model name.
 ---
 
 # Router Flow

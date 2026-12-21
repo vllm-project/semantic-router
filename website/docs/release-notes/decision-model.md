@@ -1,5 +1,6 @@
 ---
 title: "Release note: choose the decision model"
+description: An earlier release note on choosing the decision model; the forms it mentions are removed, and vllm-sr config migrate rewrites them.
 ---
 
 # Release note: choose the decision model

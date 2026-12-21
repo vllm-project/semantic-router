@@ -1,5 +1,6 @@
 ---
 title: Multi Factor
+description: multi_factor chooses one candidate from quality, latency, cost, and load.
 ---
 
 # Multi Factor

@@ -1,5 +1,6 @@
 ---
 title: Metadata Signal
+description: metadata matches bounded string values supplied by the caller in request metadata.
 ---
 
 # Metadata Signal

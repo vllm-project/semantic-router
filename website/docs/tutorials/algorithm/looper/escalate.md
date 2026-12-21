@@ -1,5 +1,6 @@
 ---
 title: Escalate
+description: escalate calls a decision's candidates one at a time, in order, and returns the first answer it accepts.
 ---
 
 # Escalate

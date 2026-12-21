@@ -1,5 +1,6 @@
 ---
 title: 分数
+description: recipes[].projections.scores 将已匹配的信号证据组合成一个连续数值。
 is_mtpe: false
 sidebar_position: 3
 translation:

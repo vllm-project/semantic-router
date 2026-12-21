@@ -1,5 +1,6 @@
 ---
 title: Tools
+description: tools is the route-local plugin for the request's tools. Its policy allows, blocks or removes tools by name.
 ---
 
 # Tools

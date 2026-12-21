@@ -1,5 +1,6 @@
 ---
 title: Router API
+description: "The Router's inference API: the OpenAI and Anthropic endpoints it serves on its listeners, what each accepts and returns, and its errors."
 ---
 
 # Router API

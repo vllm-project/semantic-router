@@ -1,5 +1,6 @@
 ---
 title: Qdrant
+description: Deploy Qdrant as the Router's vector store, for the semantic cache, agent memory, vector stores and Router Replay.
 sidebar_position: 7
 ---
 

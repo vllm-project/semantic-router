@@ -1,5 +1,6 @@
 ---
 title: Content Safety
+description: Content Safety combines supported route-local safety plugins into one reusable policy.
 ---
 
 # Content Safety

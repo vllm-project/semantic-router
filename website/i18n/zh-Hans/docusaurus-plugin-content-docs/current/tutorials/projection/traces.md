@@ -1,5 +1,6 @@
 ---
 title: 投影追踪与回放
+description: 阅读路由回放随请求记录的投影追踪，了解分区、分数和映射是如何工作的。
 is_mtpe: false
 sidebar_position: 5
 translation:

@@ -1,5 +1,6 @@
 ---
 title: "Release note: one catalog for the models the Router asks"
+description: An earlier release note on unified model resources; since v0.5 the decision model answers every signal, and embeddings serve recall only.
 ---
 
 # Release note: one catalog for the models the Router asks

@@ -1,5 +1,6 @@
 ---
 title: "Release note: the built-in models are the routing recipes"
+description: The routing recipes in recipes/ replace the MoM V1 models and the standalone recipes under config/recipes/.
 ---
 
 # Release note: the built-in models are the routing recipes

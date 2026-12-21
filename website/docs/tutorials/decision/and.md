@@ -1,5 +1,6 @@
 ---
 title: AND Decisions
+description: An AND decision matches only when every child condition matches. Use it for narrow routes that require several independent facts.
 ---
 
 # AND Decisions

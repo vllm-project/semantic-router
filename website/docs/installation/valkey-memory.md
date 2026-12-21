@@ -1,5 +1,6 @@
 ---
 title: Valkey Agentic Memory
+description: Deploy Valkey as the Router's agent memory backend, a lightweight Redis-compatible store with built-in vector search.
 sidebar_position: 6
 ---
 

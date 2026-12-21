@@ -1,5 +1,6 @@
 ---
 title: Agent Signal
+description: "agent matches the agent a request belongs to: the main agent or a subagent, the harness that sent it, the type the harness gives the subagent, and the request's class, such as a compaction."
 ---
 
 # Agent Signal
@@ -99,10 +100,8 @@ documents; `vllm-sr connect claude-code` sets it in the `env` block of the
 settings it writes. Without it, a rule with `role` or `harness` still matches,
 and a rule with `types` or `request_classes` does not. The type comes only with
 a subagent's own turns: a subagent's compaction or side request keeps its
-agent id, so its role, and carries its class but no type. These headers were
-checked with Claude Code 2.1.325 and Codex CLI 0.166.0, and with Claude Code
-2.1.353 and Codex CLI 0.179.0 from sessions recorded with each and replayed in
-CI.
+agent id, so its role, and carries its class but no type. CI replays a
+recorded session of each harness to keep this list current.
 
 OpenCode is known by its User-Agent, `opencode/<version>`. A subagent runs in a
 child session of its own, so the Router files its calls under the session that
@@ -122,8 +121,7 @@ a compacted conversation starts with (`Update the existing checkpoint in the
 conversation above into one consolidated summary.`). OpenCode 1.x made a call
 of its own that opened with `You are an anchored context summarization
 assistant` (OpenCode 1.19: `You are a context summarization agent.`). A
-project that replaces those prompts sends calls that read as `main`. This was
-checked with OpenCode 2.6.6 and 1.18.10.
+project that replaces those prompts sends calls that read as `main`.
 
 DeepSeek Harness is known by its User-Agent, `deepseek-harness/<version>`. It
 sends no session header. With `compat.promptCacheKeyMode: enabled` on its
@@ -133,8 +131,7 @@ included, and the Router keys its session on it; without it, its calls take
 the `main` role only when the request pins a session in `x-vsr-session-id`. A
 subagent runs in a session of its own, which opens with its parent's message,
 `Agent <parent> sent a message:`, the root agent being `lead`; its parent's
-session is not in the request, so Replay files it as a run of its own. This
-was checked with DeepSeek Harness 0.3.0-rc.4.
+session is not in the request, so Replay files it as a run of its own.
 
 Antigravity is known by its User-Agent, which starts with `antigravity/`, as
 in `antigravity/cli/1.5.31 (aidev_client; …; auth_method=gateway)`. It sends
@@ -163,8 +160,7 @@ Earlier versions made a call without tools whose system prompt opens with its
 summary instructions, `You are a context summarization assistant.`, also
 `compaction`. So is its memory flush, the turn it runs before it compacts,
 whose instruction opens with `Pre-compaction memory flush.`. Every other call
-is `main` or `subagent`. This was checked with OpenClaw 2026.12.16 and
-2026.12.8.
+is `main` or `subagent`.
 
 OpenClaw names its session in `prompt_cache_key` when its model entry sets
 `compat.supportsPromptCacheKey: true`, as `vllm-sr connect openclaw` writes:
@@ -185,7 +181,7 @@ session affinity headers on, as the provider `vllm-sr connect pi` writes does.
 It runs no subagents and titles no session. Its compaction, and the summary of
 a branch the user leaves with `/tree`, are calls without tools whose system
 prompt opens with `You are a context summarization assistant.`, sent with no
-session header; both are `compaction`. This was checked with Pi 1.10.0.
+session header; both are `compaction`.
 
 Cursor, with a custom OpenAI base URL, sends its calls from Cursor's servers
 with `User-Agent: Cursor/<version>`; an agent that only contains `Cursor/`,

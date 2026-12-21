@@ -1,5 +1,6 @@
 ---
 title: Qdrant 向量库
+description: 部署 Qdrant 作为 Router 的向量存储，用于语义缓存、智能体记忆、向量存储和路由回放。
 is_mtpe: false
 sidebar_position: 7
 translation:

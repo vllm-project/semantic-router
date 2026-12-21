@@ -1,5 +1,6 @@
 ---
 title: 防护
+description: 防护在不把连续性做成语义路由的情况下，保持智能体对话稳定。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
@@ -89,7 +90,7 @@ protection:
 
 [会话识别](../../api/session-identification#choose-the-identity-you-need)列出了默认读取的请求头。`identity.headers` 会替换它们：指定 `agent` 后只按该请求头区分 agent；如果指定的 `agent` 请求头是你的 harness 不发送的，每个子代理都会保持在其父代理获得的模型上，即使某个决策把子代理的请求路由到别处。
 
-这些请求头已在 Codex CLI 0.167.0 和 0.166.0、Claude Code 2.1.325 以及 OpenCode 1.18.10 上验证，配置方式见[协议兼容性指南](../../installation/protocol-compatibility)。
+请按[协议兼容性指南](../../installation/protocol-compatibility)的要求配置各个 harness，或使用 `vllm-sr connect` 写入的设置。CI 会回放每个受支持 harness 录制的会话，确保这些请求头保持最新。
 
 要按子代理的类型选择其模型和推理强度，例如让探索类子代理使用小模型、低推理强度，让评审使用强模型、高推理强度，请基于 [`agent`](../signal/heuristic/agent) 信号路由。它读取同样的 agent 身份，因此防护随后会把每个子代理保持在其第一个请求获得的模型上。
 

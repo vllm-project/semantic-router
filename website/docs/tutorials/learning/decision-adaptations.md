@@ -1,5 +1,6 @@
 ---
 title: Decision Adaptations
+description: Decision adaptations let a matched decision control whether global Router Learning can adjust its proposed model.
 ---
 
 # Decision Adaptations

@@ -1,5 +1,6 @@
 ---
 title: System One Signal
+description: systemone asks the decision model a typed question you write, and turns the answer into a routing fact.
 ---
 
 # System One Signal

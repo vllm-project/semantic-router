@@ -1,5 +1,6 @@
 ---
 title: OR 决策
+description: OR 决策在任一子条件匹配时匹配。
 is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"

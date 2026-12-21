@@ -1,5 +1,6 @@
 ---
 title: 升级与回滚
+description: 在生产环境中升级、固定和回滚 vLLM Semantic Router 的每个发行组件。
 is_mtpe: false
 sidebar_position: 10
 translation:

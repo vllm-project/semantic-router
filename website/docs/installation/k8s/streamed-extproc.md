@@ -1,5 +1,6 @@
 ---
 title: Streamed ExtProc and immediate responses
+description: Run vLLM Semantic Router behind an Envoy-compatible gateway that streams request bodies to ExtProc, including immediate responses to streamed clients.
 ---
 
 # Streamed ExtProc and immediate responses

@@ -1,5 +1,6 @@
 ---
 title: "Release note: Router Memory Prometheus label sets"
+description: A release changes the label sets of two Router Memory metrics, so dashboards, recording rules and alerts on the old labels need updating.
 ---
 
 # Release note: Router Memory Prometheus label sets

@@ -1,5 +1,6 @@
 ---
 title: 元数据信号
+description: metadata 匹配调用方在请求元数据中提供的有界字符串值。
 is_mtpe: false
 translation:
   source_commit: "e56591a9cb24f073bf159927e87116ba6d278741"

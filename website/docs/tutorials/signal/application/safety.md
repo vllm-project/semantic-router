@@ -1,5 +1,6 @@
 ---
 title: Safety Signal
+description: safety detects harmful content in the request or the model's answer, optionally in named harm categories.
 ---
 
 # Safety Signal

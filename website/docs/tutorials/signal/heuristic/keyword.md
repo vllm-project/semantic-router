@@ -1,5 +1,6 @@
 ---
 title: Keyword Signal
+description: keyword matches explicit words and phrases in the request. Define keyword rules under recipes[].signals.keywords.
 ---
 
 # Keyword Signal

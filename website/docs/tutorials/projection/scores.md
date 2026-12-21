@@ -1,5 +1,6 @@
 ---
 title: Scores
+description: recipes[].projections.scores combines matched signal evidence into one continuous numeric value.
 sidebar_position: 3
 ---
 

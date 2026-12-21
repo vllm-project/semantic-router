@@ -1,5 +1,6 @@
 ---
 title: ReMoM (Reasoning for Mixture of Models)
+description: remom runs several candidate models across bounded rounds and synthesizes their responses into one answer.
 ---
 
 # ReMoM (Reasoning for Mixture of Models)

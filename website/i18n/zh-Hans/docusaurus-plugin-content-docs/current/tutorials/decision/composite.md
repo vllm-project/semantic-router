@@ -1,5 +1,6 @@
 ---
 title: 复合决策
+description: 复合决策在一条路由中嵌套 AND、OR 和 NOT 组。
 is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"

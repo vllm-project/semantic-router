@@ -1,5 +1,6 @@
 ---
 title: API and Observability
+description: Router-wide settings that expose the Router's APIs, metrics, traces, Router Replay and spend budgets.
 ---
 
 # API and Observability
@@ -232,8 +233,7 @@ call of its run and each hop's record its own. A refused request is a `failed`
 record with `terminal_reason: budget_exceeded`, under the model the client
 asked for. See [Router API errors](../../api/router.md#routing-errors).
 
-What the harnesses do with a refusal, measured with Claude Code 2.1.325,
-Codex 0.166.0 and Pi 1.5.2:
+What the harnesses do with a refusal:
 
 | Refusal | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |

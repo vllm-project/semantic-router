@@ -1,5 +1,6 @@
 ---
 title: 按延迟选择
+description: 要选择最快的可用候选，只在延迟上为 Multi Factor 加权。
 is_mtpe: false
 translation:
   source_commit: "72b3d17c5fdcaa506e603b1697fdb2d4b6318a6e"

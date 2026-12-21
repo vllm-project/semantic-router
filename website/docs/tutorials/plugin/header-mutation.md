@@ -1,5 +1,6 @@
 ---
 title: Header Mutation
+description: header_mutation is a route-local plugin for adding, updating, or deleting downstream headers.
 ---
 
 # Header Mutation

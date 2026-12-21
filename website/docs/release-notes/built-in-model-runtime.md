@@ -1,5 +1,6 @@
 ---
 title: "Release note: the built-in model runtime"
+description: The release that runs every model the Router uses in the built-in model runtime, vllm-srun, and removes the in-process native bindings.
 ---
 
 # Release note: the built-in model runtime

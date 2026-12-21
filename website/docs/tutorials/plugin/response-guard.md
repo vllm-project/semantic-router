@@ -1,5 +1,6 @@
 ---
 title: Response Guard
+description: response_guard is a route-local plugin that blocks or annotates the model's answer on the signals it is checked with.
 ---
 
 # Response Guard

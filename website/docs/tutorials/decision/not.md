@@ -1,5 +1,6 @@
 ---
 title: NOT Decisions
+description: A NOT decision matches only when its child condition does not match. Use it to make an exclusion explicit in route policy.
 ---
 
 # NOT Decisions

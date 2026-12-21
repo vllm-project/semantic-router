@@ -1,5 +1,6 @@
 ---
 title: System One Model Selection
+description: systemone asks a System One model which of a routing decision's modelRefs should answer the request.
 ---
 
 # System One Model Selection

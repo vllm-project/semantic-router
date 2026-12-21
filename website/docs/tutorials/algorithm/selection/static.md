@@ -1,5 +1,6 @@
 ---
 title: Static
+description: static provides deterministic model choice without metrics or learned state.
 ---
 
 # Static

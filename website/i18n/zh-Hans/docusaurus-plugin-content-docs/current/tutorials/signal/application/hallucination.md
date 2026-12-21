@@ -1,5 +1,6 @@
 ---
 title: 幻觉信号
+description: hallucination 找出模型答案中其依据上下文不支持的陈述。
 is_mtpe: false
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

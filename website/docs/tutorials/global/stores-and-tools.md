@@ -1,5 +1,6 @@
 ---
 title: Stores and Tools
+description: Router-wide storage and tool settings, which back route-local plugins and the Router's tool behavior.
 ---
 
 # Stores and Tools

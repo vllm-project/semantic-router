@@ -1,5 +1,6 @@
 ---
 title: Latency-Aware Selection
+description: To choose the fastest eligible candidate, weight Multi Factor on latency alone.
 ---
 
 # Latency-Aware Selection

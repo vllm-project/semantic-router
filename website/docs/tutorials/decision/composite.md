@@ -1,5 +1,6 @@
 ---
 title: Composite Decisions
+description: A composite decision nests AND, OR, and NOT groups in one route. Use it when business, operational, and safety requirements must be evaluated together.
 ---
 
 # Composite Decisions

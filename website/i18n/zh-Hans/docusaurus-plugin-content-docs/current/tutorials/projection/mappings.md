@@ -1,5 +1,6 @@
 ---
 title: 映射
+description: recipes[].projections.mappings 将投影分数转成决策可以消费的命名路由档位。
 is_mtpe: false
 sidebar_position: 4
 translation:

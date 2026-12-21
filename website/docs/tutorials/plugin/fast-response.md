@@ -1,5 +1,6 @@
 ---
 title: Fast Response
+description: "fast_response is a route-local plugin that returns a deterministic fallback message immediately, or, with block: true, refuses the request with it."
 ---
 
 # Fast Response

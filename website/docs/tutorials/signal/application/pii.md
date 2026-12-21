@@ -1,5 +1,6 @@
 ---
 title: PII Signal
+description: pii locates personal data in the request, with the exact characters of every span.
 ---
 
 # PII Signal

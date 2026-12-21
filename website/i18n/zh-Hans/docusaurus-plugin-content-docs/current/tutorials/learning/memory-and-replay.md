@@ -1,5 +1,6 @@
 ---
 title: 记忆与回放
+description: 路由学习把在线状态保存在哪里，以及路由回放如何记录路由数据并在重载和重启后保留。
 is_mtpe: false
 translation:
   source_commit: "aa7b7e7bc1de4d193342e869a952552a4c15552c"

@@ -1,5 +1,6 @@
 ---
 title: Request Parameters
+description: request_params is a route-local plugin that validates and trims OpenAI Chat Completions request bodies before they are forwarded to backends.
 ---
 
 # Request Parameters

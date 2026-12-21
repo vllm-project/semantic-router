@@ -1,5 +1,6 @@
 ---
 title: 模态信号
+description: modality 读取请求要求的输出：文本、图片、文本加图片、语音、音频或视频。
 is_mtpe: false
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

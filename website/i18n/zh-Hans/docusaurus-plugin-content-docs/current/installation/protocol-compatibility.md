@@ -682,7 +682,7 @@ wire_api = "responses"
 
 ### Namespace 工具：多 agent 和 MCP {#namespace-tools-multi-agent-and-mcp}
 
-Codex 把工具分组为 Responses 的 `namespace` 工具：启用 `multi_agent` 时，`multi_agent_v1` 包含 `spawn_agent` 和其他多 agent 工具；每个 MCP 服务器的工具默认放在名为 `mcp__<server>` 的 namespace 中。Router 接受它们，因此不再需要关闭 `multi_agent`。这已在 Chat、Responses 和 Messages 后端上用 Codex CLI 0.166.0 验证。
+Codex 把工具分组为 Responses 的 `namespace` 工具：启用 `multi_agent` 时，`multi_agent_v1` 包含 `spawn_agent` 和其他多 agent 工具；每个 MCP 服务器的工具默认放在名为 `mcp__<server>` 的 namespace 中。Router 接受它们，因此可以保持启用 `multi_agent`。
 
 - 每种后端（包括兼容的 Responses 后端）都会把每个 namespace 中的工具作为一个名为 `<namespace>__<name>` 的工具收到，例如 `mcp__echo__echo` 或 `multi_agent_v1__spawn_agent`。namespace 的描述位于工具自身的描述之前。
 - OpenAI 托管的 Responses 后端（位于 `api.openai.com`、`chatgpt.com` 或 Azure OpenAI 主机的提供方 `openai`）能读取 namespace，并按 Codex 声明的原样收到它们，与不经网关时相同。它的模型是在这种形式上训练的：通过扁平名称时，使用 ChatGPT 登录的 `gpt-6-luna` 没有使用 `vllm-sr connect codex --delegate claude-code` 注册的 `Agent` 工具，并表示该工具不可用。

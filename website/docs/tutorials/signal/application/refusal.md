@@ -1,5 +1,6 @@
 ---
 title: Refusal Signal
+description: refusal asks the decision model whether the model's answer declines the request.
 ---
 
 # Refusal Signal

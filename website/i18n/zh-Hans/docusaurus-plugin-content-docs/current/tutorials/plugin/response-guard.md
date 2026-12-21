@@ -1,5 +1,6 @@
 ---
 title: 响应守卫
+description: response_guard 是一个路由局部插件，按它所检查的信号拦截或标注模型的回答。
 is_mtpe: true
 translation:
   source_commit: "72b3d17c5fdcaa506e603b1697fdb2d4b6318a6e"

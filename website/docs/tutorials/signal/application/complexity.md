@@ -1,5 +1,6 @@
 ---
 title: Complexity Signal
+description: "complexity rates how difficult a request is to answer well: easy, medium or hard."
 ---
 
 # Complexity Signal

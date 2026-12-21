@@ -1,5 +1,6 @@
 ---
 title: 领域信号
+description: domains 按请求所属的学科路由，学科由决策模型从 14 个中选出。
 is_mtpe: false
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

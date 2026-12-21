@@ -1,5 +1,6 @@
 ---
 title: 输出
+description: 决策的 output 属性声明其回答携带的媒体。
 is_mtpe: true
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"

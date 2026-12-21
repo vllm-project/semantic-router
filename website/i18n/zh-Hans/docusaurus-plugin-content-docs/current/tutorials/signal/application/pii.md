@@ -1,5 +1,6 @@
 ---
 title: PII 信号
+description: pii 定位请求中的个人数据，并给出每个 span 的确切字符。
 is_mtpe: false
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

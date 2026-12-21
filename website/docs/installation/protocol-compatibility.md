@@ -1613,8 +1613,7 @@ wire_api = "responses"
 Codex groups tools into Responses `namespace` tools: `multi_agent_v1` holds
 `spawn_agent` and the other multi-agent tools when `multi_agent` is on, and each
 MCP server's tools arrive in a namespace named `mcp__<server>` by default. The
-Router accepts them, so `multi_agent` no longer needs to be disabled. This was
-checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
+Router accepts them, so `multi_agent` can stay enabled.
 
 - Every backend, a compatible Responses backend included, receives each
   namespaced tool as one tool named `<namespace>__<name>`, for example

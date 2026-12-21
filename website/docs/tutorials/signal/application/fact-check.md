@@ -1,5 +1,6 @@
 ---
 title: Fact Check Signal
+description: fact_check detects requests whose answer relies on factual claims that should be verified.
 ---
 
 # Fact Check Signal

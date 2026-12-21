@@ -1,5 +1,6 @@
 ---
 title: 内容安全
+description: 内容安全把受支持的路由局部安全插件组合成一份可复用策略。
 is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"

@@ -1,5 +1,6 @@
 ---
 title: 路由工作流
+description: workflows 在一个 OpenAI 兼容模型名背后，运行有界的多步 Router Flow。
 is_mtpe: false
 translation:
   source_commit: "9fbd7d85183341c61c25dfc526160eb0599434f8"

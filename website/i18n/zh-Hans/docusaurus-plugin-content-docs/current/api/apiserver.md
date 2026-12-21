@@ -1,5 +1,6 @@
 ---
 title: 路由器管理接口
+description: Router 管理 API 提供配置、路由预览、插件检查、模型诊断、存储和可观测性操作。
 is_mtpe: false
 translation:
   source_commit: "9156d5bc1ed9edff626b95a2b8260a77cb1712c5"
