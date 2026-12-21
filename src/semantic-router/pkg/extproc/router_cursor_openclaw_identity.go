@@ -3,6 +3,7 @@ package extproc
 import (
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
@@ -76,7 +77,14 @@ func openClawSession(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil {
 		return ""
 	}
-	session, _, _ := strings.Cut(strings.TrimSpace(ctx.SemanticRequest.PromptCacheKey), ":")
+	key := strings.TrimSpace(ctx.SemanticRequest.PromptCacheKey)
+	if openClawAgentKey.MatchString(key) {
+		if session := openClawConversationSession(ctx.SemanticRequest); session != "" {
+			return "openclaw-" + session
+		}
+		return key
+	}
+	session, _, _ := strings.Cut(key, ":")
 	if session == "" || len(session) > maxOpenClawSessionBytes {
 		return ""
 	}
@@ -84,6 +92,31 @@ func openClawSession(ctx *RequestContext) string {
 		return session
 	}
 	return "openclaw-" + session
+}
+
+// openClawAgentKey is the prompt_cache_key OpenClaw 2026.12.15 and later send
+// on a custom provider's turns: openclaw- and 32 hex digits of a hash of the
+// agent, provider, API, base URL, model and auth profile.
+var openClawAgentKey = regexp.MustCompile(`^openclaw-[0-9a-f]{32}$`)
+
+// openClawRuntimeSession is the session key the runtime context OpenClaw opens
+// a turn with names: `Runtime: agent=main | session=agent:main:main | ...`.
+var openClawRuntimeSession = regexp.MustCompile(`(?:^|\s)Runtime: agent=[^|\n]*\| session=(agent:[^\s|]+)`)
+
+// openClawConversationSession is the session key an OpenClaw request names.
+func openClawConversationSession(request *llmprotocol.Request) string {
+	if requester := openClawRequester(request); requester != "" {
+		return requester
+	}
+	for _, message := range request.Messages {
+		if message.Role != llmprotocol.RoleUser {
+			continue
+		}
+		if match := openClawRuntimeSession.FindStringSubmatch(semanticText(message.Content)); match != nil && len(match[1]) <= maxOpenClawSessionKeyBytes {
+			return match[1]
+		}
+	}
+	return ""
 }
 
 // derivedConversationID is the session Router Replay files a call of a
