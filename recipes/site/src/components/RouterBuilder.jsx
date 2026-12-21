@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, Download, ExternalLink, Link2, TriangleExclamationPoint } from "lucide-react";
 import { CommandCard, ConfigRow, CopyButton, PillGroup, StatusBadge, Tabs } from "@/components/ui";
 import { LevelBadge } from "@/components/support";
-import { HardwarePicker, recordUrl } from "@/components/HardwarePicker";
+import { HardwarePicker, evidence } from "@/components/HardwarePicker";
 import { RecipeDiagram } from "@/components/RecipeDiagram";
 import { Logo } from "@/components/Logo";
 import { hardwareState } from "@/lib/hardware";
@@ -261,7 +261,7 @@ function serveBadge(dm, hw, state) {
     : state.state === "unsupported" ? `${dm.title} doesn't run on ${where}` : `${dm.title} not yet verified on ${where}`;
   return (
     <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-      <StatusBadge state={state.state} href={state.state === "verified" ? recordUrl(state.record) : undefined}>{text}</StatusBadge>
+      <StatusBadge state={state.state} href={evidence(dm, state)?.href}>{text}</StatusBadge>
       {!dm.validated && <StatusBadge state="warn">Not validated for this recipe</StatusBadge>}
     </span>
   );

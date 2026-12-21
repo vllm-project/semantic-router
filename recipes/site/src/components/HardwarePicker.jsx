@@ -23,6 +23,14 @@ export function recordUrl(record) {
   return record?.source ? `${SITE.repo}/blob/main/${record.source}` : null;
 }
 
+// What backs a verified state: the record that measured it, else the model's recorded reference
+// answers (its docs page). The link and its words.
+export function evidence(dm, state) {
+  if (state.state !== "verified") return null;
+  if (state.record) return { href: recordUrl(state.record), text: state.record.source.split("/").pop() };
+  return dm?.referencesUrl ? { href: dm.referencesUrl, text: "recorded reference answers" } : null;
+}
+
 // The hardware rows for one decision model: each piece of hardware shows whether the model is
 // verified there, runs there unverified, or doesn't run there (and why). `lockUnsupported`
 // disables what it can't run on (a model's own page); otherwise picking it is the caller's to handle.
@@ -37,7 +45,7 @@ export function HardwarePicker({ hardware, dm, value, onChange, lockUnsupported 
     return [...groups].sort((a, b) => BRAND_ORDER.indexOf(a[0]) - BRAND_ORDER.indexOf(b[0]));
   }, [hardware]);
   const selected = hardwareState(dm, hardware[value], hardware);
-  const url = recordUrl(selected.record);
+  const backing = evidence(dm, selected);
   return (
     <div className="space-y-2">
       <div className="space-y-1.5">
@@ -76,9 +84,9 @@ export function HardwarePicker({ hardware, dm, value, onChange, lockUnsupported 
           {dm?.title}: {STATES[selected.state].label}{selected.state === "verified" ? ` on ${hardware[value]?.displayName}` : ""}
         </span>
         {selected.reason && <span className="text-muted-foreground">· {selected.reason}</span>}
-        {url && (
-          <a href={url} className="inline-flex items-center gap-1 text-accent-text hover:underline">
-            · {selected.record.source.split("/").pop()} <ExternalLink size={10} aria-hidden />
+        {backing && (
+          <a href={backing.href} className="inline-flex items-center gap-1 text-accent-text hover:underline">
+            · {backing.text} <ExternalLink size={10} aria-hidden />
           </a>
         )}
       </p>

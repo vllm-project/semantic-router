@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CommandCard, ConfigRow, PillGroup, StatusBadge } from "@/components/ui";
-import { HardwarePicker, recordUrl } from "@/components/HardwarePicker";
+import { HardwarePicker, evidence } from "@/components/HardwarePicker";
 import { INSTALL } from "@/lib/router";
 import { hardwareState } from "@/lib/hardware";
 import { memoryNote, readiness, requestExamples, serveCommand } from "@/lib/engine";
@@ -33,7 +33,7 @@ export function EngineBuilder({ data, initial }) {
   const examples = useMemo(() => requestExamples(dm, judgmentSet), [dm, judgmentSet]);
   const where = hw ? (platform === "cpu" ? "CPU" : `${hw.brand} ${hw.displayName}`) : "this hardware";
   const badge = state.state === "verified"
-    ? <StatusBadge state="verified" href={recordUrl(state.record)}>Verified on {where}</StatusBadge>
+    ? <StatusBadge state="verified" href={evidence(dm, state)?.href}>Verified on {where}</StatusBadge>
     : <StatusBadge state={state.state}>{state.state === "unsupported" ? "Not supported" : "Not yet verified"} on {where}{state.reason ? `: ${state.reason}` : ""}</StatusBadge>;
 
   const steps = [

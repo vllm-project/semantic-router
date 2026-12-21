@@ -101,12 +101,13 @@ export default async function EngineRecipePage({ params }) {
               </div>
             ))}
           </dl>
-          {dm.records.length > 0 && (
+          {(dm.records.length > 0 || dm.referencesUrl) && (
             <p className="mt-2 pt-2 border-t border-border text-[12px] text-muted-foreground flex flex-wrap gap-x-3 gap-y-1">
               <span>Records:</span>
               {dm.records.map((r) => (
                 <a key={r.source} href={`${SITE.repo}/blob/main/${r.source}`} className="font-mono text-accent-text hover:underline">{r.source.split("/").pop()}</a>
               ))}
+              {dm.referencesUrl && <a href={dm.referencesUrl} className="text-accent-text hover:underline">recorded reference answers</a>}
             </p>
           )}
         </section>

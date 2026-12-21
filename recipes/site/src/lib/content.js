@@ -280,8 +280,19 @@ function decisionModel(file, root, generated, families) {
     spans: Array.isArray(facts.spans) ? facts.spans.length > 0 : typeof facts.spans === "boolean" ? facts.spans : null,
     revision: facts.revision ? String(facts.revision).slice(0, 12) : null,
     records: (r.records || []).map((x) => (typeof x === "string" ? { source: x } : x)).filter((x) => x.source),
+    // Where the runtime's recorded reference answers are listed: the model's docs page, Hardware.
+    referencesUrl: referencesUrl(facts, providerOf(r, file).id, family, meta.slug),
     source: rel(root, file),
   };
+}
+
+// The docs' supported-model page lists the device classes a model's reference answers are
+// recorded for (tools/docs/generate_model_pages.py writes it). Facts may name the page; vLLM-SR's
+// own models follow the generator's paths.
+function referencesUrl(facts, provider, family, slug) {
+  if (facts.docs_page) return `https://vllm-sr.ai/docs/${facts.docs_page}#hardware`;
+  if (provider !== "vllm-sr" || !slug) return null;
+  return `https://vllm-sr.ai/docs/model-runtime/supported-models/${family}/${slug.replace(/\./g, "-")}#hardware`;
 }
 
 function judgment(dir, root) {
