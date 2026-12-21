@@ -283,6 +283,9 @@ type RouteDiagnostics struct {
 	// HostedToolExecutor is the hosted tool executor routing sent a request
 	// made for hosted tools no candidate of its decision runs, and why.
 	HostedToolExecutor *HostedToolExecution `json:"hosted_tool_executor,omitempty"`
+	// UpstreamError is the upstream error reply the request got, without its
+	// text.
+	UpstreamError *UpstreamError `json:"upstream_error,omitempty"`
 }
 
 // HostedToolExecution names the hosted tool executor routing sent a request
@@ -356,6 +359,7 @@ type Record struct {
 	ReasoningEffort          string                 `json:"reasoning_effort,omitempty"`
 	ReasoningEffortSource    string                 `json:"reasoning_effort_source,omitempty"`
 	LadderMove               string                 `json:"ladder_move,omitempty"`
+	TurnKind                 string                 `json:"turn_kind,omitempty"`
 	ConfidenceScore          float64                `json:"confidence_score,omitempty"`
 	SelectionMethod          string                 `json:"selection_method,omitempty"`
 	RouteDiagnostics         *RouteDiagnostics      `json:"route_diagnostics,omitempty"`
@@ -577,6 +581,7 @@ type Storage interface {
 	Enricher
 	ServedModelWriter
 	StageTimingWriter
+	UpstreamErrorWriter
 	ReviewWriter
 	io.Closer
 }
@@ -776,6 +781,7 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 		executor := *value.HostedToolExecutor
 		cloned.HostedToolExecutor = &executor
 	}
+	cloned.UpstreamError = value.UpstreamError.clone()
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)

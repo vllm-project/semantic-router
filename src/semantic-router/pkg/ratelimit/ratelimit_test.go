@@ -133,6 +133,46 @@ func TestExternalQuotaDenialRefundsLocalReservation(t *testing.T) {
 	}
 }
 
+// An immediate check that a later provider rejects, by a denial or by an
+// error with fail_open off, releases the local quota it charged. A fail-open
+// error admits the check, so the check keeps its charge.
+func TestCheckRefundsLocalQuotaAfterProviderDenial(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failOpen bool
+		external mockProvider
+		admitted bool
+		wantErr  bool
+	}{
+		{name: "denial", external: mockProvider{decision: &Decision{Allowed: false}}},
+		{name: "fail-closed error", external: mockProvider{err: fmt.Errorf("connection refused")}, wantErr: true},
+		{name: "fail-open error", failOpen: true, external: mockProvider{err: fmt.Errorf("connection refused")}, admitted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := NewLocalLimiter([]Rule{{Name: "local", RequestsPerUnit: 1, Unit: time.Hour}})
+			external := tc.external
+			external.name = "external"
+			resolver := NewRateLimitResolver(limiter, &external)
+			resolver.SetFailOpen(tc.failOpen)
+			ctx := Context{UserID: "user", Model: "small"}
+			decision, err := resolver.Check(ctx)
+			if decision.Allowed != tc.admitted || (err != nil) != tc.wantErr {
+				t.Fatalf("first check = %+v, %v; want allowed=%v, error=%v", decision, err, tc.admitted, tc.wantErr)
+			}
+			// The one-request window has room for the next check only if the
+			// first one was rejected and released its charge.
+			external.decision, external.err = &Decision{Allowed: true}, nil
+			decision, err = resolver.Check(ctx)
+			if err != nil || decision.Allowed == tc.admitted {
+				t.Fatalf("second check = %+v, %v; want allowed=%v", decision, err, !tc.admitted)
+			}
+			if tc.admitted && decision.Provider != limiter.Name() {
+				t.Fatalf("second check denied by %q, want %q", decision.Provider, limiter.Name())
+			}
+		})
+	}
+}
+
 // ── ParseUnit ──
 
 func TestParseUnit(t *testing.T) {

@@ -10495,6 +10495,24 @@
                     "nullable": true,
                     "type": "object",
                     "properties": {
+                      "agent": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "harness": {
+                            "type": "string"
+                          },
+                          "request_class": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      },
                       "conversation_id": {
                         "type": "string"
                       },
@@ -23552,6 +23570,54 @@
                                     ]
                                   }
                                 }
+                              },
+                              "upstream_error": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "bytes": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "content_type": {
+                                    "type": "string"
+                                  },
+                                  "decoded": {
+                                    "type": "boolean"
+                                  },
+                                  "keys": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "param": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  },
+                                  "wire_format": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "bytes",
+                                  "decoded"
+                                ]
                               }
                             }
                           },
@@ -23851,6 +23917,9 @@
                           },
                           "turn_index": {
                             "type": "integer"
+                          },
+                          "turn_kind": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -31900,6 +31969,54 @@
                               ]
                             }
                           }
+                        },
+                        "upstream_error": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "bytes": {
+                              "type": "integer"
+                            },
+                            "code": {
+                              "type": "string"
+                            },
+                            "content_type": {
+                              "type": "string"
+                            },
+                            "decoded": {
+                              "type": "boolean"
+                            },
+                            "keys": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "param": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "integer"
+                            },
+                            "type": {
+                              "type": "string"
+                            },
+                            "wire_format": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "bytes",
+                            "decoded"
+                          ]
                         }
                       }
                     },
@@ -32199,6 +32316,9 @@
                     },
                     "turn_index": {
                       "type": "integer"
+                    },
+                    "turn_kind": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -41329,8 +41449,8 @@
     },
     "/api/v1/routing/preview": {
       "post": {
-        "summary": "Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound.",
-        "description": "Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound.",
+        "summary": "Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity, the agent a harness would name (harness, role, type, request class), and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound.",
+        "description": "Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity, the agent a harness would name (harness, role, type, request class), and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound.",
         "operationId": "post_api_v1_routing_preview",
         "tags": [
           "routing"
@@ -44825,6 +44945,25 @@
                     "nullable": true,
                     "type": "object",
                     "properties": {
+                      "agent": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "harness": {
+                            "type": "string"
+                          },
+                          "request_class": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "conversation_id": {
                         "type": "string"
                       },

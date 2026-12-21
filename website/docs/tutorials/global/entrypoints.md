@@ -15,7 +15,7 @@ for the client connection and session setup.
 
 ## What Problem Does It Solve?
 
-Keep a stable name such as `vllm-sr/mom-v1-flash` in the harness while changing
+Keep a stable name such as `company/flash` in the harness while changing
 the models, thresholds, or algorithms behind it.
 
 ## When to Use
@@ -43,7 +43,7 @@ entrypoints:
     recipe: default
     default: true
   - model_names:
-      - vllm-sr/mom-v1-flash
+      - company/flash
       - company/fast
     recipe: flash
 recipes:
@@ -61,7 +61,7 @@ chat-completions model:
 curl http://localhost:8899/v1/chat/completions \
   -H 'content-type: application/json' \
   -d '{
-    "model": "vllm-sr/mom-v1-flash",
+    "model": "company/flash",
     "messages": [{"role": "user", "content": "Summarize this request."}]
   }'
 ```

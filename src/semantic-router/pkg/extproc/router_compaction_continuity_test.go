@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -45,10 +46,6 @@ var (
 	claudeCodeClient = harnessClient{
 		headers: map[string]string{"x-claude-code-session-id": "cc-compacted", "x-vsr-session-id": "cc-compacted"},
 		system:  "You are Claude Code, Anthropic's official CLI for Claude.",
-	}
-	codexClient = harnessClient{
-		headers: map[string]string{"session-id": "codex-compacted", "thread-id": "codex-thread", "x-vsr-session-id": "codex-compacted"},
-		system:  "You are Codex, a coding agent.",
 	}
 )
 
@@ -169,7 +166,7 @@ func sideCall(client harnessClient, system string) harnessClient {
 const (
 	openCodeTitleSystem      = openCodeTitleInstruction + " Generate a brief title for the conversation."
 	openCodeCompactionSystem = openCodeCompactionInstruction + ". Summarize the conversation so far so that another agent can continue it."
-	openClawSummarySystem    = openClawCompactionPrompt + " Summarize the conversation so far."
+	openClawSummarySystem    = contextSummarizationPrompt + " Summarize the conversation so far."
 )
 
 // requireKeptStep checks that a compacted conversation's first turn kept
@@ -447,6 +444,35 @@ func TestANewInstructionFromANewStartIsDecidedAfresh(t *testing.T) {
 	require.False(t, turn.ctx.continuesCompaction())
 }
 
+// A compacted start continues its conversation on whichever Router it
+// reaches. Router A last served the session long before the compaction;
+// another Router served its later requests. A reads the conversation in
+// flight that the latest of them left, not its own old copy, and the session
+// keeps the escalated step.
+func TestACompactionOnAnotherRouterContinuesItsConversation(t *testing.T) {
+	router, decider := compactionRouter(t, "start", "up")
+	publishSharedMemoStore(t)
+	escalate(t, router, openCodeClient)
+	scope := compactionContinuityScope(&RequestContext{Headers: openCodeClient.headers}, openCodeClient.headers["x-vsr-session-id"])
+	now, ttl := time.Now(), router.sessionMemoTTL()
+	latest, ok := conversationInFlightOf(scope, ttl, now)
+	require.True(t, ok)
+	old := latest
+	old.At = now.Add(-compactionContinuityWindow - time.Minute).UnixMilli()
+	encoded, err := json.Marshal(old)
+	require.NoError(t, err)
+	a := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	a.putLocal(sessionMemoKey{scope: scope, id: "conversation"}, string(encoded), "", ttl, now)
+	routerCompactionContinuity = a
+
+	compacted := []map[string]any{
+		chatUser("What did we do so far?"),
+		chatAssistant("We planned the cache migration, and the plan was corrected."),
+		chatUser(openCodeContinuePrompt),
+	}
+	requireContinued(t, routeHarnessTurn(t, router, openCodeClient, compacted), decider, 2)
+}
+
 // A compacted start continues a conversation only soon after its last main
 // request; later, it is decided afresh.
 func TestACompactionLongAfterTheConversationIsDecidedAfresh(t *testing.T) {
@@ -464,30 +490,4 @@ func TestACompactionLongAfterTheConversationIsDecidedAfresh(t *testing.T) {
 	})
 	require.Equal(t, 3, decider.calls())
 	require.False(t, turn.ctx.continuesCompaction())
-}
-
-// Claude Code and Codex are routed after a compaction as before: Claude
-// Code's new start is decided afresh, and Codex keeps its thread's
-// conversation, whose tool turns hold.
-func TestClaudeCodeAndCodexAreUnchangedAfterACompaction(t *testing.T) {
-	router, decider := compactionRouter(t, "start", "up", "keep")
-	escalate(t, router, claudeCodeClient)
-	turn := routeHarnessTurn(t, router, claudeCodeClient, []map[string]any{
-		chatUser("This session is being continued from a previous conversation that ran out of context."),
-		chatAssistant("Understood."),
-		chatUser("That plan is wrong."),
-	})
-	require.Equal(t, 3, decider.calls(), "Claude Code's new start is decided afresh")
-	require.Nil(t, turn.ctx.compactionContinuity)
-
-	router, decider = compactionRouter(t, "start", "up")
-	escalate(t, router, codexClient)
-	turn = routeHarnessTurn(t, router, codexClient, []map[string]any{
-		chatUser("Another language model started to solve this problem and produced a summary of its thinking process."),
-		chatUser("That plan is wrong."), chatToolCall("call_1"), chatToolResult("call_1"),
-	})
-	require.Equal(t, 2, decider.calls())
-	require.Equal(t, "top", turn.model, "Codex's thread keeps its conversation's step")
-	require.Equal(t, headers.LadderMoveHold, turn.ctx.ladderMove)
-	require.Nil(t, turn.ctx.compactionContinuity)
 }

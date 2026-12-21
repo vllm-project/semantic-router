@@ -221,7 +221,7 @@ listeners:
 providers:
   models:
     - name: auto
-      catalog: vllm-sr/mom-v1-lite
+      catalog: vllm-sr/private-assistant
 recipes:
   - name: default
 """
@@ -233,6 +233,36 @@ recipes:
     )
 
     assert not any(error.field.endswith(".backend_refs") for error in errors)
+
+
+def test_a_retired_mom_model_names_the_routing_recipes(tmp_path):
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        """
+version: v0.5
+listeners:
+  - name: public
+    address: 0.0.0.0
+    port: 8899
+providers:
+  models:
+    - name: auto
+      catalog: vllm-sr/mom-v1-blend
+recipes:
+  - name: default
+"""
+    )
+
+    errors = validate_user_config(
+        parse_user_config(str(config_path)),
+        log_summary=False,
+    )
+
+    (error,) = [e for e in errors if e.field == "providers.models.auto.catalog"]
+    assert str(error.message).startswith(
+        "Provider model 'auto': vllm-sr/mom-v1-blend was a MoM built-in model"
+    )
+    assert "vllm-sr/software-engineering" in str(error.message)
 
 
 def test_backendless_api_model_is_valid_metadata_but_cannot_generate_envoy(tmp_path):
@@ -796,7 +826,7 @@ providers:
     model: virtual-entrypoint
   models:
     - name: virtual-entrypoint
-      catalog: vllm-sr/mom-v1-blend
+      catalog: vllm-sr/software-engineering
 recipes:
   - name: default
 """,
