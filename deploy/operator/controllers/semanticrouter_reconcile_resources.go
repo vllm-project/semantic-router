@@ -631,20 +631,23 @@ func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1a
 	if sr.Spec.Autoscaling.Enabled == nil || !*sr.Spec.Autoscaling.Enabled {
 		hpa := &autoscalingv2.HorizontalPodAutoscaler{}
 		err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, hpa)
-		if err == nil {
-			if !metav1.IsControlledBy(hpa, sr) {
-				return nil
-			}
-			// The read above may come from a stale cache. Delete only if the
-			// HPA is still the exact object we checked; if it was replaced by
-			// another HPA with the same name, the API server returns a
-			// Conflict and the next reconcile re-reads it.
-			return r.Delete(ctx, hpa, client.Preconditions{
-				UID:             &hpa.UID,
-				ResourceVersion: &hpa.ResourceVersion,
-			})
+		if err != nil {
+			// A missing HPA needs no cleanup. Any other read error must be
+			// returned so controller-runtime retries the reconcile instead of
+			// reporting success while the resource stays in place.
+			return client.IgnoreNotFound(err)
 		}
-		return nil
+		if !metav1.IsControlledBy(hpa, sr) {
+			return nil
+		}
+		// The read above may come from a stale cache. Delete only if the
+		// HPA is still the exact object we checked; if it was replaced by
+		// another HPA with the same name, the API server returns a
+		// Conflict and the next reconcile re-reads it.
+		return r.Delete(ctx, hpa, client.Preconditions{
+			UID:             &hpa.UID,
+			ResourceVersion: &hpa.ResourceVersion,
+		})
 	}
 
 	hpa := r.generateHPA(sr)
@@ -693,7 +696,13 @@ func (r *SemanticRouterReconciler) reconcileIngress(ctx context.Context, sr *vll
 	if sr.Spec.Ingress.Enabled == nil || !*sr.Spec.Ingress.Enabled {
 		ing := &networkingv1.Ingress{}
 		err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, ing)
-		if err != nil || !metav1.IsControlledBy(ing, sr) {
+		if err != nil {
+			// A missing Ingress needs no cleanup. Any other read error must
+			// be returned so controller-runtime retries instead of reporting
+			// success while the resource stays in place.
+			return client.IgnoreNotFound(err)
+		}
+		if !metav1.IsControlledBy(ing, sr) {
 			return nil
 		}
 		// If the cached Ingress was replaced or changed, the API server returns
