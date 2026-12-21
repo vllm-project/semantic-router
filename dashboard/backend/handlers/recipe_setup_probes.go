@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/recipesetup"
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
@@ -109,13 +110,16 @@ func runRecipeSetupProbes(
 	ctx = withModelDiscoveryNetworkPolicy(ctx, policy)
 	result := recipesetup.TestResult{Model: target.providerModel}
 	started := time.Now()
-	_, err := withProbeDeadline(ctx, func(probeCtx context.Context) (string, error) { return service.call(probeCtx, target) })
+	answer, err := withProbeDeadline(ctx, func(probeCtx context.Context) (replyAnswer, error) {
+		return runReplyProbe(probeCtx, service, target)
+	})
 	result.LatencyMS = time.Since(started).Milliseconds()
 	if err != nil {
 		result.Reply = probeFailure(err)
 		return result
 	}
 	result.Reply = recipesetup.ProbeOutcome{OK: true}
+	result.ReplyModel, result.SelectedModel = answer.model, answer.selected
 	result.OK = true
 	if needs.Tools {
 		outcome, _ := withProbeDeadline(ctx, func(probeCtx context.Context) (recipesetup.ProbeOutcome, error) {
@@ -132,6 +136,46 @@ func runRecipeSetupProbes(
 		result.OK = result.OK && outcome.OK
 	}
 	return result
+}
+
+// replyAnswer is who a reply says answered: its model field, and the
+// x-vsr-selected-model header a vLLM-SR gateway adds.
+type replyAnswer struct {
+	model    string
+	selected string
+}
+
+// runReplyProbe is the plain reply test call. A gateway may answer a model it
+// doesn't serve with one of its own, so the answer's names are kept.
+func runReplyProbe(ctx context.Context, service *modelVerificationService, target modelVerificationTarget) (replyAnswer, error) {
+	payload, err := buildModelVerificationPayload(target)
+	if err != nil {
+		return replyAnswer{}, modelVerificationFailure(http.StatusInternalServerError, "verification_failed", "Model verification request could not be prepared.")
+	}
+	body, header, err := service.exchange(ctx, target, payload)
+	if err != nil {
+		return replyAnswer{}, err
+	}
+	if content, decodeErr := decodeModelVerificationContent(body, target.dialect); decodeErr != nil || strings.TrimSpace(content) == "" {
+		return replyAnswer{}, modelVerificationFailure(http.StatusBadGateway, "invalid_provider_response",
+			"The provider returned no generated text for the verification query.")
+	}
+	var named struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal(body, &named)
+	return replyAnswer{
+		model:    boundedModelName(named.Model),
+		selected: boundedModelName(header.Get("X-Vsr-Selected-Model")),
+	}, nil
+}
+
+func boundedModelName(name string) string {
+	name = strings.TrimSpace(name)
+	if len(name) > maxBoundModelIDBytes || strings.ContainsFunc(name, unicode.IsControl) {
+		return ""
+	}
+	return name
 }
 
 func withProbeDeadline[T any](ctx context.Context, probe func(context.Context) (T, error)) (T, error) {

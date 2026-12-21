@@ -3,6 +3,7 @@ package recipesetup
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -14,25 +15,30 @@ const (
 	PositionUntested PositionState = "untested"
 	PositionFailing  PositionState = "failing"
 	PositionLacks    PositionState = "lacks_capability"
-	PositionLive     PositionState = "live"
+	// PositionNotOnSource is a model its source's list doesn't have, which no
+	// test reply showed the source serves.
+	PositionNotOnSource PositionState = "not_on_source"
+	PositionLive        PositionState = "live"
 )
 
 // DecisionState is how far a decision is from serving.
 type DecisionState string
 
 const (
-	DecisionReady      DecisionState = "ready"
-	DecisionExempt     DecisionState = "exempt"
-	DecisionNeedsModel DecisionState = "needs_model"
-	DecisionUntested   DecisionState = "untested"
-	DecisionFailing    DecisionState = "failing"
-	DecisionLacks      DecisionState = "lacks_capability"
+	DecisionReady       DecisionState = "ready"
+	DecisionExempt      DecisionState = "exempt"
+	DecisionNeedsModel  DecisionState = "needs_model"
+	DecisionUntested    DecisionState = "untested"
+	DecisionFailing     DecisionState = "failing"
+	DecisionLacks       DecisionState = "lacks_capability"
+	DecisionNotOnSource DecisionState = "not_on_source"
 )
 
 // Readiness is the activation rule applied to a recipe's bindings: each
 // decision that calls a model needs max(1, minimum) distinct live models among
-// its steps. A model is live when it is bound, its test calls passed, and it
-// has what its group needs. A step whose group has no live model is skipped.
+// its steps. A model is live when it is bound, its source lists it (or answers
+// a test call as it), its test calls passed, and it has what its group needs.
+// A step whose group has no live model is skipped.
 type Readiness struct {
 	Ready       int  `json:"ready"`
 	Total       int  `json:"total"`
@@ -43,6 +49,21 @@ type Readiness struct {
 	SingleModel int                 `json:"single_model"`
 	Groups      []GroupReadiness    `json:"groups"`
 	Decisions   []DecisionReadiness `json:"decisions"`
+	// Published are the names activation publishes the recipe under; a name a
+	// live model also takes is left out and listed in NameClashes.
+	Published   []string    `json:"published,omitempty"`
+	NameClashes []NameClash `json:"name_clashes,omitempty"`
+	// Blocker says what keeps activation back besides the decisions.
+	Blocker string `json:"blocker,omitempty"`
+}
+
+// NameClash is a name the recipe would be published under that a live model
+// also takes, as its name in the config or as its id at its source. The
+// Router can't tell the two apart, so the recipe is published without it.
+type NameClash struct {
+	Name       string `json:"name"`
+	Connection string `json:"connection"`
+	Model      string `json:"model"`
 }
 
 // GroupReadiness is a group's positions and what each one serves.
@@ -61,6 +82,13 @@ type PositionReadiness struct {
 	Missing  []string      `json:"missing,omitempty"`
 	Warnings []string      `json:"warnings,omitempty"`
 	Detail   string        `json:"detail,omitempty"`
+	// Listing says whether the bound model's source lists it.
+	Listing Listing `json:"listing,omitempty"`
+	// AnsweredBy is the model that answered the test call when it wasn't the
+	// one asked for.
+	AnsweredBy string `json:"answered_by,omitempty"`
+	// Note explains a live model's test in plain words.
+	Note string `json:"note,omitempty"`
 }
 
 // DecisionReadiness is one decision under the rule.
@@ -150,8 +178,88 @@ func Evaluate(doc *Document, draft *Draft, recipe *RecipeDraft) Readiness {
 		}
 		result.Decisions = append(result.Decisions, view)
 	}
+	result.Published, result.NameClashes = publishPlan(doc, live)
 	result.CanActivate = result.Ready == result.Total
+	if len(result.Published) == 0 && len(result.NameClashes) > 0 {
+		result.CanActivate = false
+		result.Blocker = fmt.Sprintf(
+			"Every name the recipe is published under is also the name of a model at your sources (%s). Bind other models, or connect the source again under another name.",
+			result.NameClashes[0].Model)
+	}
 	return result
+}
+
+// LiveBindings are the distinct live models of a readiness, in slot order.
+func LiveBindings(readiness Readiness) []Binding {
+	var live []Binding
+	seen := map[string]bool{}
+	for _, group := range readiness.Groups {
+		for _, position := range group.Positions {
+			if position.State != PositionLive || position.Binding == nil || seen[ModelKey(*position.Binding)] {
+				continue
+			}
+			seen[ModelKey(*position.Binding)] = true
+			live = append(live, *position.Binding)
+		}
+	}
+	return live
+}
+
+// ConfigModelNames names each live model in the Router's config by its
+// source, <connection>/<model>, so no model takes a name the Router
+// publishes; its id at the source stays its provider_model_id. The same model
+// in a second API format has the format in its name.
+func ConfigModelNames(live []Binding) map[string]string {
+	sorted := slices.Clone(live)
+	sort.SliceStable(sorted, func(i, j int) bool { return ModelKey(sorted[i]) < ModelKey(sorted[j]) })
+	names := map[string]string{}
+	used := map[string]bool{}
+	for _, binding := range sorted {
+		key := ModelKey(binding)
+		if _, named := names[key]; named {
+			continue
+		}
+		name := binding.Connection + "/" + binding.Model
+		if used[name] {
+			name = binding.Connection + "-" + strings.ReplaceAll(binding.APIFormat, "_", "-") + "/" + binding.Model
+		}
+		used[name] = true
+		names[key] = name
+	}
+	return names
+}
+
+// publishPlan is the recipe's names without those a live model takes, as its
+// config name or its provider_model_id: the Router refuses an entrypoint
+// name that is already a model's, so the composer leaves such a name out.
+func publishPlan(doc *Document, live map[string][]Binding) ([]string, []NameClash) {
+	names := doc.Recipe.ModelNames
+	if len(names) == 0 && doc.Recipe.Entrypoint != "" {
+		names = []string{doc.Recipe.Entrypoint}
+	}
+	var bindings []Binding
+	for _, group := range doc.Groups {
+		bindings = append(bindings, live[group.ID]...)
+	}
+	configNames := ConfigModelNames(bindings)
+	taken := map[string]Binding{}
+	for _, binding := range bindings {
+		for _, name := range []string{configNames[ModelKey(binding)], binding.Model} {
+			if _, seen := taken[name]; !seen {
+				taken[name] = binding
+			}
+		}
+	}
+	var published []string
+	var clashes []NameClash
+	for _, name := range names {
+		if binding, clash := taken[name]; clash {
+			clashes = append(clashes, NameClash{Name: name, Connection: binding.Connection, Model: binding.Model})
+			continue
+		}
+		published = append(published, name)
+	}
+	return published, clashes
 }
 
 // resolveStep is the composer's rule: slot n takes the group's n-th live
@@ -181,7 +289,8 @@ func assessPosition(slot string, needs Needs, bindings map[string]Binding, draft
 		return PositionReadiness{Slot: slot, State: PositionUnbound}
 	}
 	view := PositionReadiness{Slot: slot, Binding: &binding}
-	if _, ok := draft.Connection(binding.Connection); !ok {
+	connection, ok := draft.Connection(binding.Connection)
+	if !ok {
 		view.State = PositionUnbound
 		view.Detail = fmt.Sprintf("connection %q was removed", binding.Connection)
 		return view
@@ -192,7 +301,24 @@ func assessPosition(slot string, needs Needs, bindings map[string]Binding, draft
 		view.Detail = fmt.Sprintf("%s is not a Chat API", binding.APIFormat)
 		return view
 	}
+	view.Listing = ListingOf(*connection, binding.Model)
 	test, tested := draft.Test(binding.Connection, binding.Model, binding.APIFormat)
+	answered := tested && test.Reply.OK
+	other, byOther := "", false
+	if answered {
+		other, byOther = OtherAnswerer(test, binding.Model)
+		view.AnsweredBy = other
+	}
+	// A gateway may answer a name it doesn't serve with a model of its own,
+	// so only a model the source lists, or one whose reply names it, is live.
+	if view.Listing == ListingNotListed && (!answered || !AnsweredAsAsked(test, binding.Model)) {
+		view.State = PositionNotOnSource
+		view.Detail = fmt.Sprintf("%s doesn't list %s", connection.Name, binding.Model)
+		if byOther {
+			view.Detail += fmt.Sprintf("; its test call was answered by %s, not %s", other, binding.Model)
+		}
+		return view
+	}
 	if !tested {
 		view.State = PositionUntested
 		return view
@@ -201,6 +327,20 @@ func assessPosition(slot string, needs Needs, bindings map[string]Binding, draft
 		view.State = PositionFailing
 		view.Detail = test.Reply.Message
 		return view
+	}
+	switch {
+	case byOther && view.Listing == ListingListed:
+		view.Note = fmt.Sprintf("answered by %s: %s lists %s and answers it with its own model", other, connection.Name, binding.Model)
+	case byOther:
+		view.State = PositionFailing
+		view.Detail = fmt.Sprintf("answered by %s, not %s", other, binding.Model)
+		return view
+	case view.Listing == ListingUnknown && !AnsweredAsAsked(test, binding.Model):
+		view.State = PositionFailing
+		view.Detail = fmt.Sprintf("%s lists no models, and its reply doesn't say which model answered", connection.Name)
+		return view
+	case view.Listing == ListingNotListed:
+		view.Note = fmt.Sprintf("not on %s's list, but it answered as %s", connection.Name, binding.Model)
 	}
 	if needs.Tools && !shown(test.Tools, hasCapability(binding.Facts, "tools")) {
 		view.Missing = append(view.Missing, "tools")
@@ -245,6 +385,8 @@ func shortfall(decision Decision, view DecisionReadiness, stateOf map[string]Pos
 		plural = "s"
 	}
 	switch {
+	case seen[PositionNotOnSource]:
+		return DecisionNotOnSource, fmt.Sprintf("needs %d more live model%s: a bound model isn't on its source", missing, plural)
 	case seen[PositionFailing]:
 		return DecisionFailing, fmt.Sprintf("needs %d more live model%s: a bound model fails its test call", missing, plural)
 	case seen[PositionLacks]:

@@ -90,6 +90,7 @@ func (f *fakeRecipeSetupRunner) Compose(_ context.Context, request RecipeSetupCo
 	var config strings.Builder
 	config.WriteString("version: v0.5\nlisteners:\n  - name: http-8899\n    address: 0.0.0.0\n    port: 8899\n    timeout: 300s\nproviders:\n  models:\n")
 	seen := map[string]bool{}
+	taken := map[string]bool{}
 	groups := make([]string, 0, len(request.Groups))
 	for group := range request.Groups {
 		groups = append(groups, group)
@@ -101,6 +102,7 @@ func (f *fakeRecipeSetupRunner) Compose(_ context.Context, request RecipeSetupCo
 				continue
 			}
 			seen[model.Name] = true
+			taken[model.Name], taken[model.ProviderModelID] = true, true
 			fmt.Fprintf(&config, "    - name: %s\n      provider_model_id: %s\n      context_window_size: %d\n      capabilities: [%s]\n      backend_refs:\n        - name: %s\n          provider: %s\n          endpoint: %s\n          auth:\n            api_key_file: %s\n",
 				model.Name, model.ProviderModelID, model.Facts.ContextWindowSize, strings.Join(model.Facts.Capabilities, ", "),
 				"gw", model.Provider, model.BaseURL, model.APIKeyFile)
@@ -113,7 +115,14 @@ func (f *fakeRecipeSetupRunner) Compose(_ context.Context, request RecipeSetupCo
 			fmt.Fprintf(&config, "          - model: %s\n", model.Name)
 		}
 	}
-	config.WriteString("entrypoints:\n  - model_names: [vllm-sr/coding, vllm-sr/auto]\n    recipe: coding\n    default: true\n")
+	// The composer publishes the recipe without a name a model takes.
+	var published []string
+	for _, name := range []string{"vllm-sr/coding", "vllm-sr/auto"} {
+		if !taken[name] {
+			published = append(published, name)
+		}
+	}
+	fmt.Fprintf(&config, "entrypoints:\n  - model_names: [%s]\n    recipe: coding\n    default: true\n", strings.Join(published, ", "))
 	return []byte(config.String()), nil
 }
 

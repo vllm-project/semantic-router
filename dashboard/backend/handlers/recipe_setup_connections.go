@@ -374,8 +374,10 @@ func (listing modelListing) apply(connection *recipesetup.Connection, listedAt s
 }
 
 // autoBindConnection binds each unbound position whose recommendation the
-// connection serves: by the provider's catalog mapping, or by an exact id in
-// its model list. It never moves a bound slot, and returns the slots it bound.
+// connection lists, under the provider catalog's id for it or its own. A
+// source that lists no models binds nothing: what a provider can serve isn't
+// what this source serves. It never moves a bound slot, and returns the
+// slots it bound.
 func autoBindConnection(
 	registry *modelcatalog.Registry,
 	doc *recipesetup.Document,
@@ -383,12 +385,8 @@ func autoBindConnection(
 	connection recipesetup.Connection,
 ) []string {
 	provider, ok := registry.Provider(connection.Provider)
-	if !ok {
+	if !ok || len(connection.Models) == 0 {
 		return nil
-	}
-	listed := map[string]bool{}
-	for _, model := range connection.Models {
-		listed[model] = true
 	}
 	var bound []string
 	for _, group := range doc.Groups {
@@ -397,7 +395,7 @@ func autoBindConnection(
 			if _, taken := recipe.Bindings[slot]; taken || recommendation.Model == "" {
 				continue
 			}
-			binding, served := servedRecommendation(registry, provider, listed, recommendation)
+			binding, served := servedRecommendation(registry, provider, connection.Models, recommendation)
 			if !served {
 				continue
 			}
@@ -416,41 +414,65 @@ func autoBindConnection(
 	return bound
 }
 
-// servedRecommendation is the binding of a recommended model at a provider,
-// when the provider serves it.
+// servedRecommendation is the binding of a recommended model at a source
+// whose model list has it.
 func servedRecommendation(
 	registry *modelcatalog.Registry,
 	provider modelcatalog.ProviderDefinition,
-	listed map[string]bool,
+	models []string,
 	recommendation recipesetup.Recommendation,
 ) (recipesetup.Binding, bool) {
-	for _, served := range provider.Models {
-		if served.Catalog != recommendation.Model {
-			continue
-		}
+	listed, served, ok := listedRecommendation(provider, models, recommendation.Model)
+	if !ok {
+		return recipesetup.Binding{}, false
+	}
+	if served != nil {
 		format := preferredAPIFormat(served.Protocols, recommendation.Protocol)
 		if format == "" {
 			return recipesetup.Binding{}, false
 		}
 		return recipesetup.Binding{
-			Model: served.ID, Catalog: served.Catalog, APIFormat: format,
+			Model: listed, Catalog: served.Catalog, APIFormat: format,
 			Facts: cardFacts(registry, served.Catalog), FactsFrom: "catalog",
 		}, true
 	}
-	if listed[recommendation.Model] {
-		format := apiFormatOfProtocol(provider.DefaultProtocol)
-		if format == "" {
-			return recipesetup.Binding{}, false
-		}
-		binding := recipesetup.Binding{Model: recommendation.Model, APIFormat: format}
-		if _, carded := registry.Model(recommendation.Model); carded {
-			binding.Catalog = recommendation.Model
-			binding.Facts = cardFacts(registry, recommendation.Model)
-			binding.FactsFrom = "catalog"
-		}
-		return binding, true
+	format := apiFormatOfProtocol(provider.DefaultProtocol)
+	if format == "" {
+		return recipesetup.Binding{}, false
 	}
-	return recipesetup.Binding{}, false
+	binding := recipesetup.Binding{Model: listed, APIFormat: format}
+	if _, carded := registry.Model(recommendation.Model); carded {
+		binding.Catalog = recommendation.Model
+		binding.Facts = cardFacts(registry, recommendation.Model)
+		binding.FactsFrom = "catalog"
+	}
+	return binding, true
+}
+
+// listedRecommendation finds a recommended catalog model in a source's model
+// list: under the id the provider's catalog serves it as (Anthropic lists
+// anthropic/claude-sonnet-5.5 as claude-sonnet-5-5), or under its own.
+func listedRecommendation(
+	provider modelcatalog.ProviderDefinition,
+	models []string,
+	model string,
+) (string, *modelcatalog.CatalogModelBinding, bool) {
+	if model == "" || len(models) == 0 {
+		return "", nil, false
+	}
+	for index := range provider.Models {
+		served := &provider.Models[index]
+		if served.Catalog != model {
+			continue
+		}
+		if listed, ok := recipesetup.ListedAs(models, served.ID); ok {
+			return listed, served, true
+		}
+	}
+	if listed, ok := recipesetup.ListedAs(models, model); ok {
+		return listed, nil, true
+	}
+	return "", nil, false
 }
 
 // preferredAPIFormat is the style's protocol when the provider serves the

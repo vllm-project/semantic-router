@@ -320,6 +320,8 @@ class RecipeSource:
         names = [model["name"] for model in providers["models"]]
         if (providers.get("defaults") or {}).get("model") not in names and names:
             providers.setdefault("defaults", {})["model"] = names[0]
+        publish_without_model_names(config)
+        keep_where_the_ladder_has_one_rung(config)
         for decision in (config.get("recipes") or [{}])[0].get("decisions") or []:
             answers_itself = any(
                 plugin.get("type") == "fast_response"
@@ -333,6 +335,60 @@ class RecipeSource:
 
     def render(self, config: dict[str, Any]) -> str:
         return self.catalog.render(config)
+
+
+def publish_without_model_names(config: dict[str, Any]) -> None:
+    """Leave out of each entrypoint the names a model takes, as its name or as
+    its id at its source. The Router refuses an entrypoint name that is already
+    a model's, and a source may serve a model called vllm-sr/auto. Raises
+    ValueError when an entrypoint would be left with no name."""
+    taken = {
+        name
+        for model in (config.get("providers") or {}).get("models") or []
+        for name in (model.get("name"), model.get("provider_model_id"))
+        if name
+    }
+    for entrypoint in config.get("entrypoints") or []:
+        names = entrypoint.get("model_names") or []
+        kept = [name for name in names if name not in taken]
+        if names and not kept:
+            raise ValueError(
+                f"Every name the recipe is published under ({', '.join(names)}) is also "
+                "the name of a model at your sources; bind other models, or connect the "
+                "source again under another name"
+            )
+        entrypoint["model_names"] = kept
+
+
+MOVES_ALONG_THE_LADDER = ("up", "down", "next_model")
+
+
+def keep_where_the_ladder_has_one_rung(config: dict[str, Any]) -> list[str]:
+    """A decision that moves up, down or to the next model needs a ladder of two
+    rungs or more, which the Router checks. Bound to one model at one reasoning
+    setting, the ladder has one rung, so such a decision keeps that model
+    instead. Returns the decisions changed."""
+    kept = []
+    for recipe in config.get("recipes") or []:
+        for decision in recipe.get("decisions") or []:
+            retention = decision.get("retention") or {}
+            if retention.get("move") not in MOVES_ALONG_THE_LADDER:
+                continue
+            rungs = {ref.get("rung", 0) for ref in decision.get("modelRefs") or []}
+            if len(rungs) < 2:
+                retention["move"] = "keep"
+                kept.append(decision["name"])
+    return kept
+
+
+def published_names(config: dict[str, Any], recipe: str) -> list[str]:
+    """The names a config publishes a recipe under."""
+    return [
+        name
+        for entrypoint in config.get("entrypoints") or []
+        if isinstance(entrypoint, dict) and entrypoint.get("recipe") == recipe
+        for name in entrypoint.get("model_names") or []
+    ]
 
 
 def _group_of_pool(pool: str, level_ids: set[str]) -> str:

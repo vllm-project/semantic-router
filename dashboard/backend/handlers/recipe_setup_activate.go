@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/configprojection"
@@ -59,9 +62,13 @@ func (s *RecipeSetupService) Activate(w http.ResponseWriter, r *http.Request) {
 	}
 	readiness := recipesetup.Evaluate(doc, &draft, draft.Recipes[selection.Recipe])
 	if !readiness.CanActivate {
-		failure := recipeSetupFailure(http.StatusConflict, "decisions_not_ready", fmt.Sprintf(
+		message := fmt.Sprintf(
 			"%d of %d decisions have a live model; every decision that calls a model needs one before activation.",
-			readiness.Ready, readiness.Total))
+			readiness.Ready, readiness.Total)
+		if readiness.Ready == readiness.Total && readiness.Blocker != "" {
+			message = readiness.Blocker
+		}
+		failure := recipeSetupFailure(http.StatusConflict, "decisions_not_ready", message)
 		failure.readiness = &readiness
 		writeRecipeSetupError(w, failure)
 		return
@@ -104,8 +111,33 @@ func (s *RecipeSetupService) Activate(w http.ResponseWriter, r *http.Request) {
 		status, message = pending.status, pending.message
 	}
 	writeRecipeSetupJSON(w, http.StatusOK, RecipeSetupActivateResponse{
-		Status: status, Message: message, Warnings: warnings, Readiness: readiness, Connect: s.connectInfo(doc),
+		Status: status, Message: message, Warnings: warnings, Readiness: readiness, Connect: s.connectInfo(doc, s.publishedNames(doc)),
 	})
+}
+
+// publishedNames are the names the active config publishes the recipe under:
+// its entrypoints for the recipe, which leave out a name a model takes.
+func (s *RecipeSetupService) publishedNames(doc *recipesetup.Document) []string {
+	data, err := os.ReadFile(s.configPath)
+	if err != nil {
+		return nil
+	}
+	var config struct {
+		Entrypoints []struct {
+			ModelNames []string `yaml:"model_names"`
+			Recipe     string   `yaml:"recipe"`
+		} `yaml:"entrypoints"`
+	}
+	if yaml.Unmarshal(data, &config) != nil {
+		return nil
+	}
+	var names []string
+	for _, entrypoint := range config.Entrypoints {
+		if entrypoint.Recipe == doc.Recipe.ID {
+			names = append(names, entrypoint.ModelNames...)
+		}
+	}
+	return names
 }
 
 // saveActivated writes the composed config as the config editor's save does:
@@ -166,7 +198,7 @@ func (s *RecipeSetupService) saveActivated(w http.ResponseWriter, r *http.Reques
 // binds the recipe's slots to. A model's facts include what its test calls
 // showed, so the Router's candidate filter sees tools and image input.
 func composeRequest(selection recipesetup.Selection, style string, readiness recipesetup.Readiness, draft *recipesetup.Draft) RecipeSetupComposeRequest {
-	names := boundModelNames(readiness)
+	names := recipesetup.ConfigModelNames(recipesetup.LiveBindings(readiness))
 	request := RecipeSetupComposeRequest{Selection: selection, Style: style, Groups: map[string][]RecipeSetupBoundModel{}}
 	for _, group := range readiness.Groups {
 		models := []RecipeSetupBoundModel{}
@@ -194,37 +226,6 @@ func composeRequest(selection recipesetup.Selection, style string, readiness rec
 		request.Groups[group.ID] = models
 	}
 	return request
-}
-
-// boundModelNames names each live model in the config: its catalog id when
-// no other live model is the same card, else <connection>/<model>.
-func boundModelNames(readiness recipesetup.Readiness) map[string]string {
-	byCatalog := map[string]map[string]bool{}
-	live := map[string]recipesetup.Binding{}
-	for _, group := range readiness.Groups {
-		for _, position := range group.Positions {
-			if position.State != recipesetup.PositionLive || position.Binding == nil {
-				continue
-			}
-			key := recipesetup.ModelKey(*position.Binding)
-			live[key] = *position.Binding
-			if catalog := position.Binding.Catalog; catalog != "" {
-				if byCatalog[catalog] == nil {
-					byCatalog[catalog] = map[string]bool{}
-				}
-				byCatalog[catalog][key] = true
-			}
-		}
-	}
-	names := map[string]string{}
-	for key, binding := range live {
-		if binding.Catalog != "" && len(byCatalog[binding.Catalog]) == 1 {
-			names[key] = binding.Catalog
-			continue
-		}
-		names[key] = binding.Connection + "/" + binding.Model
-	}
-	return names
 }
 
 // testedFacts adds what a model's test calls showed to its facts: a tool call
@@ -261,7 +262,8 @@ func (s *RecipeSetupService) Connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	selection, err := s.selection()
-	if err != nil {
+	activated := err != nil
+	if activated {
 		draft, loadErr := s.store.Load()
 		if loadErr != nil || draft.Activated == nil {
 			writeRecipeSetupError(w, err)
@@ -274,12 +276,21 @@ func (s *RecipeSetupService) Connect(w http.ResponseWriter, r *http.Request) {
 		writeRecipeSetupError(w, err)
 		return
 	}
-	writeRecipeSetupJSON(w, http.StatusOK, s.connectInfo(doc))
+	var published []string
+	if activated {
+		published = s.publishedNames(doc)
+	}
+	writeRecipeSetupJSON(w, http.StatusOK, s.connectInfo(doc, published))
 }
 
-func (s *RecipeSetupService) connectInfo(doc *recipesetup.Document) RecipeSetupConnectInfo {
+// connectInfo is how clients reach the recipe, under the names it is
+// published under; none given, the recipe's own.
+func (s *RecipeSetupService) connectInfo(doc *recipesetup.Document, published []string) RecipeSetupConnectInfo {
 	public := publicEndpointFromEnv()
-	names := doc.Recipe.ModelNames
+	names := published
+	if len(names) == 0 {
+		names = doc.Recipe.ModelNames
+	}
 	if len(names) == 0 && doc.Recipe.Entrypoint != "" {
 		names = []string{doc.Recipe.Entrypoint}
 	}

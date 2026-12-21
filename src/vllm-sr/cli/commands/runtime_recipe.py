@@ -18,6 +18,7 @@ from cli.recipe_setup import (
     has_bound_model,
     load_config,
     marker_file,
+    published_names,
     read_marker,
     write_marker,
     write_workspace,
@@ -141,18 +142,21 @@ def log_recipe_activated(
     stack_layout: RuntimeStackLayout,
     listener_port: int | None,
     source: RecipeSource | None = None,
+    published: list[str] | None = None,
 ) -> None:
-    """Say how clients reach the active recipe."""
+    """Say how clients reach the active recipe, under the names the active
+    config publishes it under."""
     source = source or RecipeSource()
     document = source.document(setup)
-    names = document["recipe"]["model_names"]
+    names = published or document["recipe"]["model_names"]
     port = (listener_port or 8899) + stack_layout.port_offset
     success(f"Activated: {setup.title} routes every decision to a live model")
     echo()
     heading("Connect your agent")
+    model = names[0] if len(names) == 1 else f"{names[0]} (or {', '.join(names[1:])})"
     rows = [
         ("Endpoint", f"http://localhost:{port}/v1"),
-        ("Model", f"{names[0]} (or {names[1]})"),
+        ("Model", model),
     ]
     for index, harness in enumerate(document["harnesses"]):
         rows.append(("Connect" if index == 0 else "", harness["command"]))
@@ -184,6 +188,12 @@ def finish_recipe_serve(
             "run `vllm-sr serve` again."
         )
         return
-    listeners = load_config(runtime_config).get("listeners") or [{}]
+    config = load_config(runtime_config)
+    listeners = config.get("listeners") or [{}]
     port = listeners[0].get("port") if isinstance(listeners[0], dict) else None
-    log_recipe_activated(setup, stack_layout, port if isinstance(port, int) else None)
+    log_recipe_activated(
+        setup,
+        stack_layout,
+        port if isinstance(port, int) else None,
+        published=published_names(config, setup.recipe),
+    )

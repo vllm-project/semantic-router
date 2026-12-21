@@ -7920,6 +7920,13 @@
                           "base_url": {
                             "type": "string"
                           },
+                          "decision_models": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
                           "has_credential": {
                             "type": "boolean"
                           },
@@ -7949,11 +7956,41 @@
                           "name": {
                             "type": "string"
                           },
+                          "not_listed": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
                           "provider": {
                             "type": "string"
                           },
                           "provider_name": {
                             "type": "string"
+                          },
+                          "recommended": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "slots": {
+                                  "nullable": true,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "model",
+                                "slots"
+                              ]
+                            }
                           }
                         },
                         "required": [
@@ -8307,6 +8344,9 @@
                     "readiness": {
                       "type": "object",
                       "properties": {
+                        "blocker": {
+                          "type": "string"
+                        },
                         "can_activate": {
                           "type": "boolean"
                         },
@@ -8392,6 +8432,9 @@
                                 "items": {
                                   "type": "object",
                                   "properties": {
+                                    "answered_by": {
+                                      "type": "string"
+                                    },
                                     "binding": {
                                       "nullable": true,
                                       "type": "object",
@@ -8462,12 +8505,18 @@
                                     "detail": {
                                       "type": "string"
                                     },
+                                    "listing": {
+                                      "type": "string"
+                                    },
                                     "missing": {
                                       "nullable": true,
                                       "type": "array",
                                       "items": {
                                         "type": "string"
                                       }
+                                    },
+                                    "note": {
+                                      "type": "string"
                                     },
                                     "slot": {
                                       "type": "string"
@@ -8497,6 +8546,36 @@
                             ]
                           }
                         },
+                        "name_clashes": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "connection": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "connection",
+                              "model"
+                            ]
+                          }
+                        },
+                        "published": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "ready": {
                           "type": "integer"
                         },
@@ -8516,6 +8595,40 @@
                         "groups",
                         "decisions"
                       ]
+                    },
+                    "recommendations": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "listing": {
+                            "type": "string"
+                          },
+                          "on": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "connection": {
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "connection",
+                                "model"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "listing"
+                        ]
+                      }
                     },
                     "selection": {
                       "type": "object",
@@ -8560,6 +8673,81 @@
                     },
                     "style": {
                       "type": "string"
+                    },
+                    "suggestions": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "catalog": {
+                              "type": "string"
+                            },
+                            "connection": {
+                              "type": "string"
+                            },
+                            "facts": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "capabilities": {
+                                  "nullable": true,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "context_window_size": {
+                                  "type": "integer"
+                                },
+                                "display_name": {
+                                  "type": "string"
+                                },
+                                "max_output_tokens": {
+                                  "type": "integer"
+                                },
+                                "modalities": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "input": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "output": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "fit": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "recommended": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "connection",
+                            "model",
+                            "fit"
+                          ]
+                        }
+                      }
                     },
                     "tests": {
                       "nullable": true,
@@ -8620,6 +8808,12 @@
                               "ok"
                             ]
                           },
+                          "reply_model": {
+                            "type": "string"
+                          },
+                          "selected_model": {
+                            "type": "string"
+                          },
                           "tools": {
                             "nullable": true,
                             "type": "object",
@@ -8658,7 +8852,9 @@
                     "connections",
                     "bindings",
                     "tests",
-                    "readiness"
+                    "readiness",
+                    "recommendations",
+                    "suggestions"
                   ]
                 }
               }
@@ -8876,6 +9072,9 @@
                     "readiness": {
                       "type": "object",
                       "properties": {
+                        "blocker": {
+                          "type": "string"
+                        },
                         "can_activate": {
                           "type": "boolean"
                         },
@@ -8961,6 +9160,9 @@
                                 "items": {
                                   "type": "object",
                                   "properties": {
+                                    "answered_by": {
+                                      "type": "string"
+                                    },
                                     "binding": {
                                       "nullable": true,
                                       "type": "object",
@@ -9031,12 +9233,18 @@
                                     "detail": {
                                       "type": "string"
                                     },
+                                    "listing": {
+                                      "type": "string"
+                                    },
                                     "missing": {
                                       "nullable": true,
                                       "type": "array",
                                       "items": {
                                         "type": "string"
                                       }
+                                    },
+                                    "note": {
+                                      "type": "string"
                                     },
                                     "slot": {
                                       "type": "string"
@@ -9064,6 +9272,36 @@
                               "positions",
                               "live"
                             ]
+                          }
+                        },
+                        "name_clashes": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "connection": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "connection",
+                              "model"
+                            ]
+                          }
+                        },
+                        "published": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
                           }
                         },
                         "ready": {
@@ -9210,6 +9448,9 @@
                         "readiness": {
                           "type": "object",
                           "properties": {
+                            "blocker": {
+                              "type": "string"
+                            },
                             "can_activate": {
                               "type": "boolean"
                             },
@@ -9295,6 +9536,9 @@
                                     "items": {
                                       "type": "object",
                                       "properties": {
+                                        "answered_by": {
+                                          "type": "string"
+                                        },
                                         "binding": {
                                           "nullable": true,
                                           "type": "object",
@@ -9365,12 +9609,18 @@
                                         "detail": {
                                           "type": "string"
                                         },
+                                        "listing": {
+                                          "type": "string"
+                                        },
                                         "missing": {
                                           "nullable": true,
                                           "type": "array",
                                           "items": {
                                             "type": "string"
                                           }
+                                        },
+                                        "note": {
+                                          "type": "string"
                                         },
                                         "slot": {
                                           "type": "string"
@@ -9398,6 +9648,36 @@
                                   "positions",
                                   "live"
                                 ]
+                              }
+                            },
+                            "name_clashes": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "connection": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "connection",
+                                  "model"
+                                ]
+                              }
+                            },
+                            "published": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
                               }
                             },
                             "ready": {

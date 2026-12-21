@@ -88,6 +88,10 @@ type RecipeSetupView struct {
 	Bindings    map[string]recipesetup.Binding `json:"bindings"`
 	Tests       []recipesetup.TestResult       `json:"tests"`
 	Readiness   recipesetup.Readiness          `json:"readiness"`
+	// Recommendations says, by slot, where its recommended model is listed;
+	// Suggestions offers each group the listed models that can replace it.
+	Recommendations map[string]RecommendationAvailability `json:"recommendations"`
+	Suggestions     map[string][]ModelSuggestion          `json:"suggestions"`
 }
 
 // RecipeSetupConnectionView is a connection as the browser sees it: never its
@@ -103,6 +107,12 @@ type RecipeSetupConnectionView struct {
 	ModelContext  map[string]int `json:"model_context,omitempty"`
 	ListedAt      string         `json:"listed_at,omitempty"`
 	ListError     string         `json:"list_error,omitempty"`
+	// Recommended are the listed models the style recommends, NotListed the
+	// recommended models it doesn't list, DecisionModels the listed System
+	// One models, which can't answer a chat request.
+	Recommended    []ListedRecommendation `json:"recommended,omitempty"`
+	NotListed      []string               `json:"not_listed,omitempty"`
+	DecisionModels []string               `json:"decision_models,omitempty"`
 }
 
 // RecipeSetupErrorResponse is the body of every recipe setup error.
@@ -261,6 +271,7 @@ func (s *RecipeSetupService) view(ctx context.Context, selection recipesetup.Sel
 		}
 	}
 	registry, _ := s.catalog()
+	availability := availabilityOf(registry, doc, &draft)
 	connections := make([]RecipeSetupConnectionView, 0, len(draft.Connections))
 	for _, connection := range draft.Connections {
 		providerName := connection.Provider
@@ -274,6 +285,9 @@ func (s *RecipeSetupService) view(ctx context.Context, selection recipesetup.Sel
 			BaseURL: connection.BaseURL, HasCredential: connection.HasCredential(),
 			Models: connection.Models, ModelContext: connection.ModelContext,
 			ListedAt: connection.ListedAt, ListError: connection.ListError,
+			Recommended:    availability.recommended[connection.ID],
+			NotListed:      availability.notListed[connection.ID],
+			DecisionModels: availability.decisionModels[connection.ID],
 		})
 	}
 	tests := draft.Tests
@@ -281,13 +295,15 @@ func (s *RecipeSetupService) view(ctx context.Context, selection recipesetup.Sel
 		tests = []recipesetup.TestResult{}
 	}
 	return RecipeSetupView{
-		Selection:   selection,
-		Style:       style,
-		Document:    doc,
-		Connections: connections,
-		Bindings:    bindings,
-		Tests:       tests,
-		Readiness:   recipesetup.Evaluate(doc, &draft, recipe),
+		Selection:       selection,
+		Style:           style,
+		Document:        doc,
+		Connections:     connections,
+		Bindings:        bindings,
+		Tests:           tests,
+		Readiness:       recipesetup.Evaluate(doc, &draft, recipe),
+		Recommendations: availability.recommendations,
+		Suggestions:     availability.suggestions,
 	}, nil
 }
 

@@ -33,10 +33,11 @@ func testDocument() *Document {
 	}
 }
 
+// liveTest is a passing test call whose reply names the model asked for.
 func liveTest(connection, model, format string) TestResult {
 	return TestResult{
 		Connection: connection, Model: model, APIFormat: format, OK: true,
-		Reply: ProbeOutcome{OK: true}, Tools: &ProbeOutcome{OK: true},
+		Reply: ProbeOutcome{OK: true}, Tools: &ProbeOutcome{OK: true}, ReplyModel: model,
 	}
 }
 
@@ -166,7 +167,7 @@ func TestAModelWithoutImageInputDoesNotServeTheVisionPool(t *testing.T) {
 	}
 	draft.RecordTest(TestResult{
 		Connection: "gw", Model: "text-only", APIFormat: "chat_completions", OK: true,
-		Reply: ProbeOutcome{OK: true}, Image: &ProbeOutcome{OK: true},
+		Reply: ProbeOutcome{OK: true}, Image: &ProbeOutcome{OK: true}, ReplyModel: "text-only",
 	})
 	if got := decisionState(t, Evaluate(testDocument(), draft, recipe), "pictures").State; got != DecisionReady {
 		t.Fatalf("pictures after its image probe passed = %s, want ready", got)
@@ -238,7 +239,7 @@ func TestAFailedToolProbeOutweighsDeclaredTools(t *testing.T) {
 		Connections: []Connection{{ID: "gw", Provider: "openai-compatible"}},
 		Tests: []TestResult{{
 			Connection: "gw", Model: "m", APIFormat: "chat_completions", Reply: ProbeOutcome{OK: true},
-			Tools: &ProbeOutcome{Code: "no_tool_call"},
+			Tools: &ProbeOutcome{Code: "no_tool_call"}, ReplyModel: "m",
 		}},
 	}
 	recipe := &RecipeDraft{Bindings: map[string]Binding{

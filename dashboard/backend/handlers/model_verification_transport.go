@@ -36,9 +36,15 @@ func (service *modelVerificationService) call(ctx context.Context, target modelV
 // post sends one inference request to target and returns the body of its
 // successful answer.
 func (service *modelVerificationService) post(ctx context.Context, target modelVerificationTarget, payload []byte) ([]byte, error) {
+	body, _, err := service.exchange(ctx, target, payload)
+	return body, err
+}
+
+// exchange is post with the answer's headers.
+func (service *modelVerificationService) exchange(ctx context.Context, target modelVerificationTarget, payload []byte) ([]byte, http.Header, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.endpointURL, bytes.NewReader(payload))
 	if err != nil {
-		return nil, modelVerificationFailure(http.StatusUnprocessableEntity, "backend_invalid", "The configured provider backend URL is invalid.")
+		return nil, nil, modelVerificationFailure(http.StatusUnprocessableEntity, "backend_invalid", "The configured provider backend URL is invalid.")
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
@@ -57,13 +63,13 @@ func (service *modelVerificationService) post(ctx context.Context, target modelV
 	response, err := service.client.Do(request)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, modelVerificationFailure(
+			return nil, nil, modelVerificationFailure(
 				http.StatusGatewayTimeout,
 				"verification_timeout",
 				"Model inference timed out before a generation response was received.",
 			)
 		}
-		return nil, modelVerificationFailure(
+		return nil, nil, modelVerificationFailure(
 			http.StatusBadGateway,
 			"provider_unreachable",
 			"The provider inference request failed before a generation response was received.",
@@ -71,7 +77,7 @@ func (service *modelVerificationService) post(ctx context.Context, target modelV
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return nil, modelVerificationFailure(
+		return nil, nil, modelVerificationFailure(
 			http.StatusBadGateway,
 			"provider_rejected",
 			fmt.Sprintf("Provider inference returned HTTP %d.", response.StatusCode),
@@ -80,11 +86,11 @@ func (service *modelVerificationService) post(ctx context.Context, target modelV
 	body, err := readBoundedModelVerificationResponse(response.Body)
 	if err != nil {
 		if errors.Is(err, errModelVerificationResponseTooLarge) {
-			return nil, modelVerificationFailure(http.StatusBadGateway, "response_too_large", "The provider returned an oversized verification response.")
+			return nil, nil, modelVerificationFailure(http.StatusBadGateway, "response_too_large", "The provider returned an oversized verification response.")
 		}
-		return nil, modelVerificationFailure(http.StatusBadGateway, "invalid_provider_response", "The provider verification response could not be read.")
+		return nil, nil, modelVerificationFailure(http.StatusBadGateway, "invalid_provider_response", "The provider verification response could not be read.")
 	}
-	return body, nil
+	return body, response.Header, nil
 }
 
 func buildModelVerificationPayload(target modelVerificationTarget) ([]byte, error) {

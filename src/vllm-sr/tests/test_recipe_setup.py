@@ -198,6 +198,55 @@ def test_composing_with_live_models_reaches_them_through_their_connection(
     assert config["providers"]["defaults"]["model"] in names
 
 
+def test_a_source_model_named_vllm_sr_auto_leaves_that_name_out_of_the_entrypoint(
+    setup, source
+):
+    """A gateway that serves its own vllm-sr/auto, bound to every level: the
+    model is named by its source and reached as vllm-sr/auto, and the recipe is
+    published under its own name only, since the Router refuses an entrypoint
+    name that is a model's provider_model_id."""
+    document = source.document(setup)
+    groups = bound_groups(document)
+    for models in groups.values():
+        for model in models:
+            model.update(name="gateway/vllm-sr/auto", provider_model_id="vllm-sr/auto")
+    config = source.compose(setup, setup.style, groups)
+    models = config["providers"]["models"]
+    assert [model["name"] for model in models] == ["gateway/vllm-sr/auto"]
+    assert models[0]["provider_model_id"] == "vllm-sr/auto"
+    entrypoint = config["entrypoints"][0]
+    assert entrypoint["model_names"] == [document["recipe"]["entrypoint"]]
+    taken = {models[0]["name"], models[0]["provider_model_id"]}
+    assert not taken & set(entrypoint["model_names"])
+    # One model at one reasoning setting is a ladder of one rung, which nothing
+    # can move along: the decisions that move keep their model.
+    decisions = config["recipes"][0]["decisions"]
+    moving = [d for d in decisions if (d.get("retention") or {}).get("move")]
+    assert moving and all(d["retention"]["move"] == "keep" for d in moving)
+
+
+def test_a_ladder_of_two_rungs_still_moves(setup, source):
+    document = source.document(setup)
+    config = source.compose(setup, setup.style, bound_groups(document))
+    moves = [
+        (d["name"], d["retention"]["move"], {r.get("rung", 0) for r in d["modelRefs"]})
+        for d in config["recipes"][0]["decisions"]
+        if (d.get("retention") or {}).get("move") in ("up", "down", "next_model")
+    ]
+    assert moves, "a model per level keeps the recipe's moves"
+    assert all(len(rungs) >= 2 for _, _, rungs in moves)
+
+
+def test_an_entrypoint_left_with_no_name_is_refused(setup, source):
+    document = source.document(setup)
+    groups = bound_groups(document)
+    for index, models in enumerate(groups.values()):
+        for model in models:
+            model["provider_model_id"] = document["recipe"]["model_names"][index % 2]
+    with pytest.raises(ValueError, match="is also the name of a model"):
+        source.compose(setup, setup.style, groups)
+
+
 def test_a_level_with_no_live_model_has_its_ladder_steps_skipped(setup, source):
     document = source.document(setup)
     top = [group["id"] for group in document["groups"] if group["kind"] == "level"][-1]
@@ -406,6 +455,16 @@ def test_activation_says_how_each_harness_connects(setup, source, capsys):
     assert "http://localhost:8899/v1" in out
     harnesses = source.document(setup)["harnesses"]
     assert harnesses and all(harness["command"] in out for harness in harnesses)
+    assert "(or vllm-sr/auto)" in out
+
+    entrypoint = source.document(setup)["recipe"]["entrypoint"]
+    runtime_recipe.log_recipe_activated(
+        setup, layout, 8899, source, published=[entrypoint]
+    )
+    out = capsys.readouterr().out
+    assert (
+        entrypoint in out and "vllm-sr/auto" not in out
+    ), "a recipe published without vllm-sr/auto doesn't offer it"
 
 
 def test_waiting_fails_when_the_dashboard_exits(tmp_path):

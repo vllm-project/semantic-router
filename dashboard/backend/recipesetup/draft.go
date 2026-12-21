@@ -80,6 +80,10 @@ type TestResult struct {
 	Reply      ProbeOutcome  `json:"reply"`
 	Tools      *ProbeOutcome `json:"tools,omitempty"`
 	Image      *ProbeOutcome `json:"image,omitempty"`
+	// ReplyModel and SelectedModel are who the reply says answered: its model
+	// field and, from a vLLM-SR gateway, its x-vsr-selected-model header.
+	ReplyModel    string `json:"reply_model,omitempty"`
+	SelectedModel string `json:"selected_model,omitempty"`
 }
 
 // ProbeOutcome is one test call's verdict, said for a person.
@@ -170,6 +174,11 @@ func (d *Draft) RemoveConnection(id string) (Connection, bool) {
 
 var connectionIDPattern = regexp.MustCompile(`[^a-z0-9]+`)
 
+// reservedConnectionID is the namespace of the names the Router publishes
+// (vllm-sr/<recipe>, vllm-sr/auto); a connection's models are named
+// <connection>/<model>, so no connection takes it.
+const reservedConnectionID = "vllm-sr"
+
 // NewConnectionID derives a short, unique id from a connection's name.
 func (d *Draft) NewConnectionID(name string) string {
 	base := strings.Trim(connectionIDPattern.ReplaceAllString(strings.ToLower(name), "-"), "-")
@@ -178,6 +187,9 @@ func (d *Draft) NewConnectionID(name string) string {
 	}
 	if len(base) > 40 {
 		base = strings.Trim(base[:40], "-")
+	}
+	if base == reservedConnectionID {
+		base += "-source"
 	}
 	id := base
 	for n := 2; ; n++ {
