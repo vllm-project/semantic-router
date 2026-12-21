@@ -192768,8 +192768,8 @@ const builtInCatalogJSON = `{
       "id": "agnes",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": false,
+        "logo": "package:agnesai",
+        "monochrome": true,
         "monogram": "A"
       },
       "protocols": [
@@ -192799,7 +192799,7 @@ const builtInCatalogJSON = `{
       "id": "aion",
       "models": [],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:aionlabs",
         "monochrome": true,
         "monogram": "Ai"
       },
@@ -193138,7 +193138,7 @@ const builtInCatalogJSON = `{
       "id": "apodex",
       "models": [],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:apodex",
         "monochrome": false,
         "monogram": "A"
       },
@@ -193244,8 +193244,8 @@ const builtInCatalogJSON = `{
       },
       "presentation": {
         "featured": true,
-        "logo": "package:openai",
-        "monochrome": true,
+        "logo": "package:azure",
+        "monochrome": false,
         "monogram": "Az"
       },
       "protocols": [
@@ -193756,7 +193756,7 @@ const builtInCatalogJSON = `{
         }
       ],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:baseten",
         "monochrome": true,
         "monogram": "B"
       },
@@ -193792,7 +193792,7 @@ const builtInCatalogJSON = `{
       },
       "presentation": {
         "featured": false,
-        "logo": "monogram",
+        "logo": "package:bedrock",
         "monochrome": false,
         "monogram": "AWS"
       },
@@ -193821,8 +193821,8 @@ const builtInCatalogJSON = `{
       "id": "celeris",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": false,
+        "logo": "package:celeris",
+        "monochrome": true,
         "monogram": "C"
       },
       "protocols": [
@@ -193883,7 +193883,7 @@ const builtInCatalogJSON = `{
       "display_name": "Cloudflare Workers AI",
       "id": "cloudflare-workers-ai",
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:cloudflare",
         "monochrome": false,
         "monogram": "Cf"
       },
@@ -194125,7 +194125,7 @@ const builtInCatalogJSON = `{
         }
       ],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:compactifai",
         "monochrome": false,
         "monogram": "MV"
       },
@@ -194394,7 +194394,7 @@ const builtInCatalogJSON = `{
       "id": "docker-model-runner",
       "presentation": {
         "featured": true,
-        "logo": "url:https://www.docker.com/wp-content/uploads/2022/03/Moby-logo.png",
+        "logo": "package:docker",
         "monochrome": false,
         "monogram": "D"
       },
@@ -194907,8 +194907,8 @@ const builtInCatalogJSON = `{
       "id": "inception",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": false,
+        "logo": "package:inception",
+        "monochrome": true,
         "monogram": "I"
       },
       "protocols": [
@@ -194936,8 +194936,8 @@ const builtInCatalogJSON = `{
       "display_name": "Lemonade",
       "id": "lemonade",
       "presentation": {
-        "logo": "public:/img/amd-logo.svg",
-        "monochrome": true,
+        "logo": "package:lemonade",
+        "monochrome": false,
         "monogram": "L"
       },
       "protocols": [
@@ -195014,7 +195014,7 @@ const builtInCatalogJSON = `{
         }
       ],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:longcat",
         "monochrome": true,
         "monogram": "LC"
       },
@@ -197111,8 +197111,8 @@ const builtInCatalogJSON = `{
         }
       ],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": true,
+        "logo": "package:reflection",
+        "monochrome": false,
         "monogram": "R"
       },
       "protocols": [
@@ -197141,8 +197141,8 @@ const builtInCatalogJSON = `{
       "id": "reka",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": true,
+        "logo": "package:reka",
+        "monochrome": false,
         "monogram": "R"
       },
       "protocols": [
@@ -197171,8 +197171,8 @@ const builtInCatalogJSON = `{
       "id": "sakana",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": true,
+        "logo": "package:sakana",
+        "monochrome": false,
         "monogram": "S"
       },
       "protocols": [
@@ -197237,7 +197237,7 @@ const builtInCatalogJSON = `{
       "id": "sarvam",
       "models": [],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:sarvam",
         "monochrome": false,
         "monogram": "S"
       },
@@ -197496,7 +197496,7 @@ const builtInCatalogJSON = `{
       ],
       "presentation": {
         "featured": true,
-        "logo": "url:https://raw.githubusercontent.com/sgl-project/sgl-docs/main/favicon.png",
+        "logo": "package:sglang",
         "monochrome": false,
         "monogram": "S"
       },
@@ -197531,8 +197531,8 @@ const builtInCatalogJSON = `{
       "display_name": "Snowflake Cortex AI",
       "id": "snowflake-cortex",
       "presentation": {
-        "logo": "monogram",
-        "monochrome": true,
+        "logo": "package:snowflake",
+        "monochrome": false,
         "monogram": "SF"
       },
       "protocols": [
@@ -197862,7 +197862,7 @@ const builtInCatalogJSON = `{
       },
       "presentation": {
         "featured": true,
-        "logo": "package:gemini",
+        "logo": "package:vertexai",
         "monochrome": false,
         "monogram": "V"
       },
@@ -199574,8 +199574,8 @@ const builtInCatalogJSON = `{
       ],
       "presentation": {
         "featured": true,
-        "logo": "package:bytedance",
-        "monochrome": true,
+        "logo": "package:volcengine",
+        "monochrome": false,
         "monogram": "S"
       },
       "protocols": [
@@ -199648,7 +199648,7 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1#create": "/v1/chat"
       },
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:writer",
         "monochrome": true,
         "monogram": "W"
       },

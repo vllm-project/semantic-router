@@ -1,9 +1,10 @@
 Third-party notices for the vLLM Semantic Router dashboard
 ==========================================================
 
-The dashboard bundles brand marks and icons from the packages below. On
-pages that export charts, such as Memory, the marks also travel inside the
-exported SVG and PNG files. Their paths and colours are the packages' own.
+The dashboard bundles brand marks and icons from the packages and sources
+below. On pages that export charts, such as Memory, the marks also travel
+inside the exported SVG and PNG files. Their paths and colours are their
+sources' own.
 
 Product names, logos and brands are trademarks of their owners: among them
 Anthropic (Anthropic, Claude, Claude Code), OpenAI (OpenAI, Codex), Google
@@ -45,6 +46,28 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+Provider marks outside LobeHub Icons
+-------------------------------------------------------------------------
+
+Eleven providers in the catalog have no mark in LobeHub Icons. The dashboard
+bundles each one's own mark, byte-identical to its source;
+src/assets/provider-logos/SOURCES.json records every source and checksum.
+
+- SGLang (sglang.svg): github.com/sgl-project/sglang assets/logo_square.svg,
+  Apache License 2.0.
+- Lemonade (lemonade.png): github.com/lemonade-sdk/lemonade
+  docs/assets/logo.png, Apache License 2.0.
+- Docker (docker.png), Reka AI (reka.jpg), Sakana AI (sakana.png), Sarvam AI
+  (sarvam.png) and Writer (writer.png): the avatars of their GitHub
+  organizations, whose profiles link their sites.
+- Apodex AI (apodex.png), Celeris (celeris.png), CompactifAI from Multiverse
+  Computing (compactifai.svg) and Reflection (reflection.svg): the icons
+  their own sites serve.
+
+The last nine come with no licence: each is its owner's trademark, shown
+only to name that provider in the list of providers the Router speaks.
 
 
 lucide-react (Lucide Icons)
