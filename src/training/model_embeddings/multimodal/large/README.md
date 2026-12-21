@@ -70,6 +70,15 @@ uv run --project src/training/model_embeddings/multimodal/large \
   -s src/training/model_embeddings/multimodal/large/tests -p 'test_*.py'
 ```
 
+`tests/test_audio_records.py` decodes a generated WAV file through
+`build_audio_records`. It needs the `download` group and is skipped without it:
+
+```bash
+uv run --locked --project src/training/model_embeddings/multimodal/large \
+  --extra cpu --group download \
+  python -m unittest src.training.model_embeddings.multimodal.large.tests.test_audio_records
+```
+
 ## Production command
 
 Set all storage locations explicitly and run from the repository root:
