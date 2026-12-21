@@ -15,6 +15,7 @@ import random
 import shutil
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -25,6 +26,8 @@ from vllm_srun.engines.native import engine
 from vllm_srun.engines.native.models.branch import (
     Branches,
     StaticBranches,
+    _attend,
+    _sdpa_attention,
     branch_attention,
     pack_layout,
     reference_attention,
@@ -314,6 +317,86 @@ def test_a_causal_segment_is_aligned_at_the_end_of_its_keys():
         scores = (q[row] @ k[:seen, 0].T) * 0.5
         want = scores.softmax(-1) @ v[:seen, 0]
         assert torch.allclose(out[row], want, atol=1e-6)
+
+
+def test_sdpa_attention_matches_the_reference_on_square_and_block_segments():
+    torch.manual_seed(2)
+    for causal in (False, True):
+        q = torch.randn(14, 4, 16)
+        k = torch.randn(17, 2, 16)
+        v = torch.randn(17, 2, 16)
+        # Two square states (9, 3) and one block (2 queries over 5 keys).
+        cu_q, cu_k = [0, 9, 12, 14], [0, 9, 12, 17]
+        got = _sdpa_attention(q, k, v, cu_q, cu_k, causal=causal, scale=0.25, groups=2)
+        want = reference_attention(
+            q, k, v, cu_q, cu_k, causal=causal, scale=0.25, groups=2
+        )
+        assert torch.allclose(got, want, atol=1e-5)
+
+
+def test_sdpa_attention_aligns_a_causal_block_at_the_end_of_its_keys():
+    torch.manual_seed(1)
+    q = torch.randn(4, 2, 8)
+    k, v = torch.randn(10, 1, 8), torch.randn(10, 1, 8)
+    got = _sdpa_attention(q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2)
+    want = reference_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    assert torch.allclose(got, want, atol=1e-6)
+
+
+def test_attend_dispatches_half_precision_npu_segments_to_sdpa(monkeypatch):
+    from vllm_srun.engines.native.models import branch as branched
+
+    calls = []
+
+    def fake(query, key, value, cu_q, cu_k, *, causal, scale, groups):
+        calls.append((cu_q, cu_k, causal, scale, groups))
+        return "sdpa-out"
+
+    monkeypatch.setattr(branched, "_sdpa_attention", fake)
+    query = SimpleNamespace(
+        device=SimpleNamespace(type="npu"), is_cuda=False, dtype=torch.bfloat16
+    )
+    out = _attend(
+        query,
+        None,
+        None,
+        (None, [0, 4], 4),
+        (None, [0, 6], 6),
+        causal=True,
+        scale=0.5,
+        groups=2,
+    )
+    assert out == "sdpa-out"
+    assert calls == [([0, 4], [0, 6], True, 0.5, 2)]
+
+
+def test_attend_keeps_the_reference_attention_on_cpu(monkeypatch):
+    from vllm_srun.engines.native.models import branch as branched
+
+    calls = []
+
+    def fake(query, key, value, cu_q, cu_k, *, causal, scale, groups):
+        calls.append((cu_q, cu_k))
+        return "reference-out"
+
+    monkeypatch.setattr(branched, "reference_attention", fake)
+    query = SimpleNamespace(
+        device=SimpleNamespace(type="cpu"), is_cuda=False, dtype=torch.bfloat16
+    )
+    out = _attend(
+        query,
+        None,
+        None,
+        (None, [0, 4], 4),
+        (None, [0, 4], 4),
+        causal=True,
+        scale=0.5,
+        groups=1,
+    )
+    assert out == "reference-out"
+    assert calls == [([0, 4], [0, 4])]
 
 
 # ----------------------------------------------------------------------- parity

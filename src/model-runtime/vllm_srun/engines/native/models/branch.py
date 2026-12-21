@@ -664,6 +664,49 @@ def reference_attention(
     return torch.cat(outputs).to(query.dtype)
 
 
+def _sdpa_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    cu_q: Sequence[int],
+    cu_k: Sequence[int],
+    *,
+    causal: bool,
+    scale: float,
+    groups: int,
+) -> torch.Tensor:
+    """Each segment alone through ``F.scaled_dot_product_attention``; ``[Tq, H, D]`` outputs.
+
+    The NPU's SDPA is its fused attention kernel (the one the dense rows run), so a
+    branched forward on the NPU keeps it instead of ``reference_attention``'s
+    materialized FP32 scores. Same contract as ``reference_attention``: segment ``i``
+    of the queries attends to segment ``i`` of the keys (``[Tk, H / groups, D]``), a
+    ``causal`` mask is aligned at the end of the key segment, and the output keeps the
+    query dtype. A square segment runs mask-free (``is_causal``, GQA in-kernel); a
+    block segment (fewer queries than keys) builds its small aligned mask.
+    """
+    outputs = []
+    for (qs, qe), (ks, ke) in zip(_segments(cu_q), _segments(cu_k), strict=True):
+        q = query[qs:qe].transpose(0, 1)[None]
+        k = key[ks:ke].transpose(0, 1)[None]
+        v = value[ks:ke].transpose(0, 1)[None]
+        length_q, length_k = qe - qs, ke - ks
+        gqa = groups > 1 and k.shape[1] != q.shape[1]
+        if length_q == length_k or not causal:
+            out = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=None, scale=scale, is_causal=causal, enable_gqa=gqa
+            )
+        else:
+            rows = torch.arange(length_q, device=q.device)[:, None]
+            cols = torch.arange(length_k, device=q.device)[None, :]
+            mask = cols <= (length_k - length_q) + rows
+            out = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=mask, scale=scale, is_causal=False, enable_gqa=gqa
+            )
+        outputs.append(out[0].transpose(0, 1))
+    return torch.cat(outputs).to(query.dtype)
+
+
 def _attend(
     query: torch.Tensor,
     key: torch.Tensor,
@@ -675,7 +718,8 @@ def _attend(
     scale: float,
     groups: int,
 ) -> torch.Tensor:
-    """Variable-length attention: one kernel call on a GPU, else ``reference_attention``.
+    """Variable-length attention: one kernel call on a GPU, ``_sdpa_attention`` on the NPU,
+    else ``reference_attention``.
 
     ``cu_q`` / ``cu_k`` are (device boundaries, host boundaries, longest segment).
     """
@@ -689,6 +733,20 @@ def _attend(
         )
     if cu_q[1] is None or cu_k[1] is None:
         raise ValueError("per-segment attention needs the layout's host boundaries")
+    if query.device.type == "npu" and query.dtype in (
+        torch.bfloat16,
+        torch.float16,
+    ):
+        return _sdpa_attention(
+            query,
+            key,
+            value,
+            cu_q[1],
+            cu_k[1],
+            causal=causal,
+            scale=scale,
+            groups=groups,
+        )
     return reference_attention(
         query, key, value, cu_q[1], cu_k[1], causal=causal, scale=scale, groups=groups
     )
