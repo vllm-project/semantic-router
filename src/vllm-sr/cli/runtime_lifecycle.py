@@ -770,6 +770,8 @@ def _print_curl_example(
         echo("  Set VLLM_SR_API_KEY to a key this listener accepts.")
     echo(f"  curl -v {scheme}://localhost:{first_port}/v1/chat/completions \\")
     echo('    -H "Content-Type: application/json" \\')
+    if _takes_keys(listener):
+        echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '{")
     model_json = json.dumps(_example_model(config)).replace("'", "'\"'\"'")
     echo(f'      "model": {model_json},')
