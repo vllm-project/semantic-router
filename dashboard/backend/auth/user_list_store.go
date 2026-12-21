@@ -50,7 +50,7 @@ func normalizeUserListOptions(options UserListOptions) UserListOptions {
 	}
 	options.Status = strings.TrimSpace(options.Status)
 	options.Role = strings.ToLower(strings.TrimSpace(options.Role))
-	options.Query = strings.ToLower(strings.TrimSpace(options.Query))
+	options.Query = asciiLower(strings.TrimSpace(options.Query))
 	return options
 }
 

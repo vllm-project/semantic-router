@@ -54,7 +54,7 @@ func normalizeAuditLogListOptions(options AuditLogListOptions) AuditLogListOptio
 		options.Order = "DESC"
 	}
 
-	options.Query = strings.ToLower(strings.TrimSpace(options.Query))
+	options.Query = asciiLower(strings.TrimSpace(options.Query))
 	options.UserID = strings.TrimSpace(options.UserID)
 	options.Action = strings.TrimSpace(options.Action)
 	options.Resource = strings.TrimSpace(options.Resource)
