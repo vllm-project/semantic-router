@@ -49,7 +49,7 @@ support:
         versions: [Codex CLI 0.179.0]
     self-check:
       status: done
-      note: the probes over Responses; --check runs codex exec on the profile; --launch. Codex's tool round trip needs its bubblewrap sandbox, which the build pod's container cannot start, so there it ran with the sandbox off.
+      note: the probes over Responses; --check runs codex exec on the profile; --launch. Codex's tool round trip needs its bubblewrap sandbox; in a container that can't start it, the check ran with the sandbox off.
       evidence:
         test: src/vllm-sr/tests/test_connect_command.py::test_launch_starts_the_harness_through_the_gateway_and_writes_nothing
         docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli

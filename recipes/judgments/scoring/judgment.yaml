@@ -3,7 +3,7 @@
 schema: vllm-sr/judgment-set/v1
 id: scoring
 title: Answer scoring
-summary: How well an answer serves its request, on a four-level scale, with the probability of each level.
+summary: How well an answer serves its request, on a four-level scale.
 description: A score question for evaluating answers, a judge for A/B tests or a quality gate before an answer goes out.
 requires:
   question_types:
