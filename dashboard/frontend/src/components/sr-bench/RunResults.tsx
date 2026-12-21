@@ -20,27 +20,47 @@ import DatasetExposure from './DatasetExposure'
 import { BenchLoading, Disclosure, Notice, TableFrame } from './benchUi'
 import { benchTable, benchText } from './benchStyles'
 
-function rubricScore(target: TargetMetrics): number | null {
+interface GradedQuality {
+  label: string
+  score: number | null
+}
+
+function completedMean(complete: boolean, mean: number | null): number | null {
+  return complete && typeof mean === 'number' && Number.isFinite(mean) ? mean : null
+}
+
+/** Weighted rubric and token-coverage cohorts have a labeled mean only when fully graded. */
+function gradedQuality(target: TargetMetrics): GradedQuality | null {
   const rubric = target.weighted_rubric
-  return rubric?.complete &&
-    typeof rubric.mean_normalized === 'number' &&
-    Number.isFinite(rubric.mean_normalized)
-    ? rubric.mean_normalized
-    : null
+  if (rubric) {
+    return {
+      label: 'Weighted rubric score',
+      score: completedMean(rubric.complete, rubric.mean_normalized),
+    }
+  }
+  const coverage = target.token_coverage
+  if (coverage) {
+    return {
+      label: 'Mean task credit',
+      score: completedMean(coverage.complete, coverage.mean_credit),
+    }
+  }
+  return null
 }
 
 function benchmarkScore(row: TargetMetrics | undefined): number | null {
   if (!row) return null
-  if (row.weighted_rubric) return rubricScore(row)
+  const quality = gradedQuality(row)
+  if (quality) return quality.score
   return hasScoredOutcomes(row) && typeof row.accuracy === 'number' ? row.accuracy : null
 }
 
-function WeightedScore({ target, running }: { target: TargetMetrics; running: boolean }) {
-  const score = rubricScore(target)
+function QualityScore({ target, running }: { target: TargetMetrics; running: boolean }) {
+  const quality = gradedQuality(target)
   return (
     <>
-      {score !== null
-        ? `Weighted rubric score: ${percent(score)}`
+      {quality && quality.score !== null
+        ? `${quality.label}: ${percent(quality.score)}`
         : running
           ? 'Pending'
           : 'Incomplete'}
@@ -69,7 +89,7 @@ export function MetricsTable({
           <tr>
             <th>Target</th>
             <th>
-              {targets.some((target) => target.weighted_rubric || target.result_kind === 'mixed')
+              {targets.some((target) => gradedQuality(target) || target.result_kind === 'mixed')
                 ? 'Quality'
                 : summary
                   ? 'Macro accuracy'
@@ -90,8 +110,8 @@ export function MetricsTable({
               <td>
                 {preview ? (
                   'Preview only'
-                ) : target.weighted_rubric ? (
-                  <WeightedScore target={target} running={running} />
+                ) : gradedQuality(target) ? (
+                  <QualityScore target={target} running={running} />
                 ) : target.result_kind === 'mixed' ? (
                   'Binary accuracy unavailable'
                 ) : hasScoredOutcomes(target) ? (
@@ -111,7 +131,7 @@ export function MetricsTable({
                   )}
               </td>
               <td>
-                {preview || target.weighted_rubric || target.result_kind === 'mixed'
+                {preview || gradedQuality(target) || target.result_kind === 'mixed'
                   ? '—'
                   : `${number(target.correct)} / ${number(target.total)}`}
               </td>
@@ -183,8 +203,8 @@ function BenchmarkMatrix({
                   >
                     {!row ? (
                       '—'
-                    ) : row.weighted_rubric ? (
-                      <WeightedScore target={row} running={running} />
+                    ) : gradedQuality(row) ? (
+                      <QualityScore target={row} running={running} />
                     ) : typeof score === 'number' ? (
                       percent(score)
                     ) : running ? (
@@ -242,6 +262,9 @@ export default function RunResults({
   const hasWeighted =
     metrics.some((row) => row.weighted_rubric) ||
     report?.benchmarks.some((row) => row.weighted_rubric)
+  const hasCredit =
+    metrics.some((row) => row.token_coverage) ||
+    report?.benchmarks.some((row) => row.token_coverage)
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {recovery}
@@ -318,13 +341,15 @@ export default function RunResults({
       <p className={benchText.muted}>
         {hasWeighted
           ? 'Weighted rubric scores require every planned grade; a missing grade is not zero.'
-          : 'Scores wait for every planned outcome; failures count as incorrect.'}{' '}
+          : hasCredit
+            ? 'Task credit requires every planned grade; a missing grade is not zero.'
+            : 'Scores wait for every planned outcome; failures count as incorrect.'}{' '}
         Unknown usage and cost remain “—”; incomplete evidence cannot establish a cost saving.
       </p>
       {report && benchmarkIDs.length > 0 && run.manifest.mode !== 'preview' && (
         <>
           <h3 className={`${benchText.h3} mt-4`}>
-            {hasWeighted ? 'Scores by benchmark' : 'Accuracy by benchmark'}
+            {hasWeighted || hasCredit ? 'Scores by benchmark' : 'Accuracy by benchmark'}
           </h3>
           <BenchmarkMatrix run={run} report={report} benchmarks={benchmarkIDs} />
           <Disclosure summary="Benchmark results">

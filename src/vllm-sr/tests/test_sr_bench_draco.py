@@ -512,6 +512,26 @@ def test_local_preparation_preserves_selection_identity_and_hides_rubrics(
         draco.prepare(**{**kwargs, "profile": "standard"})
 
 
+@pytest.mark.parametrize("weight", [True, "5"])
+def test_preparation_rejects_source_weights_the_legacy_loader_coerces(
+    tmp_path: Path, weight: object
+) -> None:
+    data = json.loads(FIXTURE.read_text())
+    row = data["rows"][0]["row"]
+    rubric = json.loads(row["answer"])
+    rubric["sections"][0]["criteria"][1]["weight"] = weight
+    row["answer"] = json.dumps(rubric)
+    source = tmp_path / "draco.json"
+    source.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="weights must be finite numbers"):
+        draco.prepare(
+            source_path=source,
+            revision="fixture-v1",
+            source_partition="fixture-test",
+            store=tmp_path / "store",
+        )
+
+
 def test_shared_kernel_is_importable_in_installed_and_copied_cli(
     tmp_path: Path,
 ) -> None:

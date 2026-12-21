@@ -67,6 +67,23 @@ function rubric(score: number | null) {
 
 const benchmark = 'draco-routed-answer-v1'
 
+function credit(score: number | null) {
+  const completed = score === null ? 1 : 2
+  return {
+    ...binary,
+    result_kind: 'token-coverage-v1',
+    completed,
+    scored: completed,
+    failed: 2 - completed,
+    correct: null,
+    accuracy: null,
+    macro_accuracy: null,
+    token_coverage: { complete: completed === 2, mean_credit: score },
+  }
+}
+
+const agentTask = 'agent-task-chat-v1'
+
 describe('run result scores', () => {
   it.each([0.75, 0])('shows a completed weighted score of %s by target and benchmark', (score) => {
     const row = rubric(score)
@@ -85,6 +102,27 @@ describe('run result scores', () => {
     expect(text).toContain('Incomplete')
     expect(text).toContain('Binary accuracy unavailable')
     expect(text).not.toContain('Weighted rubric score:')
+  })
+
+  it.each([0.625, 0])('shows completed task credit of %s by target and benchmark', (score) => {
+    const row = credit(score)
+    const text = renderResults(row, [{ ...row, benchmark: agentTask }])
+    const [target, matrix] = text.split('Scores by benchmark')
+    for (const section of [target, matrix]) {
+      expect(section).toContain(`Mean task credit: ${score * 100}%`)
+      expect(section).toContain('Binary accuracy unavailable')
+      expect(section).not.toContain('Incomplete')
+    }
+    expect(target).not.toContain('— / 2')
+    expect(text).toContain('Task credit requires every planned grade')
+  })
+
+  it('does not turn missing task credit into zero', () => {
+    const row = credit(null)
+    const text = renderResults(row, [{ ...row, benchmark: agentTask }])
+    expect(text).toContain('Incomplete')
+    expect(text).toContain('Binary accuracy unavailable')
+    expect(text).not.toContain('Mean task credit:')
   })
 
   it('does not combine binary and weighted scores', () => {

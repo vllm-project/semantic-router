@@ -176,6 +176,7 @@ export interface TargetMetrics {
   accuracy?: number | null
   result_kind?: string
   weighted_rubric?: { complete: boolean; mean_normalized: number | null }
+  token_coverage?: { complete: boolean; mean_credit: number | null }
   cost_usd?: number | null
   evaluation_cost_usd?: number | null
   total_spend_usd?: number | null

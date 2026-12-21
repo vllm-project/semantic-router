@@ -75,6 +75,23 @@ def validated_rubric(raw: object, identity: str) -> DracoRubric:
     return rubric
 
 
+def _source_rubrics(data: object) -> dict[str, object]:
+    """Return each source row's rubric before the shared legacy loader coerces it."""
+    rows = data["rows"] if isinstance(data, dict) and "rows" in data else data
+    if not isinstance(rows, list):
+        raise ValueError("DRACO source must contain a list of rows")
+    rubrics: dict[str, object] = {}
+    for entry in rows:
+        row = entry.get("row", entry) if isinstance(entry, dict) else entry
+        if not isinstance(row, dict):
+            raise ValueError("DRACO rows must be objects")
+        answer = row["answer"]
+        rubrics[str(row["id"])] = (
+            json.loads(answer) if isinstance(answer, str) else answer
+        )
+    return rubrics
+
+
 def preflight(
     case: dict[str, Any], manifest: dict[str, Any], cache: dict[str, Any]
 ) -> None:
@@ -226,7 +243,8 @@ def prepare(
         raise ValueError("DRACO requires an integer seed and a positive sample cap")
     source_path = source_path.expanduser().absolute()
     content = read_small(path=source_path, maximum=MAX_ROW_BYTES)
-    samples = parse_samples(json.loads(content))
+    data = json.loads(content)
+    samples = parse_samples(data)
     identities = [sample.id for sample in samples]
     if len(identities) != len(set(identities)):
         raise ValueError("Duplicate DRACO source task IDs")
@@ -254,10 +272,13 @@ def prepare(
         },
     }
     task_source = source_identity(source=source, partition=source_partition)
+    raw_rubrics = _source_rubrics(data)
     cases: list[dict[str, Any]] = []
     for sample in selected:
+        # The legacy loader turns a source weight of true into 1.0, so validate the
+        # rubric as supplied.
+        validated_rubric(raw=raw_rubrics[sample.id], identity=sample.id)
         rubric = asdict(sample.rubric)
-        validated_rubric(raw=rubric, identity=sample.id)
         cases.append(
             {
                 "id": f"{BENCHMARK_ID}/{sample.id}",

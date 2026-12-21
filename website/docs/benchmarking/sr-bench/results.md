@@ -225,8 +225,11 @@ The separate `continuity` block retains request-level model and decision changes
 These cohorts have no binary accuracy, Wilson interval, macro accuracy or
 published sr-bench score. Mixed runs expose each benchmark separately and have no
 combined quality score. Binary-only compare, replay, regrade and training export
-reject this result kind until those protocols are defined for it. Read the report
-JSON for these metrics; this slice does not add Dashboard charts.
+reject this result kind until those protocols are defined for it. The Dashboard
+shows the mean task credit for a fully graded cohort and marks binary accuracy as
+unavailable; an incomplete cohort has no mean credit, not a credit of zero. Read
+the report JSON for completion rates and phase evidence; this slice does not add
+Dashboard charts.
 
 Healthy, fully graded cohorts preserve the native metrics. Streaming,
 visible-final-only grading, strict output limits and stopping after unexpected
