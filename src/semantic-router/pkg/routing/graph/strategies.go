@@ -96,7 +96,7 @@ func (c Concat) Aggregate(_ context.Context, _ *Exec, st *State) error {
 	if last == nil {
 		return ErrNoSuccess
 	}
-	body, err := composeCompletion(last.Model, []string{strings.Join(texts, separator)}, usage)
+	body, err := composeCompletion(last.Model, []composedChoice{{Text: strings.Join(texts, separator)}}, usage)
 	if err != nil {
 		return err
 	}
@@ -105,17 +105,18 @@ func (c Concat) Aggregate(_ context.Context, _ *Exec, st *State) error {
 }
 
 // Choices composes one answer whose choices are the successful results'
-// texts, in order, so the client compares them.
+// texts, in order, so the client compares them. Each choice keeps the finish
+// reason its result reported, so a truncated answer still reads as one.
 type Choices struct{}
 
 // Aggregate composes the answer.
 func (Choices) Aggregate(_ context.Context, _ *Exec, st *State) error {
-	var texts []string
+	var choices []composedChoice
 	var usage Usage
 	var last *Result
 	for _, result := range st.Results {
 		if result.OK() {
-			texts = append(texts, result.Content())
+			choices = append(choices, composedChoice{Text: result.Content(), FinishReason: completionFinishReason(result.Body)})
 			usage = usage.Add(result.Usage)
 			last = result
 		}
@@ -123,7 +124,7 @@ func (Choices) Aggregate(_ context.Context, _ *Exec, st *State) error {
 	if last == nil {
 		return ErrNoSuccess
 	}
-	body, err := composeCompletion(last.Model, texts, usage)
+	body, err := composeCompletion(last.Model, choices, usage)
 	if err != nil {
 		return err
 	}
@@ -133,8 +134,16 @@ func (Choices) Aggregate(_ context.Context, _ *Exec, st *State) error {
 
 var composedID atomic.Int64
 
-// composeCompletion encodes a chat completion with one choice per text.
-func composeCompletion(model string, texts []string, usage Usage) ([]byte, error) {
+// composedChoice is one choice of a composed completion: its text, and why it
+// finished; an empty reason is stop.
+type composedChoice struct {
+	Text         string
+	FinishReason string
+}
+
+// composeCompletion encodes a chat completion with one choice per entry, in
+// order.
+func composeCompletion(model string, entries []composedChoice, usage Usage) ([]byte, error) {
 	type message struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
@@ -144,9 +153,9 @@ func composeCompletion(model string, texts []string, usage Usage) ([]byte, error
 		Message      message `json:"message"`
 		FinishReason string  `json:"finish_reason"`
 	}
-	choices := make([]choice, len(texts))
-	for i, text := range texts {
-		choices[i] = choice{Index: i, Message: message{Role: "assistant", Content: text}, FinishReason: "stop"}
+	choices := make([]choice, len(entries))
+	for i, entry := range entries {
+		choices[i] = choice{Index: i, Message: message{Role: "assistant", Content: entry.Text}, FinishReason: composedFinishReason(entry.FinishReason)}
 	}
 	return json.Marshal(struct {
 		ID      string   `json:"id"`
@@ -163,6 +172,18 @@ func composeCompletion(model string, texts []string, usage Usage) ([]byte, error
 		Choices: choices,
 		Usage:   usage,
 	})
+}
+
+// composedFinishReason is the finish reason a composed choice reports. A
+// composed message carries text only, so a tool-call reason, which tells the
+// client to run the message's calls, is stop, as is an empty one.
+func composedFinishReason(reason string) string {
+	switch reason {
+	case "", "tool_calls", "function_call":
+		return "stop"
+	default:
+		return reason
+	}
 }
 
 // composedResult is an answer a strategy composed without a call. Its usage

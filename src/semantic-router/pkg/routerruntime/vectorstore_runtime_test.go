@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
@@ -244,5 +248,166 @@ func TestVectorStoreProvidersWithoutContentIdentityKeepTheirNamespace(t *testing
 				t.Fatalf("%s %s acquired a new namespace: %+v %v", backend, deployment, identity, err)
 			}
 		}
+	}
+}
+
+type trackedVectorBackend struct {
+	vectorstore.VectorStoreBackend
+	closes atomic.Int32
+	err    error
+}
+
+func (b *trackedVectorBackend) Close() error {
+	b.closes.Add(1)
+	return b.err
+}
+
+func TestVectorStoreShutdownOnce(t *testing.T) {
+	backend := &trackedVectorBackend{err: errors.New("backend close")}
+	registry := &trackedVectorBackend{err: errors.New("registry close")}
+	provider := &trackedVectorBackend{err: errors.New("embedding close")}
+	r := &VectorStoreRuntime{Backend: backend, registryCloser: registry, embeddings: embedding.NewSet(nil, "", provider)}
+	var wg sync.WaitGroup
+	results := make(chan error, 12)
+	for range cap(results) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results <- r.ShutdownContext(t.Context())
+		}()
+	}
+	wg.Wait()
+	close(results)
+	failures := 0
+	for err := range results {
+		if err != nil {
+			failures++
+			if !errors.Is(err, provider.err) || !errors.Is(err, registry.err) || !errors.Is(err, backend.err) {
+				t.Fatalf("missing close error: %v", err)
+			}
+		}
+	}
+	if err := r.Shutdown(); err != nil || failures != 1 || provider.closes.Load() != 1 || registry.closes.Load() != 1 || backend.closes.Load() != 1 {
+		t.Fatalf("retry = %v, failures = %d, closes = %d/%d/%d", err, failures, provider.closes.Load(), registry.closes.Load(), backend.closes.Load())
+	}
+}
+
+func TestVectorStoreShutdownRetriesAfterTimeout(t *testing.T) {
+	ctx := t.Context()
+	backend := &trackedVectorBackend{VectorStoreBackend: vectorstore.NewMemoryBackend(vectorstore.MemoryBackendConfig{})}
+	registry := vectorstore.NewMemoryMetadataRegistry()
+	files, err := vectorstore.NewFileStore(t.TempDir(), registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := vectorstore.NewManager(backend, registry, 2, vectorstore.BackendTypeMemory)
+	store, err := manager.CreateStore(ctx, vectorstore.CreateStoreRequest{Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := files.Save("test.txt", []byte("text"), "assistants")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	embedder, err := embedding.NewFuncProvider("test", 2, func(context.Context, string) ([]float32, error) {
+		close(started)
+		<-release
+		return []float32{1, 0}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipeline := vectorstore.NewIngestionPipeline(backend, files, manager, embedder, vectorstore.PipelineConfig{Workers: 1})
+	pipeline.Start()
+	closer := &trackedVectorBackend{}
+	r := &VectorStoreRuntime{Pipeline: pipeline, Backend: backend, registryCloser: closer, drainTimeout: 5 * time.Second}
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer func() { unblock(); _ = r.Shutdown() }()
+	if _, err := pipeline.AttachFile(store.ID, file.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("embedding did not start")
+	}
+	stopCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if err := r.ShutdownContext(stopCtx); !errors.Is(err, context.DeadlineExceeded) || closer.closes.Load() != 0 || backend.closes.Load() != 0 {
+		t.Fatalf("premature shutdown: %v, closes = %d/%d", err, closer.closes.Load(), backend.closes.Load())
+	}
+	unblock()
+	if err := r.ShutdownContext(ctx); err != nil || closer.closes.Load() != 1 || backend.closes.Load() != 1 {
+		t.Fatalf("retry: %v, closes = %d/%d", err, closer.closes.Load(), backend.closes.Load())
+	}
+}
+
+type failingStartupRegistry struct {
+	*vectorstore.MemoryMetadataRegistry
+	storeErr, fileErr error
+	storeCtx, fileCtx context.Context
+}
+
+func (r *failingStartupRegistry) ListStores(ctx context.Context) ([]*vectorstore.VectorStore, error) {
+	r.storeCtx = ctx
+	return nil, r.storeErr
+}
+
+func (r *failingStartupRegistry) ListFiles(ctx context.Context) ([]*vectorstore.FileRecord, error) {
+	r.fileCtx = ctx
+	return nil, r.fileErr
+}
+
+func TestVectorStoreStartupRegistryFailureClosesResources(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		data := make([]map[string]any, len(request.Input))
+		for i := range data {
+			data[i] = map[string]any{"index": i, "embedding": []float32{0, 1}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer server.Close()
+	failure := errors.New("registry unavailable")
+	for _, name := range []string{"stores", "files"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.RouterConfig{VectorStore: &config.VectorStoreConfig{
+				Enabled: true, BackendType: "memory", Embedding: &config.EmbeddingBinding{Dimension: 2},
+				FileStorageDir: t.TempDir(), MetadataStore: "memory",
+			}}
+			cfg.EmbeddingDeployment = "remote"
+			cfg.ModelDeployments = map[string]config.ModelDeployment{"remote": {
+				Provider: config.OpenAIEmbeddingsProvider, Endpoint: server.URL, Model: "test",
+				Capabilities: &config.DeploymentCapabilities{Dimensions: 2},
+			}}
+			reg := &failingStartupRegistry{}
+			if name == "stores" {
+				reg.storeErr = failure
+			} else {
+				reg.fileErr = failure
+			}
+			backend, closer := &trackedVectorBackend{}, &trackedVectorBackend{}
+			r, err := newVectorStoreRuntime(cfg, nil, nil, func(*config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, io.Closer, error) {
+				return reg, reg, closer, nil
+			}, func(string, vectorstore.BackendConfigs) (vectorstore.VectorStoreBackend, error) {
+				return backend, nil
+			})
+			if r != nil || !errors.Is(err, failure) || backend.closes.Load() != 1 || closer.closes.Load() != 1 {
+				t.Fatalf("runtime = %v, error = %v, closes = %d/%d", r, err, backend.closes.Load(), closer.closes.Load())
+			}
+			if deadline, ok := reg.storeCtx.Deadline(); !ok || time.Until(deadline) > 15*time.Second || !errors.Is(reg.storeCtx.Err(), context.Canceled) {
+				t.Fatalf("unexpected load context: %v", reg.storeCtx)
+			}
+			if name == "stores" && reg.fileCtx != nil || name == "files" && reg.fileCtx != reg.storeCtx {
+				t.Fatalf("unexpected file registry load: %v", reg.fileCtx)
+			}
+		})
 	}
 }

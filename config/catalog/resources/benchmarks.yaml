@@ -1299,3 +1299,574 @@
       unit: proportion
       direction: higher_is_better
       range: [0, 1]
+
+- id: djghosh/geneval@1.0.0
+  display_name: GenEval
+  domain: image_generation
+  source: https://github.com/djghosh/geneval
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published GenEval overall score using the source's documented compositional generation setup.
+  metrics:
+    - id: overall
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: hu-nlp/dpg-bench@1.0.0
+  display_name: DPG-Bench
+  domain: image_generation
+  source: https://github.com/Hu-NLP/DPG
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published DPG overall prompt-adherence score on the dense-prompt generation set.
+  metrics:
+    - id: overall
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: oneig-bench/oneig@1.0.0
+  display_name: OneIG-Bench
+  domain: image_generation
+  source: https://github.com/OneIG-Bench/OneIG-Bench
+  default_profile: published-en
+  profiles:
+    - id: published-en
+      display_name: Published English
+      description: Vendor-published OneIG-Bench English-track overall average across the five published dimensions.
+    - id: published-zh
+      display_name: Published Chinese
+      description: Vendor-published OneIG-Bench Chinese-track overall average across the five published dimensions.
+  metrics:
+    - id: overall
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: geng-longtext/longtext-bench@1.0.0
+  display_name: LongText-Bench
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-en
+  profiles:
+    - id: published-en
+      display_name: Published English
+      description: Vendor-published LongText-Bench English long-form text rendering accuracy.
+    - id: published-zh
+      display_name: Published Chinese
+      description: Vendor-published LongText-Bench Chinese long-form text rendering accuracy.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: qwen/chineseword@1.0.0
+  display_name: ChineseWord
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published ChineseWord overall character rendering accuracy across the three difficulty tiers.
+  metrics:
+    - id: overall
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: textcraft/cvtg-2k@1.0.0
+  display_name: CVTG-2K
+  domain: image_generation
+  source: https://arxiv.org/abs/2508.02324
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published CVTG-2K average English word-accuracy across 2-5 region prompts.
+  metrics:
+    - id: word_accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: stepfun/gedit-bench@1.0.0
+  display_name: GEdit-Bench
+  domain: image_editing
+  source: https://github.com/stepfun-ai/Step1X-Edit
+  default_profile: published-en
+  profiles:
+    - id: published-en
+      display_name: Published English
+      description: Vendor-published GEdit-Bench English overall quality (G_O) with GPT-4.1 judging.
+    - id: published-cn
+      display_name: Published Chinese
+      description: Vendor-published GEdit-Bench Chinese overall quality (G_O) with GPT-4.1 judging.
+  metrics:
+    - id: g_o
+      unit: score
+      direction: higher_is_better
+      range: [0, 10]
+      normalization: {type: linear_clamp, min: 0, max: 10}
+    - id: g_sc
+      unit: score
+      direction: higher_is_better
+      range: [0, 10]
+      normalization: {type: linear_clamp, min: 0, max: 10}
+    - id: g_pq
+      unit: score
+      direction: higher_is_better
+      range: [0, 10]
+      normalization: {type: linear_clamp, min: 0, max: 10}
+- id: imgedit/imgedit@1.0.0
+  display_name: ImgEdit
+  domain: image_editing
+  source: https://github.com/PKU-YuanGroup/ImgEdit
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published ImgEdit overall average across the nine editing tasks.
+  metrics:
+    - id: overall
+      unit: score
+      direction: higher_is_better
+      range: [0, 5]
+      normalization: {type: linear_clamp, min: 0, max: 5}
+- id: red/rededit-bench@1.0.0
+  display_name: REDEdit-Bench
+  domain: image_editing
+  source: https://github.com/FireRedTeam/FireRed-Image-Edit
+  default_profile: published-en
+  profiles:
+    - id: published-en
+      display_name: Published English
+      description: Published REDEdit-Bench English overall editing score from the FireRed comparison table.
+    - id: published-cn
+      display_name: Published Chinese
+      description: Published REDEdit-Bench Chinese overall editing score from the FireRed comparison table.
+  metrics:
+    - id: overall
+      unit: score
+      direction: higher_is_better
+      range: [0, 5]
+      normalization: {type: linear_clamp, min: 0, max: 5}
+- id: hongzhuyi/vdebench@1.0.0
+  display_name: VDEBench
+  domain: image_editing
+  source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  default_profile: published-local
+  profiles:
+    - id: published-local
+      display_name: Published local view
+      description: Community-published VDEBench local-view overall score with PaddleOCR-VL judging.
+    - id: published-global
+      display_name: Published global view
+      description: Community-published VDEBench global-view overall score with PaddleOCR-VL judging.
+  metrics:
+    - id: overall
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: geditbench/geditbench-v2@1.0.0
+  display_name: GEditBench v2
+  domain: image_editing
+  source: https://arxiv.org/abs/2603.28547
+  default_profile: published-overall
+  profiles:
+    - id: published-overall
+      display_name: Published overall
+      description: Published GEditBench v2 overall Elo from the OpenEdit pairwise leaderboard.
+  metrics:
+    - id: elo
+      unit: elo
+      direction: higher_is_better
+      range: [-3000, 3000]
+      normalization: {type: linear_clamp, min: 800, max: 1400}
+- id: llair/daily-omni@1.0.0
+  display_name: Daily-Omni
+  domain: omni_multimodal
+  source: https://github.com/Lliar-liar/Daily-Omni
+  default_profile: published-av
+  profiles:
+    - id: published-av
+      display_name: Published audiovisual
+      description: Published Daily-Omni average accuracy with both visual and audio inputs.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: worldsense/worldsense@1.0.0
+  display_name: WorldSense
+  domain: omni_multimodal
+  source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published WorldSense audiovisual understanding accuracy.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: mmstar/mmstar@1.0.0
+  display_name: MMStar
+  domain: visual_reasoning
+  source: https://github.com/MMStar-Benchmark/MMStar
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published MMStar accuracy on the vision question-answering set.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: hallusionlab/hallusion-bench@1.0.0
+  display_name: HallusionBench
+  domain: visual_reasoning
+  source: https://github.com/HallusionLab/HallusionBench
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published HallusionBench accuracy on visual hallucination questions.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: video-mme/video-mme@1.0.0
+  display_name: Video-MME
+  domain: video_understanding
+  source: https://github.com/BradyFU/Video-MME
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published Video-MME accuracy on the video understanding set.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: bytedance/seed-tts-eval@1.0.0
+  display_name: Seed-TTS Eval
+  domain: speech_generation
+  source: https://github.com/BytedanceSpeech/seed-tts-eval
+  default_profile: published-zero-shot
+  profiles:
+    - id: published-zero-shot
+      display_name: Published zero-shot
+      description: Published Seed-TTS test-set content consistency without voice cloning, as reported on the Open TTS Leaderboard.
+  metrics:
+    - id: wer_en
+      unit: proportion
+      direction: lower_is_better
+      range: [0, 1]
+    - id: cer_zh
+      unit: proportion
+      direction: lower_is_better
+      range: [0, 1]
+- id: huggingface/open-tts-leaderboard@1.0.0
+  display_name: Open TTS Leaderboard
+  domain: speech_generation
+  source: https://huggingface.co/spaces/TTS-AGI/TTS-Arena
+  default_profile: published-overall
+  profiles:
+    - id: published-overall
+      display_name: Published overall
+      description: Published overall transcription error rate on Hugging Face Open TTS Leaderboard Seed-TTS-Eval aggregation.
+  metrics:
+    - id: wer
+      unit: proportion
+      direction: lower_is_better
+      range: [0, 1]
+- id: instructttseval/instructttseval@1.0.0
+  display_name: InstructTTSEval
+  domain: speech_generation
+  source: https://arxiv.org/abs/2506.16381
+  default_profile: published-target-speaker
+  profiles:
+    - id: published-target-speaker
+      display_name: Published target speaker
+      description: Vendor-published InstructTTSEval target-speaker instruction-following scores.
+  metrics:
+    - id: aps_zh
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+    - id: dsd_zh
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+    - id: rp_zh
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+    - id: aps_en
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+    - id: dsd_en
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+    - id: rp_en
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: minimax/tts-multilingual@1.0.0
+  display_name: TTS Multilingual
+  domain: speech_generation
+  source: https://arxiv.org/abs/2601.15621
+  default_profile: published-target-speaker
+  profiles:
+    - id: published-target-speaker
+      display_name: Published target speaker
+      description: Vendor-published average content-consistency WER across the ten-language target-speaker multilingual set.
+  metrics:
+    - id: wer
+      unit: proportion
+      direction: lower_is_better
+      range: [0, 1]
+- id: qwen/long-speech-eval@1.0.0
+  display_name: Long Speech Eval
+  domain: speech_generation
+  source: https://arxiv.org/abs/2601.15621
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published long-form speech content consistency on the Qwen3-TTS long-speech evaluation set.
+  metrics:
+    - id: wer_zh
+      unit: proportion
+      direction: lower_is_better
+      range: [0, 1]
+    - id: wer_en
+      unit: proportion
+      direction: lower_is_better
+      range: [0, 1]
+
+- id: voicebench/voicebench@1.0.0
+  display_name: VoiceBench
+  domain: audio_understanding
+  source: https://github.com/MatthewCYM/VoiceBench
+  default_profile: published-overall
+  profiles:
+    - id: published-overall
+      display_name: Published overall
+      description: Vendor-published VoiceBench overall accuracy across the published spoken-instruction suite.
+  metrics:
+    - id: overall
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: videommmu/videommmu@1.0.0
+  display_name: VideoMMMU
+  domain: video_understanding
+  source: https://arxiv.org/abs/2507.06261
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published VideoMMMU test accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: activitynet/activitynet-qa@1.0.0
+  display_name: ActivityNet-QA
+  domain: video_understanding
+  source: https://arxiv.org/abs/2507.06261
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published ActivityNet-QA accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: videomme/videomme@1.0.0
+  display_name: VideoMME
+  domain: video_understanding
+  source: https://github.com/BradyFU/Video-MME
+  default_profile: published-wo-subs
+  profiles:
+    - id: published-wo-subs
+      display_name: Published without subtitles
+      description: Vendor-published VideoMME accuracy without subtitle input.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: mvbench/mvbench@1.0.0
+  display_name: MVBench
+  domain: video_understanding
+  source: https://github.com/OpenGVLab/Ask-Anything/tree/main/video_chat2
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published MVBench multiple-choice video QA accuracy.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: scienceqa/scienceqa@1.0.0
+  display_name: ScienceQA
+  domain: visual_reasoning
+  source: https://scienceqa.github.io/
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published ScienceQA accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: vqa/vqa-v2@1.0.0
+  display_name: VQA v2
+  domain: visual_reasoning
+  source: https://visualqa.org/
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published VQA v2 accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: omnivideobench/omnivideobench@1.0.0
+  display_name: OmniVideoBench
+  domain: omni_multimodal
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-av
+  profiles:
+    - id: published-av
+      display_name: Published audiovisual
+      description: Published OmniVideoBench average accuracy with visual and audio inputs.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: lvomnibench/lvomnibench@1.0.0
+  display_name: LVOmniBench
+  domain: omni_multimodal
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-av
+  profiles:
+    - id: published-av
+      display_name: Published audiovisual
+      description: Published LVOmniBench average accuracy with visual and audio inputs.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+- id: video-mme/video-mme-v2@1.0.0
+  display_name: Video-MME v2
+  domain: video_understanding
+  source: https://arxiv.org/html/2611.06083
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Published Video-MME v2 average accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: vqa/ok-vqa@1.0.0
+  display_name: OK-VQA
+  domain: visual_reasoning
+  source: https://okvqa.allenai.org/
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published OK-VQA accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: perception-test/perception-test@1.0.0
+  display_name: Perception Test
+  domain: video_understanding
+  source: https://github.com/google-deepmind/perception_test
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published Perception Test accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: egoschema/egoschema@1.0.0
+  display_name: EgoSchema
+  domain: video_understanding
+  source: https://egoschema.github.io/
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published EgoSchema accuracy under the source-published video setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: tallyqa/tallyqa@1.0.0
+  display_name: TallyQA
+  domain: visual_reasoning
+  source: https://github.com/manoja328/TallyQA
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published TallyQA accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
+
+- id: seed-bench/seed-bench@1.0.0
+  display_name: SEED-Bench
+  domain: visual_reasoning
+  source: https://github.com/AILab-CVC/SEED-Bench
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Vendor-published SEED-Bench accuracy under the source-published multimodal setup.
+  metrics:
+    - id: accuracy
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]

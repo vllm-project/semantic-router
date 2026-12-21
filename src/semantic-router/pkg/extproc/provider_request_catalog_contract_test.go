@@ -130,6 +130,14 @@ func TestBuiltInCatalogReasoningWireContracts(t *testing.T) {
 			},
 		},
 		{
+			name: "Z.ai GLM-5.4 enabled-only default max effort", catalog: "zai/glm-5.4", provider: "zai",
+			enabled: true, mode: config.ReasoningModeEnabled,
+			wantTransport: modelcatalog.ReasoningTransportThinkingEffort,
+			wantControls: map[string]interface{}{
+				"thinking": map[string]interface{}{"type": "enabled"}, "reasoning_effort": "max",
+			},
+		},
+		{
 			name: "Baseten DeepSeek default effort", catalog: "deepseek/deepseek-v4.1-flash", provider: "baseten",
 			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
 			wantControls: map[string]interface{}{"reasoning_effort": "high"},

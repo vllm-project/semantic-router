@@ -142,6 +142,13 @@ type responsesItemWire struct {
 	EncryptedContent json.RawMessage `json:"encrypted_content,omitempty"`
 	Result           *string         `json:"result,omitempty"`
 	Action           json.RawMessage `json:"action,omitempty"`
+	// The settings an image generation item reports beside its result. A
+	// history item reaches the backend without them, as the API takes it.
+	Background    json.RawMessage `json:"background,omitempty"`
+	OutputFormat  json.RawMessage `json:"output_format,omitempty"`
+	Quality       json.RawMessage `json:"quality,omitempty"`
+	RevisedPrompt json.RawMessage `json:"revised_prompt,omitempty"`
+	Size          json.RawMessage `json:"size,omitempty"`
 	// raw is a hosted tool's item as written, which it encodes as.
 	raw json.RawMessage
 }
@@ -284,6 +291,9 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if err := decodeResponsesTools(wire.Tools, &request, policy, &diagnostics); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
+	if err := decodeResponsesInputItemTools(&request, policy, &diagnostics); err != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
+	}
 	if err := decodeResponsesRequestOptions(wire, &request, policy); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
@@ -363,10 +373,14 @@ func decodeResponsesReasoningRequest(reasoning *responsesReasoningWire, request 
 	request.ReasoningEffort = reasoning.Effort
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"reasoning.mode":             reasoning.Mode,
-		"reasoning.context":          reasoning.Context,
 		"reasoning.generate_summary": reasoning.GenerateSummary,
 	}); err != nil {
 		return err
+	}
+	if len(reasoning.Context) > 0 && !bytes.Equal(bytes.TrimSpace(reasoning.Context), []byte("null")) {
+		if err := json.Unmarshal(reasoning.Context, &request.ReasoningContext); err != nil || request.ReasoningContext == "" {
+			return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_reasoning_context", "reasoning context must be auto, current_turn, or all_turns", err)
+		}
 	}
 	if len(reasoning.Summary) == 0 || bytes.Equal(bytes.TrimSpace(reasoning.Summary), []byte("null")) {
 		return nil
