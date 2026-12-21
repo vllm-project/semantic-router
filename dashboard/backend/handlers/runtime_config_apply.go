@@ -281,7 +281,11 @@ func writeConfigAtomically(configPath string, yamlData []byte) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), configMapWriteTimeout)
 		defer cancel()
-		return writer.WriteIfUnchanged(ctx, target, mounted, yamlData)
+		if err := writer.WriteIfUnchanged(ctx, target, mounted, yamlData); err != nil {
+			return err
+		}
+		resetPersistedRouterConfigCache()
+		return nil
 	}
 
 	return routerconfig.WriteFileAtomically(configPath, yamlData, atomicRename)

@@ -59,13 +59,6 @@ var healthyModelBackend = modelVerificationRoundTripper(func(*http.Request) (*ht
 	return modelVerificationHTTPResponse(http.StatusOK, `{"data":[]}`), nil
 })
 
-func resetPersistedRouterConfigCache() {
-	cache := &persistedRouterConfigCache
-	cache.Lock()
-	defer cache.Unlock()
-	cache.target, cache.readAt, cache.data, cache.err = configwriter.ConfigMapTarget{}, time.Time{}, nil, nil
-}
-
 // usePersistedConfigClock moves the persisted config's clock by hand.
 func usePersistedConfigClock(t *testing.T) *modelHealthTestClock {
 	t.Helper()
