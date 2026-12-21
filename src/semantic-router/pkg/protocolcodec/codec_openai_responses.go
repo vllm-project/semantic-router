@@ -257,7 +257,7 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	}); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
-	diagnostics, err := decodeResponsesDroppedFields(wire, policy)
+	diagnostics, clientDropped, err := decodeResponsesDroppedFields(wire, policy)
 	if err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
@@ -301,7 +301,7 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if !request.ToolNameOrigins.Flattened() {
 		request.ToolNameOrigins = nil
 	}
-	if len(dropped) > 0 {
+	if len(dropped) > 0 || clientDropped {
 		request.Generation++
 	}
 	// Flattening a namespace or dropping a no-op value advances
@@ -313,19 +313,22 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 }
 
 // decodeResponsesDroppedFields reports client telemetry that is not model input.
-func decodeResponsesDroppedFields(wire responsesRequestWire, policy llmprotocol.Policy) (llmprotocol.Diagnostics, error) {
+func decodeResponsesDroppedFields(wire responsesRequestWire, policy llmprotocol.Policy) (llmprotocol.Diagnostics, bool, error) {
 	var diagnostics llmprotocol.Diagnostics
+	dropped := false
 	_, err := decodeResponsesInclude(wire.Include, policy)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(wire.ClientMetadata) > 0 {
 		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, "client_metadata", "client telemetry is not model input")
+		dropped = true
 	}
 	if bytes.Contains(wire.Input, []byte(`"`+codexItemMetadataField+`"`)) {
 		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, "input[]."+codexItemMetadataField, "client metadata is not model input")
+		dropped = true
 	}
-	return diagnostics, nil
+	return diagnostics, dropped, nil
 }
 
 func decodeResponsesInclude(raw json.RawMessage, policy llmprotocol.Policy) ([]string, error) {
