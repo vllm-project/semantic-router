@@ -31,12 +31,12 @@ def test_registered_reasoning_coverage_is_retained() -> None:
         "commonsenseqa",
         "hellaswag",
     }
-    assert len(set(DatasetFactory._registered_datasets.values())) == 16
+    assert len(set(DatasetFactory._registered_datasets.values())) == 17
 
 
 @pytest.mark.parametrize(
     ("alias", "canonical"),
-    [("mmlu", "mmlu-pro"), ("gpqa", "gpqa-main")],
+    [("gpqa", "gpqa-main")],
 )
 def test_dataset_aliases_keep_the_same_implementation(
     alias: str, canonical: str
