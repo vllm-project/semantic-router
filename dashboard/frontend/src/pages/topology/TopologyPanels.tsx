@@ -66,6 +66,7 @@ export function ViewPanel({
   scopes,
   scopeId,
   onScope,
+  recent,
   layers,
   onLayer,
   counts,
@@ -79,6 +80,7 @@ export function ViewPanel({
   scopes: RoutingScope[]
   scopeId: string
   onScope: (value: string) => void
+  recent?: readonly string[]
   layers: Record<Layer, boolean>
   onLayer: (layer: Layer, on: boolean) => void
   counts: Record<Layer, number>
@@ -115,6 +117,7 @@ export function ViewPanel({
               scopes={scopes}
               value={scopeId}
               onChange={onScope}
+              recent={recent}
               className="w-full min-w-0 max-w-none"
             />
           </section>

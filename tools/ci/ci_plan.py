@@ -515,6 +515,9 @@ def main() -> int:
     parser.add_argument("--github-output", type=Path)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args()
+    authorization = (
+        json.loads(args.authorization.read_text()) if args.authorization else {}
+    )
     paths = args.paths
     if not paths and not args.verification:
         # An absent comparison base is an explicit full inventory, not a
@@ -532,16 +535,13 @@ def main() -> int:
         draft=args.draft,
         requested=tuple(args.verification),
         require_approval=args.require_approval,
-        authorization=(
-            json.loads(args.authorization.read_text()) if args.authorization else None
-        ),
+        authorization=authorization,
         publish=args.publish,
     )
     resolve_image_sources(plan)
     if (
         args.require_approval
-        and args.authorization
-        and json.loads(args.authorization.read_text()).get("authorized")
+        and authorization.get("authorized")
         and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
         and int(os.environ.get("GITHUB_RUN_ATTEMPT", "1")) > 1
     ):
@@ -549,7 +549,11 @@ def main() -> int:
             reuse_automatic_results,
         )
 
-        reuse_automatic_results(plan, args.output.parent / "reused")
+        reuse_automatic_results(
+            plan,
+            args.output.parent / "reused",
+            authorization_sources=authorization.get("receipt_sources", []),
+        )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(plan, indent=2) + "\n")
     if args.github_output:

@@ -48,7 +48,7 @@ func TestNativeFallbackTakesTheResponsePhaseFallbackOff(t *testing.T) {
 	session.Fallback()
 	require.False(t, session.router.shouldAttemptFallback(ctx))
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
-	require.Nil(t, session.router.maybeExecuteFallback([]byte("unavailable"), ctx))
+	require.Nil(t, session.router.maybeExecuteFallback([]byte("unavailable"), true, ctx))
 	require.Nil(t, ctx.FallbackRecord, "the response phase must not start a second chain")
 }
 
@@ -117,6 +117,7 @@ func TestNativeFallbackRecordsSuccessOnlyAfterAcceptingTheBody(t *testing.T) {
 func TestNativeFallbackSuccessLeavesThePrimaryBreakerOpen(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.CircuitBreaker.ConsecutiveFailures = 1
+	policy.CircuitBreaker.MinDistinctSessions = 1
 	session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
 	ctx := session.ctx
 	_, err := session.router.prepareProviderDispatch(ctx.SemanticRequest, "model-primary", "", false, ctx)

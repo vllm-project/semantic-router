@@ -682,12 +682,16 @@ func (s *Server) reloadRouterFromFileRevision(configPath string, expected *confi
 	var candidateCfg *config.RouterConfig
 	var err error
 	if expected == nil {
-		candidateCfg, err = parseReloadConfig(parsePath)
+		if candidateCfg = s.takeParsedConfig(parsePath, before, readErr); candidateCfg == nil {
+			candidateCfg, err = parseReloadConfig(parsePath)
+		}
 	} else {
 		if readErr != nil || documentDigest(before) != expected.digest() {
 			return errConfigReloadSuperseded
 		}
-		candidateCfg, err = parseReloadConfigBytes(before, parsePath)
+		if candidateCfg = s.runtime.TakeParsedConfig(parsePath, expected.digest()); candidateCfg == nil {
+			candidateCfg, err = parseReloadConfigBytes(before, parsePath)
+		}
 	}
 	if err != nil {
 		if expected != nil && expected.verify(configPath) != nil {
@@ -712,6 +716,20 @@ func (s *Server) reloadRouterFromFileRevision(configPath string, expected *confi
 	}
 
 	return s.reloadRouterFromConfigLocked("file", configPath, candidateCfg)
+}
+
+// takeParsedConfig returns the parse the management API handed over for
+// document, read from the config file at path, which config.Parse would
+// parse under the path with symbolic links resolved.
+func (s *Server) takeParsedConfig(path string, document []byte, readErr error) *config.RouterConfig {
+	if readErr != nil {
+		return nil
+	}
+	resolved, _ := filepath.EvalSymlinks(path)
+	if resolved == "" {
+		resolved = path
+	}
+	return s.runtime.TakeParsedConfig(resolved, documentDigest(document))
 }
 
 func (s *Server) reloadRouterFromConfig(
@@ -838,12 +856,27 @@ func publishSnapshotState(
 			CompressionRecovery:   router.CompressionRecovery,
 			Plugins:               pluginruntime.Capabilities{Guards: router, Retrieval: router, Inspector: router},
 			NativeRouter:          router,
+			ResponseStoreReady:    router.ResponseAPIFilter.readiness(),
 		})
 		return
 	}
 	services.SetGlobalClassificationService(router.ClassificationService)
 	memory.SetGlobalMemoryStore(router.MemoryStore)
 	selection.SetGlobalRegistry(router.ModelSelector)
+}
+
+// ResponseStoreReady reports whether the serving router's Responses API store
+// has connected. A router without a Redis store is always ready.
+func (s *Server) ResponseStoreReady() bool {
+	if s == nil || s.service == nil {
+		return true
+	}
+	router := s.service.GetRouter()
+	if router == nil {
+		return true
+	}
+	ready := router.ResponseAPIFilter.readiness()
+	return ready == nil || ready()
 }
 
 func (s *Server) EmbeddingRuntimeState() modelruntime.EmbeddingRuntimeState {

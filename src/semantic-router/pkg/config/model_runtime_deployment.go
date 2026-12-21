@@ -236,8 +236,8 @@ func (d ModelDeployment) validateModelRuntime() error {
 }
 
 // validateAttachedConnection checks the connection block of a model_runtime
-// deployment: it applies to its attached endpoints, never to a worker the
-// Router starts.
+// deployment: it applies to its attached endpoints. A worker the Router
+// starts takes only timeout_ms, which bounds each failover attempt on it.
 func (d ModelDeployment) validateAttachedConnection() error {
 	if d.Capabilities != nil {
 		return fmt.Errorf("a model_runtime deployment's capabilities come from its model card; capabilities apply to remote deployments")
@@ -254,10 +254,12 @@ func (d ModelDeployment) validateAttachedConnection() error {
 		}
 	}
 	if !attached {
-		if d.hasConnectionBlock() {
-			return fmt.Errorf("model, auth, headers, timeout_ms, max_retries, tls and limits apply to an attached endpoint, not to a worker the Router starts")
+		local := d
+		local.TimeoutMs = 0
+		if local.hasConnectionBlock() {
+			return fmt.Errorf("model, auth, headers, max_retries, tls and limits apply to an attached endpoint, not to a worker the Router starts")
 		}
-		return nil
+		return d.validateConnection(nil, MaxRemoteTimeoutMs)
 	}
 	// The runtime contract answers each call once and bounds its own
 	// bodies; a retry could repeat a batched call.
