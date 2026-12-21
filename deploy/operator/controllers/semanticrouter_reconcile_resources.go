@@ -307,9 +307,9 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	// serve that port too, so one Service target reaches every ready Pod.
 	// The port change applies once those Pods are replaced.
 	spec := sr
-	deferred, err := r.deferredExtProcPort(ctx, sr, gatewayMode)
-	if err != nil {
-		return err
+	deferred, deferErr := r.deferredExtProcPort(ctx, sr, gatewayMode)
+	if deferErr != nil {
+		return deferErr
 	}
 	var keepErr error
 	if deferred != 0 {
@@ -335,7 +335,7 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	podAnnotations := deployment.Spec.Template.Annotations
 
 	found := &appsv1.Deployment{}
-	err = r.Get(ctx, types.NamespacedName{Name: deployment.Name, Namespace: deployment.Namespace}, found)
+	err := r.Get(ctx, types.NamespacedName{Name: deployment.Name, Namespace: deployment.Namespace}, found)
 	if err != nil && errors.IsNotFound(err) {
 		if strategyErr := r.applyDeploymentStrategy(ctx, deployment, sr, hpaEnabled); strategyErr != nil {
 			return strategyErr
