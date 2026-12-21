@@ -39,6 +39,9 @@ func (h *DecisionToolTurnHold) Validate() error {
 	if h.Steps < 1 || h.Steps > maxDecisionToolTurnHoldSteps {
 		return fmt.Errorf("tool_turn_hold: steps must be within [1, %d], got %d", maxDecisionToolTurnHoldSteps, h.Steps)
 	}
+	if h.RetrySteps < 0 || h.RetrySteps > maxDecisionToolTurnHoldSteps-h.Steps {
+		return fmt.Errorf("tool_turn_hold: retry_steps must be nonnegative and steps + retry_steps cannot exceed %d", maxDecisionToolTurnHoldSteps)
+	}
 	switch h.Exit {
 	case "", ToolTurnHoldExitFailureClear, ToolTurnHoldExitRepair, ToolTurnHoldExitProgress:
 		return nil

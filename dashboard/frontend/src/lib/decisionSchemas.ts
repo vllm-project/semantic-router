@@ -387,7 +387,15 @@ const DECISION_DECLARATIVE_OVERRIDES: FieldSchema[] = [
         min: 1,
         max: 32,
         required: true,
-        description: 'Maximum additional tool turns within this instruction.',
+        description: 'Base number of additional tool turns within this instruction.',
+      },
+      {
+        key: 'retry_steps',
+        label: 'Retry steps',
+        type: 'number',
+        min: 0,
+        max: 31,
+        description: 'Optional reserve for the same unresolved failure. The total cannot exceed 32 turns.',
       },
       {
         key: 'exit',

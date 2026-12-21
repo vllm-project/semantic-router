@@ -62,6 +62,7 @@ RoutingStrategy = Literal["priority", "confidence"]
 DEFAULT_RECIPE_NAME = "default"
 MAX_DECISION_ANNOTATIONS = 32
 MAX_DECISION_ANNOTATION_BYTES = 4096
+MAX_TOOL_TURN_HOLD_STEPS = 32
 # Condition types whose conditions may name one of the rule's options.
 LABELED_CONDITION_TYPES = frozenset(
     surface["type"]
@@ -2064,8 +2065,19 @@ class DecisionToolTurnHold(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    steps: int = Field(ge=1, le=32, strict=True)
+    steps: int = Field(ge=1, le=MAX_TOOL_TURN_HOLD_STEPS, strict=True)
+    retry_steps: Optional[int] = Field(
+        default=None, ge=0, le=MAX_TOOL_TURN_HOLD_STEPS - 1, strict=True
+    )
     exit: Optional[Literal["failure_clear", "repair", "progress"]] = None
+
+    @model_validator(mode="after")
+    def validate_window_limit(self):
+        if self.steps + (self.retry_steps or 0) > MAX_TOOL_TURN_HOLD_STEPS:
+            raise ValueError(
+                f"steps + retry_steps cannot exceed {MAX_TOOL_TURN_HOLD_STEPS}"
+            )
+        return self
 
 
 class DecisionSessionPolicy(BaseModel):

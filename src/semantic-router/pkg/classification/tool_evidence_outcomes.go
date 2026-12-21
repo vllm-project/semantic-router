@@ -100,6 +100,13 @@ func (p toolFailures) observe(format llmprotocol.WireFormat, item *completedCall
 		(!incomplete && (failureTrailer.MatchString(strings.TrimSpace(text)) || strings.HasPrefix(text, "Error: ")))
 	if test == TestRunFailed || failed {
 		item.failed = true
+		item.testFailed = test == TestRunFailed
+		// A timeout, overlap or recovery breaks the chain used for reserve
+		// eligibility. The stricter recovery rules below remain independent.
+		item.failedSince = item.batch + 1
+		if sequential && prior.view.Timeout == nil && item.view.Timeout == nil {
+			item.failedSince = prior.failedSince
+		}
 		// A timeout on a later attempt cannot erase an earlier hard failure.
 		item.requiresRetry = item.view.Timeout == nil || test == TestRunFailed || (prior != nil && prior.requiresRetry)
 		item.repeated = sequential

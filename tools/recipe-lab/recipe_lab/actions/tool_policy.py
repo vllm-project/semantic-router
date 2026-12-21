@@ -60,13 +60,16 @@ def _model(decision):
 def _hold(decision):
     hold = decision.get("tool_turn_hold", {})
     steps = hold.get("steps", 0)
+    retry = hold.get("retry_steps", 0)
     mode = hold.get("exit", "failure_clear")
     check(
         "tool_turn_hold" not in decision
         or (
-            set(hold) <= {"steps", "exit"}
+            set(hold) <= {"steps", "exit", "retry_steps"}
             and type(steps) is int
             and 1 <= steps <= MAX_STEPS
+            and type(retry) is int
+            and 0 <= retry <= MAX_STEPS - steps
             and mode in EXITS
         ),
         "invalid tool turn hold",
@@ -265,7 +268,7 @@ def proposals(doc, public, strong, fast, base_sha, *, search=None):
             "space": {
                 "schema": "recipe-lab-tool-space-v1",
                 **bound,
-                "action": LIMIT if field in ("steps", "gte") else POLICY,
+                "action": LIMIT if field in ("steps", "retry_steps", "gte") else POLICY,
                 "strong": strong,
                 "fast": fast,
                 "decision": target,
@@ -311,13 +314,18 @@ def proposals(doc, public, strong, fast, base_sha, *, search=None):
         for key in sorted(set(signals) - set(uses)):
             yield single(name, "trigger", "off", "on", key)
         steps, mode = _hold(decision)
+        retry = decision.get("tool_turn_hold", {}).get("retry_steps", 0)
         edits = [
             single(name, "steps", steps, value)
-            for value in _neighbors(steps, MAX_STEPS)
+            for value in _neighbors(steps, MAX_STEPS - retry)
         ]
         yield from edits
         if steps:
             yield single(name, "steps", steps, 0)
+            for value in _neighbors(retry, MAX_STEPS - steps):
+                yield single(name, "retry_steps", retry, value)
+            if retry:
+                yield single(name, "retry_steps", retry, 0)
         for value in EXITS:
             if mode == value:
                 continue
@@ -396,5 +404,7 @@ def _apply_field(recipe, decision, field, key, value):
             leaves.remove({"type": "conversation", "name": key})
     elif field == "steps" and not value:
         decision.pop("tool_turn_hold")
+    elif field == "retry_steps" and not value:
+        decision["tool_turn_hold"].pop("retry_steps")
     else:
         decision.setdefault("tool_turn_hold", {})[field] = value

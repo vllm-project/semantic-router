@@ -879,6 +879,14 @@ match either source. Both inspect at most 64 recent calls. They never
 establish that a repair worked. Keep a negative control of useful
 exploration and check where each proposed policy actually changes delivery.
 
+For an existing hold, Recipe Lab also proposes independent edits to
+`retry_steps` from zero (off) up to the remaining budget of `32 - steps`.
+This one-time reserve requires the opening test to remain failed or the
+same operation to fail again within the window. Native replay recomputes
+that evidence from paired calls. A parent audit uses `retry_pending`
+before checking the dispatched step and limit. No reserve is added to a
+served recipe unless an edit enables it.
+
 For each policy, inspect `strong_calls`, `opens`, `holds`, `held_steps`,
 `exits` and the directions of delivery changes. `repeat_on_return` counts
 repetition already visible at handback, including a fresh matching

@@ -8,7 +8,36 @@ type toolBatch struct {
 	calls, message    int
 	result            [sha256.Size]byte
 	failedRetry       bool
+	retryPending      bool
 	operation, output [sha256.Size]byte
+}
+
+// Look up the opening operation in the same request-local failure ledger
+// used for recovery. A generic error needs a retry after the window opened.
+// A positive retry followed by a regression belongs to a new chain.
+func (p toolFailures) confirmedFailure(start *completedCall) bool {
+	if !start.failed || start.view.Timeout != nil {
+		return false
+	}
+	last := p[start.operation]
+	return last != nil && last.view.Timeout == nil && last.failedSince <= start.batch+1 &&
+		(start.testFailed || last.batch > start.batch) &&
+		!runsInBackground(start.call.Arguments)
+}
+
+// RetryPending reports whether this window's original failure still needs
+// a retry. Never borrow an earlier error or extend on ambiguous feedback.
+func (e *ToolEvidence) RetryPending(key string) bool {
+	if !e.IncludesBatch(key) || !e.outcomes.feedback || e.progress.ToolTimeouts > 0 {
+		return false
+	}
+	start := e.batches[key]
+	if !start.retryPending || e.progress.NewFailures == 0 {
+		return start.retryPending
+	}
+	// Fresh failure evidence must be eligible for the recipe's own retry
+	// decision. Only an uninterrupted identical failure is already known.
+	return e.progress.RepeatedToolResults > 0 && start.operation == e.batches[e.progress.BatchKey].operation
 }
 
 // SerialPredecessor identifies the immediately preceding complete foreground

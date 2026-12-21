@@ -132,7 +132,8 @@ class PolicyTest(unittest.TestCase):
                 self.assertEqual(len(leaves), 1)
                 self.assertNotEqual(leaves[0]["name"], edit["signal"])
         self.assertNotEqual(keys["steps"], keys["gte"])
-        self.assertEqual(len(set(keys.values())), 4)
+        self.assertNotEqual(keys["steps"], keys["retry_steps"])
+        self.assertEqual(len(set(keys.values())), 5)
         self.assertEqual(self.doc, document())
         stale = deepcopy(next(iter(self.candidates.values()))["proposal"])
         stale["space"]["base_config_sha256"] = "0" * 64
@@ -288,6 +289,29 @@ class PolicyTest(unittest.TestCase):
         ]
         self.assertEqual(thresholds, [2, 4])
         self.assertEqual(self.doc, document())
+
+    def test_retry_reserve_is_independent_and_bounded(self):
+        candidate = next(
+            item
+            for item in self.candidates.values()
+            if item["proposal"]["space"].get("field") == "retry_steps"
+        )
+        child, _ = self.apply(candidate["proposal"])
+        hold = child["recipes"][0]["decisions"][0]["tool_turn_hold"]
+        self.assertEqual(hold, {"steps": 1, "exit": "progress", "retry_steps": 1})
+        hold["steps"] = 31
+        choices = replay.inventory(
+            child, "chat", "large", "small", native_action.config_hash(child)
+        )
+        reduced = False
+        for item in choices.values():
+            for decision in item["recipe"]["decisions"]:
+                window = decision.get("tool_turn_hold", {})
+                self.assertLessEqual(
+                    window.get("steps", 0) + window.get("retry_steps", 0), 32
+                )
+                reduced |= window.get("steps") == 31 and "retry_steps" not in window
+        self.assertTrue(reduced)
 
     def test_fixed_class_branch_is_never_a_tool_edit(self):
         example = Path(__file__).parents[1] / "examples/tool-takeover.yaml"

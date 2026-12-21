@@ -122,6 +122,9 @@ type DecisionToolTurnHold struct {
 	// Steps bounds the tool turns, after the one the decision matched, the
 	// decision serves.
 	Steps int `yaml:"steps,omitempty" json:"steps,omitempty" jsonschema:"minimum=1,maximum=32"`
+	// RetrySteps adds a single reserve for a still-open failure of the
+	// opening operation. Steps plus retry_steps cannot exceed 32.
+	RetrySteps int `yaml:"retry_steps,omitempty" json:"retry_steps,omitempty" jsonschema:"minimum=0,maximum=31"`
 	// Exit selects the evidence required to end a hold before its limit.
 	// An omitted exit preserves failure_clear behavior.
 	Exit string `yaml:"exit,omitempty" json:"exit,omitempty" jsonschema:"enum=failure_clear,enum=repair,enum=progress"`

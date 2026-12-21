@@ -15,6 +15,24 @@ func progressRun(req *llmprotocol.Request, id, command, output string) *ToolEvid
 	return RequestToolEvidence(req)()
 }
 
+func TestRetryEvidenceCannotCrossRecoveryOrParallelSiblings(t *testing.T) {
+	const fail = "1 failed in 0.1s"
+	var req llmprotocol.Request
+	origin := progressRun(&req, "a", "check", fail).Progress().BatchKey
+	progressRun(&req, "b", "check", "1 passed in 0.1s")
+	if progressRun(&req, "c", "check", fail).RetryPending(origin) {
+		t.Fatal("a regression must start a new chain")
+	}
+	req.Messages = nil
+	progressRun(&req, "d", "check", fail)
+	progressRun(&req, "e", "other", fail)
+	req.Messages[1], req.Messages[2] = req.Messages[2], req.Messages[1]
+	origin = RequestToolEvidence(&req)().Progress().BatchKey
+	if progressRun(&req, "f", "inspect", "info").RetryPending(origin) {
+		t.Fatal("parallel siblings cannot authorize a reserve")
+	}
+}
+
 func TestToolProgressIsLazyAndDisablesHeldDecisionShortcut(t *testing.T) {
 	read := false
 	facts := RequestFacts{ToolEvidence: func() *ToolEvidence {

@@ -25,6 +25,8 @@ func (r *RouteDecl) setToolTurnHold(raw *rawToolTurnHold) {
 		switch {
 		case field.Key == "steps" && field.Value != nil && field.Value.Int != nil:
 			h.Steps = *field.Value.Int
+		case field.Key == "retry_steps" && field.Value != nil && field.Value.Int != nil:
+			h.RetrySteps = *field.Value.Int
 		case field.Key == "exit" && field.Value != nil && (field.Value.Str != nil || field.Value.BareStr != nil):
 			h.Exit = stringEntry(field)
 		default:

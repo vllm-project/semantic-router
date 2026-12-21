@@ -32,13 +32,16 @@ func (r *OpenAIRouter) heldWindowToolTurn(
 		!conversationFactsIndicateActiveToolLoop(facts) {
 		return toolTurnHold{}, false
 	}
-	window, ok := r.servedToolTurnWindow(facts, ctx)
-	if !ok {
+	window, ok := r.instructionEscalationWindow(facts, ctx)
+	if !ok || window.HeldClosed {
 		return toolTurnHold{}, false
 	}
 	listed := decisionWithStateKey(ctx.Routing.RecipeName(), window.HeldDecisionName, candidates)
 	if listed == nil || listed.ToolTurnHoldSteps() <= 0 || listed.GetFastResponseConfig() != nil ||
 		listed.Action != nil || r.shouldUseLooper(listed) {
+		return toolTurnHold{}, false
+	}
+	if !r.withinToolTurnLimit(&window, listed.ToolTurnHold, ctx) {
 		return toolTurnHold{}, false
 	}
 	if reason := toolWindowExit(window, listed, ctx.toolEvidence()); reason != "" {
@@ -72,23 +75,34 @@ func (r *OpenAIRouter) heldWindowToolTurn(
 	return hold, true
 }
 
-// servedToolTurnWindow reads the hold this tool turn continues: an open hold of
-// the instruction's turn, at a step within its bound. A hold whose bound is
-// used is not served again: the recipe judges the turn on its own signals.
-func (r *OpenAIRouter) servedToolTurnWindow(
-	facts classification.ConversationFacts,
+// The first committed reserve step persists the increased limit. It can
+// never renew itself, and it ends as soon as its own evidence disappears.
+func (r *OpenAIRouter) withinToolTurnLimit(
+	window *sessiontelemetry.RouterSessionSnapshot,
+	hold *config.DecisionToolTurnHold,
 	ctx *RequestContext,
-) (sessiontelemetry.RouterSessionSnapshot, bool) {
-	snapshot, ok := r.instructionEscalationWindow(facts, ctx)
-	if !ok || snapshot.HeldClosed {
-		return sessiontelemetry.RouterSessionSnapshot{}, false
+) bool {
+	if hold.RetrySteps > 0 && window.HeldSteps >= hold.Steps {
+		evidence := ctx.toolEvidence()
+		pending := evidence.RetryPending(window.HeldStartBatch)
+		if d := ctx.toolWindowTrace; d != nil {
+			d.RetryPending = pending
+		}
+		if pending && window.HeldLimit == hold.Steps && window.HeldSteps == hold.Steps &&
+			evidence.Progress().BatchKey != window.HeldBatch {
+			window.HeldLimit += hold.RetrySteps
+		}
+		if window.HeldLimit > hold.Steps && window.HeldSteps < window.HeldLimit && !pending {
+			ctx.noteWindowExit("retry_end")
+			return false
+		}
 	}
-	if snapshot.HeldSteps >= snapshot.HeldLimit {
+	if window.HeldSteps >= window.HeldLimit {
 		ctx.noteWindowExit("limit")
-		r.observeToolTurnWindow("tool_turn_window_exhausted", snapshot, ctx)
-		return sessiontelemetry.RouterSessionSnapshot{}, false
+		r.observeToolTurnWindow("tool_turn_window_exhausted", *window, ctx)
+		return false
 	}
-	return snapshot, true
+	return true
 }
 
 // instructionEscalationWindow reads the hold an escalation of this instruction

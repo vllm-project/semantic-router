@@ -15,6 +15,7 @@ from cli.config_contract import (
 from cli.models import (
     Decision,
     DecisionRetention,
+    DecisionToolTurnHold,
     PIIRule,
     Projections,
     RouterLearningProtectionConfig,
@@ -184,8 +185,11 @@ def test_systemone_failure_probe_rejects_mixed_or_unknown_inputs():
 
 
 @pytest.mark.parametrize("mode", [None, "failure_clear", "repair", "progress"])
-def test_tool_turn_hold_survives_cli_config_projection(mode):
+@pytest.mark.parametrize("reserve", [None, 0, 30])
+def test_tool_turn_hold_survives_cli_config_projection(mode, reserve):
     hold = {"steps": 2}
+    if reserve is not None:
+        hold["retry_steps"] = reserve
     if mode:
         hold["exit"] = mode
     decision = {
@@ -199,6 +203,12 @@ def test_tool_turn_hold_survives_cli_config_projection(mode):
     )
     exported = config.model_dump(by_alias=True, exclude_none=True)
     assert exported["recipes"][0]["decisions"][0]["tool_turn_hold"] == hold
+
+
+@pytest.mark.parametrize("reserve", [-1, 2, True, "1"])
+def test_tool_turn_hold_rejects_invalid_reserve(reserve):
+    with pytest.raises(ValueError):
+        DecisionToolTurnHold(steps=31, retry_steps=reserve)
 
 
 def test_ladder_keys_survive_the_cli():

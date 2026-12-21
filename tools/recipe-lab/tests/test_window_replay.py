@@ -70,6 +70,30 @@ def _opening():
     return _row(1, "open", repeat=1, triggers=[REPEAT])
 
 
+def test_retry_extension_needs_independent_evidence_and_ends_early():
+    recipe = _recipe()
+    recipe["decisions"][0]["tool_turn_hold"]["retry_steps"] = 2
+    rows = [
+        _opening(),
+        _row(2, "hold", batch=B, previous=A, origin=A, step=1),
+        _row(
+            3,
+            "hold",
+            batch=C,
+            previous=B,
+            origin=A,
+            step=2,
+            limit=3,
+            retry_pending=True,
+        ),
+        _row(4, batch="d" * 64, previous=C, origin=A, exit="retry_end"),
+    ]
+    assert window_replay.audit(recipe, rows)["coverage"]["matched"] == 4
+    del rows[2]["tool_window"]["retry_pending"]
+    report = window_replay.audit(recipe, rows)
+    assert report["rows"][2]["reason"] == "missing_exit"
+
+
 def _timed_rows():
     first = dict(_row(1), timestamp="2026-01-01T01:00:00.100Z")
     second = dict(

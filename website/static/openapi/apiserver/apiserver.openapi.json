@@ -23605,6 +23605,9 @@
                                   "request_class_header": {
                                     "type": "string"
                                   },
+                                  "retry_pending": {
+                                    "type": "boolean"
+                                  },
                                   "revisited": {
                                     "type": "boolean"
                                   },
@@ -32081,6 +32084,9 @@
                             },
                             "request_class_header": {
                               "type": "string"
+                            },
+                            "retry_pending": {
+                              "type": "boolean"
                             },
                             "revisited": {
                               "type": "boolean"

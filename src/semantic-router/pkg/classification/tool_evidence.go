@@ -42,6 +42,8 @@ type completedCall struct {
 	issued, completed                            int
 	ambiguous                                    bool
 	requiresRetry                                bool
+	failedSince                                  int
+	testFailed                                   bool
 	view                                         toolObservation
 	batch                                        int
 	operation                                    [sha256.Size]byte
@@ -149,7 +151,7 @@ func projectToolEvidence(req *llmprotocol.Request) *ToolEvidence {
 	slices.Reverse(out.active)
 	out.progress.HasOpenFailures = len(pending) > 0
 	out.task = taskToolObservations(calls)
-	out.projectToolProgress(messages, calls)
+	out.projectToolProgress(messages, calls, pending)
 	out.progress.corroboratePlateau(req.Messages, messages, calls)
 	// Only a new, completed foreground call can corroborate a repeat. Never
 	// import another instruction's failures, batch keys or hold state.

@@ -125,7 +125,31 @@ def _advance(recipe, row, trace, prior):
         and reason not in ("prefix", "instruction")
     ):
         raise _UnknownError("unlinked_window")
-    if reason in ("recovered", "changed_feedback", "timeout_alternative", "limit"):
+    if previous and trace["active"] and not prior.closed:
+        hold = prior.decision["tool_turn_hold"]
+        if trace.get("retry_pending"):
+            if not hold.get("retry_steps") or prior.step < hold["steps"]:
+                raise _UnknownError("inconsistent_retry")
+            if prior.step == prior.limit == hold["steps"] and batch != prior.last:
+                prior.limit += hold["retry_steps"]
+        elif prior.limit > hold["steps"] and prior.step < prior.limit:
+            if reason != "retry_end":
+                raise _UnknownError("missing_retry_evidence")
+    if reason == "retry_end" and (
+        not previous
+        or prior.closed
+        or not trace["active"]
+        or trace.get("retry_pending")
+        or prior.limit <= prior.decision["tool_turn_hold"]["steps"]
+    ):
+        raise _UnknownError("inconsistent_retry")
+    if reason in (
+        "recovered",
+        "changed_feedback",
+        "timeout_alternative",
+        "limit",
+        "retry_end",
+    ):
         if not previous or prior.closed or not trace["active"]:
             raise _UnknownError("inconsistent_exit")
         if (reason == "limit") != (prior.step >= prior.limit):
@@ -319,6 +343,8 @@ def _audit_packet(recipe, packet, traces=None):
             not isinstance(hold, dict)
             or type(hold.get("steps")) is not int
             or not 1 <= hold["steps"] <= _MAX_HOLD_STEPS
+            or type(hold.get("retry_steps", 0)) is not int
+            or not 0 <= hold.get("retry_steps", 0) <= _MAX_HOLD_STEPS - hold["steps"]
         ):
             raise ValueError("invalid tool_turn_hold steps")
     sessions = defaultdict(list)

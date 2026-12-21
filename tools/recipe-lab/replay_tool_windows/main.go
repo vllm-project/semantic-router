@@ -31,14 +31,15 @@ type prefix struct {
 }
 
 type route struct {
-	Batch    string `json:"batch,omitempty"`
-	Turn     int    `json:"turn,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
-	Decision string `json:"decision"`
-	Model    string `json:"model"`
-	Action   string `json:"action"`
-	Step     int    `json:"step,omitempty"`
-	Exit     string `json:"exit,omitempty"`
+	Batch        string `json:"batch,omitempty"`
+	Turn         int    `json:"turn,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	Decision     string `json:"decision"`
+	Model        string `json:"model"`
+	Action       string `json:"action"`
+	Step         int    `json:"step,omitempty"`
+	Exit         string `json:"exit,omitempty"`
+	RetryPending bool   `json:"retry_pending,omitempty"`
 }
 
 type policy struct {
@@ -88,6 +89,7 @@ func (p policy) evaluate(public string, index int, row prefix, request llmprotoc
 	if d != nil {
 		out.Action, out.Step, out.Exit = d.Action, d.Step, d.Exit
 		out.Batch, out.Turn, out.Limit = d.Batch, d.Turn, d.Limit
+		out.RetryPending = d.RetryPending
 	}
 	return out, nil
 }

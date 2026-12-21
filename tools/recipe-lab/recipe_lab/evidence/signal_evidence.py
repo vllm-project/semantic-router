@@ -183,6 +183,8 @@ def tool_window(value):
         trace["parent_batch"] = parent
         if value.get("revisited") is True:
             trace["revisited"] = True
+    if value.get("retry_pending") is True:
+        trace["retry_pending"] = True
     if "exit" in value:
         if value["exit"] not in (
             "instruction",
@@ -191,6 +193,7 @@ def tool_window(value):
             "recovered",
             "changed_feedback",
             "timeout_alternative",
+            "retry_end",
         ):
             return None
         trace["exit"] = value["exit"]

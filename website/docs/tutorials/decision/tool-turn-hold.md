@@ -39,6 +39,25 @@ limit. A held turn keeps the decision's plugins and tool-result guards.
 Diagnostics report `hold_decision` and `tool_turn_hold_window`.
 The DSL equivalent is `TOOL_TURN_HOLD { steps: 2 exit: "repair" }`.
 
+### Optional retry reserve
+
+Use `tool_turn_hold: {steps: 2, retry_steps: 1, exit: progress}` to allow
+one more turn for an unresolved failure. The reserve defaults to zero.
+The combined limit is 32 turns. The DSL accepts the same `retry_steps` field.
+
+At the base limit the Router checks the exact operation that opened the
+window. A failed test must still be unresolved. A generic error also needs
+a failed retry of that operation **after** the opening. An old error,
+a timeout alone or a successful read cannot earn a reserve. The extra
+budget applies once. Matching recovery or loss of supporting evidence
+ends it early. At the boundary a fresh failure goes through ordinary
+routing so another decision can take over. An uninterrupted identical
+failure still belongs to the original run.
+
+The dispatch trace reports `retry_pending` when the evidence supports an
+extension, the effective `limit` on a held turn and `retry_end` on early
+release from the reserve. No tool text is included in those fields.
+
 ## When a hold ends
 
 The default `failure_clear` tracks feedback from the opening batch through

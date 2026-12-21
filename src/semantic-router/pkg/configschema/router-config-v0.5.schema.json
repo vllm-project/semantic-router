@@ -2495,6 +2495,11 @@
           "maximum": 32,
           "minimum": 1
         },
+        "retry_steps": {
+          "type": "integer",
+          "maximum": 31,
+          "minimum": 0
+        },
         "exit": {
           "type": "string",
           "enum": [

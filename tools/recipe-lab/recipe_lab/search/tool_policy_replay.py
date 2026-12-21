@@ -167,6 +167,10 @@ def _verify_parent(route, row, trace):
         "native parent decision or delivery mismatch",
     )
     if trace:
+        check(
+            route.get("retry_pending", False) == trace.get("retry_pending", False),
+            "native parent window mismatch: retry_pending",
+        )
         for key in ("action", "step", "exit", "batch", "turn", "limit"):
             default = 0 if key in ("step", "limit") else ""
             check(

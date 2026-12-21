@@ -20,16 +20,19 @@ type ToolWindowDiagnostics struct {
 	RequestClassHeader string `json:"request_class_header,omitempty"`
 	// ParentBatch follows the request's serial history, even outside a hold.
 	// Previous below instead identifies the last dispatch served by the hold.
-	ParentBatch string            `json:"parent_batch,omitempty"`
-	Revisited   bool              `json:"revisited,omitempty"`
-	Previous    string            `json:"previous,omitempty"`
-	Origin      string            `json:"origin,omitempty"`
-	Exit        string            `json:"exit,omitempty"`
-	Suppressed  map[string]string `json:"suppressed,omitempty"`
-	Triggers    []string          `json:"triggers,omitempty"`
-	Action      string            `json:"action"`
-	Step        int               `json:"step"`
-	Limit       int               `json:"limit"`
+	ParentBatch string `json:"parent_batch,omitempty"`
+	Revisited   bool   `json:"revisited,omitempty"`
+	// RetryPending is pre-selection evidence for a bounded reserve.
+	RetryPending bool `json:"retry_pending,omitempty"`
+
+	Previous   string            `json:"previous,omitempty"`
+	Origin     string            `json:"origin,omitempty"`
+	Exit       string            `json:"exit,omitempty"`
+	Suppressed map[string]string `json:"suppressed,omitempty"`
+	Triggers   []string          `json:"triggers,omitempty"`
+	Action     string            `json:"action"`
+	Step       int               `json:"step"`
+	Limit      int               `json:"limit"`
 }
 
 func (d *ToolWindowDiagnostics) Clone() *ToolWindowDiagnostics {

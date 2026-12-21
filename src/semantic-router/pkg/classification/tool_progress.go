@@ -67,7 +67,7 @@ func toolResultKey(item *completedCall) ([sha256.Size]byte, bool) {
 	return sha256.Sum256(b), err == nil
 }
 
-func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls []*completedCall) {
+func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls []*completedCall, pending toolFailures) {
 	p := &e.progress
 	p.Incomplete = e.unpaired
 	for _, item := range e.active {
@@ -118,7 +118,8 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			e.batches[key] = toolBatch{
 				calls: p.CompletedToolCalls, message: item.batch + 1,
 				result: item.resultKey, failedRetry: item.repeated,
-				operation: item.operation, output: item.outputKey,
+				retryPending: !parallel && pending.confirmedFailure(item),
+				operation:    item.operation, output: item.outputKey,
 			}
 			if item.batch == latest {
 				p.BatchKey = key
