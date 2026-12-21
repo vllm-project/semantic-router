@@ -885,8 +885,8 @@ Each record's `route_diagnostics` explains the route:
   - `memory_load` and `memory_update` appear for sessions the session policy
     keeps a routing memory for. Their `outcome` says how the memory was read
     (`hit`, `miss` or `error`) and written back after the response (`stored`,
-    `newer_kept` when another Router had stored a later instruction's memory,
-    or `error`).
+    `newer_kept` when another Router had stored a later memory, of a later
+    instruction or a later response to the same one, or `error`).
   - `session_policy` runs inside `selection` for a decision in apply mode,
     and after it in observe mode.
   - The times come from the monotonic clock, to the microsecond.

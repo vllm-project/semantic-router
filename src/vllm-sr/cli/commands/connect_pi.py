@@ -59,6 +59,10 @@ def pi(
     else:
         base._require_key(doc, base_url, from_env, api_key_env, False)
     key = base._key("pi", key_command, login, env, Path.cwd(), check or not dry_run)
+    live = base._from_running_router(router_config, base_url) and bool(
+        key or not key_command
+    )
+    base._require_ready(gateway, doc, model, key or token, live, bool(login))
     key_env = api_key_env if from_env else None
     context_window, notes = base._context_window(doc, model, context_window)
     entry = hp.provider(

@@ -58,7 +58,7 @@ func isOpenClaw(ctx *RequestContext) bool {
 	if strings.HasPrefix(strings.ToLower(instructions), openClawInstructionPrefix) {
 		return true
 	}
-	return len(request.Tools) == 0 && strings.HasPrefix(instructions, openClawCompactionPrompt) && openClawSession(ctx) != "" &&
+	return len(request.Tools) == 0 && strings.HasPrefix(instructions, contextSummarizationPrompt) && openClawSession(ctx) != "" &&
 		strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent))), openClawUserAgentPrefix)
 }
 
@@ -67,9 +67,11 @@ func isOpenClaw(ctx *RequestContext) bool {
 const maxOpenClawSessionBytes = 128
 
 // openClawSession is the session OpenClaw names in prompt_cache_key when its
-// model entry turns prompt cache keys on: <session>:<compaction generation>
-// on an agent turn, the bare session on a compaction. Empty for any other
-// request, or a key too long to be a session id.
+// model entry turns prompt cache keys on: openclaw-<session hash> since
+// OpenClaw 2026.12.16, which its subagents share, and before it
+// <session>:<compaction generation> on an agent turn and the bare session on
+// a compaction. Empty for any other request, or a key too long to be a
+// session id.
 func openClawSession(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil {
 		return ""
@@ -77,6 +79,9 @@ func openClawSession(ctx *RequestContext) string {
 	session, _, _ := strings.Cut(strings.TrimSpace(ctx.SemanticRequest.PromptCacheKey), ":")
 	if session == "" || len(session) > maxOpenClawSessionBytes {
 		return ""
+	}
+	if strings.HasPrefix(session, "openclaw-") {
+		return session
 	}
 	return "openclaw-" + session
 }

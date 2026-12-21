@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'installation/installation',
         'installation/agent-harness',
+        'installation/agent-harness-support',
         'installation/agent',
         'installation/agent-skills',
         'installation/shell-completion',
