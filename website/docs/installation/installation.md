@@ -149,8 +149,9 @@ vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=
 ```
 
 The Router starts on the recipe at once, with the style's recommended models
-as placeholders that have no address and no key. Routing works, and requests
-are refused until the models are connected. `vllm-sr serve` prints how many
+as placeholders that have no address and no key. Routing works, and until you
+activate, a request gets a 503 `model_not_ready` that says to finish setup in
+the Dashboard. `vllm-sr serve` prints how many
 decisions need a model and the Dashboard's address, then waits. In the
 Dashboard, after the first administrator:
 
