@@ -1,0 +1,91 @@
+# Rules for `make docs-content-lint` (tools/docs/lint_docs.py) over the current
+# docs, website/docs. Versioned docs and translations are not linted. How to fix
+# each finding: website/docs/community/documentation.md#docs-lint.
+docs: website/docs
+sidebars: website/sidebars.ts
+redirects: website/docusaurus.config.ts
+
+# Words count the prose a reader reads, code blocks left out; lines count the
+# whole page below its frontmatter. Past `warn` the lint warns; past `fail` it
+# fails.
+length:
+  warn: {words: 2000, lines: 350}
+  fail: {words: 4000, lines: 700}
+
+frontmatter: [title, description]
+
+# Agent-note smells: text that records how a change was made rather than what
+# a reader can do. Each pattern runs on prose, outside code blocks, and outside
+# inline code unless `code_spans` is set.
+smells:
+  - id: process-talk
+    pattern: '\b(?:READY FOR (?:ACCEPTANCE|main)|STANDING DOWN|CLEANED UP|the board says|(?:main|the coordinator) (?:accepted|approved|decided|asked)|worker agent|as briefed)\b'
+    message: internal process talk. Describe the product, not how the change was coordinated.
+  - id: first-person-work
+    pattern: '\b(?:I|[Ww]e)(?:''ve)? (?:decided|verified|checked|tested|measured|found|ran|saw|noticed|confirmed|chose|picked|fixed|added|removed|changed|moved|kept|tried|agreed|built|wrote|recorded)\b'
+    message: first-person narration of work done. State the behavior or the requirement.
+  - id: timestamped
+    pattern: '\b(?:verified|checked|measured|tested|ran|merged|landed|fixed) (?:at|on) (?:\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2})\b'
+    message: a dated work log. Pages describe the current behavior; dates belong in release notes.
+  - id: version-notes
+    pattern: '\b(?:checked|measured|verified|tested|recorded)(?: again)? (?:with|against) (?:[A-Z][\w.+-]*\s){1,3}v?\d+\.\d+'
+    message: version-by-version verification notes. List supported versions once, in a support table, or leave them to the release notes.
+  - id: pr-history
+    pattern: 'github\.com/[\w.-]+/[\w.-]+/pull/\d+|\bPR #?\d{3,}\b|\(#\d{3,}\)'
+    message: PR history. Describe the current behavior; what changed when belongs in the release notes.
+  - id: test-names
+    pattern: '\bTest[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*\b|\btest_\w+\.py\b|\b\w+_test\.go\b'
+    code_spans: true
+    message: an internal test name as user content. Describe the behavior; contributor steps belong in the contributing docs.
+  - id: source-commit
+    pattern: '\b[Aa]t source commit\b|\b(?:source|checked-out) commit `?[0-9a-f]{7,40}\b'
+    code_spans: true
+    message: a receipt of one run at one commit. Keep evidence in the test or fixture it came from.
+
+# Pages a rule never applies to, and why. These are permanent; legacy findings
+# go in docs_lint_allowlist.yaml instead.
+exemptions:
+  - paths: ["release-notes/*"]
+    rules: [length, smell]
+    reason: Release notes record what changed, PR by PR.
+  - paths: ["proposals/*"]
+    rules: [length, smell]
+    reason: Design proposals are design records, listed under Contributing, not user docs.
+  - paths:
+      - api/cli.md
+      - api/crd-reference.md
+      - api/headers.md
+      - model-runtime/supported-models/*
+      - system-one/reference/compatibility-matrix.md
+      - system-one/reference/extension-reference.md
+    rules: [length, smell, headings]
+    reason: Generated from their source contracts; change the generator instead.
+  - paths: ["community/*", "installation/agent-harness-support.md"]
+    rules: [smell:test-names, smell:pr-history]
+    reason: Contributor guides name the tests and the PRs a contributor works with.
+  - paths: ["benchmarking/*", "model-runtime/extend/*", "tutorials/signal/heuristic/keyword.md"]
+    rules: [smell:test-names]
+    reason: Benchmark, plugin-author and rule-accuracy guides run the suites they name.
+  - paths: [tutorials/signal/heuristic/conversation.md]
+    rules: [smell:test-names]
+    reason: Shows the go test output format the conversation signal reads.
+
+# Files outside website/docs whose https://vllm-sr.ai/docs/ links must reach a
+# page, or a redirect, and an anchor that exist.
+link_sources:
+  - README.md
+  - CONTRIBUTING.md
+  - config/*
+  - dashboard/*
+  - deploy/*
+  - e2e/*
+  - recipes/*
+  - src/*
+  - tools/*
+  - website/blog/*
+  - website/src/*
+  - website/static/install/*
+link_sources_ignore:
+  - "*/node_modules/*"
+  - "*/testdata/*"
+  - tools/docs/tests/*

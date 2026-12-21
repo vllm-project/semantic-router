@@ -1,0 +1,417 @@
+# Legacy findings of `make docs-content-lint` left for a follow-up. Each entry
+# names a page, the rules it may still break, why, and the issue that fixes it.
+# An entry that no longer matches a finding fails the lint, and in CI so does an
+# entry main's list lacks: this list only shrinks. Fix a new page instead.
+entries:
+  - page: api/apiserver.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: api/apiserver.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: api/router.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: api/router.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: api/session-identification.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: benchmarking/agent-routing-protection.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: benchmarking/overview.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: benchmarking/sr-bench/iterate.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: benchmarking/sr-bench/plan-and-run.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: benchmarking/sr-bench/results.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: benchmarking/sr-bench/shared-worker.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: benchmarking/sr-bench/tasks-and-targets.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: installation/k8s/streamed-extproc.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: installation/model-configuration.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: installation/protocol-compatibility.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: installation/protocol-compatibility.md
+    rules: [smell:version-notes]
+    reason: Per-version harness notes, to move to the support matrix.
+    issue: https://github.com/vllm-project/semantic-router/issues/9581
+  - page: installation/qdrant.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: installation/security-hardening.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: installation/upgrade-rollback.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: installation/valkey-memory.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: release-notes/built-in-model-runtime.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: release-notes/decision-model.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: release-notes/router-memory-prometheus-labels.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: release-notes/routing-recipes.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: release-notes/standalone-mode.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: release-notes/unified-model-resources.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: release-notes/vela-2-0-built-in-signals.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: system-one/deploy/performance.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: training/mmbert-32k-models.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: training/model-performance-eval.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: training/router-embeddings-huggingface.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: training/training-overview.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: troubleshooting/common-errors.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: troubleshooting/container-connectivity.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: troubleshooting/network-tips.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/looper/escalate.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/looper/escalate.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: tutorials/algorithm/looper/fusion.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/looper/ratings.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/looper/remom.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/looper/workflows.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/selection/latency-aware.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/selection/multi-factor.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/selection/random.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/selection/static.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/algorithm/selection/systemone.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/decision/and.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/decision/composite.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/decision/not.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/decision/or.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/decision/output.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/decision/retention.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/decision/single.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/global/api-and-observability.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/global/api-and-observability.md
+    rules: [smell:version-notes]
+    reason: Per-version harness notes, to move to the support matrix.
+    issue: https://github.com/vllm-project/semantic-router/issues/9581
+  - page: tutorials/global/stores-and-tools.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/learning/adaptations.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/learning/decision-adaptations.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/learning/experience.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/learning/memory-and-replay.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/learning/protection.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/learning/protection.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: tutorials/learning/protection.md
+    rules: [smell:version-notes]
+    reason: Per-version harness notes, to move to the support matrix.
+    issue: https://github.com/vllm-project/semantic-router/issues/9581
+  - page: tutorials/learning/session-memory.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/learning/session-memory.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: tutorials/plugin/content-safety.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/context.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/fast-response.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/header-mutation.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/masking.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/prompt-cache.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/request-params.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/response-cache.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/response-guard.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/router-replay.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/router-replay.md
+    rules: [length]
+    reason: Over the length limit; to be split by task.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: tutorials/plugin/system-prompt.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/plugin/tools.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/projection/mappings.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/projection/partitions.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/projection/scores.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/projection/traces.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/complexity.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/domain.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/fact-check.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/hallucination.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/jailbreak.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/modality.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/pii.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/refusal.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/safety.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/turn-relation.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/application/user-feedback.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/heuristic/agent.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/heuristic/agent.md
+    rules: [smell:version-notes]
+    reason: Per-version harness notes, to move to the support matrix.
+    issue: https://github.com/vllm-project/semantic-router/issues/9581
+  - page: tutorials/signal/heuristic/authz.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/heuristic/context.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/heuristic/conversation.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/heuristic/input-modality.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/heuristic/keyword.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/heuristic/language.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/heuristic/metadata.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
+  - page: tutorials/signal/systemone.md
+    rules: [frontmatter:description]
+    reason: No description yet.
+    issue: https://github.com/vllm-project/semantic-router/issues/9580
