@@ -3,6 +3,7 @@
 from fastapi.responses import StreamingResponse
 
 from . import looper
+from .agent import agent_message
 from .chat_wire import (
     build_chat_response,
     build_chat_stream_chunk,
@@ -63,8 +64,9 @@ async def respond_to_scenario(request, req, created):
             created,
             {"prompt_tokens": 50, "completion_tokens": 100, "total_tokens": 150},
         )
-    if settings.scenario == "toolcall":
-        message, finish, (prompt, completion) = toolcall_message(req)
+    if settings.scenario in ("toolcall", "agent"):
+        answer = agent_message if settings.scenario == "agent" else toolcall_message
+        message, finish, (prompt, completion) = answer(req)
         usage = {
             "prompt_tokens": prompt,
             "completion_tokens": completion,

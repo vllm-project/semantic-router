@@ -49,6 +49,16 @@ a SHA-256 digest of the `Authorization` header (not the credential) and only the
 parameter and otherwise share `__global__`. Observation and cache state are bounded
 and local to the single service worker.
 
+## A gateway's model list
+
+`PROVIDER_MOCKER_LISTED_MODELS` (comma-separated) makes `GET /v1/models` list
+exactly those models. With `PROVIDER_MOCKER_UNSERVED_ROUTE` set to one of them,
+the mocker answers like a vLLM-SR gateway with `unserved_models: {policy:
+route}`: a chat, Responses or Messages request for a model it doesn't list is
+answered as that model, and every answer of that model names
+`PROVIDER_MOCKER_ROUTED_ANSWERED_BY` in its `model` field and in
+`x-vsr-selected-model`.
+
 ## Scenarios
 
 Set `PROVIDER_MOCKER_SCENARIO` before starting the process:
@@ -60,11 +70,13 @@ Set `PROVIDER_MOCKER_SCENARIO` before starting the process:
 | `looper` | Fixed ratings/confidence/fusion responses and token counts; `/test/calls` and `/test/reset` |
 | `hallucination` | Keyword-selected grounded or deliberately inconsistent text |
 | `toolcall` | Web-search tool round trip, deliberately inconsistent answer and creative bypass |
+| `agent` | Answers like a model driving an agent harness: a request to run a shell command in backticks calls the harness's shell tool, a tool result is answered with its text, and "Use the tool" calls the first tool, so `vllm-sr connect <harness> --check` can run its tool round trip |
 | `cli` | `ok` replies, provider base-path handling and authorization canary observations |
 
 Scenarios select Chat Completions behavior. The other native endpoints retain
 their protocol fixtures. `PROVIDER_MOCKER_MODEL` selects the model advertised by
-`/v1/models`; responses preserve the requested model.
+`/v1/models`; responses preserve the requested model, except as a gateway's
+model list above says.
 
 `PROVIDER_MOCKER_EXPECT_AUTHORIZATION` holds an expected bearer **token**. Requests
 must send `Authorization: Bearer <token>`; a successful match logs
