@@ -251,7 +251,7 @@ export default function ModelsPage() {
               label: 'Explore',
               items: [
                 ...sections,
-                { key: 'recipes', label: translate({ id: 'recipes.title', message: 'Recipes' }), to: '/recipes' },
+                { key: 'recipes', label: translate({ id: 'recipes.title', message: 'Recipes' }), to: 'https://recipes.vllm-sr.ai' },
               ],
             },
           ]}

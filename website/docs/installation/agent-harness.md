@@ -136,12 +136,71 @@ conversation included, while vSR keeps judging tool output and shell commands
 inside Claude Code. Codex reaches the Router the same way, with its own vSR
 plugin.
 
-The two harnesses need different Router-wide settings: the losses the Router
+Each harness needs its own Router-wide settings: the losses the Router
 accepts, the headers that identify a session and a subagent, and defaults for
-what the harness leaves out. Start with one Router for each; both can use the
-same backends and decision model. This was checked with Claude Code 2.1.322
+what the harness leaves out. The harness layer of the recipes,
+[`recipes/harnesses/<harness>.yaml`](https://github.com/vllm-project/semantic-router/tree/main/recipes/harnesses),
+says what each harness needs, and it is the one source for both
+sides: the recipes' configurations give every harness what it needs at once,
+which CI checks for every recipe, style and harness, and `vllm-sr connect`
+checks a configuration against the same file. So one Router from a recipe
+serves Claude Code, Codex and the others together; a configuration of your own
+may need the settings below for each. This was checked with Claude Code 2.1.322
 with vSR 0.1.10, Claude Code 2.1.317 without it, and Codex CLI 0.166.0, against
-`anthropic` provider models served by vLLM 0.32.0.
+`anthropic` provider models served by vLLM 0.32.0. `vllm-sr connect` was
+checked again with Claude Code 2.1.353, Codex CLI 0.179.0 and Pi 1.10.0, end to
+end through a Router on a scripted Chat Completions backend.
+
+### Start from a recipe
+
+```bash
+vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=closed-models'
+# bind each decision's models in the Dashboard, then activate
+vllm-sr connect claude-code --check
+```
+
+A recipe on [recipes.vllm-sr.ai](https://recipes.vllm-sr.ai) gives its link
+and its ID, such as `software-engineering`. The CLI resolves either offline
+from the recipes it comes with; the site is never contacted. A link's query
+picks what runs, never an endpoint or a key:
+
+| Key | What it picks | Default |
+| --- | --- | --- |
+| `style` | The recommendation style, a model pack: `open-weights`, `closed-models` or `hybrid-ai`. Its models are preselected, and any can be replaced. `frontier-api`, the old name of `closed-models`, still works, with a note. | The recipe's own, `open-weights` |
+| `decision_model` | The decision model, by slug (`d3-flash`) or model ID (`vllm-sr/d3-flash`). Any decision model that runs on the hardware can be chosen. | The recipe's own for the hardware: its GPU default on a GPU, else its CPU default |
+| `hardware` | Where the decision model runs: a hardware ID such as `mi300x` or `h100`, or `cpu`. | What `vllm-sr serve` detects |
+| `v` | The recipe's version the link was made for. | |
+
+An ID takes the same query, as in `software-engineering?style=open-weights`.
+Quote a link in the shell, since `&` is a shell operator. A link made for a
+newer recipe than this `vllm-sr` has, or one that names a recipe, style,
+decision model or hardware it lacks, is refused with "Upgrade vllm-sr (pip
+install -U vllm-sr)"; a link for an older version starts the one it has, and
+says so.
+
+On a CPU the decision model decides each instruction in about 2 seconds:
+vela3.1-fast, the recipes' CPU default, took a median of 1.8 s, and 2.6 s at
+the 95th percentile, over the recipes' probes on an AMD EPYC 9575F; an
+instruction of 80 KB takes about 9 s
+([measurement](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-vela3.1-fast-routing-recipes.md)).
+Tool turns are held with no decision. On a GPU the recipes' default is
+d3-flash.
+
+For configuration as code, such as on Kubernetes, write the recipe's
+configuration as a file instead:
+
+```bash
+vllm-sr recipe export 'https://recipes.vllm-sr.ai/r/software-engineering?style=closed-models&hardware=mi300x' --output config.yaml
+```
+
+The file binds each decision to the style's models, which read their
+credentials from the variables it names, such as `ANTHROPIC_API_KEY`; no key
+is written. The command validates the file before writing it, and replaces an
+existing file only with `--force`; `--output -` prints it. `--style`,
+`--decision-model` and `--platform` (`cpu`, `rocm` or `cuda`) win over the
+link's choices. Without hardware or `--platform`, the file leaves the decision
+model's device to the Router where it runs. The recipes' own composer writes
+it, as it writes the files the site offers.
 
 ### Connect with `vllm-sr connect`
 
@@ -155,7 +214,11 @@ codex --profile vllm-sr
 Here each harness has its own Router, served from `claude-code.yaml` and
 `codex.yaml`. The command reaches the gateway at the first listener of the
 configuration it is given (`config.yaml` by default); `--base-url` names
-another origin. When nothing answers at that listener, the command first starts
+another origin. With no `--config` and no `config.yaml` in the current
+directory, it reads the configuration the local Router serves now through its
+management API, as `vllm-sr config get` does (with `VSR_MGMT_TOKEN` when the
+API takes a token), and its first listener is the gateway. That is the Router
+`vllm-sr serve --recipe` started. When nothing answers at that listener, the command first starts
 the Router with `vllm-sr serve --config <the same file> --image-pull-policy
 ifnotpresent`, the images this machine has, and goes on once it is healthy (run
 `vllm-sr serve` yourself to pull newer ones); `--dry-run` only says it would, `--no-serve` leaves it stopped, and a
@@ -200,11 +263,24 @@ command names it and sets none: Claude Code then assumes a window of its own
 (1,000,000 tokens in 2.1.323) and says so at start, and Codex falls back to
 default model metadata. `--context-window` sets the window either way.
 
+Before it shows a change, the command refuses a Router that cannot serve
+every decision the entrypoint can take: one still in setup, or a decision with
+no model bound, where none of its models has somewhere to send its calls
+(`backend_refs` or a `deployment`), as a recipe's recommended models have none
+until you bind them. For the Router that runs now, it also asks each bound model
+for a basic reply by its own name, all at once with `x-vsr-probe: connect`,
+and refuses while a decision has no model that answers, with what each one
+said. A decision that answers by itself, such as one that blocks a request,
+needs no model. It writes nothing when it refuses, and points to the
+Dashboard. A listener that takes no model's own name (`403
+model_not_allowed`) skips the replies; the probes below still go through the
+entrypoint.
+
 It then reports three checks, each on its own line:
 
 - `Router configuration`: what the configuration given with `--config` lacks
-  for this harness and the models its entrypoint reaches, from the settings
-  below, without changing it. For every harness that includes
+  for this harness and the models its entrypoint reaches, from the harness's
+  file in the harness layer, without changing it. For every harness that includes
   [the timeout and fallback an agent call needs](#keep-long-and-failed-calls-in-the-turn).
 - `Basic reply`: a plain request in the harness's protocol gets an answer, and
   the line names the model that gave it.
@@ -264,7 +340,9 @@ vllm-sr connect status
 `--check` then runs the harness itself once through the gateway: `claude -p`
 with the settings the command wrote, `codex exec --profile vllm-sr`, or
 `pi --mode json --provider vllm-sr` ([Pi](#pi)), and with `--dry-run` the
-settings it would write, given for that run only. The
+settings it would write, given for that run only. OpenCode, OpenClaw,
+DeepSeek Harness and Antigravity run their own headless modes, as their
+sections below say. The
 harness works in a temporary directory, where the check writes `vsr-check.txt`
 with a token new for each run, is asked to run `cat vsr-check.txt` with its
 shell tool, named as the harness names it (`Bash` in Claude Code,
@@ -289,6 +367,9 @@ writes its own copy, marks its run; the check of a written provider is listed.
 - `Login`: the gateway answered, so the key or login the harness sent was
   accepted.
 - `Tool round trip`: the command ran and the model answered with its output.
+  Codex runs it in its read-only sandbox, which on Linux needs bubblewrap and
+  user namespaces; in a container without them, the line says the sandbox
+  denied the command.
 - `Approval review`, for Codex with a `review_model`: Codex runs with
   `--approve-for-me` and is asked to request approval for the command. The line
   says whether a request for the review entrypoint appeared in the Router's
@@ -304,7 +385,9 @@ writes its own copy, marks its run; the check of a written provider is listed.
   even after the steps above passed.
 
 `vllm-sr connect status` reads the undo records beside Claude Code's user and
-project settings, in the Codex home and in Pi's agent directory. For each
+project settings, in the Codex home, in Pi's agent directory, and beside the
+configuration of each harness below: OpenCode, OpenClaw, every DeepSeek
+Harness profile, and Antigravity. For each
 connection it shows the files written, the gateway, the entrypoint, the review and memory models (Codex), the context
 window and the login, whether each file still holds what connect wrote
 (`as written`, `changed` with the keys that differ, or `missing`; tables Codex
@@ -703,14 +786,17 @@ or whose `capabilities` list `server_tools`. Of the decision that request
 matches, the first such model in order answers, past any that cannot search;
 see [A search call goes to a model that runs it](protocol-compatibility#a-search-call-goes-to-a-model-that-runs-it)
 and [Web search across vendors](protocol-compatibility#web-search-across-vendors).
-A decision with no such model gets no model call: even with
+A decision with no such model sends it to the first of its
+`hosted_tool_executors` that has one, and Claude Code gets that model's
+search. With no such executor either, it gets no model call: even with
 `tools.web_search` accepted, since the search is the call's only tool, the
 Router answers it with the search's failure in Anthropic's own shape, and
 Claude Code 2.1.341 tells its model `Web search error: unavailable` and
 carries on.
 
-When no model the entrypoint reaches has such a backend, every search would
-fail that way, so `vllm-sr connect claude-code` adds `WebSearch` to
+When no model the entrypoint reaches has such a backend, as a candidate or
+a hosted tool executor, every search would fail that way, so
+`vllm-sr connect claude-code` adds `WebSearch` to
 `permissions.deny` in the settings, after the rules already there, and says
 so. `--dry-run` shows the rule, and `--undo` puts the deny rules back as they
 were. Once the entrypoint reaches a model that runs it, connect run again
@@ -1786,87 +1872,198 @@ The command writes this provider into `models.json`; these settings follow the
 
 ## OpenCode
 
-[OpenCode](https://opencode.ai) reads custom providers from `opencode.json` in
-the project or in `~/.config/opencode/`. Add the gateway as an
-OpenAI-compatible provider:
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "vllm-sr": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "vLLM Semantic Router",
-      "options": {
-        "baseURL": "http://localhost:8899/v1",
-        "apiKey": "{env:VLLM_SR_API_KEY}"
-      },
-      "models": {
-        "auto": { "id": "vllm-sr/auto", "limit": { "context": 131072, "output": 32000 } }
-      }
-    }
-  },
-  "model": "vllm-sr/auto"
-}
+```bash
+export VLLM_SR_API_KEY=<the listener's API key>   # leave unset when it has none
+vllm-sr connect opencode --check
+opencode
 ```
 
-- `id` is the model name OpenCode sends, so the gateway sees `vllm-sr/auto`
-  rather than the provider-prefixed `vllm-sr/vllm-sr/auto`. `limit.context` is
-  the window OpenCode compacts the session at: give it the entrypoint's context
-  window. `limit.output` is the output limit it asks for.
-- OpenCode sends its session in `x-session-id` on every call, so session
-  protection holds the model for the session. A subagent runs in a child
-  session and also sends the session that spawned it in `x-parent-session-id`:
-  protection holds each subagent on its own model under that session, and
-  Replay shows it in the same run.
-- The [`agent`](../tutorials/signal/heuristic/agent) signal matches OpenCode as
-  `harness: opencode`, its subagents as `role: subagent`, its session titles as
-  the `auxiliary` request class and its session summaries as `compaction`, so
-  a `housekeeping` route sends those to a small model. Where Replay keeps
-  response text, it names the run with the title OpenCode asked for.
+[OpenCode](https://opencode.ai) reads providers from `opencode.json` in its
+configuration directory, `~/.config/opencode` or `$XDG_CONFIG_HOME/opencode`.
+The command adds a `vllm-sr` provider there and makes its entrypoint the
+default model (`model: vllm-sr/auto`), and leaves your other providers and
+settings as they are. It shows the change, writes it all or nothing, and
+`--undo` puts back what the two keys held, as for the other harnesses.
+OpenCode 2 gets the provider under `providers`. When `opencode --version` says
+1.x, it gets OpenCode 1's shape under `provider`, which OpenCode 2 also reads.
+
+- OpenCode talks to the gateway over Chat Completions, with its
+  `@opencode/ai/providers/openai-compatible` runtime and the listener's `/v1`
+  as `settings.baseURL`.
+- The file holds no key: `env: [VLLM_SR_API_KEY]` names the variable OpenCode
+  reads. A listener without keys gets a placeholder `settings.apiKey`.
+- The model's `limit.context` is the context window the command works out,
+  where OpenCode compacts the session, and `limit.output` is the output limit
+  it gives Claude Code.
+- OpenCode sends its session in `x-session-id` on every call, and a subagent
+  runs in a child session whose calls add the session that spawned it in
+  `x-parent-session-id`. Session protection holds each session and subagent
+  on its model, and the [`agent`](../tutorials/signal/heuristic/agent) signal
+  matches it as `harness: opencode`. OpenCode 2 opens a session's title
+  request with another prompt than OpenCode 1 (`You name conversations so the
+  user can find them later…`), which the signal does not yet read as
+  `auxiliary`.
+- An `opencode.json` in the project directory that sets `model` wins there,
+  and the command says so. An `opencode.jsonc` with no `opencode.json` beside
+  it is refused, since connect would lose its comments.
+
+`--check` runs `opencode run --format json --model vllm-sr/auto` once in a
+temporary directory, with the provider given for that run only in
+`OPENCODE_CONFIG_CONTENT` and `x-vsr-probe: connect` among its headers.
+OpenCode 2 has no permission that allows a single command and keeps its shell
+tool, so it runs whatever the model asks for, as Pi does, in a directory that
+holds only the check's file. `--launch` starts OpenCode for one session the
+same way and writes nothing; arguments after `--` go to `opencode`, as in
+`vllm-sr connect opencode --launch -- run "fix the failing test"`. There is
+no `--key-command`: OpenCode runs no command for a key.
 
 The Router settings are those of [Pi](#router-settings-for-pi). These settings
-were checked with OpenCode 1.18.10.
+were checked with OpenCode 2.6.6, through a Router on a scripted Chat
+Completions backend.
+
+## OpenClaw
+
+```bash
+export VLLM_SR_API_KEY=<the listener's API key>   # leave unset when it has none
+vllm-sr connect openclaw --check
+openclaw gateway restart
+```
+
+[OpenClaw](https://openclaw.ai) reads providers from `models.providers` in
+`openclaw.json` in its state directory, `~/.openclaw` or
+`$OPENCLAW_STATE_DIR`, or in the file `$OPENCLAW_CONFIG_PATH` names. The
+command adds a `vllm-sr` provider there and makes its entrypoint the default
+model, `agents.defaults.model.primary: vllm-sr/vllm-sr/auto` (OpenClaw names a
+model by its provider, then its id), and leaves the rest as it is.
+
+- OpenClaw talks to the gateway over Chat Completions (`api:
+  openai-completions`).
+- `apiKey` is `"${VLLM_SR_API_KEY}"`, which OpenClaw fills in from its
+  environment when it loads the file, so the key is never written. A listener
+  without keys gets a placeholder.
+- The model gets the context window and output limit the command works out as
+  `contextWindow` and `maxTokens`, and `compat.supportsPromptCacheKey`, which
+  has OpenClaw send its session as `prompt_cache_key`, since it sends no
+  session header. Session protection holds its model by that key, Router
+  Replay groups a run by it, and the
+  [`agent`](../tutorials/signal/heuristic/agent) signal knows OpenClaw by the
+  comment its system prompt opens with.
+- OpenClaw reads the file as JSON5. One with comments or trailing commas is
+  refused rather than rewritten without them.
+- Its gateway loads the provider when it restarts.
+
+`--check` runs `openclaw agent --local` once, in a state directory of its own
+that holds only the provider with `x-vsr-probe: connect` among its headers, so
+none of your OpenClaw state is read or changed. There is no `--launch`:
+OpenClaw reads providers only from its configuration, and its agents run
+through its long-running gateway. There is no `--key-command` either:
+OpenClaw's exec secrets run a program you own, which you can set up by hand.
+These settings were checked with OpenClaw 2026.12.16.
+
+## DeepSeek Harness
+
+```bash
+export VLLM_SR_API_KEY=<the listener's API key>
+vllm-sr connect deepseek-harness --check
+dsh web
+```
+
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`)
+builds each profile from its bundles, then the profile's own patch,
+`~/.dsh/profiles/<profile>/cordis.patch.yml` (`$DSH_HOME`). The command
+writes the `web` profile's patch, or the one `--profile` names, such as
+`headless` for `dsh headless`: a `vllm-sr` provider in its `llm-pi-ai` entry,
+beside the providers the entry holds already, since a patch replaces an
+entry's settings whole, and the `agent-default-model` entry, which new
+sessions start on. dsh makes a profile the first time it starts it, so start
+`dsh web` once before you connect it.
+
+- dsh talks to the gateway over Chat Completions (`api: openai-completions`,
+  the listener's `/v1` as `baseURL`).
+- `apiKeyEnv: VLLM_SR_API_KEY` names the variable dsh reads the key from.
+  dsh refuses a provider without a key, so with a listener that takes none,
+  set the variable to any value.
+- The model's `maxTokens` is the output limit, since dsh asks for 128,000
+  tokens for a model it does not know, and `contextWindow` is the context
+  window.
+- dsh writes the patch with comments at its top, which stay. A comment below
+  them, or a `!!js` expression, is refused rather than lost.
+- dsh sends no session header on Chat Completions. The provider's
+  `compat.promptCacheKeyMode: enabled` has it send its session ID as
+  `prompt_cache_key` on every call, titles included, and session protection
+  holds its model by that key. The
+  [`agent`](../tutorials/signal/heuristic/agent) signal knows dsh by its
+  User-Agent.
+
+`--check` runs `dsh --profile headless --json` once in a dsh home of its own,
+so none of your profiles, sessions or credentials are read or changed, with
+the provider laid over the profile by `--patch` and `x-vsr-probe: connect`
+among its headers. `--launch` starts `dsh --profile <profile>` for one session
+with the provider in a `--patch` file that is removed afterwards, and writes
+nothing, as in `vllm-sr connect deepseek-harness --launch --profile headless
+-- "fix the failing test"`. These settings were checked with DeepSeek Harness
+0.3.0-rc.4.
 
 ## Antigravity
+
+```bash
+export VLLM_SR_API_KEY=<the listener's API key>   # leave unset when it has none
+vllm-sr connect antigravity --check
+agy
+```
 
 [Antigravity](https://antigravity.google) is Google's agent: the `agy` CLI,
 the Antigravity app and its IDE extensions. Its enterprise gateway mode sends
 every model call to a gateway you name instead of Google, with no Google
-sign-in, and its OpenAI wire speaks Chat Completions. Set these in the shell
-that starts `agy`:
+sign-in. The command writes two sections of `~/.gemini/config/config.json`,
+the user configuration Google documents for that mode, and leaves the rest:
 
-```bash
-export AGY_LLM_GATEWAY_URL=http://localhost:8899
-export AGY_LLM_GATEWAY_API_KEY="$VLLM_SR_API_KEY"
-export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai
-export AGY_LLM_GATEWAY_TIER_PRO=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH=vllm-sr/auto AGY_LLM_GATEWAY_TIER_FLASH_LITE=vllm-sr/auto
-agy --model vllm-sr/auto
-```
+- `gateway`: the gateway (agy adds `/v1/chat/completions` itself), the key,
+  and `wireProtocol: openai`, Chat Completions. agy takes plain `http://` only
+  to a loopback address, so a remote gateway needs HTTPS.
+- `models`: the entrypoint as the default model, listed with the context
+  window and output limit as `maxTokens` and `maxOutputTokens`, and as each
+  tier (`pro`, `flash`, `flashLite`) a subagent may ask for, so subagents stay
+  on it.
 
-- `AGY_LLM_GATEWAY_URL` has no `/v1`: agy adds `/v1/chat/completions` itself.
-  It sends the key as a bearer token; when the listener has no `api_keys`,
-  any value works, but the variable must be set.
-- Leave `AGY_LLM_GATEWAY_MODELS` unset. agy then lists the gateway's models
-  from `/v1/models` and asks each for up to 65,535 output tokens; a model named
-  only in that variable gets 4,096, which cuts long file writes.
-- A subagent may ask for agy's `pro`, `flash` or `flash_lite` tier. Without the
-  three tier variables it goes to the first model `/v1/models` lists, so point
-  them at the entrypoint the session uses.
-- agy sends no session header. It names the conversation each call belongs to
-  in its system prompt, and a subagent, which runs in a conversation of its
-  own, also names the conversation that invoked it. With
-  `identity.headers` unset, protection, Replay and routing memory key every
-  call on the main agent's conversation, and a subagent's call as an agent of
-  it, as they do OpenCode's subagents.
-- The [`agent`](../tutorials/signal/heuristic/agent) signal matches it as
-  `harness: antigravity`, its subagents as `role: subagent`, its `/compact`
-  summaries as the `compaction` request class, and the call its TUI makes to
-  title a new conversation, which names no conversation, as `auxiliary`.
+It also adds one hook, `vllm-sr`, to `hooks.json` beside the file. agy's
+`search_web` tool asks Google Search through a model call of its own, which
+the gateway does not serve, and no agy setting removes the tool
+([antigravity-cli#296](https://github.com/google-antigravity/antigravity-cli/issues/296)),
+so the hook denies it before it runs and gives the model that reason. Your
+own hooks stay, and `--undo` takes back only this one.
 
-Its default wire, `genai`, and the JetBrains and Zed extensions, which speak
-only that wire, need Gemini's `generateContent` API, which the gateway does not
-serve. These settings were checked with agy 1.5.31.
+agy reads the key as text from the file or `AGY_LLM_GATEWAY_API_KEY` and runs
+no command for it, so with `VLLM_SR_API_KEY` set the file holds the key and
+becomes readable by you only, as Claude Code's settings do; the preview shows
+the variable's name in its place. An administrator's `admin_settings.json`,
+and `AGY_LLM_GATEWAY_*` variables your shell exports, win over the file, and
+the command warns about the variables. agy rewrites the file itself when it
+runs, adding settings of its own and sorting its keys, so after an agy
+session `--undo` takes back the two sections and keeps what agy added.
+
+agy sends no session header. It names the conversation each call belongs to
+in its system prompt, and a subagent, which runs in a conversation of its own,
+also names the conversation that invoked it. With `identity.headers` unset,
+protection, Replay and routing memory key every call on the main agent's
+conversation, and a subagent's call as an agent of it, as they do OpenCode's
+subagents. The [`agent`](../tutorials/signal/heuristic/agent) signal matches it
+as `harness: antigravity`, its `/compact` summaries as the `compaction`
+request class, and the call that titles a new conversation as `auxiliary`.
+
+`--check` runs `agy -p --output-format stream-json
+--dangerously-skip-permissions` once, with a home of its own that holds only
+the configuration and `x-vsr-probe: connect` in `gateway.customHeaders`, and
+without your shell's `AGY_LLM_GATEWAY_*` variables. agy asks before each
+command unless told not to, and print mode has no one to ask, so it runs
+whatever the model asks for, in a directory that holds only the check's file.
+`--launch` sends one session to the gateway through `AGY_LLM_GATEWAY_*`
+variables, which win over the file, and writes nothing, so it adds no hook;
+without one, `search_web`'s own call reaches the gateway, which refuses it. agy
+then lists the gateway's models from `/v1/models` and asks each for up to
+65,535 output tokens. Its default wire, `genai`, and the JetBrains and Zed extensions,
+which speak only that wire, need Gemini's `generateContent` API, which the
+gateway does not serve. These settings were checked with agy 1.6.1.
 
 ## VS Code
 
@@ -2127,11 +2324,13 @@ the current model, and `min_turns_before_switch` does not hold it. Use
 behind the same entrypoint. Signals, decisions, and algorithms define which
 models are eligible and how they run.
 
-The [Agent Routing recipe](https://github.com/vllm-project/semantic-router/tree/main/config/recipes/agent)
-is a starting point for local, specialist, and frontier model lanes. Review its
-model bindings, decision-model questions, and replay retention before using
-it; its checked-in configuration records request and response data. Use the
-[recipe evaluation workflow](../benchmarking/agent-evaluation-loop) to test
+The [routing recipes](https://recipes.vllm-sr.ai) are a starting point: each
+recipe's decisions read every agent instruction and take their models from
+levels (fast, general, strong, max) that a recommendation style fills. Review a
+recipe's levels, decision-model questions and replay retention before using
+it. On a CPU its default decision model takes about 2 seconds per instruction
+(see [Start from a recipe](#start-from-a-recipe)). Use
+the [recipe evaluation workflow](../benchmarking/agent-evaluation-loop) to test
 representative tasks before adopting a policy change.
 
 Decide reasoning in the decision as well. For a model with a reasoning family,

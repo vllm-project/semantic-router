@@ -33,6 +33,7 @@ from .accel.autotune import KernelChoices, freeze_autotune
 from .accel.cpu import cap_threads
 from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
 from .errors import (
+    DependencyError,
     PackageError,
     RuntimeServiceError,
     UnsupportedArgumentError,
@@ -40,6 +41,7 @@ from .errors import (
     VerificationError,
     with_reason,
 )
+from .heads.task import answers_alike
 from .placement import Placement, check_device, device_kind, lm_head_parameters, place
 from .plugins import registry
 from .plugins.base import (
@@ -69,6 +71,7 @@ from .scheduler.scheduler import STOP_SECONDS, Forward, Scheduler, SchedulerLimi
 from .supervision.metrics import RuntimeMetrics
 from .supervision.readiness import STATES, Health, golden_check
 from .systemone import IMPLICIT_ROLES, REQUEST_ROLES, normalize_presets, read_roles
+from .text.tokenizer import check_tokenizers
 from .timing import RunTiming, ServerTiming
 
 log = logging.getLogger("vllm_srun")
@@ -447,6 +450,7 @@ class ServedModel:
         self.golden_dtype = None
         self.golden_kernels = ()
         check_device(config.model, config.device)
+        check_tokenizers()
         self.health.set("loading", "resolving the model")
         options = RegistryOptions(
             cache_dir=process.cache_dir,
@@ -569,11 +573,13 @@ class ServedModel:
                 ONNX_RUNTIME_SPIN_COUNT,
             )
         # The kernels and copies a family consents to run at its published precision.
+        invariant = self.args.batch_invariant
         engine_options = EngineOptions(
-            exact_kernels_only=self.dtype != "auto",
-            reduced_precision=self.dtype == "auto",
+            exact_kernels_only=self.dtype != "auto" or invariant,
+            reduced_precision=self.dtype == "auto" and not invariant,
             threads=process.threads,
             cpu_neighbors=neighbors,
+            batch_invariant=invariant,
         )
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
         free = device.free_memory
@@ -657,13 +663,26 @@ class ServedModel:
         if requested and unavailable:
             raise RuntimeError(f"enable_shared_context: {unavailable}")
         self.shared = (
-            model.shared_context_default if requested is None else requested
-        ) and unavailable is None
+            (model.shared_context_default if requested is None else requested)
+            and unavailable is None
+            and not self.args.batch_invariant
+        )
+        if self.args.batch_invariant and not model.batch_invariant:
+            model.batch_invariant = self._answers_alike(model, execute)
+            if not model.batch_invariant:
+                gaps = model.engine_model.invariant_gaps
+                log.warning(
+                    "%s answers a row differently in a batch, so batch_invariant "
+                    "runs each row alone%s",
+                    self.label,
+                    f" (no invariant variant: {', '.join(gaps)})" if gaps else "",
+                )
+                self.args = replace(self.args, max_num_seqs=1)
         batcher = Batcher(self.args, sharing if self.shared else None)
         batcher.bind(model)
         self.numerics = (
             "exact"
-            if model.batch_invariant
+            if (model.batch_invariant or self.args.batch_invariant)
             and self.dtype == "auto"
             and not self.shared
             and not model.engine_model.approximate_kernels
@@ -749,6 +768,25 @@ class ServedModel:
                 self.limits_source = f"{self.limits_source}, calibrated"
                 log.info("calibrated %s: %s", self.label, chosen.describe())
         model.engine_model.begin_traffic()
+
+    def _answers_alike(
+        self, model: LoadedModel[Any, Any], execute: Callable[[Any], Any]
+    ) -> bool:
+        """Whether the rows of the golden requests answer the same alone and in one merged forward."""
+        assert self.family is not None and self.package is not None
+        items = [
+            item
+            for golden in self.family.golden(self.package)
+            for item in model.plan_surface(
+                golden["surface"],
+                SurfaceRequest(
+                    golden["surface"], golden["body"], None, False, time.monotonic()
+                ),
+            ).items
+        ]
+        return bool(items) and bool(
+            execute(partial(answers_alike, items, model.run, model.run_approximate))
+        )
 
     def _inline(self) -> Callable[[Callable[[], Any]], Any] | None:
         """How a model without a device thread runs its batches on the CPU: inline, in its choice scope if pinned."""
@@ -1254,6 +1292,7 @@ class Runtime:
                 except _RuntimeStoppingError:
                     return
                 except (
+                    DependencyError,
                     PackageError,
                     UnsupportedArgumentError,
                     UnsupportedDeviceError,
