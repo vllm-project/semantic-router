@@ -34,8 +34,9 @@ Clients may append `/v1` themselves. Check that the final path matches:
 | Messages | `POST /v1/messages` | Send the Messages request shape and an appropriate `anthropic-version` header. |
 
 Client and backend protocols can differ, within the [compatibility
-matrix](protocol-compatibility). Free-form custom tools cannot reach a Messages
-backend; Codex CLI has additional limits listed there. Keep credentials in the
+matrix](protocol-compatibility). A free-form custom tool with a grammar, such
+as Codex's `apply_patch`, reaches a Messages backend only when the operator
+accepts `tools.custom.format`; Codex CLI has additional limits listed there. Keep credentials in the
 harness's supported secret store or environment bindings.
 
 ## Verify the public model
@@ -1702,7 +1703,8 @@ replaces Codex's own catalog and holds only the selected gateway model and its
 optional review and memory entrypoints. All adapt the installed Codex's `gpt-5.5` entry
 (from `codex debug models --bundled`), with tool search and the `apply_patch`
 custom tool turned off, since the Router does not serve the first and a
-Messages backend refuses the second. The main entry uses Codex's fallback
+Messages backend takes the second only where the operator accepts
+`tools.custom.format`. The main entry uses Codex's fallback
 reasoning settings, without the base model's upgrade prompt and Fast tier.
 Codex then edits files through its shell. A name Codex already knows, such as
 `--model gpt-5.5`, gets the same gateway adaptation. A Codex that bundles no
