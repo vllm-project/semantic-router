@@ -5,8 +5,8 @@ const selection = {
   recipe: 'coding',
   title: 'Coding',
   version: '1.0.0',
-  style: 'frontier-api',
-  decision_model: 'vllm-sr/d3-turbo',
+  style: 'closed-models',
+  decision_model: 'vllm-sr/vela3.1-fast',
   platform: 'cpu',
 }
 
@@ -23,8 +23,8 @@ const document = {
   },
   selection,
   styles: [
-    { id: 'frontier-api', title: 'Frontier API', summary: 'Cloud models.' },
     { id: 'open-weights', title: 'Open Weights', summary: 'Open models on vLLM.' },
+    { id: 'closed-models', title: 'Closed Models', summary: 'Cloud models.' },
   ],
   groups: [
     {
@@ -185,7 +185,7 @@ function recipeSetupBackend({ gateway = false }: { gateway?: boolean } = {}) {
       : {}
   const view = () => ({
     selection,
-    style: 'frontier-api',
+    style: 'closed-models',
     document,
     connections,
     bindings,
@@ -226,16 +226,19 @@ function recipeSetupBackend({ gateway = false }: { gateway?: boolean } = {}) {
     })
     await page.route('**/api/setup/recipe/bind', async (route) => {
       const request = route.request().postDataJSON() as {
-        slot: string
+        slot?: string
+        slots?: string[]
         connection: string
         model: string
         facts?: Record<string, unknown>
       }
-      bindings[request.slot] = {
-        connection: request.connection,
-        model: request.model,
-        api_format: 'chat_completions',
-        facts: request.facts ?? {},
+      for (const slot of request.slots ?? [request.slot ?? '']) {
+        bindings[slot] = {
+          connection: request.connection,
+          model: request.model,
+          api_format: 'chat_completions',
+          facts: request.facts ?? {},
+        }
       }
       await json(route, view())
     })
@@ -317,10 +320,13 @@ async function openRecipeSetup(page: Page, options: { gateway?: boolean } = {}) 
 }
 
 async function addGateway(page: Page, name = 'Lab gateway') {
-  await page.getByRole('button', { name: 'Connect your sources' }).click()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await page.getByTestId('recipe-setup-add-connection').click()
-  await page.getByPlaceholder(/Search \d+ providers/).fill('OpenAI Compatible')
-  await page.getByRole('option', { name: 'OpenAI Compatible', exact: true }).click()
+  // OpenAI Compatible comes first and is chosen already.
+  const providers = page.getByRole('listbox', { name: 'Providers' }).getByRole('option')
+  await expect(providers.first()).toHaveText('OpenAI Compatible')
+  await expect(providers.first()).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('#recipe-setup-connection-name')).toHaveValue('OpenAI Compatible')
   await page.locator('#recipe-setup-connection-name').fill(name)
   await page.locator('#recipe-setup-connection-url').fill('https://gateway.example.com/v1')
   await page.locator('#recipe-setup-connection-key').fill('sk-fixture')
@@ -386,6 +392,31 @@ test.describe('Recipe setup', () => {
     )
   })
 
+  test('opens on an Overview with the recipe marks and only Continue, and every provider shows its mark', async ({
+    page,
+  }) => {
+    await openRecipeSetup(page)
+    await expect(page.getByRole('radio')).toHaveText(['Open Weights', 'Closed Models'])
+    await expect(page.getByTestId('recipe-setup-decision-model')).toHaveText('vela3.1-fast')
+    await expect(page.getByTestId('recipe-setup-vendors').locator('img')).toHaveCount(2)
+    await expect(page.getByTestId('recipe-setup-ladder').getByRole('listitem')).toHaveText([
+      'Fast',
+      'General',
+    ])
+    await expect(page.getByRole('button', { name: 'Try routing now' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Connect your sources' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByTestId('recipe-setup-add-connection').click()
+    const providers = page.getByRole('listbox', { name: 'Providers' }).getByRole('option')
+    await expect(providers.first()).toHaveText('OpenAI Compatible')
+    const count = await providers.count()
+    expect(count).toBeGreaterThan(20)
+    for (let index = 0; index < count; index += 1) {
+      await expect(providers.nth(index).locator('img')).toHaveCount(1)
+    }
+  })
+
   test('keeps activation back until every decision has a live model', async ({ page }) => {
     await openRecipeSetup(page)
     await addGateway(page)
@@ -437,17 +468,28 @@ test.describe('Recipe setup', () => {
       `answered by ${ANSWERER}, not google/gemini-4-hydrogen`,
     )
 
+    // All three at once: one model for every slot that needs one, its facts at the defaults
+    // (256K, tools and images), each slot checked and the model tested, then summarized.
+    await replace.getByTestId('recipe-setup-replace-all').click()
+    const scope = page.getByTestId('bind-scope')
+    await expect(
+      scope.getByRole('radio', { name: /Every slot that needs a model/ }),
+    ).toHaveAttribute('aria-checked', 'true')
+    const suggestion = page.getByTestId('bind-suggestions').getByRole('button')
+    await expect(suggestion).toContainText('vllm-sr/auto')
+    await expect(suggestion).toContainText('the test decides')
+    await suggestion.click()
+    const facts = page.getByTestId('bind-facts')
+    await expect(facts).toContainText('Model facts')
+    await expect(page.locator('#bind-context')).toHaveValue('262144')
+    await expect(page.locator('#bind-tools')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('#bind-vision')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByTestId('bind-scope-issues')).toHaveCount(0)
+    await expect(page.getByTestId('recipe-setup-bind')).toHaveText('Use it in 3 slots and test')
+    await page.getByTestId('recipe-setup-bind').click()
+    const batch = page.getByTestId('recipe-setup-batch-result')
+    await expect(batch).toContainText('vllm-sr/auto in 3 slots: 3 live')
     for (const slot of ['fast.0', 'general.0', 'general.1']) {
-      await page.getByTestId(`slot-${slot}`).getByRole('button', { name: 'Replace' }).click()
-      const suggestion = page.getByTestId('bind-suggestions').getByRole('button')
-      await expect(suggestion).toContainText('vllm-sr/auto')
-      await expect(suggestion).toContainText('the test decides')
-      await suggestion.click()
-      const facts = page.getByTestId('bind-facts')
-      await expect(facts).toContainText('Model facts')
-      await expect(facts).toContainText('tokens')
-      await page.locator('#bind-context').fill('262144')
-      await page.getByTestId('recipe-setup-bind').click()
       await expect(page.getByTestId(`slot-${slot}`).getByTestId('slot-state')).toHaveText('Live')
     }
     await expect(page.getByTestId('slot-fast.0')).toContainText(`answered by ${ANSWERER}`)

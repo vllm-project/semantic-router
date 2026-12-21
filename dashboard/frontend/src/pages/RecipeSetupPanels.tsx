@@ -1,22 +1,39 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowRight,
+  BookOpen,
+  Briefcase,
   ChevronDown,
   ChevronRight,
   CircleCheck,
   CircleSlash,
+  CircuitBoard,
+  Code,
+  Crown,
+  Dumbbell,
   ExternalLink,
+  Feather,
+  Gauge,
   KeyRound,
+  Layers,
+  LifeBuoy,
   Loader2,
+  Megaphone,
   Pencil,
+  Plug,
   Plus,
+  Puzzle,
   RefreshCw,
+  Rocket,
   Route,
   Search,
-  Server,
+  ShieldCheck,
   Sparkles,
   Trash2,
   TriangleAlert,
+  Workflow,
+  Zap,
+  type LucideIcon,
 } from 'lucide-react'
 
 import type {
@@ -25,6 +42,7 @@ import type {
   RecipeSetupPreview,
   RecipeSetupView,
   SetupConnection,
+  SetupGroup,
   SetupReadiness,
 } from '../types/recipeSetup'
 import {
@@ -38,6 +56,7 @@ import {
   DetailSheetHeader,
   Input,
   Label,
+  LogoMark,
   ProviderLogo,
   Segmented,
   Textarea,
@@ -59,9 +78,11 @@ import {
   formatNames,
   formatTokens,
   modelKeyLabel,
+  modelVendor,
   nextDecisionNeedingModel,
   recommendationLabel,
   recommendedCoverage,
+  recommendedVendors,
   singleModelDecisions,
   skippedPositions,
   slotLabel,
@@ -71,21 +92,37 @@ import {
 
 export type ApplyView = <T extends RecipeSetupView>(action: () => Promise<T>) => Promise<T | null>
 
-// Providers whose brand mark is filed under another name.
-const LOGO_KEYS: Record<string, string> = {
-  dashscope: 'qwen',
-  'nvidia-nim': 'nvidia',
-  'openai-compatible': 'openai',
-  'anthropic-compatible': 'anthropic',
-}
-const logoOf = (provider: string) => LOGO_KEYS[provider] ?? provider
+const FIRST_PROVIDER = 'openai-compatible'
 
-const CHAT_PROVIDERS: ModelProviderPreset[] = modelProviderCatalog.filter((provider) =>
-  ['chat_completions', 'responses', 'messages'].includes(provider.apiFormat),
-)
+const CHAT_PROVIDERS: ModelProviderPreset[] = modelProviderCatalog
+  .filter((provider) => ['chat_completions', 'responses', 'messages'].includes(provider.apiFormat))
+  .sort((a, b) => Number(b.id === FIRST_PROVIDER) - Number(a.id === FIRST_PROVIDER))
 
 const providerName = (id: string) =>
   CHAT_PROVIDERS.find((provider) => provider.id === id)?.name ?? id
+
+/** A provider's mark as the catalog presents it, else its monogram. */
+export function SourceLogo({
+  provider,
+  size,
+  framed = false,
+}: {
+  provider: string
+  size: number
+  framed?: boolean
+}) {
+  const preset = CHAT_PROVIDERS.find((candidate) => candidate.id === provider)
+  return (
+    <ProviderLogo
+      provider={provider}
+      src={preset?.icon}
+      monochrome={preset?.monochrome}
+      monogram={preset?.monogram}
+      size={size}
+      framed={framed}
+    />
+  )
+}
 
 const RUNTIME_BASE_URLS: Record<string, string> = {
   vllm: 'http://host.docker.internal:8000/v1',
@@ -102,44 +139,130 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   )
 }
 
+// The recipes site's icons for the recipes and levels (recipes/site/src/components/icons.js).
+const RECIPE_ICONS: Record<string, LucideIcon> = {
+  'software-engineering': Code,
+  'hardware-engineering': CircuitBoard,
+  research: BookOpen,
+  business: Briefcase,
+  'information-technology': LifeBuoy,
+  operations: Workflow,
+  'sales-marketing': Megaphone,
+  solutions: Puzzle,
+  'hybrid-ai': ShieldCheck,
+  'private-assistant': ShieldCheck,
+}
+const LEVEL_ICONS: Record<string, LucideIcon> = {
+  free: Feather,
+  fast: Zap,
+  general: Gauge,
+  strong: Dumbbell,
+  max: Crown,
+}
+
+const SETUP_STEPS: Array<[LucideIcon, string, string]> = [
+  [Plug, 'Connect your sources', 'Any provider or endpoint the Router speaks. Keys stay here.'],
+  [
+    Layers,
+    'Keep or replace models',
+    "Each level starts with the style's recommendation, tested with a real call.",
+  ],
+  [Rocket, 'Activate', 'Every decision needs one live model; then the Router serves the recipe.'],
+]
+
+/** The levels as steps of a ladder, each with its first recommendation's vendor. */
+function LevelLadder({ levels }: { levels: SetupGroup[] }) {
+  return (
+    <figure className="min-w-0" data-testid="recipe-setup-ladder">
+      <figcaption className="text-xs text-muted-foreground">
+        Levels, from the cheapest to the strongest
+      </figcaption>
+      <ol className="mt-2 flex items-end gap-1.5">
+        {levels.map((level, index) => {
+          const Icon = LEVEL_ICONS[level.id] ?? Gauge
+          const first = level.positions[0]
+          const vendor = first?.model ? modelVendor(first.model) : null
+          return (
+            <li
+              key={level.id}
+              className="flex min-w-0 flex-1 flex-col items-center gap-1.5"
+              title={first?.display_name ?? first?.model}
+            >
+              {vendor ? <ProviderLogo provider={vendor.logo} size={16} /> : null}
+              <span
+                className="w-full rounded-t-md border-t-2 border-primary bg-gradient-to-t from-primary/5 to-primary/20"
+                style={{ height: 14 + index * 12 }}
+              />
+              <span className="flex max-w-full items-center gap-1 truncate text-[11px] font-medium">
+                <Icon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                {level.title}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+    </figure>
+  )
+}
+
 export function RecipeSetupOverviewPanel({
   view,
   apply,
-  onNext,
-  onTryRouting,
 }: {
   view: RecipeSetupView
   apply: ApplyView
-  onNext: () => void
-  onTryRouting: () => void
 }) {
   const { document, selection, readiness } = view
-  const levels = document.groups
-    .filter((group) => group.kind === 'level')
-    .map((group) => group.title)
+  const levels = document.groups.filter((group) => group.kind === 'level')
+  const vendors = recommendedVendors(document)
+  const RecipeIcon = RECIPE_ICONS[document.recipe.id] ?? Route
   return (
     <div className="flex flex-col gap-5">
       <div className="rounded-xl border border-border bg-surface p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="text-base font-semibold">{document.recipe.title}</h3>
+        <div className="flex items-start gap-3.5">
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-primary/20 bg-primary-soft text-primary">
+            <RecipeIcon className="size-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-semibold">{document.recipe.title}</h3>
+              <Badge tone="brand">{document.recipe.version}</Badge>
+            </div>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
               {document.recipe.summary}
             </p>
           </div>
-          <Badge tone="brand">{document.recipe.version}</Badge>
         </div>
-        <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <Fact label="Decision model">{selection.decision_model}</Fact>
-          <Fact label="Platform">
-            {selection.platform || 'auto'}
-            {selection.hardware ? ` · ${selection.hardware}` : ''}
-          </Fact>
-          <Fact label="Levels">{levels.join(' · ')}</Fact>
-          <Fact label="Decisions">
-            {readiness.total} call a model{readiness.exempt ? ` · ${readiness.exempt} block` : ''}
-          </Fact>
-        </dl>
+        <div className="mt-5 grid gap-5 border-t border-border pt-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <dl className="grid grid-cols-2 content-start gap-4">
+            <Fact label="Decision model">
+              <span className="flex items-center gap-1.5" data-testid="recipe-setup-decision-model">
+                <LogoMark size={16} />
+                <span className="truncate">
+                  {selection.decision_model.replace(/^vllm-sr\//, '')}
+                </span>
+              </span>
+            </Fact>
+            <Fact label="Platform">
+              {selection.platform === 'cpu' ? 'CPU' : selection.platform || 'auto'}
+              {selection.hardware ? ` · ${selection.hardware}` : ''}
+            </Fact>
+            <Fact label="Recommended vendors">
+              <span className="flex items-center gap-1" data-testid="recipe-setup-vendors">
+                {vendors.map((vendor) => (
+                  <span key={vendor.name} title={vendor.name} className="inline-flex">
+                    <ProviderLogo provider={vendor.logo} size={18} />
+                  </span>
+                ))}
+              </span>
+            </Fact>
+            <Fact label="Decisions">
+              {readiness.total} call a model
+              {readiness.exempt ? ` · ${readiness.exempt} block` : ''}
+            </Fact>
+          </dl>
+          <LevelLadder levels={levels} />
+        </div>
       </div>
 
       <div>
@@ -155,37 +278,31 @@ export function RecipeSetupOverviewPanel({
           options={document.styles.map((style) => ({ value: style.id, label: style.title }))}
         />
         <p className="mt-2 text-xs text-muted-foreground">
-          {document.styles.find((style) => style.id === view.style)?.summary}
+          {document.styles.find((style) => style.id === view.style)?.summary}{' '}
+          {vendors.length
+            ? `Models from ${formatNames(
+                vendors.map((vendor) => vendor.name),
+                6,
+              )}.`
+            : ''}
         </p>
       </div>
 
       <ol className="grid gap-3 sm:grid-cols-3">
-        {[
-          [
-            'Connect your sources',
-            'Any provider or endpoint the Router speaks. Keys stay in this instance.',
-          ],
-          [
-            'Keep or replace models',
-            "Each level starts with the style's recommendation, tested with a real call.",
-          ],
-          ['Activate', 'Every decision needs one live model; then the Router serves the recipe.'],
-        ].map(([title, text], index) => (
+        {SETUP_STEPS.map(([Icon, title, text], index) => (
           <li key={title} className="rounded-xl border border-border p-4">
-            <span className="text-xs font-semibold text-primary">{index + 1}</span>
-            <p className="mt-1 text-sm font-medium">{title}</p>
+            <span className="flex items-center gap-2">
+              <span className="grid size-6 place-items-center rounded-md bg-primary-soft text-xs font-semibold text-primary">
+                {index + 1}
+              </span>
+              <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+            </span>
+            <p className="mt-2 text-sm font-medium">{title}</p>
             <p className="mt-1 text-xs text-muted-foreground">{text}</p>
           </li>
         ))}
       </ol>
 
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={onTryRouting}>
-          <Route />
-          Try routing now
-        </Button>
-        <Button onClick={onNext}>Connect your sources</Button>
-      </div>
       {selection.link ? (
         <p className="text-xs text-muted-foreground">Started from {selection.link}</p>
       ) : null}
@@ -217,12 +334,6 @@ export function RecipeSetupConnectionsPanel({
     replace: boolean
   } | null>(null)
   const recommended = styleProviders(view.document)
-  const selfHosted = view.document.groups.flatMap((group) =>
-    group.positions.filter((position) => position.serve?.hf_id).map((position) => position),
-  )
-  const uniqueSelfHosted = [
-    ...new Map(selfHosted.map((position) => [position.model, position])).values(),
-  ]
 
   const saved = async (request: RecipeSetupConnectionRequest) => {
     const response = await apply(() => saveRecipeSetupConnection(request))
@@ -294,7 +405,7 @@ export function RecipeSetupConnectionsPanel({
                 key={provider}
                 className="flex items-center gap-3 rounded-xl border border-border p-3.5"
               >
-                <ProviderLogo provider={logoOf(provider)} size={28} framed />
+                <SourceLogo provider={provider} size={28} framed />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{providerName(provider)}</p>
                   <p className="text-xs text-muted-foreground">
@@ -315,31 +426,6 @@ export function RecipeSetupConnectionsPanel({
             )
           })}
         </div>
-        {uniqueSelfHosted.length ? (
-          <div className="mt-3 rounded-xl border border-dashed border-border p-3.5 text-xs text-muted-foreground">
-            <p className="mb-1.5 flex items-center gap-1.5 font-medium text-foreground">
-              <Server className="size-3.5" /> Self-hosted recommendations
-            </p>
-            <ul className="grid gap-1 sm:grid-cols-2">
-              {uniqueSelfHosted.map((position) => (
-                <li key={position.model} className="truncate">
-                  {recommendationLabel(position)}: serve{' '}
-                  <a
-                    className="text-primary underline-offset-2 hover:underline"
-                    href={position.serve?.link}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {position.serve?.hf_id}
-                  </a>
-                  {position.serve?.port
-                    ? ` with vLLM on port ${position.serve.port}`
-                    : ' with vLLM'}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
       </section>
 
       <section>
@@ -367,7 +453,7 @@ export function RecipeSetupConnectionsPanel({
                 className="flex flex-wrap items-start gap-3 p-3.5"
                 data-testid={`connection-${connection.id}`}
               >
-                <ProviderLogo provider={logoOf(connection.provider)} size={24} framed />
+                <SourceLogo provider={connection.provider} size={24} framed />
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 text-sm font-medium">
                     {connection.name}
@@ -542,7 +628,7 @@ function ConnectionSheet({
   onClose: () => void
   onSave: (request: RecipeSetupConnectionRequest) => Promise<boolean>
 }) {
-  const initialProvider = connection?.provider ?? presetProvider ?? ''
+  const initialProvider = connection?.provider ?? presetProvider ?? FIRST_PROVIDER
   const [provider, setProvider] = useState(initialProvider)
   const [search, setSearch] = useState('')
   const [name, setName] = useState(
@@ -581,7 +667,7 @@ function ConnectionSheet({
   return (
     <DetailSheet open={open} onOpenChange={(next) => !next && onClose()} size="md">
       <DetailSheetHeader
-        icon={provider ? <ProviderLogo provider={logoOf(provider)} size={28} framed /> : undefined}
+        icon={provider ? <SourceLogo provider={provider} size={28} framed /> : undefined}
         title={connection ? `Edit ${connection.name}` : 'Add a source'}
         description="Where a set of models is reached. The key is stored in this instance as a secret and never shown again."
       />
@@ -619,7 +705,7 @@ function ConnectionSheet({
                       : 'border-border hover:bg-accent/50',
                   )}
                 >
-                  <ProviderLogo provider={logoOf(candidate.id)} size={18} />
+                  <SourceLogo provider={candidate.id} size={18} />
                   <span className="truncate">{candidate.name}</span>
                 </button>
               ))}
@@ -768,7 +854,9 @@ export function RecipeSetupRoutingPanel({ view }: { view: RecipeSetupView }) {
             <>
               <div className="flex flex-wrap items-center gap-2">
                 <Sparkles className="size-4 text-primary" />
-                <span className="text-sm font-semibold">{result.decision}</span>
+                <span className="text-sm font-semibold" data-testid="recipe-setup-route-decision">
+                  {result.decision}
+                </span>
                 {result.kind ? (
                   <Badge tone="outline">
                     {result.kind === 'moves' ? 'moves along the ladder' : result.kind}

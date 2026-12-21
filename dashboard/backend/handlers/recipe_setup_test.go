@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -363,6 +364,24 @@ func TestTestCallsMakeBoundModelsLiveAndActivationFollowsTheRule(t *testing.T) {
 	}
 	if facts := request.Groups["general"][0].Facts; facts.ContextWindowSize != 131072 || !strings.Contains(strings.Join(facts.Capabilities, ","), "tools") {
 		t.Fatalf("general's facts = %+v, want the listed context window and tools", facts)
+	}
+}
+
+func TestABatchNamingASlotTheRecipeLacksBindsNothing(t *testing.T) {
+	fixture := newRecipeSetupFixture(t)
+	source := fakeChatSource(t)
+	before := decodeView(t, fixture.call(fixture.service.SaveConnection, http.MethodPost, "/api/setup/recipe/connections", RecipeSetupConnectionRequest{
+		Name: "Lab", Provider: "openai-compatible", BaseURL: source.URL + "/v1", APIKey: recipeSetupTestKey,
+	}))
+	refused := fixture.call(fixture.service.Bind, http.MethodPost, "/api/setup/recipe/bind", RecipeSetupBindRequest{
+		Slots: []string{"fast.0", "fast.9"}, Connection: "lab", Model: "big",
+	})
+	if refused.Code != http.StatusBadRequest || !strings.Contains(refused.Body.String(), "fast.9") {
+		t.Fatalf("status = %d, body = %s; want 400 naming fast.9", refused.Code, refused.Body.String())
+	}
+	after := decodeView(t, fixture.call(fixture.service.View, http.MethodGet, "/api/setup/recipe", nil))
+	if !reflect.DeepEqual(after.Bindings, before.Bindings) {
+		t.Fatalf("bindings = %+v, want them as before the refused batch: %+v", after.Bindings, before.Bindings)
 	}
 }
 

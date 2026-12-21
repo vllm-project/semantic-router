@@ -578,8 +578,10 @@ def _decision(
 
 
 def _styles(tree: Any, recipe: dict[str, Any]) -> list[dict[str, Any]]:
+    """The recipe's styles, its default first and the rest in the data's order."""
     packs = recipe.get("packs") or {}
     supported = packs.get("supported") or packs.get("validated") or list(tree.styles)
+    supported = sorted(supported, key=lambda style_id: style_id != packs.get("default"))
     styles = []
     for style_id in supported:
         style = tree.styles.get(style_id)

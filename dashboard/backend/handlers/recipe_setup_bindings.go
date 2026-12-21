@@ -16,14 +16,16 @@ import (
 
 const (
 	maxBoundModelIDBytes = 256
+	maxBindSlots         = 64
 	recipeSetupTestLanes = 4
 )
 
-// RecipeSetupBindRequest puts a model of a connection in a slot. Facts are
-// for a model the catalog doesn't know: its context window above all, which
-// the Router needs to choose it.
+// RecipeSetupBindRequest puts a model of a connection in a slot, or in each of
+// Slots at once. Facts are for a model the catalog doesn't know: its context
+// window above all, which the Router needs to choose it.
 type RecipeSetupBindRequest struct {
-	Slot       string                  `json:"slot"`
+	Slot       string                  `json:"slot,omitempty"`
+	Slots      []string                `json:"slots,omitempty"`
 	Connection string                  `json:"connection"`
 	Model      string                  `json:"model"`
 	APIFormat  string                  `json:"api_format,omitempty"`
@@ -62,7 +64,7 @@ func (s *RecipeSetupService) Bind(w http.ResponseWriter, r *http.Request) {
 		if docErr != nil {
 			return docErr
 		}
-		slot, slotErr := documentSlot(doc, request.Slot)
+		slots, slotErr := requestedSlots(doc, request)
 		if slotErr != nil {
 			return slotErr
 		}
@@ -74,7 +76,9 @@ func (s *RecipeSetupService) Bind(w http.ResponseWriter, r *http.Request) {
 		if bindErr != nil {
 			return bindErr
 		}
-		d.Recipe(selection.Recipe).Bindings[slot] = binding
+		for _, slot := range slots {
+			d.Recipe(selection.Recipe).Bindings[slot] = binding
+		}
 		return nil
 	})
 	if err != nil {
@@ -132,6 +136,32 @@ func (s *RecipeSetupService) Test(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respond(w, r, selection, draft)
+}
+
+// requestedSlots checks every slot a bind request names, Slot and Slots, before
+// any is bound, and returns each once in <group>.<n> form.
+func requestedSlots(doc *recipesetup.Document, request RecipeSetupBindRequest) ([]string, error) {
+	raw := request.Slots
+	if request.Slot != "" {
+		raw = append([]string{request.Slot}, raw...)
+	}
+	if len(raw) == 0 {
+		return nil, recipeSetupFailure(http.StatusBadRequest, "invalid_slot", "Name the slot to bind.")
+	}
+	if len(raw) > maxBindSlots {
+		return nil, recipeSetupFailure(http.StatusBadRequest, "invalid_slot", fmt.Sprintf("Bind at most %d slots at once.", maxBindSlots))
+	}
+	slots := make([]string, 0, len(raw))
+	for _, candidate := range raw {
+		slot, err := documentSlot(doc, candidate)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(slots, slot) {
+			slots = append(slots, slot)
+		}
+	}
+	return slots, nil
 }
 
 // documentSlot checks that a slot is a position of the document's groups and

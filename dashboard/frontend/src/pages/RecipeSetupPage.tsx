@@ -291,12 +291,7 @@ export default function RecipeSetupPage() {
               </Alert>
             ) : null}
             {step === 0 ? (
-              <RecipeSetupOverviewPanel
-                view={view}
-                apply={apply}
-                onNext={() => goTo(1)}
-                onTryRouting={() => goTo(3)}
-              />
+              <RecipeSetupOverviewPanel view={view} apply={apply} />
             ) : step === 1 ? (
               <RecipeSetupConnectionsPanel
                 view={view}

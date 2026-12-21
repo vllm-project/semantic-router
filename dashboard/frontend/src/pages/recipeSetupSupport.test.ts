@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { RecipeSetupView, SetupDocument } from '../types/recipeSetup'
 import {
+  batchFitIssues,
+  batchOutcome,
   bindingTest,
   capabilityFit,
   completedSteps,
@@ -11,14 +13,18 @@ import {
   formatNames,
   formatTokens,
   modelKeyLabel,
+  modelVendor,
   nextDecisionNeedingModel,
   notOnSourcesLabel,
   positionReason,
   recommendedCoverage,
+  recommendedVendors,
   replacementSlots,
   singleModelDecisions,
   skippedPositions,
   slotLabel,
+  slotName,
+  slotsNeedingModel,
   stillMovingDecisions,
   styleProviders,
 } from './recipeSetupSupport'
@@ -289,6 +295,91 @@ describe('recipe setup support', () => {
     expect(
       positionReason({ slot: 'fast.0', state: 'not_on_source', detail: 'Gateway does not list m' }),
     ).toBe('Gateway does not list m')
+  })
+
+  it('names the vendors a style recommends once each, from their catalog cards', () => {
+    const cards = [
+      {
+        id: 'anthropic/claude-haiku-5.5',
+        publisher: 'Anthropic',
+        presentation: { logo: 'package:anthropic', monogram: 'A', monochrome: true },
+      },
+      {
+        id: 'anthropic/claude-sonnet-5.5',
+        publisher: 'Anthropic',
+        presentation: { logo: 'package:anthropic', monogram: 'A', monochrome: true },
+      },
+      {
+        id: 'google/gemini-4-hydrogen',
+        publisher: 'Google',
+        presentation: { logo: 'package:gemini', monogram: 'G', monochrome: false },
+      },
+    ]
+    expect(recommendedVendors(document, cards)).toEqual([
+      { logo: 'anthropic', name: 'Anthropic' },
+      { logo: 'gemini', name: 'Google' },
+      { logo: 'x', name: 'x' },
+    ])
+    expect(
+      modelVendor('qwen/qwen3.8-27b', [
+        {
+          id: 'qwen/qwen3.8-27b',
+          publisher: 'Alibaba / Qwen',
+          presentation: { logo: 'package:qwen', monogram: 'Q', monochrome: false },
+        },
+      ]),
+    ).toEqual({ logo: 'qwen', name: 'Alibaba' })
+  })
+
+  it('finds the slots that still need a model, and how a batch of them fared', () => {
+    const view = {
+      document,
+      readiness: {
+        groups: [
+          { id: 'fast', live: 0, positions: [{ slot: 'fast.0', state: 'not_on_source' }] },
+          {
+            id: 'general',
+            live: 1,
+            positions: [
+              { slot: 'general.0', state: 'live' },
+              { slot: 'general.1', state: 'unbound' },
+            ],
+          },
+          {
+            id: 'vision',
+            live: 0,
+            positions: [{ slot: 'vision.0', state: 'lacks_capability', missing: ['image_input'] }],
+          },
+        ],
+      },
+    } as unknown as RecipeSetupView
+    expect(slotsNeedingModel(view)).toEqual(['fast.0', 'general.1', 'vision.0'])
+    expect(slotsNeedingModel(view, 'general')).toEqual(['general.1'])
+    expect(slotName(document, 'general.1')).toBe('General · second choice')
+    expect(
+      batchFitIssues(
+        {
+          groups: [
+            ...document.groups,
+            {
+              ...document.groups[2],
+              id: 'pictures',
+              needs: { image_input: true, context_window: 300000 },
+            },
+          ],
+        },
+        ['fast.0', 'pictures.0'],
+        { contextWindow: 262144, tools: true, vision: false },
+      ),
+    ).toEqual([{ slot: 'pictures.0', missing: ['image input', 'context ≥ 300K'] }])
+    expect(batchOutcome(view, ['fast.0', 'general.0', 'general.1', 'vision.0'])).toEqual({
+      live: ['general.0'],
+      pending: ['general.1'],
+      failed: [
+        { slot: 'fast.0', reason: 'its source does not list it' },
+        { slot: 'vision.0', reason: 'lacks image input' },
+      ],
+    })
   })
 
   it('counts the recommended models a source serves, each once', () => {

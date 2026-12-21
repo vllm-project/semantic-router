@@ -1,3 +1,5 @@
+import modelCatalogMetadata from '../modelCatalogMetadata'
+import type { BuiltInModelMetadata } from '../types/modelCatalog'
 import type {
   DecisionReadiness,
   DecisionState,
@@ -127,6 +129,43 @@ export function styleProviders(
       (left, right) =>
         right.positions - left.positions || left.provider.localeCompare(right.provider),
     )
+}
+
+export interface ModelVendor {
+  /** A bundled logo key (modelProviderIconAssets), else the model id's namespace. */
+  logo: string
+  name: string
+}
+
+type VendorCard = Pick<BuiltInModelMetadata, 'id' | 'publisher' | 'presentation'>
+
+/** Who publishes a recommended model, from its catalog card: "Alibaba" for "Alibaba / Qwen". */
+export function modelVendor(
+  model: string,
+  cards: readonly VendorCard[] = modelCatalogMetadata.models,
+): ModelVendor {
+  const card = cards.find((candidate) => candidate.id === model)
+  const namespace = model.split('/')[0]
+  const logo = card?.presentation.logo.startsWith('package:')
+    ? card.presentation.logo.slice('package:'.length)
+    : namespace
+  return { logo, name: card?.publisher.split(' / ')[0] ?? namespace }
+}
+
+/** The vendors of the models a style recommends, once each, in level order. */
+export function recommendedVendors(
+  document: Pick<SetupDocument, 'groups'>,
+  cards: readonly VendorCard[] = modelCatalogMetadata.models,
+): ModelVendor[] {
+  const vendors = new Map<string, ModelVendor>()
+  for (const group of document.groups) {
+    for (const position of group.positions) {
+      if (!position.model) continue
+      const vendor = modelVendor(position.model, cards)
+      if (!vendors.has(vendor.name)) vendors.set(vendor.name, vendor)
+    }
+  }
+  return [...vendors.values()]
 }
 
 /** The latest test of a bound model, if it was tested. */
@@ -292,6 +331,86 @@ export function replacementSlots(
     })
   }
   return slots
+}
+
+const NEEDS_A_MODEL: PositionState[] = ['not_on_source', 'failing', 'lacks_capability']
+
+/**
+ * The slots that still need a model, in the recipe's order: an unbound recommendation, and a bound
+ * model that isn't live because its source doesn't list it, its test failed or it lacks what the
+ * level needs. An optional position, with no recommendation, needs none.
+ */
+export function slotsNeedingModel(
+  view: Pick<RecipeSetupView, 'document' | 'readiness'>,
+  groupId?: string,
+): string[] {
+  const slots: string[] = []
+  for (const group of view.document.groups) {
+    if (groupId && group.id !== groupId) continue
+    const readiness = view.readiness.groups.find((candidate) => candidate.id === group.id)
+    group.positions.forEach((recommendation, index) => {
+      const position = readiness?.positions[index]
+      const state = position?.state ?? 'unbound'
+      if ((state === 'unbound' && recommendation.model) || NEEDS_A_MODEL.includes(state))
+        slots.push(position?.slot ?? `${group.id}.${index}`)
+    })
+  }
+  return slots
+}
+
+/** "General · first choice" for a slot id such as general.0. */
+export function slotName(document: Pick<SetupDocument, 'groups'>, slot: string): string {
+  const [groupId, index] = slot.split('.')
+  const group = document.groups.find((candidate) => candidate.id === groupId)
+  return group ? slotLabel(group, Number(index ?? 0)) : slot
+}
+
+export interface BatchFacts {
+  contextWindow?: number
+  tools: boolean
+  vision: boolean
+}
+
+/** For each slot whose level needs more than the model's facts declare, what it lacks. */
+export function batchFitIssues(
+  document: Pick<SetupDocument, 'groups'>,
+  slots: string[],
+  facts: BatchFacts,
+): Array<{ slot: string; missing: string[] }> {
+  const issues: Array<{ slot: string; missing: string[] }> = []
+  for (const slot of slots) {
+    const needs = document.groups.find((group) => group.id === slot.split('.')[0])?.needs ?? {}
+    const missing = [
+      ...(needs.tools && !facts.tools ? ['tool calls'] : []),
+      ...(needs.image_input && !facts.vision ? ['image input'] : []),
+      ...(needs.context_window && (facts.contextWindow ?? 0) < needs.context_window
+        ? [`context ≥ ${formatTokens(needs.context_window)}`]
+        : []),
+    ]
+    if (missing.length) issues.push({ slot, missing })
+  }
+  return issues
+}
+
+/** Where a batch of slots stands after its bind and test: live, still to test, or why not live. */
+export function batchOutcome(
+  view: Pick<RecipeSetupView, 'readiness'>,
+  slots: string[],
+): { live: string[]; pending: string[]; failed: Array<{ slot: string; reason: string }> } {
+  const positions = view.readiness.groups.flatMap((group) => group.positions)
+  const outcome = {
+    live: [] as string[],
+    pending: [] as string[],
+    failed: [] as Array<{ slot: string; reason: string }>,
+  }
+  for (const slot of slots) {
+    const position = positions.find((candidate) => candidate.slot === slot)
+    if (position?.state === 'live') outcome.live.push(slot)
+    else if (!position || position.state === 'untested' || position.state === 'unbound')
+      outcome.pending.push(slot)
+    else outcome.failed.push({ slot, reason: positionReason(position) })
+  }
+  return outcome
 }
 
 /** "Not on Lab gateway" for one source, "Not on your sources" for several; lowercase starts with "not". */

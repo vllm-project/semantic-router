@@ -256,7 +256,9 @@ export interface RecipeSetupConnectionRequest {
 }
 
 export interface RecipeSetupBindRequest {
-  slot: string
+  slot?: string
+  /** Several slots bound to the same model at once. */
+  slots?: string[]
   connection: string
   model: string
   api_format?: string

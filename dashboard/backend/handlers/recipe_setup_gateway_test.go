@@ -107,13 +107,16 @@ func TestAGatewayThatAnswersEveryNameServesOnlyWhatItLists(t *testing.T) {
 		t.Fatalf("fast.0 = %+v, want not_on_source, answered by the gateway's model", position)
 	}
 
-	// Replaced with the model it lists, vllm-sr/auto: live, and the recipe is
-	// published under its own name only.
+	// Both replaced at once with the model it lists, vllm-sr/auto: live, and the
+	// recipe is published under its own name only.
 	facts := &recipesetup.ModelFacts{ContextWindowSize: 131072, Capabilities: []string{"chat", "tools"}}
+	view = decodeView(t, fixture.call(fixture.service.Bind, http.MethodPost, "/api/setup/recipe/bind", RecipeSetupBindRequest{
+		Slots: []string{"fast.0", "general.0"}, Connection: "gateway", Model: "vllm-sr/auto", Facts: facts,
+	}))
 	for _, slot := range []string{"fast.0", "general.0"} {
-		decodeView(t, fixture.call(fixture.service.Bind, http.MethodPost, "/api/setup/recipe/bind", RecipeSetupBindRequest{
-			Slot: slot, Connection: "gateway", Model: "vllm-sr/auto", Facts: facts,
-		}))
+		if binding := view.Bindings[slot]; binding.Model != "vllm-sr/auto" || binding.Facts.ContextWindowSize != 131072 {
+			t.Fatalf("%s = %+v, want vllm-sr/auto with the facts given", slot, binding)
+		}
 	}
 	view = decodeView(t, fixture.call(fixture.service.Test, http.MethodPost, "/api/setup/recipe/test", RecipeSetupTestRequest{}))
 	if position := slotReadiness(t, view, "fast.0"); position.State != recipesetup.PositionLive || position.AnsweredBy != routingGatewayAnswerer {

@@ -155,17 +155,22 @@ the Dashboard. `vllm-sr serve` prints how many
 decisions need a model and the Dashboard's address, then waits. In the
 Dashboard, after the first administrator:
 
-1. **Connections:** add each place your models come from once: a provider's
-   API, an OpenAI or Anthropic compatible gateway, or vLLM or Ollama on your
-   machines. A key is stored in this instance as a secret; the configuration
-   only refers to it. Each source shows the models it lists, searchable, and
-   how many of the recommended models are among them.
+1. **Connections:** add each place your models come from once: an OpenAI
+   compatible gateway, which the list starts on, a provider's API, an
+   Anthropic compatible gateway, or vLLM or Ollama on your machines. A key is
+   stored in this instance as a secret; the configuration only refers to it.
+   Each source shows the models it lists, searchable, and how many of the
+   recommended models are among them.
 2. **Models:** each level of the recipe, such as Fast, General and Strong,
    lists its positions with the style's recommendation. A recommendation your
    sources list is bound to it; one they don't is marked **Not on this
    source**, and the Models step offers the listed models that meet the
-   level's needs instead. Every bound model gets a real test call: a reply, a
-   tool call where the level needs tools, and an image where it reads images.
+   level's needs instead. One model can fill several positions at once: a
+   level's, every position that still needs a model, or the ones you pick.
+   A model the catalog doesn't know is taken to read 256K tokens, call tools
+   and read images until you change its facts. Every bound model gets a real
+   test call: a reply, a tool call where a level needs tools, and an image
+   where it reads images.
    A model is live only when its source lists it or its reply names it: a
    gateway can answer a name it doesn't serve with a model of its own, and the
    row then says which model answered.

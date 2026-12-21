@@ -9843,10 +9843,16 @@
                   },
                   "slot": {
                     "type": "string"
+                  },
+                  "slots": {
+                    "nullable": true,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [
-                  "slot",
                   "connection",
                   "model"
                 ]

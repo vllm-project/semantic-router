@@ -15,6 +15,7 @@ import type {
   ModelFacts,
   ModelSuggestion,
   PositionReadiness,
+  RecipeSetupBindRequest,
   RecipeSetupView,
   SetupBinding,
   SetupGroup,
@@ -42,6 +43,8 @@ import {
   API_FORMAT_LABELS,
   DECISION_STATE_LABELS,
   POSITION_STATE_LABELS,
+  batchFitIssues,
+  batchOutcome,
   bindingTest,
   capabilityFit,
   decisionTone,
@@ -58,6 +61,8 @@ import {
   replacementSlots,
   singleModelDecisions,
   slotLabel,
+  slotName,
+  slotsNeedingModel,
   stillMovingDecisions,
   type Fit,
   type Tone,
@@ -91,7 +96,12 @@ export function RecipeSetupModelsPanel({
   onAddConnection: () => void
 }) {
   const [tab, setTab] = useState<'level' | 'decision'>('level')
-  const [binding, setBinding] = useState<{ group: SetupGroup; index: number } | null>(null)
+  const [binding, setBinding] = useState<{
+    group: SetupGroup
+    index: number
+    scope?: BindScope
+  } | null>(null)
+  const [batch, setBatch] = useState<{ model: string; slots: string[] } | null>(null)
   const groupRefs = useRef<Record<string, HTMLElement | null>>({})
   const next = nextDecisionNeedingModel(view.readiness.decisions)
 
@@ -173,6 +183,14 @@ export function RecipeSetupModelsPanel({
           </Button>
         </div>
       ) : null}
+      {batch ? (
+        <BatchResult
+          view={view}
+          batch={batch}
+          testing={testing !== null}
+          onDismiss={() => setBatch(null)}
+        />
+      ) : null}
       {replace.length ? (
         <div data-testid="recipe-setup-replace">
           <Alert
@@ -195,14 +213,28 @@ export function RecipeSetupModelsPanel({
             {replace.length === 1 ? 'is' : 'are'}{' '}
             {notOnSourcesLabel(view.connections, { lowercase: true })}. A gateway can still answer a
             name it doesn&apos;t serve with a model of its own, so only listed models go live.
-            Replace each with one your sources list; the sheet suggests the ones that fit.
+            Replace each with one your sources list, or one model for all of them; the sheet
+            suggests the ones that fit.
             <div className="mt-2 flex flex-wrap gap-2">
+              {replace.length > 1 ? (
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    setBinding({ group: replace[0].group, index: replace[0].index, scope: 'needs' })
+                  }
+                  data-testid="recipe-setup-replace-all"
+                >
+                  <Replace />
+                  Replace all {replace.length} with one model
+                </Button>
+              ) : null}
               <Button
                 size="sm"
+                variant={replace.length > 1 ? 'outline' : 'default'}
                 onClick={() => setBinding({ group: replace[0].group, index: replace[0].index })}
                 data-testid="recipe-setup-replace-next"
               >
-                <Replace />
+                {replace.length > 1 ? null : <Replace />}
                 Replace {replace[0].label}
               </Button>
             </div>
@@ -308,16 +340,19 @@ export function RecipeSetupModelsPanel({
 
       {binding ? (
         <BindSheet
-          key={`${binding.group.id}.${binding.index}`}
+          key={`${binding.group.id}.${binding.index}.${binding.scope ?? 'slot'}`}
           view={view}
           group={binding.group}
           index={binding.index}
+          initialScope={binding.scope}
           onClose={() => setBinding(null)}
           onBind={async (request) => {
             const next = await apply(() => bindRecipeSetupSlot(request))
             if (!next) return false
+            const slots = request.slots ?? (request.slot ? [request.slot] : [])
             setBinding(null)
-            void test([request.slot])
+            setBatch(slots.length > 1 ? { model: request.model, slots } : null)
+            void test(slots)
             return true
           }}
         />
@@ -624,24 +659,71 @@ const FORMAT_BY_PROTOCOL: Record<string, string> = {
   'anthropic/messages@1': 'messages',
 }
 
+// What a model the catalog doesn't know is taken to be until someone says otherwise: an agent's
+// model today reads 256K tokens, calls tools and reads images. The test call checks the last two.
+const DEFAULT_CONTEXT_WINDOW = 262144
+
+type BindScope = 'slot' | 'level' | 'needs' | 'choose'
+
+/** How a batch of slots fared: bound, then each slot's checks and its model's test. */
+function BatchResult({
+  view,
+  batch,
+  testing,
+  onDismiss,
+}: {
+  view: RecipeSetupView
+  batch: { model: string; slots: string[] }
+  testing: boolean
+  onDismiss: () => void
+}) {
+  const outcome = batchOutcome(view, batch.slots)
+  const waiting = testing || outcome.pending.length > 0
+  return (
+    <div data-testid="recipe-setup-batch-result">
+      <Alert
+        tone={waiting ? 'info' : outcome.failed.length ? 'warning' : 'success'}
+        title={`${batch.model} in ${batch.slots.length} slots${
+          waiting ? ': testing' : `: ${outcome.live.length} live`
+        }${!waiting && outcome.failed.length ? `, ${outcome.failed.length} not live` : ''}`}
+      >
+        {waiting
+          ? `Checking each slot and testing the model with what they need: ${formatNames(
+              batch.slots.map((slot) => slotName(view.document, slot)),
+              4,
+            )}.`
+          : outcome.failed.length
+            ? outcome.failed
+                .map((item) => `${slotName(view.document, item.slot)}: ${item.reason}`)
+                .join('. ') + '.'
+            : `Every slot is live: ${formatNames(
+                batch.slots.map((slot) => slotName(view.document, slot)),
+                4,
+              )}.`}
+        <div className="mt-2">
+          <Button size="sm" variant="outline" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </div>
+      </Alert>
+    </div>
+  )
+}
+
 function BindSheet({
   view,
   group,
   index,
+  initialScope = 'slot',
   onClose,
   onBind,
 }: {
   view: RecipeSetupView
   group: SetupGroup
   index: number
+  initialScope?: BindScope
   onClose: () => void
-  onBind: (request: {
-    slot: string
-    connection: string
-    model: string
-    api_format?: string
-    facts?: ModelFacts
-  }) => Promise<boolean>
+  onBind: (request: RecipeSetupBindRequest) => Promise<boolean>
 }) {
   const slot = `${group.id}.${index}`
   const recommendation = group.positions[index]
@@ -658,15 +740,22 @@ function BindSheet({
   const [search, setSearch] = useState('')
   const [apiFormat, setApiFormat] = useState(current?.api_format ?? '')
   const [contextWindow, setContextWindow] = useState(
-    String(current?.facts.context_window_size ?? ''),
+    String(current?.facts.context_window_size ?? DEFAULT_CONTEXT_WINDOW),
   )
-  const [tools, setTools] = useState(
-    current?.facts.capabilities?.includes('tools') ?? group.needs.tools ?? false,
-  )
-  const [vision, setVision] = useState(
-    current?.facts.capabilities?.includes('vision') ?? group.needs.image_input ?? false,
-  )
+  const [tools, setTools] = useState(current?.facts.capabilities?.includes('tools') ?? true)
+  const [vision, setVision] = useState(current?.facts.capabilities?.includes('vision') ?? true)
   const [saving, setSaving] = useState(false)
+  const needing = slotsNeedingModel(view)
+  const scopes: Record<Exclude<BindScope, 'choose'>, string[]> = {
+    slot: [slot],
+    level: [...new Set([slot, ...needing.filter((other) => other.startsWith(`${group.id}.`))])],
+    needs: [...new Set([slot, ...needing])],
+  }
+  const [scope, setScope] = useState<BindScope>(initialScope)
+  const [chosenSlots, setChosenSlots] = useState<string[]>(
+    scopes[initialScope === 'choose' ? 'needs' : initialScope],
+  )
+  const targets = scope === 'choose' ? chosenSlots : scopes[scope]
   const preset = modelProviderCatalog.find((provider) => provider.id === connection?.provider)
   const formats = (preset?.protocols ?? [])
     .map((protocol) => FORMAT_BY_PROTOCOL[protocol])
@@ -697,16 +786,32 @@ function BindSheet({
       view.connections.find((candidate) => candidate.id === connectionChoice)?.model_context?.[
         modelChoice
       ]
-    if (window) setContextWindow(String(window))
+    setContextWindow(String(window ?? DEFAULT_CONTEXT_WINDOW))
   }
 
+  const cardFacts = chosen?.facts ?? (current?.model === model ? current.facts : undefined)
+  const fitIssues =
+    targets.length > 1 && model.trim()
+      ? batchFitIssues(
+          view.document,
+          targets,
+          carded
+            ? {
+                contextWindow: cardFacts?.context_window_size,
+                tools: Boolean(cardFacts?.capabilities?.includes('tools')),
+                vision: Boolean(cardFacts?.capabilities?.includes('vision')),
+              }
+            : { contextWindow: Number(contextWindow || listedContext || 0), tools, vision },
+        )
+      : []
+
   const bind = async () => {
-    if (!connectionId || !model.trim()) return
+    if (!connectionId || !model.trim() || targets.length === 0) return
     setSaving(true)
     const window = Number(contextWindow || listedContext || 0)
     const capabilities = ['chat', ...(tools ? ['tools'] : []), ...(vision ? ['vision'] : [])]
     await onBind({
-      slot,
+      ...(targets.length > 1 ? { slots: targets } : { slot: targets[0] }),
       connection: connectionId,
       model: model.trim(),
       api_format: apiFormat || undefined,
@@ -871,6 +976,17 @@ function BindSheet({
             </div>
           ) : null}
         </section>
+        <SlotScope
+          view={view}
+          group={group}
+          slot={slot}
+          scope={scope}
+          scopes={scopes}
+          chosen={chosenSlots}
+          issues={fitIssues}
+          onScope={setScope}
+          onChosen={setChosenSlots}
+        />
         {model.trim() ? (
           carded ? (
             <p className="rounded-lg bg-surface-subtle px-3 py-2 text-xs text-muted-foreground">
@@ -906,14 +1022,153 @@ function BindSheet({
         </Button>
         <Button
           onClick={() => void bind()}
-          disabled={!connectionId || !model.trim() || saving}
+          disabled={!connectionId || !model.trim() || saving || targets.length === 0}
           data-testid="recipe-setup-bind"
         >
           {saving ? <Loader2 className="animate-spin" /> : null}
-          Use this model and test it
+          {targets.length > 1
+            ? `Use it in ${targets.length} slots and test`
+            : 'Use this model and test it'}
         </Button>
       </DetailSheetFooter>
     </DetailSheet>
+  )
+}
+
+/** Which slots the model goes to: this one, its level's or every one that needs a model, or a choice. */
+function SlotScope({
+  view,
+  group,
+  slot,
+  scope,
+  scopes,
+  chosen,
+  issues,
+  onScope,
+  onChosen,
+}: {
+  view: RecipeSetupView
+  group: SetupGroup
+  slot: string
+  scope: BindScope
+  scopes: Record<Exclude<BindScope, 'choose'>, string[]>
+  chosen: string[]
+  issues: Array<{ slot: string; missing: string[] }>
+  onScope: (scope: BindScope) => void
+  onChosen: (slots: string[]) => void
+}) {
+  const options: Array<{ value: BindScope; label: string; hint: string }> = [
+    {
+      value: 'slot',
+      label: `Only ${slotLabel(group, Number(slot.split('.')[1]))}`,
+      hint: '1 slot',
+    },
+    ...(scopes.level.length > 1
+      ? [
+          {
+            value: 'level' as const,
+            label: `${group.title}'s slots that need a model`,
+            hint: `${scopes.level.length} slots`,
+          },
+        ]
+      : []),
+    ...(scopes.needs.length > scopes.level.length
+      ? [
+          {
+            value: 'needs' as const,
+            label: 'Every slot that needs a model',
+            hint: `${scopes.needs.length} slots`,
+          },
+        ]
+      : []),
+    {
+      value: 'choose',
+      label: 'Choose slots',
+      hint: scope === 'choose' ? `${chosen.length} chosen` : '',
+    },
+  ]
+  const rows = view.document.groups.flatMap((candidate) => {
+    const readiness = view.readiness.groups.find((item) => item.id === candidate.id)
+    return candidate.positions.map((_, position) => ({
+      slot: readiness?.positions[position]?.slot ?? `${candidate.id}.${position}`,
+      label: slotLabel(candidate, position),
+      state: readiness?.positions[position]?.state ?? 'unbound',
+    }))
+  })
+  return (
+    <section aria-labelledby="bind-scope" data-testid="bind-scope">
+      <h4 id="bind-scope" className="text-sm font-medium">
+        Use it for
+      </h4>
+      <div className="mt-2 grid gap-1.5" role="radiogroup" aria-labelledby="bind-scope">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={scope === option.value}
+            onClick={() => onScope(option.value)}
+            className={cn(
+              'flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors',
+              scope === option.value
+                ? 'border-primary bg-primary-soft'
+                : 'border-border hover:bg-accent/50',
+            )}
+          >
+            <span
+              className={cn(
+                'grid size-4 shrink-0 place-items-center rounded-full border',
+                scope === option.value ? 'border-primary' : 'border-input',
+              )}
+              aria-hidden="true"
+            >
+              {scope === option.value ? <span className="size-2 rounded-full bg-primary" /> : null}
+            </span>
+            <span className="min-w-0 flex-1 truncate">{option.label}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{option.hint}</span>
+          </button>
+        ))}
+      </div>
+      {scope === 'choose' ? (
+        <ul
+          className="mt-2 max-h-48 divide-y divide-border overflow-y-auto rounded-lg border border-border"
+          aria-label="Slots"
+        >
+          {rows.map((row) => (
+            <li key={row.slot}>
+              <label className="flex items-center gap-2.5 px-3 py-1.5 text-sm">
+                <Checkbox
+                  checked={chosen.includes(row.slot)}
+                  onCheckedChange={(checked) =>
+                    onChosen(
+                      checked === true
+                        ? [...chosen, row.slot]
+                        : chosen.filter((other) => other !== row.slot),
+                    )
+                  }
+                  aria-label={row.label}
+                />
+                <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                <Badge size="sm" tone={toneToBadge(positionTone(row.state))}>
+                  {POSITION_STATE_LABELS[row.state]}
+                </Badge>
+              </label>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {issues.length ? (
+        <p className="mt-2 text-xs text-warning-foreground" data-testid="bind-scope-issues">
+          {issues
+            .map(
+              (issue) =>
+                `${slotName(view.document, issue.slot)} needs ${issue.missing.join(' and ')}`,
+            )
+            .join('; ')}
+          , which the model&apos;s facts don&apos;t declare.
+        </p>
+      ) : null}
+    </section>
   )
 }
 

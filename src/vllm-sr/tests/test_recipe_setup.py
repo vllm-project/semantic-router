@@ -13,6 +13,7 @@ from cli.main import main
 from cli.recipe_setup import (
     RecipeSetup,
     RecipeSource,
+    _styles,
     bind_running_config,
     clear_marker,
     has_bound_model,
@@ -140,6 +141,19 @@ def test_the_setup_document_names_every_step_by_a_group_it_lists(setup, source):
         "facts"
     ), "a recommendation carries its card's facts"
     assert document["recipe"]["model_names"][1] == "vllm-sr/auto"
+
+
+def test_the_recipes_default_style_comes_first_whatever_the_datas_order():
+    ids = ("closed-models", "open-weights", "hybrid-ai")
+    tree = SimpleNamespace(
+        styles={style: {"id": style, "title": style} for style in ids}
+    )
+    recipe = {"packs": {"default": "open-weights", "supported": list(ids)}}
+    assert [style["id"] for style in _styles(tree, recipe)] == [
+        "open-weights",
+        "closed-models",
+        "hybrid-ai",
+    ]
 
 
 def test_switching_the_style_changes_the_recommendations(setup, source):
