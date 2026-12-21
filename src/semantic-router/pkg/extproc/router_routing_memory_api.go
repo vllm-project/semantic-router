@@ -468,13 +468,14 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 		summary.CostUSD.AlwaysKeep += turn.Counterfactual.AlwaysKeep.Cost
 		summary.Requests += turn.Requests
 		for _, record := range group {
-			read, write := replayTokens(record.CachedPromptTokens), replayTokens(record.CacheWriteTokens)
-			summary.Cache.ReadTokens += read
-			summary.Cache.WriteTokens += write
 			if record.FromCache {
-				// The hit made no provider call, so it saved nothing either.
+				// The hit made no provider call: it neither read nor saved a
+				// provider cache.
 				continue
 			}
+			read := replayTokens(record.CachedPromptTokens)
+			summary.Cache.ReadTokens += read
+			summary.Cache.WriteTokens += replayTokens(record.CacheWriteTokens)
 			pricing := r.sessionTurnPricing(record.SelectedModel)
 			summary.Cache.SavingsUSD += float64(read) * (pricing.PromptPer1M - pricing.CachedInputPer1M) / 1e6
 		}
