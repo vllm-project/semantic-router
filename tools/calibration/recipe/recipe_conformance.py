@@ -27,11 +27,10 @@ from recipe_conformance_report import (
 from recipe_conformance_runtime import (
     bind_runtime_entrypoints,
     management_auth_bindings,
-    prepare_builtin_runtime,
-    verify_composed_policy,
     with_runtime_preview_budget,
 )
 from recipe_conformance_sources import (
+    RECIPE_BUNDLES_SUBDIR,
     discover_recipe_sources,
     discover_source_inventories,
     matrix_payload,
@@ -62,7 +61,8 @@ from router_calibration_support import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RECIPE_ROOT = REPO_ROOT / "config" / "recipes"
+# The routing recipes, as make recipes-bundles composes them.
+DEFAULT_RECIPE_ROOT = REPO_ROOT / RECIPE_BUNDLES_SUBDIR
 DEFAULT_REPORT_ROOT = REPO_ROOT / ".agent-harness" / "recipe-conformance"
 REQUIRED_RECIPE_FILES = frozenset(
     {"README.md", "config.yaml", "metadata.yaml", "probes.yaml", "recipe.dsl"}
@@ -232,13 +232,24 @@ def is_portable_bundle(config: dict[str, Any]) -> bool:
     return bool(config.get("recipes")) and "providers" not in config
 
 
+def config_default_recipe(config: dict[str, Any]) -> str:
+    # The Router's loader makes the default entrypoint's recipe the default one.
+    for raw_entrypoint in _sequence(config.get("entrypoints")):
+        entrypoint = _mapping(raw_entrypoint)
+        recipe = str(entrypoint.get("recipe") or "").strip()
+        if entrypoint.get("default") is True and recipe:
+            return recipe
+    return "default"
+
+
 def config_auto_entrypoints(config: dict[str, Any]) -> tuple[str, ...]:
     if is_portable_bundle(config):
         return ()
+    default_recipe = config_default_recipe(config)
     mappings = [
         entry
         for entry in _sequence(config.get("entrypoints"))
-        if _mapping(entry).get("recipe") == "default"
+        if _mapping(entry).get("recipe") == default_recipe
     ]
     if not mappings:
         return DEFAULT_AUTO_ENTRYPOINTS
@@ -267,7 +278,9 @@ def config_named_entrypoints(config: dict[str, Any]) -> dict[str, str]:
 def config_entrypoints(config: dict[str, Any]) -> dict[str, str]:
     if is_portable_bundle(config):
         return {}
-    result = dict.fromkeys(config_auto_entrypoints(config), "default")
+    result = dict.fromkeys(
+        config_auto_entrypoints(config), config_default_recipe(config)
+    )
     for model_name, recipe in config_named_entrypoints(config).items():
         existing = result.get(model_name)
         if existing is not None and existing != recipe:
@@ -285,15 +298,16 @@ def bind_default_entrypoints(
     auto_entrypoints = config_auto_entrypoints(config)
     if not auto_entrypoints:
         return probes
+    default_recipe = config_default_recipe(config)
     bound: list[Probe] = []
     default_probe_index = 0
     for probe in probes:
-        recipe = probe.expected_recipe or "default"
-        if probe.model is not None or recipe != "default":
+        recipe = probe.expected_recipe or default_recipe
+        if probe.model is not None or recipe != default_recipe:
             bound.append(probe)
             continue
         model = auto_entrypoints[default_probe_index % len(auto_entrypoints)]
-        bound.append(replace(probe, model=model))
+        bound.append(replace(probe, model=model, expected_recipe=recipe))
         default_probe_index += 1
     return bound
 
@@ -794,15 +808,14 @@ def command_prepare_runtime(args: argparse.Namespace) -> int:
     authored = load_yaml_mapping(recipe_path / "config.yaml")
     manifest, _probes = load_probe_manifest(recipe_path / "probes.yaml")
     if is_portable_bundle(authored):
-        composed = prepare_builtin_runtime(
-            recipe_path, args.config, REPO_ROOT, manifest
+        raise ValueError(
+            f"{recipe_path} binds no models; live conformance runs a bundle's own"
+            " providers"
         )
-        verify_composed_policy(authored, composed, manifest)
-    else:
-        prepared = with_runtime_preview_budget(authored, manifest)
-        args.config.parent.mkdir(parents=True, exist_ok=True)
-        with args.config.open("x", encoding="utf-8") as output:
-            yaml.safe_dump(prepared, output, sort_keys=False)
+    prepared = with_runtime_preview_budget(authored, manifest)
+    args.config.parent.mkdir(parents=True, exist_ok=True)
+    with args.config.open("x", encoding="utf-8") as output:
+        yaml.safe_dump(prepared, output, sort_keys=False)
     return 0
 
 

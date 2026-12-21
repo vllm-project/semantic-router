@@ -31,10 +31,12 @@ def validate_model_resource_layout(
     repo_root = repo_root.resolve()
     model_root = _resource_directory(manifest, source_root, "models")
     if not model_root.is_dir():
+        raise CatalogBuildError("resources.models must be a directory holding single/")
+    if (model_root / "virtual").exists():
         raise CatalogBuildError(
-            "resources.models must be a directory partitioned into single and virtual"
+            "resources.models/virtual is gone: the virtual models come from recipes/"
         )
-    expected_kinds = {"single": "physical", "virtual": "virtual"}
+    expected_kinds = {"single": "physical"}
     physical_creator_files: dict[str, Path] = {}
     for partition, expected_kind in expected_kinds.items():
         partition_root = model_root / partition
@@ -78,7 +80,7 @@ def validate_model_resource_layout(
     ]
     if misplaced:
         raise CatalogBuildError(
-            "model resources must live directly under models/single or models/virtual: "
+            "model resources must live directly under models/single: "
             + ", ".join(str(path.relative_to(repo_root)) for path in sorted(misplaced))
         )
 
@@ -88,7 +90,7 @@ def _model_resource_locations(
 ) -> dict[str, tuple[str, str]]:
     model_root = _resource_directory(manifest, source_root, "models")
     locations: dict[str, tuple[str, str]] = {}
-    for partition in ("single", "virtual"):
+    for partition in ("single",):
         for path in sorted((model_root / partition).glob("*.yaml")):
             raw = _load_yaml(path)
             documents = raw if isinstance(raw, list) else [raw]
