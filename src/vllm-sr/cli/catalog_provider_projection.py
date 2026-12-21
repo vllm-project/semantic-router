@@ -34,12 +34,16 @@ _API_FORMAT_TO_PROTOCOL = {
     "responses": "openai/responses@1",
     "messages": "anthropic/messages@1",
     "images": "openai/images@1",
+    "image_edits": "openai/images@1",
     "speech": "openai/audio-speech@1",
     "systemone": "vllm-sr/systemone@1",
 }
-_PROTOCOL_TO_API_FORMAT = {
-    protocol: api_format for api_format, protocol in _API_FORMAT_TO_PROTOCOL.items()
-}
+# Two api formats may share one protocol (images and image_edits ride
+# openai/images@1); the first spelling declared is the one a protocol projects
+# back to, and every spelling is accepted going in.
+_PROTOCOL_TO_API_FORMAT: dict[str, str] = {}
+for _api_format, _protocol in _API_FORMAT_TO_PROTOCOL.items():
+    _PROTOCOL_TO_API_FORMAT.setdefault(_protocol, _api_format)
 _PROVIDER_MODEL_ID_KIND_DEPLOYMENT_NAME = "deployment_name"
 _ENDPOINT_TEMPLATE_TOKEN = re.compile(
     r"\{\{[A-Za-z_][A-Za-z0-9_.-]*\}\}|\$\{[A-Za-z_][A-Za-z0-9_]*\}"
@@ -515,7 +519,7 @@ def _protocol_for_api_format(api_format: str, path: str) -> str:
     if protocol is None:
         raise CatalogProviderProjectionError(
             f"{path}.api_format {api_format!r} is unsupported; use chat_completions, "
-            "responses, messages, images, speech or systemone (openai and anthropic are "
+            "responses, messages, images, image_edits, speech or systemone (openai and anthropic are "
             "aliases of chat_completions and messages)"
         )
     return protocol
