@@ -3,8 +3,8 @@
 This record measures how long `vllm-sr/d3-mini`'s decision takes on a CPU for
 each of the routing recipes' instructions, with the questions the recipes ask:
 the Agent turn reading judgment set, six choice questions per instruction in one
-System One call (`recipes/judgments/agent-turn-reading`). It also checks how
-faster models decide the same probes.
+System One call (`recipes/judgments/agent-turn-reading`). It also times faster
+models on the same probes.
 
 - **Date:** 2026-12-20.
 - **Device:** 64 CPUs of a two-socket AMD EPYC 9575F (Zen 5) host with 160
@@ -44,15 +44,14 @@ Each model below was composed for CPU in place of d3-mini and ran the same 193
 probes. The four ran side by side on the host, so their times are longer than
 each would take alone.
 
-| Model | Parameters | Probes as expected | p50 | p95 |
-| --- | ---: | ---: | ---: | ---: |
-| d3-lite | 0.85B | 145 / 193 | 3.8 s | 6.5 s |
-| vela3.1-fast | 1.9B | 134 / 193 | 3.7 s | 8.1 s |
-| d3-nano | 2.2B | 116 / 193 | 4.8 s | 10.6 s |
-| vela3-fast | 1.5B | 101 / 193 | 3.6 s | 8.0 s |
+| Model | Parameters | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| d3-lite | 0.85B | 3.8 s | 6.5 s |
+| vela3.1-fast | 1.9B | 3.7 s | 8.1 s |
+| d3-nano | 2.2B | 4.8 s | 10.6 s |
+| vela3-fast | 1.5B | 3.6 s | 8.0 s |
 
-None of them routes every probe as d3-mini does. The probes are written against
-d3-mini, their reader, and check the recipes' rules; they don't rank decision
-models.
-vela3.1-fast, the recipes' default on a CPU, measured alone:
+The probes are written against d3-mini, their reader, and check the recipes'
+rules; they don't rank decision models. vela3.1-fast, the recipes' default on a
+CPU, measured alone:
 [cpu-vela3.1-fast-routing-recipes.md](cpu-vela3.1-fast-routing-recipes.md).
