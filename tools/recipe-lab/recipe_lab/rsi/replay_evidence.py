@@ -65,6 +65,11 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
         }
         if is_served:
             item["outcome"] = verdict
+            # what the answering model's record measured
+            if rec.get("duration_ms"):
+                item["latency_ms"] = float(rec["duration_ms"])
+            if rec.get("response_status"):
+                item["error"] = float(int(rec["response_status"]) >= 500)
         items.append(item)
     return items
 

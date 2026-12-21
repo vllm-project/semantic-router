@@ -540,6 +540,7 @@ class CaseResult:
     latency_ms: float = 0.0
     model: str = ""
     group: str = ""
+    error: float = 0.0  # 1 when the request failed, a rate when estimated
 
 
 @dataclass

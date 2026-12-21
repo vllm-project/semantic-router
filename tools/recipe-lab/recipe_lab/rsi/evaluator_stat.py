@@ -185,6 +185,7 @@ class StatisticalReplayEvaluator:
                 "base_quality": base_sum["quality"],
                 "base_cost": base_sum["cost"],
                 "base_p95_ms": base_sum.get("p95_ms", 0.0),
+                "base_error_rate": base_sum.get("error_rate", 0.0),
                 "dq": q_ci.mean,
                 "dq_lo": q_ci.lo,
                 "cost_gain": cost_ci.mean,

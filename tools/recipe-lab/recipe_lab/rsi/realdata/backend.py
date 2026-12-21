@@ -324,6 +324,8 @@ class RouterBenchBackend:
             dom = self.uni.domain[rows]
             names = self.uni.models
             doms = self.uni.domains
+            err_mat = getattr(self.uni, "error", None)
+            err = err_mat[rows, served] if err_mat is not None else np.zeros(len(rows))
             self._cache[ck] = [
                 CaseResult(
                     f"{split}{tag}-{k}-{int(r)}",
@@ -332,9 +334,10 @@ class RouterBenchBackend:
                     float(lt),
                     names[int(j)],
                     doms[int(d)],
+                    float(e),
                 )
-                for k, (r, j, s, c, d, lt) in enumerate(
-                    zip(rows, served, spend, corr, dom, lat)
+                for k, (r, j, s, c, d, lt, e) in enumerate(
+                    zip(rows, served, spend, corr, dom, lat, err)
                 )
             ]
             while len(self._cache) > self.cache_size:

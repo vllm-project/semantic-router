@@ -6,9 +6,13 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab.rsi.adapters_builtin import MemoryEvidence, StaticInventory
+from recipe_lab.rsi.adapters_builtin import (
+    MemoryEvidence,
+    PassThroughEvaluator,
+    StaticInventory,
+)
 from recipe_lab.rsi.graduation import GraduationState, check_graduation
-from recipe_lab.rsi.models import AutonomyMode, IntentSpec
+from recipe_lab.rsi.models import AutonomyMode, IntentSpec, VerdictResult
 from recipe_lab.rsi.monitors import check_canary_monitors
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.seed_import import approve_and_stage
@@ -182,3 +186,75 @@ def test_promote_path_with_graduation(tmp_path: Path):
     # With PassThroughEvaluator canary metrics are healthy -> promoted likely
     if result.status == "promoted":
         assert result.promotion and result.promotion.get("version_id")
+
+
+class _Measured(PassThroughEvaluator):
+    """Passes every tier, measuring the given quality, or fails replay."""
+
+    def __init__(self, quality=0.9, fail_replay=False):
+        self.quality, self.fail_replay = quality, fail_replay
+
+    def evaluate(self, candidate, tiers, baseline, goal):
+        out = super().evaluate(candidate, tiers, baseline, goal)
+        for v in out:
+            v.metrics["quality"] = self.quality
+            if self.fail_replay and v.tier == "replay":
+                v.result = VerdictResult.FAIL
+        return [v for v in out if v.tier != "canary"]
+
+
+def _auto(tmp_path, evaluator, mode="auto"):
+    evidence = MemoryEvidence(
+        [{"outcome": "overprovisioned"} for _ in range(5)]
+        + [{"outcome": "good_fit"} for _ in range(2)]
+    )
+    zero = {"require_shadow_days": 0, "require_canary_successes": 0}
+    return RSIOrchestrator(
+        intent=_intent(autonomy={"mode": mode, "graduation": zero}),
+        workdir=tmp_path,
+        inventory=StaticInventory(["qwen/3b", "qwen/7b", "qwen/14b", "qwen/32b"]),
+        evidence=evidence,
+        evaluator=evaluator,
+    )
+
+
+def test_promotion_monitors_what_was_measured_without_a_canary(tmp_path: Path):
+    """No canary verdict: the monitors compare the baseline with what replay
+    measured (quality 0.80 against 0.88), not with a stand-in quality of 0.9."""
+    orch = _auto(tmp_path, _Measured(quality=0.80))
+    result = orch.run_once()
+    assert result.status == "canary_failed", result.status
+    assert "quality_drop" in result.detail
+
+
+def test_the_monitors_compare_with_the_baseline_of_the_same_draw(tmp_path: Path):
+    """Replay measured the active version at 0.75 beside the candidate's 0.76:
+    the candidate is not compared with a stand-in baseline of 0.88."""
+
+    class Paired(_Measured):
+        def evaluate(self, candidate, tiers, baseline, goal):
+            out = super().evaluate(candidate, tiers, baseline, goal)
+            for v in out:
+                v.metrics.update(
+                    base_quality=0.75,
+                    base_cost=0.05,
+                    base_p95_ms=800.0,
+                    base_error_rate=0.01,
+                )
+            return out
+
+    result = _auto(tmp_path, Paired(quality=0.76)).run_once()
+    assert result.status == "promoted", (result.status, result.detail)
+
+
+def test_approval_promotes_only_what_passes_again(tmp_path: Path):
+    orch = _auto(tmp_path, _Measured(), mode="propose")
+    proposed = orch.run_once()
+    assert proposed.status == "proposed"
+    before = orch.versions.get_active().id
+    applied = len(orch.actuator.apply_calls)
+    orch.evaluator = _Measured(fail_replay=True)
+    result = orch.approve(proposed.promotion["candidate_id"])
+    assert result.status == "rejected"
+    assert orch.versions.get_active().id == before
+    assert len(orch.actuator.apply_calls) == applied

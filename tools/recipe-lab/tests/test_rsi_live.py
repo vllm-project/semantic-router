@@ -504,3 +504,118 @@ def test_feasible_best_ignores_inconclusive():
         ),
     ]
     assert feasible_best([c], vs_fail, goal) is None
+
+
+def test_a_validate_pass_alone_is_not_feasible():
+    """Replay could not tell, so nothing measured the candidate: its validate
+    PASS checks the document's shape and leaves every metric unchecked."""
+    from recipe_lab.rsi.models import (
+        AutonomyMode,
+        Candidate,
+        ResolvedGoal,
+        Verdict,
+        VerdictResult,
+    )
+    from recipe_lab.rsi.registry import feasible_best
+
+    goal = ResolvedGoal(
+        intent_name="t",
+        profile="cost_saver",
+        autonomy=AutonomyMode.AUTO,
+        constraints={},
+        objectives={},
+        inventory_digest="",
+    )
+    c = Candidate(
+        id="c1",
+        parent_version="v0",
+        proposer="x",
+        change_summary="x",
+        config_digest="d",
+    )
+    vs = [
+        Verdict(id="v1", candidate_id="c1", tier="validate", result=VerdictResult.PASS),
+        Verdict(
+            id="v2", candidate_id="c1", tier="replay", result=VerdictResult.INCONCLUSIVE
+        ),
+    ]
+    assert feasible_best([c], vs, goal) is None
+    # a canary that measured no error rate leaves replay's 25 % of 5xx standing
+    failing = {"quality": 0.9, "cost": 0.1, "error_rate": 0.25, "improvement": 1.0}
+    vs = [
+        Verdict(
+            id="v3",
+            candidate_id="c1",
+            tier="replay",
+            result=VerdictResult.PASS,
+            metrics=failing,
+        ),
+        Verdict(
+            id="v4",
+            candidate_id="c1",
+            tier="canary",
+            result=VerdictResult.PASS,
+            metrics={"quality": 0.9, "improvement": 1.0},
+        ),
+    ]
+    assert feasible_best([c], vs, goal) is None
+
+
+def test_replay_carries_the_served_models_latency_and_errors():
+    """A record's duration and its 5xx status reach the scored cases, so the p95
+    and error-rate caps check what the Router measured."""
+    from recipe_lab.rsi.evolve.objective import summarize
+    from recipe_lab.rsi.realdata.backend import RouterBenchBackend
+
+    recs = []
+    for i in range(400):
+        failed = i % 5 == 0
+        recs.append(
+            {
+                "id": f"r{i}",
+                "decision": "default",
+                "selected_model": "cheap",
+                "actual_cost": 0.001,
+                "duration_ms": 1200 + i,
+                "response_status": 502 if failed else 200,
+                "signals": {"domain": ["math"]},
+                "outcomes": [
+                    {"target": "model", "target_ref": "cheap", "verdict": "good_fit"}
+                ],
+            }
+        )
+    items = [it for r in recs for it in record_items(r)]
+    assert items[0]["latency_ms"] == 1200.0 and items[0]["error"] == 1.0
+    uni = build_records_universe(items, ["cheap"])
+    backend = RouterBenchBackend(uni, n_calib=60, n_dev=60, n_live=60)
+    doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "default", "modelRefs": [{"model": "cheap"}]}],
+            }
+        ]
+    }
+    m = summarize(backend.run(doc, "dev"))
+    assert m["p95_ms"] >= 1200.0
+    assert 0.1 < m["error_rate"] < 0.3
+
+
+def test_the_archive_keeps_what_the_caps_read():
+    """The live loop reads replay through its archive, which keeps the
+    duration and status of each record, and a record without a status counts
+    no failure."""
+    from recipe_lab.rsi.live.archive import slim
+
+    rec = {
+        "id": "r1",
+        "selected_model": "cheap",
+        "actual_cost": 0.001,
+        "duration_ms": 900,
+        "response_status": 503,
+        "outcomes": [{"target": "model", "target_ref": "cheap", "verdict": "failed"}],
+    }
+    (item,) = record_items(slim(rec))
+    assert item["latency_ms"] == 900.0 and item["error"] == 1.0
+    (bare,) = record_items({**rec, "response_status": None})
+    assert "error" not in bare
