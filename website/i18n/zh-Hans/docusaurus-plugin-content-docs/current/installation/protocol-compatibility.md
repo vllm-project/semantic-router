@@ -5,7 +5,7 @@ description: 将面向客户端的推理 API 与受支持的后端模型协议�
 translation:
   source_commit: "176c0d2738d26dccc01f549db1b8e4fc284e4ddd"
   source_file: "docs/installation/protocol-compatibility.md"
-  outdated: false
+  outdated: true
 ---
 
 # 协议兼容性矩阵

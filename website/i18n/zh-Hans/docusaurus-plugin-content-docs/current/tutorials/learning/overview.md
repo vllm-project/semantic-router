@@ -3,7 +3,7 @@ is_mtpe: false
 translation:
   source_commit: "1d0cf50836e65781e08bbb4c2c6c4d9ec5c83929"
   source_file: "docs/tutorials/learning/overview.md"
-  outdated: false
+  outdated: true
 ---
 
 # 路由学习

@@ -7,7 +7,7 @@ is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/system-one/get-started/concepts.md"
-  outdated: false
+  outdated: true
 ---
 
 # System One 概念 {#system-one-concepts}

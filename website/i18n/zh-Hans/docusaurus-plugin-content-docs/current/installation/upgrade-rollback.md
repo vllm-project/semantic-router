@@ -4,7 +4,7 @@ sidebar_position: 10
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/installation/upgrade-rollback.md"
-  outdated: false
+  outdated: true
 ---
 
 # 升级与回滚

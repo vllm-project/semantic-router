@@ -3,7 +3,7 @@ is_mtpe: false
 translation:
   source_commit: "0873f2c7f01781223836e24da8446006b636115e"
   source_file: "docs/tutorials/global/stores-and-tools.md"
-  outdated: false
+  outdated: true
 ---
 
 # 存储与工具

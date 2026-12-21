@@ -3,7 +3,7 @@ is_mtpe: false
 translation:
   source_commit: "588a18598de17d0ae446c10c65bc5ba283cf10ec"
   source_file: "docs/tutorials/learning/session-memory.md"
-  outdated: false
+  outdated: true
 ---
 
 # 会话路由记忆 {#session-routing-memory}
