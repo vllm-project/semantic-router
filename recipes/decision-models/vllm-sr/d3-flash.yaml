@@ -1,0 +1,65 @@
+# The d3-flash decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
+# build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
+meta:
+  title: d3-flash
+  slug: d3-flash
+  provider: vLLM Semantic Router
+  description: A 9B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-flash.
+  date_added: '2026-10-10'
+  date_updated: '2026-12-21'
+  tasks:
+  - decision
+  hardware:
+    cpu: verified
+    amd: verified
+    nvidia: unverified
+model:
+  model_id: vllm-sr/d3-flash
+  family: decision-3
+  install:
+    docker:
+      image: ghcr.io/vllm-project/semantic-router/vllm-sr
+    pip:
+      command: pip install vllm-sr
+serving:
+  cpu:
+    args:
+    - --platform
+    - cpu
+  amd:
+    args:
+    - --platform
+    - rocm
+    device: rocm:0
+    replicas: true
+    validated_on:
+    - mi300x
+    - mi325x
+  nvidia:
+    args:
+    - --platform
+    - cuda
+    device: cuda:0
+    replicas: true
+variants:
+  default:
+    precision: bf16
+records:
+- source: src/model-runtime/docs/records/decision3-parity.md
+  platforms:
+  - cpu
+  - amd
+  hardware:
+  - cpu
+  - mi325x
+- source: src/model-runtime/docs/records/decision3-graphs.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x

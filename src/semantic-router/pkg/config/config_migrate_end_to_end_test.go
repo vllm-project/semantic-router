@@ -27,8 +27,7 @@ var migrateMaintainedDirs = slices.Concat(maintainedConfigDirs, []string{
 // migrateUnmaintainedDirs hold configurations that are no standalone
 // configuration of this release, by why.
 var migrateUnmaintainedDirs = map[string]string{
-	"config/fragments":             "pieces of a configuration; the docs tests merge them where the pages show them",
-	"config/recipes/built-in/v0.4": "the recipe bundle the 0.4 CLI installs, in config v0.3",
+	"config/fragments": "pieces of a configuration; the docs tests merge them where the pages show them",
 }
 
 // The end-to-end migrate test: one migrate pass over every configuration the

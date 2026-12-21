@@ -7,8 +7,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 import test_schedule
+import test_window_action
 from recipe_lab import loop
-from recipe_lab.search import control_map, search_tree
+from recipe_lab.actions.window_action import apply_window
+from recipe_lab.search import allocator, control_map, search_tree
 
 
 class SearchTreeTest(unittest.TestCase):
@@ -208,6 +210,8 @@ class SearchTreeTest(unittest.TestCase):
         }
         stub = SimpleNamespace(
             verify=lambda row: None,
+            verify_evidence=lambda row: None,
+            history_warnings=lambda row: [],
             released_assignments=lambda ledger, paths: set(),
             check_visible=lambda rows, released: None,
             baseline_config=lambda row: {},
@@ -289,6 +293,42 @@ class SearchTreeTest(unittest.TestCase):
                     search_tree._space_target(self.f.card, card, action),
                     (family, class_id),
                 )
+
+    def test_native_window_and_condition_cards_recover_their_class(self):
+        doc = loop.baseline_config(self.f.ledger.measure(self.f.base))
+        raw = self.f.space.read_bytes()
+        prefix = f"edit-{search_tree.digest(raw)[:12]}-"
+        card = {"space": self.f.space.name}
+        for action in (
+            {"candidate": prefix + "8", "lower": 1},
+            {"candidate": prefix + "8"},
+        ):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    search_tree._space_target(self.f.card, card, action, doc),
+                    ("trigger", "window:1:8"),
+                )
+        condition = {
+            "action": "toggle_conversation_condition",
+            "decision": "fast",
+            "condition": {"signal": "started", "negated": True},
+        }
+        (Path(self.f.root) / "condition.json").write_text(
+            json.dumps(condition), encoding="utf-8"
+        )
+        condition_card = {"space": "condition.json"}
+        condition_prefix = (
+            f"edit-{search_tree.digest(json.dumps(condition).encode())[:12]}-"
+        )
+        self.assertEqual(
+            search_tree._space_target(
+                self.f.card,
+                condition_card,
+                {"candidate": condition_prefix + "False"},
+                doc,
+            ),
+            ("condition", "condition:fast:started:negated"),
+        )
 
     def test_direct_semantic_classes_use_one_id_per_observed_cutoff(self):
         inventory = {
@@ -452,6 +492,257 @@ class SearchTreeTest(unittest.TestCase):
             ancestry = search_tree._ancestry(ledger, parent, "B")
         self.assertEqual(ancestry[0]["verification"], "warning")
         self.assertIn("model_endpoint_error", ancestry[0]["warnings"][0])
+
+    def test_a_legacy_root_warning_does_not_block_the_tree(self):
+        real = search_tree._loop()
+        stub = mock.Mock(
+            wraps=real, history_warnings=mock.Mock(return_value=["legacy root reason"])
+        )
+        with mock.patch.object(search_tree, "_loop", return_value=stub):
+            tree = search_tree.build(self.f.ledger, self.f.base, fast="B")
+        self.assertEqual(tree["root"]["verification"], "warning")
+        self.assertEqual(tree["root"]["warnings"], ["legacy root reason"])
+
+    def test_same_signature_classes_merge_into_one_equivalence_class(self):
+        def make(class_id, representative, order):
+            node = search_tree._class(
+                {
+                    "class_id": class_id,
+                    "family": "priority",
+                    "representative": representative,
+                    "ordered": True,
+                    "direction": "toward_fast",
+                    "editable": True,
+                    "source": "test",
+                }
+            )
+            node["signature"] = ["request-1"]
+            node["changed_requests"] = 1
+            node["exposure_seconds"] = 0.002
+            node["directions"] = {
+                "toward_fast": 1,
+                "toward_strong": 0,
+                "other": 0,
+            }
+            node["trials"] = [{"order": order, "counted": True, "reward": 1.0}]
+            return node
+
+        first = make("priority:early_tool_fast:199", 199, 0)
+        second = make("priority:tools:251", 251, 1)
+        classes = [first, second]
+        by_id = {node["class_id"]: node for node in classes}
+        families = [
+            {"family": "priority", "classes": [node["class_id"] for node in classes]}
+        ]
+        search_tree._merge_classes(classes, by_id, families)
+        self.assertEqual(len(classes), 1)
+        self.assertEqual(classes[0]["class_id"], "priority:early_tool_fast:199")
+        self.assertEqual(
+            classes[0]["aliases"],
+            ["priority:early_tool_fast:199", "priority:tools:251"],
+        )
+        self.assertEqual(classes[0]["merged_from"], ["priority:tools:251"])
+        self.assertEqual([study["order"] for study in classes[0]["trials"]], [0, 1])
+        self.assertEqual(classes[0]["exposure_seconds"], 0.002)
+        self.assertEqual(families[0]["classes"], ["priority:early_tool_fast:199"])
+
+    def test_decide_cli_emits_a_receipt(self):
+        result = self.f.run.cli("decide", "--parent", self.f.base, "--fast", "B")
+        self.assertEqual(result["schema"], "recipe-lab-decide-v1")
+        self.assertIn(
+            result["receipt"]["effective_mode"],
+            ("EXPLORE", "EXPLOIT", "MEASURE", "STOP"),
+        )
+        self.assertIn("selected", result["receipt"])
+
+    def test_condition_predicate_and_exposure_share_one_class_id(self):
+        family, class_id = search_tree._locate(
+            {
+                "feature": "conversation_condition",
+                "decision": "fast",
+                "signal": "assistant_messages",
+                "present": True,
+            }
+        )
+        self.assertEqual(family, "condition")
+        self.assertEqual(class_id, "condition:fast:assistant_messages:negated")
+        self.assertEqual(
+            search_tree._exposure_class(
+                {
+                    "family": "conversation_condition",
+                    "decision": "fast",
+                    "signal": "assistant_messages",
+                    "class": True,
+                }
+            ),
+            class_id,
+        )
+
+    def test_shared_window_bounds_keep_distinct_classes(self):
+        inventory = {
+            "families": {
+                "trigger": {
+                    "late_tool_results": {"parent_compatible": False},
+                    "tool_result_window_upper": {
+                        "targets": [
+                            {
+                                "decision": "fast",
+                                "lower_signal": "started",
+                                "upper_signal": "late",
+                                "current_lower": 1,
+                                "current_upper": 8,
+                                "editable": True,
+                            },
+                            {
+                                "decision": "slow",
+                                "lower_signal": "began",
+                                "upper_signal": "delayed",
+                                "current_lower": 1,
+                                "current_upper": 8,
+                                "editable": True,
+                            },
+                        ],
+                        "reason": None,
+                    },
+                },
+                "binding": {"first_tool_model": {"targets": []}},
+            },
+            "decisions": [],
+            "decision_priorities": [],
+            "choice_labels": [],
+            "projection_boundaries": [],
+        }
+        controls, _ = control_map.load()
+        rows = {row["name"]: row for row in controls["families"]}
+        classes, _, _ = search_tree._inventory_classes(inventory, "a", "b", rows)
+        ids = [item["class_id"] for item in classes if item["family"] == "trigger"]
+        self.assertEqual(
+            sorted(ids),
+            [
+                "window:fast:started:late:1:8",
+                "window:slow:began:delayed:1:8",
+            ],
+        )
+        entry = {
+            "family": "tool_result_window_upper",
+            "decision": "fast",
+            "signal": "late",
+            "class": 8,
+            "lower": 1,
+        }
+        self.assertEqual(
+            search_tree._exposure_class(entry, inventory),
+            "window:fast:started:late:1:8",
+        )
+        predicate = {
+            "feature": "tool_results",
+            "lower": 1,
+            "upper": 8,
+            "decision": "slow",
+            "signal": "delayed",
+        }
+        self.assertEqual(
+            search_tree._locate(predicate, inventory),
+            ("trigger", "window:slow:began:delayed:1:8"),
+        )
+
+    def test_unknown_window_evidence_keeps_classes_separate(self):
+        def make(class_id, representative, unknown):
+            node = search_tree._class(
+                {
+                    "class_id": class_id,
+                    "family": "trigger",
+                    "representative": representative,
+                    "ordered": True,
+                    "direction": "toward_fast",
+                    "editable": True,
+                    "source": "test",
+                }
+            )
+            node["signature"] = ["request-1"]
+            node["changed_requests"] = 1
+            node["exposure_seconds"] = 0.1
+            node["unknown_routes"] = unknown
+            return node
+
+        classes = [
+            make("window:1:5", 5, 1),
+            make("window:1:8", 8, 1),
+        ]
+        by_id = {node["class_id"]: node for node in classes}
+        families = [
+            {"family": "trigger", "classes": [node["class_id"] for node in classes]}
+        ]
+        search_tree._merge_classes(classes, by_id, families)
+        self.assertEqual(
+            sorted(node["class_id"] for node in classes), ["window:1:5", "window:1:8"]
+        )
+        self.assertEqual([node["merged_from"] for node in classes], [[], []])
+
+    def test_decide_never_picks_the_current_window_bound(self):
+        action = test_window_action.WindowTest()
+        action.setUp()
+        self.addCleanup(action.doCleanups)
+        tree = search_tree.build(
+            self.f.ledger, self.f.base, fast="B", edit_spaces=[self.f.space]
+        )
+        receipt = allocator.select(tree, {"features": {}}, {"mode": "EXPLORE"})
+        self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
+        self.assertIn(
+            {"class_id": "window:1:3", "reason": "parent_class"},
+            receipt["excluded"],
+        )
+        apply_window(
+            action.doc,
+            action.space,
+            public_model="public",
+            config_sha256=action.base_sha,
+            upper=8,
+        )
+        with self.assertRaises(ValueError):
+            apply_window(
+                action.doc,
+                action.space,
+                public_model="public",
+                config_sha256=action.base_sha,
+                upper=3,
+            )
+
+    def test_edit_space_declares_untried_window_classes(self):
+        tree = search_tree.build(
+            self.f.ledger, self.f.base, fast="B", edit_spaces=[self.f.space]
+        )
+        trigger = tree["root"]["families"][0]
+        classes = {item["class_id"]: item for item in trigger["classes"]}
+        self.assertIn("window:1:3", classes)
+        self.assertIn("window:1:8", classes)
+        self.assertTrue(classes["window:1:8"]["untried"])
+        self.assertEqual(classes["window:1:8"]["source"], "declared_edit_space")
+        self.assertEqual(classes["window:1:8"]["direction"], "toward_fast")
+
+    def test_classes_without_an_observed_signature_stay_separate(self):
+        def make(class_id, representative):
+            return search_tree._class(
+                {
+                    "class_id": class_id,
+                    "family": "priority",
+                    "representative": representative,
+                    "ordered": True,
+                    "direction": "toward_fast",
+                    "editable": True,
+                    "source": "test",
+                }
+            )
+
+        classes = [make("priority:a:1", 1), make("priority:b:2", 2)]
+        by_id = {node["class_id"]: node for node in classes}
+        families = [
+            {"family": "priority", "classes": [node["class_id"] for node in classes]}
+        ]
+        search_tree._merge_classes(classes, by_id, families)
+        self.assertEqual(len(classes), 2)
+        self.assertEqual([node["merged_from"] for node in classes], [[], []])
+        self.assertEqual(len(families[0]["classes"]), 2)
 
     def test_studies_are_grouped_under_the_root_recorded_in_their_card(self):
         old = {

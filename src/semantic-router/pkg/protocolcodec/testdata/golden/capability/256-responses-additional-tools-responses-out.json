@@ -1,0 +1,185 @@
+{
+  "cases": [
+    {
+      "name": "codex_responses_lite",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "You are a coding agent.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "developer",
+              "type": "message"
+            },
+            {
+              "content": [
+                {
+                  "text": "List the files.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            },
+            {
+              "arguments": "{\"cmd\":\"ls\"}",
+              "call_id": "call_1",
+              "id": "fc_1",
+              "name": "functions__exec_command",
+              "type": "function_call"
+            },
+            {
+              "call_id": "call_1",
+              "output": [
+                {
+                  "text": "README.md",
+                  "type": "input_text"
+                }
+              ],
+              "type": "function_call_output"
+            }
+          ],
+          "model": "routed-model",
+          "reasoning": {
+            "context": "all_turns",
+            "effort": "low"
+          },
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "description": "Tools in the functions namespace.\n\nRun a command in a terminal.",
+              "name": "functions__exec_command",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "cmd": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "cmd"
+                ],
+                "type": "object"
+              },
+              "strict": false,
+              "type": "function"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "later_definition_wins",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "Look up apple.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "model": "routed-model",
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "description": "Look a word up, newer.",
+              "name": "lookup",
+              "parameters": {
+                "properties": {
+                  "word": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "function"
+            },
+            {
+              "description": "Define a word.",
+              "name": "define",
+              "parameters": {
+                "properties": {
+                  "word": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "function"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "item_in_history",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "Hello.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            },
+            {
+              "content": [
+                {
+                  "annotations": [],
+                  "text": "Hi.",
+                  "type": "output_text"
+                }
+              ],
+              "role": "assistant",
+              "type": "message"
+            },
+            {
+              "content": [
+                {
+                  "text": "Look up apple.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "model": "routed-model",
+          "tool_choice": "auto",
+          "tools": [
+            {
+              "description": "Look a word up.",
+              "name": "lookup",
+              "parameters": {
+                "properties": {
+                  "word": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "function"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

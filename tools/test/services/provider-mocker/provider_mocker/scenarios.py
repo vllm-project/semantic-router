@@ -3,8 +3,10 @@
 from fastapi.responses import StreamingResponse
 
 from . import held_stream, looper
+from .agent import agent_message
 from .chat_wire import (
     build_chat_response,
+    build_chat_stream_chunk,
     build_chat_usage,
     chat_contains,
     generate_chat_stream,
@@ -12,6 +14,19 @@ from .chat_wire import (
 from .demo_fixtures import hallucination_text, toolcall_message
 from .memory import MemoryScenario
 from .provider_boundary import SESSION_HEADER
+
+
+def generate_tool_message_stream(req, message, usage, created):
+    """A scenario's tool-call answer as a Chat Completions stream."""
+    response_id = "cmpl-mock-scenario-tool"
+    calls = [
+        {"index": index, **call} for index, call in enumerate(message["tool_calls"])
+    ]
+    yield build_chat_stream_chunk(
+        req, response_id, created, {"role": "assistant", "tool_calls": calls}, None
+    )
+    yield build_chat_stream_chunk(req, response_id, created, {}, "tool_calls", usage)
+    yield "data: [DONE]\n\n"
 
 
 def scenario_response(req, content, created, usage=None, hold_session=None):
@@ -52,13 +67,21 @@ async def respond_to_scenario(request, req, created):
             created,
             {"prompt_tokens": 50, "completion_tokens": 100, "total_tokens": 150},
         )
-    if settings.scenario == "toolcall":
-        message, finish, (prompt, completion) = toolcall_message(req)
+    if settings.scenario in ("toolcall", "agent"):
+        answer = agent_message if settings.scenario == "agent" else toolcall_message
+        message, finish, (prompt, completion) = answer(req)
         usage = {
             "prompt_tokens": prompt,
             "completion_tokens": completion,
             "total_tokens": prompt + completion,
         }
+        if req.stream and message.get("tool_calls"):
+            return StreamingResponse(
+                generate_tool_message_stream(req, message, usage, created),
+                media_type="text/event-stream",
+            )
+        if req.stream:
+            return scenario_response(req, message.get("content") or "", created, usage)
         response = build_chat_response(
             req, message.get("content") or "", usage, created
         )

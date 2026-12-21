@@ -468,10 +468,14 @@ function buildSession(
         },
       },
       outcome: null,
-      replay_ids: [
-        `replay-${(seed % 1000).toString().padStart(3, '0')}-${(index + 1).toString().padStart(3, '0')}`,
-      ],
+      replay_ids: [],
     }
+    // The API lists a turn's first 20 records.
+    turn.replay_ids = Array.from(
+      { length: Math.min(turn.requests, 20) },
+      (_, request) =>
+        `replay-${(seed % 1000).toString().padStart(3, '0')}-${(index + 1).toString().padStart(3, '0')}-${request + 1}`,
+    )
     const keepU = turn.utilities.keep.u
     turn.margin = round(turn.utilities[turn.chosen].u - keepU, 4)
     turn.hysteresis_band = [keepU, round(keepU + MARGIN_USD, 4)]

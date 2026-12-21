@@ -459,10 +459,17 @@ func (r *OpenAIRouter) sendRequestBodyResult(
 // mismatches (a request requiring capabilities the chosen backend wire cannot
 // express, e.g. image output on chat completions) are client errors, not
 // server failures; every other error keeps the caller's generic path, except
-// a masking failure, which is answered with 503.
+// a masking failure and a model with no backend yet, which are answered with
+// 503.
 func (r *OpenAIRouter) processBodyRoutingError(err error, ctx *RequestContext) (*ext_proc.ProcessingResponse, bool) {
 	if err == nil {
 		return nil, false
+	}
+	var notReady *modelNotReadyError
+	if errors.As(err, &notReady) {
+		logRoutingFailure(ctx, "model_not_ready", routingFailureModelNotReady.code, err)
+		metrics.RecordRequestError(notReady.model, routingFailureModelNotReady.code)
+		return r.routingFailureResponse(ctx, routingFailureModelNotReady), true
 	}
 	var maskingErr *maskingDispatchError
 	if errors.As(err, &maskingErr) {
@@ -475,6 +482,12 @@ func (r *OpenAIRouter) processBodyRoutingError(err error, ctx *RequestContext) (
 			)
 		}
 		return r.createErrorResponse(http.StatusServiceUnavailable, maskingUnavailableMessage), true
+	}
+	var unavailable *searchUnavailable
+	if errors.As(err, &unavailable) && ctx != nil {
+		if answer := r.answerSearchUnavailable(ctx, unavailable); answer != nil {
+			return answer, true
+		}
 	}
 	var protocolError *llmprotocol.ProtocolError
 	if !errors.As(err, &protocolError) {

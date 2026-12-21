@@ -106,12 +106,13 @@ def test_every_builtin_model_has_cpu_rocm_and_cuda_golden_answers():
             ), model.repo_id
 
 
-def test_the_pico_models_have_cpu_and_cuda_golden_answers():
+def test_the_pico_models_have_cpu_and_gpu_golden_answers():
     for model in builtin.all_models("vela3_pico"):
         cpu = model.golden_answers["cpu"]
-        cuda = model.golden_answers["cuda:sm_90"]
-        assert set(cuda) == set(cpu), model.repo_id
-        assert compare_answers(cuda, cpu, GPU_TOLERANCE) == (len(cpu), len(cpu))
+        for device in ("cuda:sm_90", "rocm:gfx942"):
+            gpu = model.golden_answers[device]
+            assert set(gpu) == set(cpu), model.repo_id
+            assert compare_answers(gpu, cpu, GPU_TOLERANCE) == (len(cpu), len(cpu))
 
 
 def test_a_later_revision_with_the_same_identity_gets_the_table_references(tmp_path):
