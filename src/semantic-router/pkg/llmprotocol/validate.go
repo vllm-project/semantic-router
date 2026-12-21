@@ -126,7 +126,10 @@ func validateRequestCardinality(request Request, limits Limits) error {
 		return NewError(ErrorInvalidRequest, "instructions_limit", "instruction limit exceeded", nil)
 	}
 	if limits.Tools > 0 && len(request.Tools) > limits.Tools {
-		return NewError(ErrorInvalidRequest, "tools_limit", "tool limit exceeded", nil)
+		return NewError(ErrorInvalidRequest, "tools_limit", fmt.Sprintf(
+			"tool limit exceeded: the request declares %d tools, and the Router accepts at most %d",
+			len(request.Tools), limits.Tools,
+		), nil)
 	}
 	return nil
 }
@@ -496,6 +499,9 @@ func validateReasoning(request Request, limits Limits) error {
 	if err := validateReasoningSummary(request); err != nil {
 		return err
 	}
+	if err := validateReasoningContext(request); err != nil {
+		return err
+	}
 	return validateReasoningMode(request)
 }
 
@@ -520,10 +526,8 @@ func validateReasoningDisplay(request Request) error {
 	default:
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_display", "reasoning display mode is invalid", nil)
 	}
-	if request.ReasoningDisplay != "" &&
-		request.ReasoningMode != ReasoningModeEnabled &&
-		request.ReasoningMode != ReasoningModeAdaptive {
-		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires enabled or adaptive reasoning", nil)
+	if request.ReasoningDisplay != "" && request.ReasoningMode == ReasoningModeDisabled {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires reasoning that is not disabled", nil)
 	}
 	return nil
 }
@@ -534,6 +538,14 @@ func validateReasoningSummary(request Request) error {
 		return nil
 	}
 	return NewError(ErrorInvalidRequest, "invalid_reasoning_summary", "reasoning summary must be auto, concise, or detailed", nil)
+}
+
+func validateReasoningContext(request Request) error {
+	switch request.ReasoningContext {
+	case "", "auto", "current_turn", "all_turns":
+		return nil
+	}
+	return NewError(ErrorInvalidRequest, "invalid_reasoning_context", "reasoning context must be auto, current_turn, or all_turns", nil)
 }
 
 func validateReasoningMode(request Request) error {
@@ -883,7 +895,7 @@ func validateToolCallContent(content Content, limits Limits, truncatable bool) e
 			return NewError(ErrorInvalidRequest, "invalid_tool_call", "tool call arguments must be one strict JSON object", err)
 		}
 	}
-	if exceeds(call.ID, limits.IdentifierBytes) || exceeds(call.Name, limits.ToolNameBytes) || exceeds(call.Namespace, limits.ToolNameBytes) {
+	if exceeds(call.ID, limits.ToolCallIDBytes) || exceeds(call.Name, limits.ToolNameBytes) || exceeds(call.Namespace, limits.ToolNameBytes) {
 		return NewError(ErrorInvalidRequest, "tool_call_limit", "tool call ID or name exceeds the configured limit", nil)
 	}
 	if limits.ToolArgumentsBytes > 0 && len(call.Arguments) > limits.ToolArgumentsBytes {
@@ -903,7 +915,7 @@ func validateToolResultContent(content Content, blocks *int, limits Limits, dept
 	if result.Kind != "" && result.Kind != ToolKindCustom {
 		return NewError(ErrorInvalidRequest, "invalid_tool_result", "tool result kind is invalid", nil)
 	}
-	if exceeds(result.CallID, limits.IdentifierBytes) {
+	if exceeds(result.CallID, limits.ToolCallIDBytes) {
 		return NewError(ErrorInvalidRequest, "tool_result_id_limit", "tool result call ID exceeds the configured limit", nil)
 	}
 	if hasToolControlForeignFields(content) || content.ToolCall != nil {

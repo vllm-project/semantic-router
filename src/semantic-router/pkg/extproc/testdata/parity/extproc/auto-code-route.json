@@ -23,31 +23,40 @@
             "x-vsr-cache-control",
             "x-vsr-compression-control",
             "x-vsr-config-hash",
+            "x-vsr-config-tag",
             "x-vsr-config-version",
             "x-vsr-cost",
             "x-vsr-cost-currency",
+            "x-vsr-cost-source",
             "x-vsr-debug",
             "x-vsr-delegated-credential",
+            "x-vsr-early-hints",
+            "x-vsr-finish-reason",
             "x-vsr-internal-auth",
             "x-vsr-kv-cache-id",
             "x-vsr-kv-mapper-id",
             "x-vsr-kv-source-pod",
+            "x-vsr-ladder-move",
             "x-vsr-listener",
             "x-vsr-memory",
             "x-vsr-outcome-principal",
             "x-vsr-outcome-source",
+            "x-vsr-probe",
             "x-vsr-protection-release",
+            "x-vsr-reasoning-tokens",
             "x-vsr-replay-id",
             "x-vsr-response-path",
             "x-vsr-route-model",
             "x-vsr-schema-version",
             "x-vsr-selected-decision",
             "x-vsr-selected-model",
+            "x-vsr-selected-reasoning-effort",
             "x-vsr-selected-recipe",
             "x-vsr-session-id",
             "x-vsr-skip-processing",
             "x-vsr-systemone-backend",
             "x-vsr-trace",
+            "x-vsr-turn-kind",
             "x-vsr-upstream-host",
             "x-vsr-warnings"
           ],
@@ -176,6 +185,12 @@
               "header": {
                 "key": "x-vsr-selected-model",
                 "rawValueText": "general-large"
+              }
+            },
+            {
+              "header": {
+                "key": "x-vsr-turn-kind",
+                "rawValueText": "instruction"
               }
             },
             {

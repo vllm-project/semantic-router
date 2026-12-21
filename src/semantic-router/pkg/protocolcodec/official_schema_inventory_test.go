@@ -32,7 +32,7 @@ func TestOfficialRequestFieldInventoriesAreClosed(t *testing.T) {
 				"stream_options", "temperature", "tool_choice", "tools", "top_logprobs", "top_p", "user",
 				"verbosity", "web_search_options",
 			),
-			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "top_k", "min_p", "repetition_penalty", "cache_salt"),
+			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "reasoning_display", "top_k", "min_p", "repetition_penalty", "cache_salt"),
 		},
 		{
 			name: "OpenAI Responses",
@@ -86,16 +86,16 @@ func TestOfficialRequestFieldDispositionsAreClosed(t *testing.T) {
 			wire: chatRequestWire{},
 			semantic: fields(
 				"frequency_penalty", "logit_bias", "max_completion_tokens", "max_tokens", "messages", "metadata", "model",
-				"n", "parallel_tool_calls", "presence_penalty", "prompt_cache_key", "reasoning_effort",
-				"response_format", "seed", "stop", "store", "stream", "temperature", "tool_choice", "tools",
-				"top_p", "user",
+				"n", "parallel_tool_calls", "presence_penalty", "prompt_cache_key", "prompt_cache_retention",
+				"reasoning_effort", "response_format", "seed", "stop", "store", "stream", "temperature",
+				"tool_choice", "tools", "top_p", "user",
 			),
 			unsupported: fields(
 				"audio", "function_call", "functions", "logprobs", "modalities", "moderation",
-				"prediction", "prompt_cache_options", "prompt_cache_retention",
+				"prediction", "prompt_cache_options",
 				"safety_identifier", "service_tier", "top_logprobs", "verbosity", "web_search_options",
 			),
-			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "top_k", "min_p", "repetition_penalty", "cache_salt"),
+			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "reasoning_display", "top_k", "min_p", "repetition_penalty", "cache_salt"),
 			transport:  fields("stream_options"),
 		},
 		{
@@ -103,12 +103,13 @@ func TestOfficialRequestFieldDispositionsAreClosed(t *testing.T) {
 			wire: responsesRequestWire{},
 			semantic: fields(
 				"conversation", "include", "input", "instructions", "max_output_tokens", "metadata", "model",
-				"parallel_tool_calls", "previous_response_id", "prompt_cache_key", "reasoning", "store",
-				"stream", "temperature", "text", "tool_choice", "tools", "top_p", "truncation", "user",
+				"parallel_tool_calls", "previous_response_id", "prompt_cache_key", "prompt_cache_retention",
+				"reasoning", "store", "stream", "temperature", "text", "tool_choice", "tools", "top_p",
+				"truncation", "user",
 			),
 			unsupported: fields(
 				"background", "context_management", "max_tool_calls", "moderation", "prompt",
-				"prompt_cache_options", "prompt_cache_retention", "safety_identifier",
+				"prompt_cache_options", "safety_identifier",
 				"service_tier", "top_logprobs",
 			),
 			transport:  fields("stream_options"),
@@ -155,7 +156,7 @@ func TestOfficialResponseFieldInventoriesAreClosed(t *testing.T) {
 				"citations", "do_remote_decode", "do_remote_prefill", "ec_transfer_params", "error", "kv_transfer_params", "metrics",
 				"prompt_logprobs", "prompt_routed_experts", "prompt_text", "prompt_token_ids", "remote_block_ids", "remote_engine_id",
 
-				"provider", "remote_host", "remote_port", "search_results", "time_info", "usage_breakdown", "x_groq",
+				"provider", "remote_host", "remote_port", "search_results", "stats", "time_info", "usage_breakdown", "x_groq",
 			),
 		},
 		{
@@ -208,11 +209,12 @@ func TestOfficialUsageFieldInventoriesAreClosed(t *testing.T) {
 				"prompt_tokens_details", "total_tokens",
 			),
 			// xAI, Groq and OpenRouter accounting fields on their Chat endpoints,
-			// plus DeepSeek prompt cache token extensions.
+			// DeepSeek prompt cache token extensions, and the charge a gateway
+			// that bills per call reports.
 			extensions: fields(
 				"completion_time", "cost", "cost_details", "cost_in_usd_ticks", "is_byok", "num_sources_used",
 				"prompt_cache_hit_tokens", "prompt_cache_miss_tokens",
-				"prompt_time", "queue_time", "server_tool_use", "service_tier", "total_time",
+				"prompt_time", "queue_time", "server_tool_use", "service_tier", "total_cost", "total_time",
 			),
 		},
 		{
@@ -222,6 +224,7 @@ func TestOfficialUsageFieldInventoriesAreClosed(t *testing.T) {
 				"compute_units", "input_tokens", "input_tokens_details", "output_tokens",
 				"output_tokens_details", "total_tokens",
 			),
+			extensions: fields("total_cost"),
 		},
 		{
 			name: "Anthropic Messages",
@@ -231,6 +234,7 @@ func TestOfficialUsageFieldInventoriesAreClosed(t *testing.T) {
 				"input_tokens", "iterations", "output_tokens", "output_tokens_details", "server_tool_use", "service_tier",
 				"speed",
 			),
+			extensions: fields("total_cost"),
 		},
 	}
 

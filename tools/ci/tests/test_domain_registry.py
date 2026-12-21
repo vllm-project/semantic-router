@@ -65,7 +65,7 @@ class DomainRegistryTests(unittest.TestCase):
 
     def test_domain_matching_can_report_overlapping_owners(self) -> None:
         self.assertEqual(
-            matching_domains(("config/recipes/privacy/probes.yaml",)),
+            matching_domains(("config/recipes/example/probes.yaml",)),
             ("router-core", "dashboard", "maintained-recipes"),
         )
 
@@ -162,6 +162,7 @@ class DomainRegistryTests(unittest.TestCase):
             "src/semantic-router/pkg/catalog/catalog.go",
             "src/semantic-router/pkg/config/canonical.go",
             "src/semantic-router/pkg/configschema/router-config-v0.5.schema.json",
+            "src/semantic-router/pkg/routerreplay/store/store.go",
             "dashboard/frontend/src/generated/routerConfigContract.ts",
             "dashboard/frontend/scripts/generate-decision-runtime-catalog.py",
             "dashboard/frontend/src/pages/decisionRuntimeCatalog.generated.json",
@@ -205,9 +206,7 @@ class DomainRegistryTests(unittest.TestCase):
     def test_router_configs_the_cli_suite_parses_select_it(self) -> None:
         for path in (
             "config/config.yaml",
-            "config/recipes/balance/config.yaml",
-            "config/recipes/vela-amd/config.yaml",
-            "config/recipes/built-in/latest/mom-v1/config.yaml",
+            "config/recipes/built-in/v9.9/software-engineering/config.yaml",
             "e2e/config/config.memory-user.yaml",
             "src/semantic-router/pkg/configschema/router-config-v0.5.schema.json",
         ):
@@ -352,7 +351,7 @@ class DomainRegistryTests(unittest.TestCase):
 
     def test_reference_sources_select_checks_without_editing_outputs(self) -> None:
         cases = {
-            "config/recipes/built-in/latest/mom-v1/recipe.dsl": "make model-catalog-generated-check",
+            "config/recipes/built-in/v9.9/software-engineering/recipe.dsl": "make model-catalog-generated-check",
             "config/catalog/resources/models/virtual/vllm-sr.yaml": "make model-catalog-generated-check",
             "website/static/model-catalog/catalog.json": "make model-catalog-generated-check",
             "src/vllm-sr/cli/commands/request.py": "make docs-cli-check",

@@ -50,10 +50,13 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	}
 	enabled := dispatch != nil && dispatch.useReasoning && !explicitAnthropicReasoningDisabled(ctx, dispatch)
 	if mutation != nil {
-		r.observeReasoningMutation(mutation, enabled)
+		ctx.observeProjection(func() { r.observeReasoningMutation(mutation, enabled) })
 	}
 	if dispatch != nil {
 		dispatch.reasoningMode = r.sentReasoningMode(dispatch, mutation, enabled)
+		if mutation == nil && r.passesReasoningThrough(ctx) {
+			dispatch.reasoningMode = ""
+		}
 		dispatch.reasoningEffort = sentReasoningEffort(body, mutation, enabled)
 		body, err = adaptMaxTokensOutputLimit(body, dispatch.targetFormat, dispatch.profile)
 		if err != nil {
@@ -170,23 +173,32 @@ func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerD
 	return sjson.DeleteBytes(body, "reasoning_budget_tokens")
 }
 
-// reportDroppedReasoningSummary records a Responses summary request removed by
-// provider adaptation. A chat_template_kwargs backend has no summary control,
-// and fallback can adapt the same request more than once.
+// reportDroppedReasoningSummary records a Responses summary or reasoning
+// context request removed by provider adaptation. A chat_template_kwargs
+// backend has neither control, and fallback can adapt the same request more
+// than once.
 func reportDroppedReasoningSummary(ctx *RequestContext, dispatch *providerDispatch, encoded, adapted []byte) {
 	if dispatch == nil || dispatch.targetFormat != llmprotocol.OpenAIResponsesV1 ||
 		resolveProviderReasoningTransport(dispatch.profile) != modelcatalog.ReasoningTransportChatTemplate ||
-		ctx == nil || ctx.SemanticRequest == nil || ctx.SemanticRequest.ReasoningSummary == "" ||
-		!gjson.GetBytes(encoded, "reasoning.summary").Exists() ||
-		gjson.GetBytes(adapted, "reasoning.summary").Exists() {
+		ctx == nil || ctx.SemanticRequest == nil {
 		return
 	}
-	diagnostic := llmprotocol.Diagnostic{
-		Source: ctx.SourceFormat, Field: "reasoning.summary", Action: llmprotocol.DiagnosticDropped,
-		Reason: "chat_template_kwargs cannot request a reasoning summary",
-	}
-	if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+	for _, dropped := range []struct {
+		requested     bool
+		field, reason string
+	}{
+		{ctx.SemanticRequest.ReasoningSummary != "", "reasoning.summary", "chat_template_kwargs cannot request a reasoning summary"},
+		{ctx.SemanticRequest.ReasoningContext != "", "reasoning.context", "chat_template_kwargs cannot choose which turns' reasoning a model reads"},
+	} {
+		if !dropped.requested || !gjson.GetBytes(encoded, dropped.field).Exists() || gjson.GetBytes(adapted, dropped.field).Exists() {
+			continue
+		}
+		diagnostic := llmprotocol.Diagnostic{
+			Source: ctx.SourceFormat, Field: dropped.field, Action: llmprotocol.DiagnosticDropped, Reason: dropped.reason,
+		}
+		if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
+			ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+		}
 	}
 }
 
@@ -220,11 +232,17 @@ func (r *OpenAIRouter) projectProviderRequest(
 		return body, nil, nil
 	}
 	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch)
-	if dispatch.decisionName == "" && !explicitDisable {
+	if (dispatch.decisionName == "" || r.keepsClientEffort(ctx) || r.passesReasoningThrough(ctx)) && !explicitDisable {
 		return body, nil, nil
 	}
+	model := dispatch.effectiveBackendModel()
+	if dispatch.targetFormat == llmprotocol.OpenAIChatV1 && !explicitDisable && model != "" {
+		if _, hasFamily := r.Config.GetModelReasoningFamilyName(model); !hasFamily {
+			return body, nil, nil
+		}
+	}
 	if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !explicitDisable {
-		family := r.getModelReasoningFamily(dispatch.effectiveBackendModel())
+		family := r.getModelReasoningFamily(model)
 		transport := resolveProviderReasoningTransport(dispatch.profile)
 		if dispatch.targetFormat != llmprotocol.OpenAIResponsesV1 || family == nil ||
 			transport != modelcatalog.ReasoningTransportChatTemplate {
@@ -233,7 +251,7 @@ func (r *OpenAIRouter) projectProviderRequest(
 	}
 	return r.projectReasoningRequest(
 		body,
-		dispatch.effectiveBackendModel(),
+		model,
 		dispatch.useReasoning && !explicitDisable,
 		ctx.decisionForBackend(dispatch.logicalModel),
 		dispatch.profile,

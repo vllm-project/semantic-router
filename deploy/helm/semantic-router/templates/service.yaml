@@ -54,7 +54,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "semantic-router.fullname" . }}-headless
+  name: {{ include "semantic-router.serviceName" (dict "root" . "suffix" "headless") }}
   namespace: {{ include "semantic-router.namespace" . }}
   labels:
     {{- include "semantic-router.labels" . | nindent 4 }}
@@ -77,11 +77,16 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "semantic-router.fullname" . }}-metrics
+  name: {{ include "semantic-router.serviceName" (dict "root" . "suffix" "metrics") }}
   namespace: {{ include "semantic-router.namespace" . }}
   labels:
     {{- include "semantic-router.labels" . | nindent 4 }}
     service: metrics
+  {{- if .Values.dependencies.observability.prometheus.enabled }}
+  # The bundled Prometheus only discovers Services that opt in with this annotation.
+  annotations:
+    prometheus.io/scrape: "true"
+  {{- end }}
 spec:
   type: {{ .Values.service.type }}
   ports:

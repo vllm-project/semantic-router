@@ -1,7 +1,9 @@
 """What a harness needs from the Router, and one call that shows the gateway answers it.
 
 The check reads a v0.5 configuration and reports; it never edits it, since one
-gateway can serve other clients too.
+gateway can serve other clients too. What each harness needs comes from the
+harness layer (recipes/harnesses/<harness>.yaml, through harness_requirements),
+the same fields the recipes' composer satisfies.
 """
 
 from __future__ import annotations
@@ -9,12 +11,14 @@ from __future__ import annotations
 import json
 import re
 import textwrap
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
 import requests
 
+from cli import harness_requirements as hr
 from cli.durations import parse_duration
 from cli.harness_connect import MAX_OUTPUT_TOKENS
 from cli.model_catalog import DEFAULT_CHANNEL, _load_catalog_document
@@ -22,13 +26,20 @@ from cli.model_catalog_types import ModelCatalogError
 from cli.models import _fallback_duration_seconds
 from cli.runtime_stack import resolve_runtime_stack
 
-CLAUDE_HEADERS = {
-    "session": "x-claude-code-session-id",
-    "agent": "x-claude-code-agent-id",
+# Each harness's identity headers, by the names this module has always given them.
+_IDENTITY_NAMES = {
+    "CLAUDE_HEADERS": "claude-code",
+    "CODEX_HEADERS": "codex",
+    "PI_HEADERS": "pi",
 }
-CODEX_HEADERS = {"session": "session-id", "agent": "thread-id"}
-# what Pi sends with the session-affinity compat connect writes; it names no agent
-PI_HEADERS = {"session": "x-session-id"}
+
+
+def __getattr__(name: str) -> dict[str, str]:
+    if name in _IDENTITY_NAMES:
+        return dict(hr.get(_IDENTITY_NAMES[name]).identity)
+    raise AttributeError(name)
+
+
 # what the Router reads when protection's identity.headers names none: the session
 # a request pins with a session_id_headers default, then these, as
 # defaultIdentityHeaders in its config package lists them
@@ -44,8 +55,6 @@ MAYBE_ANTHROPIC = (
 MAYBE_OPENAI = (
     " (if a model is served over an OpenAI API; its api_format is not set here)"
 )
-# what Claude Code sends that an openai backend cannot carry as sent
-OPENAI_LOSSY = ("tool_result.is_error", "messages[].role", "content.file")
 # the canonical name of each api_format alias, as the Router reads it
 API_FORMAT_ALIASES = {"openai": "chat_completions", "anthropic": "messages"}
 OPENAI_FORMATS = {"chat_completions", "responses"}
@@ -72,6 +81,8 @@ class ProbeResult:
     model: str = ""
     detail: str = ""
     warnings: list[str] = field(default_factory=list)
+    # False for a check that passed without testing what it names.
+    tested: bool = True
 
 
 def _get(doc: Any, *keys: str) -> Any:
@@ -83,25 +94,40 @@ def _get(doc: Any, *keys: str) -> Any:
 
 
 PROTECTION_NEED = "session protection, so each session and subagent keeps its model"
+PROTECTION_SCOPES = ("conversation", "session")
+ADAPTATION_NEED = (
+    "learning.adaptation set either way: left out, it is on and samples a decision's"
+    " models on a session's first calls, so the main agent can start on another of"
+    " its models; false keeps the decision's own choice"
+)
 IDENTITY_NEED = (
     "session protection on this harness's identity headers, which the configuration"
     " names otherwise, so each session and subagent keeps its model"
 )
 
 
+BUILTIN_IDENTITY_NEED = (
+    "session protection that works out this harness's own {keys} itself, which"
+    " the Router does only while identity.headers names no {keys}: remove {names}"
+    " from global.router.learning.protection.identity.headers"
+)
+
+
 def _reads_identity(router: dict, headers: dict[str, str]) -> bool:
     """Whether protection reads the harness's identity headers: as identity.headers
-    names them, or, where it names none, by the Router's defaults."""
+    names them, or, where it names none, by the Router's defaults. An identity the
+    Router works out itself is read only while identity.headers names none."""
     named = _get(router, "learning", "protection", "identity", "headers") or {}
     pinned = _get(router, "headers", "session_id_headers") or SESSION_ID_HEADERS
-    return all(
-        (
-            named[key] == name
-            if named.get(key)
-            else name in IDENTITY_DEFAULTS[key] or (key == "session" and name in pinned)
-        )
-        for key, name in headers.items()
-    )
+
+    def reads(key: str, name: str) -> bool:
+        if name == hr.BUILTIN:
+            return not named.get(key)
+        if named.get(key):
+            return named[key] == name
+        return name in IDENTITY_DEFAULTS[key] or (key == "session" and name in pinned)
+
+    return all(reads(key, name) for key, name in headers.items())
 
 
 def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding | None:
@@ -111,29 +137,59 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
     if (
         learning.get("enabled") is True
         and protection.get("enabled") is True
-        and protection.get("scope") == "session"
+        and protection.get("scope") in PROTECTION_SCOPES
         and reads
     ):
-        return None
+        return _adaptation_finding(learning)
     snippet = (
-        "global:\n  router:\n    learning:\n      enabled: true\n      protection:\n"
-        "        enabled: true\n        scope: session"
+        "global:\n  router:\n    learning:\n      enabled: true\n"
+        "      adaptation:\n        enabled: false\n      protection:\n"
+        "        enabled: true\n        scope: conversation\n        identity:\n"
+        "          synthesize: conversation_start"
     )
     if reads:
         return RouterFinding(PROTECTION_NEED, snippet)
-    lines = "\n".join(f"            {k}: {v}" for k, v in headers.items())
-    return RouterFinding(
-        IDENTITY_NEED,
-        snippet + "\n        identity:\n          headers:\n" + lines,
+    named = _get(router, "learning", "protection", "identity", "headers") or {}
+    builtin = [k for k, v in headers.items() if v == hr.BUILTIN and named.get(k)]
+    if builtin:
+        keys = " and ".join(builtin)
+        names = " and ".join(f"{k}: {named[k]}" for k in builtin)
+        return RouterFinding(
+            BUILTIN_IDENTITY_NEED.format(keys=keys, names=names), snippet
+        )
+    lines = "\n".join(
+        f"            {k}: {v}" for k, v in headers.items() if v != hr.BUILTIN
     )
+    return RouterFinding(IDENTITY_NEED, snippet + "\n          headers:\n" + lines)
 
 
-def _lossy_finding(router: dict, field_name: str, why: str) -> RouterFinding | None:
-    if field_name in (router.get("allow_lossy_translation") or []):
+def _adaptation_finding(learning: dict) -> RouterFinding | None:
+    """Learning turns adaptation on unless the configuration says otherwise, and
+    adaptation samples a decision's models on a session's first calls, so the
+    main agent can start on another of its models."""
+    if "enabled" in (learning.get("adaptation") or {}):
         return None
     return RouterFinding(
-        why, f"global:\n  router:\n    allow_lossy_translation: [{field_name}]"
+        ADAPTATION_NEED,
+        "global:\n  router:\n    learning:\n      adaptation:\n        enabled: false",
     )
+
+
+# The key check_router_config adds to its view of global.router when the
+# connected entrypoint sets its own allow_lossy_translation: that entrypoint's
+# model_names, which the advice then names instead of global.router.
+OWN_LOSSES = "entrypoint_model_names"
+
+
+def _lossy_snippet(router: dict, fields: list[str]) -> str:
+    listed = ", ".join(fields)
+    if OWN_LOSSES in router:
+        names = ", ".join(router[OWN_LOSSES])
+        return (
+            f"entrypoints:\n  - model_names: [{names}]\n"
+            f"    allow_lossy_translation: [{listed}]"
+        )
+    return f"global:\n  router:\n    allow_lossy_translation: [{listed}]"
 
 
 def _model_formats(doc: dict) -> dict[str, str]:
@@ -147,16 +203,6 @@ def _model_formats(doc: dict) -> dict[str, str]:
     return {name: API_FORMAT_ALIASES.get(f, f) for name, f in formats.items()}
 
 
-def _decisions(doc: dict) -> list[dict]:
-    return [
-        decision
-        for recipe in doc.get("recipes") or []
-        if isinstance(recipe, dict)
-        for decision in recipe.get("decisions") or []
-        if isinstance(decision, dict)
-    ]
-
-
 def _sets_default_max_tokens(decision: dict) -> bool:
     return any(
         isinstance(plugin, dict)
@@ -166,96 +212,105 @@ def _sets_default_max_tokens(decision: dict) -> bool:
     )
 
 
-def _claude_findings(doc: dict, router: dict, reach) -> list[RouterFinding | None]:
-    findings = [
-        _lossy_finding(
-            router,
-            "tools.defer_loading",
-            "tools.defer_loading, or the Router refuses the first calls of every Claude Code session"
-            " and Claude Code goes on without tool search; a Router too old to know this field"
-            " refuses the configuration when it loads",
-        ),
-        _protection_finding(router, CLAUDE_HEADERS),
-    ]
-    formats = {f for name, f in _model_formats(doc).items() if reach(name)}
-    allowed = router.get("allow_lossy_translation") or []
-    missing = [f for f in OPENAI_LOSSY if f not in allowed]
-    if missing and formats & (OPENAI_FORMATS | {""}):
-        findings.append(
-            RouterFinding(
-                f"{', '.join(missing)}, or the Router refuses Claude Code's error tool results,"
-                " system turns and files toward an openai backend"
-                + ("" if formats & OPENAI_FORMATS else MAYBE_OPENAI),
-                f"global:\n  router:\n    allow_lossy_translation: [{', '.join(missing)}]",
-            )
-        )
-    return findings
+def _maybe(backends: tuple[str, ...]) -> str:
+    return MAYBE_ANTHROPIC if "messages" in backends else MAYBE_OPENAI
 
 
-def _to_anthropic(doc: dict, reach) -> list[tuple[dict, str]]:
-    """Each decision that can pick an anthropic model the entrypoint reaches, with
-    a hint when none of its models says so and one leaves api_format to its
-    backend bindings."""
+def _decisions_toward(
+    doc: dict, reach, decisions, backends: tuple[str, ...]
+) -> list[tuple[dict, str]]:
+    """Each decision the entrypoint can take that can pick a model it reaches on
+    one of backends, with a hint when none of its models says so and one leaves
+    api_format to its backend bindings."""
     formats = _model_formats(doc)
-    to_anthropic = []
-    for decision in _decisions(doc):
+    toward = []
+    for _, decision in decisions:
         kinds = {
             formats.get(ref.get("model"), "")
             for ref in decision.get("modelRefs") or []
             if isinstance(ref, dict) and reach(ref.get("model"))
         }
-        if "messages" in kinds:
-            to_anthropic.append((decision, ""))
+        if kinds & set(backends):
+            toward.append((decision, ""))
         elif "" in kinds:
-            to_anthropic.append((decision, MAYBE_ANTHROPIC))
-    return to_anthropic
+            toward.append((decision, _maybe(backends)))
+    return toward
 
 
-def _signature_finding(router: dict, to_anthropic) -> RouterFinding | None:
-    if not to_anthropic:
+def _toward(doc: dict, reach, decisions, backends: tuple[str, ...]) -> str | None:
+    """Whether a request can reach one of backends: "" when a model says so, a hint
+    when only a model that leaves api_format unset might, None when none can.
+    Messages is read decision by decision, the other formats model by model."""
+    if "messages" in backends:
+        toward = _decisions_toward(doc, reach, decisions, backends)
+        if not toward:
+            return None
+        return "" if any(not maybe for _, maybe in toward) else _maybe(backends)
+    formats = {f for name, f in _model_formats(doc).items() if reach(name)}
+    if formats & set(backends):
+        return ""
+    return _maybe(backends) if "" in formats else None
+
+
+def _lossy_finding(
+    doc: dict, router: dict, reach, decisions, lossy: hr.Lossy
+) -> RouterFinding | None:
+    allowed = router.get("allow_lossy_translation") or []
+    missing = [name for name in lossy.fields if name not in allowed]
+    if not missing:
         return None
-    known = any(not maybe for _, maybe in to_anthropic)
-    return _lossy_finding(
-        router,
-        "reasoning.signature",
-        "reasoning.signature, or a reply in which an anthropic backend thinks fails with"
-        " lossy_translation" + ("" if known else MAYBE_ANTHROPIC),
+    maybe = _toward(doc, reach, decisions, lossy.backends) if lossy.backends else ""
+    if maybe is None:
+        return None
+    return RouterFinding(
+        f"{', '.join(missing)}, or {lossy.why}{maybe}", _lossy_snippet(router, missing)
     )
 
 
-def _codex_findings(doc: dict, router: dict, reach) -> list[RouterFinding | None]:
-    to_anthropic = _to_anthropic(doc, reach)
-    findings = [_signature_finding(router, to_anthropic)]
-    for decision, maybe in to_anthropic:
-        if not _sets_default_max_tokens(decision):
-            findings.append(
-                RouterFinding(
-                    f"an output limit on decision {decision.get('name')}: Codex sends none, and an"
-                    " anthropic backend then gets 4096" + maybe,
-                    "plugins:\n  - type: request_params\n    configuration:\n      default_max_tokens: 32000",
-                )
-            )
-    if _get(doc, "global", "services", "response_api", "enabled") is False:
-        findings.append(
-            RouterFinding(
-                "the Responses service, which Codex's endpoint needs (it is on by default)",
-                "global:\n  services:\n    response_api:\n      enabled: true",
-            )
-        )
-    findings.append(_protection_finding(router, CODEX_HEADERS))
-    return findings
-
-
-def _pi_findings(doc: dict, router: dict, reach) -> list[RouterFinding | None]:
-    # Pi sends its own output limit, so an anthropic backend needs no default. On
-    # its own Anthropic login Pi speaks Messages, which keeps thinking signatures,
-    # and sends no session header, so neither finding applies.
-    if _caller_of(doc, reach) == "anthropic":
-        return []
+def _default_findings(doc: dict, reach, decisions, default: hr.Default) -> list:
+    """A default_max_tokens on each decision whose models can use the backends
+    that need one."""
+    toward = (
+        _decisions_toward(doc, reach, decisions, default.backends)
+        if default.backends
+        else [(decision, "") for _, decision in decisions]
+    )
     return [
-        _signature_finding(router, _to_anthropic(doc, reach)),
-        _protection_finding(router, PI_HEADERS),
+        RouterFinding(
+            f"an output limit on decision {decision.get('name')}: {default.why}{maybe}",
+            "plugins:\n  - type: request_params\n    configuration:\n"
+            f"      {default.name}: {default.value}",
+        )
+        for decision, maybe in toward
+        if not _sets_default_max_tokens(decision)
     ]
+
+
+# What the Router calls each service a harness may need.
+SERVICE_TITLES = {"response_api": "the Responses service"}
+
+
+def _service_finding(doc: dict, service: hr.Service) -> RouterFinding | None:
+    if _get(doc, "global", "services", service.name, "enabled") is not False:
+        return None
+    return RouterFinding(
+        f"{SERVICE_TITLES.get(service.name, service.name)}, {service.why}",
+        f"global:\n  services:\n    {service.name}:\n      enabled: true",
+    )
+
+
+def _harness_findings(
+    doc: dict, router: dict, reach, decisions, harness: hr.Harness
+) -> list[RouterFinding | None]:
+    findings: list[RouterFinding | None] = [
+        _lossy_finding(doc, router, reach, decisions, lossy) for lossy in harness.lossy
+    ]
+    for default in harness.defaults:
+        findings += _default_findings(doc, reach, decisions, default)
+    findings += [_service_finding(doc, service) for service in harness.services]
+    if harness.identity:
+        findings.append(_protection_finding(router, harness.identity))
+    return findings
 
 
 def system_one_models(doc: dict | None, gateway: str | None = None) -> list[str]:
@@ -285,6 +340,24 @@ def entrypoint_models(doc: dict, model: str) -> list[str] | None:
     if groups is None:
         return None
     return list(dict.fromkeys(name for names, _ in groups for name in names))
+
+
+def _own_losses(doc: dict, router: dict, model: str | None) -> dict:
+    """global.router as a request for model sees it: an entrypoint's own
+    allow_lossy_translation replaces the global list for its requests."""
+    for entrypoint in doc.get("entrypoints") or []:
+        if (
+            isinstance(entrypoint, dict)
+            and entrypoint.get("api") in (None, "", "chat")
+            and model in (entrypoint.get("model_names") or [])
+            and entrypoint.get("allow_lossy_translation") is not None
+        ):
+            return {
+                **router,
+                "allow_lossy_translation": entrypoint["allow_lossy_translation"],
+                OWN_LOSSES: entrypoint["model_names"],
+            }
+    return router
 
 
 def _entrypoint_recipe(doc: dict, model: str) -> dict | None:
@@ -374,20 +447,54 @@ def _decision_models(decision: dict) -> list[str]:
 # The providers whose Messages backends the Router sends Anthropic server tools,
 # such as the web_search_20250305 Claude Code's WebSearch declares.
 SERVER_TOOL_PROVIDERS = ("anthropic", "anthropic-compatible")
+# The provider whose Responses backends run OpenAI's hosted web search, which
+# the Router sends WebSearch as; a model of another provider runs it when its
+# capabilities list server_tools.
+HOSTED_TOOL_PROVIDER = "openai"
+
+
+def entrypoint_executors(doc: dict, model: str) -> list[str]:
+    """The hosted tool executors a request for model can reach: each decision's
+    hosted_tool_executors, else its recipe's, else global.router's. One answers
+    a call made for a hosted tool, such as WebSearch, that no candidate of its
+    decision runs."""
+    recipe = _entrypoint_recipe(doc, model) or {}
+    inherited = recipe.get("hosted_tool_executors")
+    if inherited is None:
+        inherited = _get(doc, "global", "router", "hosted_tool_executors") or []
+    names = []
+    for decision in recipe.get("decisions") or []:
+        if isinstance(decision, dict):
+            own = decision.get("hosted_tool_executors")
+            names.extend(inherited if own is None else own)
+    return list(dict.fromkeys(n for n in names if isinstance(n, str)))
 
 
 def web_search_served(doc: dict | None, entrypoint: str) -> bool | None:
-    """Whether a model a request for entrypoint can reach has a Messages backend
-    that runs Anthropic's server tools; without one the Router refuses every
-    WebSearch. None when the configuration is unknown or maps entrypoint
-    nowhere."""
+    """Whether a model a request for entrypoint can reach runs web search, as a
+    candidate or a hosted tool executor: a Messages backend that runs
+    Anthropic's server tools, or a Responses backend that runs OpenAI's hosted
+    web search, which receives WebSearch as OpenAI's tool. Without one the
+    Router answers every WebSearch as unavailable. None when the configuration
+    is unknown or maps entrypoint nowhere."""
     reachable = entrypoint_models(doc, entrypoint) if doc else None
     if not reachable:
         return None
+    reachable = [*reachable, *entrypoint_executors(doc, entrypoint)]
     formats = _model_formats(doc)
+
+    def searches(model: dict, ref: dict) -> bool:
+        provider = str(ref.get("provider") or "").lower()
+        api_format = formats.get(model["name"])
+        if api_format in ("messages", "") and provider in SERVER_TOOL_PROVIDERS:
+            return True
+        return api_format == "responses" and (
+            provider == HOSTED_TOOL_PROVIDER
+            or "server_tools" in (model.get("capabilities") or [])
+        )
+
     return any(
-        formats.get(model["name"]) in ("messages", "")
-        and str(ref.get("provider") or "").lower() in SERVER_TOOL_PROVIDERS
+        searches(model, ref)
         for model in _get(doc, "providers", "models") or []
         if isinstance(model, dict) and model.get("name") in reachable
         for ref in model.get("backend_refs") or []
@@ -545,6 +652,10 @@ def _fallback_findings(doc: dict, decisions) -> list[RouterFinding]:
     fixes: dict[tuple[str, bool], list[str]] = {}
     one_model = []
     for recipe, decision in decisions:
+        models = list(dict.fromkeys(_decision_models(decision)))
+        if not models:
+            # a decision that answers itself, such as a block, calls no model
+            continue
         name = str(decision.get("name"))
         places = [
             (f"decision {name}'s own fallback", decision.get("fallback")),
@@ -556,8 +667,7 @@ def _fallback_findings(doc: dict, decisions) -> list[RouterFinding]:
         if fix is not None:
             fixes.setdefault((places[fix[0]][0], fix[1]), []).append(name)
             continue
-        models = list(dict.fromkeys(_decision_models(decision)))
-        if len(models) <= 1:
+        if len(models) == 1:
             one_model.append(
                 RouterFinding(
                     f"a second model on decision {name}: fallback moves only to the"
@@ -657,18 +767,73 @@ def check_router_config(
     """What this harness needs from a v0.5 Router configuration and does not find,
     for the models a request for model can reach (all of them when model is None
     or maps nowhere)."""
-    router = _get(doc, "global", "router") or {}
+    router = _own_losses(doc, _get(doc, "global", "router") or {}, model)
     reachable = entrypoint_models(doc, model) if model else None
     reach = (lambda _: True) if reachable is None else set(reachable).__contains__
-    findings = {"claude-code": _claude_findings, "pi": _pi_findings}
-    found = findings.get(harness, _codex_findings)(doc, router, reach)
     decisions = _reachable_decisions(doc, model)
+    # a harness that sends its own login to a gateway taking it may talk differently
+    needs = hr.get(harness).on_login(_caller_of(doc, reach))
+    found = _harness_findings(doc, router, reach, decisions, needs)
     found += _fallback_findings(doc, decisions)
     found += _total_timeout_findings(doc, reach, model, decisions)
     # an entrypoint that reaches one model has no model to keep
     single = len(set(reachable or [])) == 1
-    needs = (PROTECTION_NEED, IDENTITY_NEED)
-    return [f for f in found if f and not (single and f.need in needs)]
+    return [f for f in found if f and not (single and _keeps_model(f))]
+
+
+def _keeps_model(finding: RouterFinding) -> bool:
+    """Whether a finding is about keeping a session's model."""
+    builtin = BUILTIN_IDENTITY_NEED.split("{", 1)[0]
+    return finding.need in (PROTECTION_NEED, IDENTITY_NEED) or finding.need.startswith(
+        builtin
+    )
+
+
+@dataclass
+class DecisionBinding:
+    """A decision a request can take, the declared models bound to it, and whether
+    it answers by itself, as a block or another fast_response does, with none."""
+
+    name: str
+    models: list[str]
+    answers_itself: bool
+
+
+def decision_bindings(doc: dict, model: str | None) -> list[DecisionBinding]:
+    """Each decision a request for model can take, with the models bound to it: a
+    model declared under providers.models with somewhere to send its calls,
+    backend_refs or a model runtime deployment. A recipe in setup holds its
+    recommended models as entries with neither until each is bound."""
+    declared = {
+        m.get("name")
+        for m in _get(doc, "providers", "models") or []
+        if isinstance(m, dict)
+        and m.get("name")
+        and (m.get("backend_refs") or m.get("deployment"))
+    }
+    found = []
+    for _, decision in _reachable_decisions(doc, model):
+        answers_itself = any(
+            isinstance(plugin, dict) and plugin.get("type") == "fast_response"
+            for plugin in decision.get("plugins") or []
+        )
+        bound = [m for m in dict.fromkeys(_decision_models(decision)) if m in declared]
+        found.append(DecisionBinding(str(decision.get("name")), bound, answers_itself))
+    return found
+
+
+def model_replies(
+    gateway: str, models: list[str], token: str, timeout: float = 20
+) -> dict[str, ProbeResult]:
+    """A basic reply from each model, asked by its own name over Chat Completions
+    (which reaches it without recipe routing), all at once."""
+    if not models:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(8, len(models))) as pool:
+        results = pool.map(
+            lambda m: reply_in(gateway, "chat", m, token, timeout), models
+        )
+        return dict(zip(models, results, strict=True))
 
 
 def output_limit(doc: dict | None, entrypoint: str) -> int:
@@ -692,10 +857,13 @@ def output_limit(doc: dict | None, entrypoint: str) -> int:
 
 # Room for a model that thinks before it calls the tool or answers its result.
 PROBE_TOKENS = 1024
+# Router Replay records a request with this header as a check and lists no run
+# for a session of only checks: the probes here and the check's harness run.
+PROBE_HEADER, PROBE_VALUE = "x-vsr-probe", "connect"
 
 
-def _probe_request(harness: str, model: str) -> tuple[str, dict, dict]:
-    if harness == "claude-code":
+def _probe_request(protocol: str, model: str) -> tuple[str, dict, dict]:
+    if protocol == "messages":
         return (
             "/v1/messages",
             {"anthropic-version": "2023-06-01"},
@@ -714,7 +882,7 @@ def _probe_request(harness: str, model: str) -> tuple[str, dict, dict]:
                 ],
             },
         )
-    if harness == "pi":
+    if protocol == "chat":
         return (
             "/v1/chat/completions",
             {},
@@ -739,14 +907,14 @@ def _probe_request(harness: str, model: str) -> tuple[str, dict, dict]:
     )
 
 
-def _reply_of(harness: str, events: list[dict]) -> tuple[dict | None, str]:
+def _reply_of(protocol: str, events: list[dict]) -> tuple[dict | None, str]:
     """The finished reply a stream carries, or None and why it is not one."""
     for event in events:
         # a Chat Completions stream says so with an error object of its own
         failed = isinstance(event.get("error"), dict)
         if failed or event.get("type") in ("error", "response.failed"):
             return None, f"the stream ended in an error: {json.dumps(event)[:300]}"
-    if harness == "claude-code":
+    if protocol == "messages":
         if not any(event.get("type") == "message_stop" for event in events):
             return None, "the stream did not finish a Messages reply"
         blocks = [
@@ -768,7 +936,7 @@ def _reply_of(harness: str, events: list[dict]) -> tuple[dict | None, str]:
             None,
         )
         return {"content": blocks, "text": text, "stop_reason": stop}, ""
-    if harness == "pi":
+    if protocol == "chat":
         return _chat_reply(events)
     done = next(
         (
@@ -812,41 +980,53 @@ def _chat_reply(chunks: list[dict]) -> tuple[dict | None, str]:
 
 
 def _events(response: requests.Response) -> list[dict]:
-    """The JSON data of each server-sent event in the body."""
+    """The JSON data of each server-sent event in the body.
+
+    An event may carry its data on several ``data:`` lines: they are joined with
+    a newline and decoded once, at the blank line that ends the event.
+    """
     response.encoding = "utf-8"  # what server-sent events always are
     events = []
-    for line in response.iter_lines(decode_unicode=True):
-        if line and line.startswith("data:") and line[5:].strip() != "[DONE]":
+    data: list[str] = []
+    # the end of the body also ends an event that has no blank line after it
+    for line in [*re.split(r"\r\n|\r|\n", response.text), ""]:
+        if line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+        elif not line and data:
+            payload = "\n".join(data)
+            data = []
+            if payload.strip() == "[DONE]":
+                continue
             try:
-                events.append(json.loads(line[5:]))
+                events.append(json.loads(payload))
             except ValueError:
                 continue
     return [event for event in events if isinstance(event, dict)]
 
 
-def _called_tool(harness: str, answer: dict) -> bool:
-    if harness == "claude-code":
+def _called_tool(protocol: str, answer: dict) -> bool:
+    if protocol == "messages":
         return any(
             block.get("type") == "tool_use" for block in answer.get("content") or []
         )
-    if harness == "pi":
+    if protocol == "chat":
         return bool(answer.get("tool_calls"))
     return any(
         item.get("type") == "function_call" for item in answer.get("output") or []
     )
 
 
-def _plain_problem(harness: str, answer: Any) -> str:
+def _plain_problem(protocol: str, answer: Any) -> str:
     """Why a 200 answer is not a finished reply in the harness's protocol, or ""."""
     if not isinstance(answer, dict):
         return "the answer is not a JSON object"
-    if harness == "claude-code":
+    if protocol == "messages":
         if answer.get("type") != "message" or not isinstance(
             answer.get("content"), list
         ):
             return "the answer is not a Messages reply"
         return ""
-    if harness == "pi":
+    if protocol == "chat":
         # the Router names the object, which it also accepts from a backend unnamed
         choices = answer.get("choices")
         if answer.get("object") not in (None, "chat.completion") or not (
@@ -862,15 +1042,15 @@ def _plain_problem(harness: str, answer: Any) -> str:
     return ""
 
 
-def _plain_request(harness: str, model: str) -> dict:
+def _plain_request(protocol: str, model: str) -> dict:
     question = "Reply with the word ok."
-    if harness == "claude-code":
+    if protocol == "messages":
         return {
             "model": model,
             "max_tokens": 64,
             "messages": [{"role": "user", "content": question}],
         }
-    if harness == "pi":
+    if protocol == "chat":
         return {
             "model": model,
             "max_completion_tokens": 64,
@@ -879,9 +1059,9 @@ def _plain_request(harness: str, model: str) -> dict:
     return {"model": model, "max_output_tokens": 64, "input": question}
 
 
-def _text_of(harness: str, reply: dict) -> str:
+def _text_of(protocol: str, reply: dict) -> str:
     """The text a finished reply gives, which the answer to a tool result needs."""
-    if harness in ("claude-code", "pi"):
+    if protocol in ("messages", "chat"):
         return reply.get("text") or ""
     return "".join(
         part.get("text") or ""
@@ -891,10 +1071,10 @@ def _text_of(harness: str, reply: dict) -> str:
     )
 
 
-def _with_result(harness: str, call: dict, first: dict) -> dict:
+def _with_result(protocol: str, call: dict, first: dict) -> dict:
     """The tool call's request again, carrying every call it answered with and a
     result for each, as the harness sends them next."""
-    if harness == "claude-code":
+    if protocol == "messages":
         tools = [b for b in first["content"] if b.get("type") == "tool_use"]
         results = [
             {"type": "tool_result", "tool_use_id": tool["id"], "content": "12:00"}
@@ -906,7 +1086,7 @@ def _with_result(harness: str, call: dict, first: dict) -> dict:
             {"role": "user", "content": results},
         ]
         return {**call, "stream": True, "messages": messages}
-    if harness == "pi":
+    if protocol == "chat":
         calls = first["tool_calls"]
         messages = [
             *call["messages"],
@@ -1035,11 +1215,12 @@ def warning_notes(value: str) -> list[str]:
     return notes
 
 
-def _probe_target(harness: str, model: str, gateway: str, token: str):
-    path, extra, call = _probe_request(harness, model)
+def _probe_target(protocol: str, model: str, gateway: str, token: str):
+    path, extra, call = _probe_request(protocol, model)
     headers = {
         "content-type": "application/json",
         "authorization": f"Bearer {token}",
+        PROBE_HEADER: PROBE_VALUE,
         **extra,
     }
     return gateway.rstrip("/") + path, headers, call
@@ -1050,15 +1231,23 @@ def basic_reply(
 ) -> ProbeResult:
     """A plain request in the harness's own protocol, and whether a finished
     reply came back."""
-    url, headers, _ = _probe_target(harness, model, gateway, token)
+    return reply_in(gateway, hr.get(harness).protocol, model, token, timeout)
+
+
+def reply_in(
+    gateway: str, protocol: str, model: str, token: str, timeout: float = 120
+) -> ProbeResult:
+    """A plain request in protocol (chat, responses or messages) for model, and
+    whether a finished reply came back."""
+    url, headers, _ = _probe_target(protocol, model, gateway, token)
     response, answer, problem = _post(
-        url, headers, _plain_request(harness, model), timeout
+        url, headers, _plain_request(protocol, model), timeout
     )
     return _result(
         "Basic reply",
         url,
         response,
-        problem or _plain_problem(harness, answer),
+        problem or _plain_problem(protocol, answer),
         "answered",
     )
 
@@ -1070,14 +1259,16 @@ def probe_gateway(
     passed: a plain reply, then a streamed tool loop, a tool call and the answer to
     its result, since both harnesses stream and some failures show only where a
     stream ends or once a tool result goes back."""
-    url, headers, call = _probe_target(harness, model, gateway, token)
+    protocol = hr.get(harness).protocol
+    url, headers, call = _probe_target(protocol, model, gateway, token)
     plain = basic_reply(gateway, harness, model, token, timeout)
     if not plain.ok:
         return [plain]
     response, events, problem = _post(url, headers, {**call, "stream": True}, timeout)
-    first, problem = (None, problem) if problem else _reply_of(harness, events)
-    detail = "called the tool and answered its result"
-    if first is not None and not _called_tool(harness, first):
+    first, problem = (None, problem) if problem else _reply_of(protocol, events)
+    detail, tested = "called the tool and answered its result", True
+    if first is not None and not _called_tool(protocol, first):
+        tested = False
         detail = (
             "the model answered without calling the tool, so the loop was not tested"
         )
@@ -1085,15 +1276,17 @@ def probe_gateway(
             detail = _token_limit("before calling the tool, so the loop was not tested")
     elif first is not None:
         response, events, problem = _post(
-            url, headers, _with_result(harness, call, first), timeout
+            url, headers, _with_result(protocol, call, first), timeout
         )
         if not problem:
-            final, problem = _reply_of(harness, events)
-            if final is not None and not _text_of(harness, final):
+            final, problem = _reply_of(protocol, events)
+            if final is not None and not _text_of(protocol, final):
                 problem = "the answer to the tool result has no text"
                 if _hit_token_limit(final):
                     problem += ": " + _token_limit("before writing any")
-    return [plain, _result("Streamed tool loop", url, response, problem, detail)]
+    loop = _result("Streamed tool loop", url, response, problem, detail)
+    loop.tested = tested
+    return [plain, loop]
 
 
 def _token_limit(where: str) -> str:

@@ -9,20 +9,21 @@ from .gpqa_dataset import (
     GPQAMainDataset,
 )
 from .hellaswag_dataset import HellaSwagDataset
-from .mmlu_dataset import MMLUDataset, load_mmlu_pro_dataset
+from .mmlu_dataset import MMLUDataset, MMLUProDataset, load_mmlu_pro_dataset
 from .truthfulqa_dataset import TruthfulQADataset
 
 __all__ = [
-    "MMLUDataset",
-    "load_mmlu_pro_dataset",
+    "ARCChallengeDataset",
     "ARCDataset",
     "ARCEasyDataset",
-    "ARCChallengeDataset",
     "CommonsenseQADataset",
     "GPQADataset",
-    "GPQAMainDataset",
-    "GPQAExtendedDataset",
     "GPQADiamondDataset",
+    "GPQAExtendedDataset",
+    "GPQAMainDataset",
     "HellaSwagDataset",
+    "MMLUDataset",
+    "MMLUProDataset",
     "TruthfulQADataset",
+    "load_mmlu_pro_dataset",
 ]

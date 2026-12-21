@@ -95,7 +95,7 @@ export const SETUP_STEP_DESCRIPTIONS: readonly string[] = [
 export const SETUP_LAST_STEP = (SETUP_STEP_LABELS.length - 1) as SetupStep
 
 export const DEFAULT_REMOTE_SETUP_CONFIG_URL =
-  'https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml'
+  'https://recipes.vllm-sr.ai/configs/software-engineering.yaml'
 
 const DEFAULT_MODEL_NAME = 'qwen/qwen3.5-rocm'
 export const SETUP_MODELS_PER_PAGE = 4

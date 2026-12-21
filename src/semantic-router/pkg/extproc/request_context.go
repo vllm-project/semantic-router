@@ -57,11 +57,20 @@ const (
 	// message content/structure — a heuristic grouping signal, not an
 	// explicit session declaration; not trusted for sticky state.
 	SessionProvenanceMessageHash SessionProvenance = "message_hash"
+	// SessionProvenanceResponseChain: an id the Router derived from the root
+	// of a Responses request's previous_response_id lineage, the conversation
+	// such a request belongs to; never the client's own id.
+	SessionProvenanceResponseChain SessionProvenance = "response_chain"
 	// SessionProvenanceRequestID: SessionID is a per-request pseudo-session
 	// derived from the request ID — by construction never repeats across
 	// requests, so it cannot carry cross-turn state; not trusted for
 	// sticky state.
 	SessionProvenanceRequestID SessionProvenance = "request_id"
+	// SessionProvenanceHarness: SessionID is the session an agent harness
+	// declares in the request body rather than a header, such as the
+	// conversation Antigravity names in its system prompt — an explicit
+	// declaration, trusted as a header is.
+	SessionProvenanceHarness SessionProvenance = "harness"
 )
 
 // RequestContext holds the context for processing a request.
@@ -77,12 +86,28 @@ type RequestContext struct {
 	// protocolDiagnosticsReported counts the ProtocolDiagnostics an
 	// x-vsr-warnings header already carried, which metrics counted.
 	protocolDiagnosticsReported int
+	// protectionReleaseWarnings are refused protection releases. They ride in
+	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
+	// so llm_translation_lossy_total does not count them.
+	protectionReleaseWarnings llmprotocol.Diagnostics
+	// hostedToolPassOvers are the candidates selection passed over for one
+	// that runs the request's hosted tools, for x-vsr-warnings and Replay.
+	hostedToolPassOvers []hostedToolPassOver
+	// searchUnavailableReason is why a call made for a hosted web search was
+	// answered with the search's failure, for x-vsr-warnings.
+	searchUnavailableReason string
+	// hostedToolExecution is why a hosted tool executor answers the request,
+	// for x-vsr-warnings and Replay; nil when a candidate does.
+	hostedToolExecution *hostedToolExecution
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
 	ConfigVersion uint64
-	Headers       map[string]string
-	RequestID     string
+	// ConfigTag is the operator-chosen tag of the document that
+	// serves the request; "" when it sets none.
+	ConfigTag string
+	Headers   map[string]string
+	RequestID string
 	// IngressBodyBytes records only transport size. Source bytes live in the
 	// bounded, ephemeral protocol envelope and are never general-purpose state.
 	IngressBodyBytes  int
@@ -119,6 +144,12 @@ type RequestContext struct {
 	RequestCost                  float64
 	RequestCostCurrency          string
 	RequestCostPriced            bool
+	// RequestCostSource is where RequestCost came from: billed or priced.
+	RequestCostSource string
+	// reasoningTokens are the output tokens the response's usage says went
+	// to reasoning, which x-vsr-reasoning-tokens reports on a buffered
+	// response.
+	reasoningTokens int
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -157,6 +188,9 @@ type RequestContext struct {
 	// reply's Content-Encoding. The response-body phase decodes a gzip reply
 	// before any phase reads it.
 	UpstreamResponseGzip bool
+	// UpstreamContentType is that reply's Content-Type, which describes an
+	// error reply the Router cannot read.
+	UpstreamContentType string
 
 	// ToolResultFailed is a request-scoped fact: the live semantic request
 	// carries a structured tool-result failure (ToolResult.IsError=true).
@@ -189,11 +223,12 @@ type RequestContext struct {
 	// Session-aware transition metadata
 	SessionID string // Derived from ConversationID (Response API) or message hash (Chat Completions)
 	// SessionProvenance records how SessionID was derived. Only
-	// SessionProvenanceResponseAPI and SessionProvenanceHeader are trusted
-	// enough for session-scoped sticky tool-set selection (issue #3347) to
-	// bind state to — the others are heuristic/derived signals a caller
-	// could influence or collide, not an explicit session declaration. See
-	// ResolveStickyToolIdentity in sticky_tool_identity.go.
+	// SessionProvenanceResponseAPI, SessionProvenanceHeader and
+	// SessionProvenanceHarness are trusted enough for session-scoped sticky
+	// tool-set selection (issue #3347) to bind state to — the others are
+	// heuristic/derived signals a caller could influence or collide, not an
+	// explicit session declaration. See ResolveStickyToolIdentity in
+	// sticky_tool_identity.go.
 	SessionProvenance SessionProvenance
 	// SessionIDHeader names the header that pinned SessionID, when one did,
 	// of the sessionIDHeaders the Router reads in order.
@@ -203,9 +238,26 @@ type RequestContext struct {
 	// once per request.
 	conversationStartID    string
 	conversationStartTaken bool
+	// antigravityIdentity is read through antigravity, which takes it once
+	// per request.
+	antigravityIdentity antigravityIdentity
+	antigravityTaken    bool
+	// turnKindValue is read through turnKind, which takes it once per request.
+	turnKindValue string
+	turnKindTaken bool
+	// noReadingCause is why the decision model gave the instruction no
+	// reading when its recipe's no_reading policy routed it (noReadingHold),
+	// such as systemone_timeout or below_threshold.
+	noReadingCause string
+	// providerRefusal is the provider's refusal of the request's answer and
+	// what the Router did with it, nil when no provider refused.
+	providerRefusal *providerRefusal
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
+	// protection is global.router.learning.protection, which names the
+	// headers the request's session and agent are read from.
+	protection config.RouterLearningProtectionConfig
 	// AuthenticatedPrincipal is the trusted gateway-authenticated user ID
 	// (from the configured authz header, via authHeaderUserID) — never a
 	// client-supplied or derived value. Empty when the request carries no
@@ -228,9 +280,14 @@ type RequestContext struct {
 	SessionIdleSeconds  float64 // Seconds since the last locally observed turn for this session
 	SessionIdleKnown    bool    // True when SessionIdleSeconds came from local session observation
 
+	// responseThread holds only the base selector's observations. Protocol
+	// state and Protection keep their own session identities.
+	responseThread *responseThread
+
 	// HistoryTokenCount is the estimated token count of conversation history,
-	// excluding the current turn. Source priority: provider usage accumulation
-	// (resp.Usage.InputTokens + OutputTokens) > char/4 text fallback.
+	// excluding the current turn. Source priority: the newest retained
+	// response's billed usage (InputTokens + OutputTokens) > char/4 text
+	// fallback.
 	HistoryTokenCount int
 
 	// PreviousResponseID is the Response API previous_response_id field.
@@ -241,18 +298,23 @@ type RequestContext struct {
 	// Routing is the single source of truth for entrypoint resolution. A
 	// resolved context with no recipe represents concrete-model passthrough.
 	Routing RequestRoutingContext
+	// entrypoint is the entrypoint the request's model names, resolved before
+	// the ingress decode; nil for a concrete model. A hop takes its client
+	// request's. Its accepted losses are the request's (acceptedLosses).
+	entrypoint *config.EntrypointMapping
 
 	// VSR decision tracking
-	VSRSelectedCategory                 string                                      // The category from domain classification (MMLU category)
-	VSRSelectedDecisionName             string                                      // The decision name from DecisionEngine evaluation
-	VSRSelectedDecisionConfidence       float64                                     // Confidence score from DecisionEngine evaluation
-	VSRSelectedDecisionConfidenceScored bool                                        // False for structural and error-policy matches without model scores
-	VSRReasoningMode                    string                                      // "on" or "off" - whether reasoning mode was determined to be used
-	VSRReasoningReason                  string                                      // Why VSRReasoningMode is not the decision's choice, such as "output_budget"
-	VSRSelectedModel                    string                                      // The model selected by VSR
-	VSRSelectionMethod                  string                                      // Model selection algorithm used (e.g., "static", "systemone", "escalate")
-	VSRSelectionReasoning               string                                      // Bounded human-readable selector rationale for replay
-	VSRSelectionTrace                   *selectiontrace.MultiFactorObjective        // Base objective evidence, before Router Learning
+	VSRSelectedCategory                 string                               // The category from domain classification (MMLU category)
+	VSRSelectedDecisionName             string                               // The decision name from DecisionEngine evaluation
+	VSRSelectedDecisionConfidence       float64                              // Confidence score from DecisionEngine evaluation
+	VSRSelectedDecisionConfidenceScored bool                                 // False for structural and error-policy matches without model scores
+	VSRReasoningMode                    string                               // "on" or "off" - whether reasoning mode was determined to be used
+	VSRReasoningReason                  string                               // Why VSRReasoningMode is not the decision's choice, such as "output_budget"
+	VSRSelectedModel                    string                               // The model selected by VSR
+	VSRSelectionMethod                  string                               // Model selection algorithm used (e.g., "static", "systemone", "escalate")
+	VSRSelectionReasoning               string                               // Bounded human-readable selector rationale for replay
+	VSRSelectionTrace                   *selectiontrace.MultiFactorObjective // Base objective evidence, before Router Learning
+	dispatchSelection                   *selection.SelectionResult
 	VSRFusionQuorum                     *routerreplay.FusionQuorumDiagnostics       // Content-free Fusion panel quorum evidence for replay
 	VSRLooperDiagnostics                *routerreplay.LooperDiagnostics             // Content-free Looper attempt evidence for replay
 	VSRLearningPolicy                   *routerLearningPolicy                       // Primary Router Learning trace
@@ -317,6 +379,9 @@ type RequestContext struct {
 	// whose window check is logged and counted.
 	contextTokenizers map[string]modelTokenizer
 	contextVerdicts   map[string]struct{}
+	// contextPreview marks a Preview request, whose window checks decide as
+	// live routing's do but log and count nothing.
+	contextPreview bool
 	// contextAdmission counts a request whose bytes could exceed a window it
 	// can reach, beside its signals (context_window_parallel.go).
 	contextAdmission *contextAdmission
@@ -326,16 +391,56 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
+	// toolTurnHold is the decision and model a tool-loop continuation, or a
+	// turn the agent's harness wrote, reuses instead of evaluating signals
+	// (hold_decision_on_tool_turns).
+	toolTurnHold *toolTurnHold
+	// compactionContinuity is the conversation a compacted start continues,
+	// resolved once for the request.
+	compactionContinuity *compactionContinuity
+	// retentionMoves are where the retention.move decisions the request can
+	// take route it, by decision name.
+	retentionMoves map[string]retentionMove
+	// ladderMove is what the request did along its decision's ladder (a
+	// headers.LadderMove* value); empty for a request no ladder move or hold
+	// routed.
+	ladderMove string
+	// refusedBeforeRouting marks a request refused for a reason that does not
+	// depend on its route, such as outgrowing the context window of every
+	// model it can reach: its reply opens no routed replay record, whether or
+	// not its decision finished first.
+	refusedBeforeRouting bool
 	// protectionKeyApart marks a request protection holds under a key of its
-	// own in the session: a subagent's or a side request's.
+	// own in its routing session: a side request's. A subagent routes in a
+	// session of its own (routingSessionComponents).
 	protectionKeyApart bool
+	// routingMemory is the request's view of its session's routing memory,
+	// nil when the session policy keeps none for it.
+	routingMemory *routingMemoryRequest
+	// stages times the request's stages for Replay.
+	stages stageClock
+	// routingSignalsRead is whether the request read its signals to route,
+	// not only a held tool turn's guards.
+	routingSignalsRead bool
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
 	dispatchReasoningEffort string
+	// clientReasoningEffort is the effort the client's own request set, read
+	// before the Router changed it; "" when it set none. keptClientEffort
+	// records that the request went with it instead of its decision's.
+	clientReasoningEffort string
+	keptClientEffort      bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams
+	// failoverAnchor is the model a fallback candidate that answered took the
+	// session's instruction from; anchorRestored the anchor a new instruction
+	// was given back after its vendor cooled down; anchorCoolingDown the
+	// failover note of an instruction kept off its anchor while it cools down.
+	failoverAnchor    *config.ModelRef
+	anchorRestored    *anchorRestore
+	anchorCoolingDown *heldFailover
 
 	// ResponsePath records how the final response was produced, surfaced as the
 	// v0.4 keystone x-vsr-response-path header (one of the headers.ResponsePath*
@@ -376,6 +481,7 @@ type RequestContext struct {
 	VSRProjectionScores       map[string]float64
 	VSRSignalConfidences      map[string]float64
 	VSRSignalValues           map[string]float64
+	VSRSignalDeployments      map[string]string
 	VSRSignalErrors           map[string]string
 	VSRSignalErrorMatches     map[string]bool
 	// VSRGuardOverload are the rules ("type:name") unread on an overloaded
@@ -388,6 +494,9 @@ type RequestContext struct {
 	// VSRScanCoverage is how much of their input the guard rules that read
 	// it in windows read, by "type:name".
 	VSRScanCoverage map[string]string
+	// VSRSkippedQuestions are the used decision-model questions the request's
+	// signals did not ask, by rule, with why.
+	VSRSkippedQuestions map[string]string
 	// RoutedSignals is the decision engine's view of the request-stage
 	// signals, which the selected decision's response_guard reads once the
 	// model has answered.
@@ -395,6 +504,9 @@ type RequestContext struct {
 	// ResponseStage is what response-stage rules read about the request; the
 	// answer and its grounding context join it once the model has answered.
 	ResponseStage classification.ResponseInput
+	// responseGroundingRequest holds the projected input of the backend that
+	// answers the request.
+	responseGroundingRequest *llmprotocol.Request
 	// ResponseGuard is what the selected decision's response_guard made of
 	// the answer, nil until it ran.
 	ResponseGuard *responseGuardRun
@@ -402,6 +514,9 @@ type RequestContext struct {
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
+	// contentHold is what a stream sends its client before the model's first
+	// answer; nil until the stream's first part.
+	contentHold *contentHold
 	// structuredOutputPass is the turn whose output format the primary
 	// dispatch held back while its tools were callable; nil for any other.
 	structuredOutputPass   *structuredOutputPass
@@ -453,6 +568,12 @@ type RequestContext struct {
 	// preparedDispatchReceipt identifies the final primary payload returned to
 	// Envoy without retaining its bytes beyond the existing body mutation.
 	preparedDispatchReceipt *routerreplay.PreparedDispatchReceipt
+	// upstreamError is the first upstream error reply the request got, as
+	// Replay keeps it.
+	upstreamError          *routerreplay.UpstreamError
+	projectionObservations *[]func()
+	finalAdmission         *dispatchAdmission
+	admissionProposalModel string
 
 	// Router replay context
 	RouterReplayID           string                           // ID of the router replay session, if applicable
@@ -480,6 +601,9 @@ type RequestContext struct {
 	// only, like ApprovalReview.
 	SessionTitleRequest bool
 	sessionName         string
+	// titleSession is the run a Codex title thread was matched to, whose
+	// first prompt it titles.
+	titleSession string
 	// cancelAbandonedWork stops request-scoped background work if the response
 	// ends early. Completed responses allow that work to finish on its own.
 	cancelAbandonedWork      context.CancelFunc
@@ -528,10 +652,9 @@ type RequestContext struct {
 	SourceFormat    llmprotocol.WireFormat
 	TargetFormat    llmprotocol.WireFormat
 	SemanticRequest *llmprotocol.Request
-	// FallbackRequest is an immutable, protocol-neutral snapshot taken after all
-	// request plugins and final capability checks. Every provider retry clones
-	// this snapshot instead of replaying mutations made for the primary backend.
+	// FallbackRequest preserves the input before candidate-specific compression.
 	FallbackRequest          *llmprotocol.Request
+	fallbackNeedsCompression bool
 	OriginalContextHistory   *contextcompression.HistorySnapshot
 	ContextRequestIR         *contextcompression.RequestIR
 	ContextHistorySteps      []contextcompression.TransformationStep
@@ -544,18 +667,27 @@ type RequestContext struct {
 	// shadow arm's.
 	PrimaryOutputDigest      string
 	PrimaryOutputChars       int
+	PrimaryOutputStop        llmprotocol.StopReason
 	ProtocolEnvelope         llmprotocol.Envelope
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.
 	ProtocolDiagnostics      llmprotocol.Diagnostics
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
-	ImmediateProtocolError   *llmprotocol.ProtocolError
-	ImmediateResponseEncoded bool
+	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
+	// call. It is true when that call replayed the envelope's upstream bytes (a
+	// pristine same-format forward or an in-place patch such as the answer
+	// separator trim) rather than rendering a fresh wire body from the neutral
+	// response, so the result may still carry members the wire contract does
+	// not declare.
+	ResponseClientBodyReplayed bool
+	ImmediateProtocolError     *llmprotocol.ProtocolError
+	ImmediateResponseEncoded   bool
 
 	// Masking is the request-scoped placeholder allocator: created on the
 	// first masked dispatch, never persisted, logged or shared (D5).
-	Masking *masking.Allocator
+	Masking      *masking.Allocator
+	maskingScans maskingScanCache
 
 	// RAG (Retrieval-Augmented Generation) tracking
 	RAGRetrievedContext string  // Retrieved context of the context plugin's rag source
@@ -607,7 +739,9 @@ type RequestContext struct {
 
 	// RateLimitCtx is retained for the existing optional data-plane limiter.
 	// Protocol codecs never read or mutate admission state.
-	RateLimitCtx *ratelimit.Context
+	RateLimitCtx         *ratelimit.Context
+	rateLimitReservation *ratelimit.Reservation
+	immediateCharges     ratelimit.LocalCharges
 
 	// Retention is a deep-clone snapshot of the matched Decision's retention
 	// attribute. The clone owns its own pointer fields so that any later

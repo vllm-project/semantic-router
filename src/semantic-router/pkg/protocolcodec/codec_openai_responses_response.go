@@ -69,6 +69,8 @@ type responsesUsageWire struct {
 	ComputeUnits        json.RawMessage              `json:"compute_units,omitempty"`
 	InputTokensDetails  *responsesInputUsageDetails  `json:"input_tokens_details"`
 	OutputTokensDetails *responsesOutputUsageDetails `json:"output_tokens_details"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type responsesInputUsageDetails struct {
@@ -287,6 +289,11 @@ func decodeResponsesOutput(
 		if err != nil {
 			return nil, err
 		}
+		// A reasoning item with no summary, text or ciphertext carries nothing,
+		// so it is left out as the stream path does.
+		if item.Type == "reasoning" && len(decoded.Content) == 0 {
+			continue
+		}
 		output = append(output, decoded)
 	}
 	return output, nil
@@ -301,7 +308,7 @@ func responsesItemMetadataFields(item responsesItemWire) map[string]bool {
 		"output.async":  len(item.Async) > 0,
 		"output.caller": len(item.Caller) > 0,
 		"output.phase":  len(item.Phase) > 0,
-		"output.status": item.Status != "" && item.Type != "image_generation_call",
+		"output.status": item.Status != "" && item.Type != "image_generation_call" && !isResponsesHostedToolItem(item.Type),
 	}
 }
 
@@ -330,6 +337,8 @@ func decodeResponsesOutputItem(item responsesItemWire, index int, policy llmprot
 			Kind:           llmprotocol.ContentGeneratedImage,
 			GeneratedImage: decodeResponsesGeneratedImage(item),
 		}}
+	case "web_search_call":
+		output.Content = []llmprotocol.Content{responsesHostedToolContent(item)}
 	default:
 		return llmprotocol.OutputItem{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_output_item", "Responses output item is unsupported", nil)
 	}
@@ -429,10 +438,12 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 			return llmprotocol.Usage{}, err
 		}
 	}
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
 }
 
 func (OpenAIResponsesCodec) EncodeResponse(response llmprotocol.Response, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+	response, _ = translateSearches(response, llmprotocol.OpenAIResponsesV1)
 	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
 		for _, item := range items {
 			if err := requireReasoningRepresentation(llmprotocol.OpenAIResponsesV1, item.Content); err != nil {
@@ -595,6 +606,7 @@ func encodeResponsesUsage(usage llmprotocol.Usage) *responsesUsageWire {
 			CachedTokens: llmprotocol.Int64(tokenValue(usage.InputCacheRead)), CacheWriteTokens: usage.InputCacheWrite.Value,
 		},
 		OutputTokensDetails: &responsesOutputUsageDetails{ReasoningTokens: tokenValue(usage.OutputReasoning)},
+		TotalCost:           llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	if wire.TotalTokens == 0 {
 		wire.TotalTokens = wire.InputTokens + wire.OutputTokens

@@ -96,7 +96,7 @@ func responseRetentionTestContext(t *testing.T, store *bool) (*OpenAIRouter, *Re
 	ctx.SourceFormat = llmprotocol.OpenAIResponsesV1
 	ctx.SemanticRequest.Store = store
 	ctx.SemanticRequest.PreviousResponseID = parent.ID
-	state, err := router.ResponseAPIFilter.PrepareObjectState(t.Context(), *ctx.SemanticRequest, nil)
+	state, err := router.prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
