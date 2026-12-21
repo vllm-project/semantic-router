@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -195,6 +196,27 @@ def state_home(tmp_path_factory, monkeypatch):
     state = tmp_path_factory.mktemp("state")
     monkeypatch.setenv("XDG_STATE_HOME", str(state))
     return state
+
+
+@pytest.fixture(autouse=True)
+def no_installed_harness(monkeypatch):
+    """A PATH without the directories that hold a claude or codex, as CI has none:
+    connect runs `codex debug models` and the checks start the harness they find,
+    which on a developer's machine is their own. A test that needs one puts a
+    recording stand-in on PATH (harness_bin, checked_harness)."""
+    kept = [
+        directory
+        for directory in os.environ.get("PATH", "").split(os.pathsep)
+        if not any(
+            os.path.isfile(os.path.join(directory, name))
+            for name in ("claude", "codex")
+        )
+    ]
+    monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
+def test_a_developers_own_harness_is_out_of_reach():
+    assert shutil.which("codex") is None and shutil.which("claude") is None
 
 
 @pytest.fixture
