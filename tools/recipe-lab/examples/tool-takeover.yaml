@@ -31,6 +31,8 @@ recipes:
       agent:
         - name: checkpoint
           request_classes: [compaction]
+        - name: recovery
+          request_classes: [recovery]
       conversation:
         - name: repeated
           feature: {type: count, source: {type: repeated_tool_result}}
@@ -61,6 +63,11 @@ recipes:
             configuration:
               enabled: true
               policy: {mode: none, strip_tool_history: false}
+      # Give the corrective request one stronger response, with tools available.
+      - name: recover
+        priority: 400
+        rules: {type: agent, name: recovery}
+        modelRefs: [{model: premium}]
       - name: hard
         priority: 300
         rules:

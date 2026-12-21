@@ -760,13 +760,19 @@ triggers include repeated tool results or replies, timeouts and failures.
 Use individual leaves or flat AND or OR rules. The replay evaluates the target
 recipe in an isolated local process. It never calls a backend.
 
-[One recipe for work and compaction](examples/tool-takeover.yaml) shows a
-fixed, higher-priority branch. Its single agent signal matches only
-`compaction` or `auxiliary` request classes. It can bind either static model
-and optionally use the tools plugin in `none` mode with history preserved.
-Tool edits leave these branches intact. Other plugins, model-backed signals,
-dynamic selectors and nested guards remain unsupported. Replay compares
-dispatches, so it cannot measure the quality of a generated summary.
+[One recipe for work, compaction and recovery](examples/tool-takeover.yaml)
+routes a corrective request to the stronger model with tools available. The
+next ordinary request follows the existing work rules. See the
+[agent signal](../../website/docs/tutorials/signal/heuristic/agent.md) for
+explicit hints and the narrow fallback for unmarked recovery requests.
+
+Tool edits preserve higher-priority branches bound to a single agent signal
+matching `compaction`, `auxiliary` or `recovery`. They may bind either static
+model and optionally disable tool definitions while preserving tool history.
+Replay includes these calls in model usage and excludes them from main-task
+handoffs. Other plugins, model-backed signals, dynamic selectors and nested
+guards remain unsupported. Replay measures routing changes only. A different
+dispatch cannot establish whether a correction or summary would succeed.
 
 To try a source that the measured parent did not declare, pass
 `--tool-search search.yaml` to `replay-tool-policies`. This optional file

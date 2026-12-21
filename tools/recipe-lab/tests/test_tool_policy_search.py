@@ -298,7 +298,7 @@ class PolicyTest(unittest.TestCase):
         candidates = inventory()
         self.assertTrue(candidates)
         for item in candidates.values():
-            self.assertEqual(item["recipe"]["decisions"][0], branch)
+            self.assertEqual(item["recipe"]["decisions"][:2], recipe["decisions"][:2])
             self.assertEqual(
                 item["recipe"]["signals"]["agent"], recipe["signals"]["agent"]
             )
@@ -325,10 +325,18 @@ class PolicyTest(unittest.TestCase):
         doc = yaml.safe_load(example.read_bytes())
         doc["global"]["router"]["allow_request_extension_fields"] = ["client_data"]
         self.config.write_text(yaml.safe_dump(doc), encoding="utf-8")
-        p = packet(4)
+        calls = [
+            ("work", "worker", "b", 1),
+            ("compact", "worker", "a", 1),
+            ("compact", "worker", "a", 2),
+            ("recover", "premium", "c", 1),
+            ("recover", "premium", "c", 2),
+            ("work", "worker", "b", 2),
+        ]
+        p = packet(len(calls))
         entries = []
         for i, row in enumerate(p["requests"]):
-            side = i in (1, 2)
+            decision, model, session, sequence = calls[i]
             trace = {
                 "version": 1,
                 "active": False,
@@ -337,12 +345,12 @@ class PolicyTest(unittest.TestCase):
                 "step": 0,
                 "limit": 0,
                 "turn": 1,
-                "sequence": 1 if i < 2 else 2,
-                "session": ("a" if side else "b") * 64,
+                "sequence": sequence,
+                "session": session * 64,
             }
             row.update(
-                decision="compact" if side else "work",
-                selected_model="worker",
+                decision=decision,
+                selected_model=model,
                 tool_window=trace,
             )
             body = {
@@ -354,6 +362,10 @@ class PolicyTest(unittest.TestCase):
                 trace["request_class_header"] = "compaction"
             if i == 2:
                 body["metadata"] = {"request_purpose": "compaction"}
+            if i == 3:
+                trace["request_class_header"] = "recovery"
+            if i == 4:
+                body["metadata"] = {"request_purpose": "recovery"}
             entries.append({"request_id": row["request_id"], "request": body})
 
         def run():
@@ -374,7 +386,8 @@ class PolicyTest(unittest.TestCase):
         proof = run()
         self.assertNotIn("private payload", json.dumps(proof))
         for route in proof["tool_policy_replay"]["routes"].values():
-            self.assertEqual(route["strong_calls"], 0)
+            self.assertEqual(route["strong_calls"], 2)
+            self.assertEqual(route["returns"], 0)
         entries[1]["request_class_header"] = "main"
         with self.assertRaisesRegex(ValueError, "class header mismatch"):
             run()
@@ -388,6 +401,7 @@ class PolicyTest(unittest.TestCase):
             row.pop("tool_window")
             entries[i].update(session="one", sequence=i + 1)
         entries[1]["request_class_header"] = "compaction"
+        entries[3]["request_class_header"] = "recovery"
         run()
         entries[0]["request"]["unlisted"] = True
         with self.assertRaisesRegex(ValueError, "native tool replay"):

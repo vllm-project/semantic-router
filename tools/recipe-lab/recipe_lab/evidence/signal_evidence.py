@@ -160,6 +160,7 @@ def tool_window(value):
             "workflow",
             "compaction",
             "auxiliary",
+            "recovery",
         ):
             return None
         trace["request_class_header"] = value["request_class_header"]
