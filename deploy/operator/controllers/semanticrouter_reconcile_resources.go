@@ -635,10 +635,7 @@ func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1a
 			// A missing HPA needs no cleanup. Any other read error must be
 			// returned so controller-runtime retries the reconcile instead of
 			// reporting success while the resource stays in place.
-			if errors.IsNotFound(err) {
-				return nil
-			}
-			return err
+			return client.IgnoreNotFound(err)
 		}
 		if !metav1.IsControlledBy(hpa, sr) {
 			return nil
@@ -703,10 +700,7 @@ func (r *SemanticRouterReconciler) reconcileIngress(ctx context.Context, sr *vll
 			// A missing Ingress needs no cleanup. Any other read error must
 			// be returned so controller-runtime retries instead of reporting
 			// success while the resource stays in place.
-			if errors.IsNotFound(err) {
-				return nil
-			}
-			return err
+			return client.IgnoreNotFound(err)
 		}
 		if !metav1.IsControlledBy(ing, sr) {
 			return nil
