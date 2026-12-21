@@ -145,7 +145,7 @@ global:
 ### 认证 {#authentication}
 
 - 密钥来自 `auth.api_key_env` 或 `auth.api_key_file`，绝不来自配置本身，并以 `Authorization: Bearer <key>` 发送。在自己的头中接收密钥的网关设置 `auth.header`，并用 `auth.prefix: ""` 发送不带前缀的密钥。
-- 按用户授权的 API 用 `auth: {credential: delegated}` 代替密钥：每次调用都携带认证器为发起请求的用户签发的凭证（`global.services.authz.delegated_credential`），使用相同的头和前缀。没有凭证的请求在调用前就以 `401` 回答，Router 自己读取列表的请求会被拒绝（此时使用 `capabilities`），并且不会为其他请求保留任何答案。参见[安全加固](../../installation/security-hardening.md#delegate-the-users-credential-to-an-upstream)。
+- 按用户授权的 API 用 `auth: {credential: delegated}` 代替密钥：每次调用都携带认证器为发起请求的用户签发的凭证（`global.services.authz.delegated_credential`），使用相同的头和前缀。没有凭证的请求在调用前就以 `401` 回答，Router 自己读取列表的请求会被拒绝（此时使用 `capabilities`），并且不会为其他请求保留任何答案。参见[安全加固](../../installation/security-hardening#delegate-the-users-credential-to-an-upstream)。
 
 ## Router 在加载时检查什么 {#what-the-router-checks-at-load}
 

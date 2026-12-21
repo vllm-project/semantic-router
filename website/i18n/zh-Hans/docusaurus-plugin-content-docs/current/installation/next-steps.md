@@ -35,7 +35,7 @@ translation:
 
 ## 运维 {#operate}
 
-- [安全加固](security-hardening.md)：密钥、身份，以及每个客户端能看到什么。
+- [安全加固](security-hardening)：密钥、身份，以及每个客户端能看到什么。
 - [API 与可观测性](../tutorials/global/api-and-observability.md)：指标、追踪、Router Replay 和花费预算。
 - [升级与回滚](upgrade-rollback.md)。
 - [故障排查](../troubleshooting/common-errors.md)和[常见问题](../faq.md)。
