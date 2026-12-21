@@ -83,6 +83,7 @@ def commands(target: str, output: Path) -> list[list[str]]:
         "test-training-contracts",
         "test-provider-mocker",
         "test-bench-tools",
+        "recipes-site-test",
     }:
         return [["make", target]]
     raise ValueError(f"unknown component target: {target}")
