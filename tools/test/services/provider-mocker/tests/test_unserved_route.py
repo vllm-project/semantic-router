@@ -8,17 +8,29 @@ from provider_mocker.settings import Settings
 LISTED = ("vllm-sr/auto", "vllm-sr/d3-mini")
 
 
-def gateway():
+def gateway(**extra):
     settings = Settings(
         scenario="toolcall",
         listed_models=LISTED,
         unserved_route="vllm-sr/auto",
         routed_answered_by="deepseek/deepseek-v4.1-flash",
+        **extra,
     )
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(settings)),
         base_url="http://fixture",
     )
+
+
+async def test_a_keyed_gateway_wants_its_key_to_list_models_too():
+    async with gateway(expected_authorization="sk-gateway") as client:
+        for headers in ({}, {"Authorization": "Bearer not-the-key"}):
+            assert (await client.get("/v1/models", headers=headers)).status_code == 401
+        listed = await client.get(
+            "/v1/models", headers={"Authorization": "Bearer sk-gateway"}
+        )
+        assert listed.status_code == 200
+        assert (await client.get("/health")).status_code == 200
 
 
 def chat(model, **extra):

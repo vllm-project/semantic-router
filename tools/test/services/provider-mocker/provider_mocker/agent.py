@@ -9,11 +9,17 @@ trip through the Router with no model behind it.
   arguments built from that tool's JSON schema.
 - A request with tools that says "Use the tool" (the Dashboard's and connect's
   probes) is answered with a call to its first tool.
-- Anything else gets a short reply.
+- A request to reply with OK gets OK; anything else gets a reply that says it
+  comes from the mock.
 """
 
 import json
 import re
+
+MOCK_REPLY = (
+    "A mock answer from the provider mocker's agent scenario; no model is behind it."
+)
+OK_REQUEST = re.compile(r"\breply\b.*\bOK\b", re.I)
 
 SHELL_NAMES = (
     "bash",
@@ -124,4 +130,5 @@ def agent_message(req) -> tuple[dict, str, tuple[int, int]]:
             "tool_calls",
             (50, 10),
         )
-    return {"role": "assistant", "content": "OK"}, "stop", (30, 2)
+    content = "OK" if OK_REQUEST.search(asked) else MOCK_REPLY
+    return {"role": "assistant", "content": content}, "stop", (30, len(content.split()))

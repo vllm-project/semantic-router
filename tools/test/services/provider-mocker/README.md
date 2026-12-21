@@ -79,7 +79,8 @@ their protocol fixtures. `PROVIDER_MOCKER_MODEL` selects the model advertised by
 model list above says.
 
 `PROVIDER_MOCKER_EXPECT_AUTHORIZATION` holds an expected bearer **token**. Requests
-must send `Authorization: Bearer <token>`; a successful match logs
+must send `Authorization: Bearer <token>`, `GET /v1/models` included, as a real
+OpenAI-compatible server wants; a successful inference request logs
 `authorization-canary-received` without exposing the token. The CLI scenario logs
 the received path and accepts prefixed paths ending in `/chat/completions`.
 

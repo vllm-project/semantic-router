@@ -89,5 +89,13 @@ async def test_a_probe_calls_its_tool_and_a_plain_request_gets_a_reply():
                 "messages": [{"role": "user", "content": "Reply only with OK."}],
             },
         )
+        prompt = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "m",
+                "messages": [{"role": "user", "content": "Draft a clause."}],
+            },
+        )
     assert '"name": "get_time"' in probe.text or '"name":"get_time"' in probe.text
     assert plain.json()["choices"][0]["message"]["content"] == "OK"
+    assert "mock answer" in prompt.json()["choices"][0]["message"]["content"]
