@@ -624,7 +624,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 			return err
 		}
 		if err := rejectUnknownMapFields(prefix+".session_policy.memory", nestedStringMap(sessionMap["memory"]),
-			[]string{"ttl_seconds", "max_bytes", "opener_excerpt_bytes"}); err != nil {
+			[]string{"ttl_seconds", "max_bytes", "opener_excerpt_bytes", "max_instructions", "max_segments", "max_warm_models"}); err != nil {
 			return err
 		}
 		if err := rejectUnknownMapFields(prefix+".session_policy.questions", nestedStringMap(sessionMap["questions"]),

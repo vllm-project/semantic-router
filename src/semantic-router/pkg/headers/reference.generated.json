@@ -27,7 +27,7 @@
       "sensitivity": "none",
       "owner": "response_contract",
       "version": "v0.4",
-      "doc": "How the response was produced: `upstream`, `cache`, `fast_response`, `looper`, `blocked`, `rate_limited`, `error` or `fallback`."
+      "doc": "How the response was produced: `upstream`, `cache`, `fast_response`, `looper`, `blocked`, `rate_limited`, `error`, `fallback` or `search_unavailable`, a call made for a hosted web search that no model it may reach runs, answered with the search's failure."
     },
     {
       "name": "x-vsr-config-version",
@@ -71,7 +71,7 @@
       "sensitivity": "none",
       "owner": "response_contract",
       "version": "v0.5",
-      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
+      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `search_unavailable` member with its `reason` when no model runs the web search the request is made for, a `fallback` member for each model that failed before the fallback candidate that answered, or, when none answered, for each model that failed, with its `model` and HTTP `status`, and one for each candidate the chain passed over, with its `model` and the reason it was `skipped`, such as `circuit_open`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
     },
     {
       "name": "x-vsr-selected-recipe",
@@ -126,7 +126,29 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched)."
+      "doc": "What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn, or a turn the agent's harness wrote, held on its instruction's step) or `fresh` (a fresh choice of the decision that matched)."
+    },
+    {
+      "name": "x-vsr-turn-kind",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "What the request's newest user turn is: `instruction` (the user's own words), `tool` (tool results, which continue a tool loop), or a turn the agent's harness wrote: `agent_message` (another agent's message, such as a subagent's report), `command` (the echo of a command the user ran locally), `context` (reminders, hook output, notifications or environment context) or `interrupt` (an interrupt marker alone). Under Router Learning protection with `hold_decision_on_tool_turns`, a turn the harness wrote is held on its instruction's step, as a tool turn is."
+    },
+    {
+      "name": "x-vsr-finish-reason",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "A provider's refusal to answer (Anthropic's `stop_reason: refusal`, an OpenAI `content_filter` stop or a refusal in place of the answer): `refusal` when the client's answer is the refusal, `refusal_retried` when, under `on_refusal: switch_vendor`, the decision's candidate from another vendor answered in its place. Sent when the Router knows it before the response starts: on a buffered answer, and on a stream refused before any of its answer; Router Replay records every refusal. Absent from every other answer."
     },
     {
       "name": "x-vsr-reasoning-tokens",
@@ -258,7 +280,7 @@
       "sensitivity": "none",
       "owner": "rate_limit",
       "version": "v0.2",
-      "doc": "Requests left in that window."
+      "doc": "Requests or tokens left in that window. A local token window reports `0` when usage reaches or exceeds its limit."
     },
     {
       "name": "x-ratelimit-reset",
@@ -481,7 +503,19 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-session-id`; with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it."
+      "doc": "Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-opencode-session-id` (OpenCode 1.x: `x-session-id`); with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it."
+    },
+    {
+      "name": "x-opencode-session-id",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "Session an OpenCode 2.x call belongs to, which on a subagent's calls is the child's own session beside `x-parent-session-id`; protection and Router Replay read it as the subagent's agent id; providers receive it."
     },
     {
       "name": "x-conversation-id",
@@ -1147,6 +1181,8 @@
     "x-vsr-selected-model",
     "x-vsr-selected-reasoning-effort",
     "x-vsr-ladder-move",
+    "x-vsr-turn-kind",
+    "x-vsr-finish-reason",
     "x-vsr-reasoning-tokens",
     "x-vsr-replay-id",
     "x-vsr-cost",
@@ -1285,7 +1321,7 @@
     {
       "key": "prompt_cache",
       "owner": "prompt_cache",
-      "doc": "Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts."
+      "doc": "Outcome of the `prompt_cache` plugin, or of the selected model's automatic prompt-cache breakpoints (`reason=automatic`), with its `reason` and the `inserted` and `preserved` marker counts."
     },
     {
       "key": "tools",
@@ -1346,8 +1382,20 @@
       "doc": "A `response_guard` rule over any other signal flagged the answer."
     },
     {
+      "code": "passed_over",
+      "doc": "A candidate of the decision was passed over for one that runs the hosted tool the request is made for, such as Claude Code's web search, with its `model`, the `field` it could not carry and the `reason`."
+    },
+    {
+      "code": "search_unavailable",
+      "doc": "No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`."
+    },
+    {
+      "code": "hosted_tool_executor",
+      "doc": "No candidate of the decision runs the hosted tool the request is made for, so a model of its `hosted_tool_executors` answered it, with the `model` and the `reason`."
+    },
+    {
       "code": "fallback",
-      "doc": "A model failed before the fallback candidate that answered, with its `model` and HTTP `status`."
+      "doc": "A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open."
     },
     {
       "code": "protocol",

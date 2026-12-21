@@ -40,6 +40,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 		logging.ComponentErrorEvent("extproc", "neutral_response_decode_failed", decodeEvent)
 		return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid response")
 	}
+	if retried := r.retryRefusedAnswer(ctx, semanticResponse); retried != nil {
+		return retried
+	}
 	second, err := r.structuredOutputAnswer(ctx, semanticResponse, diagnosticsBeforeBody)
 	if err != nil {
 		r.settleNonStreamingUsage(ctx, semanticResponse, completionLatency)
@@ -93,6 +96,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	if hasBufferedWarnings {
 		setResponseBodyHeaderOverwrite(response, headers.VSRWarnings, warnings)
 	}
+	if reason := refusalFinishReason(ctx); reason != "" {
+		setResponseBodyHeaderOverwrite(response, headers.VSRFinishReason, reason)
+	}
 	if (rewriteClientBody || bodyReplaced || !bytes.Equal(finalBody, clientBody)) &&
 		response.GetResponseBody().GetResponse().GetBodyMutation() == nil {
 		setResponseBodyMutation(response, finalBody)
@@ -142,6 +148,11 @@ func (r *OpenAIRouter) finalizeResponsePolicy(
 		r.finishNativeFallbackResponse(ctx, "policy_blocked")
 	}
 	plan.commit()
+	if plan.blocked == nil {
+		if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+			return unavailable, plan.finalBody, nil
+		}
+	}
 	return plan.blocked, plan.finalBody, plan.headerOptions()
 }
 

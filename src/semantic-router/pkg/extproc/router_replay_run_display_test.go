@@ -154,7 +154,7 @@ func TestReplayRunShowsWhatHappened(t *testing.T) {
 	require.Empty(t, byID[ids["quota"]].Outcomes)
 
 	var runs routerreplay.RunListResponse
-	require.Equal(t, 200, replayAPIJSON(t, router, "/api/v1/observability/replays/runs", &runs))
+	require.Equal(t, 200, replayAPIJSON(t, router, replayRunsEver, &runs))
 	require.Equal(t, 1, runs.Total, "a session of only connect checks or only a quota check is no run")
 	require.Equal(t, "cc-display", runs.Data[0].SessionID)
 	require.Equal(t, routerreplay.RunStatusAnswered, runs.Data[0].Outcome.Status)

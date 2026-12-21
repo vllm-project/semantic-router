@@ -50,7 +50,9 @@ func loadSessionPriors(policy config.SessionPolicy) sessionpolicy.Priors {
 func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routingMemoryRequest, decision *config.Decision, selected string,
 	signals *classification.SignalResults, facts classification.ConversationFacts, answers sessionAnswers,
 ) *sessionpolicy.Trace {
+	defer ctx.timeStage(stageSessionPolicy, time.Now(), "")
 	if decision == nil || len(decision.ModelRefs) == 0 {
+		request.unscored = sessionpolicy.UnscoredNoDecision
 		return nil
 	}
 	held, ok := r.protectionHeldCandidate(ctx)
@@ -59,13 +61,23 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		held.ReasoningEffort = request.memory.Current.Effort
 	}
 	if !ok {
+		request.unscored = sessionpolicy.UnscoredNoHeldStep
+		if request.memory.Instructions == 0 {
+			request.unscored = sessionpolicy.UnscoredFirstInstruction
+		}
 		return nil
+	}
+	// While the anchor's vendor cools down, the session sits on the model a
+	// fallback served it with, and the policy scores from the anchor's step.
+	if note := ctx.anchorCoolingDown; note != nil && note.Served == held.Model {
+		held = note.Held
 	}
 	refs := decision.ModelRefs
 	place, onLadder := r.placeOnLadder(refs, held)
 	if onLadder && place.listed != nil {
 		held = *place.listed
 	}
+	setsEffort := !r.passesReasoningThrough(ctx) && !r.keepsClientEffort(ctx)
 	situation := sessionpolicy.Situation{
 		At: time.Now(), Held: r.policyStep(held), TopRung: topRung(refs),
 		Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback, FallbackCause: answers.fallbackCause,
@@ -74,7 +86,8 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		TaskType:        answers.taskType,
 		AnotherApproach: matchedKeywordRule(signals, request.policy.AnotherApproach),
 		Interrupted:     facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked,
-		StaticPrefix: staticPrefixTokens[request.harness],
+		StaticPrefix:   staticPrefixTokens[request.harness],
+		EffortInPrompt: setsEffort && r.Config.GetModelAPIFormat(held.Model) == config.APIFormatMessages,
 	}
 	if situation.Complexity == "" {
 		situation.Complexity = "medium"
@@ -93,8 +106,7 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		add(sessionpolicy.ActionModelUp, otherwise)
 	}
 	if onLadder {
-		effortSteps := !r.passesReasoningThrough(ctx) && !r.keepsClientEffort(ctx)
-		if up := r.ladderMove(refs, held, place, config.RetentionMoveUp, effortSteps); up.direction > 0 {
+		if up := r.ladderMove(refs, held, place, config.RetentionMoveUp, setsEffort); up.direction > 0 {
 			if up.ladder == headers.LadderMoveEffortUp {
 				add(sessionpolicy.ActionEffortUp, up.to)
 				if others := nearestOtherRung(refs, place.high, 1, held); len(others) > 0 {
@@ -104,10 +116,10 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 				add(sessionpolicy.ActionModelUp, up.to)
 			}
 		}
-		if down := r.ladderMove(refs, held, place, config.RetentionMoveDown, effortSteps); down.direction < 0 {
+		if down := r.ladderMove(refs, held, place, config.RetentionMoveDown, setsEffort); down.direction < 0 {
 			add(sessionpolicy.ActionDown, down.to)
 		}
-		if next := r.ladderMove(refs, held, place, config.RetentionMoveNextModel, effortSteps); next.direction != 0 && !sameLadderModel(next.to, held) {
+		if next := r.ladderMove(refs, held, place, config.RetentionMoveNextModel, setsEffort); next.direction != 0 && !sameLadderModel(next.to, held) {
 			add(sessionpolicy.ActionNextModel, next.to)
 		}
 	}

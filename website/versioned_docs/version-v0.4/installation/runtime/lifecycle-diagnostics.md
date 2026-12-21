@@ -91,7 +91,7 @@ Preview deadlines.
 `rocm:N` selects the ROCm execution provider; `migraphx:N` selects MIGraphX.
 A CK graph also requires `custom_ops_profile: ck_flash_attention` and its library
 in the image. Use the graph and provider pair from the
-[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md).
+[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md).
 Requested GPU inference rejects CPU fallback.
 
 | Symptom | Action |

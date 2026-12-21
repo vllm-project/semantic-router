@@ -170,7 +170,9 @@ func (r *OpenAIRouter) evalFinalAdmission(ctx *RequestContext, refs []config.Mod
 			admitted = append(admitted, ref)
 			continue
 		}
-		_, err := r.admitFinalRequest(dispatchAdmission{Model: ref.Model, ContextWindow: window}, request, ctx)
+		format, _ := wireFormatForModel(r.Config.GetModelAPIFormat(ref.Model))
+		view := *request
+		_, err := r.admitFinalRequest(dispatchAdmission{Model: ref.Model, ContextWindow: window}, &view, format, ctx)
 		if isDispatchBudgetError(err) {
 			continue
 		}
