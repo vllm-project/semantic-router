@@ -15,9 +15,9 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:reflection
   monogram: R
-  monochrome: true
+  monochrome: false
 conformance:
   status: unverified
 models:

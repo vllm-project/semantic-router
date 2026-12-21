@@ -16,7 +16,7 @@ import (
 // Read the shipped defaults rather than enabling protection in a test helper.
 // Synthetic selector scores isolate continuity from model-quality measurement.
 func TestBuiltinSessionDefaultsProtectPortableBoundaries(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "recipes", "built-in", "latest", "mom-v1", "config.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", "config", "testdata", "recipes", "mom-v1", "config.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

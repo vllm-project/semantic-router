@@ -590,8 +590,9 @@ def normalize_answer(answer: str) -> str:
     # Convert to lowercase and strip
     answer = answer.lower().strip()
 
-    # Remove common punctuation and extra spaces
-    answer = re.sub(r"[^\w\s.-]", "", answer)
+    # Remove common punctuation and extra spaces, but keep "/" so that
+    # fractions such as "1/2" stay distinct from integers such as "12".
+    answer = re.sub(r"[^\w\s./-]", "", answer)
     answer = re.sub(r"\s+", " ", answer).strip()
 
     # Remove common prefixes

@@ -418,6 +418,14 @@ class StateOnceModel(Decision3Model):
                 # Each state once (the request's, spread over its questions' costs, and every window's), then
                 # each question block (a window moment's cost is its block alone).
                 input_tokens=sum(item.cost or 0 for item in items) + window_tokens,
+                # As in ``_plan``: a state or a block that does not fit is that question's error, never a clip.
+                complete_inputs=frozenset(
+                    key
+                    for key, question in questions.items()
+                    if isinstance(question, dict)
+                    and question.get("require_full_input") is True
+                    and key not in errors
+                ),
             ),
             own,
             unread=shared is None and not accepted,

@@ -193,3 +193,41 @@ func TestRedisStoreCreateSurvivesALostAnswer(t *testing.T) {
 	require.NoError(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: "resp_landed"}))
 	require.ErrorIs(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: "resp_landed"}), ErrAlreadyExists)
 }
+
+// go-redis reports a dial or Sentinel lookup that ran into its own timeout as a
+// plain context.DeadlineExceeded. While rideFailover's budget remains, an
+// idempotent op retries it; the caller's own deadline still stops it, and an op
+// that is not idempotent doesn't retry an unknown outcome.
+func TestRideFailoverRetriesAnInnerTimeout(t *testing.T) {
+	dialTimeout := fmt.Errorf("redis: connection pool: failed to dial after 1 attempts: %w", context.DeadlineExceeded)
+	failOnce := func(calls *int) func(context.Context) error {
+		return func(context.Context) error {
+			*calls++
+			if *calls == 1 {
+				return dialTimeout
+			}
+			return nil
+		}
+	}
+
+	calls := 0
+	require.NoError(t, rideFailover(context.Background(), failoverBudget, true, failOnce(&calls)))
+	require.Equal(t, 2, calls)
+
+	calls = 0
+	require.ErrorIs(t, rideFailover(context.Background(), failoverBudget, false, failOnce(&calls)), context.DeadlineExceeded)
+	require.Equal(t, 1, calls)
+
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	calls = 0
+	require.Error(t, rideFailover(expired, failoverBudget, true, failOnce(&calls)))
+	require.Equal(t, 0, calls)
+}
+
+// failover_budget sets how long an operation waits out a failover; unset, the
+// default holds.
+func TestRedisStoreFailoverBudget(t *testing.T) {
+	require.Equal(t, failoverBudget, (&RedisStore{}).budget())
+	require.Equal(t, 30*time.Second, (&RedisStore{config: RedisStoreConfig{FailoverBudget: 30}}).budget())
+}

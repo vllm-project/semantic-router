@@ -18,19 +18,33 @@ import {
   formatUsd,
   gapUnits,
   groupLabel,
-  harnessLabel,
   harnessOptions,
   initialTurn,
+  initialWindow,
   interpolateCurve,
+  clampWindow,
   modelColorsOf,
+  nearestIndex,
   niceTicks,
+  runsOf,
   sankeyLayout,
   segmentEdges,
   turnSlots,
   utilityWaterfall,
   waterfallDomain,
+  windowShowing,
+  MIN_WINDOW_TURNS,
+  WINDOW_TURNS,
 } from './routingMemoryLayout'
-import { sampleFleet, sampleSession, sampleSessions } from './routingMemorySample'
+import { harnessName } from '../components/marks/brandMarks'
+import {
+  SAMPLE_LONG_SESSION_REF,
+  sampleFleet,
+  sampleLongSession,
+  sampleSession,
+  sampleSessionView,
+  sampleSessions,
+} from './routingMemorySample'
 import type { TurnTrace } from './routingMemoryTypes'
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
@@ -44,32 +58,61 @@ function strings(value: unknown, out: string[] = []): string[] {
   return out
 }
 
+const stepKeyOf = (turn: TurnTrace) => `${turn.step.model}|${turn.step.effort ?? ''}`
+
 describe('routing-memory sample', () => {
-  it('is deterministic and consistent with its own summary', () => {
-    const view = sampleSession()
-    expect(sampleSession()).toEqual(view)
+  it.each([
+    ['the session', sampleSession],
+    ['the long session', sampleLongSession],
+  ])('keeps %s deterministic and consistent with its own summary', (_, build) => {
+    const view = build()
+    expect(build()).toEqual(view)
     expect(view.summary.turns).toBe(view.turns.length)
     expect(view.summary.segments).toBe(view.segments.length)
     expect(view.summary.cost_usd.actual).toBeCloseTo(
       view.turns.reduce((sum, turn) => sum + turn.cost.total, 0),
       4,
     )
+    expect(view.summary.fallbacks).toBe(
+      view.turns.filter((turn) => turn.source === 'fallback').length,
+    )
     expect(view.transitions.reduce((sum, link) => sum + link.count, 0)).toBe(view.turns.length - 1)
-    for (const turn of view.turns) {
+    view.turns.forEach((turn, index) => {
       expect(turn.cost.total).toBeCloseTo(
         turn.cost.uncached + turn.cost.cache_read + turn.cost.cache_write + turn.cost.output,
         4,
       )
-      expect(turn.utilities[turn.chosen].u).toBe(
-        Math.max(...Object.values(turn.utilities).map((terms) => terms.u)),
-      )
-    }
-    expect(sampleSessions()[0].session_ref).toBe(view.summary.session_ref)
+      const highest = Math.max(...Object.values(turn.utilities).map((terms) => terms.u))
+      // A rule is reported only when it ruled out an action of higher utility.
+      if (turn.rule_fired) expect(turn.utilities[turn.chosen].u).toBeLessThan(highest)
+      else expect(turn.utilities[turn.chosen].u).toBe(highest)
+      // As the session policy computes it, the margin is the chosen action's utility over keep's.
+      expect(turn.margin).toBeCloseTo(turn.utilities[turn.chosen].u - turn.utilities.keep.u, 4)
+      if (index === 0) return
+      const previous = view.turns[index - 1]
+      if (turn.chosen === 'keep') expect(stepKeyOf(turn)).toBe(stepKeyOf(previous))
+      if (turn.chosen === 'down') expect(stepKeyOf(turn)).not.toBe(stepKeyOf(previous))
+      if (turn.chosen === 'model_up') expect(turn.step.model).not.toBe(previous.step.model)
+      if (turn.chosen === 'effort_up') {
+        expect(turn.step.model).toBe(previous.step.model)
+        expect(turn.step.effort).not.toBe(previous.step.effort)
+      }
+    })
+  })
+
+  it('lists the session and the long one, and opens each by its ref', () => {
+    const [first, long] = sampleSessions()
+    expect(first.session_ref).toBe(sampleSession().summary.session_ref)
+    expect(long.session_ref).toBe(SAMPLE_LONG_SESSION_REF)
+    expect(long.turns).toBe(200)
+    expect(sampleSessionView(SAMPLE_LONG_SESSION_REF).turns).toHaveLength(200)
+    expect(sampleSessionView('anything').summary.session_ref).toBe(first.session_ref)
   })
 
   it('carries labels and numbers only, never conversation text', () => {
     for (const value of strings([sampleSession(), sampleSessions(), sampleFleet()])) {
-      expect(ISO.test(value) || /^[\w.:|+-]{1,40}$/.test(value)).toBe(true)
+      // An empty harness is a plain API client.
+      expect(value === '' || ISO.test(value) || /^[\w.:|+-]{1,40}$/.test(value)).toBe(true)
     }
   })
 })
@@ -165,7 +208,7 @@ describe('routing-memory layout', () => {
     expect(edges.filter((edge) => edge.returns)).toEqual([
       { from: 3, to: 1, count: 1, returns: true },
     ])
-    expect(dominantStep(view.turns, 3)?.model).toBe('strong-model')
+    expect(dominantStep(view.turns, 4)?.model).toBe('Kimi-K3.1-Pro')
   })
 
   it('opens on the last decision that was not a keep, and colours models apart', () => {
@@ -177,8 +220,14 @@ describe('routing-memory layout', () => {
     }
     expect(initialTurn(keep)).toBe(view.turns.length - 1)
     const colors = modelColorsOf(view)
-    expect([...colors.keys()]).toEqual(['fast-model', 'general-model', 'strong-model'])
-    expect(new Set(colors.values()).size).toBe(3)
+    expect([...colors.keys()]).toEqual([
+      'gemma-4-31b-it',
+      'Claude-Sonnet-5-5',
+      'gemini-4-hydrogen',
+      'Claude-Opus-5-5',
+      'Kimi-K3.1-Pro',
+    ])
+    expect(new Set(colors.values()).size).toBe(5)
     expect(
       [...colors.values()].every((color) => (MODEL_PALETTE as readonly string[]).includes(color)),
     ).toBe(true)
@@ -203,8 +252,10 @@ describe('routing-memory layout', () => {
   })
 
   it('names a missing harness or group, and leaves the sign off an unchanged cost', () => {
-    expect(harnessLabel('')).toBe('no harness')
-    expect(harnessLabel('codex')).toBe('codex')
+    expect(harnessName('')).toBe('API client')
+    expect(harnessName('codex')).toBe('Codex')
+    expect(harnessName('claudecode')).toBe('Claude Code')
+    expect(harnessName('some_new_agent')).toBe('Some New Agent')
     expect(groupLabel('')).toBe('none')
     expect(deltaLabel(0.098, 0.098)).toEqual({ text: '0%', tone: 'same' })
     expect(deltaLabel(1, 0)).toEqual({ text: '0%', tone: 'same' })
@@ -228,6 +279,37 @@ describe('routing-memory layout', () => {
     ])
     expect(harnessOptions('openclaw', null, [])).toEqual(['openclaw'])
   })
+
+  it('windows a long session, keeping the window inside it and following the selection', () => {
+    expect(initialWindow(20, 5)).toEqual({ start: 0, end: 20 })
+    const opened = initialWindow(200, 199)
+    expect(opened.end - opened.start).toBe(WINDOW_TURNS)
+    expect(opened.end).toBe(200)
+    expect(clampWindow(-30, 48, 200)).toEqual({ start: 0, end: 48 })
+    expect(clampWindow(190, 48, 200)).toEqual({ start: 152, end: 200 })
+    expect(clampWindow(10, 2, 200)).toEqual({ start: 10, end: 10 + MIN_WINDOW_TURNS })
+    expect(clampWindow(0, 500, 30)).toEqual({ start: 0, end: 30 })
+    const window = { start: 100, end: 148 }
+    expect(windowShowing(window, 120, 200)).toBe(window)
+    expect(windowShowing(window, 150, 200)).toEqual({ start: 105, end: 153 })
+    expect(windowShowing(window, 40, 200)).toEqual({ start: 38, end: 86 })
+  })
+
+  it('finds runs of turns and the turn under the pointer', () => {
+    expect(runsOf([1, 1, 2, 2, 2, 1], (value) => value)).toEqual([
+      { first: 0, last: 1 },
+      { first: 2, last: 4 },
+      { first: 5, last: 5 },
+    ])
+    expect(runsOf([], (value: number) => value)).toEqual([])
+    const centres = [10, 20, 30, 60]
+    expect(nearestIndex(centres, 0)).toBe(0)
+    expect(nearestIndex(centres, 14)).toBe(0)
+    expect(nearestIndex(centres, 16)).toBe(1)
+    expect(nearestIndex(centres, 44)).toBe(2)
+    expect(nearestIndex(centres, 46)).toBe(3)
+    expect(nearestIndex(centres, 999)).toBe(3)
+  })
 })
 
 describe('routing-memory API', () => {
@@ -242,6 +324,50 @@ describe('routing-memory API', () => {
     expect(fleetUrl()).toBe(
       '/api/router/api/v1/observability/routing-memory/fleet?group_by=harness',
     )
+  })
+
+  it('names the window as the Router caches it, on the list, a session and the fleet', () => {
+    expect(sessionsUrl({ since: '7d' })).toBe(
+      '/api/router/api/v1/observability/routing-memory/sessions?since=7d&sort=last_at&limit=50',
+    )
+    expect(sessionUrl('a/b', '30d')).toBe(
+      '/api/router/api/v1/observability/routing-memory/sessions/a%2Fb?since=30d',
+    )
+    expect(fleetUrl('recipe', '24h')).toBe(
+      '/api/router/api/v1/observability/routing-memory/fleet?group_by=recipe&since=24h',
+    )
+  })
+
+  it('asks again while the Router reads a window for the first time', async () => {
+    vi.useFakeTimers()
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('warming', { status: 503 }))
+      .mockResolvedValueOnce(new Response('warming', { status: 503 }))
+      .mockResolvedValueOnce(new Response('{"sessions":[]}', { status: 200 }))
+    vi.stubGlobal('fetch', fetcher)
+    const read = fetchRoutingMemory('/x', 'sessions')
+    await vi.advanceTimersByTimeAsync(6_000)
+    await expect(read).resolves.toEqual({ sessions: [] })
+    expect(fetcher).toHaveBeenCalledTimes(3)
+
+    fetcher.mockReset().mockResolvedValue(new Response('warming', { status: 503 }))
+    const aborted = new AbortController()
+    const stopped = fetchRoutingMemory('/x', 'sessions', aborted.signal).catch(
+      (error: unknown) => error,
+    )
+    await vi.advanceTimersByTimeAsync(1_000)
+    aborted.abort()
+    expect(await stopped).toBeInstanceOf(DOMException)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    fetcher.mockReset().mockImplementation(async () => new Response('warming', { status: 503 }))
+    const gaveUp = fetchRoutingMemory('/x', 'sessions').catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(((await gaveUp) as RoutingMemoryError).status).toBe(503)
+    expect(fetcher).toHaveBeenCalledTimes(11)
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it('reads JSON and tells a missing API from a failure', async () => {

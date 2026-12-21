@@ -45,7 +45,23 @@ func routingSessionStateKey(ctx *RequestContext) string {
 	if ctx.Routing.IsPassthrough() {
 		return ""
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), ctx.SessionID)
+	return sessionKey(ctx, ctx.Routing.RecipeName(), routingSessionComponents(ctx, ctx.SessionID)...)
+}
+
+// routingSessionComponents are the components of the routing session a
+// request routes in: its session, and the agent inside it that sent the
+// request (requestAgentID). Each subagent thus routes in a session of its own
+// and neither reads nor moves the main conversation's model, as protection
+// holds it under a key of its own. The marker component gives agent keys a
+// component count no session key has.
+func routingSessionComponents(ctx *RequestContext, sessionID string) []string {
+	if sessionID == "" {
+		return []string{sessionID}
+	}
+	if agentID := ctx.requestAgentID(); agentID != "" {
+		return []string{sessionID, "agent", agentID}
+	}
+	return []string{sessionID}
 }
 
 // sessionKey is the routing session key of components, namespaced by the

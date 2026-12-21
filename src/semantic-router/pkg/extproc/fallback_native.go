@@ -78,6 +78,9 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if f.session.ended || f.session.closed {
 		return routing.FallbackStep{}, errSessionEnded
 	}
+	if outcome.Failure == routing.FailureRefusal {
+		return f.refused(callCtx, outcome), nil
+	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
 	orch := r.fallbackOrchestratorForContext(ctx)
@@ -86,6 +89,13 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	}
 	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
+	if evaluation.CanFallback && failed == nil && !totalTimeoutSpent(orch, ctx, record) &&
+		r.sameModelRetry(ctx, orch, record, attemptFailure{status: outcome.Status, local: outcome.Local, failure: outcome.Failure, body: outcome.Body}) &&
+		waitSameModelRetry(callCtx) {
+		if step, _, err := f.prepare(callCtx, orch, ctx.VSRSelectedCandidate); err == nil {
+			return step, nil
+		}
+	}
 	r.noteFailedVendor(ctx, record)
 	if !evaluation.CanFallback || totalTimeoutSpent(orch, ctx, record) {
 		return f.endAfter(failed, outcome), nil
@@ -110,6 +120,32 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 			return f.refusal(failed, outcome)
 		}
 	}
+}
+
+// refused asks the decision's candidate from another vendor once, in place
+// of the primary's stream its provider refused before any of the answer
+// (routingSession.ResponseRefusal). With no such candidate, or one that
+// cannot be prepared, the client gets the refusal as it was sent.
+func (f *sessionFallback) refused(callCtx context.Context, outcome routing.Outcome) routing.FallbackStep {
+	r, ctx := f.session.router, f.session.ctx
+	model := f.model()
+	refusal := r.noteProviderRefusal(ctx, model, true, false)
+	orch := r.fallbackOrchestratorForContext(ctx)
+	candidate := r.otherVendorCandidate(ctx, refusal.vendor)
+	if f.current != nil || orch == nil || candidate == nil {
+		refusal.settle(ctx, refusalNoOtherVendor)
+		return f.end()
+	}
+	record := ensureFallbackRecord(orch, ctx, model)
+	record.Attempts = append(record.Attempts, r.refusedAttempt(ctx, model, outcome.Duration))
+	refusal.outcome = refusalRetried
+	step, _, err := f.prepare(callCtx, orch, candidate)
+	if err != nil {
+		refusal.settle(ctx, refusalRetryFailed)
+		return f.end()
+	}
+	refusal.settle(ctx, refusalRetried)
+	return step
 }
 
 // endAfter ends the chain after the call outcome describes. When a candidate
@@ -277,6 +313,7 @@ func (f *sessionFallback) failedAttempt(outcome routing.Outcome) fallback.Attemp
 	}
 	if f.current != nil {
 		attempt.ErrorMessage = string(body)
+		attempt.RetrySameModel = retriesRoutedModel(f.session.ctx, f.current.model)
 		return attempt
 	}
 	message := fmt.Sprintf("upstream returned status %d", outcome.Status)
@@ -333,7 +370,7 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 	candidate := pending.candidate
 	attempt := fallback.AttemptOutcome{
 		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
-		StatusCode: pending.status, Duration: pending.duration,
+		StatusCode: pending.status, Duration: pending.duration, RetrySameModel: retriesRoutedModel(ctx, candidate.model),
 	}
 	if failure != "" {
 		attempt.ErrorMessage, attempt.Discarded = failure, true
@@ -343,7 +380,9 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 	} else if orch := r.fallbackOrchestratorForContext(ctx); orch != nil {
 		if orch.EvaluateAttempt(ctx.TraceContext, record, attempt, fallbackCommitState(ctx)).Succeeded {
 			r.recordServedFallback(ctx, candidate)
-			metrics.RecordModelRouting(record.InitialModel, candidate.model)
+			if !attempt.RetrySameModel {
+				metrics.RecordModelRouting(record.InitialModel, candidate.model)
+			}
 		}
 	}
 	r.recordFallbackExecution(ctx)

@@ -101,7 +101,7 @@ func (r *Result) OK() bool {
 	return r != nil && r.Err == nil && r.Status >= http.StatusOK && r.Status < http.StatusMultipleChoices
 }
 
-// Content returns the text of the response's first choice.
+// Content returns the text of the response's choice index 0.
 func (r *Result) Content() string {
 	if r == nil {
 		return ""
