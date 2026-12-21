@@ -212,8 +212,10 @@ switched", "I'm no longer" or "I don't ... anymore", and the part about the
 change matches the subject and fact in the older message. A move changes the
 speaker's residence, not their parents' residence or their own work location.
 A workplace type ("in a hospital") doesn't replace a work city ("in Boston").
-A value-specific negative only rules out the place it names: "I don't live in
-Boston anymore" can retire Boston, but not Denver.
+A negative correction only rules out what it names: "I don't live in Boston
+anymore" can retire Boston, but not Denver. Leaving a nursing role does not
+retire a paramedic role. Changing Biscuit's breed does not change his weight
+or another dog's breed.
 A shared verb must keep its complement and a shared noun its purpose, so
 "I work as a paramedic now" doesn't correct "I work out every
 morning" and "my budget for groceries" doesn't correct "my budget for the Japan

@@ -711,6 +711,15 @@ func TestReflectionGateMatchesOnlyTheChangedFact(t *testing.T) {
 	conditional := formatTurnChunk("I moved apartments, and I work as a paramedic now if they need me.", "")
 	port := formatTurnChunk("I live in Port of Dover.", "")
 	leftPort := formatTurnChunk("I no longer live in Port of Spain.", "")
+	paramedic := formatTurnChunk("I work as a paramedic.", "")
+	notParamedicNow := formatTurnChunk("I moved apartments, and I don't work as a paramedic now.", "")
+	clinic := formatTurnChunk("I work as a nurse at the clinic.", "")
+	leftHospital := formatTurnChunk("I no longer work as a nurse at the hospital.", "")
+	weight := formatTurnChunk("My dog Biscuit weighs 12 kg.", "")
+	luna := formatTurnChunk("My dog Luna is a poodle.", "")
+	lunaTerrier := formatTurnChunk("My dog Luna is a Boston terrier.", "")
+	blue := formatTurnChunk("My bike is blue.", "")
+	bikeWeight := formatTurnChunk("My bike weighs 12 kg.", "")
 	for _, tc := range []struct {
 		name       string
 		older      []string
@@ -719,7 +728,13 @@ func TestReflectionGateMatchesOnlyTheChangedFact(t *testing.T) {
 	}{
 		{"denying Boston leaves Denver", []string{denver, bostonTurn}, leftCityTurn, []string{denver}},
 		{"a negation needs the entire place name", []string{port, formatTurnChunk("I live in Port of Spain.", "")}, leftPort, []string{port}},
+		{"leaving nursing keeps a different role", []string{nurseTurn, paramedic}, notNurseTurn, []string{paramedic}},
+		{"a negative follow-up only excludes its stated role", []string{nurseTurn, paramedic}, notParamedicNow, []string{nurseTurn}},
+		{"a job change does not contradict an earlier excluded role", []string{notNurseTurn}, paramedicTurn, []string{notNurseTurn}},
+		{"leaving a role at one site keeps the same role elsewhere", []string{clinic, formatTurnChunk("I work as a nurse at the hospital.", "")}, leftHospital, []string{clinic}},
 		{"a breed change replaces only the named old breed", []string{terrier, otherDog}, beagle, []string{otherDog}},
+		{"a named breed change keeps the dog's weight and the other dog's breed", []string{dogTerrierRestatedTurn, weight, luna, lunaTerrier}, dogBeagleTurn, []string{weight, luna, lunaTerrier}},
+		{"an old value without an article is still specific", []string{blue, bikeWeight}, formatTurnChunk("I changed my bike from blue to red.", ""), []string{bikeWeight}},
 		{"a logo is not a pet", []string{terrier}, logo, []string{terrier}},
 		{"an elided work clause survives a move", []string{formatTurnChunk("I live in Boston.", "You live in Boston and work in Boston.")}, denverTurn, []string{"A: You work in Boston."}},
 		{"while introduces another fact", []string{while}, denverTurn, []string{while}},
@@ -852,6 +867,8 @@ func TestWithoutQuotedContentStripsEveryQuoteStyle(t *testing.T) {
 		{name: "a contraction is not a quote boundary", text: "I don't think so.", want: "I don't think so."},
 		{name: "contractions and a singular possessive are not quote boundaries", text: "I'm sure it's the dog's bowl.", want: "I'm sure it's the dog's bowl."},
 		{name: "a trailing plural possessive is not a quote boundary", text: "The dogs' leashes are here.", want: "The dogs' leashes are here."},
+		{name: "closing quote before a period and an unquoted possessive", text: "Translate ‘greetings’. My parents’ house is nice.", want: "Translate . My parents’ house is nice."},
+		{name: "a possessive before punctuation inside the quoted sentence", text: "Translate 'That house is my parents'. They moved last year.'", want: "Translate "},
 		{name: "a plural possessive does not desync a later real quote", text: "The dogs' leashes are here. Please translate: 'I moved to Denver.'", want: "The dogs' leashes are here. Please translate: "},
 		{name: "a contraction inside a straight-single-quoted span is still stripped", text: "Please say 'I don't know' aloud.", want: "Please say  aloud."},
 		{name: "a period inside a straight-single-quoted span is stripped", text: "Translate: 'Yesterday I moved to Denver, and I live there now.'", want: "Translate: "},

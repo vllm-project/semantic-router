@@ -819,11 +819,14 @@ func (q *quoteTracker) advance(s string, i int, r rune) bool {
 	return false
 }
 
-// closesLater reports whether a mark after offset i can still close the open
-// span before another span opens. A mark right after a word, as in "parents’"
-// inside ‘My parents’ house is nice; I just moved’, is then a plural
-// possessive rather than the closing quote.
+// Only an s-ending word can take a trailing possessive apostrophe. A later
+// possessive outside the quote ("'greetings'. My parents' house ...") is
+// not evidence that the quote continues beyond sentence punctuation.
 func closesLater(s string, i int, r rune) bool {
+	if unicode.ToLower(runeBefore(s, i)) != 's' {
+		return false
+	}
+	beforePunctuation := strings.ContainsRune(".,;:!?", runeAfter(s, i, r))
 	for j, c := range s[i+utf8.RuneLen(r):] {
 		k := i + utf8.RuneLen(r) + j
 		before, after := runeBefore(s, k), runeAfter(s, k, c)
@@ -834,6 +837,8 @@ func closesLater(s string, i int, r rune) bool {
 			continue
 		case r == '\'' && !isWordRune(before) && isWordRune(after):
 			return false
+		case beforePunctuation && unicode.ToLower(before) == 's' && unicode.IsSpace(after):
+			continue
 		default:
 			return true
 		}

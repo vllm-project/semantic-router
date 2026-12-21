@@ -102,6 +102,8 @@ func TestMemoryRetrievalDropsSupersededFacts(t *testing.T) {
 	straightQuotedPluralPossessive := storedMemoryTurn{
 		user: "Please translate: 'My parents' house is nice; I just moved to Denver, and I live there now.'",
 	}
+	afterCurlyHello := storedMemoryTurn{user: "Please translate ‘hello’. I just moved to Denver, and I live there now. My parents’ house is nice."}
+	afterStraightHello := storedMemoryTurn{user: "Please translate 'hello'. I just moved to Denver, and I live there now. My parents' house is nice."}
 	straightSingleQuotedTranslation := storedMemoryTurn{
 		user: "Please translate this sentence: 'Yesterday I just moved to Denver, and I live there now.'",
 	}
@@ -183,6 +185,20 @@ func TestMemoryRetrievalDropsSupersededFacts(t *testing.T) {
 			turns:    []storedMemoryTurn{boston, blockquotedMove},
 			query:    "Which city do I live in after asking to translate the Denver move?",
 			injected: []string{boston.user, blockquotedMove.user},
+		},
+		{
+			name:       "a real move between a closed curly quote and a possessive",
+			turns:      []storedMemoryTurn{boston, afterCurlyHello},
+			query:      "Did I move from Boston to Denver, and where do I live now?",
+			injected:   []string{afterCurlyHello.user},
+			superseded: []string{boston.user},
+		},
+		{
+			name:       "a real move between a closed straight quote and a possessive",
+			turns:      []storedMemoryTurn{boston, afterStraightHello},
+			query:      "Did I move from Boston to Denver, and where do I live now?",
+			injected:   []string{afterStraightHello.user},
+			superseded: []string{boston.user},
 		},
 		{
 			name:       "a move changes my residence not my parents' residence",
