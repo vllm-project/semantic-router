@@ -107,16 +107,18 @@ def _target(event):
     }
 
 
-def _repeat(history):
+def _repeat(history, *, adaptive=False):
     """Return a pending repeat or a confirmed stop for this parent."""
     misses = 0
     pending = None
+    confirmed = False
     for event in history:
         reward = event.get("reward")
         decision = event.get("decision")
         valid = reward is not None and decision in ("advance", "drop")
-        if valid and reward > 0:
+        if valid and (reward > 0 or (adaptive and decision == "advance")):
             misses, pending = 0, None
+            confirmed = False
             continue
         if pending is not None:
             if (
@@ -126,7 +128,9 @@ def _repeat(history):
                 and event.get("candidate_sha256") == pending["candidate_sha256"]
                 and set(event.get("cases") or ()) == set(pending.get("cases") or ())
             ):
-                return "STOP", pending
+                if not adaptive:
+                    return "STOP", pending
+                confirmed = True
             continue
         if valid and event["mode"] in ("EXPLORE", "EXPLOIT", "SEARCH"):
             misses += 1
@@ -134,6 +138,8 @@ def _repeat(history):
                 pending = _target(event)
         else:
             misses = 0
+    if confirmed:
+        return "STOP", pending
     return ("MEASURE", pending) if pending else (None, None)
 
 
@@ -154,12 +160,13 @@ def _deferred_target(history, deferred):
     return None
 
 
-def _fresh_exploration(tree, state, history):
+def _fresh_exploration(tree, state, history, *, adaptive=False, reversions=None):
     """Only a legal, independent intervention can postpone a scored repeat."""
     recent = history[-MISSES_BEFORE_REPEAT:]
-    if (
-        tree is None
-        or len({e.get("candidate_sha256") for e in recent}) != MISSES_BEFORE_REPEAT
+    if tree is None:
+        return None
+    if not adaptive and (
+        len({e.get("candidate_sha256") for e in recent}) != MISSES_BEFORE_REPEAT
         or not all(
             e.get("candidate_sha256")
             and e.get("mode") in ("EXPLORE", "EXPLOIT")
@@ -171,7 +178,7 @@ def _fresh_exploration(tree, state, history):
         return None
     # Apply the real stage, budget, direction and eligibility rules. An
     # untried parameter alone says nothing about which requests it can reach.
-    preview = allocator.select(tree, state, {"mode": "EXPLORE"})
+    preview = allocator.select(tree, state, {"mode": "EXPLORE"}, reversions=reversions)
     if not preview["selected"] or preview["effective_mode"] != "EXPLORE":
         return None
     winner = preview["candidates"][0]
@@ -193,7 +200,7 @@ def environment_blocked(state):
     return invalid is not None and invalid > 0.2  # noqa: PLR2004
 
 
-def diagnose(state, previous=(), *, tree=None):
+def diagnose(state, previous=(), *, tree=None, adaptive=False, reversions=None):
     """Keep every triggered rule and select one action in priority order."""
     parent = state.get("parent")
     history = [
@@ -205,7 +212,7 @@ def diagnose(state, previous=(), *, tree=None):
     rules = []
     if environment_blocked(state):
         rules.append(("STOP", f"F7={f7} (invalid attempts); repair the environment"))
-    brake, target = _repeat(history)
+    brake, target = _repeat(history, adaptive=adaptive)
     overrides = []
     if brake == "STOP":
         overrides.append("the requested repeat confirmed no gain on this parent")
@@ -213,21 +220,30 @@ def diagnose(state, previous=(), *, tree=None):
     elif brake == "MEASURE":
         overrides.append("two consecutive non-positive exploration/exploitation rounds")
         rules.append((brake, overrides[-1]))
-    if len(history) >= 3 and all(  # noqa: PLR2004
+    streak = len(history) >= 3 and all(  # noqa: PLR2004
         event.get("mode") in ("EXPLORE", "EXPLOIT", "SEARCH")
+        and not (adaptive and event.get("decision") == "advance")
         and type(event.get("reward")) in (int, float)
         and event["reward"] <= 0
         for event in history[-3:]
-    ):
+    )
+    if streak:
         overrides.append("three consecutive non-positive rounds")
         rules.append(("STOP", overrides[-1]))
+    repair = False
     if f4 is not None and f4 > 0.3:  # noqa: PLR2004
         deferred = (state["features"].get("F4") or {}).get("basis") or []
         unresolved = _deferred_target(history, deferred)
         known = {row.get("study") for row in history}
         if unresolved or not deferred or set(deferred) - known:
-            rules.append(("MEASURE", f"F4={f4} (deferred studies)"))
-            target = target or unresolved
+            repair = True
+            repair_rule = ("MEASURE", f"F4={f4} (deferred studies)")
+            if adaptive and not environment_blocked(state):
+                rules.insert(0, repair_rule)
+                target = unresolved
+            else:
+                rules.append(repair_rule)
+                target = target or unresolved
     if f3 is not None and (
         f3["mean_reward"] <= 0 or f3["studies_since_positive"] >= 2  # noqa: PLR2004
     ):
@@ -247,12 +263,16 @@ def diagnose(state, previous=(), *, tree=None):
             ("EXPLORE", "insufficient evidence for a trend; start with exploration")
         )
     opportunity = None
-    # Do not override an environment stop, a confirmed repeat, a longer
-    # losing streak or a separate request to repair missing evidence.
+    # Losing evidence applies to the tested interventions. A hard block or
+    # missing measurement still takes priority over new work.
     gates = [m for m, _ in rules if m in ("STOP", "MEASURE")]
     repeat_only = brake == "MEASURE" and gates == ["MEASURE"]
-    if repeat_only:
-        opportunity = _fresh_exploration(tree, state, history)
+    if repeat_only or (
+        adaptive and (brake or streak) and not repair and not environment_blocked(state)
+    ):
+        opportunity = _fresh_exploration(
+            tree, state, history, adaptive=adaptive, reversions=reversions
+        )
         if opportunity:
             overrides.append(
                 "explore a new development intervention before confirmation"

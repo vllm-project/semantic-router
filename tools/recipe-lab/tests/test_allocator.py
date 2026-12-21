@@ -231,6 +231,37 @@ class DeliveryEvidenceTest(unittest.TestCase):
         result = allocator.select(replay_tree([a, b]), state(), mode("EXPLORE"))
         self.assertEqual(result["selected"]["class_id"], "few")
 
+    def test_portfolio_streak_and_completed_repeat_do_not_exhaust_other_edits(self):
+        def event(key, kind="EXPLORE", status="drop", score=-1):
+            return dict(
+                study=key,
+                candidate_sha256=key,
+                mode=kind,
+                decision=status,
+                reward=score,
+                cases=["task"],
+                class_id=key,
+            )
+
+        def decide(events, **features):
+            node = intervention("fresh", "group", 1)
+            return mode_control.diagnose(
+                {"features": {k: {"value": v} for k, v in features.items()}},
+                events,
+                tree=replay_tree([node]),
+                adaptive=True,
+            )
+
+        losses = [event("a"), event("b")]
+        revised = [event(str(i), status="revise", score=0) for i in range(3)]
+        confirmed = [*losses, event("b", "MEASURE")]
+        for history in (revised, confirmed):
+            assert decide(history)["untried_coverage"]["class_id"] == "fresh"
+            assert decide(history, F7=1)["mode"] == "STOP"
+            assert decide(history, F4=1)["mode"] == "MEASURE"
+        recovered = decide([*confirmed, event("c", status="advance", score=0)])
+        assert not recovered["overrides"]
+
     def test_repeat_guard_requires_a_verified_independent_candidate(self):
         history = [
             {

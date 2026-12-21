@@ -1759,7 +1759,10 @@ For a `MEASURE` receipt, use `measurement.target` for the candidate and
 the paired cases. `propose --decision-receipt` reproduces the target's
 bytes when its native edit is available. A graded repeat satisfies the
 corresponding deferred request. A confirmed repeat following two scored
-losses stops that stage.
+losses stops that stage in the single-parent workflow. New portfolios check
+for independent delivery changes before stopping a branch after a losing
+streak or a failed repeat. Invalid environments and outstanding evidence
+repairs retain priority. A local advance clears the branch's losing streak.
 
 ### Score one deployed candidate
 

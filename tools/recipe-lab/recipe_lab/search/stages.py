@@ -184,7 +184,13 @@ def _local(ledger, events, closed, stage, enrollment, summary):
                 node["stage_exclusion"] = "outside_active_stage_or_previously_accepted"
     state = search_state.build(tree, headroom=None)
     mode = mode_control.diagnose(
-        state, mode_control.previous_from_tree(tree), tree=tree
+        state,
+        mode_control.previous_from_tree(tree),
+        tree=tree,
+        adaptive=enrollment.get("portfolio_revision") == 2,
+        reversions=(
+            comparison.get("reversions") if portfolio.enabled(enrollment) else None
+        ),
     )
     multi = portfolio.enabled(enrollment)
     if multi and mode_control.environment_blocked(state):
