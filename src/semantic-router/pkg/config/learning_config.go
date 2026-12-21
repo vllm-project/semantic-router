@@ -29,6 +29,9 @@ const (
 
 	// RouterLearningStrategyRoutingSampling is the default online model-choice algorithm.
 	RouterLearningStrategyRoutingSampling = "routing_sampling"
+	// RouterLearningStrategySuccessConstrained is the calibrated success/cost strategy.
+	// See issue #8428 (success-constrained selection and RSI control plane).
+	RouterLearningStrategySuccessConstrained = "success_constrained"
 )
 
 const (
@@ -53,6 +56,10 @@ type RouterLearningStateStoreConfig struct {
 	TTLSeconds int                                 `yaml:"ttl_seconds,omitempty"`
 	TimeoutMS  int                                 `yaml:"timeout_ms,omitempty"`
 	Redis      RouterLearningRedisStateStoreConfig `yaml:"redis,omitempty"`
+	// ExperienceShare enables best-effort cross-replica experience snapshot
+	// sync via the same Redis backend used for protection (issue #8428 P3).
+	// Request path never blocks on durable experience reads.
+	ExperienceShare bool `yaml:"experience_share,omitempty"`
 }
 
 // RouterLearningRedisStateStoreConfig configures Redis connectivity.
@@ -105,12 +112,25 @@ type RouterLearningIdentityConfig struct {
 	// x-codex-turn-metadata header: trust, the default, or ignore. With
 	// ignore, a Codex session needs its session-id and thread-id headers.
 	Body string `yaml:"body,omitempty"`
+	// Synthesize keys a request that names no session on its conversation:
+	// conversation_start, the keyed fingerprint of how the conversation
+	// starts, or a Responses chain's root. The key is marked synthesized,
+	// and two conversations that start alike under one user share it. With
+	// none, the default, such a request keeps no protection key.
+	Synthesize string `yaml:"synthesize,omitempty" jsonschema:"enum=none,enum=conversation_start"`
 }
 
 // The values identity.body accepts.
 const (
 	RouterLearningIdentityBodyTrust  = "trust"
 	RouterLearningIdentityBodyIgnore = "ignore"
+)
+
+// The values identity.synthesize accepts: none keeps no key for a
+// session-less request, and conversation_start keys it on its conversation.
+const (
+	RouterLearningIdentitySynthesizeNone              = "none"
+	RouterLearningIdentitySynthesizeConversationStart = "conversation_start"
 )
 
 // IgnoresBody reports whether protection reads no ids from request bodies.

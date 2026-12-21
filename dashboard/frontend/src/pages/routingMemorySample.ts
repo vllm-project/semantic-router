@@ -1,6 +1,9 @@
 // A deterministic synthetic session and fleet that follow the routing-memory
 // contract, for previewing the page on a Router that does not serve the API
-// yet, and for tests. Labels and numbers only, like the real API.
+// yet, and for tests. Labels and numbers only, like the real API. The
+// decisions follow the session policy's semantics: a rule is reported only
+// when it ruled out an action of higher utility, and the margin is the chosen
+// action's utility over keep's.
 import type {
   FleetView,
   ModelStep,
@@ -26,18 +29,33 @@ function seeded(seed: number) {
 
 const round = (value: number, digits = 4) => Number(value.toFixed(digits))
 
-const STEPS: Record<string, ModelStep> = {
-  fast: { model: 'fast-model', effort: null },
-  general: { model: 'general-model', effort: 'low' },
-  generalHigh: { model: 'general-model', effort: 'high' },
-  strong: { model: 'strong-model', effort: null },
+const STEPS = {
+  local: { model: 'gemma-4-31b-it', effort: null },
+  sonnet: { model: 'Claude-Sonnet-5-5', effort: 'low' },
+  sonnetHigh: { model: 'Claude-Sonnet-5-5', effort: 'high' },
+  opus: { model: 'Claude-Opus-5-5', effort: null },
+  gemini: { model: 'gemini-4-hydrogen', effort: 'low' },
+  kimi: { model: 'Kimi-K3.1-Pro', effort: null },
+} satisfies Record<string, ModelStep>
+
+type StepName = keyof typeof STEPS
+
+/** The provider the sample's Router configuration serves each model from. */
+export const SAMPLE_MODEL_PROVIDERS: Record<string, string> = {
+  'gemma-4-31b-it': 'vllm',
+  'Claude-Sonnet-5-5': 'anthropic',
+  'Claude-Opus-5-5': 'anthropic',
+  'gemini-4-hydrogen': 'gemini',
+  'Kimi-K3.1-Pro': 'moonshot',
 }
 
 // Prices per million tokens: input, cache read, cache write, output.
 const PRICES: Record<string, [number, number, number, number]> = {
-  'fast-model': [1, 0.1, 1.25, 5],
-  'general-model': [3, 0.3, 3.75, 15],
-  'strong-model': [15, 1.5, 18.75, 75],
+  'gemma-4-31b-it': [0.2, 0.02, 0.25, 0.8],
+  'Claude-Sonnet-5-5': [3, 0.3, 3.75, 15],
+  'Claude-Opus-5-5': [15, 1.5, 18.75, 75],
+  'gemini-4-hydrogen': [1.25, 0.125, 1.6, 10],
+  'Kimi-K3.1-Pro': [0.6, 0.15, 0.6, 2.5],
 }
 
 interface PlannedTurn {
@@ -46,16 +64,21 @@ interface PlannedTurn {
   feedback: string
   role: string
   type: string
-  step: keyof typeof STEPS
+  step: StepName
   chosen: string
   gap: number
   failures?: number
   test?: 'pass' | 'fail'
+  /** The rule that ruled out `top`, the action of highest utility. */
   rule?: string
+  top?: string
+  pace?: string
+  fallback?: 'unavailable' | 'unanswered' | 'cue'
 }
 
-// Four task segments with a return to the first, an escalation after negative
-// feedback, an idle gap past the cache TTL, and a de-escalation.
+// Four task segments with a return to the first; escalations after negative
+// feedback, one held by the switch budget; a step down on an ask for faster
+// answers; an idle gap past the cache TTL; and fallbacks of each cause.
 const PLAN: PlannedTurn[] = [
   {
     segment: 1,
@@ -63,7 +86,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'work',
     type: 'code',
-    step: 'fast',
+    step: 'local',
     chosen: 'keep',
     gap: 0,
   },
@@ -73,7 +96,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'work',
     type: 'code',
-    step: 'fast',
+    step: 'local',
     chosen: 'keep',
     gap: 22,
   },
@@ -83,11 +106,12 @@ const PLAN: PlannedTurn[] = [
     feedback: 'negative-implicit',
     role: 'work',
     type: 'code',
-    step: 'fast',
+    step: 'local',
     chosen: 'keep',
     gap: 35,
     failures: 1,
     test: 'fail',
+    fallback: 'cue',
   },
   {
     segment: 1,
@@ -95,7 +119,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'negative-explicit',
     role: 'work',
     type: 'code',
-    step: 'general',
+    step: 'sonnet',
     chosen: 'model_up',
     gap: 18,
     failures: 2,
@@ -107,7 +131,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'work',
     type: 'code',
-    step: 'general',
+    step: 'sonnet',
     chosen: 'keep',
     gap: 41,
     test: 'pass',
@@ -118,7 +142,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'positive',
     role: 'work',
     type: 'code',
-    step: 'general',
+    step: 'sonnet',
     chosen: 'keep',
     gap: 27,
     test: 'pass',
@@ -129,8 +153,8 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'question',
     type: 'explain',
-    step: 'general',
-    chosen: 'keep',
+    step: 'gemini',
+    chosen: 'fresh',
     gap: 64,
   },
   {
@@ -139,7 +163,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'question',
     type: 'explain',
-    step: 'general',
+    step: 'gemini',
     chosen: 'keep',
     gap: 30,
   },
@@ -149,9 +173,12 @@ const PLAN: PlannedTurn[] = [
     feedback: 'positive',
     role: 'question',
     type: 'explain',
-    step: 'fast',
+    step: 'local',
     chosen: 'down',
     gap: 420,
+    pace: 'faster',
+    rule: 'explicit_faster',
+    top: 'keep',
   },
   {
     segment: 3,
@@ -159,7 +186,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'work',
     type: 'design',
-    step: 'fast',
+    step: 'local',
     chosen: 'keep',
     gap: 25,
   },
@@ -169,7 +196,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'negative-explicit',
     role: 'work',
     type: 'design',
-    step: 'generalHigh',
+    step: 'sonnetHigh',
     chosen: 'model_up',
     gap: 33,
   },
@@ -179,9 +206,21 @@ const PLAN: PlannedTurn[] = [
     feedback: 'negative-explicit',
     role: 'work',
     type: 'design',
-    step: 'strong',
-    chosen: 'model_up',
+    step: 'sonnetHigh',
+    chosen: 'keep',
     gap: 29,
+    rule: 'max_switches',
+    top: 'model_up',
+  },
+  {
+    segment: 3,
+    continuity: 'continues',
+    feedback: 'negative-explicit',
+    role: 'work',
+    type: 'design',
+    step: 'opus',
+    chosen: 'model_up',
+    gap: 52,
   },
   {
     segment: 3,
@@ -189,20 +228,11 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'work',
     type: 'design',
-    step: 'strong',
-    chosen: 'keep',
-    gap: 52,
-    rule: 'min_dwell',
-  },
-  {
-    segment: 3,
-    continuity: 'continues',
-    feedback: 'positive',
-    role: 'work',
-    type: 'design',
-    step: 'strong',
+    step: 'opus',
     chosen: 'keep',
     gap: 38,
+    rule: 'min_dwell',
+    top: 'next_model',
   },
   {
     segment: 1,
@@ -210,21 +240,24 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'work',
     type: 'code',
-    step: 'strong',
+    step: 'opus',
     chosen: 'keep',
     gap: 47,
-    rule: 'no_down_after_fix',
+    rule: 'down_needs_a_reason',
+    top: 'down',
   },
   {
     segment: 1,
     continuity: 'continues',
-    feedback: 'neutral',
+    feedback: 'positive',
     role: 'work',
     type: 'code',
-    step: 'strong',
+    step: 'opus',
     chosen: 'keep',
     gap: 31,
     test: 'pass',
+    rule: 'margin',
+    top: 'next_model',
   },
   {
     segment: 4,
@@ -232,7 +265,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'chore',
     type: 'docs',
-    step: 'general',
+    step: 'kimi',
     chosen: 'down',
     gap: 90,
   },
@@ -242,9 +275,10 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'chore',
     type: 'docs',
-    step: 'general',
+    step: 'kimi',
     chosen: 'keep',
     gap: 26,
+    fallback: 'unanswered',
   },
   {
     segment: 4,
@@ -252,7 +286,7 @@ const PLAN: PlannedTurn[] = [
     feedback: 'positive',
     role: 'chore',
     type: 'docs',
-    step: 'general',
+    step: 'kimi',
     chosen: 'keep',
     gap: 34,
   },
@@ -262,13 +296,15 @@ const PLAN: PlannedTurn[] = [
     feedback: 'neutral',
     role: 'chore',
     type: 'docs',
-    step: 'general',
+    step: 'kimi',
     chosen: 'keep',
     gap: 1250,
+    fallback: 'unavailable',
   },
 ]
 
-const ACTIONS = ['keep', 'effort_up', 'model_up', 'down'] as const
+const BASE_ACTIONS = ['keep', 'effort_up', 'model_up', 'down'] as const
+const MARGIN_USD = 0.02
 
 function probabilities(top: string, keys: string[], confidence: number, random: () => number) {
   const rest = keys.filter((key) => key !== top)
@@ -281,34 +317,46 @@ function probabilities(top: string, keys: string[], confidence: number, random: 
   return out
 }
 
-function utilities(chosen: string, random: () => number): Record<string, UtilityTerms> {
+const utilityOf = (terms: Omit<UtilityTerms, 'u'>) =>
+  round(
+    terms.quality - terms.tokens - terms.cache - terms.latency - terms.friction - terms.hysteresis,
+    4,
+  )
+
+/**
+ * The actions' utilities: `top` leads, and a chosen action that a rule made
+ * the choice instead sits just below it, under keep's margin for `margin`.
+ */
+function utilities(
+  chosen: string,
+  top: string,
+  rule: string | undefined,
+  random: () => number,
+): Record<string, UtilityTerms> {
+  const actions = [...new Set([...BASE_ACTIONS, chosen, top])]
   const out: Record<string, UtilityTerms> = {}
-  for (const action of ACTIONS) {
-    const quality = round(1.2 + random() * 1.4, 3)
-    const tokens = round(0.002 + random() * 0.05, 4)
-    const cache = action === 'keep' ? 0 : round(0.004 + random() * 0.03, 4)
-    const latency = round(random() * 0.004, 4)
-    const friction = action === 'keep' ? 0 : action === 'effort_up' ? 0.01 : 0.03
-    const hysteresis = action === 'down' ? round(random() * 0.03, 4) : 0
-    out[action] = { quality, tokens, cache, latency, friction, hysteresis, u: 0 }
+  for (const action of actions) {
+    const terms = {
+      quality: round(1.2 + random() * 1.4, 3),
+      tokens: round(0.002 + random() * 0.05, 4),
+      cache: action === 'keep' ? 0 : round(0.004 + random() * 0.03, 4),
+      latency: round(random() * 0.004, 4),
+      friction: action === 'keep' ? 0 : action === 'effort_up' ? 0.01 : 0.03,
+      hysteresis: action === 'down' ? round(random() * 0.03, 4) : 0,
+    }
+    out[action] = { ...terms, u: utilityOf(terms) }
   }
-  // The chosen action leads by a small margin, as the policy's margin requires.
-  for (const action of ACTIONS) {
+  const setU = (action: string, u: number) => {
     const terms = out[action]
-    if (action === chosen)
-      terms.quality = round(
-        Math.max(...ACTIONS.map((a) => out[a].quality)) + 0.08 + random() * 0.3,
-        3,
-      )
-    terms.u = round(
-      terms.quality -
-        terms.tokens -
-        terms.cache -
-        terms.latency -
-        terms.friction -
-        terms.hysteresis,
-      4,
-    )
+    terms.quality = round(terms.quality + (u - terms.u), 4)
+    terms.u = utilityOf(terms)
+  }
+  const others = actions.filter((action) => action !== top && action !== chosen)
+  const highest = Math.max(...others.map((action) => out[action].u))
+  setU(top, highest + 0.08 + random() * 0.3)
+  if (chosen !== top) {
+    const below = rule === 'margin' ? 0.004 + random() * 0.012 : 0.01 + random() * 0.05
+    setU(chosen, out[top].u - below)
   }
   return out
 }
@@ -336,17 +384,24 @@ function warmCurve(ttl: number, share: number): [number, number][] {
 }
 
 const key = (step: ModelStep) => `${step.model}|${step.effort ?? ''}`
+const CONTINUITY = ['continues', 'related', 'returns', 'new']
+const FEEDBACK = ['negative-explicit', 'negative-implicit', 'neutral', 'positive']
 
-export function sampleSession(): SessionView {
-  const random = seeded(8533)
-  const start = Date.UTC(2026, 0, 15, 9, 0, 0)
+function buildSession(
+  plan: PlannedTurn[],
+  ref: string,
+  harness: string,
+  seed: number,
+  start: number,
+): SessionView {
+  const random = seeded(seed)
   let clock = start
   let prefix = 9000
   let lastWriteAt = start
   let previous: ModelStep | null = null
-  const turns: TurnTrace[] = PLAN.map((plan, index) => {
-    clock += plan.gap * 1000
-    const step = STEPS[plan.step]
+  const turns: TurnTrace[] = plan.map((planned, index) => {
+    clock += planned.gap * 1000
+    const step = STEPS[planned.step]
     const switched = previous !== null && key(previous) !== key(step)
     const sinceWrite = (clock - lastWriteAt) / 1000
     const ttl = 300
@@ -357,38 +412,34 @@ export function sampleSession(): SessionView {
       pWarm > 0 ? Math.round((promptTokens - prefix) * 0.6) : Math.round(promptTokens * 0.9)
     const output = Math.round(250 + random() * 900)
     const cost = costOf(step, promptTokens, cached, written, output)
-    const keepStep = STEPS.fast
-    const bestStep = plan.feedback.startsWith('negative') ? STEPS.strong : step
+    const keepStep = STEPS.local
+    const bestStep = planned.feedback.startsWith('negative') ? STEPS.opus : step
     const feedbackConfidence = 0.55 + random() * 0.4
     const continuityConfidence = 0.6 + random() * 0.35
+    const unanswered = planned.fallback === 'unavailable'
     const turn: TurnTrace = {
       turn: index + 1,
       at: new Date(clock).toISOString(),
-      gap_s: plan.gap,
-      segment_id: plan.segment,
-      continuity: probabilities(
-        plan.continuity,
-        ['continues', 'related', 'returns', 'new'],
-        continuityConfidence,
-        random,
-      ),
-      feedback: probabilities(
-        plan.feedback,
-        ['negative-explicit', 'negative-implicit', 'neutral', 'positive'],
-        feedbackConfidence,
-        random,
-      ),
-      confidence: round(Math.max(feedbackConfidence, continuityConfidence), 3),
-      role: plan.role,
-      type: plan.type,
-      complexity: plan.step === 'strong' ? 'high' : plan.step === 'fast' ? 'low' : 'medium',
-      pace: plan.gap > 300 ? 'slow' : 'normal',
-      source: index === 8 ? 'fallback' : 'system_one',
+      gap_s: planned.gap,
+      segment_id: planned.segment,
+      continuity: unanswered
+        ? {}
+        : probabilities(planned.continuity, CONTINUITY, continuityConfidence, random),
+      feedback: unanswered
+        ? {}
+        : probabilities(planned.feedback, FEEDBACK, feedbackConfidence, random),
+      confidence: unanswered ? 0 : round(Math.max(feedbackConfidence, continuityConfidence), 3),
+      role: planned.role,
+      type: planned.type,
+      complexity: planned.step === 'opus' ? 'high' : planned.step === 'local' ? 'low' : 'medium',
+      pace: planned.pace ?? (planned.gap > 300 ? 'slow' : 'normal'),
+      source: planned.fallback ? 'fallback' : 'system_one',
+      ...(planned.fallback ? { fallback_cause: planned.fallback } : {}),
       deterministic: {
         tool_results: Math.round(random() * 6),
-        tool_failures: plan.failures ?? 0,
-        test: plan.test ?? null,
-        retry: plan.feedback === 'negative-explicit' && index % 2 === 1,
+        tool_failures: planned.failures ?? 0,
+        test: planned.test ?? null,
+        retry: planned.feedback === 'negative-explicit' && index % 2 === 1,
         interrupt: false,
       },
       cache: {
@@ -398,11 +449,11 @@ export function sampleSession(): SessionView {
         p_warm_at_turn: round(pWarm, 3),
         curve: warmCurve(ttl, 0.85),
       },
-      utilities: utilities(plan.chosen, random),
-      chosen: plan.chosen,
+      utilities: utilities(planned.chosen, planned.top ?? planned.chosen, planned.rule, random),
+      chosen: planned.chosen,
       margin: 0,
       hysteresis_band: null,
-      rule_fired: plan.rule ?? null,
+      rule_fired: planned.rule ?? null,
       step,
       requests: 1 + Math.round(random() * 5),
       cost,
@@ -417,21 +468,29 @@ export function sampleSession(): SessionView {
         },
       },
       outcome: null,
-      replay_ids: [`replay-${(index + 1).toString().padStart(3, '0')}`],
+      replay_ids: [],
     }
-    const ranked = Object.entries(turn.utilities).sort((a, b) => b[1].u - a[1].u)
-    turn.margin = round(ranked[0][1].u - ranked[1][1].u, 4)
-    const chosenU = turn.utilities[turn.chosen].u
-    turn.hysteresis_band = [round(chosenU - 0.02, 4), round(chosenU + 0.02, 4)]
+    // The API lists a turn's first 20 records.
+    turn.replay_ids = Array.from(
+      { length: Math.min(turn.requests, 20) },
+      (_, request) =>
+        `replay-${(seed % 1000).toString().padStart(3, '0')}-${(index + 1).toString().padStart(3, '0')}-${request + 1}`,
+    )
+    const keepU = turn.utilities.keep.u
+    turn.margin = round(turn.utilities[turn.chosen].u - keepU, 4)
+    turn.hysteresis_band = [keepU, round(keepU + MARGIN_USD, 4)]
     prefix = Math.round(prefix + 1800 + random() * 2200)
+    // A harness compacts its context before it outgrows the window.
+    if (prefix > 120_000) prefix = Math.round(9000 + random() * 6000)
     lastWriteAt = clock
     previous = step
     return turn
   })
   turns.forEach((turn, index) => {
     const next = turns[index + 1]
+    const nextFeedback = next ? Object.entries(next.feedback).sort((a, b) => b[1] - a[1])[0] : null
     turn.outcome = {
-      feedback: next ? Object.entries(next.feedback).sort((a, b) => b[1] - a[1])[0][0] : null,
+      feedback: nextFeedback ? nextFeedback[0] : null,
       tool_failures: next?.deterministic.tool_failures ?? 0,
       test: next?.deterministic.test ?? null,
       retry: next?.deterministic.retry ?? false,
@@ -440,22 +499,33 @@ export function sampleSession(): SessionView {
     }
   })
 
-  const segments: Segment[] = [1, 2, 3, 4].map((id) => {
+  const ids = [...new Set(turns.map((turn) => turn.segment_id))].sort((a, b) => a - b)
+  const last = turns[turns.length - 1]
+  const segments: Segment[] = ids.map((id) => {
     const own = turns.filter((turn) => turn.segment_id === id)
     const steps: ModelStep[] = []
     for (const turn of own)
       if (!steps.some((step) => key(step) === key(turn.step))) steps.push(turn.step)
+    const returnsFrom = turns
+      .filter(
+        (turn, index) =>
+          index > 0 &&
+          turn.segment_id === id &&
+          turns[index - 1].segment_id !== id &&
+          turn.turn > own[0].turn,
+      )
+      .map((turn) => turns[turn.turn - 2].segment_id)
     return {
       id,
       type: own[0].type,
       role0: own[0].role,
       opened_turn: own[0].turn,
       last_turn: own[own.length - 1].turn,
-      status: id === 4 ? 'open' : 'closed',
+      status: last.segment_id === id ? 'open' : 'left',
       turns: own.length,
       model_steps: steps,
-      returns_from: id === 1 ? [3] : [],
-      opener_resolved_last: id !== 2,
+      returns_from: [...new Set(returnsFrom)],
+      opener_resolved_last: id % 2 === 1,
     }
   })
 
@@ -475,12 +545,13 @@ export function sampleSession(): SessionView {
       4,
     )
   const actual = sum((turn) => turn.cost.total)
+  const fallbacks = turns.filter((turn) => turn.source === 'fallback')
   const summary: SessionSummary = {
-    session_ref: 'sample-6f1c2a',
-    harness: 'claude_code',
+    session_ref: ref,
+    harness,
     recipe: 'sample-recipe',
     first_at: turns[0].at,
-    last_at: turns[turns.length - 1].at,
+    last_at: last.at,
     live: true,
     turns: turns.length,
     requests: turns.reduce((total, turn) => total + turn.requests, 0),
@@ -508,15 +579,155 @@ export function sampleSession(): SessionView {
     escalations: turns.filter((turn) => turn.chosen === 'model_up' || turn.chosen === 'effort_up')
       .length,
     flaps: 0,
-    fallbacks: turns.filter((turn) => turn.source === 'fallback').length,
+    fallbacks: fallbacks.length,
+    recorded_turns: turns.length,
+    unavailable_fallbacks: fallbacks.filter((turn) => turn.fallback_cause === 'unavailable').length,
   }
   return { summary, segments, turns, transitions: [...counts.values()] }
+}
+
+export const SAMPLE_SESSION_REF = 'sample-6f1c2a'
+export const SAMPLE_LONG_SESSION_REF = 'sample-long-200'
+const SAMPLE_START = Date.UTC(2026, 0, 15, 9, 0, 0)
+
+export function sampleSession(): SessionView {
+  return buildSession(PLAN, SAMPLE_SESSION_REF, 'claude_code', 8533, SAMPLE_START)
+}
+
+const LADDER: StepName[] = ['local', 'sonnet', 'sonnetHigh', 'opus']
+const TASKS: [string, string][] = [
+  ['work', 'code'],
+  ['question', 'explain'],
+  ['work', 'design'],
+  ['chore', 'docs'],
+  ['work', 'test'],
+]
+
+/** A long session of 200 turns, for the mini-map and for drawing a long session smoothly. */
+function longPlan(count: number): PlannedTurn[] {
+  const random = seeded(9020)
+  const plan: PlannedTurn[] = []
+  let segment = 1
+  let opened = 1
+  let rung = 0
+  let sinceSwitch = 9
+  let recentSwitches: number[] = []
+  let lastModel: string = STEPS[LADDER[0]].model
+  let left = 0
+  for (let index = 0; index < count; index += 1) {
+    const turn = index + 1
+    let continuity = 'continues'
+    let chosen = 'keep'
+    let rule: string | undefined
+    let top: string | undefined
+    if (left <= 0) {
+      if (index > 0) {
+        continuity = 'new'
+        segment = opened + 1
+        opened = segment
+      }
+      left = 5 + Math.floor(random() * 14)
+    }
+    left -= 1
+    const [role, type] = TASKS[(segment - 1) % TASKS.length]
+    const roll = random()
+    const feedback =
+      roll < 0.12
+        ? 'negative-explicit'
+        : roll < 0.2
+          ? 'negative-implicit'
+          : roll < 0.45
+            ? 'positive'
+            : 'neutral'
+    const budgetSpent = recentSwitches.filter((at) => turn - at <= 4).length >= 2
+    if (continuity === 'new' && rung > 0 && random() < 0.6) {
+      chosen = 'down'
+      rung = Math.max(0, rung - 1 - Math.floor(random() * 2))
+    } else if (feedback === 'negative-explicit' && rung < LADDER.length - 1) {
+      // Sonnet's two rungs differ in effort only.
+      const up = LADDER[rung] === 'sonnet' ? 'effort_up' : 'model_up'
+      if (budgetSpent && up === 'model_up') {
+        rule = 'max_switches'
+        top = up
+      } else {
+        chosen = up
+        rung += 1
+      }
+    } else if (sinceSwitch === 1 && feedback === 'neutral' && random() < 0.5) {
+      rule = 'min_dwell'
+      top = 'next_model'
+    } else if (feedback === 'positive' && random() < 0.25) {
+      rule = 'margin'
+      top = 'next_model'
+    }
+    const model = STEPS[LADDER[rung]].model
+    if (model === lastModel) sinceSwitch += 1
+    else {
+      sinceSwitch = 1
+      if (index > 0) recentSwitches = [...recentSwitches, turn]
+      lastModel = model
+    }
+    const fallbackRoll = random()
+    const gapRoll = random()
+    plan.push({
+      segment,
+      continuity,
+      feedback,
+      role,
+      type,
+      step: LADDER[rung],
+      chosen,
+      gap:
+        index === 0
+          ? 0
+          : gapRoll < 0.06
+            ? 400 + Math.round(random() * 1100)
+            : 12 + Math.round(random() * 80),
+      failures:
+        feedback.startsWith('negative') && type === 'code'
+          ? 1 + Math.floor(random() * 2)
+          : undefined,
+      test:
+        type === 'test' || type === 'code'
+          ? feedback.startsWith('negative')
+            ? 'fail'
+            : 'pass'
+          : undefined,
+      rule,
+      top,
+      fallback:
+        fallbackRoll < 0.02
+          ? 'unavailable'
+          : fallbackRoll < 0.04
+            ? 'unanswered'
+            : fallbackRoll < 0.06
+              ? 'cue'
+              : undefined,
+    })
+  }
+  return plan
+}
+
+export function sampleLongSession(): SessionView {
+  const view = buildSession(
+    longPlan(200),
+    SAMPLE_LONG_SESSION_REF,
+    'codex',
+    9021,
+    SAMPLE_START + 86400000,
+  )
+  return { ...view, summary: { ...view.summary, live: false } }
+}
+
+/** The sample session a session ref names: the long one, or else the first. */
+export function sampleSessionView(ref: string | null): SessionView {
+  return ref === SAMPLE_LONG_SESSION_REF ? sampleLongSession() : sampleSession()
 }
 
 export function sampleSessions(): SessionSummary[] {
   const base = sampleSession().summary
   const random = seeded(8534)
-  const harnesses = ['claude_code', 'codex', 'opencode', 'api']
+  const harnesses = ['claude_code', 'codex', 'opencode', 'openclaw', '']
   const more = Array.from({ length: 7 }, (_, index) => {
     const turns = 4 + Math.round(random() * 40)
     const actual = round(0.02 * turns * (0.6 + random()), 4)
@@ -527,6 +738,7 @@ export function sampleSessions(): SessionSummary[] {
       live: index < 2,
       turns,
       requests: turns * 3,
+      recorded_turns: turns,
       segments: 1 + Math.round(random() * 4),
       cost_usd: {
         actual,
@@ -537,9 +749,11 @@ export function sampleSessions(): SessionSummary[] {
       switches: Math.round(random() * 5),
       escalations: Math.round(random() * 3),
       flaps: index === 5 ? 1 : 0,
+      fallbacks: Math.round(random() * 2),
+      unavailable_fallbacks: 0,
     }
   })
-  return [base, ...more]
+  return [base, sampleLongSession().summary, ...more]
 }
 
 export function sampleFleet(): FleetView {
@@ -555,7 +769,7 @@ export function sampleFleet(): FleetView {
         savings_usd_p90: round(p50 * (2 + random()), 4),
       }
     }),
-    switching: ['claude_code', 'codex', 'opencode', 'api'].map((group) => ({
+    switching: ['claude_code', 'codex', 'opencode', 'openclaw', ''].map((group) => ({
       group,
       switch_rate_per_turn: round(0.04 + random() * 0.12, 4),
       flap_rate_per_turn: round(random() * 0.02, 4),
@@ -586,5 +800,8 @@ export function sampleFleet(): FleetView {
     })),
     fallbacks_rate: 0.031,
     memory_errors_rate: 0.0004,
+    recorded_turns: 12840,
+    unrecorded_turns: 312,
+    unavailable_rate: 0.009,
   }
 }

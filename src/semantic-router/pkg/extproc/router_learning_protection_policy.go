@@ -40,7 +40,13 @@ type routerLearningIdentityDiagnostics struct {
 	conversation  routerLearningIdentityPart
 	agent         routerLearningIdentityPart
 	memoryKeyHash string
+	// synthesized marks a key protection.identity.synthesize made for a
+	// request that named no session.
+	synthesized bool
 }
+
+// identitySourceSynthesized is the identity source of a synthesized key.
+const identitySourceSynthesized = "synthesized"
 
 type routerLearningIdentityPart struct {
 	source   string
@@ -62,7 +68,7 @@ func newProtectionPolicy(
 	policy.Action = action
 	policy.Reason = reason
 	policy.Scope = scope
-	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
+	sessionID, sessionHeader, synthesized := protectionSessionOrSynthesized(ctx, cfg)
 	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
 	policy.Details.Protection = newRouterLearningProtectionDiagnostics(
@@ -76,6 +82,7 @@ func newProtectionPolicy(
 			conversationID:      conversationID,
 			conversationDerived: conversationDerived,
 			conversationSource:  derivedConversationSource(ctx, conversationID, conversationDerived),
+			sessionSynthesized:  synthesized,
 			agentID:             agentID,
 		}),
 	)
@@ -308,19 +315,30 @@ func newRouterLearningIdentityDiagnostics(identity routerLearningIdentity) route
 			diagnostics.conversation.source = string(identity.conversationSource)
 		}
 	}
-	if identity.agentHeader != "" {
+	if identity.sessionSynthesized {
+		diagnostics.session.source = identitySourceSynthesized
+		diagnostics.synthesized = true
+	}
+	if identity.agentHeader != "" || identity.agentID != "" {
 		diagnostics.agent = newRouterLearningIdentityPart(identity.agentHeader, identity.agentID, false)
 	}
 	return diagnostics
 }
 
+// newRouterLearningIdentityPart names where a part of the identity came
+// from: its header, or the harness, which declares a value no header carries,
+// as Antigravity names its conversation in its system prompt.
 func newRouterLearningIdentityPart(
 	headerName string,
 	value string,
 	required bool,
 ) routerLearningIdentityPart {
+	source := "header:" + headerName
+	if headerName == "" && strings.TrimSpace(value) != "" {
+		source = string(SessionProvenanceHarness)
+	}
 	part := routerLearningIdentityPart{
-		source:   "header:" + headerName,
+		source:   source,
 		required: required,
 		status:   routerLearningIdentityStatusNotRequired,
 	}
@@ -347,10 +365,15 @@ func (d routerLearningIdentityDiagnostics) toPolicyMap() map[string]interface{} 
 	}
 	if d.agentHeader != "" {
 		headers["agent"] = d.agentHeader
+	}
+	if d.agentHeader != "" || d.agent.hash != "" {
 		identity["agent"] = d.agent.toMap()
 	}
 	if d.memoryKeyHash != "" {
 		identity["memory_key_hash"] = d.memoryKeyHash
+	}
+	if d.synthesized {
+		identity["identity_source"] = identitySourceSynthesized
 	}
 	return identity
 }

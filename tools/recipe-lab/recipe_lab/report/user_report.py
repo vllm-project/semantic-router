@@ -319,17 +319,22 @@ def _compare(row):
 def _draft(row):
     _choice(row["status"], ("statically_validated",))
     config = _hash(row["sha256"]["config.yaml"])
+    template = row["template"]
     details = [
-        f"Source template {_label(row['template']['bundle'])} / {_label(row['template']['recipe'])}. "
+        f"Source recipe {_label(template['recipe'])} with style {_label(template['style'])}. "
         f"The public model is {_label(row['public_model'])}.",
         f"Deliver the generated `config.yaml` with SHA-256 {config}.",
     ]
-    for lane in ("fast", "reasoning", "tools"):
-        refs = _items(row["bindings"][lane])
-        if not refs:
-            raise ValueError("draft lane is missing its bindings")
-        models = " then ".join(_label(ref["model"]) for ref in refs)
-        details.append(f"The {lane} lane considers {models} in that order.")
+    bindings = row["bindings"]
+    if not isinstance(bindings, dict) or not bindings:
+        raise ValueError("draft has no group bindings")
+    for group in sorted(bindings):
+        models = [_label(model) for model in _items(bindings[group])]
+        if not models:
+            raise ValueError("draft group is missing its models")
+        details.append(
+            f"The {_label(group)} group takes {' then '.join(models)} in that order."
+        )
     details.append(
         f"The CLI offline check and native Router validation completed. "
         f"The native Router warning count was {_count(row['router_warning_count'])}."
@@ -339,10 +344,10 @@ def _draft(row):
     )
     return Finding(
         "Generate a recipe",
-        "Derive a two-backend routing configuration from the installed Speed template and check it before startup.",
+        "Bind a routing recipe's model groups to your own models and check the configuration before startup.",
         "The draft passed static configuration validation.",
         details,
-        "Start the packaged configuration and probe both backends, a tool round trip and an expected refusal. "
+        "Start the packaged configuration and send a request for each group, a tool round trip and an expected refusal. "
         "Measure task success and latency on representative work.",
     )
 
@@ -385,12 +390,100 @@ def _depth(row):
     )
 
 
+def _holdout(row):
+    details = _hashes(
+        row,
+        (("freeze_sha256", "Study freeze"), ("manifest_sha256", "Holdout manifest")),
+    )
+    by_task = row.get("by_task") or {}
+    repeats = 0
+    for per_arm in by_task.values():
+        if isinstance(per_arm, dict):
+            for cells in per_arm.values():
+                if isinstance(cells, list):
+                    repeats = max(repeats, len(cells))
+    details.append(
+        f"The holdout matrix contains {len(by_task)} independent task(s) "
+        f"and {repeats} repeat(s) per task."
+    )
+    for arm in ("baseline", "direct_strong", "existing_skill", "random", "guided"):
+        stats = row["holdout"][arm]
+        details.append(
+            f"{arm.replace('_', ' ').capitalize()} had {_count(stats['strict_passes'])}/{_count(stats['episodes'])} strict passes."
+        )
+    for method, metadata in sorted(_object(row["methods"]).items()):
+        _choice(method, ("existing_skill", "random", "guided"))
+        details.append(
+            f"The {method.replace('_', ' ')} method delivered configuration SHA-256 {_hash(metadata['policy_sha256'])}."
+        )
+        if "dev_episodes" in metadata:
+            details.append(
+                f"Its search used {_count(metadata['dev_episodes'])} development episodes and "
+                f"{_count(metadata['reported_proposal_tokens'])} recorded proposal tokens."
+            )
+        for control in ("baseline", "direct_strong"):
+            result = row["versus_controls"][method][control]
+            comparison = (
+                f"{method.replace('_', ' ')} versus {control.replace('_', ' ')}"
+            )
+            if result["same_policy"] is True:
+                details.append(
+                    f"For {comparison}, the methods delivered the same policy."
+                )
+            else:
+                joint = _count(result["joint_successes"])
+                timing = (
+                    f"On {joint} joint successes the reduction in wall time was {_fmt(result['joint_seconds_saved'])} s."
+                    if joint
+                    else "There are no joint successes for a timing comparison."
+                )
+                details.append(
+                    f"For {comparison}, the candidate gained {len(_items(result['gained_strict_cells']))} passes and "
+                    f"lost {len(_items(result['lost_strict_cells']))}. {timing}"
+                )
+    for method, result in sorted(
+        _object(row.get("guided_versus_other_methods") or {}).items()
+    ):
+        _choice(method, ("existing_skill", "random"))
+        comparison = f"guided versus {method.replace('_', ' ')}"
+        if result.get("same_policy") is True:
+            guided_cost = _object(row["methods"]["guided"])
+            other_cost = _object(row["methods"][method])
+            details.append(
+                f"For {comparison}, both methods delivered the same policy; guided used "
+                f"{_count(guided_cost.get('dev_episodes'))} development episodes and "
+                f"{_count(guided_cost.get('reported_proposal_tokens'))} proposal tokens versus "
+                f"{_count(other_cost.get('dev_episodes'))} and "
+                f"{_count(other_cost.get('reported_proposal_tokens'))} for {method.replace('_', ' ')}."
+            )
+        else:
+            joint = _count(result["joint_successes"])
+            timing = (
+                f"On {joint} joint successes the reduction in wall time was {_fmt(result['joint_seconds_saved'])} s."
+                if joint
+                else "There are no joint successes for a timing comparison."
+            )
+            details.append(
+                f"For {comparison}, guided gained "
+                f"{len(_items(result['gained_strict_cells']))} passes and lost "
+                f"{len(_items(result['lost_strict_cells']))}. {timing}"
+            )
+    return Finding(
+        "Evaluate frozen policies on holdout",
+        "Compare the search methods' frozen policies with the baseline recipe and direct strong model on reserved tasks.",
+        "The sealed study records independent holdout grades.",
+        details,
+        "Select a policy against the study's quality and latency requirements. A new workload needs its own evaluation.",
+    )
+
+
 _RENDER = {
-    "recipe-lab-v05-speed-draft-v1": _draft,
+    "recipe-lab-recipe-draft-v1": _draft,
     "recipe-lab-development-plan-v1": _probe,
     "recipe-lab-decision-summary-v1": _decision,
     "recipe-lab-sr-bench-run-v1": _bench,
     "recipe-lab-sr-bench-depth-v1": _depth,
+    "recipe-lab-improver-eval-v1": _holdout,
 }
 
 

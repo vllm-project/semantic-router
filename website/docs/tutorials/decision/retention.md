@@ -185,9 +185,9 @@ not keep a move from its step. The `retention` member reports
 `move=up|down|keep|next_model`. Every response under protection names what the
 request did in `x-vsr-ladder-move`: `effort_up`, `effort_down`, `model_up`,
 `model_down`, `keep`, `end` (a move that could go no further), `hold` (a held
-tool turn) or `fresh`; `x-vsr-selected-reasoning-effort` names the effort it
-was sent with, and Router Replay records both as `ladder_move` and
-`reasoning_effort`.
+tool turn, or a held turn the agent's harness wrote) or `fresh`;
+`x-vsr-selected-reasoning-effort` names the effort it was sent with, and Router
+Replay records both as `ladder_move` and `reasoning_effort`.
 
 A decision that moves lists its models with their rungs and has no
 `algorithm`, route action or fast response; `up` and `down` need two rungs or

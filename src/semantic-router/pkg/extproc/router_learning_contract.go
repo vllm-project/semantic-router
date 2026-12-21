@@ -54,12 +54,15 @@ type routerLearningIdentity struct {
 	// client named none; conversationSource says which.
 	conversationDerived bool
 	conversationSource  SessionProvenance
-	memoryKey           string
-	scope               string
-	sessionHeader       string
-	conversationHeader  string
-	agentID             string
-	agentHeader         string
+	// sessionSynthesized marks a sessionID protection.identity.synthesize
+	// took from the conversation of a request that named no session.
+	sessionSynthesized bool
+	memoryKey          string
+	scope              string
+	sessionHeader      string
+	conversationHeader string
+	agentID            string
+	agentHeader        string
 	// sideClass is the request class of a side request, held apart from
 	// the agent it belongs to.
 	sideClass string

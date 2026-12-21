@@ -15,6 +15,8 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/internal/testutil/storagetest"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
@@ -54,7 +56,7 @@ func checkASharedRoutingMemory(t *testing.T, address, prefix string, ttl func(ke
 	messages = append(messages, agentAssistantText("Here is the plan."), agentUserText("Good. Continue with the tests."))
 	answered(t, router, session, messages, 6000, 4000)
 	require.Len(t, decider.states, 2)
-	require.Contains(t, decider.states[1], "Session tasks:\nActive task (task 1, 1 instruction): decision=work model=fast\n"+
+	require.Contains(t, decider.states[1], "Session tasks:\nActive task (1 instruction): decision=work model=fast\n"+
 		`  opened with: "Plan a TTL cache module."`)
 
 	var memos []string
@@ -104,6 +106,100 @@ func TestALateWriteDoesNotRollTheMemoryBack(t *testing.T) {
 	stale.store()
 	routerRoutingMemories = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
 	require.Equal(t, 2, storedRoutingMemory(t, second).Instructions, "the earlier instruction's write was dropped")
+}
+
+// replicaTurn routes one request of the session on the Router whose process
+// memory of routing memories is replica, and records its response; it
+// returns the request and how its memory update went.
+func replicaTurn(t *testing.T, router *OpenAIRouter, replica *sessionMemo, session string, messages []map[string]any, prompt, cached int) (agentTurn, string) {
+	t.Helper()
+	routerRoutingMemories = replica
+	turn := routeAgentTurn(t, router, session, messages)
+	turn.ctx.ProcessingStartTime = time.Now()
+	turn.ctx.RequestModel = turn.model
+	recordSessionTurn(turn.ctx, responseUsageMetrics{promptTokens: prompt, cachedPromptTokens: cached, completionTokens: 200}, sessiontelemetry.TurnPricing{})
+	return turn, turn.ctx.stages.stages[stageMemoryUpdate].outcome
+}
+
+// Routers that take turns serving a session each read its latest memory, not
+// the copy they kept when they last served it. A serves the first
+// instruction, B the next three, and the two then share the rest: each
+// instruction is scored and summarized on the memory of all the instructions
+// before it, and every update is stored rather than refused as older than the
+// store's.
+func TestRoutersThatTakeTurnsReadTheSessionsLatestMemory(t *testing.T) {
+	script := [][2]string{
+		{"new", "neutral"},
+		{"continues", "positive"},
+		{"continues", "negative-explicit"},
+		{"continues", "negative-implicit"},
+		{"continues", "negative-explicit"},
+		{"new", "neutral"},
+		{"returns:1", "neutral"},
+		{"continues", "positive"},
+	}
+	router, decider := sessionMemoryRouter(t, "{enabled: true}", script...)
+	server := miniredis.RunT(t)
+	sharedRoutingMemory(t, router, server.Addr(), "vsr:test:routing-memory:")
+	a := newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	// The Routers that serve each instruction and then its tool turn.
+	serving := [][2]*sessionMemo{{a, a}, {b, b}, {b, b}, {b, b}, {a, a}, {b, a}, {a, b}, {b, b}}
+	session := t.Name()
+	var messages []map[string]any
+	var last agentTurn
+	for index, routers := range serving {
+		n := index + 1
+		messages = append(messages, agentUserText(fmt.Sprintf("Step %d of the job.", n)))
+		turn, outcome := replicaTurn(t, router, routers[0], session, messages, 20000+n*1000, 19000)
+		require.Equal(t, n, turn.ctx.routingMemory.trace.Instruction, "instruction %d is read on the memory of the ones before it", n)
+		require.Equal(t, routerreplay.MemoryUpdateStored, outcome, "instruction %d", n)
+		call := fmt.Sprintf("t%d", n)
+		messages = append(messages, agentToolCall(call, "Bash"), agentToolResult(call, "ok"))
+		last, outcome = replicaTurn(t, router, routers[1], session, messages, 21000+n*1000, 20000)
+		require.Equal(t, routerreplay.MemoryUpdateStored, outcome, "the tool turn of instruction %d", n)
+		messages = append(messages, agentAssistantText(fmt.Sprintf("Done with step %d.", n)))
+	}
+
+	require.Len(t, decider.states, len(serving), "a tool turn asks the decision model nothing")
+	require.Contains(t, decider.states[4], "Active task (4 instructions)", "A's summary for the fifth instruction holds the four before it")
+	routerRoutingMemories = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	stored := storedRoutingMemory(t, last)
+	require.Equal(t, len(serving), stored.Instructions)
+	var records []string
+	for _, record := range stored.Records {
+		records = append(records, fmt.Sprintf("%d:%d:%d", record.I, record.Segment, record.Requests))
+	}
+	require.Equal(t, "1:1:2 2:1:2 3:1:2 4:1:2 5:1:2 6:2:2 7:1:2 8:1:2", strings.Join(records, " "),
+		"each instruction once, on its task, with its own request and its tool turn")
+}
+
+// A Router whose update finds a later memory in the store, such as the late
+// usage of a slow response after another Router served the next instruction,
+// keeps the store's memory as its own copy.
+func TestARefusedUpdateKeepsTheStoresLaterMemory(t *testing.T) {
+	server := miniredis.RunT(t)
+	router, _ := sessionMemoryRouter(t, "{enabled: true}", [2]string{"new", "neutral"}, [2]string{"continues", "neutral"})
+	sharedRoutingMemory(t, router, server.Addr(), "vsr:test:routing-memory:")
+	a := newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	session := t.Name()
+	messages := []map[string]any{agentUserText("Step 1 of the job.")}
+	first, _ := replicaTurn(t, router, a, session, messages, 4000, 0)
+	slow := *first.ctx.routingMemory
+	slowMemory := *first.ctx.routingMemory.memory
+	slow.memory = &slowMemory
+
+	messages = append(messages, agentAssistantText("Done with step 1."), agentUserText("Step 2 of the job."))
+	replicaTurn(t, router, b, session, messages, 6000, 4000)
+	routerRoutingMemories = a
+	require.Equal(t, routerreplay.MemoryUpdateNewer, slow.store())
+
+	local, ok := a.getLocal(slow.key, time.Hour, time.Now())
+	require.True(t, ok)
+	memory, err := sessionpolicy.Decode([]byte(local.value))
+	require.NoError(t, err)
+	require.Equal(t, 2, memory.Instructions, "A keeps the memory B stored")
 }
 
 // StorageIntegration: redis

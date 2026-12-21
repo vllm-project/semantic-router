@@ -323,7 +323,8 @@ Now write the tests.
   `span` question, whose spans are places in the text it reads.
 - A state of the current turn alone, such as a session's first instruction, is
   that turn's text, without a label, as without `render`.
-- `max_state_bytes` caps each section, and a long state is bounded section by
+- `max_state_bytes` caps each section, the current instruction to its head and
+  tail and an earlier one to its tail, and a long state is bounded section by
   section, so a long earlier turn never pushes the current instruction out.
 
 [`user_feedbacks`](application/user-feedback) and
@@ -451,7 +452,7 @@ matched rule as `systemone:<name>`.
 
 ### Questions for an agent session
 
-Three fragments ask what an agent session's instruction means for the model
+Four fragments ask what an agent session's instruction means for the model
 that serves the session. They read the input above, `history_turns: 1` as one
 text, so the stage asks them in the instruction's one call:
 
@@ -461,12 +462,19 @@ text, so the stage asks them in the instruction's one call:
 - [`continuity.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/continuity.yaml):
   whether it continues the previous instruction's task (`continues`), starts
   a new subtask toward the same goal (`related`), goes back to a task from
-  before the previous instruction (`returns`), or starts an unrelated task or
+  before the previous instruction (`returns:1` to `returns:3`, by its number in
+  the session memory's list of earlier tasks), or starts an unrelated task or
   a question on another topic (`new`).
 - [`feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml):
   whether it says the previous answer is wrong (`negative-explicit`), shows
   that the answer fell short without saying so (`negative-implicit`), approves
   it (`positive`), or says nothing about it (`neutral`).
+- [`task-type.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/task-type.yaml):
+  the kind of work it asks for. `code` means writing, changing, fixing,
+  reviewing, testing, running or explaining code. `knowledge` is a question
+  answered from facts or reasoning, even about programming, when it needs no
+  code. `writing` is composing or editing prose, and `other` is anything else.
+  A continuation has the type of the work it continues.
 
 Each option quotes its cues and the counter-examples it is worded against.
 "Good. Continue with the tests" continues the task and approves the answer. A
@@ -478,8 +486,9 @@ conversation. The [`conversation`](heuristic/conversation#read-how-the-turn-is-g
 facts count failing tool results and test runs, an interrupt and a repeated
 instruction. The anchored cues of
 [`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml)
-read approval, a side question, a return to an earlier task, a complaint and
-an ask for another approach, in English and Chinese. Its `wrong_cue` refers to
+read approval, a side question, a return to an earlier task, a complaint, a
+bare re-ask, an ask for another approach, and an ask for speed or for more
+careful reasoning, in English and Chinese. Its `wrong_cue` refers to
 the last answer, as in "that's wrong" or "still fails", so a task that
 mentions failures does not match it. A decision that keeps the session's model
 on a continuation can read the answer, and the cue only when there is no
@@ -495,7 +504,7 @@ recipes:
           question:
             type: choice
             instructions: How does the current instruction relate to the task the previous instruction asked for?
-            choices: [{key: continues}, {key: related}, {key: returns}, {key: new}]
+            choices: [{key: continues}, {key: related}, {key: "returns:1"}, {key: "returns:2"}, {key: "returns:3"}, {key: new}]
           input: {history_turns: 1, render: text, max_state_bytes: 8000}
       keywords:
         # Shortened; the whole cue is in session-cues.yaml.

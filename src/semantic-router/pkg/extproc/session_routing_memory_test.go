@@ -136,7 +136,7 @@ func storedRoutingMemory(t *testing.T, turn agentTurn) *sessionpolicy.Memory {
 func TestTheRoutingMemoryFollowsAnAgentSession(t *testing.T) {
 	router, decider := sessionMemoryRouter(t, "{enabled: true}",
 		[2]string{"new", "neutral"}, [2]string{"continues", "positive"},
-		[2]string{"new", "neutral"}, [2]string{"returns", "neutral"})
+		[2]string{"new", "neutral"}, [2]string{"returns:1", "neutral"})
 	session := t.Name()
 	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
 	answered(t, router, session, messages, 4000, 0)
@@ -146,7 +146,7 @@ func TestTheRoutingMemoryFollowsAnAgentSession(t *testing.T) {
 
 	messages = append(messages, agentAssistantText("One test still fails."), agentUserText("Good. Continue with the tests."))
 	answered(t, router, session, messages, 8000, 6000)
-	require.Contains(t, decider.states[1], "Session tasks:\nActive task (task 1, 1 instruction): decision=work model=fast\n"+
+	require.Contains(t, decider.states[1], "Session tasks:\nActive task (1 instruction): decision=work model=fast\n"+
 		`  opened with: "Plan a TTL cache module."`+"\n  last outcome: 0 of 1 tool result failed; tests fail\n\nPrevious instruction:")
 
 	messages = append(messages, agentAssistantText("Added the tests."), agentUserText("Unrelated quick question: what does HTTP 429 mean?"))
@@ -191,4 +191,24 @@ func TestARequestWithoutASessionKeepsNoMemory(t *testing.T) {
 	router, _ := sessionMemoryRouter(t, "{enabled: true}", [2]string{"new", "neutral"})
 	turn := routeAgentTurn(t, router, "", []map[string]any{agentUserText("Plan a TTL cache module.")})
 	require.Nil(t, turn.ctx.routingMemory)
+}
+
+// The memory keeps the instructions and tasks its config sets, not the
+// default capacities.
+func TestTheMemoryKeepsTheConfiguredLimits(t *testing.T) {
+	script := [][2]string{{"new", "neutral"}, {"continues", "neutral"}, {"new", "neutral"}, {"continues", "neutral"}, {"new", "neutral"}, {"continues", "neutral"}}
+	router, _ := sessionMemoryRouter(t, "{enabled: true, memory: {max_instructions: 4, max_segments: 2, max_warm_models: 2}}", script...)
+	session := t.Name()
+	var messages []map[string]any
+	var last agentTurn
+	for index := range script {
+		messages = append(messages, agentUserText(fmt.Sprintf("Step %d of the job.", index+1)))
+		last = answered(t, router, session, messages, 30000+index*1000, 29000)
+		messages = append(messages, agentAssistantText(fmt.Sprintf("Done with step %d.", index+1)))
+	}
+	memory := storedRoutingMemory(t, last)
+	require.Equal(t, len(script), memory.Instructions)
+	require.Len(t, memory.Records, 4, "the memory keeps the latest max_instructions records")
+	require.LessOrEqual(t, len(memory.Segments), 2, "and at most max_segments tasks")
+	require.Equal(t, len(script), memory.Records[3].I, "the latest instruction is kept")
 }

@@ -86,11 +86,12 @@ func validateRouterLearningAdaptationConfig(cfg RouterLearningAdaptationConfig) 
 		return err
 	}
 	switch strings.TrimSpace(cfg.Strategy) {
-	case "", RouterLearningStrategyRoutingSampling:
+	case "", RouterLearningStrategyRoutingSampling, RouterLearningStrategySuccessConstrained:
 	default:
 		return fmt.Errorf(
-			"global.router.learning.adaptation.strategy must be %q, got %q",
+			"global.router.learning.adaptation.strategy must be %q or %q, got %q",
 			RouterLearningStrategyRoutingSampling,
+			RouterLearningStrategySuccessConstrained,
 			cfg.Strategy,
 		)
 	}
@@ -119,6 +120,12 @@ func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, 
 	default:
 		return fmt.Errorf("global.router.learning.protection.identity.body must be %q or %q, got %q",
 			RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore, cfg.Identity.Body)
+	}
+	switch cfg.Identity.Synthesize {
+	case "", RouterLearningIdentitySynthesizeNone, RouterLearningIdentitySynthesizeConversationStart:
+	default:
+		return fmt.Errorf("global.router.learning.protection.identity.synthesize must be %q or %q, got %q",
+			RouterLearningIdentitySynthesizeNone, RouterLearningIdentitySynthesizeConversationStart, cfg.Identity.Synthesize)
 	}
 	if err := validateProtectionRelease(cfg, sessionHeaders, authzIdentityHeaders); err != nil {
 		return err

@@ -271,6 +271,21 @@ global:
 
 Router 前面没有认证器时，服务多个调用方的网关需要按调用方划分上述每个请求头，并设置 `identity.body: ignore`。
 
+### 保持没有 session 的对话 {#keep-a-sessionless-conversation}
+
+不发送 session 请求头的客户端没有保护键：它的工具循环每一轮都会重新决策，也没有可供路由的会话状态。`identity.synthesize: conversation_start` 改为按对话为这样的请求取键：Responses 链路的根，否则是对话开头的指纹，密钥由 `USER_SCOPE_NAMESPACE_SECRET` 派生，并位于已认证用户的命名空间内。于是保持、释放、retention 移动和会话路由记忆都对它生效，Replay 把该键标记为 `identity_source: synthesized`。
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          synthesize: conversation_start   # none, the default, keeps no key
+```
+
+同一用户和租户下开头相同（指令和第一条用户消息相同）的两个对话共享该键。session 请求头、`x-conversation-id` 或 harness 的会话始终优先。
+
 ## 守卫 {#guards}
 
 防护有两个守卫点：
