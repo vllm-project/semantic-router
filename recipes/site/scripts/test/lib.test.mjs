@@ -5,7 +5,7 @@ import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { engineSelection, routerSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
-import { hardwareState, recordFor, recordPlatforms } from "../../src/lib/hardware.js";
+import { hardwareState, recordFor } from "../../src/lib/hardware.js";
 import { groupOf, ruleText } from "../../src/lib/rules.js";
 import { diagramModel, layoutDiagram, stepText } from "../../src/lib/diagram.js";
 import { search } from "../../src/lib/search.js";
@@ -204,31 +204,36 @@ const flash = {
   title: "d3-flash", memoryGib: 32,
   platforms: { cpu: "verified", amd: "verified", nvidia: "unverified" },
   serving: { cpu: {}, amd: { validatedOn: ["mi300x", "mi325x"] }, nvidia: {} },
-  records: [{ source: "src/model-runtime/docs/records/decision3-parity.md" }, { source: "src/model-runtime/docs/records/cuda-h200.md" }],
+  records: [
+    { source: "src/model-runtime/docs/records/decision3-parity.md", platforms: ["cpu", "amd"], hardware: ["cpu", "mi300x", "mi325x"] },
+    { source: "src/model-runtime/docs/records/cuda-h200.md", platforms: ["nvidia"], hardware: ["h200"] },
+  ],
 };
 
 test("hardware is verified, not yet verified, or not supported, each with its reason", () => {
   assert.equal(hardwareState(flash, HW.cpu, HW).state, "verified");
   assert.equal(hardwareState(flash, HW.mi300x, HW).state, "verified");
   assert.deepEqual(hardwareState(flash, HW.mi355x, HW), { state: "unverified", reason: "Recorded on MI300X and MI325X, not yet on MI355X" });
-  assert.deepEqual(hardwareState(flash, HW.h100, HW), { state: "unverified", reason: "No reference answers recorded on NVIDIA yet" });
+  assert.deepEqual(hardwareState(flash, HW.h100, HW), { state: "unverified", reason: "No record on NVIDIA yet" });
   assert.deepEqual(hardwareState(flash, HW.rtx_4090, HW), { state: "unsupported", reason: "Needs 32 GiB per GPU; one RTX 4090 has 24 GB" });
   const noCuda = { ...flash, serving: { cpu: {}, amd: {} } };
   assert.deepEqual(hardwareState(noCuda, HW.h100, HW), { state: "unsupported", reason: "No d3-flash build for NVIDIA" });
   // 72 GiB is 77.3 GB: it fits an H100's 80 GB.
-  assert.equal(hardwareState({ ...flash, memoryGib: 72, platforms: { nvidia: "verified" } }, HW.h100, HW).state, "verified");
+  const big = { ...flash, memoryGib: 72, platforms: { nvidia: "verified" }, records: [{ source: "r.md", hardware: ["h100"] }] };
+  assert.equal(hardwareState(big, HW.h100, HW).state, "verified");
 });
 
-test("a verified state links the record for its hardware, its platform, then the family's", () => {
-  assert.deepEqual(recordPlatforms({ source: "x/cuda-vela3-parity.md" }), ["nvidia"]);
-  assert.deepEqual(recordPlatforms({ source: "x/rocm-vela3-golden-answers.md" }), ["amd"]);
-  assert.deepEqual(recordPlatforms({ source: "x/cpu-d3-mini-routing-recipes.md" }), ["cpu"]);
-  assert.deepEqual(recordPlatforms({ source: "x/npu-bf16-ascend950dt.md" }), []);
-  assert.equal(recordPlatforms({ source: "x/decision3-parity.md" }), null);
-  assert.deepEqual(recordPlatforms({ source: "x/any.md", platforms: ["amd"] }), ["amd"]);
-  assert.equal(recordFor(flash, "nvidia", "h200").source, "src/model-runtime/docs/records/cuda-h200.md");
-  assert.equal(recordFor(flash, "amd", "mi300x").source, "src/model-runtime/docs/records/decision3-parity.md");
-  assert.equal(recordFor({ records: [{ source: "a.md" }, { source: "b.md", hardware: ["mi300x"] }] }, "amd", "mi300x").source, "b.md");
+test("a claim no record names isn't shown as verified", () => {
+  const claimed = { ...flash, records: [flash.records[1]] };
+  assert.deepEqual(hardwareState(claimed, HW.mi300x, HW), { state: "unverified", reason: "No record on AMD Instinct yet" });
+  assert.deepEqual(hardwareState(claimed, HW.cpu, HW), { state: "unverified", reason: "No record on CPU yet" });
+});
+
+test("a verified state links the record that names its hardware", () => {
+  assert.equal(recordFor(flash, "h200").source, "src/model-runtime/docs/records/cuda-h200.md");
+  assert.equal(recordFor(flash, "mi300x").source, "src/model-runtime/docs/records/decision3-parity.md");
+  assert.equal(recordFor({ records: [{ source: "a.md", platforms: ["amd"] }, { source: "b.md", hardware: ["mi300x"] }] }, "mi300x").source, "b.md");
+  assert.equal(recordFor(flash, "mi355x"), null);
 });
 
 test("an Engine link's hardware is kept only where the model runs", () => {

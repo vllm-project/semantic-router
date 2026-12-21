@@ -88,26 +88,26 @@ function Lanes({ g, mode, levels, turns, engine }) {
         <Plug x={ax + 11} y={159} width={13} height={13} className="ma-icon" aria-hidden />
         <text x={ax + 29} y={170} className="ma-title" style={{ fontSize: g.small + 1 }}>App or gateway</text>
         {engine.requests.map((r, i) => (
-          <text key={r.text} x={ax + 11} y={189} className="ma-req" style={{ "--i": i, fontSize: g.small }} data-i={i}>{g.models ? r.text : r.shortText || r.text}</text>
+          <text key={r.kind} x={ax + 11} y={189} className="ma-req" style={{ "--i": i, fontSize: g.small }} data-i={i}>{g.models ? r.text : r.shortText || r.text}</text>
         ))}
         <line x1={ax + aw + 4} y1={engineMid} x2={bx - 2} y2={engineMid} className="ma-wire" />
         {engine.requests.map((r, i) => (
-          <circle key={r.text} cx={ax + aw + 4} cy={engineMid} r={2.6} className="ma-edot" style={{ "--i": i, "--dx": `${bx - ax - aw - 6}px` }} />
+          <circle key={r.kind} cx={ax + aw + 4} cy={engineMid} r={2.6} className="ma-edot" style={{ "--i": i, "--dx": `${bx - ax - aw - 6}px` }} />
         ))}
         <rect x={bx} y={150} width={bw} height={50} rx={12} className="ma-node" />
         {engine.requests.map((r, i) => (
-          <rect key={r.text} x={bx} y={150} width={bw} height={50} rx={12} className="ma-pulse" style={{ "--i": i }} />
+          <rect key={r.kind} x={bx} y={150} width={bw} height={50} rx={12} className="ma-pulse" style={{ "--i": i }} />
         ))}
         <image href={logoSrc("vllm-sr")} x={bx + 12} y={159} width={14} height={14} />
         {engine.requests.map((r, i) => (
-          <text key={r.text} x={bx + 31} y={170} className="ma-req ma-title ma-mono" style={{ "--i": i, fontSize: g.font }} data-i={i}>{String(r.model || "").split("/").pop()}</text>
+          <text key={r.kind} x={bx + 31} y={170} className="ma-req ma-title ma-mono" style={{ "--i": i, fontSize: g.font }} data-i={i}>{String(r.model || "").split("/").pop()}</text>
         ))}
         <text x={bx + 12} y={189} className="ma-muted" style={{ fontSize: g.small }}>decision model</text>
         {engine.requests.map((r, i) => (
-          <path key={r.text} d={curve(bx + bw + 2, engineMid, cx - 2, rowY(i, outTop) + g.rowH / 2)} className="ma-wire" fill="none" />
+          <path key={r.kind} d={curve(bx + bw + 2, engineMid, cx - 2, rowY(i, outTop) + g.rowH / 2)} className="ma-wire" fill="none" />
         ))}
         {engine.requests.map((r, i) => (
-          <g key={r.text}>
+          <g key={r.kind}>
             <rect x={cx} y={rowY(i, outTop)} width={cw} height={g.rowH} rx={g.rowH / 2} className="ma-row" />
             <rect x={cx} y={rowY(i, outTop)} width={cw} height={g.rowH} rx={g.rowH / 2} className="ma-out" style={{ "--i": i }} data-i={i} />
             <text x={cx + 10} y={rowY(i, outTop) + 12.5} className="ma-kind" style={{ fontSize: g.small - 0.5 }}>{r.kind}</text>

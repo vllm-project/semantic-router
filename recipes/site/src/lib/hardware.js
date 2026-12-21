@@ -1,7 +1,7 @@
 // Whether a decision model runs on a piece of hardware, in three states a reader can tell apart:
-//   verified     the platform has recorded reference answers and the hardware is one it was
-//                validated on (serving.<platform>.validated_on, or every one when it has no list);
-//   unverified   a build exists for the platform and the model fits, but nothing is recorded there;
+//   verified     the model claims the hardware (its platform verified, the hardware in
+//                serving.<platform>.validated_on or no list) and one of its records names it;
+//   unverified   a build exists for the platform and the model fits, but no record names it;
 //   unsupported  no build for the platform, or more memory than one GPU of the node has.
 
 export const STATES = {
@@ -13,26 +13,9 @@ export const STATES = {
 const GIB = 1024 ** 3 / 1e9;
 const PLATFORM_WORDS = { cpu: "CPU", amd: "AMD Instinct", nvidia: "NVIDIA" };
 
-// A record's platforms: what it declares, else what its file name says (cuda-…, rocm-…, cpu-…),
-// else every platform (a parity record that covers the family).
-export function recordPlatforms(record) {
-  if (Array.isArray(record.platforms) && record.platforms.length) return record.platforms;
-  const name = String(record.source || "").split("/").pop().toLowerCase();
-  if (/(^|-)cuda|nvidia|h100|h200|b200/.test(name)) return ["nvidia"];
-  if (/(^|-)rocm|(^|-)amd|mi3\d\d/.test(name)) return ["amd"];
-  if (/(^|-)cpu|zentorch/.test(name)) return ["cpu"];
-  if (/(^|-)npu|ascend/.test(name)) return [];
-  return null;
-}
-
-// The record that backs a verified state: one naming this hardware, then one for its platform,
-// then a family-wide one.
-export function recordFor(dm, platform, hwId) {
-  const records = dm?.records || [];
-  const named = records.find((r) => Array.isArray(r.hardware) && r.hardware.includes(hwId));
-  const onPlatform = records.find((r) => recordPlatforms(r)?.includes(platform));
-  const general = records.find((r) => recordPlatforms(r) === null);
-  return named || onPlatform || general || null;
+// The record that names this hardware, which a verified state needs and links.
+export function recordFor(dm, hwId) {
+  return (dm?.records || []).find((r) => Array.isArray(r.hardware) && r.hardware.includes(hwId)) || null;
 }
 
 function listOf(names) {
@@ -52,15 +35,13 @@ export function hardwareState(dm, hw, hardware = {}) {
   if (platform !== "cpu" && dm.memoryGib && hw.perGpuGb && needGb > hw.perGpuGb) {
     return { state: "unsupported", reason: `Needs ${dm.memoryGib} GiB per GPU; one ${hw.displayName} has ${hw.perGpuGb} GB` };
   }
-  const platformVerified = dm.platforms?.[platform] === "verified";
+  const record = recordFor(dm, hw.id);
   const validatedOn = serving.validatedOn || [];
-  if (platformVerified && (validatedOn.length === 0 || validatedOn.includes(hw.id))) {
-    return { state: "verified", record: recordFor(dm, platform, hw.id) };
-  }
+  const claimed = dm.platforms?.[platform] === "verified" && (validatedOn.length === 0 || validatedOn.includes(hw.id));
+  if (claimed && record) return { state: "verified", record };
+  const recorded = Object.values(hardware).filter((h) => h.platform === platform && recordFor(dm, h.id)).map((h) => h.displayName);
   return {
     state: "unverified",
-    reason: platformVerified
-      ? `Recorded on ${listOf(validatedOn.map((id) => hardware[id]?.displayName || id))}, not yet on ${hw.displayName}`
-      : `No reference answers recorded on ${where} yet`,
+    reason: recorded.length ? `Recorded on ${listOf(recorded)}, not yet on ${hw.displayName}` : `No record on ${where} yet`,
   };
 }

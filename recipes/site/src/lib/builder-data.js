@@ -29,7 +29,6 @@ function dmCard(dm) {
     modalities: dm.modalities,
     spans: dm.spans,
     records: dm.records,
-    referencesUrl: dm.referencesUrl,
   };
 }
 

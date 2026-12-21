@@ -23,12 +23,10 @@ export function recordUrl(record) {
   return record?.source ? `${SITE.repo}/blob/main/${record.source}` : null;
 }
 
-// What backs a verified state: the record that measured it, else the model's recorded reference
-// answers (its docs page). The link and its words.
+// The record behind a verified state: its link and its file name.
 export function evidence(dm, state) {
-  if (state.state !== "verified") return null;
-  if (state.record) return { href: recordUrl(state.record), text: state.record.source.split("/").pop() };
-  return dm?.referencesUrl ? { href: dm.referencesUrl, text: "recorded reference answers" } : null;
+  if (state.state !== "verified" || !state.record) return null;
+  return { href: recordUrl(state.record), text: state.record.source.split("/").pop() };
 }
 
 // The hardware rows for one decision model: each piece of hardware shows whether the model is

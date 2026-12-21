@@ -160,24 +160,31 @@ export function modeAnimation(content) {
     { text: "Quick: grep -i?", short: "Quick question", reading: "ask", level: startOf("quick")?.level },
   ].filter((t) => t.level && levels.some((l) => l.id === t.level));
 
-  const sample = (id) => byId(content.judgments, id)?.sample || null;
-  const requests = [];
+  // A label, a yes/no and a span, with the answers the recipe's own default decision models recorded,
+  // so every name shown is a default's; without such a recording, the question asked, under the CPU default.
+  const defaults = Object.values(recipe.decisionModel.defaults || {});
+  const cpuDefault = recipe.decisionModel.defaults?.cpu || recipe.decisionModel.default;
+  const sample = (id) => {
+    const s = byId(content.judgments, id)?.sample || null;
+    return s && defaults.includes(s.model) ? s : null;
+  };
   const reading = sample("agent-turn-reading");
   const role = reading?.answers?.role;
-  if (role?.choice) {
-    requests.push({ text: "Agent turn reading", shortText: "Turn reading", kind: "label", model: reading.model, value: `role: ${role.choice} · ${role.probabilities?.[role.choice]?.toFixed(2)}`, short: `${role.choice} · ${role.probabilities?.[role.choice]?.toFixed(2)}` });
-  }
-  const scoring = sample("scoring");
-  const quality = scoring?.answers && Object.values(scoring.answers).find((a) => a.type === "score");
-  if (quality) {
-    const top = Math.max(...Object.keys(quality.legend || quality.probabilities || { 0: 0 }).map(Number));
-    requests.push({ text: "Answer scoring", shortText: "Scoring", kind: "score", model: scoring.model, value: `quality: ${quality.score.toFixed(2)} of ${top}`, short: `${quality.score.toFixed(2)} of ${top}` });
-  }
+  const p = role?.probabilities?.[role.choice]?.toFixed(2);
   const guard = sample("guardrails");
+  // A noul answer is P(yes).
+  const [question, yes] = Object.entries(guard?.answers || {}).find(([, a]) => a.type === "noul") || ["jailbreak", null];
+  const answer = yes ? (yes.noul >= 0.5 ? `yes · ${yes.noul.toFixed(2)}` : `no · ${(1 - yes.noul).toFixed(2)}`) : null;
   const span = guard?.spans && Object.values(guard.spans).flat()[0];
-  if (span) {
-    requests.push({ text: "Guardrails", shortText: "Guardrails", kind: "span", model: guard.model, value: `${span.label}: ${span.text.length > 10 ? `${span.text.slice(0, 9)}…` : span.text}`, short: span.label });
-  }
+  const spanText = span && (span.text.length > 10 ? `${span.text.slice(0, 9)}…` : span.text);
+  const requests = [
+    { text: "Agent turn reading", shortText: "Turn reading", kind: "label", model: reading?.model || cpuDefault,
+      value: role?.choice ? `role: ${role.choice} · ${p}` : "role", short: role?.choice ? `${role.choice} · ${p}` : "role" },
+    { text: "Guardrails", shortText: "Guardrails", kind: "yes/no", model: guard?.model || cpuDefault,
+      value: answer ? `${question}: ${answer}` : question, short: answer || question },
+    { text: "Guardrails", shortText: "Guardrails", kind: "span", model: guard?.model || cpuDefault,
+      value: span ? `${span.label}: ${spanText}` : "personal data", short: span ? span.label : "personal data" },
+  ];
   return { levels, turns, engine: { requests } };
 }
 
