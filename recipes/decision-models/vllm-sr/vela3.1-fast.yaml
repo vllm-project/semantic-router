@@ -11,10 +11,10 @@ meta:
   slug: vela3.1-fast
   provider: vLLM Semantic Router
   description: 'The Vela 3.1 release of vela3-fast: the same router questions and spans with new weights, and described yes/no
-    questions such as "can wait" or "needs immediate action". The routing recipes'' default on a CPU; for the Router''s
-    built-in signals it is opt-in, with no calibrated thresholds yet.'
+    questions such as "can wait" or "needs immediate action". The routing recipes'' default decision model on a CPU. The Router''s
+    built-in yes/no signals have no calibrated thresholds for it yet.'
   date_added: '2026-11-02'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
