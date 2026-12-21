@@ -5022,7 +5022,7 @@ def test_a_codex_app_preview_shows_no_line_connect_does_not_own(
 
 
 def test_a_codex_app_preview_shows_a_long_line_of_connects_whole(
-    tmp_path, gateway, monkeypatch
+    tmp_path, gateway, harness_bin, monkeypatch
 ):
     url, _, _ = gateway
     _homes(tmp_path, monkeypatch)
