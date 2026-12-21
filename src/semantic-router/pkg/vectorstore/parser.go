@@ -29,38 +29,46 @@ import (
 	"golang.org/x/net/html"
 )
 
-// ExtractText extracts plain text from file content based on the file extension.
-// Supported extensions: .txt, .md, .json, .csv, .html, .htm
-func ExtractText(content []byte, filename string) (string, error) {
-	ext := strings.ToLower(filepath.Ext(filename))
+// ErrUnsupportedFileFormat reports files that cannot be ingested as text.
+var ErrUnsupportedFileFormat = errors.New("unsupported file format")
 
-	switch ext {
+func textExtractor(filename string) func([]byte) (string, error) {
+	switch strings.ToLower(filepath.Ext(filename)) {
 	case ".txt", ".md":
-		return string(content), nil
+		return func(content []byte) (string, error) { return string(content), nil }
 	case ".json":
-		return extractJSON(content)
+		return extractJSON
 	case ".csv":
-		return extractCSV(content)
+		return extractCSV
 	case ".html", ".htm":
-		return extractHTML(content)
+		return extractHTML
 	default:
-		return "", fmt.Errorf("unsupported file format: %s", ext)
+		return nil
 	}
+}
+
+// SupportsTextExtraction reports whether the filename has a supported extension.
+func SupportsTextExtraction(filename string) bool {
+	return textExtractor(filename) != nil
+}
+
+// ExtractText extracts plain text from file content based on the file extension.
+func ExtractText(content []byte, filename string) (string, error) {
+	extract := textExtractor(filename)
+	if extract == nil {
+		return "", fmt.Errorf("%w: %s", ErrUnsupportedFileFormat, strings.ToLower(filepath.Ext(filename)))
+	}
+	return extract(content)
 }
 
 // extractJSON pretty-prints JSON for readability.
 func extractJSON(content []byte) (string, error) {
-	var data interface{}
-	if err := json.Unmarshal(content, &data); err != nil {
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, content, "", "  "); err != nil {
 		return "", fmt.Errorf("failed to parse JSON: %w", err)
 	}
 
-	pretty, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("failed to format JSON: %w", err)
-	}
-
-	return string(pretty), nil
+	return pretty.String(), nil
 }
 
 // extractCSV converts CSV rows to a readable text representation.

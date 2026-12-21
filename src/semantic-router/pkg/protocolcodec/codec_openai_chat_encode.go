@@ -83,6 +83,9 @@ func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Poli
 	if request.ReasoningSummary != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.summary", "Chat Completions cannot request a reasoning summary")
 	}
+	if request.ReasoningContext != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Chat Completions cannot choose which turns' reasoning a model reads")
+	}
 	if len(request.Safeguards) > 0 {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "safeguards", "only Anthropic reviews auto mode's classifier context")
 	}

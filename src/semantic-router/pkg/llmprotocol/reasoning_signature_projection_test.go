@@ -86,6 +86,64 @@ func TestProjectReasoningSignaturesLeavesOtherRequestsAlone(t *testing.T) {
 	}
 }
 
+// A Messages backend gets the history without the reasoning no model of its
+// own signed, such as an OpenAI model's reasoning summary, and without an
+// assistant turn that held nothing else. Signed and redacted thinking and
+// typed continuity blocks stay, and the caller's request is not changed.
+func TestProjectUnsignedReasoningLeavesOutWhatMessagesRefuses(t *testing.T) {
+	request := signedHistory()
+	request.Trusted.SourceFormat = OpenAIResponsesV1
+	redacted := Content{Kind: ContentReasoning, Signature: "redacted-data", Reasoning: ReasoningScopeRedacted}
+	typed := Content{Kind: ContentReasoning, ReasoningDetail: &ReasoningDetail{Type: ReasoningDetailEncrypted}}
+	request.Messages = append(request.Messages,
+		Message{Role: RoleAssistant, Content: []Content{
+			{Kind: ContentReasoning, Text: "I will run the command first."},
+			redacted, typed,
+			{Kind: ContentToolCall, ToolCall: &ToolCall{ID: "call_1", Name: "exec_command", Arguments: "{}"}},
+		}},
+		Message{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{CallID: "call_1", Content: []Content{{Kind: ContentText, Text: "ok"}}}}}},
+		Message{Role: RoleAssistant, Content: []Content{{Kind: ContentReasoning, Text: "nothing else"}}},
+		Message{Role: RoleUser, Content: []Content{{Kind: ContentText, Text: "go on"}}},
+	)
+
+	projected, diagnostics := ProjectUnsignedReasoning(request, AnthropicMessagesV1)
+	if len(projected.Messages) != len(request.Messages)-1 {
+		t.Fatalf("messages = %+v, want the reasoning-only turn left out", projected.Messages)
+	}
+	if signed := projected.Messages[1].Content; len(signed) != 2 || signed[0].Signature != "EqQBCkYIBxgCKkBexample" {
+		t.Fatalf("signed thinking = %+v", signed)
+	}
+	if kept := projected.Messages[3].Content; len(kept) != 3 || !reflect.DeepEqual(kept[0], redacted) || !reflect.DeepEqual(kept[1], typed) ||
+		kept[2].Kind != ContentToolCall {
+		t.Fatalf("assistant content = %+v", kept)
+	}
+	if projected.Messages[5].Role != RoleUser {
+		t.Fatalf("the turn after the left-out one is %+v", projected.Messages[5])
+	}
+	if projected.Generation != request.Generation+1 {
+		t.Fatalf("generation = %d, want %d", projected.Generation, request.Generation+1)
+	}
+	if len(request.Messages) != 7 || len(request.Messages[3].Content) != 4 || request.Messages[3].Content[0].Text != "I will run the command first." {
+		t.Fatal("the source request was changed")
+	}
+	want := Diagnostic{
+		Source: OpenAIResponsesV1, Target: AnthropicMessagesV1, Field: "reasoning", Action: DiagnosticDropped,
+		Reason: "Anthropic Messages takes back only the thinking its model signed; reasoning without a signature is left out",
+	}
+	if len(diagnostics) != 1 || diagnostics[0] != want {
+		t.Fatalf("diagnostics = %+v", diagnostics)
+	}
+
+	for _, target := range []WireFormat{OpenAIChatV1, OpenAIResponsesV1} {
+		if projected, diagnostics := ProjectUnsignedReasoning(request, target); diagnostics != nil || !reflect.DeepEqual(projected, request) {
+			t.Fatalf("%s: projected %+v with diagnostics %+v", target, projected, diagnostics)
+		}
+	}
+	if projected, diagnostics := ProjectUnsignedReasoning(signedHistory(), AnthropicMessagesV1); diagnostics != nil || !reflect.DeepEqual(projected, signedHistory()) {
+		t.Fatalf("signed history: projected %+v with diagnostics %+v", projected, diagnostics)
+	}
+}
+
 // The refusal names the signed block as the client sent it and the setting
 // that accepts the loss, never a wire format or capability identifier.
 // Decoding splits a client message at its tool results, so a block's index

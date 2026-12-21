@@ -136,6 +136,10 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			c.addError(entrypoint.Pos, "ENTRYPOINT references unknown recipe %q", entrypoint.Recipe)
 			continue
 		}
+		if err := entrypoint.ClientAuth.Validate("client_auth"); err != nil {
+			c.addError(entrypoint.Pos, "ENTRYPOINT %v", err)
+			continue
+		}
 		api := entrypointAPI(entrypoint)
 		if api != config.ChatAPI && api != config.SystemOneAPI {
 			c.addError(entrypoint.Pos, "ENTRYPOINT api must be chat or systemone, got %q", entrypoint.API)
@@ -176,6 +180,7 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
 			Recipe:      recipeName,
 			Default:     entrypoint.Default,
+			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
 

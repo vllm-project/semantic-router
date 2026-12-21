@@ -51,6 +51,10 @@ type RoutingMemorySessionSummary struct {
 	// count among; Unavailable are the fallbacks whose decision call failed.
 	Recorded    int `json:"recorded_turns"`
 	Unavailable int `json:"unavailable_fallbacks"`
+	// ClientProtocol is the wire format the session's client called the
+	// Router with: openai.chat.v1, openai.responses.v1 or
+	// anthropic.messages.v1. Empty when its records don't say.
+	ClientProtocol string `json:"client_protocol,omitempty"`
 }
 
 // RoutingMemorySessionList is a page of sessions.
@@ -172,6 +176,38 @@ type RoutingMemoryTurn struct {
 	Counterfactual RoutingMemoryCounterfactual     `json:"counterfactual"`
 	Outcome        *RoutingMemoryOutcome           `json:"outcome"`
 	ReplayIDs      []string                        `json:"replay_ids"`
+	// HeldRequests are the turn's tool requests protection held on the
+	// decision of their instruction.
+	HeldRequests int `json:"held_requests"`
+	// Failover is what failed over in the turn, nil when nothing did.
+	Failover *RoutingMemoryTurnFailover `json:"failover,omitempty"`
+	// UnscoredReason is why the session policy scored no action for the
+	// turn: first_instruction, no_held_step or no_decision as the policy
+	// recorded it, or tool_turn, subagent, side_request or policy_off as the
+	// turn's first record shows. Omitted on a scored turn, and where the
+	// records don't say.
+	UnscoredReason string `json:"unscored_reason,omitempty"`
+}
+
+// RoutingMemoryTurnFailover is what failed over in a turn: the session
+// failover's move of its selection off a vendor it kept off; the requests a
+// fallback answered, and the model that answered the last of them; whether
+// the routed model was retried first; and the step the session returns to
+// once the vendor cools down.
+type RoutingMemoryTurnFailover struct {
+	Moved            *RoutingMemoryFailoverMove `json:"moved,omitempty"`
+	FallbackRequests int                        `json:"fallback_requests,omitempty"`
+	ServedBy         string                     `json:"served_by,omitempty"`
+	RetriedSameModel bool                       `json:"retried_same_model,omitempty"`
+	Anchor           *RoutingMemoryStep         `json:"anchor,omitempty"`
+}
+
+// RoutingMemoryFailoverMove is a selection the session failover moved off a
+// vendor, from one model to another.
+type RoutingMemoryFailoverMove struct {
+	Vendor string `json:"vendor"`
+	From   string `json:"from"`
+	To     string `json:"to"`
 }
 
 // RoutingMemoryTransition counts the moves from one step to another.
