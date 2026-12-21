@@ -32,13 +32,33 @@ ANSWER_PATTERNS: tuple[str, ...] = (
     r"([A-Z])\s*[.!]?\s*$",
 )
 
+# The native runner sends exactly these option lists to its Yes/No extractor.
+# https://github.com/vllm-project/semantic-router/blob/8485be9dadbaba727ad0ee897dad150f103a8e6b/bench/reasoning/router_reason_bench_multi_dataset.py#L352-L360
+BINARY_OPTIONS: tuple[tuple[str, str], ...] = (("Yes", "No"), ("No", "Yes"))
+BINARY_CHOICE_COUNT: int = 2
+BINARY_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Yes", (r"\byes\b", r"\btrue\b", r"\bcorrect\b", r"\baffirmative\b")),
+    ("No", (r"\bno\b", r"\bfalse\b", r"\bincorrect\b", r"\bnegative\b")),
+)
 
-def _extract_answer(final: str) -> str | None:
+
+def _extract_binary_answer(final: str) -> str | None:
+    lines = final.strip().split("\n")[-3:]
+    for text in [*(line.lower().strip() for line in reversed(lines)), final.lower()]:
+        for answer, patterns in BINARY_PATTERNS:
+            if any(re.search(pattern, text) for pattern in patterns):
+                return answer
+    return None
+
+
+def _extract_answer(final: str, *, binary: bool = False) -> str | None:
     structured = re.search(r"ANSWER:\s*(.+?)(?:\n|$)", final, re.IGNORECASE)
     if structured:
         answer = re.sub(r"[.!?]+$", "", structured.group(1).strip())
         if answer:
             return answer
+    if binary:
+        return _extract_binary_answer(final)
     for pattern in ANSWER_PATTERNS:
         match = re.search(pattern, final, re.IGNORECASE)
         if match:
@@ -61,7 +81,9 @@ def _extract_answer(final: str) -> str | None:
 
 
 def grade_answer(case: dict[str, Any], final: str) -> dict[str, Any]:
-    answer = _extract_answer(final)
+    metadata = case.get("metadata")
+    binary = isinstance(metadata, dict) and metadata.get("binary_choices") is True
+    answer = _extract_answer(final, binary=binary)
     correct = answer is not None and answer == case["answer"]
     return {
         "answer": answer,
@@ -95,6 +117,10 @@ def _preflight(
         or answer not in ascii_uppercase[:count]
     ):
         raise ValueError("Legacy MMLU requires a reference letter within its choices")
+    if "binary_choices" in metadata and (
+        metadata["binary_choices"] is not True or count != BINARY_CHOICE_COUNT
+    ):
+        raise ValueError("Legacy MMLU has an inconsistent Yes/No choice marker")
 
 
 def normalize_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -158,6 +184,8 @@ def normalize_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "choice_count": len(options),
             },
         }
+        if tuple(options) in BINARY_OPTIONS:
+            case["metadata"]["binary_choices"] = True
         _preflight(case=case, manifest={}, cache={})
         cases.append(case)
     if not cases:

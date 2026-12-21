@@ -100,6 +100,71 @@ def test_duplicate_source_ids_are_rejected() -> None:
 
 
 @pytest.mark.parametrize(
+    ("options", "marked"),
+    [
+        (["Yes", "No"], True),
+        (["No", "Yes"], True),
+        (["yes", "no"], False),
+        (["Yes", "Yes"], False),
+        (["Yes", "No", "N/A"], False),
+        (["True", "False"], False),
+    ],
+)
+def test_only_the_native_yes_no_choices_are_marked(
+    options: list[str], marked: bool
+) -> None:
+    case = normalize_records([{**native_row(), "options": options, "answer": "A"}])[0]
+    assert ("binary_choices" in case["metadata"]) is marked
+
+
+@pytest.mark.parametrize(
+    ("options", "reference", "final", "answer", "correct"),
+    [
+        (["Yes", "No"], "A", "Option A", None, False),
+        (["No", "Yes"], "B", "Option B", None, False),
+        (["Yes", "No"], "A", "Answer: A", "A", True),
+        (["Yes", "No"], "A", "Yes, that is correct.", "Yes", False),
+        (["Yes", "No"], "B", "I said no earlier.\nYes", "Yes", False),
+        (["Yes", "No"], "B", "No\nb\nc\nd\ne", "No", False),
+        (["First", "Second"], "A", "Option A", "A", True),
+    ],
+)
+def test_yes_no_choices_use_the_native_yes_no_extractor(
+    options: list[str],
+    reference: str,
+    final: str,
+    answer: str | None,
+    correct: bool,
+) -> None:
+    case = normalize_records(
+        [{**native_row(), "options": options, "answer": reference}]
+    )[0]
+    result = grade_answer(case, final)
+    assert (result["answer"], result["correct"]) == (answer, correct)
+    assert result["details"]["answer_status"] == ("parsed" if answer else "unparsed")
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"binary_choices": False},
+        {"binary_choices": "Yes"},
+        {"binary_choices": True, "choice_count": 3},
+    ],
+)
+def test_preflight_rejects_an_inconsistent_yes_no_marker(
+    updates: dict[str, Any],
+) -> None:
+    case = normalize_records(
+        [{**native_row(), "options": ["Yes", "No"], "answer": "A"}]
+    )[0]
+    case["metadata"].update(updates)
+    assert ADAPTER.preflight is not None
+    with pytest.raises(ValueError, match="Legacy MMLU"):
+        ADAPTER.preflight(case, {}, {})
+
+
+@pytest.mark.parametrize(
     "metadata", [None, [], {"choice_count": True}, {"choice_count": 0}]
 )
 def test_preflight_rejects_invalid_choice_metadata(metadata: Any) -> None:

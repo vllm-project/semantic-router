@@ -165,7 +165,9 @@ and `--revision` for a saved native MMLU record file; `--limit` labels a smaller
 comparison as a custom subset.
 
 The diagnostic preserves the legacy extractor's precedence, including guesses
-from prose that the published grader rejects. It still grades only the visible
+from prose that the published grader rejects, and sends a record whose choices
+are exactly Yes and No to the legacy Yes/No extractor, as the native runner does.
+It still grades only the visible
 final channel. Reasoning-only responses do not become answers, and truncated
 responses remain output failures. The legacy non-streaming/reasoning-content
 fallback, explicit-CoT and reasoning-mode comparisons are outside this

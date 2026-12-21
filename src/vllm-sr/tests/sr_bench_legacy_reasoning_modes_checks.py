@@ -16,6 +16,7 @@ import pytest
 from cli.sr_bench.canonical import digest
 from cli.sr_bench.contracts import DEFAULT_LIMITS, plan
 from cli.sr_bench.engine import Engine
+from cli.sr_bench.legacy_mmlu import grade_answer, normalize_records
 from cli.sr_bench.legacy_reasoning import CONFIGURATIONS, inspect_runtime
 from cli.sr_bench.legacy_reasoning_explicit_cot import validate_case as validate_xc_case
 from cli.sr_bench.legacy_reasoning_export import export_manifest as export_plain
@@ -610,6 +611,127 @@ def test_repeated_mmlu_id_keeps_both_rows_in_every_condition(
             if result["target_id"] == condition["target_id"]
         } == {first[prefix]: True, second[prefix]: False}
         assert condition["summary"]["total"] == 2
+        assert condition["summary"]["accuracy"] == 0.5
+
+
+def test_mmlu_diagnostic_grades_like_the_native_runner_for_every_choice_shape() -> None:
+    shapes = [
+        ["Yes", "No"],
+        ["No", "Yes"],
+        ["yes", "no"],
+        ["Yes", "No", "N/A"],
+        ["True", "False"],
+        ["First", "Second", "Third"],
+    ]
+    responses = [
+        "Option A",
+        "Answer: A",
+        "ANSWER: b.",
+        "The correct answer is B.",
+        "Yes, that is correct.",
+        "I said no earlier.\nYes",
+        "No\nb\nc\nd\ne",
+        "It is false",
+        "I am unsure",
+        "",
+    ]
+    rows = [
+        (options, reference, response)
+        for options in shapes
+        for reference in ("A", "B")
+        for response in responses
+    ]
+    native = native_python(
+        source="""
+import json,sys
+from reasoning.dataset_interface import Question
+from reasoning.reasoning_mode_eval import _is_correct_answer
+from reasoning.router_reason_bench_multi_dataset import extract_answer
+graded = []
+for options, reference, response in json.load(sys.stdin):
+    question = Question(question_id="1", category="c", question="q", options=options,
+                        correct_answer=reference, cot_content=None, metadata=None)
+    answer = extract_answer(response=response, question=question)
+    graded.append([answer, bool(_is_correct_answer(question=question, predicted_answer=answer))])
+print(json.dumps(graded))
+""",
+        payload=rows,
+    )
+    for (options, reference, response), expected in zip(rows, native, strict=True):
+        case = normalize_records(
+            [
+                {
+                    "question_id": 1,
+                    "question": "q",
+                    "category": "c",
+                    "options": options,
+                    "answer": reference,
+                }
+            ]
+        )[0]
+        graded = grade_answer(case, response)
+        assert [graded["answer"], graded["correct"]] == expected, (
+            options,
+            reference,
+            response,
+        )
+
+
+def test_yes_no_mmlu_record_is_graded_alike_in_every_condition(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    source = next(
+        entry
+        for entry in json.loads(bundle.read_text())["sources"]
+        if entry["dataset"] == "TIGER-Lab/MMLU-Pro"
+    )
+    rows = [
+        {
+            "question_id": 1,
+            "question": "Is water wet?",
+            "options": ["Yes", "No"],
+            "answer": "A",
+            "category": "science",
+            "cot_content": "Think about water.",
+        },
+        {
+            "question_id": 2,
+            "question": "Which option is first?",
+            "options": ["first", "second", "third"],
+            "answer": "A",
+            "category": "science",
+            "cot_content": "Use the position of each option.",
+        },
+    ]
+    (tmp_path / source["path"]).write_text(
+        "".join(json.dumps(row) + "\n" for row in rows)
+    )
+    path = tmp_path / "bundle.json"
+    path.write_text(json.dumps({"version": 1, "kind": "fixture", "sources": [source]}))
+    target.answer = "Option A"
+    compiled = export_manifest(
+        manifest=template(target, ("NR", "NR_REASONING", "AR", "XC", "Router_NR")),
+        dataset="mmlu-pro",
+        source_bundle=path,
+    )
+    yes_no, ordinary = compiled[FIELD]["members"]
+    assert "binary_choices" in next(
+        case["metadata"]
+        for case in compiled["cases"]
+        if case["id"] == yes_no["plain_id"]
+    )
+    store = Store(tmp_path / "store")
+    run = _run(compiled, store)
+    assert run["status"] == "completed", store.results(run["id"])
+    results = store.results(run["id"])
+    assert len(target.requests) == len(results) == 10
+    for condition in make_report(store, run["id"])[FIELD]["conditions"]:
+        prefix = "xc_id" if condition["mode"] == "XC" else "plain_id"
+        assert {
+            result["case_id"]: (result["answer"], result["correct"])
+            for result in results
+            if result["target_id"] == condition["target_id"]
+        } == {yes_no[prefix]: (None, False), ordinary[prefix]: ("A", True)}
         assert condition["summary"]["accuracy"] == 0.5
 
 
