@@ -19,8 +19,11 @@ const MaxEmbeddingsInputs = 2048
 // vectors with no neutral form, so this codec never decodes or encodes a
 // response body.
 //
-// It takes only the standard OpenAI fields. Backend extensions, such as
-// vLLM's truncate_prompt_tokens, are refused.
+// It decodes only the standard OpenAI fields. A backend extension, such as
+// vLLM's truncate_prompt_tokens, is refused unless the operator lists it in
+// global.router.allow_request_extension_fields; then the engine carries it
+// past the codec like any other wire format's extension. A listed name that
+// is a standard field stays a standard field and keeps its checks.
 type EmbeddingsCodec struct{}
 
 func (EmbeddingsCodec) Format() llmprotocol.WireFormat { return llmprotocol.OpenAIEmbeddingsV1 }
