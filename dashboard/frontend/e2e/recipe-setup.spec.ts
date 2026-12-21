@@ -78,23 +78,49 @@ type Binding = {
   facts: Record<string, unknown>
 }
 
-/** The recipe setup API, kept in memory: a model passes its test unless its id says broken. */
-function recipeSetupBackend() {
+const GATEWAY_MODELS = ['vllm-sr/auto', 'vllm-sr/d3-mini', 'vllm-sr/d3-flash']
+const ANSWERER = 'deepseek/deepseek-v4.1-flash'
+
+/**
+ * The recipe setup API, kept in memory: a model passes its test unless its id says broken. With
+ * gateway, the source is like a vLLM-SR gateway that routes unserved names: it lists only its own
+ * models, and answers any other name with one of them.
+ */
+function recipeSetupBackend({ gateway = false }: { gateway?: boolean } = {}) {
   const connections: Array<Record<string, unknown>> = []
   const bindings: Record<string, Binding> = {}
   const tests: Array<Record<string, unknown>> = []
+  const recommended = document.groups.flatMap((group) =>
+    group.positions.map((position) => position.model),
+  )
+  const listed = (model: string) => !gateway || GATEWAY_MODELS.includes(model)
   const readiness = () => {
     const groups = document.groups.map((group) => {
       const positions = group.positions.map((_, index) => {
         const slot = `${group.id}.${index}`
         const binding = bindings[slot]
         const tested = binding && tests.find((test) => test.model === binding.model)
+        if (binding && !listed(binding.model))
+          return {
+            slot,
+            state: 'not_on_source',
+            binding,
+            listing: 'not_listed',
+            answered_by: tested ? ANSWERER : undefined,
+            detail: `Gateway doesn't list ${binding.model}${
+              tested ? `; its test call was answered by ${ANSWERER}, not ${binding.model}` : ''
+            }`,
+          }
         const state = !binding ? 'unbound' : !tested ? 'untested' : tested.ok ? 'live' : 'failing'
         return {
           slot,
           state,
           binding,
           detail: tested && !tested.ok ? 'Provider inference returned HTTP 401.' : undefined,
+          note:
+            gateway && state === 'live'
+              ? `answered by ${ANSWERER}: Gateway lists ${binding?.model} and answers it with its own model`
+              : undefined,
         }
       })
       return {
@@ -122,6 +148,10 @@ function recipeSetupBackend() {
     const single = decisions.filter(
       (decision) => 'single_model' in decision && decision.single_model,
     )
+    const clash = Object.values(bindings).some(
+      (binding) =>
+        binding.model === 'vllm-sr/auto' && tests.some((test) => test.model === binding.model),
+    )
     return {
       ready,
       total: 2,
@@ -130,8 +160,29 @@ function recipeSetupBackend() {
       single_model: single.length,
       groups,
       decisions,
+      published: clash ? ['vllm-sr/coding'] : document.recipe.model_names,
+      name_clashes: clash
+        ? [{ name: 'vllm-sr/auto', connection: 'gateway', model: 'vllm-sr/auto' }]
+        : undefined,
     }
   }
+  const recommendations = () =>
+    gateway && connections.length
+      ? Object.fromEntries(
+          document.groups.flatMap((group) =>
+            group.positions.map((_, index) => [`${group.id}.${index}`, { listing: 'not_listed' }]),
+          ),
+        )
+      : {}
+  const suggestions = () =>
+    gateway && connections.length
+      ? Object.fromEntries(
+          document.groups.map((group) => [
+            group.id,
+            [{ connection: 'gateway', model: 'vllm-sr/auto', fit: 'unknown' }],
+          ]),
+        )
+      : {}
   const view = () => ({
     selection,
     style: 'frontier-api',
@@ -140,6 +191,8 @@ function recipeSetupBackend() {
     bindings,
     tests,
     readiness: readiness(),
+    recommendations: recommendations(),
+    suggestions: suggestions(),
   })
   const json = (route: Route, body: unknown, status = 200) =>
     route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
@@ -161,7 +214,13 @@ function recipeSetupBackend() {
         provider_name: 'OpenAI Compatible',
         base_url: request.base_url,
         has_credential: Boolean(request.api_key),
-        models: ['mock/a', 'mock/b'],
+        models: gateway ? GATEWAY_MODELS : ['mock/a', 'mock/b'],
+        ...(gateway
+          ? {
+              not_listed: [...new Set(recommended)],
+              decision_models: ['vllm-sr/d3-mini', 'vllm-sr/d3-flash'],
+            }
+          : {}),
       })
       await json(route, { ...view(), connection: id, auto_bound: [] })
     })
@@ -238,7 +297,7 @@ function recipeSetupBackend() {
   }
 }
 
-async function openRecipeSetup(page: Page) {
+async function openRecipeSetup(page: Page, options: { gateway?: boolean } = {}) {
   await mockAuthenticatedAppShell(page, {
     setupState: {
       setupMode: true,
@@ -252,21 +311,23 @@ async function openRecipeSetup(page: Page) {
     },
     settings: { readonlyMode: false, setupMode: true, platform: 'cpu', envoyUrl: '' },
   })
-  await recipeSetupBackend()(page)
+  await recipeSetupBackend(options)(page)
   await page.goto('/setup')
   await expect(page.getByTestId('recipe-setup')).toBeVisible()
 }
 
-async function addGateway(page: Page) {
+async function addGateway(page: Page, name = 'Lab gateway') {
   await page.getByRole('button', { name: 'Connect your sources' }).click()
   await page.getByTestId('recipe-setup-add-connection').click()
   await page.getByPlaceholder(/Search \d+ providers/).fill('OpenAI Compatible')
   await page.getByRole('option', { name: 'OpenAI Compatible', exact: true }).click()
-  await page.locator('#recipe-setup-connection-name').fill('Lab gateway')
+  await page.locator('#recipe-setup-connection-name').fill(name)
   await page.locator('#recipe-setup-connection-url').fill('https://gateway.example.com/v1')
   await page.locator('#recipe-setup-connection-key').fill('sk-fixture')
   await page.getByTestId('recipe-setup-save-connection').click()
-  await expect(page.getByTestId('connection-lab-gateway')).toContainText('key stored')
+  await expect(
+    page.getByTestId(`connection-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`),
+  ).toContainText('key stored')
 }
 
 async function bind(page: Page, slot: string, model: string) {
@@ -338,5 +399,93 @@ test.describe('Recipe setup', () => {
     await expect(page.getByTestId('recipe-setup-activate')).toBeDisabled()
     await page.getByRole('button', { name: 'Fix' }).click()
     await expect(page.getByRole('heading', { name: 'Models', exact: true })).toBeVisible()
+  })
+
+  test('a gateway that answers every name: its models listed, the rest replaced, then activated', async ({
+    page,
+  }) => {
+    await openRecipeSetup(page, { gateway: true })
+    await addGateway(page, 'Gateway')
+    const notice = page.getByTestId('recipe-setup-connection-notice')
+    await expect(notice).toContainText('Gateway lists 3 models, none of the 3 recommended')
+    const listedModels = page.getByTestId('listed-models-gateway')
+    await expect(listedModels).toContainText('3 models listed')
+    await expect(listedModels).toContainText('serves 0 of 3 recommended')
+    await listedModels.getByRole('button', { name: /3 models listed/ }).click()
+    await expect(listedModels.getByRole('list')).toContainText('vllm-sr/auto')
+    await expect(listedModels).toContainText('decision model · no chat')
+    await listedModels.getByLabel("Search Gateway's models").fill('flash')
+    await expect(listedModels.getByRole('listitem')).toHaveCount(1)
+
+    await notice.getByRole('button', { name: 'Replace them on Models' }).click()
+    await expect(page.getByRole('heading', { name: 'Models', exact: true })).toBeVisible()
+    const replace = page.getByTestId('recipe-setup-replace')
+    await expect(replace).toContainText('3 positions need a model your sources list')
+    await expect(page.getByTestId('slot-fast.0').getByTestId('slot-state')).toHaveText(
+      'Not on Gateway',
+    )
+
+    // Kept by hand, a recommendation the gateway doesn't list stays out, with who answered.
+    await page.getByTestId('slot-general.1').getByRole('button', { name: 'Replace' }).click()
+    await page.locator('#bind-model').fill('google/gemini-4-hydrogen')
+    await expect(page.getByText("Gateway doesn't list this model")).toBeVisible()
+    await page.locator('#bind-context').fill('131072')
+    await page.getByTestId('recipe-setup-bind').click()
+    const general1 = page.getByTestId('slot-general.1')
+    await expect(general1.getByTestId('slot-state')).toHaveText('Not on this source')
+    await expect(general1.getByTestId('slot-reason')).toContainText(
+      `answered by ${ANSWERER}, not google/gemini-4-hydrogen`,
+    )
+
+    for (const slot of ['fast.0', 'general.0', 'general.1']) {
+      await page.getByTestId(`slot-${slot}`).getByRole('button', { name: 'Replace' }).click()
+      const suggestion = page.getByTestId('bind-suggestions').getByRole('button')
+      await expect(suggestion).toContainText('vllm-sr/auto')
+      await expect(suggestion).toContainText('the test decides')
+      await suggestion.click()
+      const facts = page.getByTestId('bind-facts')
+      await expect(facts).toContainText('Model facts')
+      await expect(facts).toContainText('tokens')
+      await page.locator('#bind-context').fill('262144')
+      await page.getByTestId('recipe-setup-bind').click()
+      await expect(page.getByTestId(`slot-${slot}`).getByTestId('slot-state')).toHaveText('Live')
+    }
+    await expect(page.getByTestId('slot-fast.0')).toContainText(`answered by ${ANSWERER}`)
+    await expect(page.getByTestId('recipe-setup-replace')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByTestId('recipe-setup-name-clash')).toContainText(
+      'Published as vllm-sr/coding',
+    )
+    const steps = page.getByRole('navigation', { name: 'Recipe setup steps' }).getByRole('button')
+    for (const step of ['Overview', 'Connections', 'Models', 'Try routing']) {
+      await expect(steps.filter({ hasText: step })).toHaveAttribute('data-state', 'complete')
+    }
+    await expect(steps.filter({ hasText: 'Activate' })).toHaveAttribute('data-state', 'current')
+    await expect(page.getByTestId('recipe-setup-activate')).toBeEnabled()
+  })
+
+  test('fills the viewport with a footer that stays put', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1200 })
+    await openRecipeSetup(page)
+    const card = page.getByTestId('recipe-setup')
+    const footer = page.getByTestId('recipe-setup-footer')
+    const heights: number[] = []
+    for (const step of ['Overview', 'Connections', 'Models', 'Try routing', 'Activate']) {
+      await page
+        .getByRole('navigation', { name: 'Recipe setup steps' })
+        .getByRole('button', { name: new RegExp(step) })
+        .click()
+      const box = await card.boundingBox()
+      const bar = await footer.boundingBox()
+      expect(box && bar).toBeTruthy()
+      heights.push(Math.round(box?.height ?? 0))
+      expect(Math.round((bar?.y ?? 0) + (bar?.height ?? 0))).toBeGreaterThanOrEqual(
+        Math.round((box?.y ?? 0) + (box?.height ?? 0)) - 2,
+      )
+    }
+    expect(new Set(heights).size).toBe(1)
+    expect(heights[0]).toBeGreaterThan(1200 - 200)
   })
 })

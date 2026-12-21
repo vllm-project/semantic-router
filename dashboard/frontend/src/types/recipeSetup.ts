@@ -89,6 +89,13 @@ export interface SetupDocument {
   harnesses?: SetupHarness[]
 }
 
+export interface ListedRecommendation {
+  /** The id the source lists the model under. */
+  model: string
+  /** The positions the style recommends it for. */
+  slots: string[]
+}
+
 export interface SetupConnection {
   id: string
   name: string
@@ -100,6 +107,28 @@ export interface SetupConnection {
   model_context?: Record<string, number>
   listed_at?: string
   list_error?: string
+  recommended?: ListedRecommendation[]
+  not_listed?: string[]
+  decision_models?: string[]
+}
+
+/** Whether a source lists a model: unknown while a source gave no list. */
+export type Listing = 'listed' | 'not_listed' | 'unknown'
+
+export interface RecommendationAvailability {
+  listing: Listing
+  on?: Array<{ connection: string; model: string }>
+}
+
+export type SuggestionFit = 'fits' | 'unknown' | 'small_context'
+
+export interface ModelSuggestion {
+  connection: string
+  model: string
+  catalog?: string
+  fit: SuggestionFit
+  facts?: ModelFacts
+  recommended?: boolean
 }
 
 export interface SetupBinding {
@@ -127,9 +156,17 @@ export interface SetupTestResult {
   reply: ProbeOutcome
   tools?: ProbeOutcome
   image?: ProbeOutcome
+  reply_model?: string
+  selected_model?: string
 }
 
-export type PositionState = 'unbound' | 'untested' | 'failing' | 'lacks_capability' | 'live'
+export type PositionState =
+  | 'unbound'
+  | 'untested'
+  | 'failing'
+  | 'lacks_capability'
+  | 'not_on_source'
+  | 'live'
 
 export interface PositionReadiness {
   slot: string
@@ -138,6 +175,9 @@ export interface PositionReadiness {
   missing?: string[]
   warnings?: string[]
   detail?: string
+  listing?: Listing
+  answered_by?: string
+  note?: string
 }
 
 export interface GroupReadiness {
@@ -153,6 +193,7 @@ export type DecisionState =
   | 'untested'
   | 'failing'
   | 'lacks_capability'
+  | 'not_on_source'
 
 export interface StepReadiness {
   group: string
@@ -179,6 +220,11 @@ export interface SetupReadiness {
   single_model?: number
   groups: GroupReadiness[]
   decisions: DecisionReadiness[]
+  /** The names activation publishes the recipe under. */
+  published?: string[]
+  /** Names a live model takes, which the recipe is published without. */
+  name_clashes?: Array<{ name: string; connection: string; model: string }>
+  blocker?: string
 }
 
 export interface RecipeSetupView {
@@ -189,6 +235,10 @@ export interface RecipeSetupView {
   bindings: Record<string, SetupBinding>
   tests: SetupTestResult[]
   readiness: SetupReadiness
+  /** By slot: where its recommended model is listed. */
+  recommendations?: Record<string, RecommendationAvailability>
+  /** By group: listed models that can replace its recommendations. */
+  suggestions?: Record<string, ModelSuggestion[]>
 }
 
 export interface RecipeSetupConnectionResponse extends RecipeSetupView {

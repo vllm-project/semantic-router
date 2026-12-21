@@ -2,14 +2,18 @@ import { mkdirSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 // Opt-in acceptance of `vllm-sr serve --recipe` against a running stack whose
-// sources are mock providers: the first administrator, connections, every
-// level bound and tested, a routing preview, activation and the connect page.
-// RECIPE_SETUP_LIVE_URL is the Dashboard; the sources are OpenAI-compatible
-// endpoints, one that wants RECIPE_SETUP_GATEWAY_KEY and one with no key.
+// source is a mock of a vLLM-SR gateway with unserved_models: route. It lists
+// only its own models (vllm-sr/auto and decision models) and answers any other
+// name with a model of its own. The walk: the first administrator, the Open
+// Weights style, the source and its listed models, the recommendations it
+// doesn't serve, a test answered by another model, each position replaced
+// with a listed model, a routing preview, activation and the connect page.
+// RECIPE_SETUP_LIVE_URL is the Dashboard; RECIPE_SETUP_GATEWAY_URL the mock,
+// which wants RECIPE_SETUP_GATEWAY_KEY. Every shot is taken dark and light.
 const dashboard = process.env.RECIPE_SETUP_LIVE_URL ?? ''
 const gatewayURL = process.env.RECIPE_SETUP_GATEWAY_URL ?? ''
 const gatewayKey = process.env.RECIPE_SETUP_GATEWAY_KEY ?? ''
-const localURL = process.env.RECIPE_SETUP_LOCAL_URL ?? ''
+const answerer = process.env.RECIPE_SETUP_GATEWAY_ANSWERER ?? 'deepseek/deepseek-v4.1-flash'
 const shots = process.env.RECIPE_SETUP_SHOTS ?? 'test-results/recipe-setup-live/shots'
 
 test.skip(
@@ -18,54 +22,37 @@ test.skip(
 )
 
 async function shot(page: Page, name: string) {
-  mkdirSync(shots, { recursive: true })
-  await page.waitForTimeout(400)
-  await page.screenshot({ path: `${shots}/${name}.png` })
+  for (const scheme of ['dark', 'light'] as const) {
+    mkdirSync(`${shots}/${scheme}`, { recursive: true })
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.waitForTimeout(450)
+    await page.screenshot({ path: `${shots}/${scheme}/${name}.png` })
+  }
+  await page.emulateMedia({ colorScheme: 'dark' })
 }
 
-async function addSource(
-  page: Page,
-  { provider, name, url, key }: { provider: string; name: string; url: string; key?: string },
-  capture?: string,
-) {
-  await page.getByTestId('recipe-setup-add-connection').click()
-  await page.getByPlaceholder(/Search \d+ providers/).fill(provider)
-  await page.getByRole('option', { name: provider, exact: true }).click()
-  await page.locator('#recipe-setup-connection-name').fill(name)
-  await page.locator('#recipe-setup-connection-url').fill(url)
-  if (key) await page.locator('#recipe-setup-connection-key').fill(key)
-  if (capture) await shot(page, capture)
-  await page.getByTestId('recipe-setup-save-connection').click()
-  await expect(
-    page.getByTestId(`connection-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`),
-  ).toBeVisible()
-}
-
-async function bind(
-  page: Page,
-  slot: string,
-  { source, model, vision = false }: { source: string; model: string; vision?: boolean },
-  capture?: string,
-) {
-  const row = page.getByTestId(`slot-${slot}`)
-  await row.getByRole('button', { name: /^(Bind|Change)$/ }).click()
-  await page
-    .locator('#bind-connection')
-    .selectOption(source.toLowerCase().replace(/[^a-z0-9]+/g, '-'))
-  await page.locator('#bind-model').fill(model)
-  await page.locator('#bind-context').fill('131072')
-  if (vision) await page.getByLabel('Reads images').check()
-  if (capture) await shot(page, capture)
+/** Replaces a position with the source's vllm-sr/auto, from the sheet's suggestions. */
+async function replaceWithListed(page: Page, capture?: string) {
+  const suggestion = page
+    .getByTestId('bind-suggestions')
+    .getByRole('button', { name: /vllm-sr\/auto/ })
+  await expect(suggestion).toContainText('the test decides')
+  await suggestion.click()
+  await expect(page.getByTestId('bind-facts')).toBeVisible()
+  await page.locator('#bind-context').fill('262144')
+  if (capture) {
+    await page.getByTestId('bind-facts').evaluate((facts) => facts.scrollIntoView({ block: 'end' }))
+    await shot(page, capture)
+  }
   await page.getByTestId('recipe-setup-bind').click()
-  await expect(row.getByTestId('slot-state')).not.toHaveText(/Not bound|Not tested/, {
-    timeout: 60000,
-  })
+  await expect(page.getByTestId('recipe-setup-bind')).toHaveCount(0)
 }
 
-test('a recipe goes from serve --recipe to a live Router its agent connects to', async ({
+test('a gateway that answers every name: listed models, replaced recommendations, activated', async ({
   page,
 }) => {
   test.setTimeout(15 * 60 * 1000)
+  await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto(dashboard)
 
   await expect(page.locator('#bootstrap-name')).toBeVisible({ timeout: 60000 })
@@ -74,95 +61,119 @@ test('a recipe goes from serve --recipe to a live Router its agent connects to',
   await page.locator('#bootstrap-email').fill('admin@example.com')
   await page.getByRole('button', { name: 'Next' }).click()
   await page.locator('#bootstrap-password').fill('e2e-Password-1234')
-  await shot(page, '01-create-admin')
   await page.getByRole('button', { name: 'Create admin and continue' }).click()
 
   await expect(page.getByTestId('recipe-setup')).toBeVisible({ timeout: 60000 })
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
-  await shot(page, '02-overview')
+  await page.getByRole('radio', { name: 'Open Weights' }).click()
+  await expect(page.getByRole('radio', { name: 'Open Weights' })).toBeChecked()
+  await shot(page, '01-overview')
 
   await page.getByRole('button', { name: 'Connect your sources' }).click()
   await expect(page.getByRole('heading', { name: 'Connections', exact: true })).toBeVisible()
-  await addSource(
-    page,
-    { provider: 'OpenAI Compatible', name: 'Lab gateway', url: gatewayURL, key: gatewayKey },
-    '04-add-source',
-  )
-  await addSource(page, { provider: 'vLLM', name: 'Local vLLM', url: localURL })
-  await addSource(page, {
-    provider: 'OpenAI Compatible',
-    name: 'Broken gateway',
-    url: gatewayURL,
-    key: 'not-the-key',
-  })
-  await shot(page, '03-connections')
+  await page.getByTestId('recipe-setup-add-connection').click()
+  await page.getByPlaceholder(/Search \d+ providers/).fill('vLLM')
+  await page.getByRole('option', { name: 'vLLM', exact: true }).click()
+  await page.locator('#recipe-setup-connection-name').fill('Gateway')
+  await page.locator('#recipe-setup-connection-url').fill(gatewayURL)
+  await page.locator('#recipe-setup-connection-key').fill(gatewayKey)
+  await page.getByTestId('recipe-setup-save-connection').click()
+  const notice = page.getByTestId('recipe-setup-connection-notice')
+  await expect(notice).toContainText(/Gateway lists 12 models, none of the \d+ recommended/)
 
-  await page.getByRole('button', { name: 'Continue' }).click()
+  // 1. The listed models, expandable and searchable.
+  const listed = page.getByTestId('listed-models-gateway')
+  await expect(listed).toContainText('12 models listed')
+  await listed.getByRole('button', { name: /12 models listed/ }).click()
+  await expect(listed.getByRole('list')).toContainText('vllm-sr/auto')
+  await expect(listed).toContainText('decision model · no chat')
+  await listed.getByRole('list').evaluate((list) => list.scrollIntoView({ block: 'end' }))
+  await shot(page, '02-connections-listed-models')
+  await listed.getByLabel("Search Gateway's models").fill('auto')
+  await expect(listed.getByRole('listitem')).toHaveCount(1)
+  await shot(page, '03-connections-search')
+
+  // 2. The recommendations it doesn't list, and the way to replace them.
+  await notice.getByRole('button', { name: 'Replace them on Models' }).click()
   await expect(page.getByRole('heading', { name: 'Models', exact: true })).toBeVisible()
-  await shot(page, '05-models-unbound')
-  const groups = await page.locator('[data-testid^="group-"]').evaluateAll((elements) =>
-    elements.map((element) => ({
-      id: (element.getAttribute('data-testid') ?? '').replace('group-', ''),
-      positions: element.querySelectorAll('li[data-testid^="slot-"]').length,
-    })),
+  const replace = page.getByTestId('recipe-setup-replace')
+  await expect(replace).toContainText('need a model your sources list')
+  await expect(page.getByTestId('slot-fast.0').getByTestId('slot-state')).toHaveText(
+    'Not on Gateway',
   )
-  for (const [index, group] of groups.entries()) {
-    const vision = group.id === 'vision'
-    const firstSource = group.id.startsWith('free') ? 'Local vLLM' : 'Lab gateway'
-    await bind(
-      page,
-      `${group.id}.0`,
-      { source: firstSource, model: `mock/${group.id}`, vision },
-      index === 2 ? '06-bind-sheet' : undefined,
-    )
-    if (group.positions > 1) {
-      const failover =
-        group.id === 'general'
-          ? { source: 'Broken gateway', model: 'mock/general-failover' }
-          : { source: 'Local vLLM', model: `local/${group.id}` }
-      await bind(page, `${group.id}.1`, { ...failover, vision })
-    }
+  await shot(page, '04-models-not-on-this-source')
+
+  // 3. A recommendation kept by typing its id: the test is answered by
+  // another model, so it isn't live.
+  const fast1 = page.getByTestId('slot-fast.1')
+  await fast1.getByRole('button', { name: 'Replace' }).click()
+  await page.locator('#bind-model').fill('google/gemma-4-26B-A4B-it')
+  await expect(page.getByText("Gateway doesn't list this model")).toBeVisible()
+  await page.locator('#bind-context').fill('262144')
+  await page.getByTestId('recipe-setup-bind').click()
+  await expect(fast1.getByTestId('slot-state')).toHaveText('Not on this source', { timeout: 60000 })
+  await expect(fast1.getByTestId('slot-reason')).toContainText(
+    `answered by ${answerer}, not google/gemma-4-26B-A4B-it`,
+  )
+  await fast1.scrollIntoViewIfNeeded()
+  await shot(page, '05-models-answered-by-another-model')
+
+  // 4. Guided replacement: the banner opens the next position to replace,
+  // whose sheet suggests the listed models that fit.
+  await page.getByTestId('recipe-setup-models-ready').scrollIntoViewIfNeeded()
+  await page.getByTestId('recipe-setup-replace-next').click()
+  await replaceWithListed(page, '06-bind-sheet-suggestions-and-facts')
+  for (let left = 30; left > 0; left -= 1) {
+    const next = page.getByTestId('recipe-setup-replace-next')
+    if (!(await next.isVisible())) break
+    await next.click()
+    await replaceWithListed(page)
   }
+  await expect(page.getByTestId('recipe-setup-replace')).toHaveCount(0)
   await expect(page.getByTestId('recipe-setup-models-ready')).toHaveText(
     /(\d+) of \1 decisions ready/,
     { timeout: 60000 },
   )
-  await expect(page.getByTestId('slot-general.1').getByTestId('slot-state')).toHaveText(
-    'Test call fails',
-  )
-  // General's failover fails its test, so the decisions that start on General
-  // keep one live model each.
-  const singleModel = page.getByTestId('recipe-setup-single-model-warning')
-  await expect(singleModel).toContainText('one live model and no fallback')
-  await singleModel.scrollIntoViewIfNeeded()
-  await shot(page, '07-models-single-model-warning')
-  await page.getByTestId('group-general').scrollIntoViewIfNeeded()
-  await shot(page, '08-models-by-level')
-  await page.getByRole('radio', { name: 'By decision' }).click()
-  const implement = page.getByTestId('decision-implement')
-  await expect(implement).toContainText('1 model · no fallback')
-  await implement.getByRole('button').click()
-  await implement.scrollIntoViewIfNeeded()
-  await shot(page, '09-models-by-decision')
+  await expect(page.getByTestId('slot-fast.0').getByTestId('slot-state')).toHaveText('Live')
+  await expect(page.getByTestId('slot-fast.0')).toContainText(`answered by ${answerer}`)
+  await shot(page, '07-models-replaced-live')
+  await page.getByTestId('group-vision').scrollIntoViewIfNeeded()
+  await shot(page, '08-models-vision-live')
 
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Try routing', exact: true })).toBeVisible()
-  await page.getByLabel('Prompt to route').fill('What does the regex ^\\d{3}-\\d{4}$ match?')
+  await page
+    .getByLabel('Prompt to route')
+    .fill('Plan the migration of our billing service to event sourcing, step by step.')
   await page.getByTestId('recipe-setup-route').click()
   await expect(page.getByTestId('recipe-setup-route-result')).toBeVisible({ timeout: 60000 })
-  await shot(page, '10-try-routing')
+  await expect(page.getByTestId('recipe-setup-route-result')).toContainText('gateway/vllm-sr/auto')
+  await shot(page, '09-try-routing')
 
+  // 5. Activate: the source's vllm-sr/auto takes that name, so the recipe is
+  // published under its own name, said before activating.
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Activate', exact: true })).toBeVisible()
   await expect(page.getByTestId('recipe-setup-readiness')).toHaveText(
     /(\d+) of \1 decisions have a live model/,
   )
-  await expect(page.getByTestId('recipe-setup-single-model')).toContainText('implement')
+  await expect(page.getByTestId('recipe-setup-name-clash')).toContainText(
+    'Published as vllm-sr/software-engineering',
+  )
+  // One chat model on every rung: the decisions that move keep it.
+  await expect(page.getByTestId('recipe-setup-single-model')).toContainText('keep that model')
+  const steps = page.getByRole('navigation', { name: 'Recipe setup steps' }).getByRole('button')
+  for (const step of ['Overview', 'Connections', 'Models', 'Try routing']) {
+    await expect(steps.filter({ hasText: step })).toHaveAttribute('data-state', 'complete')
+  }
   await expect(page.getByTestId('recipe-setup-activate')).toBeEnabled()
-  await shot(page, '11-activate')
+  await shot(page, '10-activate')
   await page.getByTestId('recipe-setup-activate').click()
 
   await expect(page.getByTestId('recipe-setup-connect')).toBeVisible({ timeout: 120000 })
   await expect(page.getByText('vllm-sr connect claude-code --check')).toBeVisible()
-  await shot(page, '12-connect-your-agent')
+  await expect(page.getByTestId('recipe-setup-connect')).toContainText(
+    'vllm-sr/software-engineering',
+  )
+  await shot(page, '11-connect-your-agent')
 })

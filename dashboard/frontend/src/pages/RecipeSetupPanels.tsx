@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react'
 import {
+  ArrowRight,
+  ChevronDown,
+  ChevronRight,
   CircleCheck,
   CircleSlash,
   ExternalLink,
@@ -9,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Route,
+  Search,
   Server,
   Sparkles,
   Trash2,
@@ -51,12 +55,17 @@ import {
   DECISION_STATE_LABELS,
   decisionTone,
   endpointURL,
+  filterModels,
+  formatNames,
+  formatTokens,
   modelKeyLabel,
   nextDecisionNeedingModel,
   recommendationLabel,
+  recommendedCoverage,
   singleModelDecisions,
   skippedPositions,
   slotLabel,
+  stillMovingDecisions,
   styleProviders,
 } from './recipeSetupSupport'
 
@@ -189,17 +198,19 @@ export function RecipeSetupConnectionsPanel({
   apply,
   test,
   testing,
+  onModels,
 }: {
   view: RecipeSetupView
   apply: ApplyView
   test: (slots?: string[]) => Promise<void>
   testing: string[] | null
+  onModels: () => void
 }) {
   const [editing, setEditing] = useState<{
     connection?: SetupConnection
     provider?: string
   } | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ text: string; replace: boolean } | null>(null)
   const recommended = styleProviders(view.document)
   const selfHosted = view.document.groups.flatMap((group) =>
     group.positions.filter((position) => position.serve?.hf_id).map((position) => position),
@@ -212,11 +223,26 @@ export function RecipeSetupConnectionsPanel({
     const response = await apply(() => saveRecipeSetupConnection(request))
     if (!response) return false
     const bound = response.auto_bound ?? []
-    setNotice(
-      bound.length
-        ? `Bound ${bound.length} recommended position${bound.length === 1 ? '' : 's'} to ${request.name}; testing them now.`
-        : `Saved ${request.name}. Bind its models on the Models step.`,
+    const connection = response.connections.find(
+      (candidate) => candidate.id === response.connection,
     )
+    const listed = connection?.models?.length ?? 0
+    const coverage = connection
+      ? recommendedCoverage(response.document, connection)
+      : { served: 0, total: 0 }
+    const missing = coverage.total - coverage.served
+    const parts = [
+      listed
+        ? `${request.name} lists ${listed} model${listed === 1 ? '' : 's'}, ${coverage.served ? `${coverage.served} of the ${coverage.total} recommended` : `none of the ${coverage.total} recommended`}.`
+        : `Saved ${request.name}. It lists no models, so enter a model's ID when you bind it.`,
+    ]
+    if (bound.length)
+      parts.push(
+        `Bound ${bound.length} recommended position${bound.length === 1 ? '' : 's'} to it; testing them now.`,
+      )
+    if (listed && missing)
+      parts.push(`Replace the ${missing} it doesn't list with models it lists on the Models step.`)
+    setNotice({ text: parts.join(' '), replace: Boolean(listed && missing) })
     if (bound.length) void test(bound)
     return true
   }
@@ -224,10 +250,25 @@ export function RecipeSetupConnectionsPanel({
   return (
     <div className="flex flex-col gap-6">
       {notice ? (
-        <Alert tone="success" title="Connection saved">
-          {notice}
-          {testing ? ' Testing…' : ''}
-        </Alert>
+        <div data-testid="recipe-setup-connection-notice">
+          <Alert
+            tone={notice.replace ? 'warning' : 'success'}
+            title={
+              notice.replace ? 'Connection saved: some models need replacing' : 'Connection saved'
+            }
+          >
+            {notice.text}
+            {testing ? ' Testing…' : ''}
+            {notice.replace ? (
+              <div className="mt-2">
+                <Button size="sm" variant="outline" onClick={onModels}>
+                  Replace them on Models
+                  <ArrowRight />
+                </Button>
+              </div>
+            ) : null}
+          </Alert>
+        </div>
       ) : null}
       <section>
         <h3 className="text-sm font-medium">Recommended for this style</h3>
@@ -311,7 +352,7 @@ export function RecipeSetupConnectionsPanel({
             {view.connections.map((connection) => (
               <li
                 key={connection.id}
-                className="flex flex-wrap items-center gap-3 p-3.5"
+                className="flex flex-wrap items-start gap-3 p-3.5"
                 data-testid={`connection-${connection.id}`}
               >
                 <ProviderLogo provider={logoOf(connection.provider)} size={24} framed />
@@ -327,14 +368,13 @@ export function RecipeSetupConnectionsPanel({
                   <p className="truncate text-xs text-muted-foreground">
                     {connection.provider_name} · {connection.base_url}
                   </p>
-                  <p
-                    className={cn(
-                      'text-xs',
-                      connection.list_error ? 'text-warning-foreground' : 'text-muted-foreground',
-                    )}
-                  >
-                    {connection.list_error ?? `${connection.models?.length ?? 0} models listed`}
-                  </p>
+                  {connection.list_error || !connection.models?.length ? (
+                    <p className="text-xs text-warning-foreground">
+                      {connection.list_error ?? 'Lists no models'}
+                    </p>
+                  ) : (
+                    <ListedModels view={view} connection={connection} />
+                  )}
                 </div>
                 <div className="flex gap-1">
                   <Button
@@ -376,6 +416,103 @@ export function RecipeSetupConnectionsPanel({
         onClose={() => setEditing(null)}
         onSave={saved}
       />
+    </div>
+  )
+}
+
+/** The models a source lists: how many of the recommendations it serves, then the ids, searchable. */
+function ListedModels({
+  view,
+  connection,
+}: {
+  view: RecipeSetupView
+  connection: SetupConnection
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const models = connection.models ?? []
+  const visible = filterModels(models, query)
+  const recommended = new Map(
+    (connection.recommended ?? []).map((item) => [item.model, item.slots]),
+  )
+  const decision = new Set(connection.decision_models ?? [])
+  const coverage = recommendedCoverage(view.document, connection)
+  const notListed = connection.not_listed ?? []
+  const slotName = (slot: string) => {
+    const [groupId, index] = slot.split('.')
+    const group = view.document.groups.find((candidate) => candidate.id === groupId)
+    return group ? slotLabel(group, Number(index ?? 0)) : slot
+  }
+  const recommendationName = (model: string) => {
+    const position = view.document.groups
+      .flatMap((group) => group.positions)
+      .find((candidate) => candidate.model === model)
+    return recommendationLabel(position) || model
+  }
+  return (
+    <div className="mt-1.5" data-testid={`listed-models-${connection.id}`}>
+      <button
+        type="button"
+        className="flex items-center gap-1 text-xs font-medium text-foreground/80 hover:text-foreground"
+        onClick={() => setOpen((current) => !current)}
+        aria-expanded={open}
+      >
+        {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        {models.length} model{models.length === 1 ? '' : 's'} listed
+        <span className="font-normal text-muted-foreground">
+          · serves {coverage.served} of {coverage.total} recommended
+        </span>
+      </button>
+      {notListed.length ? (
+        <p className="mt-1 text-xs text-warning-foreground">
+          Not on this source: {formatNames(notListed.map(recommendationName), 3)}. Replace them on
+          the Models step.
+        </p>
+      ) : null}
+      {open ? (
+        <div className="mt-2 overflow-hidden rounded-lg border border-border">
+          <label className="flex items-center gap-2 border-b border-border bg-surface-subtle/60 px-2.5">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              className="h-8 w-full bg-transparent text-xs outline-none placeholder:text-subtle-foreground"
+              placeholder={`Search ${models.length} models`}
+              aria-label={`Search ${connection.name}'s models`}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <ul
+            className="max-h-60 divide-y divide-border overflow-y-auto"
+            aria-label={`${connection.name}'s models`}
+          >
+            {visible.map((model) => (
+              <li key={model} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
+                <span className="min-w-0 flex-1 truncate font-mono">{model}</span>
+                {connection.model_context?.[model] ? (
+                  <span className="shrink-0 tabular text-muted-foreground">
+                    {formatTokens(connection.model_context[model])}
+                  </span>
+                ) : null}
+                {recommended.has(model) ? (
+                  <Badge size="sm" tone="success">
+                    recommended · {formatNames((recommended.get(model) ?? []).map(slotName), 2)}
+                  </Badge>
+                ) : null}
+                {decision.has(model) ? (
+                  <Badge size="sm" tone="outline">
+                    decision model · no chat
+                  </Badge>
+                ) : null}
+              </li>
+            ))}
+            {visible.length === 0 ? (
+              <li className="px-2.5 py-3 text-center text-xs text-muted-foreground">
+                No listed model matches “{query}”.
+              </li>
+            ) : null}
+          </ul>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -716,6 +853,7 @@ export function RecipeSetupActivatePanel({
   )
   const skipped = skippedPositions({ document: view.document, readiness })
   const single = singleModelDecisions(readiness)
+  const stillMoving = stillMovingDecisions({ document: view.document, readiness })
   const firstGroupOf = (name: string) =>
     view.document.decisions.find((decision) => decision.name === name)?.steps[0]?.group
   const groupTitle = (id: string) =>
@@ -743,10 +881,41 @@ export function RecipeSetupActivatePanel({
           <p className="text-xs text-muted-foreground">
             {readiness.can_activate
               ? 'Activating retests every bound model, writes the config with keys as references, and hot-reloads the Router.'
-              : 'Every decision that calls a model needs one that answers its test call.'}
+              : readiness.blocker && !blocking.length
+                ? readiness.blocker
+                : 'Every decision that calls a model needs one that answers its test call.'}
           </p>
         </div>
       </div>
+      {readiness.name_clashes?.length ? (
+        <section data-testid="recipe-setup-name-clash">
+          <Alert
+            tone={readiness.published?.length ? 'info' : 'danger'}
+            title={
+              readiness.published?.length
+                ? `Published as ${readiness.published.join(' and ')}`
+                : 'No name is left to publish the recipe under'
+            }
+          >
+            {readiness.name_clashes.map((clash) => (
+              <span key={clash.name} className="block">
+                {view.connections.find((connection) => connection.id === clash.connection)?.name ??
+                  clash.connection}{' '}
+                serves a model called <code>{clash.model}</code>, so the Router can&apos;t also
+                publish this recipe as <code>{clash.name}</code>: a request for that name would be
+                ambiguous.
+              </span>
+            ))}
+            {readiness.published?.length ? (
+              <span className="mt-1 block">
+                Agents connect with <code>{readiness.published[0]}</code>; the connect commands use
+                it. To keep <code>{readiness.name_clashes[0].name}</code> for the recipe, bind other
+                models instead.
+              </span>
+            ) : null}
+          </Alert>
+        </section>
+      ) : null}
       {blocking.length ? (
         <section>
           <h3 className="text-sm font-medium">Still needs a model</h3>
@@ -797,6 +966,9 @@ export function RecipeSetupActivatePanel({
           <p className="text-xs text-muted-foreground">
             These decisions activate, but a failed call returns its error to the agent. A second
             live model on their level gives them a fallback.
+            {stillMoving.length
+              ? ` ${formatNames(stillMoving)} ${stillMoving.length === 1 ? 'moves' : 'move'} along the ladder; with one model on every rung, activation has ${stillMoving.length === 1 ? 'it keep' : 'them keep'} that model.`
+              : ''}
           </p>
           <ul className="mt-2 divide-y divide-border rounded-xl border border-border">
             {single.map((decision) => (

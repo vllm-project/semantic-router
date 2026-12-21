@@ -26,7 +26,7 @@ import {
   RecipeSetupRoutingPanel,
 } from './RecipeSetupPanels'
 import { RecipeSetupModelsPanel } from './RecipeSetupModels'
-import { RECIPE_SETUP_STEPS, type RecipeSetupStep } from './recipeSetupSupport'
+import { RECIPE_SETUP_STEPS, completedSteps, type RecipeSetupStep } from './recipeSetupSupport'
 
 const STEP_DESCRIPTIONS: Record<RecipeSetupStep, string> = {
   0: 'The recipe your link picked. The Router already runs it; its models are waiting for you.',
@@ -45,6 +45,7 @@ export default function RecipeSetupPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [step, setStep] = useState<RecipeSetupStep>(0)
+  const [furthest, setFurthest] = useState(0)
   const [testing, setTesting] = useState<string[] | null>(null)
   const [activating, setActivating] = useState(false)
   const [refusal, setRefusal] = useState<SetupReadiness | null>(null)
@@ -109,6 +110,7 @@ export default function RecipeSetupPage() {
       if (!mounted.current) return
       setActivated(response)
       setStep(5)
+      setFurthest(5)
     } catch (error) {
       if (!mounted.current) return
       if (error instanceof RecipeSetupError && error.readiness) {
@@ -132,7 +134,7 @@ export default function RecipeSetupPage() {
   if (!view) {
     return (
       <AuthBackdrop workspace>
-        <div className="w-full max-w-md rounded-2xl border border-border bg-card/95 p-8 text-center shadow-xl">
+        <div className="w-full max-w-md self-start rounded-2xl border border-border bg-card/95 p-8 text-center shadow-xl md:mt-[12vh]">
           {loadError ? (
             <Alert tone="danger" title="The recipe setup could not be loaded">
               {loadError}
@@ -165,11 +167,24 @@ export default function RecipeSetupPage() {
     if (next === 5 && !finished) return
     setActionError(null)
     setStep(next)
+    setFurthest((current) => Math.max(current, next))
   }
   const fixGroup = (groupId: string) => {
     setFocusGroup(groupId)
-    setStep(2)
+    goTo(2)
   }
+  // A draft with sources and bound models was set up past its first steps, also before a reload.
+  const completed = completedSteps({
+    finished,
+    furthest: Math.max(
+      furthest,
+      step,
+      view.connections.length ? 2 : 0,
+      readiness.can_activate ? 3 : 0,
+    ),
+    connections: view.connections.length,
+    canActivate: readiness.can_activate,
+  })
 
   return (
     <AuthBackdrop workspace>
@@ -177,7 +192,7 @@ export default function RecipeSetupPage() {
         initial={{ opacity: 0, y: 12, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        className="grid w-full max-w-[1240px] grid-cols-1 overflow-hidden rounded-2xl border border-border bg-card/95 shadow-xl backdrop-blur-xl md:h-[min(920px,calc(100dvh-8.5rem))] md:min-h-[560px] md:grid-cols-[272px_minmax(0,1fr)]"
+        className="grid w-full max-w-[1240px] grid-cols-1 overflow-hidden rounded-2xl border border-border bg-card/95 shadow-xl backdrop-blur-xl md:h-full md:grid-cols-[272px_minmax(0,1fr)]"
         data-testid="recipe-setup"
       >
         <aside className="hidden min-h-0 flex-col border-r border-border bg-surface-subtle/70 p-5 md:flex">
@@ -207,11 +222,7 @@ export default function RecipeSetupPage() {
               {RECIPE_SETUP_STEPS.map((label, index) => {
                 const stepIndex = index as RecipeSetupStep
                 const active = step === stepIndex
-                const done = finished
-                  ? stepIndex < 5
-                  : stepIndex === 2
-                    ? readiness.can_activate
-                    : false
+                const done = completed[index]
                 const locked = finished ? stepIndex !== 5 : stepIndex === 5
                 return (
                   <li key={label}>
@@ -219,6 +230,7 @@ export default function RecipeSetupPage() {
                       type="button"
                       disabled={locked}
                       aria-current={active ? 'step' : undefined}
+                      data-state={done ? 'complete' : active ? 'current' : 'upcoming'}
                       onClick={() => goTo(stepIndex)}
                       className={cn(
                         'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:opacity-60 enabled:hover:bg-accent/50',
@@ -263,9 +275,9 @@ export default function RecipeSetupPage() {
         </aside>
 
         <section className="flex min-h-0 min-w-0 flex-col">
-          <header className="border-b border-border px-6 pb-4 pt-6 sm:px-8">
+          <header className="shrink-0 border-b border-border px-6 pb-4 pt-6 sm:px-8">
             <h2 className="text-lg font-semibold tracking-[-0.02em]">{RECIPE_SETUP_STEPS[step]}</h2>
-            <p className="mt-1 max-w-2xl text-[13px] text-muted-foreground">
+            <p className="mt-1 min-h-10 max-w-2xl text-[13px] leading-5 text-muted-foreground">
               {STEP_DESCRIPTIONS[step]}
             </p>
           </header>
@@ -291,6 +303,7 @@ export default function RecipeSetupPage() {
                 apply={apply}
                 test={test}
                 testing={testing}
+                onModels={() => goTo(2)}
               />
             ) : step === 2 ? (
               <RecipeSetupModelsPanel
@@ -319,7 +332,10 @@ export default function RecipeSetupPage() {
               />
             ) : null}
           </div>
-          <footer className="flex items-center gap-3 border-t border-border bg-surface-subtle/60 px-6 py-3 sm:px-8">
+          <footer
+            className="sticky bottom-0 z-10 flex shrink-0 items-center gap-3 border-t border-border bg-card/95 px-6 py-3 backdrop-blur-xl sm:px-8 md:static md:bg-surface-subtle/60"
+            data-testid="recipe-setup-footer"
+          >
             {finished ? (
               <Button className="ml-auto" onClick={() => void leave()} disabled={leaving}>
                 Open the Dashboard

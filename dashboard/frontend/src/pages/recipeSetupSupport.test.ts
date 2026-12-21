@@ -4,15 +4,22 @@ import type { RecipeSetupView, SetupDocument } from '../types/recipeSetup'
 import {
   bindingTest,
   capabilityFit,
+  completedSteps,
   decisionsUsingGroup,
   endpointURL,
+  filterModels,
   formatNames,
   formatTokens,
   modelKeyLabel,
   nextDecisionNeedingModel,
+  notOnSourcesLabel,
+  positionReason,
+  recommendedCoverage,
+  replacementSlots,
   singleModelDecisions,
   skippedPositions,
   slotLabel,
+  stillMovingDecisions,
   styleProviders,
 } from './recipeSetupSupport'
 
@@ -210,5 +217,114 @@ describe('recipe setup support', () => {
     expect(endpointURL({ listener_port: 8899 }, { protocol: 'http:', hostname: 'localhost' })).toBe(
       'http://localhost:8899/v1',
     )
+  })
+
+  it('marks every step the user went past whose work is done', () => {
+    const progress = { finished: false, furthest: 4, connections: 1, canActivate: true }
+    expect(completedSteps(progress)).toEqual([true, true, true, true, false, false])
+    expect(completedSteps({ ...progress, connections: 0, canActivate: false })).toEqual([
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+    ])
+    expect(completedSteps({ ...progress, furthest: 1 })).toEqual([
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+    ])
+    expect(completedSteps({ ...progress, finished: true })).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ])
+  })
+
+  it('lists the positions to replace: models not on their source, recommendations on none', () => {
+    const view = {
+      document,
+      connections: [{ name: 'Gateway' }],
+      recommendations: {
+        'fast.0': { listing: 'not_listed' as const },
+        'general.1': { listing: 'listed' as const, on: [{ connection: 'gw', model: 'g' }] },
+        'vision.0': { listing: 'unknown' as const },
+      },
+      readiness: {
+        ready: 0,
+        total: 2,
+        exempt: 0,
+        can_activate: false,
+        decisions: [],
+        groups: [
+          { id: 'fast', live: 0, positions: [{ slot: 'fast.0', state: 'unbound' as const }] },
+          {
+            id: 'general',
+            live: 0,
+            positions: [
+              {
+                slot: 'general.0',
+                state: 'not_on_source' as const,
+                detail: "Gateway doesn't list x; its test call was answered by y, not x",
+              },
+              { slot: 'general.1', state: 'unbound' as const },
+            ],
+          },
+          { id: 'vision', live: 0, positions: [{ slot: 'vision.0', state: 'unbound' as const }] },
+        ],
+      },
+    }
+    const slots = replacementSlots(view as unknown as RecipeSetupView)
+    expect(slots.map((slot) => slot.slot)).toEqual(['fast.0', 'general.0'])
+    expect(slots[0].reason).toBe('anthropic/claude-haiku-5.5 is not on Gateway')
+    expect(slots[1].reason).toContain('answered by y, not x')
+    expect(notOnSourcesLabel([{ name: 'A' }, { name: 'B' }])).toBe('Not on your sources')
+    expect(
+      positionReason({ slot: 'fast.0', state: 'not_on_source', detail: 'Gateway does not list m' }),
+    ).toBe('Gateway does not list m')
+  })
+
+  it('counts the recommended models a source serves, each once', () => {
+    expect(
+      recommendedCoverage(document, { not_listed: ['x', 'google/gemini-4-hydrogen'] }),
+    ).toEqual({ served: 2, total: 4 })
+    expect(recommendedCoverage(document, {})).toEqual({ served: 4, total: 4 })
+  })
+
+  it('finds the moving decisions left with one model, which keep it', () => {
+    const moving = {
+      ...document,
+      decisions: [
+        ...document.decisions,
+        {
+          name: 'escalate',
+          kind: 'moves' as const,
+          steps: [{ group: 'fast', slots: ['fast'], needs: {} }],
+        },
+      ],
+    }
+    const readiness = {
+      decisions: [
+        { name: 'quick', state: 'ready' as const, live: 1, needed: 1, single_model: true },
+        { name: 'escalate', state: 'ready' as const, live: 1, needed: 1, single_model: true },
+      ],
+    }
+    expect(stillMovingDecisions({ document: moving, readiness })).toEqual(['escalate'])
+    readiness.decisions[1].single_model = false
+    expect(stillMovingDecisions({ document: moving, readiness })).toEqual([])
+  })
+
+  it('filters listed models by every word of a query', () => {
+    const models = ['vllm-sr/auto', 'vllm-sr/d3-flash', 'Qwen/Qwen3.8-27B']
+    expect(filterModels(models, '')).toEqual(models)
+    expect(filterModels(models, 'qwen 27b')).toEqual(['Qwen/Qwen3.8-27B'])
+    expect(filterModels(models, 'vllm flash')).toEqual(['vllm-sr/d3-flash'])
   })
 })

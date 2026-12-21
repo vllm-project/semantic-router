@@ -6,6 +6,7 @@ import type {
   PositionState,
   RecipeSetupView,
   SetupBinding,
+  SetupConnection,
   SetupDocument,
   SetupGroup,
   SetupReadiness,
@@ -67,6 +68,7 @@ export const DECISION_STATE_LABELS: Record<DecisionState, string> = {
   untested: 'Untested',
   failing: 'Test call fails',
   lacks_capability: 'Lacks a capability',
+  not_on_source: 'Model not on its source',
 }
 
 export const POSITION_STATE_LABELS: Record<PositionState, string> = {
@@ -74,6 +76,7 @@ export const POSITION_STATE_LABELS: Record<PositionState, string> = {
   untested: 'Not tested',
   failing: 'Test call fails',
   lacks_capability: 'Lacks a capability',
+  not_on_source: 'Not on this source',
   live: 'Live',
 }
 
@@ -211,6 +214,23 @@ export function singleModelDecisions(
     }))
 }
 
+/**
+ * The ready decisions that move along the ladder with one live model on every rung: there is
+ * nowhere to move, so activation has them keep that model.
+ */
+export function stillMovingDecisions(
+  view: Pick<RecipeSetupView, 'document'> & { readiness: Pick<SetupReadiness, 'decisions'> },
+): string[] {
+  const moving = new Set(
+    view.document.decisions
+      .filter((decision) => decision.kind === 'moves')
+      .map((decision) => decision.name),
+  )
+  return singleModelDecisions(view.readiness)
+    .map((decision) => decision.name)
+    .filter((name) => moving.has(name))
+}
+
 /** "a, b and c", or "a, b, c and 2 more" past max names. */
 export function formatNames(names: string[], max = 4): string {
   if (names.length <= 1) return names.join('')
@@ -222,11 +242,107 @@ export function formatNames(names: string[], max = 4): string {
 export function positionReason(position: PositionReadiness): string {
   if (position.state === 'unbound') return position.detail || 'not bound'
   if (position.state === 'untested') return 'not tested yet'
+  if (position.state === 'not_on_source') return position.detail || 'its source does not list it'
   if (position.state === 'failing')
     return position.detail ? `test call failed: ${position.detail}` : 'test call failed'
   if (position.state === 'lacks_capability')
     return `lacks ${(position.missing ?? []).map((item) => MISSING_LABELS[item] ?? item).join(' and ')}`
   return 'live'
+}
+
+export interface ReplacementSlot {
+  slot: string
+  group: SetupGroup
+  index: number
+  label: string
+  reason: string
+}
+
+/**
+ * The positions to replace, in the recipe's order: a bound model its source doesn't list, and an
+ * unbound recommendation no connection lists.
+ */
+export function replacementSlots(
+  view: Pick<RecipeSetupView, 'document' | 'readiness' | 'recommendations' | 'connections'>,
+): ReplacementSlot[] {
+  const slots: ReplacementSlot[] = []
+  for (const group of view.document.groups) {
+    const readiness = view.readiness.groups.find((candidate) => candidate.id === group.id)
+    group.positions.forEach((recommendation, index) => {
+      const position = readiness?.positions[index]
+      const slot = position?.slot ?? `${group.id}.${index}`
+      const label = slotLabel(group, index)
+      if (position?.state === 'not_on_source') {
+        slots.push({ slot, group, index, label, reason: positionReason(position) })
+        return
+      }
+      if (
+        position?.state === 'unbound' &&
+        recommendation.model &&
+        view.recommendations?.[slot]?.listing === 'not_listed'
+      ) {
+        slots.push({
+          slot,
+          group,
+          index,
+          label,
+          reason: `${recommendationLabel(recommendation)} is ${notOnSourcesLabel(view.connections, { lowercase: true })}`,
+        })
+      }
+    })
+  }
+  return slots
+}
+
+/** "Not on Lab gateway" for one source, "Not on your sources" for several; lowercase starts with "not". */
+export function notOnSourcesLabel(
+  connections: Array<{ name: string }>,
+  { lowercase = false }: { lowercase?: boolean } = {},
+): string {
+  const where = connections.length === 1 ? connections[0].name : 'your sources'
+  return `${lowercase ? 'not' : 'Not'} on ${where}`
+}
+
+/** How many of the recommended models a listing source serves, counting each model once. */
+export function recommendedCoverage(
+  document: SetupDocument,
+  connection: Pick<SetupConnection, 'not_listed'>,
+): { served: number; total: number } {
+  const total = new Set(
+    document.groups.flatMap((group) =>
+      group.positions.map((position) => position.model).filter(Boolean),
+    ),
+  ).size
+  return { served: Math.max(0, total - (connection.not_listed?.length ?? 0)), total }
+}
+
+/** The listed models that match a query, case-insensitively, in list order. */
+export function filterModels(models: string[], query: string): string[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return models
+  return models.filter((model) => words.every((word) => model.toLowerCase().includes(word)))
+}
+
+export interface StepProgress {
+  finished: boolean
+  /** The furthest step the user reached. */
+  furthest: number
+  connections: number
+  canActivate: boolean
+}
+
+/**
+ * Which steps are complete: each one the user went past whose work is done (a source for
+ * Connections, every decision ready for Models), all of them once the recipe is active.
+ */
+export function completedSteps(progress: StepProgress): boolean[] {
+  return RECIPE_SETUP_STEPS.map((_, index) => {
+    if (progress.finished) return index < RECIPE_SETUP_STEPS.length - 1
+    if (index === 1) return progress.connections > 0 && progress.furthest > 1
+    if (index === 2) return progress.canActivate
+    if (index === 4) return false
+    return index < progress.furthest
+  })
 }
 
 /** The address clients use: the deployment's public one, else this host at the listener's port. */
