@@ -22,7 +22,14 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 		return err
 	}
 	for index, itemBody := range itemBodies {
-		item, err := decodeResponsesItemWire(withoutCodexItemMetadata(itemBody), policy, false)
+		itemBody = withoutCodexItemMetadata(itemBody)
+		if isResponsesAdditionalToolsItem(itemBody) {
+			if err := decodeResponsesAdditionalToolsItem(itemBody, request, policy); err != nil {
+				return err
+			}
+			continue
+		}
+		item, err := decodeResponsesItemWire(itemBody, policy, false)
 		if err != nil {
 			return err
 		}
@@ -37,8 +44,9 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 }
 
 var responsesItemUnionFields = []string{
-	"action", "arguments", "async", "call_id", "caller", "content", "encrypted_content", "id", "input", "name", "namespace",
-	"output", "phase", "result", "role", "status", "summary", "type",
+	"action", "arguments", "async", "background", "call_id", "caller", "content", "encrypted_content", "id", "input", "name",
+	"namespace", "output", "output_format", "phase", "quality", "result", "revised_prompt", "role", "size", "status", "summary",
+	"type",
 }
 
 func decodeResponsesItemWire(body json.RawMessage, policy llmprotocol.Policy, providerOutput bool) (responsesItemWire, error) {
@@ -166,7 +174,9 @@ func responsesItemAllowedFields(itemType string) []string {
 	case "item_reference":
 		return []string{"id", "type"}
 	case "image_generation_call":
-		return []string{"id", "result", "status", "type"}
+		// OpenAI's item names the operation it ran, generate or edit, and the
+		// settings it chose.
+		return []string{"action", "background", "id", "output_format", "quality", "result", "revised_prompt", "size", "status", "type"}
 	case "web_search_call":
 		return []string{"action", "id", "status", "type"}
 	default:

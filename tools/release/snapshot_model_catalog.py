@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Create or verify an immutable built-in model snapshot from ``latest``."""
+"""Create or verify an immutable built-in model snapshot from ``latest``.
+
+``latest`` is composed from ``recipes/`` (tools/catalog/generate_model_catalog.py
+--cli-catalog) unless a tree passes one of its own.
+"""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +37,9 @@ _RELEASE_VERSION = re.compile(
 )
 _STABLE_RELEASE_TAG = re.compile(r"^v(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
 _COMMIT_ID = re.compile(r"^[0-9A-Fa-f]{7,64}$")
+# Removed from the tree with the MoM recipes; their tags and published packages
+# still carry them.
+RETIRED_SNAPSHOTS = frozenset({"v0.4", "v0.5"})
 
 
 def snapshot_name_for_version(version: str) -> str:
@@ -108,7 +117,8 @@ def expected_release_files(latest_dir: Path, snapshot: str) -> dict[Path, bytes]
         }
         latest_prefix = f"config/recipes/built-in/latest/{bundle}".encode()
         release_prefix = f"config/recipes/built-in/{snapshot}/{bundle}".encode()
-        for binding_file in ("metadata.yaml", "probes.yaml"):
+        # probes.yaml binds the bundle's assets; metadata.yaml may link the source.
+        for binding_file in ("probes.yaml",):
             if latest_prefix not in bundle_files[binding_file]:
                 raise ValueError(
                     f"latest bundle {binding_file} does not bind its latest "
@@ -179,8 +189,27 @@ def _release_tree_errors(
     return errors
 
 
+@contextlib.contextmanager
+def _latest(built_in_root: Path) -> Iterator[Path]:
+    """The latest catalog: the tree's own when it has one, else composed from recipes/."""
+    own = built_in_root / "latest"
+    if own.is_dir():
+        yield own
+        return
+    catalog_tools = REPO_ROOT / "tools" / "catalog"
+    if str(catalog_tools) not in sys.path:
+        sys.path.insert(0, str(catalog_tools))
+    import generate_model_catalog  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory() as staging:
+        latest = Path(staging) / "latest"
+        generate_model_catalog.write_cli_catalog(latest)
+        yield latest
+
+
 def release_snapshot_errors(built_in_root: Path, snapshot: str) -> list[str]:
-    expected = expected_release_files(built_in_root / "latest", snapshot)
+    with _latest(built_in_root) as latest:
+        expected = expected_release_files(latest, snapshot)
     release_dir = built_in_root / snapshot
     if not release_dir.is_dir():
         return [f"missing release catalog snapshot: config/recipes/built-in/{snapshot}"]
@@ -266,13 +295,20 @@ def published_snapshots_from_git(
 def published_snapshot_errors(
     built_in_root: Path,
     published: list[tuple[str, str, dict[Path, bytes]]],
+    retired: frozenset[str] = RETIRED_SNAPSHOTS,
 ) -> list[str]:
-    """Reject byte or inventory changes to snapshots already present in a tag."""
+    """Reject byte or inventory changes to snapshots already present in a tag.
+
+    A retired snapshot may leave the tree whole, never change.
+    """
 
     errors: list[str] = []
     for tag, snapshot, expected in published:
+        release_dir = built_in_root / snapshot
+        if snapshot in retired and not release_dir.exists():
+            continue
         for message in _release_tree_errors(
-            built_in_root / snapshot,
+            release_dir,
             expected,
             source_label=f"published tag {tag}",
         ):
@@ -284,7 +320,8 @@ def create_release_snapshot(built_in_root: Path, snapshot: str) -> Path:
     destination = built_in_root / snapshot
     if destination.exists():
         raise ValueError(f"refusing to overwrite existing snapshot: {destination}")
-    expected = expected_release_files(built_in_root / "latest", snapshot)
+    with _latest(built_in_root) as latest:
+        expected = expected_release_files(latest, snapshot)
     staging = Path(tempfile.mkdtemp(prefix=f".{snapshot}.staging-", dir=built_in_root))
     try:
         for relative, content in expected.items():

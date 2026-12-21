@@ -132,6 +132,36 @@ recipes:
 
 该卡片使用已公布的 1,000,000 token 上下文窗口。思考模式接受 983,616 个输入 token 和 262,144 个输出 token，后者即卡片上的输出上限。五条导入的 [Artificial Analysis](https://artificialanalysis.ai/models/qwen4-max) 记录都是 `xhigh`：GDP.pdf All-pass、Terminal-Bench 4.0 pass@1、带 95% 区间的 AA-Briefcase v1.1 Elo、AA-Omniscience v1.1 的 Accuracy、Net Score 与 Hallucination Rate，以及覆盖全部 1,000 题的 HLE-Diamond pass@1。`low` 和 `high` 仍无测量。这些带版本的基准不替代 Intelligence 1.0，分数也不是 Router 本地复现的结果。
 
+## GLM-5.4
+
+`zai` 将 `zai/glm-5.4` 映射到原生模型 ID `glm-5.4`，协议为 [Chat Completions](https://docs.z.ai/api-reference/llm/chat-completion)。该绑定复用仅允许开启思考的 `glm-5.3` 推理家族与 `thinking_object_effort` 传输：开启推理的决策发送 `thinking: {type: "enabled"}` 与顶层 `reasoning_effort`。Z.ai 支持 `low`、`high` 和 `max` 三档，默认值为 `max`；关闭思考或配置未声明档位会被拒绝。
+
+```yaml
+version: v0.5
+providers:
+  models:
+    - name: glm54
+      catalog: zai/glm-5.4
+      backend_refs:
+        - name: primary
+          provider: zai
+          auth: {api_key_env: ZAI_API_KEY}
+recipes:
+  - name: default
+    decisions:
+      - name: glm54_max
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: glm54
+            use_reasoning: true
+            reasoning_effort: max
+```
+
+该模型卡依据 [GLM-5.4 官方指南](https://docs.z.ai/guides/llm/glm-5.4)记录多模态输入（文本、图像、视频与文档）、1,048,576 token 上下文窗口与 131,072 token 最大输出上限，以及 Z.ai 公布的美元目录价（每百万 token 输入 `$1.40`、缓存命中输入 `$0.26`、输出 `$4.40`）。五条导入的 [Artificial Analysis](https://artificialanalysis.ai/models/glm-5-4) 记录均为独立的 `max` 档位：GDP.pdf All-pass、Terminal-Bench 4.1 pass@1、带 95% 区间的 AA-Briefcase v1.1 Elo、AA-Omniscience v1.1 的 Accuracy、Net Score 与 Hallucination Rate，以及覆盖全部 1,000 题的 HLE-Diamond pass@1。目录暂未导入 `low` 和 `high` 档位；只有同一评测条件下可比模型数量足够时，结果才会进入 Model Hub 的公开对比。这些带版本的基准不替代 Intelligence 1.0，分数也不是 Router 本地复现的结果。
+
 ## Muse Wonder 和 Muse Ember
 
 将 `meta/muse-wonder-1.0` 或 `meta/muse-ember-1.0` 绑定到 `meta` Provider。

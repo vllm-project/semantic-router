@@ -19,6 +19,11 @@ const (
 	ConfigSourceKubernetes ConfigSource = "kubernetes"
 )
 
+// SupportedConfigSources lists the values global.router.config_source accepts.
+func SupportedConfigSources() []string {
+	return []string{string(ConfigSourceFile), string(ConfigSourceKubernetes)}
+}
+
 // Signal type constants for rule conditions.
 const (
 	SignalTypeKeyword       = "keyword"
@@ -49,6 +54,9 @@ const (
 	// (/v1/images/generations), used to sink responses hosted image_generation
 	// requests to diffusion backends.
 	APIFormatImages = string(apiregistry.Images)
+	// APIFormatImageEdits selects the OpenAI Image Edits API dialect
+	// (POST /v1/images/edits) served by diffusion edit backends such as vLLM-Omni.
+	APIFormatImageEdits = string(apiregistry.ImageEdits)
 	// APIFormatSpeech selects the OpenAI Speech API dialect
 	// (POST /v1/audio/speech) served by TTS backends such as vLLM-Omni.
 	APIFormatSpeech = string(apiregistry.Speech)
@@ -306,6 +314,7 @@ type RouterOptions struct {
 	SkipProcessing              SkipProcessingConfig `yaml:"skip_processing,omitempty"`
 	AllowLossyTranslation       []string             `yaml:"allow_lossy_translation,omitempty"`
 	AllowRequestExtensionFields []string             `yaml:"allow_request_extension_fields,omitempty"`
+	HostedToolExecutors         []string             `yaml:"hosted_tool_executors,omitempty"`
 	MaxToolsPerRequest          int                  `yaml:"max_tools_per_request,omitempty"`
 	RoutingInput                RoutingInputConfig   `yaml:"routing_input,omitempty"`
 	Headers                     RouterHeadersConfig  `yaml:"headers,omitempty"`
