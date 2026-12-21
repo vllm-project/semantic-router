@@ -1,6 +1,7 @@
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
+import localFont from "next/font/local";
 import Link from "next/link";
 import { loadContent } from "@/lib/content";
 import { searchIndex } from "@/lib/catalog";
@@ -38,13 +39,28 @@ const NAV = [
   { href: SITE.recipesTree, label: "GitHub" },
 ];
 
+// The Latin subsets, preloaded with a fallback sized to their metrics, so text doesn't re-wrap when
+// they arrive; Fontsource's CSS above serves the other subsets.
+const sans = localFont({
+  src: "../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
+  weight: "100 900",
+  variable: "--font-inter",
+  display: "swap",
+});
+const mono = localFont({
+  src: "../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2",
+  weight: "100 800",
+  variable: "--font-jetbrains",
+  display: "swap",
+});
+
 // What the search offers before anything is typed.
 const SUGGESTIONS = ["software-engineering", "private-assistant", "vllm-sr/d3-flash", "claude-code", "agent-turn-reading"];
 
 export default function RootLayout({ children }) {
   const content = loadContent();
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={`${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
         {/* eslint-disable-next-line react/no-danger */}
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
