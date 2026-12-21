@@ -1,0 +1,116 @@
+"""Tests of the recipes tools' rules on copies of the recipes/ tree.
+
+python3 -m pytest recipes/tools
+"""
+
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+import check  # noqa: E402
+import compose  # noqa: E402
+
+ROOT = TOOLS.parent
+
+
+@pytest.fixture
+def tree(tmp_path: Path):
+    """A copy of recipes/ to change, and a function that reads it afresh."""
+    root = tmp_path / "recipes"
+    shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns("site", "__pycache__"))
+
+    def read() -> compose.Recipes:
+        return compose.Recipes(root=root)
+
+    read.root = root
+    return read
+
+
+def edit(path: Path, change) -> None:
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(doc)
+    path.write_text(compose.dump(doc), encoding="utf-8")
+
+
+def test_the_tree_keeps_its_own_rules():
+    tree = compose.default()
+    assert check._routing(tree) == []
+    assert check._decision_model_providers(tree) == []
+
+
+def test_a_renamed_recipe_names_its_new_id():
+    tree = compose.default()
+    assert tree.renamed("hybrid-ai") == "private-assistant"
+    assert tree.renamed("private-assistant") is None
+    with pytest.raises(
+        compose.RecipeError, match="'hybrid-ai' is now 'private-assistant'"
+    ):
+        tree.recipe("hybrid-ai")
+
+
+def test_a_previous_id_is_never_a_current_one_nor_twice_claimed(tree):
+    edit(
+        tree.root / "routing" / "research" / "recipe.yaml",
+        lambda doc: doc.update(previous_ids=["business", "hybrid-ai"]),
+    )
+    problems = check._routing(tree())
+    assert (
+        "routing/research: previous id 'business' is a current recipe's id" in problems
+    )
+    assert any("previous id 'hybrid-ai' is also" in p for p in problems)
+
+
+def test_a_decision_model_sits_under_the_org_that_publishes_it(tree):
+    models = tree.root / "decision-models"
+    (models / "acme").mkdir()
+    shutil.move(models / "vllm-sr" / "d3-lite.yaml", models / "acme" / "d3-lite.yaml")
+    edit(
+        models / "vllm-sr" / "d3-nano.yaml",
+        lambda doc: doc["provider"].update(homepage="https://example.com"),
+    )
+    problems = check._decision_model_providers(tree())
+    assert (
+        "decision-models/acme/d3-lite: provider.id must be its directory, 'acme'"
+        in problems
+    )
+    assert (
+        "decision-models/acme/d3-lite: its model_id must be under its provider's org, acme/"
+        in problems
+    )
+    assert (
+        "decision-models/acme/d3-lite: family decision-3 belongs to vllm-sr" in problems
+    )
+    assert any(
+        p.startswith("decision-models/vllm-sr/d3-nano: its provider block differs")
+        for p in problems
+    )
+
+
+def test_another_providers_model_is_its_own_file_with_its_own_block(tree):
+    models = tree.root / "decision-models"
+    (models / "acme").mkdir()
+    doc = yaml.safe_load(
+        (models / "vllm-sr" / "d3-mini.yaml").read_text(encoding="utf-8")
+    )
+    doc["provider"] = {
+        "id": "acme",
+        "name": "Acme",
+        "logo": "website/static/img/missing-acme.svg",
+        "homepage": "https://example.com",
+    }
+    doc["meta"].update(provider="Acme")
+    doc["model"].update(model_id="acme/d3-mini")
+    (models / "acme" / "d3-mini.yaml").write_text(compose.dump(doc), encoding="utf-8")
+    problems = check._decision_model_providers(tree())
+    assert any("slug 'd3-mini' is also" in p for p in problems)
+    assert (
+        "decision-models/acme/d3-mini: provider logo website/static/img/missing-acme.svg doesn't exist"
+        in problems
+    )
