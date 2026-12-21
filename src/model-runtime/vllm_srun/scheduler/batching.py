@@ -123,6 +123,7 @@ def coalesced(
     packed: bool = False,
     splits: bool = False,
     key: Callable[[WorkItem], Hashable | None] | None = None,
+    cut_tokens: int | None = None,
 ) -> list[Batch]:
     """Rows of every queued request in shared batches, each holding the rows of one lane.
 
@@ -146,6 +147,11 @@ def coalesced(
     is None (the family does not vouch for it), runs alone as before, and
     sub-budget rows never join an over-budget batch. Batches of sub-budget
     rows keep their budget bound.
+
+    ``cut_tokens`` (``LoadedModel.length_cut_tokens``) also ends a padded
+    batch at a row of a shorter length class than its longest once the batch
+    holds that many padded tokens, so short rows stop padding to long ones
+    where the split costs less than the padding; None never cuts by length.
     """
     lanes: dict[str, list[tuple[Job, int]]] = {}
     for job in jobs:
@@ -177,6 +183,12 @@ def coalesced(
                     and not (splits and over_key is not None and row_key == over_key)
                 )
                 or count + 1 > max_rows
+                or (
+                    not packed
+                    and cut_tokens is not None
+                    and width * count >= cut_tokens
+                    and length_class(length) != length_class(width)
+                )
             ):
                 batches.append(_batch(current, exact=False, lane=name))
                 current, total, count, over_key = {}, 0, 0, None
@@ -451,4 +463,5 @@ class Batcher:
             model.packs_merged_rows,
             model.splits_forwards,
             model.packing_key,
+            model.length_cut_tokens,
         )

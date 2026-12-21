@@ -29,6 +29,7 @@ from .dataset_io import (
     verified_lines,
 )
 from .experiments import validate_membership, validate_role
+from .fault_contract import validate_fault_schedule_entry
 from .legacy_reasoning_modes import FIELD as REASONING_CONDITIONS
 from .legacy_reasoning_modes import validate_conditions
 from .native_output import configure as configure_output_policy
@@ -109,6 +110,13 @@ def planned_cells(manifest):
         for case in manifest["cases"]
         for target in manifest["targets"]
     ]
+
+
+def compact_manifest(manifest):
+    """Omit inline cases that the service re-resolves from a hash-bound dataset."""
+    if not isinstance(manifest, dict) or "dataset" not in manifest:
+        return manifest
+    return {key: value for key, value in manifest.items() if key != "cases"}
 
 
 def catalog():
@@ -490,7 +498,8 @@ def plan(manifest, *, policy=None):
                 t["kind"] == "single" and t["model"] not in t["prices"]
             ):
                 raise ValueError(
-                    "require_priced needs known prices for every target; use explicit capability_only to omit cost claims"
+                    f"Target {t['id']} has no prices, so the USD budget cannot be applied. "
+                    "Run quality only (cost_policy: capability_only), or add prices to the target."
                 )
             if t["kind"] == "mom" and (
                 not isinstance(t.get("max_inference_calls"), int)
@@ -584,6 +593,49 @@ def plan(manifest, *, policy=None):
     m["sampling"] = sampling
     if "experiment" in m:
         validate_role(m, m["experiment"]["role"])
+    case_ids = {c["id"] for c in cases}
+    for c in cases:
+        if "fault_schedule" in c:
+            fs = c["fault_schedule"]
+            if not isinstance(fs, list):
+                raise ValueError(
+                    f"case {c['id']} fault_schedule must be a list of entries"
+                )
+            c["fault_schedule"] = [
+                validate_fault_schedule_entry(entry, f"case {c['id']} fault_schedule")
+                for entry in fs
+            ]
+
+    raw_schedules = m.get("fault_schedules") or m.get("fault_schedule")
+    if raw_schedules is not None:
+        if not isinstance(raw_schedules, dict):
+            raise ValueError(
+                "fault_schedules must be an object mapping task IDs to lists of fault entries"
+            )
+        normalized_schedules = {}
+        for task_id, entries in raw_schedules.items():
+            if task_id not in case_ids:
+                raise ValueError(
+                    f"fault_schedule task ID '{task_id}' not found in manifest cases"
+                )
+            if isinstance(entries, list):
+                norm_entries = [
+                    validate_fault_schedule_entry(e, f"task {task_id} fault_schedule")
+                    for e in entries
+                ]
+            elif isinstance(entries, dict):
+                norm_entries = [
+                    validate_fault_schedule_entry(
+                        {"call_index": int(k), **v}, f"task {task_id} fault_schedule"
+                    )
+                    for k, v in entries.items()
+                ]
+            else:
+                raise ValueError(
+                    f"task {task_id} fault_schedule must be a list of entries"
+                )
+            normalized_schedules[task_id] = norm_entries
+        m["fault_schedules"] = normalized_schedules
     m["case_sha256"] = digest(cases)
     expected_weights = {
         **BENCHMARK_WEIGHTS,

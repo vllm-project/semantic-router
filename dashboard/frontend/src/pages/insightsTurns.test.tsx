@@ -6,7 +6,7 @@ import InsightsRecordSection from './InsightsRecordSection'
 import InsightsSessionRoutes from './InsightsSessionRoutes'
 import { buildReplayQueryString } from './insightsPageFilters'
 import type { InsightsTrajectoryRoute } from './insightsPageRoutingTypes'
-import { buildInsightsRecordSections } from './insightsPageSupport'
+import { buildInsightsRecordSections, sessionTurnCount } from './insightsPageSupport'
 import { readRequestFilters, serverQuery, writeRequestFilters } from './insightsRequestsData'
 import type { InsightsRecord, InsightsTrajectory } from './insightsPageTypes'
 import { assignReviewsToRoutes } from './insightsReviewSupport'
@@ -87,6 +87,14 @@ const review = record({
 })
 
 describe('Codex turns in Insights', () => {
+  it("drops a session's turn count too small to hold the turn", () => {
+    // a trajectory that captured no messages counts 0 turns
+    expect(sessionTurnCount(1, 0)).toBeUndefined()
+    expect(sessionTurnCount(2, 2)).toBeUndefined()
+    expect(sessionTurnCount(1, undefined)).toBeUndefined()
+    expect(sessionTurnCount(1, 4)).toBe(4)
+  })
+
   it("shows a record's thread and turns, each turn opening the list of that turn", () => {
     const html = sessionRouting(
       record({ thread_id: 'reviewer-thread', turn_id: 'reviewer-turn', parent_turn_id: TURN }),

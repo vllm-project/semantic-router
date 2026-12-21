@@ -105,6 +105,20 @@ describe('agent context', () => {
     expect(spawnsSubagent(claudeSpawnCall)).toBe(true)
     expect(spawnsSubagent(openCodeCall)).toBe(true)
     expect(spawnsSubagent(codexCall)).toBe(false)
+    // a later call repeats the spawn in its request's history: it started no subagent
+    const later = {
+      tool_trace: {
+        tool_names: ['Agent', 'Read'],
+        steps: [
+          { type: 'assistant_tool_call', source: 'request', tool_name: 'Agent' },
+          { type: 'client_tool_result', source: 'request', tool_name: 'Agent' },
+          { type: 'assistant_tool_call', source: 'response', tool_name: 'Read' },
+        ],
+      },
+    }
+    expect(spawnsSubagent(later)).toBe(false)
+    // nor does a list record that names the tool without the response asking for it
+    expect(spawnsSubagent({ tool_trace: { tool_names: ['Agent'] } })).toBe(false)
   })
 
   it("finds a record's agent in its run by the agent id", () => {
@@ -122,7 +136,7 @@ describe('agent context', () => {
     expect(sessionActionLabel('none')).toBe('Not applied')
     expect(sessionActionLabel(undefined)).toBeUndefined()
     expect(sessionReasonText('missing_identity')).toBe('No session identity on the request')
-    expect(sessionReasonText('')).toBe('Hidden from this viewer')
+    expect(sessionReasonText('')).toBe('Content hidden')
     expect(sessionReasonText('brand_new_reason')).toBe('brand new reason')
   })
 })

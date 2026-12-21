@@ -5,7 +5,9 @@ This module provides a factory pattern for instantiating different dataset
 implementations in a unified way.
 """
 
-from typing import Dict, List, Optional, Type
+from __future__ import annotations
+
+from typing import ClassVar
 
 from .dataset_implementations.aqua_rat_dataset import AquaRatDataset
 from .dataset_implementations.arc_dataset import (
@@ -16,7 +18,6 @@ from .dataset_implementations.arc_dataset import (
 from .dataset_implementations.commonsenseqa_dataset import CommonsenseQADataset
 from .dataset_implementations.drop_dataset import DROPDataset
 from .dataset_implementations.gpqa_dataset import (
-    GPQADataset,
     GPQADiamondDataset,
     GPQAExtendedDataset,
     GPQAMainDataset,
@@ -25,7 +26,7 @@ from .dataset_implementations.gsm8k_dataset import GSM8KDataset
 from .dataset_implementations.hellaswag_dataset import HellaSwagDataset
 
 # from .dataset_implementations.math_dataset import MATHDataset  # Disabled - dataset not available
-from .dataset_implementations.mmlu_dataset import MMLUDataset
+from .dataset_implementations.mmlu_dataset import MMLUDataset, MMLUProDataset
 from .dataset_implementations.openbookqa_dataset import OpenBookQADataset
 from .dataset_implementations.sciq_dataset import SciQDataset
 from .dataset_implementations.strategyqa_dataset import StrategyQADataset
@@ -36,10 +37,10 @@ from .dataset_interface import DatasetInterface
 class DatasetFactory:
     """Factory for creating dataset instances."""
 
-    _registered_datasets: Dict[str, Type[DatasetInterface]] = {}
+    _registered_datasets: ClassVar[dict[str, type[DatasetInterface]]] = {}
 
     @classmethod
-    def register_dataset(cls, name: str, dataset_class: Type[DatasetInterface]) -> None:
+    def register_dataset(cls, name: str, dataset_class: type[DatasetInterface]) -> None:
         """Register a new dataset class.
 
         Args:
@@ -49,7 +50,7 @@ class DatasetFactory:
         cls._registered_datasets[name.lower()] = dataset_class
 
     @classmethod
-    def get_available_datasets(cls) -> List[str]:
+    def get_available_datasets(cls) -> list[str]:
         """Get list of all registered dataset names."""
         return list(cls._registered_datasets.keys())
 
@@ -77,7 +78,7 @@ class DatasetFactory:
         return dataset_class()
 
     @classmethod
-    def get_dataset_info(cls, name: str) -> Dict[str, str]:
+    def get_dataset_info(cls, name: str) -> dict[str, str]:
         """Get basic info about a dataset without loading it.
 
         Args:
@@ -96,7 +97,7 @@ class DatasetFactory:
 
 # Register built-in datasets
 DatasetFactory.register_dataset("mmlu", MMLUDataset)
-DatasetFactory.register_dataset("mmlu-pro", MMLUDataset)
+DatasetFactory.register_dataset("mmlu-pro", MMLUProDataset)
 
 # Register ARC datasets
 DatasetFactory.register_dataset("arc", ARCDataset)

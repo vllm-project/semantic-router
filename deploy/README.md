@@ -8,7 +8,7 @@
 
 Router configuration is intentionally separate:
 
-- complete use cases: `config/recipes/`;
+- complete use cases: the routing recipes in `recipes/`;
 - reusable config fragments: `config/fragments/{signal,decision,algorithm,plugin}/`;
 - runtime backend examples: `config/runtime/`;
 - development utilities and auxiliary servers: `tools/`.

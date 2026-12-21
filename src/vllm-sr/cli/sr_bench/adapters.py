@@ -126,7 +126,9 @@ def _initialize() -> None:
             )
         from . import legacy_reasoning_explicit_cot  # noqa: PLC0415 - registry cycle
         from .legacy_reasoning import ADAPTERS  # noqa: PLC0415 - registry cycle
+        from .router_flow_gpqa import ADAPTER  # noqa: PLC0415 - registry cycle
 
+        found[ADAPTER.id] = ADAPTER
         found.update((adapter.id, adapter) for adapter in ADAPTERS)
         found[legacy_mmlu.ADAPTER.id] = legacy_mmlu.ADAPTER
         found.update(

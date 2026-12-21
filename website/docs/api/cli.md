@@ -71,8 +71,12 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr config validate`](#vllm-sr-config-validate) | Validate configuration file. |
 | [`vllm-sr config versions`](#vllm-sr-config-versions) | List the configuration history, newest first. |
 | [`vllm-sr connect`](#vllm-sr-connect) | Point an agent harness at a Router gateway (System Two). |
+| [`vllm-sr connect antigravity`](#vllm-sr-connect-antigravity) | Route Antigravity's model calls through the gateway, in the gateway mode of |
 | [`vllm-sr connect claude-code`](#vllm-sr-connect-claude-code) | Route Claude Code's model calls through the gateway. |
 | [`vllm-sr connect codex`](#vllm-sr-connect-codex) | Route Codex through the gateway, with a profile or (--app) as its default. |
+| [`vllm-sr connect deepseek-harness`](#vllm-sr-connect-deepseek-harness) | Route DeepSeek Harness's model calls through the gateway, as a provider in |
+| [`vllm-sr connect openclaw`](#vllm-sr-connect-openclaw) | Route OpenClaw's model calls through the gateway, as a provider in its |
+| [`vllm-sr connect opencode`](#vllm-sr-connect-opencode) | Route OpenCode's model calls through the gateway, as a provider in its |
 | [`vllm-sr connect pi`](#vllm-sr-connect-pi) | Route Pi's model calls through the gateway, as a provider in its models.json. |
 | [`vllm-sr connect sessions`](#vllm-sr-connect-sessions) | List the sessions --launch started and what is left of their worktrees. |
 | [`vllm-sr connect status`](#vllm-sr-connect-status) | Show what connect manages for each harness now, and whether it still holds. |
@@ -83,27 +87,42 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr logs`](#vllm-sr-logs) | Show logs from vLLM Semantic Router service. |
 | [`vllm-sr optimize`](#vllm-sr-optimize) | Analyze routing evidence and produce candidate recipe changes. |
 | [`vllm-sr optimize recipe-learning`](#vllm-sr-optimize-recipe-learning) | Analyze replay and outcomes to produce recipe-learning artifacts. |
-| [`vllm-sr recipe`](#vllm-sr-recipe) | Validate, plan, apply, inspect, or package routing recipes. |
+| [`vllm-sr recipe`](#vllm-sr-recipe) | Validate, plan, apply, inspect, export or package routing recipes. |
 | [`vllm-sr recipe apply`](#vllm-sr-recipe-apply) | Validate then compare-and-swap one recipe into the active config. |
-| [`vllm-sr recipe builtin`](#vllm-sr-recipe-builtin) | Discover, export, or bind installed Recipes without a running Router. |
+| [`vllm-sr recipe builtin`](#vllm-sr-recipe-builtin) | List or export the installed routing recipe bundles without a running Router. |
 | [`vllm-sr recipe builtin export`](#vllm-sr-recipe-builtin-export) | Export an exact five-file BUNDLE to a new directory. |
-| [`vllm-sr recipe builtin init`](#vllm-sr-recipe-builtin-init) | Bind one installed recipe to explicit models and validate the new config. |
-| [`vllm-sr recipe builtin list`](#vllm-sr-recipe-builtin-list) | List installed bundles, recipe names, and required candidate pools as JSON. |
+| [`vllm-sr recipe builtin list`](#vllm-sr-recipe-builtin-list) | List the installed bundles, their recipes and each decision's algorithm as JSON. |
 | [`vllm-sr recipe delete`](#vllm-sr-recipe-delete) | Compare-and-swap deletion of an unreferenced named recipe. |
+| [`vllm-sr recipe export`](#vllm-sr-recipe-export) | Write a recipe's configuration to a YAML file, for configuration as code. |
 | [`vllm-sr recipe get`](#vllm-sr-recipe-get) | Read one managed recipe. |
 | [`vllm-sr recipe list`](#vllm-sr-recipe-list) | List recipes and the collection ETag. |
 | [`vllm-sr recipe pack`](#vllm-sr-recipe-pack) | Create a deterministic ZIP from an exact five-file RECIPE_DIR. |
 | [`vllm-sr recipe plan`](#vllm-sr-recipe-plan) | Validate a recipe and bind the plan to the current config ETag. |
 | [`vllm-sr recipe validate`](#vllm-sr-recipe-validate) | Validate a recipe against the running Router without changing config. |
 | [`vllm-sr request`](#vllm-sr-request) | Send requests through the stack's listener. |
-| [`vllm-sr request chat`](#vllm-sr-request-chat) | Send a one-shot chat completion through the Envoy-routed HTTP API. |
+| [`vllm-sr request chat`](#vllm-sr-request-chat) | Send a one-shot chat completion through the routed HTTP API. |
 | [`vllm-sr route`](#vllm-sr-route) | Preview routing decisions or probe the routed inference path. |
 | [`vllm-sr route preview`](#vllm-sr-route-preview) | Preview signals and model selection without generating an answer. |
 | [`vllm-sr route probe`](#vllm-sr-route-probe) | Probe a real route and assert complete assistant delivery for expected 2xx. |
+| [`vllm-sr rsi`](#vllm-sr-rsi) | Router Self-Improvement control plane (see issue #8428). |
+| [`vllm-sr rsi bootstrap`](#vllm-sr-rsi-bootstrap) | Create Version 0 BootstrapRecipe if missing. |
+| [`vllm-sr rsi init`](#vllm-sr-rsi-init) | Write a minimal IntentSpec. |
+| [`vllm-sr rsi ledger`](#vllm-sr-rsi-ledger) | Show recent RSI ledger events. |
+| [`vllm-sr rsi plan`](#vllm-sr-rsi-plan) | Resolve IntentSpec and print effective RSI plan. |
+| [`vllm-sr rsi rollback`](#vllm-sr-rsi-rollback) | Rollback to a prior Version. |
+| [`vllm-sr rsi run`](#vllm-sr-rsi-run) | Run one RSI long-loop iteration. |
+| [`vllm-sr rsi set-autonomy`](#vllm-sr-rsi-set-autonomy) | Set autonomy mode (auto/canary fail closed on graduation). |
+| [`vllm-sr rsi status`](#vllm-sr-rsi-status) | Show active version, graduation, and ledger tail. |
 | [`vllm-sr serve`](#vllm-sr-serve) | Start vLLM Semantic Router. |
 | [`vllm-sr status`](#vllm-sr-status) | Show status of vLLM Semantic Router services. |
 | [`vllm-sr stop`](#vllm-sr-stop) | Stop vLLM Semantic Router. |
 | [`vllm-sr storage`](#vllm-sr-storage) | Inspect Router storage or manage local storage credentials. |
+| [`vllm-sr storage response-cache`](#vllm-sr-storage-response-cache) | Inspect or manage the Router response cache. |
+| [`vllm-sr storage response-cache capabilities`](#vllm-sr-storage-response-cache-capabilities) | Get response cache backend capabilities. |
+| [`vllm-sr storage response-cache flush`](#vllm-sr-storage-response-cache-flush) | Advance the global response-cache epoch or one exact partition epoch. |
+| [`vllm-sr storage response-cache health`](#vllm-sr-storage-response-cache-health) | Check response cache backend health. |
+| [`vllm-sr storage response-cache invalidate`](#vllm-sr-storage-response-cache-invalidate) | Dry-run or invalidate one exact response-cache partition. |
+| [`vllm-sr storage response-cache stats`](#vllm-sr-storage-response-cache-stats) | Get response cache performance and usage statistics. |
 | [`vllm-sr storage rotate`](#vllm-sr-storage-rotate) | Replace this stack's storage credentials with freshly generated ones. |
 | [`vllm-sr storage vector-stores`](#vllm-sr-storage-vector-stores) | List vector stores known to the Router management API. |
 | [`vllm-sr usage`](#vllm-sr-usage) | Show the requests, spend and savings the Router recorded in a window. |
@@ -646,6 +665,9 @@ Usage: vllm-sr benchmark target register [OPTIONS]
 
 Replace the local registry from a JSON list of credential references.
 
+A mom target needs config_hash: the active_runtime_hash that the Router
+reports at GET /api/v1/config/hash on its management API (port 8080).
+
 | Parameter | Description |
 | --- | --- |
 | `--file PATH` | [required] |
@@ -751,8 +773,10 @@ Usage: vllm-sr config apply [OPTIONS]
 
 Plan, compare-and-swap, persist, and hot-reload a configuration.
 
-A change the running Router can't take without a restart is saved for the
-next `vllm-sr serve` of a local stack, as the Dashboard saves one.
+For a change that requires a restart, a local stack can stage a complete
+configuration for the next `vllm-sr serve`; until then the Router serves the
+active config. Apply merge patches to the complete source configuration
+first, then use `--mode replace`.
 
 | Parameter | Description |
 | --- | --- |
@@ -986,6 +1010,31 @@ Point an agent harness at a Router gateway (System Two).
 | --- | --- |
 | `--help` | Show this message and exit. Default: false. |
 
+### `vllm-sr connect antigravity` {#vllm-sr-connect-antigravity}
+
+```text
+Usage: vllm-sr connect antigravity [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route Antigravity's model calls through the gateway, in the gateway mode of
+its user configuration, ~/.gemini/config/config.json.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--help` | Show this message and exit. Default: false. |
+
 ### `vllm-sr connect claude-code` {#vllm-sr-connect-claude-code}
 
 ```text
@@ -998,6 +1047,7 @@ Route Claude Code's model calls through the gateway.
 | --- | --- |
 | `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
@@ -1032,6 +1082,7 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | --- | --- |
 | `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
@@ -1052,6 +1103,80 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | `--delegate-edits` | With --delegate claude-code, also add a skill that hands Claude Code one task that may edit files: claude -p, which Codex asks to run outside its sandbox. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
+### `vllm-sr connect deepseek-harness` {#vllm-sr-connect-deepseek-harness}
+
+```text
+Usage: vllm-sr connect deepseek-harness [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route DeepSeek Harness's model calls through the gateway, as a provider in
+a dsh profile's patch that new sessions start on.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--profile TEXT` | The dsh profile whose patch to write: web for dsh web, headless for one-shot tasks, or one of your own.  [default: web] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect openclaw` {#vllm-sr-connect-openclaw}
+
+```text
+Usage: vllm-sr connect openclaw [OPTIONS]
+```
+
+Route OpenClaw's model calls through the gateway, as a provider in its
+openclaw.json that becomes its default model.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect opencode` {#vllm-sr-connect-opencode}
+
+```text
+Usage: vllm-sr connect opencode [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route OpenCode's model calls through the gateway, as a provider in its
+opencode.json that new sessions start on.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--help` | Show this message and exit. Default: false. |
+
 ### `vllm-sr connect pi` {#vllm-sr-connect-pi}
 
 ```text
@@ -1064,6 +1189,7 @@ Route Pi's model calls through the gateway, as a provider in its models.json.
 | --- | --- |
 | `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
@@ -1103,8 +1229,9 @@ Usage: vllm-sr connect status [OPTIONS]
 Show what connect manages for each harness now, and whether it still holds.
 
 Read from the undo records beside Claude Code's settings (user and project),
-in the Codex home and in Pi's agent directory; the gateway gets one short
-request per connection.
+in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
+configuration, each DeepSeek Harness profile and Antigravity's
+configuration; the gateway gets one short request per connection.
 
 | Parameter | Description |
 | --- | --- |
@@ -1191,6 +1318,7 @@ vllm-sr logs envoy --follow
 vllm-sr logs router -f
 vllm-sr logs router --target kubernetes     # Kubernetes logs
 vllm-sr logs router --target kubernetes -f  # Follow K8s logs
+vllm-sr logs router --target kubernetes -f --max-log-requests 10  # More than five Pods
 ```
 
 | Parameter | Description |
@@ -1200,6 +1328,7 @@ vllm-sr logs router --target kubernetes -f  # Follow K8s logs
 | `--target TEXT` | Deployment target: docker, kubernetes (default: docker) |
 | `--namespace TEXT` | Kubernetes namespace (kubernetes target only) |
 | `--context TEXT` | kubectl / Helm context (kubernetes target only) |
+| `--max-log-requests INTEGER RANGE` | Maximum number of log streams to follow at once; kubectl allows 5 by default (kubernetes target only)  [x&gt;=1] |
 | `--container-runtime CHOICE` | Container runtime: docker, podman. Equivalent to setting CONTAINER_RUNTIME=&lt;runtime&gt;. Choices: docker, podman. |
 | `--help` | Show this message and exit. Default: false. |
 
@@ -1242,7 +1371,7 @@ Analyze replay and outcomes to produce recipe-learning artifacts.
 Usage: vllm-sr recipe [OPTIONS] COMMAND [ARGS]...
 ```
 
-Validate, plan, apply, inspect, or package routing recipes.
+Validate, plan, apply, inspect, export or package routing recipes.
 
 | Parameter | Description |
 | --- | --- |
@@ -1270,7 +1399,7 @@ Validate then compare-and-swap one recipe into the active config.
 Usage: vllm-sr recipe builtin [OPTIONS] COMMAND [ARGS]...
 ```
 
-Discover, export, or bind installed Recipes without a running Router.
+List or export the installed routing recipe bundles without a running Router.
 
 | Parameter | Description |
 | --- | --- |
@@ -1291,36 +1420,13 @@ Export an exact five-file BUNDLE to a new directory.
 | `--catalog-version TEXT` | [default: latest] |
 | `--help` | Show this message and exit. Default: false. |
 
-### `vllm-sr recipe builtin init` {#vllm-sr-recipe-builtin-init}
-
-```text
-Usage: vllm-sr recipe builtin init [OPTIONS] NAME
-```
-
-Bind one installed recipe to explicit models and validate the new config.
-
-No model, endpoint, capability, or candidate pool is invented. Every recipe
-decision must meet its declared minimum_candidates before this succeeds.
-
-| Parameter | Description |
-| --- | --- |
-| `NAME` | Required argument. Type: text. |
-| `--bundle TEXT` | Bundle from recipe builtin list.  [required] |
-| `--config FILE` | Existing canonical provider config to preserve.  [required] |
-| `--bindings FILE` | YAML mapping each decision that calls a backend to modelRefs; omit immediate responses.  [required] |
-| `--model-name TEXT` | Explicit public entrypoint name.  [required] |
-| `--exclude-decision TEXT` | Explicitly omit a named lane for an unavailable capability; creates a recipe derivative. Repeatable. May be repeated. |
-| `--output FILE` | New config path; existing files are never replaced. Keep beside --config when it references local KB assets.  [required] |
-| `--catalog-version TEXT` | [default: latest] |
-| `--help` | Show this message and exit. Default: false. |
-
 ### `vllm-sr recipe builtin list` {#vllm-sr-recipe-builtin-list}
 
 ```text
 Usage: vllm-sr recipe builtin list [OPTIONS]
 ```
 
-List installed bundles, recipe names, and required candidate pools as JSON.
+List the installed bundles, their recipes and each decision's algorithm as JSON.
 
 | Parameter | Description |
 | --- | --- |
@@ -1341,6 +1447,31 @@ Compare-and-swap deletion of an unreferenced named recipe.
 | `--endpoint TEXT` | Router management base URL; defaults to the local Router API port. |
 | `--timeout FLOAT` | [default: 15] |
 | `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr recipe export` {#vllm-sr-recipe-export}
+
+```text
+Usage: vllm-sr recipe export [OPTIONS] ID|LINK
+```
+
+Write a recipe's configuration to a YAML file, for configuration as code.
+
+Its decisions are bound to the recommendation style's models, which read
+their credentials from the variables it names; no key is written.
+ID|LINK is a recipe ID, such as software-engineering, or its page on
+recipes.vllm-sr.ai. Serve the file with vllm-sr serve --config, or deploy
+it as code, as Kubernetes does. Nothing is fetched: the recipes come with
+this vllm-sr.
+
+| Parameter | Description |
+| --- | --- |
+| `ID\|LINK` | Required argument. Type: text. |
+| `-o, --output TEXT` | Where to write the configuration; - writes it to standard output.  [default: config.yaml] |
+| `--style TEXT` | The recommendation style (a model pack) whose models it binds, in place of the link's. |
+| `--decision-model TEXT` | The decision model, by slug or model id, in place of the link's. |
+| `--platform CHOICE` | Where the decision model runs, in place of the link's hardware (default: the device the Router finds). Choices: cpu, cuda, rocm. |
+| `--force` | Replace an existing output file. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr recipe get` {#vllm-sr-recipe-get}
@@ -1438,9 +1569,10 @@ Send requests through the stack's listener.
 Usage: vllm-sr request chat [OPTIONS] [MESSAGE]...
 ```
 
-Send a one-shot chat completion through the Envoy-routed HTTP API.
+Send a one-shot chat completion through the routed HTTP API.
 
-Uses the first listener port in config.yaml plus the stack port offset.
+Uses the first listener port in config.yaml plus the stack port offset,
+over https when that listener has tls.
 The default model is the namespaced automatic-routing alias vllm-sr/auto.
 
 Examples:
@@ -1457,6 +1589,10 @@ vllm-sr request chat --model vllm-sr/auto --prompt "Explain mixture of models"
 vllm-sr request chat --json "hello"
 ```
 
+```text
+vllm-sr request chat --api-key-env VSR_GATEWAY_KEY "hello"
+```
+
 | Parameter | Description |
 | --- | --- |
 | `[MESSAGE]...` | Optional argument. Type: text. Accepts multiple values. |
@@ -1465,6 +1601,7 @@ vllm-sr request chat --json "hello"
 | `--system TEXT` | Optional system message prepended to the conversation. |
 | `--config TEXT` | Config file used to resolve listener host port (Docker default only).  [default: config.yaml] |
 | `--base-url TEXT` | Explicit routed listener origin or OpenAI /v1 base URL for a remote or port-forwarded stack. |
+| `--api-key-env NAME` | Environment variable containing the routed listener's bearer API key. |
 | `--json` | Print the raw JSON response instead of assistant text. Default: false. |
 | `--timeout FLOAT` | HTTP timeout in seconds for the completion request.  [default: 120.0] |
 | `--temperature FLOAT` | Optional sampling temperature passed through to the API. |
@@ -1536,6 +1673,149 @@ Probe a real route and assert complete assistant delivery for expected 2xx.
 | `--expect-response-model TEXT` | Assert the upstream OpenAI response body's top-level model field. |
 | `--help` | Show this message and exit. Default: false. |
 
+## `vllm-sr rsi` {#vllm-sr-rsi}
+
+```text
+Usage: vllm-sr rsi [OPTIONS] COMMAND [ARGS]...
+```
+
+Router Self-Improvement control plane (see issue #8428).
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi bootstrap` {#vllm-sr-rsi-bootstrap}
+
+```text
+Usage: vllm-sr rsi bootstrap [OPTIONS]
+```
+
+Create Version 0 BootstrapRecipe if missing.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi init` {#vllm-sr-rsi-init}
+
+```text
+Usage: vllm-sr rsi init [OPTIONS]
+```
+
+Write a minimal IntentSpec.
+
+| Parameter | Description |
+| --- | --- |
+| `--output PATH` | Write IntentSpec YAML  [required] |
+| `--name TEXT` | Default: default. |
+| `--provider-name TEXT` | Default: local. |
+| `--base-url TEXT` | Default: http://127.0.0.1:8000/v1. |
+| `--autonomy TEXT` | Default: shadow. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi ledger` {#vllm-sr-rsi-ledger}
+
+```text
+Usage: vllm-sr rsi ledger [OPTIONS]
+```
+
+Show recent RSI ledger events.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi plan` {#vllm-sr-rsi-plan}
+
+```text
+Usage: vllm-sr rsi plan [OPTIONS]
+```
+
+Resolve IntentSpec and print effective RSI plan.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi rollback` {#vllm-sr-rsi-rollback}
+
+```text
+Usage: vllm-sr rsi rollback [OPTIONS]
+```
+
+Rollback to a prior Version.
+
+| Parameter | Description |
+| --- | --- |
+| `--to TEXT` | — |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi run` {#vllm-sr-rsi-run}
+
+```text
+Usage: vllm-sr rsi run [OPTIONS]
+```
+
+Run one RSI long-loop iteration.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi set-autonomy` {#vllm-sr-rsi-set-autonomy}
+
+```text
+Usage: vllm-sr rsi set-autonomy [OPTIONS] {observe|propose|shadow|canary|auto}
+```
+
+Set autonomy mode (auto/canary fail closed on graduation).
+
+| Parameter | Description |
+| --- | --- |
+| `MODE` | Required argument. Type: choice. Choices: observe, propose, shadow, canary, auto. |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi status` {#vllm-sr-rsi-status}
+
+```text
+Usage: vllm-sr rsi status [OPTIONS]
+```
+
+Show active version, graduation, and ledger tail.
+
+| Parameter | Description |
+| --- | --- |
+| `--intent FILE` | IntentSpec YAML  [required] |
+| `--workdir PATH` | RSI state directory  [default: .rsi] |
+| `--model TEXT` | Inventory model (repeatable) May be repeated. |
+| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
 ## `vllm-sr serve` {#vllm-sr-serve}
 
 ```text
@@ -1600,6 +1880,9 @@ Examples:
 ```text
 # Dashboard-first setup or an existing ./config.yaml
 vllm-sr serve
+# A routing recipe, its models then set up in the Dashboard
+vllm-sr serve --recipe software-engineering
+vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=open-weights&hardware=mi300x'
 # Envoy in front of the Router, as before standalone became the default
 vllm-sr serve --gateway extproc
 # User-owned single or multi-model topology
@@ -1651,14 +1934,15 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `[MODEL]` | Optional argument. Type: text. |
 | `-e, --engine` | Start without recipe routing; otherwise start Router mode. Default: false. |
 | `--config TEXT` | Path to the Router configuration.  [default: config.yaml] |
+| `--recipe ID\|LINK` | Start a routing recipe by its ID or recipes.vllm-sr.ai link before its models are connected; the Dashboard then sets them up. Takes --config's place; MODEL picks its decision model. |
 | `--replace-active-config` | Replace this local Docker stack's active runtime config from --config, discarding Dashboard edits. Default: false. |
-| `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr:latest) |
+| `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr at this release's tag, or latest from a source checkout) |
 | `--router-image TEXT` | Docker image for the router container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
 | `--envoy-image TEXT` | Docker image for the Envoy container (docker target with --gateway extproc; defaults to --image or VLLM_SR_IMAGE) |
 | `--dashboard-image TEXT` | Docker image for the dashboard container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
 | `--image-pull-policy CHOICE` | Image pull policy: always, ifnotpresent, never (default: always) Choices: always, ifnotpresent, never. Default: always. |
 | `--restart-policy CHOICE` | Restart policy of the containers this start creates: no (default), on-failure, unless-stopped, always. unless-stopped and always restart a crashed container and bring the stack back after a host reboot; vllm-sr stop still stops it. Choices: no, on-failure, unless-stopped, always. |
-| `--startup-timeout SECONDS` | Local Docker startup readiness budget in seconds, including model loading and compilation (default: 1800).  [x&gt;=1] |
+| `--startup-timeout SECONDS` | Startup readiness budget in seconds, including model loading and compilation (default: 1800 for Docker, 3600 for Kubernetes).  [x&gt;=1] |
 | `--readonly` | Run dashboard in read-only mode (disable config editing, allow playground only) Default: false. |
 | `--minimal / --no-minimal` | Start without the Dashboard, sr-bench and the observability stack (Jaeger, Prometheus, Grafana). The default in engine mode; --no-minimal starts them all. |
 | `--dashboard` | Also start the Dashboard and sr-bench when minimal (engine mode's default). Default: false. |
@@ -1745,6 +2029,124 @@ Inspect Router storage or manage local storage credentials.
 
 | Parameter | Description |
 | --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache` {#vllm-sr-storage-response-cache}
+
+```text
+Usage: vllm-sr storage response-cache [OPTIONS] COMMAND [ARGS]...
+```
+
+Inspect or manage the Router response cache.
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache capabilities` {#vllm-sr-storage-response-cache-capabilities}
+
+```text
+Usage: vllm-sr storage response-cache capabilities [OPTIONS]
+```
+
+Get response cache backend capabilities.
+
+| Parameter | Description |
+| --- | --- |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 15.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache flush` {#vllm-sr-storage-response-cache-flush}
+
+```text
+Usage: vllm-sr storage response-cache flush [OPTIONS]
+```
+
+Advance the global response-cache epoch or one exact partition epoch.
+
+Omit all partition flags to advance the global epoch. To target one
+partition, pass the exact partition key (--recipe, --request-model,
+--selected-model, and --protocol, plus --decision, --namespace, and
+--epoch when set on that partition); the Router does not match partial
+filters.
+
+| Parameter | Description |
+| --- | --- |
+| `-y, --yes` | Confirm flush without interactive prompt. Default: false. |
+| `--recipe TEXT` | Exact partition recipe name. |
+| `--decision TEXT` | Exact partition decision name when matched (optional). |
+| `--request-model TEXT` | Exact partition incoming requested model. |
+| `--selected-model TEXT` | Exact partition routed target model. |
+| `--protocol TEXT` | Exact partition wire protocol and mode (e.g. openai.chat.v1:body). |
+| `--namespace TEXT` | Exact partition namespace hash when scoped (optional). |
+| `--epoch TEXT` | Exact partition revision/guard epoch when set (optional). |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 30.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache health` {#vllm-sr-storage-response-cache-health}
+
+```text
+Usage: vllm-sr storage response-cache health [OPTIONS]
+```
+
+Check response cache backend health.
+
+| Parameter | Description |
+| --- | --- |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 15.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache invalidate` {#vllm-sr-storage-response-cache-invalidate}
+
+```text
+Usage: vllm-sr storage response-cache invalidate [OPTIONS]
+```
+
+Dry-run or invalidate one exact response-cache partition.
+
+The Router advances the epoch for an exact partition key, not a partial
+filter. Pass --recipe, --request-model, --selected-model, and --protocol
+(plus --decision, --namespace, and --epoch when set on that partition).
+
+| Parameter | Description |
+| --- | --- |
+| `--execute / --dry-run` | Execute invalidation (default is dry-run mode for safety).  [default: dry-run] |
+| `--recipe TEXT` | Exact partition recipe name. |
+| `--decision TEXT` | Exact partition decision name when matched (optional). |
+| `--request-model TEXT` | Exact partition incoming requested model. |
+| `--selected-model TEXT` | Exact partition routed target model. |
+| `--protocol TEXT` | Exact partition wire protocol and mode (e.g. openai.chat.v1:body). |
+| `--namespace TEXT` | Exact partition namespace hash when scoped (optional). |
+| `--epoch TEXT` | Exact partition revision/guard epoch when set (optional). |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 30.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache stats` {#vllm-sr-storage-response-cache-stats}
+
+```text
+Usage: vllm-sr storage response-cache stats [OPTIONS]
+```
+
+Get response cache performance and usage statistics.
+
+| Parameter | Description |
+| --- | --- |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 15.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr storage rotate` {#vllm-sr-storage-rotate}

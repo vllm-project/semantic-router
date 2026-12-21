@@ -29,7 +29,12 @@ func (r *OpenAIRouter) reportCacheHitTelemetry(
 	usage := responseUsageFromSemanticUsage(semanticResponse.Usage)
 	totalTokens := responseUsageTotal(usage)
 	if totalTokens > 0 {
-		recordSessionTurn(ctx, usage, sessiontelemetry.TurnPricing{})
+		// A response-cache hit makes no provider call, so the cached body's
+		// original charge must not be re-added to the routing session. Record
+		// the delivered turn and its token totals on a cost-neutral usage, so
+		// session accounting matches the Replay side, which already forces the
+		// hit's cost to 0 (see buildCacheHitReplayUsage).
+		recordSessionTurn(ctx, cacheHitSessionUsage(usage), sessiontelemetry.TurnPricing{})
 	}
 	if ctx.RequestModel != "" {
 		recordModelUsageTokens(ctx.RequestModel, usage)
@@ -41,9 +46,12 @@ func (r *OpenAIRouter) reportCacheHitTelemetry(
 
 	replayUsage := r.buildCacheHitReplayUsage(ctx, usage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
+	// The lookup latency belongs to the cache, not the model, so do not pass it
+	// as a model latency sample: router learning must not conclude the backend
+	// answered at cache-lookup speed on a hit.
 	r.observeRouterLearningUsageTelemetry(
 		ctx,
-		lookupLatency,
+		0,
 		usage,
 		replayUsage,
 	)
@@ -59,6 +67,18 @@ func (r *OpenAIRouter) reportCacheHitTelemetry(
 	})
 }
 
+// cacheHitSessionUsage returns the turn usage to record for a response-cache
+// hit: the cached body's usage with the provider's billed cost cleared, because
+// the hit made no provider call and must not re-charge the routing session.
+// This is the session-accounting counterpart to buildCacheHitReplayUsage, which
+// forces the Replay cost to 0 for the same reason. responseUsageMetrics is a
+// value type, so the caller's usage, used for token telemetry and the Replay
+// path, is left unchanged.
+func cacheHitSessionUsage(usage responseUsageMetrics) responseUsageMetrics {
+	usage.billedCost = nil
+	return usage
+}
+
 func (r *OpenAIRouter) buildCacheHitReplayUsage(
 	ctx *RequestContext,
 	usage responseUsageMetrics,
@@ -68,6 +88,9 @@ func (r *OpenAIRouter) buildCacheHitReplayUsage(
 	// hit made no provider request, so it has no provider prompt-cache cost.
 	replayUsage.ProviderCache = nil
 	replayUsage.ActualCost = replayFloat64Ptr(0)
+	if replayUsage.CostAccounting != nil {
+		replayUsage.CostAccounting.CostSource = ""
+	}
 	if replayUsage.BaselineCost != nil {
 		replayUsage.CostSavings = replayFloat64Ptr(*replayUsage.BaselineCost)
 	}

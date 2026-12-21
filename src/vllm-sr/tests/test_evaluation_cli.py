@@ -62,9 +62,10 @@ def test_catalog_and_clean_command_surface() -> None:
     assert result.exit_code == 0, result.output
     catalog = json.loads(result.output)
     assert catalog["version"] == "sr-bench-1.0"
-    benchmark_ids = {item["id"] for item in catalog["benchmarks"]}
+    benchmark_ids = {row["id"] for row in catalog["benchmarks"]}
     assert {row[0] for row in BENCHMARKS} <= benchmark_ids
     assert set(BENCHMARK_WEIGHTS) <= benchmark_ids
+    assert {"legacy-gpqa-diamond", "router-flow-gpqa-evalscope"} <= benchmark_ids
     assert "legacy-mmlu-pro" in benchmark_ids
     assert "tau3" in benchmark_ids
     assert "tau2" not in benchmark_ids

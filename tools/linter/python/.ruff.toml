@@ -44,6 +44,10 @@ ignore = [
 ]
 "tools/calibration/tuning/scenarios/*.py" = ["PLR2004"]
 "tools/calibration/tuning/tests/*.py" = ["PLC0415", "PLR2004"]
+"tools/recipe-lab/tests/*.py" = ["PLC0415", "PLR2004"]
+# The mcq grader keeps an intentional lazy import + module-level cache so the
+# training package stays optional on sys.path.
+"tools/recipe-lab/recipe_lab/bank.py" = ["PLC0415", "PLW0603"]
 "tools/calibration/systemone_auto/tests/*.py" = ["PLR2004"]
 "src/vllm-sr/tests/*.py" = ["PLR2004"]
 # vSR's thresholds and probe scores are the calibrated values themselves; they read
@@ -181,3 +185,31 @@ ignore = [
 "src/vllm-sr/tests/test_latency_validation.py" = ["I001"]
 "src/vllm-sr/tests/test_plugin_parsing.py" = ["I001", "RUF043"]
 "src/vllm-sr/tests/test_setup_bootstrap.py" = ["I001", "UP015"]
+"tools/recipe-lab/recipe_lab/rsi/**/*.py" = [
+  "B905",
+  "E731",
+  "E741",
+  "N803",
+  "N806",
+  "N812",
+  "N818",
+  "PLC0415",
+  "PLR2004",
+  "PLW0603",
+  "PLW2901",
+  "RUF012",
+  "RUF059",
+]
+"tools/recipe-lab/tests/test_rsi*.py" = [
+  "B905",
+  "E402",
+  "E731",
+  "E741",
+  "N803",
+  "N806",
+  "N812",
+  "PLC0415",
+  "PLR2004",
+  "RUF012",
+  "RUF059",
+]

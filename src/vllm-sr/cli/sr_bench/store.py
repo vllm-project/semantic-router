@@ -51,6 +51,7 @@ def run_summary(run):
             "targets",
             "limits",
             "sampling",
+            "preview_context",
             "benchmark_weights",
             "adapter_versions",
             "experiment",

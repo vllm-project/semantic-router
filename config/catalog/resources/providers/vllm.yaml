@@ -37,6 +37,32 @@ conformance:
   status: fixture_verified
   verified_at: 2026-09-04
 models:
+- catalog: inclusionai/ling-3.0-flash
+  relationship: self_hosted
+  id: inclusionAI/Ling-3.0-flash
+  protocols:
+  - openai/chat-completions@1
+  restrictions:
+    minimum_vllm_version: 0.28.0
+    trust_remote_code: true
+  lifecycle: experimental
+  verification:
+    status: claimed
+    verified_at: 2026-11-22
+    source: https://github.com/vllm-project/vllm/releases/tag/v0.28.0
+- catalog: inclusionai/ling-3.0-flash-vl
+  relationship: self_hosted
+  id: inclusionAI/Ling-3.0-flash-VL
+  protocols:
+  - openai/chat-completions@1
+  restrictions:
+    minimum_vllm_version: 0.30.0
+    trust_remote_code: true
+  lifecycle: experimental
+  verification:
+    status: claimed
+    verified_at: 2026-11-22
+    source: https://github.com/vllm-project/vllm/releases/tag/v0.30.0
 - catalog: baidu/ernie-4.5-300b-a47b
   relationship: self_hosted
   id: baidu/ERNIE-4.5-300B-A47B-PT
@@ -1030,3 +1056,121 @@ models:
     status: claimed
     verified_at: 2026-09-27
     source: https://huggingface.co/tiiuae/Falcon-H1-34B-Instruct
+- catalog: qwen/qwen-image
+  relationship: self_hosted
+  id: Qwen/Qwen-Image
+  protocols:
+  - openai/images@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen-Image
+- catalog: qwen/qwen-image-edit-2511
+  relationship: self_hosted
+  id: Qwen/Qwen-Image-Edit-2511
+  protocols:
+  - openai/images@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+- catalog: qwen/qwen3-omni-30b-a3b-instruct
+  relationship: self_hosted
+  id: Qwen/Qwen3-Omni-30B-A3B-Instruct
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+- catalog: qwen/qwen3-omni-30b-a3b-thinking
+  relationship: self_hosted
+  id: Qwen/Qwen3-Omni-30B-A3B-Thinking
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking
+- catalog: qwen/qwen2.5-omni-7b
+  relationship: self_hosted
+  id: Qwen/Qwen2.5-Omni-7B
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+- catalog: qwen/qwen2.5-omni-3b
+  relationship: self_hosted
+  id: Qwen/Qwen2.5-Omni-3B
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-3B
+
+
+- catalog: ola/ola-7b
+  relationship: self_hosted
+  id: Ola-Omni/Ola-7b
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://arxiv.org/abs/2502.04328
+- catalog: videollama/videollama2-7b
+  relationship: self_hosted
+  id: DAMO-NLP-SG/VideoLLaMA2-7B
+  protocols:
+  - openai/chat-completions@1
+  - openai/responses@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://github.com/DAMO-NLP-SG/VideoLLaMA2
+- catalog: allenai/unified-io-2-l
+  relationship: self_hosted
+  id: allenai/unified-io-2-large
+  protocols:
+  - openai/chat-completions@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://arxiv.org/abs/2312.17172
+- catalog: allenai/unified-io-2-xl
+  relationship: self_hosted
+  id: allenai/unified-io-2-xl
+  protocols:
+  - openai/chat-completions@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://arxiv.org/abs/2312.17172
+- catalog: allenai/unified-io-2-xxl
+  relationship: self_hosted
+  id: allenai/unified-io-2-xxl
+  protocols:
+  - openai/chat-completions@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://arxiv.org/abs/2312.17172
