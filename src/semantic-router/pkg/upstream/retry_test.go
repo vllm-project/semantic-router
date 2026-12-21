@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 )
 
 // waitRecorder is a Clock whose timers fire at once, recording each wait, so
@@ -189,6 +192,9 @@ func TestDoRetriesUntilASuccess(t *testing.T) {
 	if body, _ := readAll(t, resp); body != "ok" || len(resp.Attempts) != 3 {
 		t.Fatalf("body = %q after %d attempts, want ok after 3", body, len(resp.Attempts))
 	}
+	if got := testutil.ToFloat64(metrics.UpstreamRetriesTotal.WithLabelValues("retry-success", "5xx")); got != 2 {
+		t.Fatalf("5xx retries = %v, want 2", got)
+	}
 	// Envoy's defaults: the first wait is drawn below 25ms, the second below 50ms.
 	if waits := clock.recorded(); len(waits) != 2 || waits[0] != 7*time.Millisecond || waits[1] != 33*time.Millisecond {
 		t.Fatalf("back-off waits = %v, want 7ms then 33ms", waits)
@@ -342,6 +348,9 @@ func TestDoTotalTimeoutCutsTheBackOffShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLocalReply(t, resp, http.StatusGatewayTimeout, "upstream request timeout")
+	if got := testutil.ToFloat64(metrics.UpstreamRetriesTotal.WithLabelValues("retry-deadline", "5xx")); got != 0 {
+		t.Fatalf("5xx retries = %v, want 0 after timeout during back-off", got)
+	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("the total timeout fired after %v", elapsed)
 	}
