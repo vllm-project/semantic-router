@@ -24,7 +24,7 @@ const (
 
 // routerReplayHarnesses are the values a harness filter lists.
 var routerReplayHarnesses = []string{
-	store.HarnessClaudeCode, store.HarnessCodex, store.HarnessOpenCode, store.HarnessDeepSeekHarness,
+	store.HarnessClaudeCode, store.HarnessCodex, store.HarnessOpenCode, store.HarnessDeepSeekHarness, store.HarnessPi,
 	store.HarnessCursor, store.HarnessOpenClaw, store.HarnessAntigravity, store.HarnessAPIClient,
 }
 

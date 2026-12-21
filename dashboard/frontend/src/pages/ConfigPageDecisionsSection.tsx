@@ -261,15 +261,16 @@ export default function ConfigPageDecisionsSection({
     startCreate(draft)
   }
   const copyYaml = (targets: DecisionConfig[]) => {
-    copy(
+    void copy(
       targets
         .map((decision) => configCollectionItemYaml(['decisions'], decision, '#/$defs/Decision'))
         .join('\n'),
-    )
-    toast.success(
-      targets.length === 1
-        ? `${targets[0].name} YAML copied`
-        : `${targets.length} decisions copied as YAML`,
+      {
+        success:
+          targets.length === 1
+            ? `${targets[0].name} YAML copied`
+            : `${targets.length} decisions copied as YAML`,
+      },
     )
   }
   const saveDecision = async (decision: DecisionConfig, originalName?: string) => {

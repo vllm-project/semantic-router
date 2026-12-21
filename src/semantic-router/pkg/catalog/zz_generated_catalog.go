@@ -222,6 +222,31 @@ const builtInCatalogJSON = `{
       "source": "https://github.com/harbor-framework/terminal-bench/releases/tag/v4.0.0"
     },
     {
+      "default_profile": "independent-agent",
+      "display_name": "Terminal-Bench 4.1",
+      "domain": "agentic_systems",
+      "id": "harbor/terminal-bench@4.1.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "resolved",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Independently measured full 66-task Terminal-Bench 4.1 pass@1, with the agent, repeat count, and constraints retained on the evaluation record.",
+          "display_name": "Independent agent run",
+          "id": "independent-agent"
+        }
+      ],
+      "source": "https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0"
+    },
+    {
       "default_profile": "published-agent",
       "display_name": "CyberGym",
       "domain": "cybersecurity",
@@ -48274,6 +48299,187 @@ const builtInCatalogJSON = `{
         "mode": "thinking",
         "source_kind": "official_model_card",
         "variant": "MiMo-V2-Flash"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/gdp-pdf@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-gdp-pdf@1.0.0",
+      "metrics": {
+        "all_pass": 0.216
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "document_preparation": "LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload limits permit",
+        "grading": "Each rubric criterion judged independently; all criteria must pass",
+        "implementation": "Artificial Analysis",
+        "judge": "GPT-5.6 Luna (medium)",
+        "max_turns": 1,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "repeats": 5,
+        "run_kind": "independent",
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "task_count": 100,
+        "tool_policy": "no_tools"
+      }
+    },
+    {
+      "benchmark": "harbor/terminal-bench@4.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-terminal-bench@4.1.0",
+      "metrics": {
+        "resolved": 0.464646464646465
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_config": "Interactive mini config and prompts; native bash tool",
+        "agent_harness": "mini-swe-agent",
+        "context_compaction": false,
+        "harness_version": "not disclosed",
+        "max_steps": 500,
+        "methodology_source": "https://artificialanalysis.ai/evaluations/terminalbench-4-1",
+        "repeats": 3,
+        "run_kind": "independent",
+        "scoring": "pass@1",
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "task_count": 66,
+        "task_resources": "Upstream task timeouts and sandbox resources"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/briefcase@1.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-briefcase@1.1.0",
+      "metrics": {
+        "elo": 1653.01,
+        "elo_lower": 1642.77,
+        "elo_upper": 1664.34
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_harness": "Stirrup",
+        "confidence_interval": 0.95,
+        "grading": "Rubric, analytical quality, and presentation; Crowd-BT Elo fitting",
+        "harness_version": "not disclosed",
+        "internet_access": false,
+        "judge_selection": "One judge sampled per verdict from the respective panel, balanced across checks and matches",
+        "max_turns": 500,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "pairwise_judge_panel": [
+          "Claude Opus 5 (high)",
+          "GPT-5.6 Sol (medium)",
+          "Gemini 3.8 Flash (high)"
+        ],
+        "rubric_judge_panel": [
+          "Claude Opus 4.8 (max)",
+          "GPT-5.5 (high)",
+          "Gemini 3.1 Pro Preview (high)"
+        ],
+        "run_kind": "independent",
+        "sandbox": "E2B",
+        "scenario_count": 4,
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "task_count": 91,
+        "task_execution": "Independent run per task"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/omniscience@1.1.0",
+      "benchmark_profile": "independent-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-omniscience@1.1.0",
+      "metrics": {
+        "accuracy": 0.26033333333333336,
+        "hallucination_rate": 0.11942316358720144,
+        "net_score": 17.2
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "grading": "CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED",
+        "implementation": "Artificial Analysis",
+        "judge": "GPT-5.6 Luna (medium)",
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "run_kind": "independent",
+        "sample_count": 3000,
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "topic_count": 42
+      }
+    },
+    {
+      "benchmark": "cais/hle-diamond@1.0.0",
+      "benchmark_profile": "independent-full-1000-no-tools",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-hle-diamond@1.0.0",
+      "metrics": {
+        "accuracy": 0.369
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "image_questions": 272,
+        "implementation": "Artificial Analysis",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "judge": "GPT-5.6 Luna (medium)",
+        "knowledge_questions": 500,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "prompts": "Official HLE system prompt and judge prompt/response format",
+        "reasoning_questions": 500,
+        "repeats": 1,
+        "run_kind": "independent",
+        "sample_count": 1000,
+        "scoring": "pass@1",
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "tool_policy": "no_tools"
       }
     },
     {
@@ -174361,6 +174567,801 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
       "model": "zai/glm-5.3",
       "provenance": [],
       "reasoning_effort": "low",
@@ -188401,6 +189402,63 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "structured_output",
+        "vision",
+        "video",
+        "long_context"
+      ],
+      "description": "Z.ai flagship Loop Transformer multimodal model for generalized coding, reasoning, and long-horizon agents.",
+      "display_name": "GLM-5.4",
+      "distribution": {
+        "source": "https://docs.z.ai/guides/llm/glm-5.4",
+        "type": "proprietary_api"
+      },
+      "family": "glm-5",
+      "id": "zai/glm-5.4",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 1048576,
+        "max_output_tokens": 131072
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "video",
+          "document"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "750B",
+      "presentation": {
+        "logo": "package:zai",
+        "monochrome": true,
+        "monogram": "Z"
+      },
+      "publisher": "Z.ai / GLM",
+      "reasoning_family": "glm-5.3",
+      "released_at": "2026-12-02",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "frontier",
+        "agentic"
+      ],
+      "verification": {
+        "authority": "Z.ai",
+        "source": "https://docs.z.ai/guides/llm/glm-5.4",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "structured_output",
         "long_context"
       ],
       "description": "Open-weight GLM frontier model for reasoning, coding, and long-horizon agents.",
@@ -196435,6 +197493,27 @@ const builtInCatalogJSON = `{
       "display_name": "Z.ai",
       "id": "zai",
       "models": [
+        {
+          "catalog": "zai/glm-5.4",
+          "id": "glm-5.4",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.26,
+            "completion_per_1m": 4.4,
+            "currency": "USD",
+            "prompt_per_1m": 1.4
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_transport": "thinking_object_effort",
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://docs.z.ai/api-reference/llm/chat-completion",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
         {
           "catalog": "zai/glm-5.1",
           "id": "glm-5.1",

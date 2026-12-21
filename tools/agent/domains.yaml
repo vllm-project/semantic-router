@@ -718,6 +718,7 @@ domains:
       - e2e/go.sum
       - tools/make/e2e.mk
       - tools/ci/run_e2e_unit.py
+      - src/semantic-router/pkg/extproc/testdata/harness_sessions/**
     checks: [make test-e2e-unit]
     verifications: [e2e-unit]
 
@@ -1107,6 +1108,22 @@ profiles:
       - src/semantic-router/pkg/config/masking_plugin.go
       - src/semantic-router/pkg/extproc/req_filter_masking.go
       - src/semantic-router/pkg/classification/classifier_signal_application.go
+  agent-harnesses:
+    display_name: Agent Harnesses
+    owner: e2e
+    coverage_role: recorded-harness-sessions-identity-turns-and-holds
+    selection: pr
+    paths:
+      - e2e/profiles/agent-harnesses/**
+      - e2e/testcases/agent_harness_recordings*.go
+      - e2e/testcases/testdata/agent_clients/sessions/**
+      - src/semantic-router/pkg/extproc/router_*_identity.go
+      - src/semantic-router/pkg/extproc/router_agent_facts.go
+      - src/semantic-router/pkg/extproc/router_harness_turns.go
+      - src/semantic-router/pkg/extproc/router_compaction_class.go
+      - src/semantic-router/pkg/extproc/router_compaction_continuity.go
+      - src/semantic-router/pkg/extproc/router_learning_identity.go
+      - src/semantic-router/pkg/extproc/replay_run_identity.go
   signal-routing:
     display_name: Signal Routing
     owner: e2e

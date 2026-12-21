@@ -519,14 +519,14 @@ export default function ConfigPageProjectionsSection({
     update({ new: kind, id: null, view: null, tab: KIND_TAB[kind] })
   }
   const copyYaml = (kind: ProjectionKind, entity: ProjectionEntity) => {
-    copy(
+    void copy(
       configCollectionItemYaml(
         ['projections', PROJECTION_COLLECTION[kind]],
         entity,
         PROJECTION_SCHEMA_REF[kind],
       ),
+      { success: `${entity.name} YAML copied` },
     )
-    toast.success(`${entity.name} YAML copied`)
   }
   const duplicate = (kind: ProjectionKind, entity: ProjectionEntity) => {
     const draft = JSON.parse(JSON.stringify(entity)) as ProjectionEntity
