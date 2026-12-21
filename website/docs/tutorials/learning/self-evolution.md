@@ -80,7 +80,9 @@ python -m recipe_lab.rsi.cli autotune \
   --workdir .vllm-sr/rsi \
   --rounds 1
 
-# 3. Start the continuous live loop (shadow -> canary -> auto)
+# 3. Start the continuous live loop. In canary or auto mode, candidates are
+#    tried on live traffic only after graduation (shadow days and canary
+#    successes); until then they are tracked as shadow.
 python -m recipe_lab.rsi.cli autotune \
   --intent .vllm-sr/rsi/intent.yaml \
   --workdir .vllm-sr/rsi \
@@ -93,12 +95,14 @@ python -m recipe_lab.rsi.cli rollback \
   --workdir .vllm-sr/rsi
 ```
 
+A version becomes active only once the actuator reports its document deployed. A Router that refuses a config, a reload command that fails (the previous file is put back), or a mode the actuator does not deploy, such as canary through the management API, leaves the previous version active: the round ends `apply_failed`, the ledger records `promotion.failed`, and `run` and `autotune --rounds` exit 1. `rollback` deploys the target version's document through the same actuator as the loop for any intent with runtime bindings, and exits 1 when there is no version to roll back to or the Router does not take it. `status`, `plan` and `ledger` read the workdir and never change the Router's config. An auto intent that has not met its canary successes runs as canary once it may, which is how it collects them.
+
 ## Quick Start (Dashboard)
 
 Open the **Self-Evolution** page (`/routing/self-evolution`, or `/self-evolution`) in the Semantic Router Dashboard to manage RSI visually:
 
 1. Pick a strategy preset (`cost_saver`, `balanced`, `quality_first`, or `latency_first`) and set optional hard constraints.
-2. Choose the autonomy mode (`shadow`, `canary`, or `auto`) and decision model backend (`auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, or `none`).
+2. Choose the autonomy mode (`shadow`, `canary`, or `auto`) and decision model backend (`auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, or `none`). Turning the live canary off keeps the graduation requirements.
 3. Save the intent, run a single validation round (**Run Once**), start/stop the continuous background loop, or roll back to the previous config version.
 4. Inspect the append-only evolution ledger (verdicts, promotions, quality, cost, and P95 latency per round).
 

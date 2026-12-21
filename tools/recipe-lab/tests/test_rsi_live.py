@@ -504,3 +504,32 @@ def test_feasible_best_ignores_inconclusive():
         ),
     ]
     assert feasible_best([c], vs_fail, goal) is None
+
+
+def test_read_only_commands_never_deploy(tmp_path, capsys):
+    """status, plan and ledger on a live intent read the workdir: the Router's
+    config stays as it is, even on a fresh workdir that has no version yet."""
+    from recipe_lab.rsi.cli import main
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "out" / "active.yaml"
+    _write_replay(replay, n=200)
+    config.parent.mkdir(parents=True)
+    decision = {
+        "name": "default",
+        "priority": 0,
+        "modelRefs": [{"model": "cheap"}],
+        "algorithm": {"type": "static"},
+    }
+    config.write_text(
+        yaml.safe_dump({"recipes": [{"name": "ops", "decisions": [decision]}]})
+    )
+    before = config.read_text()
+    intent = tmp_path / "intent.yaml"
+    intent.write_text(yaml.safe_dump(_intent(replay, config).to_dict()))
+    for cmd in ("status", "plan", "ledger"):
+        argv = [cmd, "--intent", str(intent), "--workdir", str(tmp_path / "w")]
+        assert main(argv) == 0
+    assert config.read_text() == before
+    assert not list((tmp_path / "out").glob("*.prev"))
+    status = json.loads(capsys.readouterr().out.split("\n}\n")[0] + "\n}")
+    assert status["active_version"] is None and status["ledger_tail"] == []

@@ -362,7 +362,10 @@ def build_orchestrator(
     settings: LiveSettings | None = None,
     models: list[str] | None = None,
     client: Any = None,
+    adopt: bool = True,
 ) -> RSIOrchestrator:
+    """The live orchestrator. ``adopt`` lets it take over and deploy the Router's
+    current recipe when it has no version yet; a read-only caller passes False."""
     s = settings or LiveSettings.from_intent(intent)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -484,7 +487,8 @@ def build_orchestrator(
         "d3_enabled": bool(dec_client.available()),
         "search": "d3_stage_bo",
     }  # type: ignore[attr-defined]
-    _adopt_existing_config(orch, s.domains, s)
+    if adopt:
+        _adopt_existing_config(orch, s.domains, s)
     _attach_plugins(orch, extra, counted, space, workdir, s)
     if s.live_canary:
         from recipe_lab.rsi.live.canary import LiveCanaryEvaluator, ScopedCanary
@@ -539,8 +543,8 @@ def _adopt_existing_config(
             capture=settings.capture_answers,
         )
     v.document, v.config_digest = covered, _stable_digest(covered)
-    if covered != current:
-        orch.actuator.apply(covered, mode="full", traffic_percent=100)
+    if covered != current and orch._deploy(covered, mode="full", percent=100):
+        return
     orch.versions.put(v, activate=True)
     orch.ledger.append(
         "version.adopted" if current.get("recipes") else "version.bootstrap",
