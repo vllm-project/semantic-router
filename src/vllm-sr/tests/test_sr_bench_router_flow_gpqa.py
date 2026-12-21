@@ -21,7 +21,7 @@ def test_gpqa_diagnostic_is_separate_from_published_benchmarks() -> None:
     assert adapter.prepare is None
     assert BENCHMARK not in BENCHMARK_WEIGHTS
     assert BENCHMARK not in COUNTS
-    assert get_adapter("gpqa-diamond").version == "sr-bench-mcq-final-v2"
+    assert get_adapter("gpqa-diamond").version == "sr-bench-mcq-final-v3"
     assert BENCHMARK in {row["id"] for row in catalog()["benchmarks"]}
 
 
