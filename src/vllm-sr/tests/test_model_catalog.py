@@ -217,6 +217,55 @@ def test_model_assets_root_supports_shallow_installed_package(
     )
 
 
+def _source_checkout(tmp_path: Path, stage_body: str) -> Path:
+    """A repository whose CLI package has no staged catalog, and its stager."""
+    package = tmp_path / "src" / "vllm-sr" / "cli"
+    assets = package / "model_assets"
+    assets.mkdir(parents=True)
+    stager = tmp_path / "tools" / "release" / "stage_model_catalog_package.py"
+    stager.parent.mkdir(parents=True)
+    stager.write_text(
+        f"from pathlib import Path\n\nASSETS = Path({str(assets)!r})\n\n\n"
+        f"def stage():\n{stage_body}",
+        encoding="utf-8",
+    )
+    return package
+
+
+def test_a_source_checkout_stages_its_catalog_on_first_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _source_checkout(
+        tmp_path,
+        "    (ASSETS / 'latest').mkdir()\n"
+        "    (ASSETS / 'latest' / 'catalog.yaml').write_text('schema_version: test')\n"
+        "    return 0\n",
+    )
+    assets = package / "model_assets"
+    monkeypatch.setattr(model_catalog, "__file__", str(package / "model_catalog.py"))
+    monkeypatch.setattr(model_catalog.resources, "files", lambda package: assets)
+
+    assert Path(str(model_catalog._model_assets_root())).resolve() == assets.resolve()
+    assert (assets / "latest" / "catalog.yaml").is_file()
+
+
+def test_a_source_checkout_that_cannot_stage_its_catalog_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _source_checkout(
+        tmp_path, "    raise RuntimeError('recipes/ is missing')\n"
+    )
+    monkeypatch.setattr(model_catalog, "__file__", str(package / "model_catalog.py"))
+    monkeypatch.setattr(
+        model_catalog.resources, "files", lambda package_name: package / "model_assets"
+    )
+
+    with pytest.raises(
+        ModelCatalogError, match="from recipes/ failed: recipes/ is missing"
+    ):
+        model_catalog._model_assets_root()
+
+
 def test_catalog_virtual_projection_is_independent_of_model_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
