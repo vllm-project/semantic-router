@@ -161,11 +161,14 @@ def test_rejection_backs_off(tmp_path):
     store, reg, t, c, clock = make(tmp_path)
     add(store, 400)
     c.cycle()
-    # next version is not better: same size means same loss, the gate must reject
+    # Both versions must have identical losses. Package-specific noise would
+    # give one a random advantage that depends on the temporary directory.
+    t.noise = 0.0
     t.loss = lambda n: 1.0
     clock["t"] += 10_000
     add(store, 2000, start=1000)
     r = c.cycle(force=True)
+    assert r["gain_lcb"] == 0.0
     assert r["trained"] and not r["promoted"]
     assert reg.state["rejects"] == 1 and reg.active == "v1"
     clock["t"] += 10_000
