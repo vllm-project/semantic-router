@@ -28,7 +28,7 @@ function dmCard(dm) {
     questionTypes: dm.questionTypes,
     modalities: dm.modalities,
     spans: dm.spans,
-    records: dm.records,
+    testedOn: dm.testedOn,
   };
 }
 
@@ -111,7 +111,7 @@ export function engineData(content, dm) {
   return {
     dm: { ...dmCard(dm), revision: dm.revision, precision: dm.precision },
     judgments: keyed(content.judgments.filter((j) => answers(dm, j)).map((j) => ({
-      id: j.id, title: j.title, summary: j.summary, request: j.request, sample: j.sample, requires: j.requires,
+      id: j.id, title: j.title, summary: j.summary, request: j.request, requires: j.requires,
     }))),
     hardware: content.taxonomy.hardware,
     platforms: content.taxonomy.platforms,

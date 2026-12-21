@@ -5,7 +5,8 @@ import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { engineSelection, routerSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
-import { hardwareState, recordFor } from "../../src/lib/hardware.js";
+import { hardwareState } from "../../src/lib/hardware.js";
+import { modeAnimation } from "../../src/lib/catalog.js";
 import { groupOf, ruleText } from "../../src/lib/rules.js";
 import { diagramModel, layoutDiagram, stepText } from "../../src/lib/diagram.js";
 import { search } from "../../src/lib/search.js";
@@ -204,36 +205,63 @@ const flash = {
   title: "d3-flash", memoryGib: 32,
   platforms: { cpu: "verified", amd: "verified", nvidia: "unverified" },
   serving: { cpu: {}, amd: { validatedOn: ["mi300x", "mi325x"] }, nvidia: {} },
-  records: [
-    { source: "src/model-runtime/docs/records/decision3-parity.md", platforms: ["cpu", "amd"], hardware: ["cpu", "mi300x", "mi325x"] },
-    { source: "src/model-runtime/docs/records/cuda-h200.md", platforms: ["nvidia"], hardware: ["h200"] },
-  ],
+  // The hardware its records name.
+  testedOn: ["cpu", "mi300x", "mi325x", "h200"],
 };
 
 test("hardware is verified, not yet verified, or not supported, each with its reason", () => {
-  assert.equal(hardwareState(flash, HW.cpu, HW).state, "verified");
-  assert.equal(hardwareState(flash, HW.mi300x, HW).state, "verified");
-  assert.deepEqual(hardwareState(flash, HW.mi355x, HW), { state: "unverified", reason: "Recorded on MI300X and MI325X, not yet on MI355X" });
-  assert.deepEqual(hardwareState(flash, HW.h100, HW), { state: "unverified", reason: "No record on NVIDIA yet" });
+  assert.deepEqual(hardwareState(flash, HW.cpu, HW), { state: "verified" });
+  assert.deepEqual(hardwareState(flash, HW.mi300x, HW), { state: "verified" });
+  assert.deepEqual(hardwareState(flash, HW.mi355x, HW), { state: "unverified", reason: "Verified on MI300X and MI325X" });
+  assert.deepEqual(hardwareState(flash, HW.h100, HW), { state: "unverified" });
   assert.deepEqual(hardwareState(flash, HW.rtx_4090, HW), { state: "unsupported", reason: "Needs 32 GiB per GPU; one RTX 4090 has 24 GB" });
   const noCuda = { ...flash, serving: { cpu: {}, amd: {} } };
   assert.deepEqual(hardwareState(noCuda, HW.h100, HW), { state: "unsupported", reason: "No d3-flash build for NVIDIA" });
   // 72 GiB is 77.3 GB: it fits an H100's 80 GB.
-  const big = { ...flash, memoryGib: 72, platforms: { nvidia: "verified" }, records: [{ source: "r.md", hardware: ["h100"] }] };
-  assert.equal(hardwareState(big, HW.h100, HW).state, "verified");
+  const big = { ...flash, memoryGib: 72, platforms: { nvidia: "verified" }, testedOn: ["h100"] };
+  assert.deepEqual(hardwareState(big, HW.h100, HW), { state: "verified" });
 });
 
-test("a claim no record names isn't shown as verified", () => {
-  const claimed = { ...flash, records: [flash.records[1]] };
-  assert.deepEqual(hardwareState(claimed, HW.mi300x, HW), { state: "unverified", reason: "No record on AMD Instinct yet" });
-  assert.deepEqual(hardwareState(claimed, HW.cpu, HW), { state: "unverified", reason: "No record on CPU yet" });
+test("a claim no record names isn't shown as verified, and the state never carries a record", () => {
+  const claimed = { ...flash, testedOn: ["h200"] };
+  assert.deepEqual(hardwareState(claimed, HW.mi300x, HW), { state: "unverified" });
+  assert.deepEqual(hardwareState(claimed, HW.cpu, HW), { state: "unverified" });
+  for (const hw of Object.values(HW)) {
+    assert.doesNotMatch(JSON.stringify(hardwareState(flash, hw, HW)), /record/i);
+  }
 });
 
-test("a verified state links the record that names its hardware", () => {
-  assert.equal(recordFor(flash, "h200").source, "src/model-runtime/docs/records/cuda-h200.md");
-  assert.equal(recordFor(flash, "mi300x").source, "src/model-runtime/docs/records/decision3-parity.md");
-  assert.equal(recordFor({ records: [{ source: "a.md", platforms: ["amd"] }, { source: "b.md", hardware: ["mi300x"] }] }, "mi300x").source, "b.md");
-  assert.equal(recordFor(flash, "mi355x"), null);
+const animationContent = (cpuDefault) => ({
+  recipes: [{
+    id: "software-engineering", levels: ["fast"], packs: { default: "open-weights" }, ladder: [],
+    decisionModel: { default: cpuDefault, defaults: { cpu: cpuDefault, gpu: "vllm-sr/d3-flash" } },
+  }],
+  packs: [{ id: "open-weights", levels: { fast: ["qwen/qwen3.6-35b-a3b"] }, models: {} }],
+  setups: {},
+  taxonomy: { levels: [{ id: "fast", title: "Fast" }] },
+  decisionModels: [
+    { id: "vllm-sr/vela3.1-fast", questionTypes: ["choice", "noul", "span"], modalities: ["text"], spans: true },
+    { id: "vllm-sr/d3-flash", questionTypes: ["choice", "noul", "score"], modalities: ["text", "image"], spans: false },
+  ],
+  judgments: [
+    { id: "agent-turn-reading", title: "Agent turn reading", requires: { questionTypes: ["choice"], modalities: ["text"], spans: false } },
+    { id: "guardrails", title: "Guardrails", requires: { questionTypes: ["noul", "span"], modalities: ["text"], spans: true } },
+  ],
+});
+
+test("the home animation's Engine side asks the CPU default for the kinds it serves, with no numbers", () => {
+  const { requests } = modeAnimation(animationContent("vllm-sr/vela3.1-fast")).engine;
+  assert.deepEqual(requests.map((r) => [r.kind, r.text, r.model]), [
+    ["label", "Agent turn reading", "vllm-sr/vela3.1-fast"],
+    ["yes/no", "Guardrails", "vllm-sr/vela3.1-fast"],
+    ["span", "Guardrails", "vllm-sr/vela3.1-fast"],
+  ]);
+  for (const r of requests) assert.doesNotMatch(`${r.value} ${r.short}`, /\d/);
+});
+
+test("the home animation leaves out a kind its model doesn't give", () => {
+  const { requests } = modeAnimation(animationContent("vllm-sr/d3-flash")).engine;
+  assert.deepEqual(requests.map((r) => r.kind), ["label"]);
 });
 
 test("an Engine link's hardware is kept only where the model runs", () => {

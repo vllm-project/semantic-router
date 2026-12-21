@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, Download, ExternalLink, Link2 } from "lucide-react";
 import { CommandCard, ConfigRow, CopyButton, PillGroup, StatusBadge, Tabs } from "@/components/ui";
 import { LevelBadge } from "@/components/support";
-import { HardwarePicker, evidence } from "@/components/HardwarePicker";
+import { HardwarePicker } from "@/components/HardwarePicker";
 import { RecipeDiagram } from "@/components/RecipeDiagram";
 import { Logo } from "@/components/Logo";
 import { hardwareState } from "@/lib/hardware";
@@ -227,9 +227,7 @@ function serveBadge(dm, hw, state) {
   const text = state.state === "verified"
     ? `${dm.title} verified on ${hw?.platform === "cpu" ? "CPU" : `${hw?.brand} ${where}`}`
     : state.state === "unsupported" ? `${dm.title} doesn't run on ${where}` : `${dm.title} not yet verified on ${where}`;
-  return (
-    <StatusBadge state={state.state} href={evidence(dm, state)?.href}>{text}</StatusBadge>
-  );
+  return <StatusBadge state={state.state}>{text}</StatusBadge>;
 }
 
 function Step({ n, step, data, sel, dm, hw, state }) {

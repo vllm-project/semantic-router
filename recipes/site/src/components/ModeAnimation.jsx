@@ -120,7 +120,11 @@ function Lanes({ g, mode, levels, turns, engine }) {
 }
 
 export function ModeAnimation({ mode = "router", levels, turns, engine }) {
-  const label = "Router mode: an agent's turns reach the Router, where System One reads each and memory remembers the session, then each goes to a model among the levels. Engine mode: an app or gateway asks a decision model and gets judgments back: labels, scores and spans.";
+  const model = engine.requests[0]?.model.split("/").pop();
+  const kinds = engine.requests.map((r) => `a ${r.kind}`);
+  const label = "Router mode: an agent's turns reach the Router, where System One reads each and memory remembers the session, then each goes to a model among the levels. "
+    + `Engine mode: an app or gateway asks ${model ? `the decision model ${model}` : "a decision model"} and gets judgments back`
+    + `${kinds.length ? `: ${kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : kinds[0]}` : ""}.`;
   return (
     <div className="ma rounded-2xl border border-border bg-card/60 p-3 sm:p-4" role="img" aria-label={label} data-mode={mode}>
       <div className="hidden sm:block"><Lanes g={WIDE} mode={mode} levels={levels} turns={turns} engine={engine} /></div>

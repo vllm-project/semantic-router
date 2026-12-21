@@ -1,12 +1,11 @@
 "use client";
 
 import { useMemo } from "react";
-import { Cpu, ExternalLink } from "lucide-react";
+import { Cpu } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { PillGroup, StateIcon, StateLegend } from "@/components/ui";
 import { STATES, hardwareState } from "@/lib/hardware";
 import { brandLogo } from "@/lib/logos";
-import { SITE } from "@/lib/site";
 
 const BRAND_ORDER = ["CPU", "AMD", "NVIDIA"];
 
@@ -17,16 +16,6 @@ function BrandLabel({ brand }) {
       {logo === "amd" ? <Logo id="amd" size={10} label="AMD" className="text-foreground/80" /> : logo ? <><Logo id={logo} size={14} />{brand}</> : <><Cpu size={13} aria-hidden />{brand}</>}
     </span>
   );
-}
-
-export function recordUrl(record) {
-  return record?.source ? `${SITE.repo}/blob/main/${record.source}` : null;
-}
-
-// The record behind a verified state: its link and its file name.
-export function evidence(dm, state) {
-  if (state.state !== "verified" || !state.record) return null;
-  return { href: recordUrl(state.record), text: state.record.source.split("/").pop() };
 }
 
 // The hardware rows for one decision model: each piece of hardware shows whether the model is
@@ -43,7 +32,6 @@ export function HardwarePicker({ hardware, dm, value, onChange, lockUnsupported 
     return [...groups].sort((a, b) => BRAND_ORDER.indexOf(a[0]) - BRAND_ORDER.indexOf(b[0]));
   }, [hardware]);
   const selected = hardwareState(dm, hardware[value], hardware);
-  const backing = evidence(dm, selected);
   return (
     <div className="space-y-2">
       <div className="space-y-1.5">
@@ -82,11 +70,6 @@ export function HardwarePicker({ hardware, dm, value, onChange, lockUnsupported 
           {dm?.title}: {STATES[selected.state].label}{selected.state === "verified" ? ` on ${hardware[value]?.displayName}` : ""}
         </span>
         {selected.reason && <span className="text-muted-foreground">· {selected.reason}</span>}
-        {backing && (
-          <a href={backing.href} className="inline-flex items-center gap-1 text-accent-text hover:underline">
-            · {backing.text} <ExternalLink size={10} aria-hidden />
-          </a>
-        )}
       </p>
     </div>
   );

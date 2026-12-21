@@ -134,9 +134,18 @@ export function modelTree(content) {
   });
 }
 
+// The Engine side of the home animation: the kinds of answer a decision model gives, each asked
+// through a judgment set. The values are illustrative and carry no probability, so none reads as
+// a model's result.
+const ENGINE_ANSWERS = [
+  { kind: "label", serves: (dm) => dm.questionTypes.includes("choice"), judgment: "agent-turn-reading", shortText: "Turn reading", value: "role: plan", short: "plan" },
+  { kind: "yes/no", serves: (dm) => dm.questionTypes.includes("noul"), judgment: "guardrails", value: "jailbreak: yes", short: "yes" },
+  { kind: "span", serves: (dm) => !!dm.spans, judgment: "guardrails", value: "email: jane@…", short: "email" },
+];
+
 // The home animation's content, from the data: the levels and their first recommended model in
-// the featured recipe's default style, where its decisions start, and judgment sets' recorded
-// answers, each with the model that recorded it.
+// the featured recipe's default style, where its decisions start, and the kinds of answer its CPU
+// default decision model gives in Engine mode.
 export function modeAnimation(content) {
   const recipe = byId(content.recipes, FEATURED[0]) || content.recipes[0];
   if (!recipe) return null;
@@ -160,31 +169,13 @@ export function modeAnimation(content) {
     { text: "Quick: grep -i?", short: "Quick question", reading: "ask", level: startOf("quick")?.level },
   ].filter((t) => t.level && levels.some((l) => l.id === t.level));
 
-  // A label, a yes/no and a span, with the answers the recipe's own default decision models recorded,
-  // so every name shown is a default's; without such a recording, the question asked, under the CPU default.
-  const defaults = Object.values(recipe.decisionModel.defaults || {});
-  const cpuDefault = recipe.decisionModel.defaults?.cpu || recipe.decisionModel.default;
-  const sample = (id) => {
-    const s = byId(content.judgments, id)?.sample || null;
-    return s && defaults.includes(s.model) ? s : null;
-  };
-  const reading = sample("agent-turn-reading");
-  const role = reading?.answers?.role;
-  const p = role?.probabilities?.[role.choice]?.toFixed(2);
-  const guard = sample("guardrails");
-  // A noul answer is P(yes).
-  const [question, yes] = Object.entries(guard?.answers || {}).find(([, a]) => a.type === "noul") || ["jailbreak", null];
-  const answer = yes ? (yes.noul >= 0.5 ? `yes · ${yes.noul.toFixed(2)}` : `no · ${(1 - yes.noul).toFixed(2)}`) : null;
-  const span = guard?.spans && Object.values(guard.spans).flat()[0];
-  const spanText = span && (span.text.length > 10 ? `${span.text.slice(0, 9)}…` : span.text);
-  const requests = [
-    { text: "Agent turn reading", shortText: "Turn reading", kind: "label", model: reading?.model || cpuDefault,
-      value: role?.choice ? `role: ${role.choice} · ${p}` : "role", short: role?.choice ? `${role.choice} · ${p}` : "role" },
-    { text: "Guardrails", shortText: "Guardrails", kind: "yes/no", model: guard?.model || cpuDefault,
-      value: answer ? `${question}: ${answer}` : question, short: answer || question },
-    { text: "Guardrails", shortText: "Guardrails", kind: "span", model: guard?.model || cpuDefault,
-      value: span ? `${span.label}: ${spanText}` : "personal data", short: span ? span.label : "personal data" },
-  ];
+  // The CPU default, as `vllm-sr serve` starts it, and only the kinds of answer it gives.
+  const dm = byId(content.decisionModels, recipe.decisionModel.defaults?.cpu || recipe.decisionModel.default);
+  const requests = dm ? ENGINE_ANSWERS.filter((a) => a.serves(dm)).flatMap((a) => {
+    const set = byId(content.judgments, a.judgment);
+    if (!set || !answers(dm, set)) return [];
+    return [{ kind: a.kind, text: set.title, shortText: a.shortText || set.title, model: dm.id, value: a.value, short: a.short }];
+  }) : [];
   return { levels, turns, engine: { requests } };
 }
 

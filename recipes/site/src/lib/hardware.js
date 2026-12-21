@@ -1,47 +1,48 @@
 // Whether a decision model runs on a piece of hardware, in three states a reader can tell apart:
 //   verified     the model claims the hardware (its platform verified, the hardware in
 //                serving.<platform>.validated_on or no list) and one of its records names it;
-//   unverified   a build exists for the platform and the model fits, but no record names it;
+//   unverified   a build exists for the platform and the model fits, but it isn't verified there;
 //   unsupported  no build for the platform, or more memory than one GPU of the node has.
+// The records are the claims' evidence in recipes/; the site shows the state, never the records.
 
 export const STATES = {
-  verified: { label: "Verified", hint: "Reference answers recorded on this hardware" },
-  unverified: { label: "Not yet verified", hint: "Runs here, nothing recorded yet" },
+  verified: { label: "Verified", hint: "Tested on this hardware" },
+  unverified: { label: "Not yet verified", hint: "Runs here, not tested on it yet" },
   unsupported: { label: "Not supported", hint: "Doesn't run here" },
 };
 
 const GIB = 1024 ** 3 / 1e9;
 const PLATFORM_WORDS = { cpu: "CPU", amd: "AMD Instinct", nvidia: "NVIDIA" };
 
-// The record that names this hardware, which a verified state needs and links.
-export function recordFor(dm, hwId) {
-  return (dm?.records || []).find((r) => Array.isArray(r.hardware) && r.hardware.includes(hwId)) || null;
-}
-
 function listOf(names) {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] || "";
 }
 
-// hardware (optional) is the taxonomy's map, for the display names of the validated hardware.
+function fits(dm, hw) {
+  return hw.platform === "cpu" || !dm.memoryGib || !hw.perGpuGb || dm.memoryGib * GIB <= hw.perGpuGb;
+}
+
+function verifiedOn(dm, hw) {
+  const serving = dm.serving?.[hw.platform];
+  if (!serving || !fits(dm, hw)) return false;
+  const validatedOn = serving.validatedOn || [];
+  const claimed = dm.platforms?.[hw.platform] === "verified" && (validatedOn.length === 0 || validatedOn.includes(hw.id));
+  return claimed && (dm.testedOn || []).includes(hw.id);
+}
+
+// hardware (optional) is the taxonomy's map: the same platform's verified hardware, named when
+// this one isn't verified yet.
 export function hardwareState(dm, hw, hardware = {}) {
   if (!dm || !hw) return { state: "unverified" };
   const platform = hw.platform;
-  const serving = dm.serving?.[platform];
   const where = PLATFORM_WORDS[platform] || hw.brand || hw.displayName;
-  if (!platform || !serving) {
+  if (!platform || !dm.serving?.[platform]) {
     return { state: "unsupported", reason: `No ${dm.title} build for ${where}` };
   }
-  const needGb = (dm.memoryGib || 0) * GIB;
-  if (platform !== "cpu" && dm.memoryGib && hw.perGpuGb && needGb > hw.perGpuGb) {
+  if (!fits(dm, hw)) {
     return { state: "unsupported", reason: `Needs ${dm.memoryGib} GiB per GPU; one ${hw.displayName} has ${hw.perGpuGb} GB` };
   }
-  const record = recordFor(dm, hw.id);
-  const validatedOn = serving.validatedOn || [];
-  const claimed = dm.platforms?.[platform] === "verified" && (validatedOn.length === 0 || validatedOn.includes(hw.id));
-  if (claimed && record) return { state: "verified", record };
-  const recorded = Object.values(hardware).filter((h) => h.platform === platform && recordFor(dm, h.id)).map((h) => h.displayName);
-  return {
-    state: "unverified",
-    reason: recorded.length ? `Recorded on ${listOf(recorded)}, not yet on ${hw.displayName}` : `No record on ${where} yet`,
-  };
+  if (verifiedOn(dm, hw)) return { state: "verified" };
+  const elsewhere = Object.values(hardware).filter((h) => h.platform === platform && h.id !== hw.id && verifiedOn(dm, h)).map((h) => h.displayName);
+  return elsewhere.length ? { state: "unverified", reason: `Verified on ${listOf(elsewhere)}` } : { state: "unverified" };
 }

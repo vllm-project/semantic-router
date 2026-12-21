@@ -251,20 +251,11 @@ function decisionModel(file, root, generated, families) {
     modalities: facts.modalities || [],
     spans: Array.isArray(facts.spans) ? facts.spans.length > 0 : typeof facts.spans === "boolean" ? facts.spans : null,
     revision: facts.revision ? String(facts.revision).slice(0, 12) : null,
-    records: (r.records || []).filter((x) => x.source),
-    // Where the runtime's recorded reference answers are listed: the model's docs page, Hardware.
-    referencesUrl: referencesUrl(facts, providerOf(r, file).id, family, meta.slug),
+    // The hardware the model's records name, which a verified claim needs; the records themselves
+    // aren't shown.
+    testedOn: [...new Set((r.records || []).filter((x) => x.source).flatMap((x) => list(x.hardware).map(String)))],
     source: rel(root, file),
   };
-}
-
-// The docs' supported-model page lists the device classes a model's reference answers are
-// recorded for (tools/docs/generate_model_pages.py writes it). Facts may name the page; vLLM-SR's
-// own models follow the generator's paths.
-function referencesUrl(facts, provider, family, slug) {
-  if (facts.docs_page) return `https://vllm-sr.ai/docs/${facts.docs_page}#hardware`;
-  if (provider !== "vllm-sr" || !slug) return null;
-  return `https://vllm-sr.ai/docs/model-runtime/supported-models/${family}/${slug.replace(/\./g, "-")}#hardware`;
 }
 
 function judgment(dir, root) {
@@ -279,7 +270,6 @@ function judgment(dir, root) {
       spans: !!j.requires?.spans,
     },
     request: j.request || {},
-    sample: j.sample || null,
     readme: readText(path.join(dir, "README.md")),
     source: rel(root, dir),
   };

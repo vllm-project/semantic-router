@@ -79,16 +79,15 @@ export function StateLegend({ className = "" }) {
   );
 }
 
-// The status line on top of a command block: green and linked when verified.
-export function StatusBadge({ state, children, href }) {
+// The status line on top of a command block: green when verified.
+export function StatusBadge({ state, children }) {
   const tone = state === "verified" ? "text-verified" : "text-[var(--command-fg)]/70";
-  const body = (
+  return (
     <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${tone}`}>
       <StateIcon state={state} size={13} className={state === "verified" ? "" : "text-current"} />
       {children}
     </span>
   );
-  return href ? <a href={href} className="hover:underline underline-offset-2">{body}</a> : body;
 }
 
 // A command, as vLLM recipes shows one: a status on the left; Copy, and the views that apply

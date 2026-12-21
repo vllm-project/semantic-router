@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CommandCard, ConfigRow, PillGroup, StatusBadge } from "@/components/ui";
-import { HardwarePicker, evidence } from "@/components/HardwarePicker";
+import { HardwarePicker } from "@/components/HardwarePicker";
 import { INSTALL } from "@/lib/router";
 import { hardwareState } from "@/lib/hardware";
 import { memoryNote, readiness, requestExamples, serveCommand } from "@/lib/engine";
 import { engineSelection, readQuery } from "@/lib/selection";
+import { SITE } from "@/lib/site";
 
 const QUERY_KEYS = ["judgment", "hardware", "target", "replicas", "lang"];
 
@@ -32,9 +33,12 @@ export function EngineBuilder({ data, initial }) {
   const judgmentSet = data.judgments[sel.judgment];
   const examples = useMemo(() => requestExamples(dm, judgmentSet), [dm, judgmentSet]);
   const where = hw ? (platform === "cpu" ? "CPU" : `${hw.brand} ${hw.displayName}`) : "this hardware";
-  const badge = state.state === "verified"
-    ? <StatusBadge state="verified" href={evidence(dm, state)?.href}>Verified on {where}</StatusBadge>
-    : <StatusBadge state={state.state}>{state.state === "unsupported" ? "Not supported" : "Not yet verified"} on {where}{state.reason ? `: ${state.reason}` : ""}</StatusBadge>;
+  const status = state.state === "verified"
+    ? `Verified on ${where}`
+    : state.state === "unsupported"
+      ? `Not supported on ${where}${state.reason ? `: ${state.reason}` : ""}`
+      : `Not yet verified on ${where}${state.reason ? ` · ${state.reason}` : ""}`;
+  const badge = <StatusBadge state={state.state}>{status}</StatusBadge>;
 
   const steps = [
     { id: "install", title: "Install vllm-sr", summary: "It runs the decision model in the Router's image.", code: INSTALL },
@@ -50,7 +54,8 @@ export function EngineBuilder({ data, initial }) {
       note: [memoryNote(dm, hw), sel.target === "docker" ? "Add --dashboard for a playground with the same judgment sets." : null].filter(Boolean).join(" "),
     },
     { id: "ready", title: "Check it's ready", summary: "The Engine lists the models it serves once they're loaded.", code: readiness() },
-  ];
+    judgmentSet && { id: "ask", title: `Ask: ${judgmentSet.title}`, summary: "The set's questions in one request." },
+  ].filter(Boolean);
 
   return (
     <div className="space-y-6">
@@ -95,39 +100,29 @@ export function EngineBuilder({ data, initial }) {
         <ol className="space-y-4">
           {steps.map((step, i) => (
             <StepCard key={step.id} n={i + 1} step={step}>
-              <CommandCard code={step.code} badge={step.badge} note={step.note} views={step.views} />
-            </StepCard>
-          ))}
-          {judgmentSet && (
-            <StepCard n={steps.length + 1} step={{ id: "ask", title: `Ask: ${judgmentSet.title}`, summary: "The set's questions in one request; every answer carries the pick and the probability of each option." }}>
-              <CommandCard
-                code={examples[sel.lang]}
-                language={sel.lang === "curl" ? "shell" : sel.lang}
-                tabs={[{ id: "curl", label: "curl" }, { id: "python", label: "Python" }, { id: "typescript", label: "TypeScript" }]}
-                active={sel.lang}
-                onTab={(lang) => choose({ lang })}
-                label="Request in"
-              />
-              {judgmentSet.sample && (
-                <details className="mt-3 rounded-xl border border-border">
-                  <summary className="px-3 py-2 text-[13px] font-medium">
-                    A recorded answer <span className="text-muted-foreground font-normal">({judgmentSet.sample.model} on {judgmentSet.sample.platform}, {judgmentSet.sample.recorded || judgmentSet.sample.date})</span>
-                  </summary>
-                  <pre className="px-3 pb-3 text-[12px] font-mono overflow-x-auto">{JSON.stringify(recorded(judgmentSet.sample), null, 2)}</pre>
-                </details>
+              {step.id === "ask" ? (
+                <>
+                  <CommandCard
+                    code={examples[sel.lang]}
+                    language={sel.lang === "curl" ? "shell" : sel.lang}
+                    tabs={[{ id: "curl", label: "curl" }, { id: "python", label: "Python" }, { id: "typescript", label: "TypeScript" }]}
+                    active={sel.lang}
+                    onTab={(lang) => choose({ lang })}
+                    label="Request in"
+                  />
+                  <p className="mt-2 text-[12px] text-muted-foreground">
+                    What comes back: <a href={SITE.responseFormatDocs} className="text-accent-text hover:underline">the response format</a> in the System One API reference.
+                  </p>
+                </>
+              ) : (
+                <CommandCard code={step.code} badge={step.badge} note={step.note} views={step.views} />
               )}
             </StepCard>
-          )}
+          ))}
         </ol>
       </section>
     </div>
   );
-}
-
-// A recorded sample's answer (and spans), without who recorded it, which the summary says.
-function recorded(sample) {
-  const { model, platform, recorded: when, date, ...answer } = sample;
-  return answer.response || answer;
 }
 
 function StepCard({ n, step, children }) {
