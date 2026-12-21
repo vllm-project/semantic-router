@@ -56,7 +56,8 @@
             "deepseek_harness",
             "cursor",
             "openclaw",
-            "antigravity"
+            "antigravity",
+            "pi"
           ]
         },
         "types": {
@@ -628,7 +629,8 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search"
             ]
           },
           "type": "array"
@@ -907,6 +909,7 @@
             "responses",
             "messages",
             "images",
+            "image_edits",
             "speech",
             "systemone",
             "openai",
@@ -944,8 +947,15 @@
           },
           "type": "array"
         },
+        "max_tools": {
+          "type": "integer",
+          "minimum": 0
+        },
         "tokenizer": {
           "type": "string"
+        },
+        "prompt_cache": {
+          "$ref": "#/$defs/ModelPromptCache"
         },
         "display_name": {
           "type": "string"
@@ -1134,6 +1144,22 @@
         },
         "candidate_requirements": {
           "$ref": "#/$defs/CandidateRequirements"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "no_reading": {
+          "$ref": "#/$defs/NoReadingPolicy"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1188,7 +1214,8 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search"
             ]
           },
           "type": "array"
@@ -1198,6 +1225,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_tools_per_request": {
+          "type": "integer",
+          "maximum": 4096,
+          "minimum": 0
         },
         "routing_input": {
           "$ref": "#/$defs/RoutingInputConfig"
@@ -1918,6 +1956,19 @@
         },
         "fallback": {
           "$ref": "#/$defs/FallbackOverride"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         },
         "plugins": {
           "items": {
@@ -3575,6 +3626,7 @@
               "responses",
               "messages",
               "images",
+              "image_edits",
               "speech",
               "systemone",
               "openai",
@@ -4632,6 +4684,22 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "ModelPromptCache": {
+      "properties": {
+        "automatic": {
+          "type": "boolean"
+        },
+        "ttl": {
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "ModelRef": {
       "properties": {
         "model": {
@@ -4902,6 +4970,46 @@
       "type": "object",
       "required": [
         "max_output_tokens"
+      ]
+    },
+    "NoReadingPolicy": {
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "route",
+            "hold"
+          ]
+        },
+        "rules": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "start": {
+          "$ref": "#/$defs/NoReadingStart"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "NoReadingStart": {
+      "properties": {
+        "decision": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "decision"
       ]
     },
     "Normalization": {
@@ -6537,6 +6645,9 @@
         },
         "redis": {
           "$ref": "#/$defs/RouterLearningRedisStateStoreConfig"
+        },
+        "experience_share": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,

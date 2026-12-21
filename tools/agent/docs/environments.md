@@ -28,8 +28,8 @@ change. Do not invent a second serve path. `SKIP_ROUTER_IMAGE=1` is valid only
 when the required local router image is already current.
 
 For real AMD backend deployment, use
-`website/docs/installation/amd-rocm.md` and
-`config/recipes/balance/config.yaml`. Discover private validation hosts at run
+`website/docs/installation/amd-rocm.md` and a routing recipe composed for AMD
+(`vllm-sr recipe export <id> --platform amd`). Discover private validation hosts at run
 time; never write their details into tracked files or public receipts.
 
 ## Integration and E2E

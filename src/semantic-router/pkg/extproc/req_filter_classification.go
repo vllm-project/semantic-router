@@ -6,6 +6,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -74,6 +75,13 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	if result == nil {
 		return "", 0.0, entropy.ReasoningDecision{}, defaultModel, nil
 	}
+	if hold, ok := r.noReadingHold(originalModel, ctx, result, signals, signalInput.conversationFacts, candidates); ok {
+		decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.applyNoReadingHold(hold, originalModel, history.currentUserMessage, ctx)
+		return decisionName, evaluationConfidence, reasoningDecision, selectedModel, err
+	}
+	if start := noReadingStartDecision(ctx, candidates); start != nil {
+		result = &decision.DecisionResult{Decision: start}
+	}
 
 	decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.finalizeDecisionEvaluation(
 		result,
@@ -81,6 +89,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		history.currentUserMessage,
 		ctx,
 	)
+	if err == nil && ctx.noReadingCause != "" {
+		noteDecisionUnavailable(ctx)
+	}
 	return decisionName, evaluationConfidence, reasoningDecision, selectedModel, err
 }
 
@@ -225,7 +236,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ExpectedOutputTokens: expectedOutputTokens,
 		UserID:               userID,
 		SessionID:            sessionID,
-		SessionStateKey:      sessionKey(reqCtx, recipeName, sessionID),
+		SessionStateKey:      sessionKey(reqCtx, recipeName, routingSessionComponents(reqCtx, sessionID)...),
 		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
@@ -266,7 +277,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 		return nil
 	}
 	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), sessionID))
+		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), routingSessionComponents(reqCtx, sessionID)...))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(
@@ -280,25 +291,31 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	now := time.Now()
 	var snapshot sessiontelemetry.RouterSessionSnapshot
 	var hasMemory bool
-	if reqCtx.learningPreview != nil {
+	previousModel := reqCtx.PreviousModel
+	idleFor := time.Duration(reqCtx.SessionIdleSeconds * float64(time.Second))
+	idleKnown := reqCtx.SessionIdleKnown
+	if thread := reqCtx.responseThread; thread != nil {
+		// A cold thread must not inherit the protocol's previous model,
+		// idle time, candidate or cache receipt from another thread.
+		previousModel, idleFor, idleKnown = thread.previous(now)
+	} else if reqCtx.learningPreview != nil {
 		now = reqCtx.learningPreview.CapturedAt
 		snapshot, hasMemory = reqCtx.learningPreview.session(stateKey)
 	} else {
 		snapshot, hasMemory = sessiontelemetry.GetRouterSessionSnapshot(stateKey, now)
 	}
-	previousModel := reqCtx.PreviousModel
-	if previousModel == "" && hasMemory {
-		previousModel = snapshot.CurrentModel
-	}
-	idleFor := time.Duration(reqCtx.SessionIdleSeconds * float64(time.Second))
-	idleKnown := reqCtx.SessionIdleKnown
 	if hasMemory {
+		if previousModel == "" {
+			previousModel = snapshot.CurrentModel
+		}
 		idleFor = snapshot.IdleFor
 		idleKnown = true
 	}
 	cacheWarmth, cacheWarmthOK := r.agenticCacheWarmth(reqCtx, previousModel, snapshot, hasMemory, now)
 	facts := reqCtx.VSRConversationFacts
-	activeToolLoop := conversationFactsIndicateActiveToolLoop(facts)
+	// A held turn the agent's harness wrote goes on with its instruction's
+	// loop: protection locks it to the held model, and it is no user turn.
+	activeToolLoop := conversationFactsIndicateActiveToolLoop(facts) || (reqCtx.toolTurnHold != nil && reqCtx.toolTurnHold.harness)
 	hasNonPortableContext, nonPortableContextReason := nonPortableContextBinding(reqCtx)
 	phase := selection.AgenticPhaseUserTurn
 	if hasNonPortableContext {
@@ -433,6 +450,9 @@ func (r *OpenAIRouter) buildCacheAffinityContext(reqCtx *RequestContext, modelRe
 		HistoryTokens:       reqCtx.HistoryTokenCount,
 		ContextTokens:       reqCtx.VSRContextTokenCount,
 		ModelContextWindows: r.modelContextWindows(modelRefs),
+	}
+	if thread := reqCtx.responseThread; thread != nil {
+		affinity.PreviousModel = thread.last.Model
 	}
 	if reqCtx.SemanticRequest != nil {
 		affinity.PromptCacheKey = strings.TrimSpace(reqCtx.SemanticRequest.PromptCacheKey)
