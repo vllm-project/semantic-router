@@ -1,0 +1,23 @@
+recipes.vllm-sr.ai
+Copyright The vLLM Semantic Router Authors. Licensed under the Apache License, Version 2.0.
+
+This site adapts code and design from vLLM Recipes (https://github.com/vllm-project/recipes),
+Copyright The vLLM Authors, licensed under the Apache License, Version 2.0:
+
+- src/lib/shell-highlight.js, from src/lib/shell-highlight.js;
+- src/app/globals.css, from src/app/globals.css;
+- the pill, row, chip, copy-button and command-block styles in src/components/ui.jsx, from
+  src/components/recipes/CommandBuilder.jsx and BrowseList.jsx;
+- src/components/SearchBox.jsx, from src/components/recipes/SearchBox.jsx;
+- src/components/CategorySidebar.jsx, from src/components/recipes/ModelSidebar.jsx.
+
+Each adapted file says at its top what changed.
+
+Logos: public/logos/SOURCES.json records every mark's source, license and checksum. The harness,
+model and vendor marks come from @lobehub/icons-static-svg 1.107.0 (MIT), Pi's from its own
+repository (MIT), and AMD's logo from this repository's website/static/img/amd-logo.svg. Every mark
+belongs to its owner; showing it names what vLLM Semantic Router works with and implies no
+partnership or endorsement.
+
+Icons: lucide-react (ISC). Fonts: Inter and JetBrains Mono through Fontsource (SIL Open Font
+License 1.1).

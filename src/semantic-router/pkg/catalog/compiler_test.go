@@ -804,7 +804,7 @@ func TestCompileRejectsUnverifiedCapabilityWidening(t *testing.T) {
 		t.Fatal(err)
 	}
 	capabilities := []string{"chat", "reasoning", "tools", "multimodal", "unverified-new-capability"}
-	_, err = registry.Compile(CompileInput{ModelCards: []ModelCardOverlay{{Name: "vllm-sr/mom-v1-blend", Capabilities: &capabilities}}})
+	_, err = registry.Compile(CompileInput{ModelCards: []ModelCardOverlay{{Name: "vllm-sr/software-engineering", Capabilities: &capabilities}}})
 	if err == nil || !strings.Contains(err.Error(), "without verification") {
 		t.Fatalf("expected widening error, got %v", err)
 	}
@@ -946,7 +946,7 @@ func TestVirtualModelIndicesRemainMissingWithoutRecipeEvaluation(t *testing.T) {
 		t.Fatal(err)
 	}
 	effective, err := registry.Compile(CompileInput{
-		Models: []ModelAlias{{Name: "auto", Catalog: "vllm-sr/mom-v1-blend"}},
+		Models: []ModelAlias{{Name: "auto", Catalog: "vllm-sr/software-engineering"}},
 	})
 	if err != nil {
 		t.Fatal(err)
