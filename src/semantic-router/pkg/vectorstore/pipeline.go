@@ -427,32 +427,36 @@ func (p *IngestionPipeline) DetachFile(ctx context.Context, vectorStoreID, vsfID
 		return fmt.Errorf("failed to delete chunks: %w", err)
 	}
 
-	p.mu.Lock()
-	vsf, ok = p.fileStatuses[vsfID]
-	if !ok {
-		// A concurrent detach removed it and its count.
-		p.mu.Unlock()
-		return nil
+	// Take p.mu inside the manager locks so the removal and decrement are visible together.
+	remove := func(fc *FileCounts) bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		vsf := p.fileStatuses[vsfID]
+		if vsf == nil {
+			return false
+		}
+		if fc != nil {
+			switch vsf.Status {
+			case "completed":
+				fc.Completed--
+			case "in_progress":
+				fc.InProgress--
+			case "failed":
+				fc.Failed--
+			}
+			fc.Total--
+		}
+		delete(p.fileStatuses, vsfID)
+		delete(p.jobs, vsfID)
+		return true
 	}
-	status := vsf.Status
-	delete(p.fileStatuses, vsfID)
-	delete(p.jobs, vsfID)
-	p.mu.Unlock()
 
 	countCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	err := p.manager.UpdateFileCounts(countCtx, vectorStoreID, func(fc *FileCounts) {
-		switch status {
-		case "completed":
-			fc.Completed--
-		case "in_progress":
-			fc.InProgress--
-		case "failed":
-			fc.Failed--
-		}
-		fc.Total--
-	})
-	if err != nil && !errors.Is(err, ErrStoreNotFound) {
+	err := p.manager.updateFileCounts(countCtx, vectorStoreID, remove)
+	if errors.Is(err, ErrStoreNotFound) {
+		remove(nil)
+	} else if err != nil {
 		logging.Warnf("Failed to persist file counts after detaching %s from %s: %v", vsfID, vectorStoreID, err)
 	}
 	return nil

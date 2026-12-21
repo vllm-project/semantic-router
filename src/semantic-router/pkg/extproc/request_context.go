@@ -252,6 +252,9 @@ type RequestContext struct {
 	// reading when its recipe's no_reading policy routed it (noReadingHold),
 	// such as systemone_timeout or below_threshold.
 	noReadingCause string
+	// providerRefusal is the provider's refusal of the request's answer and
+	// what the Router did with it, nil when no provider refused.
+	providerRefusal *providerRefusal
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig

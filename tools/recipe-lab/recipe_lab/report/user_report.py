@@ -343,17 +343,22 @@ def _compare(row):
 def _draft(row):
     _choice(row["status"], ("statically_validated",))
     config = _hash(row["sha256"]["config.yaml"])
+    template = row["template"]
     details = [
-        f"Source template {_label(row['template']['bundle'])} / {_label(row['template']['recipe'])}. "
+        f"Source recipe {_label(template['recipe'])} with style {_label(template['style'])}. "
         f"The public model is {_label(row['public_model'])}.",
         f"Deliver the generated `config.yaml` with SHA-256 {config}.",
     ]
-    for lane in ("fast", "reasoning", "tools"):
-        refs = _items(row["bindings"][lane])
-        if not refs:
-            raise ValueError("draft lane is missing its bindings")
-        models = " then ".join(_label(ref["model"]) for ref in refs)
-        details.append(f"The {lane} lane considers {models} in that order.")
+    bindings = row["bindings"]
+    if not isinstance(bindings, dict) or not bindings:
+        raise ValueError("draft has no group bindings")
+    for group in sorted(bindings):
+        models = [_label(model) for model in _items(bindings[group])]
+        if not models:
+            raise ValueError("draft group is missing its models")
+        details.append(
+            f"The {_label(group)} group takes {' then '.join(models)} in that order."
+        )
     details.append(
         f"The CLI offline check and native Router validation completed. "
         f"The native Router warning count was {_count(row['router_warning_count'])}."
@@ -363,10 +368,10 @@ def _draft(row):
     )
     return Finding(
         "Generate a recipe",
-        "Derive a two-backend routing configuration from the installed Speed template and check it before startup.",
+        "Bind a routing recipe's model groups to your own models and check the configuration before startup.",
         "The draft passed static configuration validation.",
         details,
-        "Start the packaged configuration and probe both backends, a tool round trip and an expected refusal. "
+        "Start the packaged configuration and send a request for each group, a tool round trip and an expected refusal. "
         "Measure task success and latency on representative work.",
     )
 
@@ -501,7 +506,7 @@ def _holdout(row):
 
 
 _RENDER = {
-    "recipe-lab-v05-speed-draft-v1": _draft,
+    "recipe-lab-recipe-draft-v1": _draft,
     "recipe-lab-development-plan-v1": _probe,
     "recipe-lab-decision-summary-v1": _decision,
     "recipe-lab-sr-bench-run-v1": _bench,

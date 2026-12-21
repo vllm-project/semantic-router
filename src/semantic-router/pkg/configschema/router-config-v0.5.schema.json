@@ -56,7 +56,8 @@
             "deepseek_harness",
             "cursor",
             "openclaw",
-            "antigravity"
+            "antigravity",
+            "pi"
           ]
         },
         "types": {
@@ -909,6 +910,7 @@
             "responses",
             "messages",
             "images",
+            "image_edits",
             "speech",
             "systemone",
             "openai",
@@ -952,6 +954,9 @@
         },
         "tokenizer": {
           "type": "string"
+        },
+        "prompt_cache": {
+          "$ref": "#/$defs/ModelPromptCache"
         },
         "display_name": {
           "type": "string"
@@ -1149,6 +1154,13 @@
         },
         "no_reading": {
           "$ref": "#/$defs/NoReadingPolicy"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1951,6 +1963,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         },
         "plugins": {
           "items": {
@@ -3630,6 +3649,7 @@
               "responses",
               "messages",
               "images",
+              "image_edits",
               "speech",
               "systemone",
               "openai",
@@ -4682,6 +4702,22 @@
         },
         "cache_write_1h_per_1m": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ModelPromptCache": {
+      "properties": {
+        "automatic": {
+          "type": "boolean"
+        },
+        "ttl": {
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
         }
       },
       "additionalProperties": false,

@@ -58,6 +58,10 @@ type toolTurnHold struct {
 	// (noReadingHold).
 	unavailable bool
 	start       bool
+	// refusal marks a turn held on another vendor's model the session was
+	// handed to after the provider refused its instruction's answer
+	// (handOverAfterRefusal).
+	refusal bool
 }
 
 // holdOn is the decision a tool turn held on step routes by: decision, or a
@@ -133,6 +137,7 @@ func (r *OpenAIRouter) heldToolTurn(
 		return toolTurnHold{}, false
 	}
 	hold.continuation, hold.harness = continuation, harness && !continuation
+	hold.refusal = r.heldAfterRefusal(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey), hold.candidate)
 	return hold, true
 }
 
@@ -258,6 +263,8 @@ func (r *OpenAIRouter) selectHeldCandidate(
 	}
 	reasoning, reason, ladder := "router_learning protection: tool turn holds its decision", hold.windowHoldReason(), headers.LadderMoveHold
 	switch {
+	case hold.refusal:
+		reasoning, reason = "router_learning protection: the provider refused the instruction's answer, so its turns go to another vendor", refusalSwitchReason
 	case hold.continuation:
 		reasoning, reason, ladder = "router_learning protection: a compacted conversation keeps its step", compactionContinuationReason, headers.LadderMoveKeep
 	case hold.harness:

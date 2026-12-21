@@ -133,6 +133,7 @@ global:
 		{"role": "assistant", "content": "Found the sample."},
 		{"role": "user", "content": "Explain it."},
 	}
+	checkRecoveryWithNativeClasses(t, toolTurnWindowRouterFromConfig(t, doc+input), messages[:5])
 	for _, tc := range []struct{ session, policy, header, first string }{
 		{"legacy", ordinary, "", "worker"},
 		{"correction", doc, "", "premium"},
@@ -149,6 +150,32 @@ global:
 			if err != nil || model != want || trace == nil || trace.RequestClassHeader != tc.header || trace.Action != "evaluate" {
 				t.Fatalf("%s step %d: model=%s trace=%+v err=%v", tc.session, i, model, trace, err)
 			}
+		}
+	}
+}
+
+func checkRecoveryWithNativeClasses(t *testing.T, r *OpenAIRouter, messages []map[string]any) {
+	t.Helper()
+	body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "messages": messages})
+	req, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		headers map[string]string
+		source  string
+		want    string
+	}{
+		{map[string]string{"session-id": "session"}, "", "recovery"},
+		{map[string]string{"session-id": "session"}, codexThreadSourceTitle, "auxiliary"},
+		{map[string]string{"x-claude-code-session-id": "session", "x-claude-code-request-class": "main"}, "", "main"},
+	} {
+		ctx := &RequestContext{Headers: tc.headers, SemanticRequest: &req}
+		ctx.AgentTurn.ThreadSource = tc.source
+		r.resolveEntrypointForRequest(req.Model, ctx)
+		r.inferRecoveryClass(ctx)
+		if got := agentFacts(ctx, r.Config.RouterLearning.Protection).RequestClass; got != tc.want {
+			t.Errorf("request class = %q, want %q", got, tc.want)
 		}
 	}
 }

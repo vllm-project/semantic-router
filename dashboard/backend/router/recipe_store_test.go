@@ -35,7 +35,7 @@ func TestDashboardActiveRecipeDirectoryFallsBackToConfigDirectory(t *testing.T) 
 	configDirectory := t.TempDir()
 	// Unit tests run outside the Dashboard image. Keep this assertion explicit
 	// so a developer machine with an unrelated /app tree cannot change it.
-	if info, err := os.Stat(filepath.Join("/app", "cli", "model_assets", "latest", "mom-v1")); err == nil && info.IsDir() {
+	if info, err := os.Stat(filepath.Join("/app", "cli", "model_assets", "latest", "software-engineering")); err == nil && info.IsDir() {
 		t.Skip("Dashboard image built-in catalog is present")
 	}
 

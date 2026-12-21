@@ -29,9 +29,10 @@ func (r *OpenAIRouter) captureRequestClass(ctx *RequestContext) {
 	}
 }
 
-// Only a recipe that declares recovery opts into inference. Explicit hints
-// and native request classes take precedence. Leave requestClassHeader empty
-// for inferred classes so replay must derive the same fact from the body.
+// Only a recipe that declares recovery opts into inference. Respect explicit
+// classes and side requests, including summaries. A default role such as main
+// says nothing about the purpose of this call. Keep requestClassHeader empty
+// so replay derives the same fact from the body.
 func (r *OpenAIRouter) inferRecoveryClass(ctx *RequestContext) {
 	recipe := ctx.Routing.SelectedRecipe()
 	if recipe == nil || ctx.requestClassHint != "" || ctx.SemanticRequest == nil {
@@ -42,7 +43,7 @@ func (r *OpenAIRouter) inferRecoveryClass(ctx *RequestContext) {
 			continue
 		}
 		if classification.ToolRecoveryFollowup(ctx.SemanticRequest.Messages) &&
-			agentFacts(ctx, r.Config.RouterLearning.Protection).RequestClass == "" {
+			requestClassOverride(ctx) == "" && protectionSideRequestClass(ctx) == "" {
 			ctx.requestClassHint = config.AgentRequestClassRecovery
 		}
 		return
@@ -55,8 +56,8 @@ func (r *OpenAIRouter) inferRecoveryClass(ctx *RequestContext) {
 // main agent's when it names a session and no agent. The type is the one the
 // harness sends with a subagent's requests: Claude Code's
 // x-claude-code-agent-type, Codex's x-openai-subagent. The request class is
-// Claude Code's x-claude-code-request-class, or the class an OpenCode, Codex,
-// OpenClaw or Antigravity call's built-in prompts show.
+// Claude Code's x-claude-code-request-class, or the class the built-in
+// prompts of another harness's call show (harnessRequestClass).
 func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) classification.AgentFacts {
 	facts := classification.AgentFacts{Harness: requestHarness(ctx)}
 	if facts.Harness == config.AgentHarnessClaudeCode {
@@ -70,20 +71,32 @@ func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) 
 	}
 	if ctx.requestClassHint != "" {
 		facts.RequestClass = ctx.requestClassHint
-		return facts
-	}
-	subagent := facts.Role == config.AgentRoleSubagent
-	switch facts.Harness {
-	case config.AgentHarnessOpenCode:
-		facts.RequestClass = openCodeRequestClass(ctx.SemanticRequest, subagent)
-	case config.AgentHarnessCodex:
-		facts.RequestClass = codexRequestClass(ctx, subagent)
-	case config.AgentHarnessOpenClaw:
-		facts.RequestClass = openClawRequestClass(ctx.SemanticRequest, subagent)
-	case config.AgentHarnessAntigravity:
-		facts.RequestClass = antigravityRequestClass(ctx.SemanticRequest, subagent)
+	} else if class := harnessRequestClass(ctx, facts.Harness, facts.Role == config.AgentRoleSubagent); class != "" {
+		facts.RequestClass = class
 	}
 	return facts
+}
+
+// harnessRequestClass is the class of a call of a harness that marks none, as
+// its built-in prompts show it: auxiliary for a title, compaction for a
+// summary of the session, else subagent or main. It is empty for Claude
+// Code, which names its own, and for any other client.
+func harnessRequestClass(ctx *RequestContext, harness string, subagent bool) string {
+	switch harness {
+	case config.AgentHarnessOpenCode:
+		return openCodeRequestClass(ctx.SemanticRequest, subagent)
+	case config.AgentHarnessCodex:
+		return codexRequestClass(ctx, subagent)
+	case config.AgentHarnessOpenClaw:
+		return openClawRequestClass(ctx.SemanticRequest, subagent)
+	case config.AgentHarnessAntigravity:
+		return antigravityRequestClass(ctx.SemanticRequest, subagent)
+	case config.AgentHarnessDeepSeekHarness:
+		return deepSeekHarnessRequestClass(ctx.SemanticRequest, subagent)
+	case config.AgentHarnessPi:
+		return piRequestClass(ctx.SemanticRequest, subagent)
+	}
+	return ""
 }
 
 func subagentType(ctx *RequestContext, harness string) string {

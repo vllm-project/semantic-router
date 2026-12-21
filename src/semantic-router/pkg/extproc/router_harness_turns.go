@@ -8,6 +8,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
 // Agent harnesses send text of their own as user turns: a subagent's report
@@ -24,7 +25,8 @@ import (
 // message:", whose <agent-message from="..."> carries a subagent's hand-back),
 // a background task's notification, a message the user sent while the agent
 // worked (the user's own words, even inside a <system-reminder>), a system
-// reminder, an interrupt marker. It echoes a local command in <command-name>,
+// reminder, an interrupt marker, and its note to go on with an answer that
+// ended short. It echoes a local command in <command-name>,
 // <command-message> and <command-args>, the command's output in
 // <local-command-stdout> and <local-command-stderr>, and a shell command in
 // <bash-input>, <bash-stdout>, <bash-stderr> and <bash-exit-code>, behind a
@@ -76,6 +78,15 @@ var (
 	// claudeCodeNotificationOpenings open, after any reminder opening, Claude
 	// Code's notification of a background task.
 	claudeCodeNotificationOpenings = []string{"[SYSTEM NOTIFICATION - NOT USER INPUT]", "<task-notification>"}
+	// claudeCodeContinuationNotes open the note Claude Code sends, as a user
+	// message of its own, to go on with an answer that ended short: one a
+	// provider's safety classifier stopped, one that hit its output token
+	// limit, or a stream that broke off.
+	claudeCodeContinuationNotes = []string{
+		"Your response above was stopped by a safety classifier",
+		"Output token limit hit. Resume directly",
+		"Your response above was cut off mid-stream",
+	}
 	// claudeCodeAgentMessageOpenings open the other agents' messages Claude
 	// Code sends without a preamble.
 	claudeCodeAgentMessageOpenings = []string{
@@ -101,6 +112,18 @@ var (
 		{taggedBlock("user_shell_command"), headers.TurnKindCommand},
 		{taggedBlock("turn_aborted"), headers.TurnKindInterrupt},
 		{taggedBlock("subagent_notification"), headers.TurnKindAgentMessage},
+		// OpenCode 2.x: a background subagent's report, its harness
+		// instructions, and the checkpoint a compacted conversation starts with.
+		{taggedBlock("background-result"), headers.TurnKindAgentMessage},
+		{taggedBlock("system-update"), headers.TurnKindContext},
+		{taggedBlock("conversation-checkpoint"), headers.TurnKindContext},
+		// Antigravity: the summary a compacted conversation starts with, and the
+		// metadata and settings changes beside a user's request.
+		{taggedBlock("CONTEXT_SUMMARY"), headers.TurnKindContext},
+		{taggedBlock("ADDITIONAL_METADATA"), headers.TurnKindContext},
+		{taggedBlock("USER_SETTINGS_CHANGE"), headers.TurnKindContext},
+		// OpenClaw's internal context, around a subagent's task.
+		{regexp.MustCompile(`(?s)` + regexp.QuoteMeta(openClawInternalContextBegin) + `.*?` + regexp.QuoteMeta(openClawInternalContextEnd)), headers.TurnKindContext},
 	}
 	// harnessTurnKinds are the kinds of a turn a harness wrote, in the order a
 	// turn whose parts show several takes the first of.
@@ -135,9 +158,39 @@ func (ctx *RequestContext) turnKind() string {
 	}
 	if !ctx.turnKindTaken && (ctx.OriginalContextHistory != nil || ctx.SemanticRequest != nil) {
 		ctx.turnKindTaken = true
-		ctx.turnKindValue = requestTurnKind(originalConversation(ctx).Messages, ctx.requestAgentID() != "")
+		ctx.turnKindValue = requestTurnKind(originalConversation(ctx).Messages, ctx.turnAuthors())
 	}
 	return ctx.turnKindValue
+}
+
+// turnAuthors says who besides the user writes a conversation's user turns:
+// its harness, and whether the conversation is a subagent's, in which the
+// agent that leads the subagent plays the user's part.
+type turnAuthors struct {
+	harness  string
+	subagent bool
+	// lead names the agent whose messages a subagent's conversation takes as
+	// its instructions, where its harness names it in the delivery: an
+	// Antigravity subagent's caller, a DeepSeek Harness subagent's parent or
+	// an OpenClaw subagent's requester session.
+	lead string
+}
+
+// turnAuthors are the authors of the request's user turns.
+func (ctx *RequestContext) turnAuthors() turnAuthors {
+	authors := turnAuthors{harness: requestHarness(ctx), subagent: ctx.requestAgentID() != ""}
+	if !authors.subagent {
+		return authors
+	}
+	switch authors.harness {
+	case store.HarnessAntigravity:
+		authors.lead = ctx.antigravity().caller
+	case store.HarnessDeepSeekHarness:
+		authors.lead = deepSeekHarnessParent(ctx.SemanticRequest)
+	case store.HarnessOpenClaw:
+		authors.lead = openClawRequester(ctx.SemanticRequest)
+	}
+	return authors
 }
 
 // requestAgentID is the agent inside its session that sent the request, as
@@ -164,7 +217,7 @@ func (ctx *RequestContext) harnessTurn() bool {
 // instruction when any of them carries the user's words or anything but
 // text, and the harness's turn otherwise. In a subagent's conversation the
 // main agent's messages are its user's words. Empty when there is no input.
-func requestTurnKind(messages []llmprotocol.Message, subagent bool) string {
+func requestTurnKind(messages []llmprotocol.Message, authors turnAuthors) string {
 	kind, users := "", 0
 	for index := len(messages) - 1; index >= 0; index-- {
 		message := messages[index]
@@ -179,7 +232,7 @@ func requestTurnKind(messages []llmprotocol.Message, subagent bool) string {
 			break
 		}
 		users++
-		messageKind := userMessageTurnKind(message, subagent)
+		messageKind := userMessageTurnKind(message, authors)
 		if messageKind == headers.TurnKindInstruction {
 			return messageKind
 		}
@@ -197,14 +250,21 @@ func requestTurnKind(messages []llmprotocol.Message, subagent bool) string {
 // userMessageTurnKind is the kind of a user message without tool results: the
 // user's instruction when a text part carries the user's words or the message
 // carries anything but text, else the first harness kind its parts show, and
-// empty for a message with nothing in it.
-func userMessageTurnKind(message llmprotocol.Message, subagent bool) string {
+// empty for a message with nothing in it. DeepSeek Harness writes its own
+// messages' opening as a text part of their own, so its first part decides
+// the whole message.
+func userMessageTurnKind(message llmprotocol.Message, authors turnAuthors) string {
+	if authors.harness == store.HarnessDeepSeekHarness {
+		if kind, whole := deepSeekHarnessMessageKind(message, authors); whole {
+			return kind
+		}
+	}
 	kind := ""
 	for _, content := range message.Content {
 		if content.Kind != llmprotocol.ContentText {
 			return headers.TurnKindInstruction
 		}
-		textKind := harnessTextKind(content.Text, subagent)
+		textKind := harnessTextKind(content.Text, authors)
 		if textKind == headers.TurnKindInstruction {
 			return textKind
 		}
@@ -216,12 +276,15 @@ func userMessageTurnKind(message llmprotocol.Message, subagent bool) string {
 // harnessTextKind is the kind a user text part shows: a harness's turn when
 // the harness wrote all of it, instruction when the user's words are in it,
 // and empty when it is blank.
-func harnessTextKind(text string, subagent bool) string {
+func harnessTextKind(text string, authors turnAuthors) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
 	}
-	if kind, whole := harnessTextOpening(text, subagent); whole {
+	if kind, whole := ownHarnessTextKind(text, authors); whole {
+		return kind
+	}
+	if kind, whole := harnessTextOpening(text, authors.subagent); whole {
 		return kind
 	}
 	if claudeCodeQueuedUserMessage.MatchString(text) {
@@ -258,11 +321,27 @@ func harnessTextOpening(text string, subagent bool) (string, bool) {
 		return headers.TurnKindInstruction, true
 	case hasAnyPrefix(body, claudeCodeSessionMessageOpenings), hasAnyPrefix(text, claudeCodeAgentMessageOpenings):
 		return headers.TurnKindAgentMessage, true
-	case hasAnyPrefix(body, claudeCodeNotificationOpenings), strings.HasPrefix(text, claudeCodeActivityObserved),
-		openClawRuntimeContext(text):
+	case hasAnyPrefix(body, claudeCodeNotificationOpenings), hasAnyPrefix(body, claudeCodeContinuationNotes),
+		strings.HasPrefix(text, claudeCodeActivityObserved), openClawRuntimeContext(text):
 		return headers.TurnKindContext, true
 	case text == openCodeUserToolNote:
 		return headers.TurnKindCommand, true
+	}
+	return "", false
+}
+
+// ownHarnessTextKind is the kind of a text the request's own harness wrote
+// whole, by the formats only that harness writes: Pi's summaries and shell
+// echoes, OpenClaw's own turns and Antigravity's deliveries. It reports false
+// for any other text.
+func ownHarnessTextKind(text string, authors turnAuthors) (string, bool) {
+	switch authors.harness {
+	case store.HarnessPi:
+		return piTurnKind(text)
+	case store.HarnessOpenClaw:
+		return openClawTurnKind(text, authors)
+	case store.HarnessAntigravity:
+		return antigravityTurnKind(text, authors)
 	}
 	return "", false
 }

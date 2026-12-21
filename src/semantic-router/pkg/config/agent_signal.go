@@ -19,9 +19,11 @@ const (
 	AgentHarnessCursor          = "cursor"
 	AgentHarnessOpenClaw        = "openclaw"
 	AgentHarnessAntigravity     = "antigravity"
+	AgentHarnessPi              = "pi"
 )
 
-// A client can declare a request class through configured routing input.
+// Request classes can be declared by the caller or inferred from the
+// request. A harness can supply its own class or default to main or subagent.
 // Recovery is a single corrective request, independent of the agent's identity.
 const (
 	AgentRequestClassMain       = "main"
@@ -54,6 +56,7 @@ func SupportedAgentHarnesses() []string {
 	return []string{
 		AgentHarnessClaudeCode, AgentHarnessCodex, AgentHarnessOpenCode, AgentHarnessDeepSeekHarness,
 		AgentHarnessCursor, AgentHarnessOpenClaw, AgentHarnessAntigravity,
+		AgentHarnessPi,
 	}
 }
 
@@ -126,9 +129,7 @@ func ValidateAgentRuleContract(rule AgentRule) error {
 
 func validateAgentRequestClasses(rule AgentRule) error {
 	if len(rule.RequestClasses) > 0 {
-		switch rule.Harness {
-		case AgentHarnessDeepSeekHarness:
-			return fmt.Errorf("request_classes cannot go with harness deepseek_harness: DeepSeek Harness calls carry no request class")
+		switch rule.Harness { //nolint:gocritic // singleCaseSwitch: one case, with its own message, per harness whose calls carry no class
 		case AgentHarnessCursor:
 			return fmt.Errorf("request_classes cannot go with harness cursor: Cursor calls carry no request class")
 		}

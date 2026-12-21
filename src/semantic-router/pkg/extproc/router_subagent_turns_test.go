@@ -58,8 +58,8 @@ func TestTheMainAgentsMessagesAreASubagentsInstructions(t *testing.T) {
 			body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "max_tokens": 64, "messages": messages})
 			request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.AnthropicMessagesV1, body)
 			require.NoError(t, err)
-			require.Equal(t, tc.main, requestTurnKind(request.Messages, false), "in the main conversation")
-			require.Equal(t, tc.subagent, requestTurnKind(request.Messages, true), "in a subagent's conversation")
+			require.Equal(t, tc.main, requestTurnKind(request.Messages, turnAuthors{}), "in the main conversation")
+			require.Equal(t, tc.subagent, requestTurnKind(request.Messages, turnAuthors{subagent: true}), "in a subagent's conversation")
 		})
 	}
 }

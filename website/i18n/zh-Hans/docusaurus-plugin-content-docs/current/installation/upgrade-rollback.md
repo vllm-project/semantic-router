@@ -175,6 +175,32 @@ docker stop vllm-sr-sim-container
 docker rm vllm-sr-sim-container
 ```
 
+#### 内置配方现在是路由配方 {#built-in-recipes}
+
+早先的版本内置了五个 MoM V1 模型（`vllm-sr/mom-v1-blend`、`-lite`、`-flash`、`-ultra` 和 `-vault`），以及 `config/recipes/` 下的独立配方（accuracy、agent、amd-ai-pc、balance、feedback、knowledge、multi-objective、privacy、standalone-greetings 和 vela-amd）。本版本用路由配方取代了两者：每个场景一个智能体原生配方，它的模型以等级表示，由推荐风格填充。[recipes.vllm-sr.ai](https://recipes.vllm-sr.ai) 列出了它们的模型、风格和支持的 harness。
+
+以前的版本接受、本版本拒绝的用法如下，每一项都会给出替代方案：
+
+- 用 `catalog:` 指名 MoM V1 模型的配置，以及请求 MoM V1 模型的请求；
+- `vllm-sr recipe builtin export mom-v1`，以及使用 MoM V1 名字的 `vllm-sr serve --recipe` 或 `vllm-sr recipe export`；
+- `vllm-sr recipe builtin init`，它曾把一个 bundle 的决策绑定到你的模型。现在请用 `vllm-sr serve --recipe <id>` 启动配方并在 Dashboard 中设置它的模型，或者用 `vllm-sr recipe export <id>` 写出配置，以配置即代码的方式管理。
+
+请按要服务的工作选择路由配方。旧模型的目标（均衡、快速、低成本、精确、私有）与它们并非一一对应：
+
+| 路由配方 | 模型名 | 适用于 |
+| --- | --- | --- |
+| [Software Engineering](https://recipes.vllm-sr.ai/r/software-engineering) | `vllm-sr/software-engineering` | 编程智能体和开发者对话：强模型做规划和评审，通用模型负责实现，简单问题保持低成本。 |
+| [Research](https://recipes.vllm-sr.ai/r/research) | `vllm-sr/research` | 论文、实验和机器学习工程：强模型设计实验、评判结果，通用模型编写代码。 |
+| [Business](https://recipes.vllm-sr.ai/r/business) | `vllm-sr/business` | 财务、法务、人事和行政，成本优先：结账、合同和政策充分推理，信函保持低成本。 |
+| [Hardware Engineering](https://recipes.vllm-sr.ai/r/hardware-engineering) | `vllm-sr/hardware-engineering` | 芯片设计与验证：规划和设计评审用强模型，RTL 修改和日志排查保持低成本。 |
+| [IT](https://recipes.vllm-sr.ai/r/information-technology) | `vllm-sr/information-technology` | 基础设施和服务台：上线和根因分析用强模型，脚本和工单保持低成本。 |
+| [Operations](https://recipes.vllm-sr.ai/r/operations) | `vllm-sr/operations` | 制造和供应链：计划和表格模型用强模型，请求和报告保持低成本。 |
+| [Sales & Marketing](https://recipes.vllm-sr.ai/r/sales-marketing) | `vllm-sr/sales-marketing` | 提案、营销活动、文案和客户邮件，成本优先：草稿保持低成本，被否定的草稿升级。 |
+| [Solutions & Field](https://recipes.vllm-sr.ai/r/solutions) | `vllm-sr/solutions` | 解决方案架构师和现场工程师：参考设计用强模型，客户答复和部署步骤保持低成本。 |
+| [Private Assistant](https://recipes.vllm-sr.ai/r/private-assistant) | `vllm-sr/private-assistant` | 个人 AI 和本地部署团队：日常和私密工作留在本地等级，只有困难或失败的工作才升到 strong 等级，可以是本地模型，也可以是云端模型。 |
+
+以前的配方仍可在 [v0.5.0 标签](https://github.com/vllm-project/semantic-router/tree/v0.5.0/config/recipes)中查看。要继续原样使用其中某个，请固定 `vllm-sr==0.5.0`。独立配方的 `config.yaml` 指名的是它自己的模型，而不是目录中的虚拟模型；用本版本运行之前，请先用 `vllm-sr config validate` 校验它。
+
 ---
 
 ## 3. 回滚
