@@ -15,13 +15,20 @@ describe('model provider catalog contracts', () => {
   it('keeps private endpoints explicit and hosted APIs ready to connect', () => {
     for (const provider of modelProviderCatalog) {
       expect(provider.monogram).not.toBe('')
-      if (provider.icon) expect(provider.icon).toMatch(/^(data:image\/svg\+xml|https:\/\/|\/)/)
+      if (provider.icon) expect(provider.icon).toMatch(/^(data:image\/|https:\/\/|\/)/)
       if (provider.baseUrl) expect(provider.baseUrl).toMatch(/^https:\/\//)
       if (provider.category !== 'Model APIs') expect(provider.baseUrl).toBe('')
     }
     expect(modelProviderCatalog.map((provider) => provider.id)).toEqual(
       expect.arrayContaining(['anthropic-compatible', 'nvidia-riva', 'triton']),
     )
+  })
+
+  it('gives every provider its own mark, bundled rather than fetched', () => {
+    const without = modelProviderCatalog.filter((provider) => !provider.icon)
+    expect(without.map((provider) => provider.id)).toEqual([])
+    const fetched = modelProviderCatalog.filter((provider) => provider.icon.startsWith('https://'))
+    expect(fetched.map((provider) => provider.id)).toEqual([])
   })
 
   it('only emits upstream wire formats supported by the router', () => {
