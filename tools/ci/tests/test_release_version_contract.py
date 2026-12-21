@@ -233,8 +233,8 @@ class ReleaseVersionContractTests(unittest.TestCase):
         self.assertIn("upgrade runbook pins no release", errors[0])
 
     def test_a_release_check_accepts_its_release_commit(self) -> None:
-        # main's latest catalog has moved on from v0.4; the snapshot drift
-        # check is covered by the catalog contract tests.
+        # A release commit carries its own catalog snapshot, which main no
+        # longer keeps for v0.4; the catalog contract tests cover the snapshot.
         with (
             mock.patch.object(
                 release_contract,
@@ -242,7 +242,7 @@ class ReleaseVersionContractTests(unittest.TestCase):
                 side_effect=self._docs_pinned_at("0.4.0"),
             ),
             mock.patch.object(
-                release_contract, "release_snapshot_errors", return_value=[]
+                release_contract, "validate_release_catalog", return_value="v0.4"
             ),
         ):
             self.assertEqual(self._validate_with("0.4.0", "0.4.0", "v0.4.0"), [])

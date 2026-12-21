@@ -50,45 +50,30 @@ class RecipeSourceInventory(Generic[RecipeType]):
     recipes: tuple[RecipeType, ...]
 
 
-def discover_recipe_sources(
-    root: Path, bundles: Path | None = None
-) -> list[RecipeSource]:
-    """Return live conformance sources without including release snapshots.
+def discover_recipe_sources(bundles: Path) -> list[RecipeSource]:
+    """Return the live conformance sources: the recipes tree's routing recipes,
+    composed into bundles (make recipes-bundles)."""
 
-    bundles is the recipes tree's composed routing recipes (make recipes-bundles).
-    """
-
-    sources = [
+    return [
         RecipeSource(
-            name="standalone",
-            recipes_root=root,
-            report_subdir=Path("."),
+            name="recipes",
+            recipes_root=bundles,
+            report_subdir=RECIPES_REPORT_SUBDIR,
             validate_readme=True,
         )
     ]
-    if bundles is not None:
-        sources.append(
-            RecipeSource(
-                name="recipes",
-                recipes_root=bundles,
-                report_subdir=RECIPES_REPORT_SUBDIR,
-                validate_readme=True,
-            )
-        )
-    return sources
 
 
 def discover_source_inventories(
-    root: Path,
+    bundles: Path,
     discover_inventory: Callable[[Path], list[RecipeType]],
-    bundles: Path | None = None,
 ) -> list[RecipeSourceInventory[RecipeType]]:
     return [
         RecipeSourceInventory(
             source=source,
             recipes=tuple(discover_inventory(source.recipes_root)),
         )
-        for source in discover_recipe_sources(root, bundles)
+        for source in discover_recipe_sources(bundles)
     ]
 
 

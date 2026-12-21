@@ -14,9 +14,17 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 conformance = importlib.import_module("recipe_conformance")
 runtime = importlib.import_module("recipe_conformance_runtime")
+recipe_bundles = importlib.import_module("recipe_bundle_testing")
 
 
 class RuntimePreviewBudgetTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.scratch = recipe_bundles.scratch_directory()
+        cls.addClassCleanup(cls.scratch.cleanup)
+        cls.recipes_root = Path(cls.scratch.name)
+        cls.name = recipe_bundles.write_bundle(cls.recipes_root)
+
     def test_budget_only_fills_omitted_preview_leaf(self):
         authored = {
             "global": {
@@ -60,11 +68,12 @@ class RuntimePreviewBudgetTest(unittest.TestCase):
 
     def test_invalid_budget_does_not_write_runtime_config(self):
         manifest, probes = conformance.load_probe_manifest(
-            conformance.DEFAULT_RECIPE_ROOT / "accuracy" / "probes.yaml"
+            self.recipes_root / self.name / "probes.yaml"
         )
         for timeout in (0, 1201, "invalid", float("nan"), float("inf"), float("-inf")):
-            with tempfile.TemporaryDirectory() as directory, self.subTest(
-                timeout=timeout
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                self.subTest(timeout=timeout),
             ):
                 output = Path(directory) / "runtime/config.yaml"
                 invalid = {
@@ -75,8 +84,8 @@ class RuntimePreviewBudgetTest(unittest.TestCase):
                     },
                 }
                 args = argparse.Namespace(
-                    recipes_root=conformance.DEFAULT_RECIPE_ROOT,
-                    recipe="accuracy",
+                    recipes_root=self.recipes_root,
+                    recipe=self.name,
                     config=output,
                 )
                 with (
@@ -91,16 +100,17 @@ class RuntimePreviewBudgetTest(unittest.TestCase):
                 self.assertFalse(output.exists())
                 self.assertFalse(output.parent.exists())
 
-    def test_standalone_prepare_applies_budget_without_changing_source(self):
-        recipe = conformance.DEFAULT_RECIPE_ROOT / "accuracy"
+    def test_prepare_applies_budget_without_changing_the_bundle(self):
+        recipe = self.recipes_root / self.name
         source = {
             path.name: path.read_bytes() for path in recipe.iterdir() if path.is_file()
         }
         authored = conformance.load_yaml_mapping(recipe / "config.yaml")
         manifest, _probes = conformance.load_probe_manifest(recipe / "probes.yaml")
         for explicit in (None, 100):
-            with tempfile.TemporaryDirectory() as directory, self.subTest(
-                explicit=explicit
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                self.subTest(explicit=explicit),
             ):
                 config = copy.deepcopy(authored)
                 if explicit is not None:
@@ -142,26 +152,24 @@ class RuntimePreviewBudgetTest(unittest.TestCase):
                     },
                 )
 
-    def test_invalid_standalone_budget_leaves_no_output(self):
-        source = conformance.DEFAULT_RECIPE_ROOT / "accuracy"
+    def test_invalid_bundle_budget_leaves_no_output(self):
         for timeout in (0, float("nan"), float("inf")):
-            with tempfile.TemporaryDirectory() as directory, self.subTest(
-                timeout=timeout
+            with (
+                recipe_bundles.scratch_directory() as scratch,
+                tempfile.TemporaryDirectory() as directory,
+                self.subTest(timeout=timeout),
             ):
                 root = Path(directory)
-                recipe = root / "recipes" / "accuracy"
-                recipe.mkdir(parents=True)
-                for path in source.iterdir():
-                    if path.is_file():
-                        (recipe / path.name).write_bytes(path.read_bytes())
+                recipes_root = Path(scratch)
+                recipe = recipes_root / recipe_bundles.write_bundle(recipes_root)
                 manifest = yaml.safe_load((recipe / "probes.yaml").read_text())
                 manifest["evaluation"]["request_timeout_seconds"] = timeout
                 (recipe / "probes.yaml").write_text(yaml.safe_dump(manifest))
                 output = root / "runtime" / "config.yaml"
                 args = argparse.Namespace(
-                    recipes_root=recipe.parent, recipe=recipe.name, config=output
+                    recipes_root=recipes_root, recipe=recipe.name, config=output
                 )
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "request_timeout_seconds|NaN"):
                     conformance.command_prepare_runtime(args)
                 self.assertFalse(output.exists())
                 self.assertFalse(output.parent.exists())

@@ -9,6 +9,7 @@ import runtime_evidence
 from ci_results import collection_errors
 
 sys.path.insert(0, str(runtime_evidence.ROOT / "tools/calibration/recipe"))
+import recipe_bundle_testing
 from recipe_conformance import load_probe_manifest
 from recipe_conformance_sources import (
     CI_SHARDS_PER_SOURCE,
@@ -17,6 +18,12 @@ from recipe_conformance_sources import (
 
 
 class RuntimeEvidenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        scratch = recipe_bundle_testing.scratch_directory()
+        cls.addClassCleanup(scratch.cleanup)
+        cls.bundles = recipe_bundle_testing.write_bundles(Path(scratch.name))
+
     def test_recipe_uses_authored_acceptance_without_hiding_observations(self):
         evaluation = {
             "results": [{"id": "stress", "matched": False, "http_status": 200}],
@@ -55,7 +62,7 @@ class RuntimeEvidenceTests(unittest.TestCase):
         self.assertTrue(any("missing" in error for error in errors))
 
     def write_planned_recipe_outputs(self, directory: Path) -> list[Path]:
-        inventories = runtime_evidence.planned_recipe_inventories()
+        inventories = runtime_evidence.planned_recipe_inventories(self.bundles)
         receipts = []
         for job in source_matrix_payload(
             inventories, CI_SHARDS_PER_SOURCE, runtime_evidence.ROOT
@@ -96,10 +103,8 @@ class RuntimeEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             receipts = self.write_planned_recipe_outputs(path)
-            self.assertTrue(
-                any(r.name.startswith("image-standalone-") for r in receipts)
-            )
-            result = runtime_evidence.recipe_evidence(path)
+            self.assertTrue(any(r.name.startswith("image-recipes-") for r in receipts))
+            result = runtime_evidence.recipe_evidence(path, self.bundles)
             self.assertEqual(collection_errors(result, "test"), [])
             self.assertEqual(len(result["artifacts"]), len(receipts))
 
@@ -108,7 +113,14 @@ class RuntimeEvidenceTests(unittest.TestCase):
             path = Path(tmp)
             self.write_planned_recipe_outputs(path)[0].unlink()
             with self.assertRaises(FileNotFoundError):
-                runtime_evidence.recipe_evidence(path)
+                runtime_evidence.recipe_evidence(path, self.bundles)
+
+    def test_recipe_evidence_fails_closed_without_the_bundles(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            self.assertRaisesRegex(FileNotFoundError, "recipe catalog"),
+        ):
+            runtime_evidence.recipe_evidence(Path(tmp), Path(tmp) / "bundles")
 
 
 if __name__ == "__main__":

@@ -180,7 +180,6 @@ func TestMergeDeployPayloadReplaceKeepsMaintainedBaseDecisionFields(t *testing.T
 	// Immutable release snapshots such as built-in/v0.4 may not parse with the current schema.
 	for _, relative := range []string{
 		"config/config.yaml",
-		"config/recipes/agent/config.yaml",
 		"src/semantic-router/pkg/config/testdata/recipes/mom-v1/config.yaml",
 	} {
 		t.Run(relative, func(t *testing.T) {

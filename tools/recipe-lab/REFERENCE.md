@@ -149,7 +149,7 @@ recipe, provider limits, active routing decisions, signal dependencies and
 supported edits. This works before a dataset is available. An existing
 hand-tuned config can serve as the first reference to reproduce. Supply other
 configs with repeated `--reference` or inspect a repository catalog with
-`--reference-library /path/to/config/recipes`. Use `--reference-entry PUBLIC CONFIG`
+`--reference-library /path/to/configs`. Use `--reference-entry PUBLIC CONFIG`
 to disambiguate a multi-entry reference. A built-in template without providers
 is listed with its selected recipe, decisions and declared model slots.
 Its `bind_reference_template_models` status means you can inspect its structure;

@@ -186,6 +186,49 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
                 ],
             )
 
+    def test_a_retired_snapshot_may_leave_the_tree_but_not_change(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary) / "repo"
+            built_in_root = repo / "config" / "recipes" / "built-in"
+            published_root = built_in_root / "v9.8"
+            published_root.mkdir(parents=True)
+            (published_root / "catalog.yaml").write_bytes(b"published\n")
+            git(repo, "init", "-q")
+            git(repo, "add", "config/recipes/built-in/v9.8")
+            git(repo, "commit", "-q", "-m", "publish snapshot")
+            git(repo, "tag", "v9.8.0")
+            published = snapshot.published_snapshots_from_git(
+                repo, built_in_root, git(repo, "rev-parse", "HEAD")
+            )
+            retired = frozenset({"v9.8"})
+
+            (published_root / "catalog.yaml").write_bytes(b"drift\n")
+            self.assertEqual(
+                snapshot.published_snapshot_errors(built_in_root, published, retired),
+                [
+                    "v9.8: release snapshot drifted from published tag v9.8.0: "
+                    "catalog.yaml"
+                ],
+            )
+
+            (published_root / "catalog.yaml").unlink()
+            published_root.rmdir()
+            self.assertEqual(
+                snapshot.published_snapshot_errors(built_in_root, published, retired),
+                [],
+            )
+            self.assertEqual(
+                snapshot.published_snapshot_errors(
+                    built_in_root, published, frozenset()
+                ),
+                [f"v9.8: missing release catalog snapshot: {published_root}"],
+            )
+
+    def test_the_mom_snapshots_are_retired_from_the_tree(self) -> None:
+        self.assertEqual(snapshot.RETIRED_SNAPSHOTS, {"v0.4", "v0.5"})
+        for retired in snapshot.RETIRED_SNAPSHOTS:
+            self.assertFalse((snapshot.BUILT_IN_ROOT / retired).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

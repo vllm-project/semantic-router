@@ -31,7 +31,6 @@ from recipe_conformance_runtime import (
 )
 from recipe_conformance_sources import (
     RECIPE_BUNDLES_SUBDIR,
-    RECIPES_REPORT_SUBDIR,
     discover_recipe_sources,
     discover_source_inventories,
     matrix_payload,
@@ -62,9 +61,9 @@ from router_calibration_support import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RECIPE_ROOT = REPO_ROOT / "config" / "recipes"
+# The routing recipes, as make recipes-bundles composes them.
+DEFAULT_RECIPE_ROOT = REPO_ROOT / RECIPE_BUNDLES_SUBDIR
 DEFAULT_REPORT_ROOT = REPO_ROOT / ".agent-harness" / "recipe-conformance"
-RECIPE_BUNDLES_ROOT = REPO_ROOT / RECIPE_BUNDLES_SUBDIR
 REQUIRED_RECIPE_FILES = frozenset(
     {"README.md", "config.yaml", "metadata.yaml", "probes.yaml", "recipe.dsl"}
 )
@@ -760,20 +759,8 @@ def command_check_cpu(args: argparse.Namespace) -> int:
     return 0
 
 
-def recipe_bundles(recipes_root: Path) -> Path | None:
-    """The recipes tree's bundles beside the default catalog, once make recipes-bundles composed them."""
-    if (
-        recipes_root.resolve() == DEFAULT_RECIPE_ROOT.resolve()
-        and RECIPE_BUNDLES_ROOT.is_dir()
-    ):
-        return RECIPE_BUNDLES_ROOT
-    return None
-
-
 def command_static_all(args: argparse.Namespace) -> int:
-    for source in discover_recipe_sources(
-        args.recipes_root, recipe_bundles(args.recipes_root)
-    ):
+    for source in discover_recipe_sources(args.recipes_root):
         source_args = argparse.Namespace(**vars(args))
         source_args.recipes_root = source.recipes_root
         source_args.output_dir = args.output_dir / source.report_subdir
@@ -783,9 +770,7 @@ def command_static_all(args: argparse.Namespace) -> int:
 
 
 def cpu_sources(args: argparse.Namespace) -> list:
-    inventories = discover_source_inventories(
-        args.recipes_root, discover_inventory, recipe_bundles(args.recipes_root)
-    )
+    inventories = discover_source_inventories(args.recipes_root, discover_inventory)
     for source_inventory in inventories:
         output_dir = args.output_dir / source_inventory.source.report_subdir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -1052,14 +1037,7 @@ def command_report(args: argparse.Namespace) -> int:
 
 def command_report_all(args: argparse.Namespace) -> int:
     result = 0
-    bundles = recipe_bundles(args.recipes_root)
-    # The report job has the inventory, not the bundles.
-    if (
-        bundles is None
-        and (args.output_dir / RECIPES_REPORT_SUBDIR / "inventory.json").is_file()
-    ):
-        bundles = RECIPE_BUNDLES_ROOT
-    for source in discover_recipe_sources(args.recipes_root, bundles):
+    for source in discover_recipe_sources(args.recipes_root):
         source_args = argparse.Namespace(**vars(args))
         source_args.output_dir = args.output_dir / source.report_subdir
         result = max(result, command_report(source_args))

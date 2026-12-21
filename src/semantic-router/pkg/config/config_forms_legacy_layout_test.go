@@ -124,12 +124,11 @@ func TestMigratedModelNamesReachTheirRecipes(t *testing.T) {
 func TestMigrateKeepsTheModelNamesAReleaseServed(t *testing.T) {
 	auto := map[string]string{"vllm-sr/auto": "default", "auto": "default", "MoM": "default"}
 	for before, want := range map[string]map[string]string{
-		"testdata/migrate_releases/v0.4.0-cli-template/before.yaml":              auto,
-		maintainedRepoPrefix + "config/recipes/built-in/v0.4/mom-v1/config.yaml": auto,
-		"testdata/migrate_releases/v0.1.0-config/before.yaml":                    auto,
-		"testdata/migrate_releases/v0.1.0-cli-template/before.yaml":              auto,
-		"testdata/migrate_releases/v0.2.0-config/before.yaml":                    auto,
-		"testdata/migrate_releases/v0.2.0-cli-template/before.yaml":              auto,
+		"testdata/migrate_releases/v0.4.0-cli-template/before.yaml": auto,
+		"testdata/migrate_releases/v0.1.0-config/before.yaml":       auto,
+		"testdata/migrate_releases/v0.1.0-cli-template/before.yaml": auto,
+		"testdata/migrate_releases/v0.2.0-config/before.yaml":       auto,
+		"testdata/migrate_releases/v0.2.0-cli-template/before.yaml": auto,
 		"testdata/migrate/invalid-value-version-default-model-names/before.yaml": {
 			"vllm-sr/auto": "default", "auto": "default", "MoM": "default", "vllm-sr/fusion": "default-fusion",
 		},

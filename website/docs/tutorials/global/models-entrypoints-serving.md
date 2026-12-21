@@ -68,8 +68,9 @@ for the supported combinations.
 Open **Routing → Recipes** and select the **Recipes** tab. A Recipe describes
 the routing logic without embedding provider URLs or credentials. Review its
 decisions and probes, or create a custom Recipe from the Signals, Projections,
-and Decisions you already maintain. The tab also lists the maintained built-in
-Recipes installed with vLLM-SR; choose **Create model** on one to publish it.
+and Decisions you already maintain. The tab also lists the routing recipes
+installed with vLLM-SR; **Set up this recipe** on one gives the
+`vllm-sr serve --recipe` command that starts its setup.
 
 ### 3. Publish a Mixture-of-Model
 
@@ -99,7 +100,7 @@ Then use an entrypoint through the standard `model` field:
 curl http://localhost:8899/v1/chat/completions \
   -H 'content-type: application/json' \
   -d '{
-    "model": "vllm-sr/mom-v1-flash",
+    "model": "company/flash",
     "messages": [
       {"role": "user", "content": "Summarize the release notes."}
     ]

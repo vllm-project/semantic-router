@@ -73,8 +73,8 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
     def test_rerun_report_cannot_reimport_a_stale_aggregate(self) -> None:
         artifacts = {
             "recipe-conformance-inventory",
-            "recipe-conformance-live-standalone-0",
             "recipe-conformance-live-recipes-0",
+            "recipe-conformance-live-recipes-1",
             "recipe-conformance-report",
         }
         selected = set()
