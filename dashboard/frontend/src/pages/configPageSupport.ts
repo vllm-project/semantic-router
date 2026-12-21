@@ -449,6 +449,7 @@ export interface AgentSignal {
     | 'cursor'
     | 'openclaw'
     | 'antigravity'
+    | 'pi'
     | 'copilot_cli'
   types?: string[]
   request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>

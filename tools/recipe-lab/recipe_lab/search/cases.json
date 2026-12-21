@@ -84,7 +84,7 @@
     "limitations": "A complete stream with finish_reason=length can still exhaust the client's output budget. In both repaired arms the production-planning task scored 1/20 checks and submitted no SQL. HTTP 200 alone does not verify stream completion.",
     "verify": "On the bound recipe compare a regularly emitting stream and a stalled stream. Record HTTP, elapsed time, finish reason, [DONE], and exact redispatches. Use the independent task grader to evaluate business completion.",
     "historical_evidence_sha256": ["97418ffef37bb49b589f4e055b3632d926c5c1b8d0f90acdd0f5b9f96fc10d3b"],
-    "sources": ["tools/recipe-lab/recipe_lab/speed_draft.py"]
+    "sources": ["recipes/tools/compose.py"]
   },
   {
     "id": "tool-window-routing-boundary",
