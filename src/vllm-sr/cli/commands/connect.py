@@ -17,8 +17,12 @@ from pathlib import Path
 import click
 import yaml
 
+from cli import harness_agy as ha
 from cli import harness_check as hk
 from cli import harness_connect as hc
+from cli import harness_dsh as hd
+from cli import harness_openclaw as hw
+from cli import harness_opencode as ho
 from cli import harness_pi as hp
 from cli import harness_requirements as hr
 from cli import harness_router_check as rc
@@ -47,13 +51,28 @@ def _own_login(harness: str) -> str | None:
     return hr.get(harness).login
 
 
-def _options(command, launch_and_vsr: bool = True):
+def _options(
+    command,
+    launch_and_vsr: bool = True,
+    launch: bool | None = None,
+    key_command: bool = True,
+):
     """The options every harness takes; without launch_and_vsr, those only Claude
     Code and Codex take are left out: Pi has no vSR plugin, and no command-line
-    setting that adds a provider for one session."""
+    setting that adds a provider for one session. launch (by default
+    launch_and_vsr) adds --launch and the harness's own arguments, without
+    --worktree and --home for a harness that takes neither; without key_command,
+    --key-command is left out for a harness with no key helper."""
+    launch = launch_and_vsr if launch is None else launch
 
     def theirs(option):
         return option if launch_and_vsr else None
+
+    def launched(option):
+        return option if launch else None
+
+    def keyed(option):
+        return option if key_command else None
 
     for option in reversed(
         [
@@ -134,7 +153,7 @@ def _options(command, launch_and_vsr: bool = True):
                 " report each step. Spends a few short model calls on your login or"
                 " key.",
             ),
-            theirs(
+            launched(
                 click.option(
                     "--launch",
                     is_flag=True,
@@ -167,19 +186,21 @@ def _options(command, launch_and_vsr: bool = True):
                     " login. Nothing is copied into it.",
                 )
             ),
-            click.option(
-                "--key-command",
-                metavar="CMD",
-                default=None,
-                help="A shell command that prints the listener's API key, in place of"
-                " --api-key-env: written as the harness's own key helper (Claude"
-                " Code's apiKeyHelper, the Codex provider's auth command, Pi's"
-                ' "!command" apiKey), which the harness runs itself: Claude Code and'
-                " Codex again every 5 minutes by default, Pi before each request."
-                " connect itself runs it only when it calls the gateway, and never"
-                " shows or writes what it prints.",
+            keyed(
+                click.option(
+                    "--key-command",
+                    metavar="CMD",
+                    default=None,
+                    help="A shell command that prints the listener's API key, in place of"
+                    " --api-key-env: written as the harness's own key helper (Claude"
+                    " Code's apiKeyHelper, the Codex provider's auth command, Pi's"
+                    ' "!command" apiKey), which the harness runs itself: Claude Code and'
+                    " Codex again every 5 minutes by default, Pi before each request."
+                    " connect itself runs it only when it calls the gateway, and never"
+                    " shows or writes what it prints.",
+                )
             ),
-            theirs(click.argument("harness_args", nargs=-1, type=click.UNPROCESSED)),
+            launched(click.argument("harness_args", nargs=-1, type=click.UNPROCESSED)),
         ]
     ):
         if option:
@@ -782,8 +803,9 @@ def status(as_json):
     """Show what connect manages for each harness now, and whether it still holds.
 
     Read from the undo records beside Claude Code's settings (user and project),
-    in the Codex home and in Pi's agent directory; the gateway gets one short
-    request per connection.
+    in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
+    configuration, each DeepSeek Harness profile and Antigravity's
+    configuration; the gateway gets one short request per connection.
     """
     env = dict(os.environ)
     cwd = Path.cwd()
@@ -794,6 +816,12 @@ def status(as_json):
         ],
         "codex": [hc.codex_home(env)],
         "pi": [hp.agent_dir(env)],
+        "opencode": [ho.config_dir(env)],
+        "openclaw": [hw.config_path(env).parent],
+        # every profile connect may have written, the default one when there is none
+        "deepseek-harness": sorted((hd.home(env) / "profiles").glob("*/"))
+        or [hd.profile_dir(env, hd.DEFAULT_PROFILE)],
+        "antigravity": [ha.config_path(env).parent],
     }
     found = []
     for harness, listed in places.items():
@@ -867,7 +895,14 @@ def _aligned(rows: list[tuple[str, str]]) -> None:
 
 def _connections(folder: Path, cwd: Path) -> list[dict]:
     try:
-        return hc.connections(folder, cwd) + hp.connections(folder)
+        return (
+            hc.connections(folder, cwd)
+            + hp.connections(folder)
+            + ho.connections(folder)
+            + hw.connections(folder)
+            + hd.connections(folder)
+            + ha.connections(folder)
+        )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise click.ClickException(
             f"cannot read {folder / hc.MANIFEST}: {exc!r}"
@@ -889,7 +924,14 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
         }
     # the file of a Codex (profile or shared config.toml) or Pi connection that
     # says where it sends
-    where = {"codex": "config.toml", "pi": "models.json"}.get(harness)
+    where = {
+        "codex": "config.toml",
+        "pi": "models.json",
+        "opencode": ho.FILE,
+        "openclaw": hw.FILE,
+        "deepseek-harness": hd.FILE,
+        "antigravity": ha.FILE,
+    }.get(harness)
     moved = [
         item["path"]
         for item in entry["files"]
@@ -911,6 +953,9 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
             "detail": f"${key_env} is not set, and {name} sends the key from it",
         }
     token = env.get(key_env) if key_env else hc.NO_KEY
+    if harness == "antigravity":
+        # agy sends the key its configuration holds, which connect wrote there
+        token = ha.stored_key(Path(entry["files"][0]["path"])) or hc.NO_KEY
     command = entry.get("key_command")
     if harness == "claude-code":
         # where to, for which model and with which key, from one read of the
@@ -964,6 +1009,10 @@ def _show_status(entry: dict) -> None:
             else "config.toml, its default"
         ),
         "pi": f"provider {entry.get('provider')}",
+        "opencode": f"provider {hc.PROVIDER}",
+        "openclaw": f"provider {hc.PROVIDER}",
+        "deepseek-harness": f"profile {entry.get('profile')}",
+        "antigravity": "gateway mode",
     }[harness]
     heading(f"{harness} ({where})")
     window = entry["context_window"]
@@ -1089,9 +1138,16 @@ def _run(
             diff = change.diff(old, change.new_text(old=old or ""), key_label)
             echo(diff or f"{change.path}: no change")
     except ValueError as exc:
+        what = (
+            "lose what it cannot read back"
+            if change.kind == "yaml-entries"
+            else "lose its comments or trailing commas"
+        )
+        kind = "plain YAML" if change.kind == "yaml-entries" else "plain JSON"
+        them = "it" if change.kind == "yaml-entries" else "them"
         raise click.ClickException(
-            f"{change.path} is not plain JSON ({exc}). connect would lose its"
-            " comments or trailing commas, so remove them or edit the file yourself."
+            f"{change.path} is not {kind} ({exc}). connect would {what}, so"
+            f" remove {them} or edit the file yourself."
         ) from exc
     _check_router(harness, doc, model)
     for note in notes:
@@ -1395,6 +1451,55 @@ def _launch(
         # Ctrl-C belongs to the harness while it runs, and a closed terminal or a
         # stop reaches it through this process, which outlives it to remove the
         # private directory
+        def forward(signum, _frame):
+            child.send_signal(signum)
+
+        handlers = {signal.SIGINT: signal.SIG_IGN, signal.SIGHUP: forward}
+        handlers[signal.SIGTERM] = forward
+        previous = {signum: signal.signal(signum, h) for signum, h in handlers.items()}
+        try:
+            code = child.wait()
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+    raise click.exceptions.Exit(code)
+
+
+def _launch_with(
+    harness, argv_for, doc, gateway, model, token, notes, dry_run, overlay, home
+) -> None:
+    """Probe the gateway, then run the harness through it in this directory, with
+    overlay over this environment carrying what its settings would, record the
+    session, and exit with its status. argv_for(private) gives the command line,
+    writing any file it names into a private directory that is removed when the
+    harness exits. Nothing of the harness's own is written."""
+    heading(f"vllm-sr connect {harness} --launch")
+    _check_router(harness, doc, model)
+    for note in notes:
+        echo(note)
+    with tempfile.TemporaryDirectory(prefix="vllm-sr-launch-") as private:
+        argv = argv_for(Path(private))
+        found = shutil.which(argv[0])
+        if found is None:
+            raise click.ClickException(f"{argv[0]} is not on PATH.")
+        echo(f"Starts: {shlex.join(argv)}")
+        if dry_run:
+            echo("Dry run: nothing was started.")
+            raise click.exceptions.Exit(0)
+        _probe_or_say_why(gateway, harness, model, token, doc, written=False)
+        session_id = overlay.get(hs.SESSION_ENV) or hs.session_id()
+        env = {**os.environ, **overlay, hs.SESSION_ENV: session_id}
+        where = hs.Workspace(Path.cwd())
+        try:
+            session = hs.record(session_id, harness, where, home, gateway, model)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(f"{exc}, so {argv[0]} was not started.") from exc
+        heading(f"Session {session_id}")
+        _aligned(hs.rows(session))
+        child = subprocess.Popen([found, *argv[1:]], cwd=where.path, env=env)
+
+        # as _launch: Ctrl-C belongs to the harness, a stop reaches it through
+        # this process, which outlives it to remove the private directory
         def forward(signum, _frame):
             child.send_signal(signum)
 

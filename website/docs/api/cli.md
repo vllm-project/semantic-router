@@ -71,8 +71,12 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr config validate`](#vllm-sr-config-validate) | Validate configuration file. |
 | [`vllm-sr config versions`](#vllm-sr-config-versions) | List the configuration history, newest first. |
 | [`vllm-sr connect`](#vllm-sr-connect) | Point an agent harness at a Router gateway (System Two). |
+| [`vllm-sr connect antigravity`](#vllm-sr-connect-antigravity) | Route Antigravity's model calls through the gateway, in the gateway mode of |
 | [`vllm-sr connect claude-code`](#vllm-sr-connect-claude-code) | Route Claude Code's model calls through the gateway. |
 | [`vllm-sr connect codex`](#vllm-sr-connect-codex) | Route Codex through the gateway, with a profile or (--app) as its default. |
+| [`vllm-sr connect deepseek-harness`](#vllm-sr-connect-deepseek-harness) | Route DeepSeek Harness's model calls through the gateway, as a provider in |
+| [`vllm-sr connect openclaw`](#vllm-sr-connect-openclaw) | Route OpenClaw's model calls through the gateway, as a provider in its |
+| [`vllm-sr connect opencode`](#vllm-sr-connect-opencode) | Route OpenCode's model calls through the gateway, as a provider in its |
 | [`vllm-sr connect pi`](#vllm-sr-connect-pi) | Route Pi's model calls through the gateway, as a provider in its models.json. |
 | [`vllm-sr connect sessions`](#vllm-sr-connect-sessions) | List the sessions --launch started and what is left of their worktrees. |
 | [`vllm-sr connect status`](#vllm-sr-connect-status) | Show what connect manages for each harness now, and whether it still holds. |
@@ -1007,6 +1011,31 @@ Point an agent harness at a Router gateway (System Two).
 | --- | --- |
 | `--help` | Show this message and exit. Default: false. |
 
+### `vllm-sr connect antigravity` {#vllm-sr-connect-antigravity}
+
+```text
+Usage: vllm-sr connect antigravity [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route Antigravity's model calls through the gateway, in the gateway mode of
+its user configuration, ~/.gemini/config/config.json.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--help` | Show this message and exit. Default: false. |
+
 ### `vllm-sr connect claude-code` {#vllm-sr-connect-claude-code}
 
 ```text
@@ -1075,6 +1104,80 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | `--delegate-edits` | With --delegate claude-code, also add a skill that hands Claude Code one task that may edit files: claude -p, which Codex asks to run outside its sandbox. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
+### `vllm-sr connect deepseek-harness` {#vllm-sr-connect-deepseek-harness}
+
+```text
+Usage: vllm-sr connect deepseek-harness [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route DeepSeek Harness's model calls through the gateway, as a provider in
+a dsh profile's patch that new sessions start on.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--profile TEXT` | The dsh profile whose patch to write: web for dsh web, headless for one-shot tasks, or one of your own.  [default: web] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect openclaw` {#vllm-sr-connect-openclaw}
+
+```text
+Usage: vllm-sr connect openclaw [OPTIONS]
+```
+
+Route OpenClaw's model calls through the gateway, as a provider in its
+openclaw.json that becomes its default model.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect opencode` {#vllm-sr-connect-opencode}
+
+```text
+Usage: vllm-sr connect opencode [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route OpenCode's model calls through the gateway, as a provider in its
+opencode.json that new sessions start on.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--help` | Show this message and exit. Default: false. |
+
 ### `vllm-sr connect pi` {#vllm-sr-connect-pi}
 
 ```text
@@ -1127,8 +1230,9 @@ Usage: vllm-sr connect status [OPTIONS]
 Show what connect manages for each harness now, and whether it still holds.
 
 Read from the undo records beside Claude Code's settings (user and project),
-in the Codex home and in Pi's agent directory; the gateway gets one short
-request per connection.
+in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
+configuration, each DeepSeek Harness profile and Antigravity's
+configuration; the gateway gets one short request per connection.
 
 | Parameter | Description |
 | --- | --- |
