@@ -111,7 +111,7 @@ export function EngineBuilder({ data, initial }) {
                     label="Request in"
                   />
                   <p className="mt-2 text-[12px] text-muted-foreground">
-                    What comes back: <a href={SITE.responseFormatDocs} className="text-accent-text hover:underline">the response format</a> in the System One API reference.
+                    What comes back: <a href={SITE.responseFormatDocs} className="text-accent-text underline underline-offset-2">the response format</a> in the System One API reference.
                   </p>
                 </>
               ) : (

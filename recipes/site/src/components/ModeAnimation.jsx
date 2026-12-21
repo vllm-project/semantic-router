@@ -8,11 +8,12 @@ import { logoSrc } from "@/lib/logos";
 // (globals.css, `.ma`): the boxes have fixed geometry, so nothing moves the page, and with reduced
 // motion it holds the first frame. Two geometries: wide, and narrow for phones.
 
+// valueX: where an answer's value starts in its row, past the widest kind ("YES/NO").
 const WIDE = {
-  w: 560, h: 232, x: [16, 180, 350], cw: [124, 124, 194], font: 11, small: 9.5, rowH: 18, models: true,
+  w: 560, h: 232, x: [16, 180, 350], cw: [124, 124, 194], font: 11, small: 9.5, rowH: 18, valueX: 58, models: true,
 };
 const NARROW = {
-  w: 340, h: 232, x: [8, 118, 232], cw: [100, 102, 100], font: 10, small: 8.5, rowH: 18, models: false,
+  w: 340, h: 232, x: [8, 118, 232], cw: [100, 102, 100], font: 10, small: 8.5, rowH: 18, valueX: 52, models: false,
 };
 
 function Lanes({ g, mode, levels, turns, engine }) {
@@ -111,7 +112,7 @@ function Lanes({ g, mode, levels, turns, engine }) {
             <rect x={cx} y={rowY(i, outTop)} width={cw} height={g.rowH} rx={g.rowH / 2} className="ma-row" />
             <rect x={cx} y={rowY(i, outTop)} width={cw} height={g.rowH} rx={g.rowH / 2} className="ma-out" style={{ "--i": i }} data-i={i} />
             <text x={cx + 10} y={rowY(i, outTop) + 12.5} className="ma-kind" style={{ fontSize: g.small - 0.5 }}>{r.kind}</text>
-            <text x={cx + 47} y={rowY(i, outTop) + 12.5} className="ma-value" style={{ fontSize: g.small + 0.5 }}>{g.models ? r.value : r.short || r.value}</text>
+            <text x={cx + g.valueX} y={rowY(i, outTop) + 12.5} className="ma-value" style={{ fontSize: g.small + 0.5 }}>{g.models ? r.value : r.short || r.value}</text>
           </g>
         ))}
       </g>
