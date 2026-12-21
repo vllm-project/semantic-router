@@ -9,14 +9,16 @@ const repositoryRoot = resolve(
   '../../..',
 )
 
-test('MoM V1 blog model series follows the packaged CLI catalog', () => {
-  const catalog = readFileSync(
-    resolve(
-      repositoryRoot,
-      'config/recipes/built-in/latest/catalog.yaml',
-    ),
-    'utf8',
-  )
+// The post describes the MoM V1 release; the built-in catalog now ships the routing recipes instead.
+const MOM_V1_MODELS = [
+  'vllm-sr/mom-v1-blend',
+  'vllm-sr/mom-v1-lite',
+  'vllm-sr/mom-v1-flash',
+  'vllm-sr/mom-v1-ultra',
+  'vllm-sr/mom-v1-vault',
+]
+
+test('MoM V1 blog model series lists the released models', () => {
   const blog = readFileSync(
     resolve(
       repositoryRoot,
@@ -25,15 +27,11 @@ test('MoM V1 blog model series follows the packaged CLI catalog', () => {
     'utf8',
   )
 
-  const modelsSection = catalog.match(/^models:\n([\s\S]*?)(?=^[a-z_]+:\n)/m)?.[1] ?? ''
-  const cliModels = [...modelsSection.matchAll(
-    /^- id: (vllm-sr\/mom-v1-[a-z-]+)$/gm,
-  )].map(match => match[1])
   const blogModels = [...blog.matchAll(
     /^\| `(vllm-sr\/mom-v1-[a-z-]+)` \|/gm,
   )].map(match => match[1])
 
-  assert.deepEqual(blogModels, cliModels)
+  assert.deepEqual(blogModels, MOM_V1_MODELS)
   assert.doesNotMatch(blog, /\bmom-v1-(?:light|halu|secu)\b/)
   assert.match(
     blog,

@@ -22,9 +22,9 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:sakana
   monogram: S
-  monochrome: true
+  monochrome: false
 conformance:
   status: unverified
 models: []

@@ -163,6 +163,8 @@ func (engine *Engine) EncodeRequest(format llmprotocol.WireFormat, request llmpr
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, serverToolDiagnostics, engine.policy.Limits.Diagnostics)
 	projected, citationDiagnostics := llmprotocol.ProjectCitationHistory(projected, format)
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, citationDiagnostics, engine.policy.Limits.Diagnostics)
+	projected, reasoningDiagnostics := llmprotocol.ProjectUnsignedReasoning(projected, format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, reasoningDiagnostics, engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(format, pair.buffered.Capabilities(), llmprotocol.RequiredCapabilities(projected)); err != nil {
 		return RequestResult{Request: projected, Envelope: envelope, Diagnostics: projectionDiagnostics}, err
 	}
@@ -251,6 +253,8 @@ func (engine *Engine) TranslateRequest(source, target llmprotocol.WireFormat, bo
 	}
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	request, projectionDiagnostics = llmprotocol.ProjectCitationHistory(request, target)
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectUnsignedReasoning(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(target, targetPair.buffered.Capabilities(), llmprotocol.RequiredCapabilities(request)); err != nil {
 		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, err
@@ -390,7 +394,7 @@ func (engine *Engine) TranslateTransportError(
 	decodePolicy := engine.policy
 	decodePolicy.UnknownFields = llmprotocol.UnknownReject
 	decodePolicy.SourcePreservation = llmprotocol.SourceDisabled
-	transportError, diagnostics, err := sourcePair.buffered.DecodeTransportError(body, decodePolicy)
+	transportError, diagnostics, err := decodeTransportError(sourcePair.buffered, body, decodePolicy)
 	if err != nil {
 		return TransportErrorResult{Diagnostics: diagnostics}, err
 	}
@@ -431,7 +435,7 @@ func (engine *Engine) DecodeTransportError(
 	decodePolicy := engine.policy
 	decodePolicy.UnknownFields = llmprotocol.UnknownReject
 	decodePolicy.SourcePreservation = llmprotocol.SourceDisabled
-	transportError, diagnostics, err := pair.buffered.DecodeTransportError(body, decodePolicy)
+	transportError, diagnostics, err := decodeTransportError(pair.buffered, body, decodePolicy)
 	if err != nil {
 		return llmprotocol.TransportError{}, diagnostics, err
 	}
