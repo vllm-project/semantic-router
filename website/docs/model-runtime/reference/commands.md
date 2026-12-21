@@ -74,7 +74,7 @@ a frontend attaches to, or for direct runtime development:
 | `--host` | `127.0.0.1` | Address to listen on. |
 | `--port` | `8100` | Port to listen on. |
 | `--uds PATH` | | Listen on a Unix socket instead of TCP. |
-| `--engine` | `auto` | Engine plugin: `auto` (the first that runs the model, native first), `native` (PyTorch), `onnxruntime` (the `onnx` extra) or `vllm` (the `vllm` extra, CUDA). |
+| `--engine` | `auto` | Engine plugin: `auto` (the first that runs the model, native first), `native` (PyTorch), `onnxruntime` (the `onnx` extra) or `vllm` (the `vllm` extra with a CUDA or ROCm gfx942 build). |
 | `--family` | detected | Force a model family plugin. |
 | `--served-model-name` | the model name | The model ID the API reports, for one `MODEL`. |
 | `--threads` | all cores | CPU threads for the process. Each graph of an ONNX Runtime model runs its own pool of up to this many threads, so set it on a large host. |
@@ -86,6 +86,7 @@ a frontend attaches to, or for direct runtime development:
 | `--batch-window-ms` | `2.0` | How long the scheduler waits after the first request to collect more, when `--max-num-seqs` is above 1. |
 | `--dtype` | `auto` | `auto` (the precision the model was published in), `float32`, `bfloat16` or `float16` (GPUs only). |
 | `--enable-shared-context`, `--no-enable-shared-context` | the family's | Compute the shared state of a multi-question decision request once. On by default for Decision 2.0 only. |
+| `--batch-invariant`, `--no-batch-invariant` | off | Answer every row the same alone or in any batch: the kernels' invariant variants where the device has them, else each row alone. Needs `--dtype auto` and no shared context. |
 | `--max-model-len` | the package's limit | Most input tokens one question of a Decision model may have, at most the package's limit; a longer question fails with `max_length_exceeded`. Decision models only. See [Engine arguments](../deploy/engine-args.md#input-limit). |
 | `--layer-yield-tokens` | `0` (off) | A batch of more tokens than this pauses between its layers, so waiting requests expected to finish first run before it continues. See [Engine arguments](../deploy/engine-args.md#layer-yields). |
 | `--max-request-bytes` | `33554432` | Largest request body. |
@@ -140,5 +141,5 @@ Each entry takes `model` (required), `revision`, `name`, `device`, `engine`,
 takes `max_scan_tokens`, its [scan budget](./http-api.md#long-inputs)) and the
 [engine arguments](../deploy/engine-args.md) `max_num_seqs`,
 `max_num_batched_tokens`, `batch_window_ms`, `dtype`,
-`enable_shared_context`, `max_model_len` and `layer_yield_tokens`; an entry that leaves one out takes the process's
+`enable_shared_context`, `max_model_len`, `layer_yield_tokens` and `batch_invariant`; an entry that leaves one out takes the process's
 command-line value. The Router writes this file for the processes it manages.

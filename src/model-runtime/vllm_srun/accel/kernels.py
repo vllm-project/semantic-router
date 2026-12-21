@@ -81,6 +81,16 @@ class KernelSet:
         """Run each named slot with the given variant where this device registers it."""
         self.variants = dict(variants)
 
+    def use_invariant(self) -> tuple[str, ...]:
+        """Run each slot with its ``INVARIANT`` variant where this device registers one; the slots without one, sorted."""
+        missing = []
+        for name, kernels in self.available.items():
+            if any(kernel.variant == INVARIANT for kernel in kernels):
+                self.variants[name] = INVARIANT
+            else:
+                missing.append(name)
+        return tuple(sorted(missing))
+
     def select(self, name: str) -> Kernel:
         candidates = self.available.get(name, [])
         for variant in dict.fromkeys((self.variants.get(name), None)):
@@ -93,7 +103,7 @@ class KernelSet:
         return self.select(name).fn
 
     def preferred(self, name: str) -> Callable:
-        """The last registered kernel of a slot, exact or not: for slots only approximate forwards run."""
+        """The last registered kernel of a slot, exact or not, of the model's variant where registered: for slots only approximate forwards run."""
         return self._preferred(name).fn
 
     def preferred_source(self, name: str) -> str | None:
@@ -105,9 +115,11 @@ class KernelSet:
 
     def _preferred(self, name: str) -> Kernel:
         candidates = self.available.get(name, [])
-        if not candidates:
-            raise KeyError(f"no kernel registered for {name!r} on {self.device}")
-        return candidates[0]
+        for variant in dict.fromkeys((self.variants.get(name), None)):
+            for kernel in candidates:
+                if kernel.variant == variant:
+                    return kernel
+        raise KeyError(f"no kernel registered for {name!r} on {self.device}")
 
     def has(self, name: str) -> bool:
         try:

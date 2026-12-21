@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
+import { copyTextWithFeedback } from '../ui'
 
 const CopyResponseButton = ({ copied, onCopy }: { copied: boolean; onCopy: () => void }) => {
   return (
@@ -24,24 +25,9 @@ export const MessageActionBar = ({ content }: { content: string }) => {
 
   const handleCopy = useCallback(async () => {
     if (!content) return
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(content)
-      } else {
-        const textArea = document.createElement('textarea')
-        textArea.value = content
-        textArea.style.position = 'fixed'
-        textArea.style.left = '-9999px'
-        document.body.appendChild(textArea)
-        textArea.select()
-        document.execCommand('copy')
-        document.body.removeChild(textArea)
-      }
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch (err) {
-      console.error('Failed to copy:', err)
-    }
+    if (!(await copyTextWithFeedback(content))) return
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
   }, [content])
 
   return (

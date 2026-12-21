@@ -10,6 +10,7 @@ listeners:
       responses: {}
       messages: {}
       images: {}
+      image_edits: {}
       speech: {}
       systemone:
         schema: vllm-sr/4.0

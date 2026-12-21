@@ -9,10 +9,11 @@ model reads a summary of it through a `systemone` rule's
 `input.session_memory`, so a question such as `continuity` can see the tasks
 before the previous instruction and how the last one went.
 
-In `mode: observe`, the only mode so far, the policy changes no routing. It
-records what each instruction's questions answered, scores what it could do
-from the step the session holds, and records that choice in Replay, for the
-rules that read the memory and for later analysis.
+In `mode: observe`, the default, the policy changes no routing. It records
+what each instruction's questions answered, scores what it could do from the
+step the session holds, and records that choice in Replay, for the rules that
+read the memory and for later analysis. In `mode: apply` it also routes each
+instruction to the step it chooses; see [Apply Mode](#apply-mode).
 
 The memory holds labels, counts and hashes. It never holds what a user wrote.
 
@@ -203,7 +204,14 @@ harness compacted it, gets a line with its labels only.
   `global.router.learning.state_store.backend: redis`, or `global.stores.redis`,
   every Router reads the memory another one wrote, under a key that is a hash
   of the session's.
-- **Store traffic.** One read per request, and one write per instruction and
+  - A request reads the store's memory, or the Router's own copy when that one
+    is later: it holds more instructions, or as many and more responses to the
+    last, as when the Router's last write to the store failed.
+  - A write that finds a later memory in the store, such as the usage of a slow
+    response after another Router served the next request, is dropped
+    (`newer_kept` in Replay), and the Router keeps the store's memory.
+- **Store traffic.** A request reads the memory once when it arrives, and each
+  update reads it again before its write: one update per instruction and one
   per response.
 
 ## The Policy in Observe Mode
@@ -240,6 +248,16 @@ matched decision's `session_policy.value_usd` when it sets one:
   cold, relative to `keep`. The harness's static prefix, its system prompt and
   tools, counts as warm: about 21,800 tokens for Claude Code and 10,000 for
   OpenClaw.
+  - A step of the held model at another effort is cold after the static
+    prefix when the model is reached over Anthropic Messages
+    (`api_format: messages`) and the Router sets the effort. Anthropic renders
+    the thinking configuration and the effort into the prompt, so a change
+    misses the cached conversation. On Claude Opus 5, Sonnet 5, Fable 5,
+    Mythos 5 and earlier models it can miss the system prompt and tools too,
+    which this cost leaves out.
+  - On any other API, or when the Router leaves the client's reasoning and
+    effort as sent, the policy counts another effort on the held model as
+    warm.
 - `latency` is the first-byte cost of the cold part.
 - `friction` is $0.02 for another model of the same API format and $0.05 for
   another format.
@@ -387,6 +405,11 @@ recorded it, with the `replay.read` permission, labels and numbers only:
   the Router did takes the one its tool trace's first step names, or
   Responses when it continues an earlier response, and otherwise the field is
   left out.
+- A session's turns are its main agent's user turns. A subagent's calls, side
+  requests (a title, compaction or probe) and Looper hops count in the turn
+  they ran in, in its `requests` and spend, and move no step, so they add no
+  switch or flap. Only a window that holds none of the main agent's calls
+  shows them as turns of their own.
 - A turn's `held_requests` counts its tool requests that protection held on
   their instruction's decision.
 - A turn's `failover`, present only when something failed over:
@@ -403,9 +426,9 @@ recorded it, with the `replay.read` permission, labels and numbers only:
     policy recorded it. A record from before the Router recorded a reason
     only shows `first_instruction`, read from its instruction number.
   - When the turn's first record has no trace of the policy: `tool_turn`
-    (protection held the request on its instruction's decision), `subagent`,
-    `side_request` (a title, compaction or probe) or `policy_off` (recorded
-    with no session policy).
+    (protection held the request on its instruction's decision), `subagent`
+    or `side_request` (a title, compaction or probe; in a window without the
+    main agent's calls) or `policy_off` (recorded with no session policy).
 - The agent runs API (`GET /api/v1/observability/replays/runs` and
   `/replays/run`) names each session's `routing_memory_ref`, its `ref` here,
   so a run links to its routing memory.

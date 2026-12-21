@@ -15,7 +15,7 @@ import (
 
 func builtinPolicyClassifier(t *testing.T, name string) *Classifier {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "recipes", "built-in", "latest", "mom-v1", "config.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", "config", "testdata", "recipes", "mom-v1", "config.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
