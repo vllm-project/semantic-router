@@ -27,8 +27,6 @@ from recipe_conformance_report import (
 from recipe_conformance_runtime import (
     bind_runtime_entrypoints,
     management_auth_bindings,
-    prepare_builtin_runtime,
-    verify_composed_policy,
     with_runtime_preview_budget,
 )
 from recipe_conformance_sources import (
@@ -825,15 +823,14 @@ def command_prepare_runtime(args: argparse.Namespace) -> int:
     authored = load_yaml_mapping(recipe_path / "config.yaml")
     manifest, _probes = load_probe_manifest(recipe_path / "probes.yaml")
     if is_portable_bundle(authored):
-        composed = prepare_builtin_runtime(
-            recipe_path, args.config, REPO_ROOT, manifest
+        raise ValueError(
+            f"{recipe_path} binds no models; live conformance runs a bundle's own"
+            " providers"
         )
-        verify_composed_policy(authored, composed, manifest)
-    else:
-        prepared = with_runtime_preview_budget(authored, manifest)
-        args.config.parent.mkdir(parents=True, exist_ok=True)
-        with args.config.open("x", encoding="utf-8") as output:
-            yaml.safe_dump(prepared, output, sort_keys=False)
+    prepared = with_runtime_preview_budget(authored, manifest)
+    args.config.parent.mkdir(parents=True, exist_ok=True)
+    with args.config.open("x", encoding="utf-8") as output:
+        yaml.safe_dump(prepared, output, sort_keys=False)
     return 0
 
 

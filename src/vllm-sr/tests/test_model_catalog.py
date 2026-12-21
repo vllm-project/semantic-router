@@ -19,15 +19,22 @@ from cli.model_catalog import (
 )
 from cli.model_catalog_export import packaged_model_catalog_document
 
-DEFAULT_MODEL = "vllm-sr/mom-v1-blend"
-LITE_MODEL = "vllm-sr/mom-v1-lite"
-FLASH_MODEL = "vllm-sr/mom-v1-flash"
+DEFAULT_MODEL = "vllm-sr/software-engineering"
+LITE_MODEL = "vllm-sr/private-assistant"
+FLASH_MODEL = "vllm-sr/research"
 CATALOG_MODELS = {
-    DEFAULT_MODEL,
-    LITE_MODEL,
-    FLASH_MODEL,
-    "vllm-sr/mom-v1-ultra",
-    "vllm-sr/mom-v1-vault",
+    f"vllm-sr/{recipe}"
+    for recipe in (
+        "business",
+        "hardware-engineering",
+        "information-technology",
+        "operations",
+        "private-assistant",
+        "research",
+        "sales-marketing",
+        "software-engineering",
+        "solutions",
+    )
 }
 CATALOG_PROTOCOLS = (
     "openai/chat-completions@1",
@@ -247,17 +254,18 @@ def test_packaged_catalog_export_is_complete_and_config_independent(
     assert all(model["verification"]["status"] == "claimed" for model in virtual_models)
 
 
-def test_packaged_mom_recipes_do_not_inject_system_prompts() -> None:
+def test_packaged_recipes_do_not_inject_system_prompts() -> None:
     packaged_root = model_catalog._model_assets_root()
-    document = yaml.safe_load(
-        packaged_root.joinpath("latest", "mom-v1", "config.yaml").read_text(
-            encoding="utf-8"
+    for asset in load_model_catalog("latest").assets.values():
+        document = yaml.safe_load(
+            packaged_root.joinpath("latest", asset["bundle"], "config.yaml").read_text(
+                encoding="utf-8"
+            )
         )
-    )
-    for recipe in document["recipes"]:
-        assert (
-            _system_prompts(recipe) == []
-        ), f"{recipe['name']} must not change the model's system prompt"
+        for recipe in document["recipes"]:
+            assert (
+                _system_prompts(recipe) == []
+            ), f"{recipe['name']} must not change the model's system prompt"
 
 
 @pytest.mark.parametrize(
@@ -348,16 +356,15 @@ def test_find_catalog_model_returns_public_binding_metadata() -> None:
     assert catalog.channel == "latest"
     assert model.id == FLASH_MODEL
     assert model.entrypoint == FLASH_MODEL
-    assert model.recipe == "speed"
+    assert model.recipe == "research"
     assert model.catalog_version == "latest"
     assert model.verification["authority"]
 
 
 def test_packaged_catalog_roles_cover_each_recipe_provider_reference() -> None:
-    for installed_version in available_catalog_versions():
-        catalog = load_model_catalog(installed_version)
+    catalog = load_model_catalog("latest")
 
-        assert {model.id for model in catalog.models} == CATALOG_MODELS
+    assert {model.id for model in catalog.models} == CATALOG_MODELS
 
 
 def test_missing_catalog_version_fails_closed() -> None:

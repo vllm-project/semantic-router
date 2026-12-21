@@ -59,19 +59,35 @@ class RuntimePreviewBudgetTest(unittest.TestCase):
         )
 
     def test_invalid_budget_does_not_write_runtime_config(self):
-        recipe = conformance.DEFAULT_RECIPE_ROOT / "built-in/latest/mom-v1"
+        manifest, probes = conformance.load_probe_manifest(
+            conformance.DEFAULT_RECIPE_ROOT / "accuracy" / "probes.yaml"
+        )
         for timeout in (0, 1201, "invalid", float("nan"), float("inf"), float("-inf")):
             with tempfile.TemporaryDirectory() as directory, self.subTest(
                 timeout=timeout
             ):
                 output = Path(directory) / "runtime/config.yaml"
-                with self.assertRaisesRegex(ValueError, "request_timeout_seconds|NaN"):
-                    runtime.prepare_builtin_runtime(
-                        recipe,
-                        output,
-                        conformance.REPO_ROOT,
-                        {"evaluation": {"request_timeout_seconds": timeout}},
-                    )
+                invalid = {
+                    **manifest,
+                    "evaluation": {
+                        **manifest.get("evaluation", {}),
+                        "request_timeout_seconds": timeout,
+                    },
+                }
+                args = argparse.Namespace(
+                    recipes_root=conformance.DEFAULT_RECIPE_ROOT,
+                    recipe="accuracy",
+                    config=output,
+                )
+                with (
+                    patch.object(
+                        conformance,
+                        "load_probe_manifest",
+                        return_value=(invalid, probes),
+                    ),
+                    self.assertRaisesRegex(ValueError, "request_timeout_seconds|NaN"),
+                ):
+                    conformance.command_prepare_runtime(args)
                 self.assertFalse(output.exists())
                 self.assertFalse(output.parent.exists())
 

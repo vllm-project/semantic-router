@@ -190,6 +190,21 @@ def test_what_is_not_an_id_or_a_link(text, error):
         rl.parse(text)
 
 
+@pytest.mark.parametrize(
+    "text, retired",
+    [
+        ("mom-v1", "mom-v1 was the MoM built-in bundle"),
+        ("mom-v1-lite", "vllm-sr/mom-v1-lite was a MoM built-in model"),
+        ("vllm-sr/mom-v1-blend", "vllm-sr/mom-v1-blend was a MoM built-in model"),
+    ],
+)
+def test_a_retired_mom_name_names_the_routing_recipes(text, retired):
+    with pytest.raises(rl.RecipeError) as found:
+        rl.parse(text)
+    assert str(found.value).startswith(retired)
+    assert "software-engineering" in str(found.value)
+
+
 def test_a_key_this_vllm_sr_does_not_read_needs_an_upgrade():
     with pytest.raises(
         rl.RecipeTooNewError, match=r"sets replicas.*pip install -U vllm-sr"

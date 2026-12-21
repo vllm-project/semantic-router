@@ -12,9 +12,9 @@ engines. Start or bind the required provider services before serving a model.
 
 ## Available model families
 
-| Family | Description | Model Card |
-| --- | --- | --- |
-| MoM V1 | Five routing policies for balance, cost, speed, accuracy, and privacy using your connected models. | [MoM V1](latest/mom-v1/README.md) |
+The latest catalog is composed from the routing recipes in [`recipes/`](../../../recipes/README.md) when
+the CLI is packaged: one virtual model per recipe, such as `vllm-sr/software-engineering`. The released
+snapshots stay here under `v0.4/` and `v0.5/`.
 
 ## Build a Mixture-of-Model
 

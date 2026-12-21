@@ -89,10 +89,9 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr optimize recipe-learning`](#vllm-sr-optimize-recipe-learning) | Analyze replay and outcomes to produce recipe-learning artifacts. |
 | [`vllm-sr recipe`](#vllm-sr-recipe) | Validate, plan, apply, inspect, export or package routing recipes. |
 | [`vllm-sr recipe apply`](#vllm-sr-recipe-apply) | Validate then compare-and-swap one recipe into the active config. |
-| [`vllm-sr recipe builtin`](#vllm-sr-recipe-builtin) | Discover, export, or bind installed Recipes without a running Router. |
+| [`vllm-sr recipe builtin`](#vllm-sr-recipe-builtin) | List or export the installed routing recipe bundles without a running Router. |
 | [`vllm-sr recipe builtin export`](#vllm-sr-recipe-builtin-export) | Export an exact five-file BUNDLE to a new directory. |
-| [`vllm-sr recipe builtin init`](#vllm-sr-recipe-builtin-init) | Bind one installed recipe to explicit models and validate the new config. |
-| [`vllm-sr recipe builtin list`](#vllm-sr-recipe-builtin-list) | List installed bundles, recipe names, and required candidate pools as JSON. |
+| [`vllm-sr recipe builtin list`](#vllm-sr-recipe-builtin-list) | List the installed bundles, their recipes and each decision's algorithm as JSON. |
 | [`vllm-sr recipe delete`](#vllm-sr-recipe-delete) | Compare-and-swap deletion of an unreferenced named recipe. |
 | [`vllm-sr recipe export`](#vllm-sr-recipe-export) | Write a recipe's configuration to a YAML file, for configuration as code. |
 | [`vllm-sr recipe get`](#vllm-sr-recipe-get) | Read one managed recipe. |
@@ -1400,7 +1399,7 @@ Validate then compare-and-swap one recipe into the active config.
 Usage: vllm-sr recipe builtin [OPTIONS] COMMAND [ARGS]...
 ```
 
-Discover, export, or bind installed Recipes without a running Router.
+List or export the installed routing recipe bundles without a running Router.
 
 | Parameter | Description |
 | --- | --- |
@@ -1421,38 +1420,13 @@ Export an exact five-file BUNDLE to a new directory.
 | `--catalog-version TEXT` | [default: latest] |
 | `--help` | Show this message and exit. Default: false. |
 
-### `vllm-sr recipe builtin init` {#vllm-sr-recipe-builtin-init}
-
-```text
-Usage: vllm-sr recipe builtin init [OPTIONS] NAME
-```
-
-Bind one installed recipe to explicit models and validate the new config.
-
-No model, endpoint, capability, or candidate pool is invented. Every recipe
-decision must meet its declared minimum_candidates before this succeeds.
-A --catalog-version made for another CLI release is refused; list and
-export still read it.
-
-| Parameter | Description |
-| --- | --- |
-| `NAME` | Required argument. Type: text. |
-| `--bundle TEXT` | Bundle from recipe builtin list.  [required] |
-| `--config FILE` | Existing canonical provider config to preserve.  [required] |
-| `--bindings FILE` | YAML mapping each decision that calls a backend to modelRefs; omit immediate responses.  [required] |
-| `--model-name TEXT` | Explicit public entrypoint name.  [required] |
-| `--exclude-decision TEXT` | Explicitly omit a named lane for an unavailable capability; creates a recipe derivative. Repeatable. May be repeated. |
-| `--output FILE` | New config path; existing files are never replaced. Keep beside --config when it references local KB assets.  [required] |
-| `--catalog-version TEXT` | [default: latest] |
-| `--help` | Show this message and exit. Default: false. |
-
 ### `vllm-sr recipe builtin list` {#vllm-sr-recipe-builtin-list}
 
 ```text
 Usage: vllm-sr recipe builtin list [OPTIONS]
 ```
 
-List installed bundles, recipe names, and required candidate pools as JSON.
+List the installed bundles, their recipes and each decision's algorithm as JSON.
 
 | Parameter | Description |
 | --- | --- |

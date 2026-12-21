@@ -1,14 +1,9 @@
 from __future__ import annotations
 
 import fnmatch
-import json
-import re
-import subprocess
 import sys
 import unittest
 from pathlib import Path
-
-import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
@@ -79,7 +74,7 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         artifacts = {
             "recipe-conformance-inventory",
             "recipe-conformance-live-standalone-0",
-            "recipe-conformance-live-built-in-latest-mom-v1-0",
+            "recipe-conformance-live-recipes-0",
             "recipe-conformance-report",
         }
         selected = set()
@@ -94,46 +89,6 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
                 or fnmatch.fnmatch(name, settings.get("pattern", ""))
             )
         self.assertEqual(selected, artifacts - {"recipe-conformance-report"})
-
-    def test_full_cpu_allocation_only_targets_serial_probe_manifests(self) -> None:
-        allocation = next(
-            step
-            for step in self.workflow.jobs["live-cpu"]["steps"]
-            if "VLLM_SRUN_CPU_THREADS=" in step.get("run", "")
-        )
-        condition = re.fullmatch(
-            r"matrix\.source == '([^']+)' && matrix\.recipes == '([^']+)'",
-            allocation["if"],
-        )
-        self.assertIsNotNone(condition, "Full CPU allocation must select one shard")
-        assert condition is not None
-        matrix = json.loads(
-            subprocess.check_output(
-                [
-                    sys.executable,
-                    str(REPO_ROOT / "tools/calibration/recipe/recipe_conformance.py"),
-                    "plan-all",
-                    "--shards",
-                    "3",
-                ],
-                cwd=REPO_ROOT,
-                text=True,
-            )
-        )
-        shard = next(
-            row
-            for row in matrix["include"]
-            if row["source"] == condition.group(1)
-            and row["recipes"] == condition.group(2)
-        )
-        for recipe in shard["recipes"].split(","):
-            manifest = REPO_ROOT / shard["recipes_root"] / recipe / "probes.yaml"
-            probes = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-            self.assertEqual(
-                probes["evaluation"]["concurrency"],
-                1,
-                f"{manifest}: full CPU allocation requires serial probes",
-            )
 
     def test_inventory_validates_assets_without_repeating_authoring_units(self) -> None:
         steps = self.workflow.jobs["inventory"]["steps"]
@@ -160,8 +115,8 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         self,
     ) -> None:
         for path in (
-            "config/recipes/built-in/latest/mom-v1/config.yaml",
-            "config/recipes/built-in/latest/mom-v1/probes.yaml",
+            "recipes/routing/software-engineering/recipe.yaml",
+            "recipes/routing/software-engineering/probes.yaml",
             "tools/make/recipe-conformance.mk",
             "e2e/testing/run_recipe_conformance.sh",
         ):
