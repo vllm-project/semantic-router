@@ -16,7 +16,7 @@ import {
   StatusLabel,
   Tooltip,
   cn,
-  toast,
+  copyTextWithFeedback,
   type Column,
   type FilterOption,
 } from '../ui'
@@ -82,8 +82,7 @@ export function RunEvents({ events }: { events?: Record<string, number> }) {
 }
 
 function copy(value: string, label: string) {
-  void navigator.clipboard?.writeText(value).catch(() => undefined)
-  toast.success(`${label} copied`, { description: value })
+  void copyTextWithFeedback(value, `${label} copied`, value)
 }
 
 function countBy<T>(rows: T[], valueOf: (row: T) => string) {

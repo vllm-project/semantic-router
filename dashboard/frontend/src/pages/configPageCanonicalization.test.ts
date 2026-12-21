@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ConfigData } from './configPageSupport'
+import { validateEntrypointForm } from './configPageEntrypointsRecipesSupport'
 import {
   canonicalizeConfigForManagerSave,
   projectCanonicalConfigForManager,
@@ -131,6 +132,35 @@ describe('manager load and save', () => {
     const view = projectCanonicalConfigForManager(original)
     expect(view.entrypoints?.[0].reasoning_effort_policy).toBe('when_client_unset')
     expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+  })
+
+  it('keeps a protected default alias and its key references when editing entrypoints', () => {
+    const original = v05Config()
+    const [protectedEntry, privateEntry] = original.entrypoints!
+    protectedEntry.client_auth = {
+      type: 'bearer_api_key',
+      api_key_envs: ['FAST_CURRENT', 'FAST_NEXT'],
+    }
+    original.entrypoints = [
+      { model_names: ['public'], recipe: 'default' },
+      protectedEntry,
+      privateEntry,
+    ]
+
+    const view = projectCanonicalConfigForManager(original)
+    expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+    view.entrypoints![1] = validateEntrypointForm(
+      { modelNames: 'vllm-sr/auto, fast-v2', recipe: 'default' },
+      view,
+      [],
+      1,
+    )
+    const saved = canonicalizeConfigForManagerSave(view)
+    expect(saved.entrypoints?.[0]).toEqual(original.entrypoints[0])
+    expect(saved.entrypoints?.[1]).toEqual({
+      ...protectedEntry,
+      model_names: ['vllm-sr/auto', 'fast-v2'],
+    })
   })
 
   it('saves the edited signals and decisions of the default recipe', () => {

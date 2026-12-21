@@ -87,6 +87,7 @@ func (builder *responseHeaderMutationBuilder) addPublicRoutingHeaders(ctx *Reque
 	builder.addString(headers.VSRSelectedReasoningEffort, ctx.dispatchReasoningEffort)
 	builder.addString(headers.VSRLadderMove, requestLadderMove(ctx))
 	builder.addString(headers.VSRTurnKind, ctx.turnKind())
+	builder.addString(headers.VSRFinishReason, refusalFinishReason(ctx))
 	builder.addString(headers.RouterReplayID, ctx.RouterReplayID)
 }
 
@@ -246,6 +247,8 @@ func normalizeProtocol(value string) string {
 		return "responses"
 	case llmprotocol.OpenAIImagesV1:
 		return "images"
+	case llmprotocol.OpenAIImageEditsV1:
+		return "image_edits"
 	case llmprotocol.OpenAISpeechV1:
 		return "speech"
 	case llmprotocol.OpenAIChatV1, "":
