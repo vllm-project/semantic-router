@@ -37,13 +37,13 @@ export function EngineBuilder({ data, initial }) {
     : <StatusBadge state={state.state}>{state.state === "unsupported" ? "Not supported" : "Not yet verified"} on {where}{state.reason ? `: ${state.reason}` : ""}</StatusBadge>;
 
   const steps = [
-    { id: "install", title: "Install vllm-sr", summary: "The CLI runs the decision model in the Router's image; nothing else is installed.", code: INSTALL },
+    { id: "install", title: "Install vllm-sr", summary: "It runs the decision model in the Router's image.", code: INSTALL },
     {
       id: "serve",
       title: `Serve ${dm.title}`,
       summary: sel.target === "kubernetes"
-        ? "It deploys the Engine with Helm in the namespace kubectl points at, with no credentials (open weights, a pinned revision)."
-        : "It needs no credentials (open weights, a pinned revision) and prints the endpoint and the model ID when it's ready.",
+        ? "It deploys the Engine with Helm in kubectl's namespace; open weights at a pinned revision, no credentials."
+        : "Open weights at a pinned revision, no credentials; it prints the endpoint and model ID when ready.",
       code: serveCommand(dm, platform, { target: sel.target, replicas: sel.replicas }),
       badge,
       views: [{ id: "curl", label: "cURL", code: `${readiness()}\n\n${examples.curl}`, note: "The readiness check, then the judgment set's request." }],
