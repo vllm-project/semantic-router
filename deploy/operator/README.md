@@ -105,23 +105,37 @@ backend.
 
 In extproc mode the Router serves ext_proc on `spec.service.grpc.targetPort`:
 the controller passes it as `-port` and uses it for the `grpc` container port
-and the probes. A `-port` in `spec.args` must match it; `$(VAR)` references are
-read with `spec.env` as the kubelet expands them, and a `-port` the controller
-cannot read (from a `valueFrom` variable or one `spec.env` does not define, or
-an argument whose flag name comes from one) is trusted to be the target port. A port the Router cannot serve,
-such as its API or metrics port, sets the `RouterPortConflict` condition and
-leaves the Pod template unchanged; the Service, Ingress and Route keep the gateway
-mode of the running Pods, and a refused first spec creates none of them.
+and the probes. A `-port` in `spec.args` must match it; `$(VAR)` references
+are read with `spec.env` as the kubelet expands them, and a `-port` the
+controller cannot read (from a `valueFrom` variable or one `spec.env` does not
+define, or an argument whose flag name comes from one) is trusted to be the
+target port. After an argument whose flag name it cannot read, the controller
+cannot see `-secure` either, so the startup and readiness probes check TCP. A
+port the Router cannot serve, such as its API or metrics port, sets the
+`RouterPortConflict` condition and leaves the Pod template unchanged; the
+Service, Ingress and Route keep the gateway mode of the running Pods, and a
+refused first spec creates none of them.
 
 The `grpc` Service port targets the named `grpc` container port, so old and new
-Pods both receive traffic while a port change rolls out. While some Pod may
-serve another port than it declares, such as Pods from an Operator release
-before this change that got `-port` through `spec.args`, or Pods whose `-port`
-the controller cannot read, it targets by number the port most ready Pods
-serve, and the other Pods get no traffic until they are replaced. After
-upgrading the Operator, let the rollout it starts finish before changing the
-port. For a `-port` the controller cannot read, every port change works this
-way, with reduced capacity during the rollout.
+Pods both receive traffic while a port change rolls out. Pods from an Operator
+release before this change declare `grpc` on 50051 whatever `-port` they got
+through `spec.args`. While such Pods run, the Service targets the port they
+serve by number, and new Pods serve that port too: the controller adds
+`-port` with it after `spec.args`, which the Router reads last. A port change
+waits until those Pods are replaced, with the `ExtProcPortChangeDeferred`
+condition set, and then rolls out. When new Pods cannot serve that port, the
+Pod template and every other change to it wait instead, reported as not
+progressing, and the condition says what to undo: the Router may not read the
+added `-port` (for example the whole flag comes from a ConfigMap; set the port
+back, with the ConfigMap, until those Pods are replaced), or the new
+`spec.args` make it the Router's API or metrics port. Switching between
+standalone and extproc while such Pods run is not supported: one Service
+target cannot reach both.
+
+Arguments after one whose flag name the controller cannot read may set any
+flag, so it leaves port collisions with the API or metrics port to the Router
+in that case instead of refusing the spec, and such CRs get TCP startup and
+readiness probes (one rollout when the Operator is upgraded).
 
 ### OpenShift Route
 

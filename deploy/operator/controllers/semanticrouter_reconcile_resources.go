@@ -30,7 +30,6 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
-	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -299,10 +298,30 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	portErr := validateRouterPorts(sr, gatewayMode)
 	updateRouterPortCondition(sr, portErr)
 	if portErr != nil {
+		// The refusal is what the status reports until the spec is fixed.
+		updateExtProcPortDeferredCondition(sr, 0, nil)
 		log.FromContext(ctx).Info("Not updating the Deployment", "reason", portErr.Error())
 		return nil
 	}
-	deployment := r.generateDeployment(sr, gatewayMode)
+	// While Pods that serve another port than they declare run, new Pods
+	// serve that port too, so one Service target reaches every ready Pod.
+	// The port change applies once those Pods are replaced.
+	spec := sr
+	deferred, err := r.deferredExtProcPort(ctx, sr, gatewayMode)
+	if err != nil {
+		return err
+	}
+	var keepErr error
+	if deferred != 0 {
+		spec, keepErr = deferExtProcPort(sr, gatewayMode, deferred)
+	}
+	updateExtProcPortDeferredCondition(sr, deferred, keepErr)
+	if keepErr != nil {
+		log.FromContext(ctx).Info("Not updating the Deployment until Pods that serve another ext_proc port are replaced",
+			"port", deferred, "reason", keepErr.Error())
+		return nil
+	}
+	deployment := r.generateDeployment(spec, gatewayMode)
 	hpaEnabled := sr.Spec.Autoscaling.Enabled != nil && *sr.Spec.Autoscaling.Enabled
 	if err := r.annotateDeploymentConfig(ctx, sr, deployment); err != nil {
 		return err
@@ -316,7 +335,7 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	podAnnotations := deployment.Spec.Template.Annotations
 
 	found := &appsv1.Deployment{}
-	err := r.Get(ctx, types.NamespacedName{Name: deployment.Name, Namespace: deployment.Namespace}, found)
+	err = r.Get(ctx, types.NamespacedName{Name: deployment.Name, Namespace: deployment.Namespace}, found)
 	if err != nil && errors.IsNotFound(err) {
 		if strategyErr := r.applyDeploymentStrategy(ctx, deployment, sr, hpaEnabled); strategyErr != nil {
 			return strategyErr
@@ -1037,27 +1056,13 @@ func (r *SemanticRouterReconciler) deleteOwnedPVCIfPresent(ctx context.Context, 
 // applyExtProcServiceTarget chooses what the grpc Service port targets.
 //
 // The named grpc container port resolves on each Pod to the port it declares,
-// so it follows each Pod while a port change rolls out, but only when every
-// Pod declares the port its Router serves. Operator releases before #8078
-// declared grpc on 50051 whatever -port the Router got, so a CR that worked
-// around that with -port in spec.args runs Pods that serve another port than
-// they declare, and a -port the Operator cannot read (valueFrom) proves
-// nothing. While a ReplicaSet runs any such Pod, the Service targets a port
-// by number instead. A number applies to every Pod, so it is the port most
-// ready Pods serve:
-//   - a ready Pod counts for the port its own args and env say it serves;
-//   - a ready Pod of the Deployment's current template whose port the
-//     Operator cannot read counts for the port the template declares: the
-//     Operator wrote it, trusting that port;
-//   - any other ready Pod whose port the Operator cannot read counts for the
-//     current numeric target, if there is one: it reached the Pod before.
-//
-// Ties go to the port the current template's Pods serve, then to the current
-// target, then to the lower port. When no ready Pod counts, the current
-// numeric target stays, else the current template's port is used. Pods that
-// serve another port than the chosen one get no traffic until they are
-// replaced; that happens while their port changes, for example when a port
-// change rolls out over Pods from before #8078.
+// so it follows each Pod while a port change rolls out, as long as every Pod
+// serves the port it declares. Operator releases before #8078 declared grpc
+// on 50051 whatever -port the Router got: a CR that worked around that with
+// -port in spec.args runs Pods that serve another port than they declare.
+// While such Pods run, the Service targets the port they serve by number,
+// and reconcileDeployment makes new Pods serve that port too (see
+// legacyExtProcPort and deferExtProcPort).
 //
 // current is the Service as it is, or nil when it does not exist yet.
 func (r *SemanticRouterReconciler) applyExtProcServiceTarget(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, svc, current *corev1.Service) error {
@@ -1065,112 +1070,213 @@ func (r *SemanticRouterReconciler) applyExtProcServiceTarget(ctx context.Context
 	if err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, deployment); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	replicaSets, err := r.deploymentReplicaSets(ctx, deployment)
+	target, err := r.legacyExtProcPort(ctx, deployment, currentExtProcTarget(current, deployment, sr))
 	if err != nil {
 		return err
 	}
-
-	// The current numeric target reached the Pods before. A Service that is
-	// recreated finds it on the Deployment, where it is recorded below.
-	currentTarget := int32(0)
-	if current != nil {
-		for _, port := range current.Spec.Ports {
-			if port.Name == "grpc" && port.TargetPort.Type == intstr.Int {
-				currentTarget = port.TargetPort.IntVal
+	if target != 0 {
+		for i := range svc.Spec.Ports {
+			if svc.Spec.Ports[i].Name == "grpc" {
+				svc.Spec.Ports[i].TargetPort = intstr.FromInt32(target)
 			}
-		}
-	} else if recorded, err := strconv.ParseInt(deployment.Annotations[extProcTargetAnnotation], 10, 32); err == nil {
-		currentTarget = int32(recorded)
-	}
-	declared, served, known, _ := podTemplateGRPCPorts(&deployment.Spec.Template)
-	newPodsPort := declared
-	if known {
-		newPodsPort = served
-	}
-
-	mismatched := false
-	readyByPort := map[int32]int32{}
-	for i := range replicaSets {
-		rs := &replicaSets[i]
-		if !replicaSetHasPods(rs) {
-			continue
-		}
-		declared, served, known, ok := podTemplateGRPCPorts(&rs.Spec.Template)
-		if !ok {
-			continue
-		}
-		if !known || served != declared {
-			mismatched = true
-		}
-		switch {
-		case rs.Status.ReadyReplicas == 0:
-			// Not in the endpoints: it does not count.
-		case known:
-			readyByPort[served] += rs.Status.ReadyReplicas
-		case equalIgnoringPodTemplateHash(&rs.Spec.Template, &deployment.Spec.Template):
-			readyByPort[declared] += rs.Status.ReadyReplicas
-		case currentTarget != 0:
-			readyByPort[currentTarget] += rs.Status.ReadyReplicas
-		}
-	}
-	if !mismatched {
-		return r.recordExtProcTarget(ctx, deployment, 0)
-	}
-
-	target := currentTarget
-	if target == 0 {
-		target = newPodsPort
-	}
-	for port, ready := range readyByPort {
-		if ready > readyByPort[target] ||
-			(ready == readyByPort[target] && preferredExtProcPort(port, target, newPodsPort, currentTarget)) {
-			target = port
-		}
-	}
-	if target == 0 {
-		return nil
-	}
-	for i := range svc.Spec.Ports {
-		if svc.Spec.Ports[i].Name == "grpc" {
-			svc.Spec.Ports[i].TargetPort = intstr.FromInt32(target)
 		}
 	}
 	return r.recordExtProcTarget(ctx, deployment, target)
 }
 
-// recordExtProcTarget records the numeric grpc Service target on the
-// Deployment's metadata, which does not roll its Pods, or clears it when the
-// Service targets the named port.
+// currentExtProcTarget is the port the grpc Service port targets by number,
+// or 0 when it targets the named port. Without a grpc Service port (the
+// Service does not exist yet, or the Router served standalone meanwhile), it
+// is what recordExtProcTarget recorded on the Deployment. A Deployment with
+// no record was last reconciled by an Operator release before #8078, whose
+// Service targeted the spec's port by number; this assumes the port did not
+// change while that Service was missing.
+func currentExtProcTarget(svc *corev1.Service, deployment *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter) int32 {
+	if svc != nil {
+		for _, port := range svc.Spec.Ports {
+			if port.Name != "grpc" {
+				continue
+			}
+			if port.TargetPort.Type == intstr.Int {
+				return port.TargetPort.IntVal
+			}
+			return 0
+		}
+	}
+	recorded, ok := deployment.Annotations[extProcTargetAnnotation]
+	if !ok {
+		port, _ := routerExtProcPort(sr)
+		return port
+	}
+	if port, err := strconv.ParseInt(recorded, 10, 32); err == nil {
+		return int32(port)
+	}
+	return 0
+}
+
+// legacyExtProcPort returns the port served by the Deployment's Pods that may
+// not serve the grpc port they declare, or 0 when there are none. Pods that
+// serve different ports cannot share one Service target, so while such Pods
+// run, even not ready ones, the Service targets their port by number and new
+// Pods serve it too. A port change waits until they are replaced. If they
+// serve several ports, as when the Operator is upgraded in the middle of a
+// rollout that changed -port in spec.args, the port most of them serve wins
+// (ready ones first, then the lower port); the others stay in the endpoints
+// and refuse its connections until they are replaced.
+func (r *SemanticRouterReconciler) legacyExtProcPort(ctx context.Context, deployment *appsv1.Deployment, currentTarget int32) (int32, error) {
+	replicaSets, err := r.deploymentReplicaSets(ctx, deployment)
+	if err != nil {
+		return 0, err
+	}
+	type count struct{ ready, pods int32 }
+	counts := map[int32]count{}
+	for i := range replicaSets {
+		rs := &replicaSets[i]
+		if !replicaSetHasPods(rs) {
+			continue
+		}
+		port, mismatched := podTemplateExtProcPort(&rs.Spec.Template, currentTarget)
+		if !mismatched {
+			continue
+		}
+		c := counts[port]
+		c.ready += rs.Status.ReadyReplicas
+		c.pods += rs.Status.Replicas
+		counts[port] = c
+	}
+	legacy := int32(0)
+	for port, c := range counts {
+		best := counts[legacy]
+		if legacy == 0 || c.ready > best.ready ||
+			(c.ready == best.ready && (c.pods > best.pods || (c.pods == best.pods && port < legacy))) {
+			legacy = port
+		}
+	}
+	return legacy, nil
+}
+
+// podTemplateExtProcPort returns the port the template's ready Pods serve
+// ext_proc on, and whether it differs from the grpc port they declare:
+//   - a readiness or startup probe on the declared port makes a Pod ready only
+//     once it serves that port;
+//   - else the Router's own args and env say which port it serves;
+//   - else, for a -port the Operator cannot read, the current numeric Service
+//     target, which reached those Pods before, or the declared port, which
+//     the Operator trusts to be the port it passed.
+//
+// A template without a grpc port serves no ext_proc and never differs.
+func podTemplateExtProcPort(template *corev1.PodTemplateSpec, currentTarget int32) (port int32, mismatched bool) {
+	declared, served, known, ok := podTemplateGRPCPorts(template)
+	switch {
+	case !ok:
+		return 0, false
+	case probesPort(&template.Spec.Containers[0], declared):
+		return declared, false
+	case known:
+		return served, served != declared
+	case currentTarget != 0:
+		return currentTarget, currentTarget != declared
+	}
+	return declared, false
+}
+
+// errUnreadableDeferredPort means the Router may not read a -port added
+// after spec.args: they stop its flag parsing earlier, or the Operator cannot
+// tell where it stops.
+var errUnreadableDeferredPort = stderrors.New("the Router may not read a -port added after spec.args")
+
+// deferExtProcPort returns the spec whose Pod template serves ext_proc on
+// port: spec.args get -port=port after them, which the Router's flag package
+// reads last, so it wins over a -port they set, readable or not. It returns
+// errUnreadableDeferredPort, or the validateRouterPorts error when the new
+// spec makes port another port of the Router.
+func deferExtProcPort(sr *vllmv1alpha1.SemanticRouter, gatewayMode string, port int32) (*vllmv1alpha1.SemanticRouter, error) {
+	deferred := sr.DeepCopy()
+	deferred.Spec.Service.GRPC.TargetPort = port
+	deferred.Spec.Args = append(slices.Clone(sr.Spec.Args), fmt.Sprintf("-port=%d", port))
+	flags := routerFlags(deferred.Spec.Args, deferred.Spec.Env)
+	if len(flags) == 0 || routerFlagsUncertain(flags) || flags[len(flags)-1].name != "port" ||
+		flags[len(flags)-1].written != strconv.Itoa(int(port)) {
+		return nil, errUnreadableDeferredPort
+	}
+	if err := validateRouterPorts(deferred, gatewayMode); err != nil {
+		return nil, err
+	}
+	return deferred, nil
+}
+
+// probesPort reports whether the container's readiness or startup probe
+// checks port, by number or as the grpc container port.
+func probesPort(container *corev1.Container, port int32) bool {
+	for _, probe := range []*corev1.Probe{container.ReadinessProbe, container.StartupProbe} {
+		if probe == nil {
+			continue
+		}
+		var target *intstr.IntOrString
+		switch {
+		case probe.GRPC != nil:
+			if probe.GRPC.Port == port {
+				return true
+			}
+		case probe.TCPSocket != nil:
+			target = &probe.TCPSocket.Port
+		case probe.HTTPGet != nil:
+			target = &probe.HTTPGet.Port
+		}
+		if target != nil && ((target.Type == intstr.Int && target.IntVal == port) ||
+			(target.Type == intstr.String && target.StrVal == "grpc")) {
+			return true
+		}
+	}
+	return false
+}
+
+// deferredExtProcPort returns the port the Pod template keeps while Pods that
+// may not serve their declared grpc port run (see legacyExtProcPort), or 0
+// when the template can use the port the spec asks for.
+func (r *SemanticRouterReconciler) deferredExtProcPort(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) (int32, error) {
+	if gatewayMode == GatewayModeStandalone {
+		return 0, nil
+	}
+	key := types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}
+	deployment := &appsv1.Deployment{}
+	if err := r.Get(ctx, key, deployment); err != nil {
+		return 0, client.IgnoreNotFound(err)
+	}
+	var current *corev1.Service
+	svc := &corev1.Service{}
+	if err := r.Get(ctx, key, svc); err == nil {
+		current = svc
+	} else if !errors.IsNotFound(err) {
+		return 0, err
+	}
+	legacy, err := r.legacyExtProcPort(ctx, deployment, currentExtProcTarget(current, deployment, sr))
+	if err != nil {
+		return 0, err
+	}
+	if want, _ := routerExtProcPort(sr); legacy == want {
+		return 0, nil
+	}
+	return legacy, nil
+}
+
+// recordExtProcTarget records the grpc Service target on the Deployment's
+// metadata, which does not roll its Pods: the port number, or "grpc" for the
+// named port (target 0).
 func (r *SemanticRouterReconciler) recordExtProcTarget(ctx context.Context, deployment *appsv1.Deployment, target int32) error {
-	value := ""
+	value := "grpc"
 	if target != 0 {
 		value = strconv.Itoa(int(target))
 	}
-	if deployment.Annotations[extProcTargetAnnotation] == value {
+	if recorded, ok := deployment.Annotations[extProcTargetAnnotation]; ok && recorded == value {
 		return nil
 	}
 	base := deployment.DeepCopy()
-	if value == "" {
-		delete(deployment.Annotations, extProcTargetAnnotation)
-	} else {
-		if deployment.Annotations == nil {
-			deployment.Annotations = map[string]string{}
-		}
-		deployment.Annotations[extProcTargetAnnotation] = value
+	if deployment.Annotations == nil {
+		deployment.Annotations = map[string]string{}
 	}
+	deployment.Annotations[extProcTargetAnnotation] = value
 	return client.IgnoreNotFound(r.Patch(ctx, deployment, client.MergeFrom(base)))
-}
-
-// preferredExtProcPort breaks a tie between two ports that as many ready Pods
-// serve: the current template's port, then the current target, then the
-// lower port, so the choice does not depend on map order.
-func preferredExtProcPort(port, other, newPodsPort, currentTarget int32) bool {
-	for _, preferred := range []int32{newPodsPort, currentTarget} {
-		if port == preferred || other == preferred {
-			return port == preferred && other != preferred
-		}
-	}
-	return port < other
 }
 
 // replicaSetHasPods reports whether the ReplicaSet still runs Pods. Clusters
@@ -1180,16 +1286,6 @@ func preferredExtProcPort(port, other, newPodsPort, currentTarget int32) bool {
 func replicaSetHasPods(rs *appsv1.ReplicaSet) bool {
 	return rs.Status.Replicas > 0 || rs.Status.ReadyReplicas > 0 ||
 		(rs.Status.TerminatingReplicas != nil && *rs.Status.TerminatingReplicas > 0)
-}
-
-// equalIgnoringPodTemplateHash reports whether a ReplicaSet runs the
-// Deployment's template, as the Deployment controller matches them: the
-// pod-template-hash label it adds is ignored.
-func equalIgnoringPodTemplateHash(rs, deployment *corev1.PodTemplateSpec) bool {
-	a, b := rs.DeepCopy(), deployment.DeepCopy()
-	delete(a.Labels, appsv1.DefaultDeploymentUniqueLabelKey)
-	delete(b.Labels, appsv1.DefaultDeploymentUniqueLabelKey)
-	return equality.Semantic.DeepEqual(a, b)
 }
 
 // podTemplateGRPCPorts returns the grpc port the template's Router container

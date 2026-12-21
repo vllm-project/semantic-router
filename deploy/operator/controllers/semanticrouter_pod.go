@@ -246,10 +246,15 @@ func routerProbeHandler(gatewayMode, path string, flags []routerFlag, extProcPor
 	}
 }
 
-// Native gRPC probes on supported clusters cannot probe TLS listeners. A
-// -secure value that does not parse, such as one from a variable the Operator
-// cannot read, counts as TLS, which keeps the TCP check.
+// Native gRPC probes on supported clusters cannot probe TLS listeners. When
+// the Operator cannot tell whether the Router gets -secure, it counts as TLS,
+// which keeps the TCP check: a -secure value that does not parse or comes
+// from a variable the Operator cannot read, or an argument whose flag name
+// it cannot read, which hides the flags after it.
 func routerUsesGRPCTLS(flags []routerFlag) bool {
+	if routerFlagsUncertain(flags) {
+		return true
+	}
 	secure, _ := routerBoolFlag(flags, "secure", false)
 	return secure
 }

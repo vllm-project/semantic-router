@@ -285,11 +285,11 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 
 // servedGatewayMode is the gateway mode whose traffic the Router's Pods serve,
 // which the status reports:
-// gatewayMode, unless reconcileDeployment refused the spec and kept the
-// running template, whose mode then counts. It is empty when the spec was
+// gatewayMode, unless reconcileDeployment kept the running template (a
+// refused port, or a port change it could not defer), whose mode then counts. It is empty when the spec was
 // refused before any Deployment existed.
 func (r *SemanticRouterReconciler) servedGatewayMode(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) (string, error) {
-	if !meta.IsStatusConditionTrue(sr.Status.Conditions, typeRouterPortConflict) {
+	if podTemplateKept(sr) == nil {
 		return gatewayMode, nil
 	}
 	deployment := &appsv1.Deployment{}
@@ -302,13 +302,25 @@ func (r *SemanticRouterReconciler) servedGatewayMode(ctx context.Context, sr *vl
 	return podTemplateGatewayMode(&deployment.Spec.Template), nil
 }
 
-// podTemplateGatewayMode is the gateway mode a Router Pod template serves: a
-// container on the inference listener port, the Router itself or the Envoy
-// sidecar of Operator releases before standalone mode, means standalone; else
-// a grpc port on the Router means extproc.
+// podTemplateGatewayMode is the gateway mode a Router Pod template serves,
+// told by port names and by which container declares them, not by port
+// number: an extproc Router may serve grpc on 8801. The Router is the first
+// container. Standalone when the Router declares the inference listener, or
+// when another container, the Envoy sidecar of Operator releases before
+// standalone mode, declares a port on 8801; else extproc when the Router
+// declares a grpc port.
 func podTemplateGatewayMode(template *corev1.PodTemplateSpec) string {
-	for i := range template.Spec.Containers {
-		for _, port := range template.Spec.Containers[i].Ports {
+	containers := template.Spec.Containers
+	if len(containers) == 0 {
+		return GatewayModeStandalone
+	}
+	for _, port := range containers[0].Ports {
+		if port.Name == DefaultListenerName {
+			return GatewayModeStandalone
+		}
+	}
+	for i := 1; i < len(containers); i++ {
+		for _, port := range containers[i].Ports {
 			if port.ContainerPort == DefaultListenerPort {
 				return GatewayModeStandalone
 			}

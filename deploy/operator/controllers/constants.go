@@ -24,6 +24,9 @@ const (
 	typeProgressingSemanticRouter = "Progressing"
 	typeModelStorageConflict      = "ModelStorageConflict"
 	typeRouterPortConflict        = "RouterPortConflict"
+	typeExtProcPortDeferred       = "ExtProcPortChangeDeferred"
+
+	reasonExtProcPodTemplateKept = "PodTemplateKept"
 )
 
 // Default values for SemanticRouter resources

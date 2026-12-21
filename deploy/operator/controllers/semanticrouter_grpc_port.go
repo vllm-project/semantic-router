@@ -17,6 +17,7 @@ limitations under the License.
 package controllers
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -55,6 +56,12 @@ type routerFlag struct {
 	// name the Operator cannot read: parsing stops there, and the Router may
 	// read any flag from it.
 	unknown bool
+}
+
+// routerFlagsUncertain reports whether flags end at an argument whose flag
+// name the Operator cannot read, so the Router may get flags it cannot see.
+func routerFlagsUncertain(flags []routerFlag) bool {
+	return slices.ContainsFunc(flags, routerFlag.isUnreadable)
 }
 
 // isUnreadable reports whether flag stands for an argument whose flag name
@@ -229,7 +236,7 @@ func describeFlagValue(flag routerFlag) string {
 // whose flag name it cannot read: that argument may set -port.
 func servedExtProcPort(container *corev1.Container) (int32, bool) {
 	flags := routerFlags(container.Args, container.Env)
-	if slices.ContainsFunc(flags, routerFlag.isUnreadable) {
+	if routerFlagsUncertain(flags) {
 		return 0, false
 	}
 	port, found, known, err := routerIntFlag(flags, "port")
@@ -298,6 +305,11 @@ func validateRouterPorts(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) er
 		return err
 	}
 	flags := routerFlags(sr.Spec.Args, sr.Spec.Env)
+	if routerFlagsUncertain(flags) {
+		// An argument whose flag name the Operator cannot read may set
+		// -enable-api, -api-port or -metrics-port: leave those to the Router.
+		return nil
+	}
 
 	// The Operator's config does not set management_api.port, so the API
 	// listens on -api-port or the Router's default. Invalid values, and values
@@ -336,11 +348,68 @@ func updateRouterPortCondition(sr *vllmv1alpha1.SemanticRouter, err error) {
 	})
 }
 
+// updateExtProcPortDeferredCondition reports a port change that waits until
+// Pods that serve deferred without declaring it are replaced. keepErr says why
+// the Pod template could not serve deferred and stays as it is, with every
+// other change to it, which reportRefusedRollout reports as not progressing.
+func updateExtProcPortDeferredCondition(sr *vllmv1alpha1.SemanticRouter, deferred int32, keepErr error) {
+	if deferred == 0 {
+		meta.RemoveStatusCondition(&sr.Status.Conditions, typeExtProcPortDeferred)
+		return
+	}
+	want, _ := routerExtProcPort(sr)
+	reason := "PodsServeUndeclaredPort"
+	message := fmt.Sprintf(
+		"Running Pods serve ext_proc on %d but declare another grpc port, as Pods from Operator releases before #8078 do. "+
+			"New Pods serve %d too, and the Service targets it by number, until those Pods are replaced; then the port moves to %d.",
+		deferred, deferred, want)
+	if keepErr != nil {
+		reason = reasonExtProcPodTemplateKept
+		legacy := fmt.Sprintf(
+			"Running Pods serve ext_proc on %d but declare another grpc port, as Pods from Operator releases before #8078 do. ",
+			deferred)
+		if errors.Is(keepErr, errUnreadableDeferredPort) {
+			message = legacy + fmt.Sprintf(
+				"New Pods cannot be made to serve %d: %s. The Pod template and every other change to it wait: "+
+					"set spec.service.grpc.targetPort, and any -port in spec.args or a ConfigMap, back to %d "+
+					"until those Pods are replaced, then move them to %d.",
+				deferred, keepErr.Error(), deferred, want)
+		} else {
+			collision, _, _ := strings.Cut(keepErr.Error(), ": choose another")
+			message = legacy + fmt.Sprintf(
+				"New Pods cannot serve %d: with the new spec.args, %s. The Pod template and every other change to it wait: "+
+					"undo the spec.args change that moved that port until those Pods are replaced.",
+				deferred, collision)
+		}
+	}
+	meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+		ObservedGeneration: sr.Generation,
+		Type:               typeExtProcPortDeferred,
+		Status:             metav1.ConditionTrue,
+		Reason:             reason,
+		Message:            message,
+	})
+}
+
+// podTemplateKept reports whether reconcileDeployment kept the running Pod
+// template instead of the spec: a refused port, or a port change that could
+// not be deferred.
+func podTemplateKept(sr *vllmv1alpha1.SemanticRouter) *metav1.Condition {
+	if conflict := meta.FindStatusCondition(sr.Status.Conditions, typeRouterPortConflict); conflict != nil && conflict.Status == metav1.ConditionTrue {
+		return conflict
+	}
+	if deferred := meta.FindStatusCondition(sr.Status.Conditions, typeExtProcPortDeferred); deferred != nil &&
+		deferred.Status == metav1.ConditionTrue && deferred.Reason == reasonExtProcPodTemplateKept {
+		return deferred
+	}
+	return nil
+}
+
 // reportRefusedRollout keeps a refused generation from reading as rolled out:
 // the running Pods may still be Available, but they run the previous spec.
 func reportRefusedRollout(sr *vllmv1alpha1.SemanticRouter) {
-	conflict := meta.FindStatusCondition(sr.Status.Conditions, typeRouterPortConflict)
-	if conflict == nil || conflict.Status != metav1.ConditionTrue {
+	kept := podTemplateKept(sr)
+	if kept == nil {
 		return
 	}
 	if sr.Status.Phase == "Running" {
@@ -350,7 +419,7 @@ func reportRefusedRollout(sr *vllmv1alpha1.SemanticRouter) {
 		ObservedGeneration: sr.Generation,
 		Type:               typeProgressingSemanticRouter,
 		Status:             metav1.ConditionFalse,
-		Reason:             "RouterPortConflict",
-		Message:            conflict.Message,
+		Reason:             kept.Type,
+		Message:            kept.Message,
 	})
 }

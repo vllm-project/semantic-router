@@ -629,3 +629,58 @@ func TestReadablePortBeforeUnreadableArgument(t *testing.T) {
 		t.Fatalf("validateRouterPorts() = %v, want the -port conflict", err)
 	}
 }
+
+// An argument whose flag name comes from a variable the Operator cannot read
+// hides the flags after it, -secure included: the startup and readiness
+// probes then check TCP, which works with and without TLS.
+func TestProbesCheckTCPWhenFlagsAfterUnreadableArgument(t *testing.T) {
+	fromConfigMap := []corev1.EnvVar{{Name: "PORT_FLAG", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "router-flags"}, Key: "port"},
+	}}}
+	r := &SemanticRouterReconciler{}
+	for name, test := range map[string]struct {
+		args    []string
+		env     []corev1.EnvVar
+		wantTCP bool
+	}{
+		"plaintext":                     {wantTCP: false},
+		"-secure":                       {args: []string{"-secure"}, wantTCP: true},
+		"unreadable flag, then -secure": {args: []string{"$(PORT_FLAG)", "-secure"}, env: fromConfigMap, wantTCP: true},
+		"unreadable flag alone":         {args: []string{"$(PORT_FLAG)"}, env: fromConfigMap, wantTCP: true},
+		"-port, then unreadable flag":   {args: []string{"-port=50051", "$(PORT_FLAG)"}, env: fromConfigMap, wantTCP: true},
+	} {
+		sr := extProcRouter(vllmv1alpha1.PortSpec{}, test.args...)
+		sr.Spec.Env = test.env
+		c := r.generateContainers(sr, GatewayModeIntegration)[0]
+		for probeName, probe := range map[string]*corev1.Probe{"startup": c.StartupProbe, "readiness": c.ReadinessProbe} {
+			if gotTCP := probe.TCPSocket != nil; gotTCP != test.wantTCP || (!gotTCP && probe.GRPC == nil) {
+				t.Errorf("%s: %s probe = %+v, want TCP %v", name, probeName, probe.ProbeHandler, test.wantTCP)
+			}
+			if gotTCP := probe.TCPSocket != nil; gotTCP && probe.TCPSocket.Port.IntVal != DefaultGRPCPort {
+				t.Errorf("%s: %s probe checks %v, want %d", name, probeName, probe.TCPSocket.Port, DefaultGRPCPort)
+			}
+		}
+	}
+}
+
+// Flags after an unreadable argument may move the management API or turn it
+// off, so a target port that collides with the API port the Operator sees is
+// left for the Router to report instead of refused.
+func TestUnreadableArgumentLeavesAPICollisionToRouter(t *testing.T) {
+	env := []corev1.EnvVar{{Name: "EXTRA", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "router-flags"}, Key: "extra"},
+	}}}
+	sr := extProcRouter(vllmv1alpha1.PortSpec{TargetPort: DefaultAPIPort}, "$(EXTRA)", "-enable-api=false")
+	sr.Spec.Env = env
+	if err := validateRouterPorts(sr, GatewayModeIntegration); err != nil {
+		t.Fatalf("validateRouterPorts() = %v, want nil", err)
+	}
+	sr.Spec.Args = []string{"-enable-api=false", "$(EXTRA)"}
+	if err := validateRouterPorts(sr, GatewayModeIntegration); err != nil {
+		t.Fatalf("validateRouterPorts() = %v, want nil", err)
+	}
+	sr.Spec.Env, sr.Spec.Args = nil, nil
+	if err := validateRouterPorts(sr, GatewayModeIntegration); err == nil {
+		t.Fatal("validateRouterPorts() = nil for the API port, want an error")
+	}
+}

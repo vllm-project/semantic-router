@@ -20,6 +20,8 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -49,6 +51,12 @@ type rolloutCluster struct {
 	cl  client.Client
 	r   *SemanticRouterReconciler
 	key types.NamespacedName
+	// configMap holds the values valueFrom variables get, as the kubelet
+	// reads them when a Pod starts.
+	configMap map[string]string
+	// serves is the port each ReplicaSet's Pods serve ext_proc on, worked
+	// out when the ReplicaSet is created, without the Operator's code.
+	serves map[string]int32
 }
 
 func newRolloutCluster(t *testing.T, sr *vllmv1alpha1.SemanticRouter, objects ...client.Object) *rolloutCluster {
@@ -64,8 +72,9 @@ func newRolloutCluster(t *testing.T, sr *vllmv1alpha1.SemanticRouter, objects ..
 		Build()
 	return &rolloutCluster{
 		t: t, ctx: context.Background(), cl: cl,
-		r:   &SemanticRouterReconciler{Client: cl, Scheme: s},
-		key: types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace},
+		r:         &SemanticRouterReconciler{Client: cl, Scheme: s},
+		key:       types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace},
+		configMap: map[string]string{}, serves: map[string]int32{},
 	}
 }
 
@@ -144,6 +153,135 @@ func (c *rolloutCluster) expectGRPCTarget(step string, want intstr.IntOrString) 
 	if got := c.grpcTarget(); got != want {
 		c.t.Fatalf("%s: grpc Service targetPort = %v, want %v", step, got, want)
 	}
+	c.expectReadyPodsServeTarget(step)
+}
+
+// expectReadyPodsServeTarget checks that every ready Pod the Service selects
+// serves ext_proc on the port the grpc targetPort resolves to for it: the
+// number, or the Pod's own grpc container port.
+func (c *rolloutCluster) expectReadyPodsServeTarget(step string) {
+	c.t.Helper()
+	target := c.grpcTarget()
+	replicaSets := &appsv1.ReplicaSetList{}
+	if err := c.cl.List(c.ctx, replicaSets, client.InNamespace(c.key.Namespace)); err != nil {
+		c.t.Fatal(err)
+	}
+	for _, rs := range replicaSets.Items {
+		if rs.Status.ReadyReplicas == 0 {
+			continue
+		}
+		resolved := target.IntVal
+		if target.Type == intstr.String {
+			resolved = 0
+			for _, port := range rs.Spec.Template.Spec.Containers[0].Ports {
+				if port.Name == target.StrVal {
+					resolved = port.ContainerPort
+				}
+			}
+		}
+		serves, ok := c.serves[rs.Name]
+		if !ok {
+			// Created with the cluster: the Pods started with c.configMap
+			// as the test set it first.
+			serves = c.podServes(&rs.Spec.Template)
+			c.serves[rs.Name] = serves
+		}
+		if resolved != serves {
+			c.t.Fatalf("%s: %d ready Pods of %s serve ext_proc on %d, but the grpc Service port sends them to %d",
+				step, rs.Status.ReadyReplicas, rs.Name, serves, resolved)
+		}
+	}
+}
+
+// podServes is the port a Router Pod of template serves ext_proc on, worked
+// out the simple way: expand $(VAR) with the container's env and
+// c.configMap, then read flags as Go's flag package does (it stops at "--"
+// and at the first non-flag argument, and a bool flag takes a value only as
+// -name=value); the last -port wins, else 50051. A template without a grpc
+// port (standalone) serves no ext_proc: 0.
+func (c *rolloutCluster) podServes(template *corev1.PodTemplateSpec) int32 {
+	container := template.Spec.Containers[0]
+	grpc := false
+	for _, port := range container.Ports {
+		grpc = grpc || port.Name == "grpc"
+	}
+	if !grpc {
+		return 0
+	}
+	values := map[string]string{}
+	for _, v := range container.Env {
+		if v.ValueFrom != nil {
+			values[v.Name] = c.configMap[v.Name]
+		} else {
+			values[v.Name] = v.Value
+		}
+	}
+	args := make([]string, len(container.Args))
+	for i, arg := range container.Args {
+		for name, value := range values {
+			arg = strings.ReplaceAll(arg, "$("+name+")", value)
+		}
+		args[i] = arg
+	}
+	boolFlags := map[string]bool{
+		"secure": true, "enable-api": true, "management-remote-exposure": true,
+		"download-only": true, "validate-config": true, "migrate-config": true,
+	}
+	served := DefaultGRPCPort
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		if !hasValue && !boolFlags[name] && i+1 < len(args) {
+			i++
+			value = args[i]
+		}
+		if name != "port" {
+			continue
+		}
+		port, err := strconv.ParseInt(value, 10, 32)
+		if err != nil {
+			c.t.Fatalf("test Pod template has -port=%q", value)
+		}
+		served = int32(port)
+	}
+	return served
+}
+
+// probedReady is how many of ready Pods the kubelet reports ready: none,
+// when a readiness or startup probe checks a grpc port they do not serve.
+func probedReady(template *corev1.PodTemplateSpec, serves, ready int32) int32 {
+	container := template.Spec.Containers[0]
+	declared := int32(0)
+	for _, port := range container.Ports {
+		if port.Name == "grpc" {
+			declared = port.ContainerPort
+		}
+	}
+	for _, probe := range []*corev1.Probe{container.ReadinessProbe, container.StartupProbe} {
+		if probe == nil {
+			continue
+		}
+		port := int32(0)
+		switch {
+		case probe.GRPC != nil:
+			port = probe.GRPC.Port
+		case probe.TCPSocket != nil && probe.TCPSocket.Port.Type == intstr.String:
+			port = declared
+		case probe.TCPSocket != nil:
+			port = probe.TCPSocket.Port.IntVal
+		case probe.HTTPGet != nil && probe.HTTPGet.Port.Type == intstr.Int:
+			port = probe.HTTPGet.Port.IntVal
+		default:
+			continue
+		}
+		if port != serves {
+			return 0
+		}
+	}
+	return ready
 }
 
 // startReplicaSet creates a ReplicaSet of the Deployment's current Pod
@@ -168,6 +306,7 @@ func (c *rolloutCluster) createReplicaSet(deployment *appsv1.Deployment, name st
 	if err := c.cl.Create(c.ctx, rs); err != nil {
 		c.t.Fatal(err)
 	}
+	c.serves[name] = c.podServes(&template)
 	c.scaleReplicaSet(name, replicas, ready)
 }
 
@@ -182,6 +321,10 @@ func (c *rolloutCluster) scaleReplicaSet(name string, replicas, ready int32) {
 	if err := c.cl.Update(c.ctx, rs); err != nil {
 		c.t.Fatal(err)
 	}
+	if _, ok := c.serves[name]; !ok {
+		c.serves[name] = c.podServes(&rs.Spec.Template)
+	}
+	ready = probedReady(&rs.Spec.Template, c.serves[name], ready)
 	rs.Status = appsv1.ReplicaSetStatus{Replicas: replicas, ReadyReplicas: ready, AvailableReplicas: ready}
 	if err := c.cl.Status().Update(c.ctx, rs); err != nil {
 		c.t.Fatal(err)
@@ -239,46 +382,82 @@ func legacyRouterObjectsWithPods(t *testing.T, sr *vllmv1alpha1.SemanticRouter, 
 }
 
 // A CR that worked around #8078 with -port=50061 in spec.args runs Pods that
-// serve 50061 but declare grpc on 50051. Its Service keeps a numeric target
-// that ready Pods serve through every step of an upgrade that also moves the
-// port, Service recreation included, and only targets the named port once
-// every Pod declares the port it serves.
-func TestGRPCServiceTargetThroughLegacyUpgradeAndPortChange(t *testing.T) {
-	sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, nil, "-port=50061")
-	c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+// serve 50061 but declare grpc on 50051. A port change while they run waits:
+// new Pods keep serving 50061 and the Service targets it by number, through
+// Service recreation, until the legacy Pods are gone; then the port moves
+// under the named target. Every step checks that each ready Pod serves the
+// port the Service sends it to.
+func TestPortChangeWaitsForLegacyPods(t *testing.T) {
+	for _, probes := range []bool{true, false} {
+		t.Run(map[bool]string{true: "probes on", false: "probes off"}[probes], func(t *testing.T) {
+			sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, nil, "-port=50061")
+			if !probes {
+				sr.Spec.StartupProbe, sr.Spec.LivenessProbe, sr.Spec.ReadinessProbe = nil, nil, nil
+			}
+			c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
 
-	c.reconcile()
-	c.expectGRPCTarget("the upgraded Operator, before any new Pod", intstr.FromInt32(50061))
+			c.reconcile()
+			c.expectGRPCTarget("the upgraded Operator, before any new Pod", intstr.FromInt32(50061))
 
-	// The user moves the port and drops the workaround while only the legacy
-	// Pod is ready.
-	c.edit(func(sr *vllmv1alpha1.SemanticRouter) {
-		sr.Spec.Service.GRPC.TargetPort = 50071
-		sr.Spec.Args = nil
-	})
-	c.reconcile()
-	c.reconcile()
-	c.expectGRPCTarget("port change, no new Pod yet", intstr.FromInt32(50061))
-	if args := c.deployment().Spec.Template.Spec.Containers[0].Args; !slices.Contains(args, "-port=50071") {
-		t.Fatalf("Deployment args = %v, want -port=50071", args)
+			// The user moves the port and drops the workaround while only the
+			// legacy Pod is ready.
+			c.edit(func(sr *vllmv1alpha1.SemanticRouter) {
+				sr.Spec.Service.GRPC.TargetPort = 50071
+				sr.Spec.Args = nil
+			})
+			c.reconcile()
+			c.reconcile()
+			c.expectGRPCTarget("port change, no new Pod yet", intstr.FromInt32(50061))
+			c.expectTemplatePort("port change deferred", 50061)
+			if !meta.IsStatusConditionTrue(c.router().Status.Conditions, typeExtProcPortDeferred) {
+				t.Fatalf("conditions = %+v, want %s", c.router().Status.Conditions, typeExtProcPortDeferred)
+			}
+
+			c.startReplicaSet("router-new", 1, 0)
+			c.reconcile()
+			c.expectGRPCTarget("new Pod not ready", intstr.FromInt32(50061))
+
+			// A Service recreated now must not resolve grpc to 50051 on the
+			// legacy Pod.
+			c.deleteService()
+			c.reconcile()
+			c.expectGRPCTarget("Service recreated while only the legacy Pod is ready", intstr.FromInt32(50061))
+
+			c.scaleReplicaSet("router-new", 1, 1)
+			c.reconcile()
+			c.expectGRPCTarget("new Pod ready, legacy Pod still running", intstr.FromInt32(50061))
+			c.expectTemplatePort("legacy Pod still running", 50061)
+
+			c.scaleReplicaSet("router-legacy", 0, 0)
+			c.reconcile()
+			c.expectGRPCTarget("legacy Pod gone", intstr.FromString("grpc"))
+			c.expectTemplatePort("legacy Pod gone", 50071)
+			if meta.FindStatusCondition(c.router().Status.Conditions, typeExtProcPortDeferred) != nil {
+				t.Fatalf("%s stayed after the legacy Pods were gone", typeExtProcPortDeferred)
+			}
+
+			c.startReplicaSet("router-next", 1, 0)
+			c.reconcile()
+			c.expectGRPCTarget("port change, new Pod not ready", intstr.FromString("grpc"))
+			c.scaleReplicaSet("router-next", 1, 1)
+			c.reconcile()
+			c.expectGRPCTarget("port change, both Pods ready", intstr.FromString("grpc"))
+			c.scaleReplicaSet("router-new", 0, 0)
+			c.reconcile()
+			c.expectGRPCTarget("port change complete", intstr.FromString("grpc"))
+		})
 	}
+}
 
-	c.startReplicaSet("router-new", 1, 0)
-	c.reconcile()
-	c.expectGRPCTarget("new Pod not ready", intstr.FromInt32(50061))
-
-	// A Service recreated now must not resolve grpc to 50051 on the legacy Pod.
-	c.deleteService()
-	c.reconcile()
-	c.expectGRPCTarget("Service recreated while only the legacy Pod is ready", intstr.FromInt32(50061))
-
-	c.scaleReplicaSet("router-new", 1, 1)
-	c.reconcile()
-	c.expectGRPCTarget("new Pod ready, legacy Pod still running", intstr.FromInt32(50071))
-
-	c.scaleReplicaSet("router-legacy", 0, 0)
-	c.reconcile()
-	c.expectGRPCTarget("rollout complete", intstr.FromString("grpc"))
+// expectTemplatePort checks the ext_proc port of the Deployment's Pod
+// template: the grpc container port and the port its Router serves.
+func (c *rolloutCluster) expectTemplatePort(step string, want int32) {
+	c.t.Helper()
+	template := &c.deployment().Spec.Template
+	declared, _, _, _ := podTemplateGRPCPorts(template)
+	if serves := c.podServes(template); declared != want || serves != want {
+		c.t.Fatalf("%s: Pod template declares grpc %d and serves %d, want %d", step, declared, serves, want)
+	}
 }
 
 // The same workaround through a variable spec.env sets literally.
@@ -297,27 +476,27 @@ func TestGRPCServiceTargetThroughLegacyUpgradeWithEnvPort(t *testing.T) {
 	c.expectGRPCTarget("rollout complete", intstr.FromString("grpc"))
 }
 
-// When the whole -port flag comes from a ConfigMap, the Operator cannot tell
-// which port any Pod serves. The Service keeps the numeric target that works,
-// through the upgrade, after it, and when it is recreated.
+// When the whole -port flag comes from a ConfigMap, legacy Pods serve the
+// port the Service targeted before the upgrade, and the Service keeps it
+// until they are gone, Service recreation included. Pods of the new template
+// declare the target port the Operator trusts the ConfigMap to set, so a
+// later port change, with the ConfigMap updated, follows the named port.
 func TestGRPCServiceTargetKeepsWorkingPortForFlagFromValueFrom(t *testing.T) {
 	env := []corev1.EnvVar{{Name: "PORT_FLAG", ValueFrom: &corev1.EnvVarSource{
 		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "router-flags"}, Key: "port"},
 	}}}
 	sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, env, "$(PORT_FLAG)")
 	c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+	c.configMap["PORT_FLAG"] = "-port=50061"
 
 	c.reconcile()
 	c.expectGRPCTarget("legacy Pod ready", intstr.FromInt32(50061))
+	c.deleteService()
+	c.reconcile()
+	c.expectGRPCTarget("Service recreated, legacy Pod ready", intstr.FromInt32(50061))
 	c.startReplicaSet("router-new", 1, 1)
 	c.reconcile()
 	c.expectGRPCTarget("both Pods ready", intstr.FromInt32(50061))
-	c.scaleReplicaSet("router-legacy", 0, 0)
-	c.reconcile()
-	c.expectGRPCTarget("rollout complete", intstr.FromInt32(50061))
-	c.deleteService()
-	c.reconcile()
-	c.expectGRPCTarget("Service recreated", intstr.FromInt32(50061))
 
 	// The Operator still passes the target port ahead of spec.args, so the
 	// Router serves it unless the ConfigMap sets another -port.
@@ -326,25 +505,28 @@ func TestGRPCServiceTargetKeepsWorkingPortForFlagFromValueFrom(t *testing.T) {
 		t.Fatalf("Deployment args = %v, want %v", args, want)
 	}
 
-	// A later port change follows the new Pods, which the Operator generated
-	// for the target port it trusts, once they are as many as the old ones.
+	c.scaleReplicaSet("router-legacy", 0, 0)
+	c.reconcile()
+	c.expectGRPCTarget("rollout complete", intstr.FromString("grpc"))
+
+	c.configMap["PORT_FLAG"] = "-port=50071"
 	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = 50071 })
 	c.reconcile()
 	c.startReplicaSet("router-next", 1, 0)
 	c.reconcile()
-	c.expectGRPCTarget("port change, new Pod not ready", intstr.FromInt32(50061))
+	c.expectGRPCTarget("port change, new Pod not ready", intstr.FromString("grpc"))
 	c.scaleReplicaSet("router-next", 1, 1)
 	c.reconcile()
-	c.expectGRPCTarget("port change, both Pods ready", intstr.FromInt32(50071))
+	c.expectGRPCTarget("port change, both Pods ready", intstr.FromString("grpc"))
 	c.scaleReplicaSet("router-new", 0, 0)
 	c.reconcile()
-	c.expectGRPCTarget("port change complete", intstr.FromInt32(50071))
+	c.expectGRPCTarget("port change complete", intstr.FromString("grpc"))
 }
 
-// A numeric target reaches every Pod, so with several replicas it stays on
-// the port most ready Pods serve while a port change rolls out over legacy
-// Pods, and moves once the new Pods are as many.
-func TestGRPCServiceTargetFollowsMostReadyPods(t *testing.T) {
+// With several replicas, the 2 legacy / 2 new step of a rollout sends every
+// connection to a Pod that serves its target: the new Pods serve the
+// legacy port too until the legacy Pods are gone.
+func TestPortChangeWaitsForLegacyPodsWithReplicas(t *testing.T) {
 	sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, nil, "-port=50061")
 	c := newRolloutCluster(t, sr, legacyRouterObjectsWithPods(t, sr, 3)...)
 	c.reconcile()
@@ -359,14 +541,149 @@ func TestGRPCServiceTargetFollowsMostReadyPods(t *testing.T) {
 	c.scaleReplicaSet("router-legacy", 2, 2)
 	c.scaleReplicaSet("router-new", 2, 2)
 	c.reconcile()
-	c.expectGRPCTarget("2 legacy and 2 new Pods ready", intstr.FromInt32(50071))
+	c.expectGRPCTarget("2 legacy and 2 new Pods ready", intstr.FromInt32(50061))
 	c.scaleReplicaSet("router-legacy", 1, 1)
 	c.scaleReplicaSet("router-new", 3, 3)
 	c.reconcile()
-	c.expectGRPCTarget("1 legacy and 3 new Pods ready", intstr.FromInt32(50071))
+	c.expectGRPCTarget("1 legacy and 3 new Pods ready", intstr.FromInt32(50061))
 	c.scaleReplicaSet("router-legacy", 0, 0)
 	c.reconcile()
-	c.expectGRPCTarget("rollout complete", intstr.FromString("grpc"))
+	c.expectGRPCTarget("legacy Pods gone", intstr.FromString("grpc"))
+	c.expectTemplatePort("legacy Pods gone", 50071)
+	c.startReplicaSet("router-next", 2, 2)
+	c.scaleReplicaSet("router-new", 1, 1)
+	c.reconcile()
+	c.expectGRPCTarget("port change rolling out", intstr.FromString("grpc"))
+}
+
+// A -port in spec.args that moves the port while legacy Pods run waits too:
+// the Operator adds -port with the legacy port after spec.args, which the
+// Router reads last. The same holds for a -port from a ConfigMap, whatever
+// the ConfigMap says.
+func TestPortChangeInArgsWaitsForLegacyPods(t *testing.T) {
+	fromConfigMap := []corev1.EnvVar{{Name: "P", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "ports"}, Key: "router"},
+	}}}
+	for name, test := range map[string]struct {
+		args   []string
+		env    []corev1.EnvVar
+		probes bool
+	}{
+		"-port in spec.args":                {args: []string{"-port=50071"}, probes: true},
+		"-port from a ConfigMap":            {args: []string{"-port=$(P)"}, env: fromConfigMap, probes: true},
+		"-port from a ConfigMap, no probes": {args: []string{"-port=$(P)"}, env: fromConfigMap},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, nil, "-port=50061")
+			if !test.probes {
+				sr.Spec.StartupProbe, sr.Spec.LivenessProbe, sr.Spec.ReadinessProbe = nil, nil, nil
+			}
+			c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+			c.reconcile()
+			c.configMap["P"] = "50071"
+			c.edit(func(sr *vllmv1alpha1.SemanticRouter) {
+				sr.Spec.Service.GRPC.TargetPort = 50071
+				sr.Spec.Args, sr.Spec.Env = test.args, test.env
+			})
+			c.reconcile()
+			c.expectTemplatePort("port change deferred", 50061)
+			c.expectGRPCTarget("port change deferred, legacy Pod ready", intstr.FromInt32(50061))
+			if got := c.router().Status.Phase; got == "Progressing" {
+				t.Fatalf("status.phase = %q for a deferred port change that rolls out", got)
+			}
+			c.startReplicaSet("router-new", 1, 1)
+			c.reconcile()
+			c.expectGRPCTarget("new Pod ready", intstr.FromInt32(50061))
+			c.scaleReplicaSet("router-legacy", 0, 0)
+			c.reconcile()
+			c.expectTemplatePort("legacy Pod gone", 50071)
+			c.expectGRPCTarget("legacy Pod gone", intstr.FromString("grpc"))
+			c.startReplicaSet("router-next", 1, 1)
+			c.reconcile()
+			c.expectGRPCTarget("port change rolling out", intstr.FromString("grpc"))
+		})
+	}
+}
+
+// When the Router may not read a -port added after spec.args, here because
+// the whole flag comes from a ConfigMap, new Pods cannot be made to serve the
+// legacy port. The running template stays, reported as not progressing, and
+// the Service keeps the port the running Pods serve. Setting the port back
+// lets the rollout finish; the port change then applies.
+func TestPortChangeKeepsTemplateWhenFlagsUnreadable(t *testing.T) {
+	fromConfigMap := []corev1.EnvVar{{Name: "PORT_FLAG", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "flags"}, Key: "port"},
+	}}}
+	sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, fromConfigMap, "$(PORT_FLAG)")
+	c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+	c.configMap["PORT_FLAG"] = "-port=50061"
+	c.reconcile()
+	c.expectGRPCTarget("legacy Pod ready", intstr.FromInt32(50061))
+	before := c.deployment().Spec
+
+	c.configMap["PORT_FLAG"] = "-port=50071"
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = 50071 })
+	c.reconcile()
+	if got := c.deployment().Spec; !reflect.DeepEqual(got, before) {
+		t.Fatalf("Deployment args = %v, want the running template kept", got.Template.Spec.Containers[0].Args)
+	}
+	router := c.router()
+	deferred := meta.FindStatusCondition(router.Status.Conditions, typeExtProcPortDeferred)
+	if deferred == nil || deferred.Reason != reasonExtProcPodTemplateKept || !strings.Contains(deferred.Message, "and any -port in spec.args or a ConfigMap, back to 50061") {
+		t.Fatalf("%s = %+v, want the template kept and the way out", typeExtProcPortDeferred, deferred)
+	}
+	if progressing := meta.FindStatusCondition(router.Status.Conditions, typeProgressingSemanticRouter); progressing == nil ||
+		progressing.Status != metav1.ConditionFalse || router.Status.Phase == "Running" {
+		t.Fatalf("phase %q, Progressing %+v, want the kept template reported as not progressing", router.Status.Phase, progressing)
+	}
+	c.expectGRPCTarget("port change kept", intstr.FromInt32(50061))
+
+	c.configMap["PORT_FLAG"] = "-port=50061"
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = 50061 })
+	c.reconcile()
+	if meta.FindStatusCondition(c.router().Status.Conditions, typeExtProcPortDeferred) != nil {
+		t.Fatalf("%s stayed after the port was set back", typeExtProcPortDeferred)
+	}
+	c.startReplicaSet("router-new", 1, 1)
+	c.scaleReplicaSet("router-legacy", 0, 0)
+	c.reconcile()
+	c.expectGRPCTarget("rollout finished", intstr.FromString("grpc"))
+
+	c.configMap["PORT_FLAG"] = "-port=50071"
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = 50071 })
+	c.reconcile()
+	c.expectTemplatePort("port change after the rollout", 50071)
+	c.startReplicaSet("router-next", 1, 1)
+	c.reconcile()
+	c.expectGRPCTarget("port change rolling out", intstr.FromString("grpc"))
+}
+
+// A deferred port the new spec makes the Router's API port keeps the running
+// template, and the condition gives that reason. A refused spec replaces
+// the deferral in the status.
+func TestDeferredPortConditionMessages(t *testing.T) {
+	sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: DefaultAPIPort}, nil, "-enable-api=false", "-port=8080")
+	c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+	c.reconcile()
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) {
+		sr.Spec.Service.GRPC.TargetPort = 50071
+		sr.Spec.Args = nil
+	})
+	c.reconcile()
+	deferred := meta.FindStatusCondition(c.router().Status.Conditions, typeExtProcPortDeferred)
+	if deferred == nil || deferred.Reason != reasonExtProcPodTemplateKept || !strings.Contains(deferred.Message, "management API port") {
+		t.Fatalf("%s = %+v, want the API port collision as the reason", typeExtProcPortDeferred, deferred)
+	}
+	c.expectGRPCTarget("kept", intstr.FromInt32(DefaultAPIPort))
+
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = DefaultMetricsPort })
+	c.reconcile()
+	if !meta.IsStatusConditionTrue(c.router().Status.Conditions, typeRouterPortConflict) {
+		t.Fatalf("conditions = %+v, want %s", c.router().Status.Conditions, typeRouterPortConflict)
+	}
+	if got := meta.FindStatusCondition(c.router().Status.Conditions, typeExtProcPortDeferred); got != nil {
+		t.Fatalf("%s = %+v stayed beside the refusal", typeExtProcPortDeferred, got)
+	}
 }
 
 // Pods that declare the port they serve keep the named target, which
@@ -604,41 +921,54 @@ func TestRefusedPortKeepsLegacyEnvoyListener(t *testing.T) {
 	}
 }
 
-// A Service recreated while a port change rolls out over Pods whose -port the
-// Operator cannot read keeps the numeric target those Pods serve: the
-// Operator recorded it on the Deployment.
-func TestGRPCServiceRecreatedDuringPortChangeWithUnreadablePort(t *testing.T) {
+// A CR installed after #8078 whose -port comes from a ConfigMap keeps the
+// named target through a port change and a Service recreation: every Pod
+// declares the port the Operator passed, which it trusts the ConfigMap to
+// set. With probes on, a Pod whose ConfigMap says otherwise never becomes
+// ready.
+func TestPortChangeWithUnreadablePortKeepsNamedTarget(t *testing.T) {
 	fromConfigMap := &corev1.EnvVarSource{
 		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "router-flags"}, Key: "port"},
 	}
 	for name, test := range map[string]struct {
-		env  string
-		args []string
+		env, before, after string
+		args               []string
+		probes             bool
 	}{
-		"whole flag from a ConfigMap": {env: "PORT_FLAG", args: []string{"$(PORT_FLAG)"}},
-		"-port from a ConfigMap":      {env: "PORT", args: []string{"-port=$(PORT)"}},
+		"whole flag from a ConfigMap":            {env: "PORT_FLAG", before: "-port=50061", after: "-port=50071", args: []string{"$(PORT_FLAG)"}, probes: true},
+		"-port from a ConfigMap":                 {env: "PORT", before: "50061", after: "50071", args: []string{"-port=$(PORT)"}, probes: true},
+		"whole flag from a ConfigMap, no probes": {env: "PORT_FLAG", before: "-port=50061", after: "-port=50071", args: []string{"$(PORT_FLAG)"}},
+		"-port from a ConfigMap, no probes":      {env: "PORT", before: "50061", after: "50071", args: []string{"-port=$(PORT)"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := []corev1.EnvVar{{Name: test.env, ValueFrom: fromConfigMap}}
-			c := newRolloutCluster(t, rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, env, test.args...))
+			sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, env, test.args...)
+			if !test.probes {
+				sr.Spec.StartupProbe, sr.Spec.LivenessProbe, sr.Spec.ReadinessProbe = nil, nil, nil
+			}
+			c := newRolloutCluster(t, sr)
+			c.configMap[test.env] = test.before
 			c.reconcile()
 			c.startReplicaSet("router-a", 2, 2)
 			c.reconcile()
-			c.expectGRPCTarget("installed", intstr.FromInt32(50061))
+			c.expectGRPCTarget("installed", intstr.FromString("grpc"))
 
+			c.configMap[test.env] = test.after
 			c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = 50071 })
 			c.reconcile()
 			c.startReplicaSet("router-b", 1, 0)
 			c.reconcile()
-			c.expectGRPCTarget("port change, new Pod not ready", intstr.FromInt32(50061))
+			c.expectGRPCTarget("port change, new Pod not ready", intstr.FromString("grpc"))
 			c.deleteService()
 			c.reconcile()
-			c.expectGRPCTarget("Service recreated, only 50061 Pods ready", intstr.FromInt32(50061))
-
+			c.expectGRPCTarget("Service recreated", intstr.FromString("grpc"))
+			c.scaleReplicaSet("router-b", 1, 1)
+			c.reconcile()
+			c.expectGRPCTarget("port change, both Pods ready", intstr.FromString("grpc"))
 			c.scaleReplicaSet("router-b", 2, 2)
 			c.scaleReplicaSet("router-a", 0, 0)
 			c.reconcile()
-			c.expectGRPCTarget("port change complete", intstr.FromInt32(50071))
+			c.expectGRPCTarget("port change complete", intstr.FromString("grpc"))
 		})
 	}
 }
@@ -651,15 +981,18 @@ func TestGRPCServiceTargetThroughLegacyUpgradeWithValueFromPort(t *testing.T) {
 	}}}
 	sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, env, "-port=$(ROUTER_PORT)")
 	c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+	c.configMap["ROUTER_PORT"] = "50061"
 	c.reconcile()
 	c.expectGRPCTarget("legacy Pod ready", intstr.FromInt32(50061))
 	c.deleteService()
 	c.reconcile()
 	c.expectGRPCTarget("Service recreated", intstr.FromInt32(50061))
 	c.startReplicaSet("router-new", 1, 1)
+	c.reconcile()
+	c.expectGRPCTarget("both Pods ready", intstr.FromInt32(50061))
 	c.scaleReplicaSet("router-legacy", 0, 0)
 	c.reconcile()
-	c.expectGRPCTarget("rollout complete", intstr.FromInt32(50061))
+	c.expectGRPCTarget("rollout complete", intstr.FromString("grpc"))
 }
 
 // A Service in the mode the running Pods serve still takes the changes that
@@ -719,25 +1052,6 @@ func TestRouterForReplicaSet(t *testing.T) {
 	}
 }
 
-func TestPreferredExtProcPort(t *testing.T) {
-	const newPods, current = 50071, 50061
-	for _, test := range []struct {
-		port, other int32
-		want        bool
-	}{
-		{port: newPods, other: current, want: true},
-		{port: current, other: newPods, want: false},
-		{port: current, other: 50099, want: true},
-		{port: 50099, other: current, want: false},
-		{port: 50098, other: 50099, want: true},
-		{port: 50099, other: 50098, want: false},
-	} {
-		if got := preferredExtProcPort(test.port, test.other, newPods, current); got != test.want {
-			t.Errorf("preferredExtProcPort(%d, %d) = %v, want %v", test.port, test.other, got, test.want)
-		}
-	}
-}
-
 func TestReplicaSetHasPods(t *testing.T) {
 	for _, test := range []struct {
 		status appsv1.ReplicaSetStatus
@@ -753,4 +1067,112 @@ func TestReplicaSetHasPods(t *testing.T) {
 			t.Errorf("replicaSetHasPods(%+v) = %v, want %v", test.status, got, test.want)
 		}
 	}
+}
+
+// An extproc Router may serve grpc on 8801, the standalone listener's port.
+// A refused port change keeps it in extproc: the Service keeps its grpc port,
+// also when it is recreated while refused, and the fixed port applies.
+func TestRefusedPortKeepsExtProcRouterOn8801(t *testing.T) {
+	c := newRolloutCluster(t, rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: DefaultListenerPort}, nil))
+	c.reconcile()
+	c.startReplicaSet("router-a", 1, 1)
+	c.reconcile()
+	c.expectGRPCTarget("extproc on 8801", intstr.FromString("grpc"))
+	c.expectTemplatePort("extproc on 8801", DefaultListenerPort)
+	svc := c.service()
+
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = DefaultAPIPort })
+	c.reconcile()
+	if !meta.IsStatusConditionTrue(c.router().Status.Conditions, typeRouterPortConflict) {
+		t.Fatalf("conditions = %+v, want %s", c.router().Status.Conditions, typeRouterPortConflict)
+	}
+	if got := c.router().Status.GatewayMode; got != GatewayModeIntegration {
+		t.Fatalf("status.gatewayMode = %q while the Pods serve extproc, want %q", got, GatewayModeIntegration)
+	}
+	if got := c.service(); !reflect.DeepEqual(got.Spec.Ports, svc.Spec.Ports) {
+		t.Fatalf("the refused spec changed the Service ports from %+v to %+v", svc.Spec.Ports, got.Spec.Ports)
+	}
+	c.expectGRPCTarget("refused", intstr.FromString("grpc"))
+
+	c.deleteService()
+	c.reconcile()
+	if got := c.service(); !reflect.DeepEqual(got.Spec.Ports, svc.Spec.Ports) {
+		t.Fatalf("Service recreated while refused with ports %+v, want %+v", got.Spec.Ports, svc.Spec.Ports)
+	}
+	c.expectGRPCTarget("Service recreated while refused", intstr.FromString("grpc"))
+
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = 50061 })
+	c.reconcile()
+	if meta.FindStatusCondition(c.router().Status.Conditions, typeRouterPortConflict) != nil {
+		t.Fatalf("%s stayed after the port was fixed", typeRouterPortConflict)
+	}
+	c.expectTemplatePort("port fixed", 50061)
+	c.startReplicaSet("router-b", 1, 1)
+	c.reconcile()
+	c.expectGRPCTarget("port fixed, both Pods ready", intstr.FromString("grpc"))
+}
+
+func TestPodTemplateGatewayMode(t *testing.T) {
+	router := func(ports ...corev1.ContainerPort) corev1.Container {
+		return corev1.Container{Name: "semantic-router", Ports: ports}
+	}
+	for name, test := range map[string]struct {
+		containers []corev1.Container
+		want       string
+	}{
+		"extproc":         {[]corev1.Container{router(corev1.ContainerPort{Name: "grpc", ContainerPort: 50051})}, GatewayModeIntegration},
+		"extproc on 8801": {[]corev1.Container{router(corev1.ContainerPort{Name: "grpc", ContainerPort: 8801})}, GatewayModeIntegration},
+		"standalone":      {[]corev1.Container{router(corev1.ContainerPort{Name: DefaultListenerName, ContainerPort: 8801})}, GatewayModeStandalone},
+		"Envoy sidecar": {[]corev1.Container{
+			router(corev1.ContainerPort{Name: "grpc", ContainerPort: 50051}),
+			{Name: "envoy-proxy", Ports: []corev1.ContainerPort{{Name: "envoy-http", ContainerPort: 8801}}},
+		}, GatewayModeStandalone},
+		"no traffic port": {[]corev1.Container{router()}, GatewayModeStandalone},
+	} {
+		template := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: test.containers}}
+		if got := podTemplateGatewayMode(template); got != test.want {
+			t.Errorf("%s: podTemplateGatewayMode() = %q, want %q", name, got, test.want)
+		}
+	}
+}
+
+// Legacy Pods whose -port comes from a ConfigMap serve the port the legacy
+// Service targeted. When the Service has no grpc port to read it from, the
+// Operator uses what it recorded on the Deployment, or, before it recorded
+// anything, the spec's port, which the legacy Service targeted.
+func TestLegacyUnreadablePortWithoutGRPCServicePort(t *testing.T) {
+	env := []corev1.EnvVar{{Name: "PORT_FLAG", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "flags"}, Key: "port"},
+	}}}
+	newRouter := func() *vllmv1alpha1.SemanticRouter {
+		sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, env, "$(PORT_FLAG)")
+		sr.Spec.StartupProbe, sr.Spec.LivenessProbe, sr.Spec.ReadinessProbe = nil, nil, nil
+		return sr
+	}
+
+	t.Run("Service missing at the upgrade", func(t *testing.T) {
+		sr := newRouter()
+		objects := legacyRouterObjects(t, sr)
+		c := newRolloutCluster(t, sr, objects[:2]...)
+		c.configMap["PORT_FLAG"] = "-port=50061"
+		c.reconcile()
+		c.expectGRPCTarget("Service created at the upgrade", intstr.FromInt32(50061))
+	})
+
+	t.Run("standalone and back", func(t *testing.T) {
+		sr := newRouter()
+		c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+		c.configMap["PORT_FLAG"] = "-port=50061"
+		c.reconcile()
+		c.expectGRPCTarget("legacy Pod ready", intstr.FromInt32(50061))
+		gateway := sr.Spec.Gateway
+		c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Gateway = nil })
+		c.reconcile()
+		if _, ok := servicePortNamed(c.service(), "grpc"); ok {
+			t.Fatalf("standalone Service ports = %+v, want no grpc port", c.service().Spec.Ports)
+		}
+		c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Gateway = gateway })
+		c.reconcile()
+		c.expectGRPCTarget("back to extproc, legacy Pod ready", intstr.FromInt32(50061))
+	})
 }
