@@ -62,7 +62,7 @@ recipes:
 | Field | Meaning |
 | --- | --- |
 | `role` | `main` or `subagent`. |
-| `harness` | `claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity` or `pi`. |
+| `harness` | `claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity`, `pi` or `copilot_cli`. |
 | `types` | Subagent types, any of which matches. The comparison ignores case. A rule with `types` matches subagents only, so `role: main` is refused with it. |
 | `request_classes` | Request classes, any of which matches: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`. Claude Code sends the class, and the calls of the other harnesses the table below lists get one as it shows; Cursor calls carry none, so `harness: cursor` is refused with it. |
 
@@ -85,6 +85,8 @@ decides the role.
 | Antigravity | `Conversation ID: <id>` in its system prompt, and no caller | its system prompt's `invoked by a caller agent (name: "…", id: "<id>")`: the conversation that invoked the subagent, whose own conversation is its `Conversation ID` | none | none sent: a call without tools that opens with its title instructions, `You are a conversation title generator.`, is `auxiliary`, a call whose last user message opens with its continuation-summary request, `You have been working on the task described above but have not yet completed it. Write a continuation summary`, is `compaction`, and every other call is `main` or `subagent` |
 | DeepSeek Harness | its session in `prompt_cache_key`, with the provider compat `vllm-sr connect deepseek-harness` writes | a session of its own, whose first user message opens with its parent's message, `Agent <parent> sent a message:` | none | none sent: a call without tools that opens with its title instructions, `Create a concise title for an AI coding-assistant session`, is `auxiliary`, a call whose last user message opens with its checkpoint request, `You are performing a CONTEXT CHECKPOINT COMPACTION.`, is `compaction`, and every other call is `main` or `subagent` |
 | Pi | `x-session-id`, with the provider `vllm-sr connect pi` writes | none: Pi runs no subagents | none | none sent: a call without tools that opens with its summary instructions, `You are a context summarization assistant.`, a compaction or the summary of a branch the user leaves, is `compaction`; Pi titles no session, and every other call is `main` |
+| Copilot CLI | `x-client-session-id`, with `User-Agent: copilot-agent-runtime/<version>` | `x-interaction-type: conversation-subagent`: one agent its subagents share | none | `x-interaction-type: conversation-compaction` is `compaction`; every other call is `main` or `subagent` |
+| Cursor CLI | `x-agent-id`, with `User-Agent: Cursor-CLI/<version>` | none: its subagents send the same `x-agent-id` | none | none sent |
 
 Claude Code sends the type and the class only when
 `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` is set in its environment, as
@@ -140,6 +142,15 @@ agent. A subagent that a subagent invoked is filed under that subagent. Its
 `/compact` summary keeps the conversation and is `compaction`. This was
 checked with agy 1.6.1 and 1.5.31 in enterprise gateway mode.
 
+Copilot CLI is known by its User-Agent, which starts with
+`copilot-agent-runtime/`. It sends its session in `x-client-session-id`, and
+`x-interaction-type` names a call's kind: `conversation-subagent` for a call of
+a subagent its `task` tool launched, which is `subagent`, and
+`conversation-compaction` for its summary of the history, which is
+`compaction`; every other call is `main`. Its subagents name no id of their
+own, so they share one agent beside the main agent, and no subagent type. This
+was checked with Copilot CLI 1.0.129 on its bring-your-own-key provider.
+
 OpenClaw marks no request class either. OpenClaw 2026.12.16 compacts in the
 conversation itself, with its tools: its last user message, after the minute
 OpenClaw puts before each message, asks for the session's context checkpoint,
@@ -184,6 +195,12 @@ header, Cursor names no subagent or request class, so `request_classes`
 cannot go with `harness: cursor`, and its calls take the `main` role only
 when the request pins a session in `x-vsr-session-id`. This was checked
 with OpenClaw 2026.11.5 and with Cursor's recorded calls.
+
+Cursor CLI, run as `cursor-agent-local`, calls the gateway itself with
+`User-Agent: Cursor-CLI/<version>` and names its chat in `x-agent-id`. It is
+also `harness: cursor`, and that chat is its session, so its calls take the
+`main` role; its subagents send the same `x-agent-id` and take it too. This
+was checked with `cursor-agent-local` 2026.12.15.
 
 ## Decision Usage
 

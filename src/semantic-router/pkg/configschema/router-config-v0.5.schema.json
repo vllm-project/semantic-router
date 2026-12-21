@@ -57,7 +57,8 @@
             "cursor",
             "openclaw",
             "antigravity",
-            "pi"
+            "pi",
+            "copilot_cli"
           ]
         },
         "types": {
