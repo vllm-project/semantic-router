@@ -352,11 +352,11 @@ def test_each_route_runs_its_adapter_under_the_noncausal_mask(
     plan = model.plan(STATE, questions)
     assert [item.route for item in plan.items] == ["span", "ner", "relation"]
     model.run(list(plan.items))
-    assert [(gate.name, flag) for gate, flag in seen] == [
-        ("span", True),
-        ("ner", True),
-        ("relation", True),
-    ]
+    assert len(seen) == 1
+    gate, flag = seen[0]
+    assert flag is True
+    assert gate is not None
+    assert sorted(gate.per_row or ()) == ["ner", "relation", "span"]
 
 
 def test_the_head_reads_word_first_tokens_and_option_line_means(model) -> None:
@@ -543,3 +543,25 @@ def test_invalid_span_questions_fail_alone(runtime) -> None:
     assert body["answers"]["bad"]["error"] == "invalid_question"
     assert "bad" not in body.get("spans", {})
     assert "ok" in body["spans"]
+
+
+def test_batched_span_windows_match_single_window_logits(model) -> None:
+    questions = {
+        "pii": {"type": "span", "criteria": ["EMAIL", "PERSON"], "over": "user"},
+        "ner": {"type": "span", "criteria": {"drug": "a medicine"}},
+        "rel": {
+            "type": "span",
+            "criteria": ["dose"],
+            "instructions": "Which spans are the dose of the drug?",
+        },
+    }
+    plan = model.plan(STATE, questions)
+    items = list(plan.items)
+    # Verify different prompt lengths are right-padded together without shifting logits.
+    lengths = [len(item.windows[0].ids) for item in items]
+    assert len(set(lengths)) > 1
+    batched = model.spans.reader.logits_batch(items)
+    for item, (got_offsets, got_logits) in zip(items, batched, strict=True):
+        want_offsets, want_logits = model.spans.reader.logits(item)
+        assert np.array_equal(got_offsets, want_offsets)
+        assert np.allclose(got_logits, want_logits, atol=1e-5)

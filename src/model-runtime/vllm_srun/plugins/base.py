@@ -272,10 +272,15 @@ class GatedAdapterSpec:
 
 @dataclass(frozen=True)
 class AdapterGate:
-    """Which gated adapter a forward runs (``GatedAdapterSpec``), on which rows (None: every row)."""
+    """Which gated adapter(s) a forward runs (``GatedAdapterSpec``).
 
-    name: str
+    Single-adapter form: ``name`` on ``rows`` (``None``: every row).
+    Multi-adapter form: ``per_row`` gives each batch row's adapter name (or ``None`` for base).
+    """
+
+    name: str | None = None
     rows: tuple[bool, ...] | None = None
+    per_row: tuple[str | None, ...] | None = None
 
 
 @dataclass(frozen=True)

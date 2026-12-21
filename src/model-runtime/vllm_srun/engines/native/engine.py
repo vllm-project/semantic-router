@@ -952,7 +952,17 @@ class NativeEngineModel(EngineModel):
             batch.shared_prefix or batch.packed or batch.images is not None
         )
         if adapter is not None:
-            if adapter.name not in self.gated:
+            if adapter.per_row is not None and adapter.name is not None:
+                raise ValueError(
+                    "an adapter gate takes either name or per_row, not both"
+                )
+            if adapter.per_row is not None:
+                for row_adapter in adapter.per_row:
+                    if row_adapter is not None and row_adapter not in self.gated:
+                        raise ValueError(
+                            f"the model has no gated adapter {row_adapter!r}"
+                        )
+            elif adapter.name is not None and adapter.name not in self.gated:
                 raise ValueError(f"the model has no gated adapter {adapter.name!r}")
             if not padded_text:
                 raise ValueError("an adapter gate runs padded text rows only")

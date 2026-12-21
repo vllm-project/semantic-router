@@ -44,47 +44,151 @@ class SpanItem(Item):
     windows: tuple[Window, ...] = field(default=())
 
 
-class SpanReader:
-    """Runs a span question's windows: its adapter on, the noncausal mask, its head over the gathered states."""
+SPAN_BATCH_SIZE = 8
+SPAN_BATCH_MAX_TOKENS = 4096
+SPAN_BATCH_MAX_PAD_RATIO = 1.6
 
-    def __init__(self, engine_model: Any, heads: Mapping[Route, Any]):
+
+class SpanReader:
+    """Runs span windows: right-padded multi-route batches under noncausal full attention."""
+
+    def __init__(self, engine_model: Any, heads: Mapping[Route, Any], pad_id: int = 0):
         self.engine_model = engine_model
         self.heads = heads
+        self.pad_id = pad_id
 
     def logits(self, item: SpanItem) -> tuple[np.ndarray, np.ndarray]:
         """The target words' offsets and their label logits, over every window that reads a word."""
-        head = self.heads[item.route]
-        read: list[Window] = []
-        scores: list[np.ndarray] = []
-        for window in item.windows:
-            if not window.word_offsets:
-                continue
-            words = list(window.word_tokens)
-            positions = words + [
-                t for a, b in window.option_ranges for t in range(a, b + 1)
+        return self.logits_batch([item])[0]
+
+    def logits_batch(
+        self, items: list[SpanItem]
+    ) -> list[tuple[np.ndarray, np.ndarray]]:
+        """Batch non-empty span windows across items/routes with right-padding (preserves 0..L-1 positions)."""
+        entries: list[tuple[int, Window, Route, list[int], list[int]]] = []
+        for item_idx, item in enumerate(items):
+            for window in item.windows:
+                if not window.word_offsets:
+                    continue
+                words = list(window.word_tokens)
+                positions = words + [
+                    t for a, b in window.option_ranges for t in range(a, b + 1)
+                ]
+                entries.append((item_idx, window, item.route, words, positions))
+
+        per_item_windows: list[list[Window]] = [[] for _ in items]
+        per_item_scores: list[list[np.ndarray]] = [[] for _ in items]
+        if not entries:
+            return [
+                combine(per_item_windows[i], per_item_scores[i], len(item.names))
+                for i, item in enumerate(items)
             ]
-            length = len(window.ids)
+
+        # Group length-sorted windows into compact right-padded batches.
+        order = sorted(range(len(entries)), key=lambda i: len(entries[i][1].ids))
+        groups: list[list[int]] = []
+        current: list[int] = []
+        cur_sum = 0
+        for idx in order:
+            w_len = len(entries[idx][1].ids)
+            if current:
+                next_count = len(current) + 1
+                padded_tokens = w_len * next_count
+                if (
+                    next_count > SPAN_BATCH_SIZE
+                    or padded_tokens > SPAN_BATCH_MAX_TOKENS
+                    or padded_tokens > SPAN_BATCH_MAX_PAD_RATIO * (cur_sum + w_len)
+                ):
+                    groups.append(current)
+                    current = []
+                    cur_sum = 0
+            current.append(idx)
+            cur_sum += w_len
+        if current:
+            groups.append(current)
+
+        results: dict[int, np.ndarray] = {}
+        for group in groups:
+            if len(group) == 1:
+                idx = group[0]
+                _, window, route, words, positions = entries[idx]
+                length = len(window.ids)
+                output = self.engine_model.forward(
+                    ForwardBatch(
+                        input_ids=torch.tensor([window.ids]),
+                        attention_mask=torch.ones((1, length), dtype=torch.long),
+                        gather=torch.tensor([positions]),
+                        query=torch.tensor([length - 1]),
+                        lengths=[length],
+                        adapter=AdapterGate(route),
+                        noncausal=True,
+                    )
+                )
+                states = output.gathered[0]
+                results[idx] = self._score_window(route, window, words, states)
+                continue
+
+            batch_size = len(group)
+            lengths = [len(entries[idx][1].ids) for idx in group]
+            width = max(lengths)
+            max_pos = max(len(entries[idx][4]) for idx in group)
+            input_ids = torch.full((batch_size, width), self.pad_id, dtype=torch.long)
+            attention_mask = torch.zeros((batch_size, width), dtype=torch.long)
+            gather = torch.zeros((batch_size, max_pos), dtype=torch.long)
+            query = torch.empty((batch_size,), dtype=torch.long)
+            routes: list[str | None] = []
+            for row, idx in enumerate(group):
+                _, window, route, _, positions = entries[idx]
+                length = len(window.ids)
+                input_ids[row, :length] = torch.as_tensor(window.ids, dtype=torch.long)
+                attention_mask[row, :length] = 1
+                gather[row, : len(positions)] = torch.as_tensor(
+                    positions, dtype=torch.long
+                )
+                query[row] = length - 1
+                routes.append(route)
+
             output = self.engine_model.forward(
                 ForwardBatch(
-                    input_ids=torch.tensor([window.ids]),
-                    attention_mask=torch.ones((1, length), dtype=torch.long),
-                    gather=torch.tensor([positions]),
-                    query=torch.tensor([length - 1]),
-                    lengths=[length],
-                    adapter=AdapterGate(item.route),
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    gather=gather,
+                    query=query,
+                    lengths=lengths,
+                    adapter=AdapterGate(per_row=tuple(routes)),
                     noncausal=True,
                 )
             )
-            states = output.gathered[0]
-            labels, at = [], len(words)
-            for a, b in window.option_ranges:
-                labels.append(states[at : at + b - a + 1].mean(0))
-                at += b - a + 1
-            with torch.inference_mode():
-                logits = head(states[: len(words)], torch.stack(labels))
-            read.append(window)
-            scores.append(logits.float().cpu().numpy())
-        return combine(read, scores, len(item.names))
+            for row, idx in enumerate(group):
+                _, window, route, words, positions = entries[idx]
+                states = output.gathered[row, : len(positions)]
+                results[idx] = self._score_window(route, window, words, states)
+
+        for idx, (item_idx, window, _, _, _) in enumerate(entries):
+            per_item_windows[item_idx].append(window)
+            per_item_scores[item_idx].append(results[idx])
+
+        return [
+            combine(per_item_windows[i], per_item_scores[i], len(item.names))
+            for i, item in enumerate(items)
+        ]
+
+    def _score_window(
+        self,
+        route: Route,
+        window: Window,
+        words: list[int],
+        states: torch.Tensor,
+    ) -> np.ndarray:
+        head = self.heads[route]
+        labels, at = [], len(words)
+        for a, b in window.option_ranges:
+            labels.append(states[at : at + b - a + 1].mean(0))
+            at += b - a + 1
+        with torch.inference_mode():
+            logits = head(states[: len(words)], torch.stack(labels))
+        scores: np.ndarray = logits.float().cpu().numpy()
+        return scores
 
 
 def combine(
