@@ -84,9 +84,9 @@ from ...systemone import (
 )
 from ..image_decode import MAX_IMAGE_BYTES, MAX_SOURCE_PIXELS
 from . import cache as mc
+from . import gguf, prompt
 from . import images as img
 from . import package as pkg
-from . import prompt
 from . import videos as vid
 
 __all__ = ["Decision3Family", "Decision3Model"]
@@ -223,10 +223,18 @@ class Decision3Family(ModelFamily):
         }
 
     def detect(self, package: PackageRef) -> bool:
-        return pkg.is_package(package.root)
+        return pkg.is_package(package.root) or gguf.detects(package)
+
+    def fetch(self, package: PackageRef) -> PackageRef:
+        if gguf.detects(package):
+            return gguf.fetch_weights(package, self.options)
+        return package
 
     def verify(self, package: PackageRef) -> VerifiedPackage:
-        details, manifest_sha256 = pkg.verify(package.root)
+        if gguf.detects(package):
+            details, manifest_sha256 = gguf.verify(package, self.options)
+        else:
+            details, manifest_sha256 = pkg.verify(package.root)
         licence = policy.check(details.manifest, self.options.accept_licences)
         known = builtin.lookup(package.repo_id) if package.repo_id else None
         if (
@@ -264,6 +272,17 @@ class Decision3Family(ModelFamily):
             **details.config["text_config"],
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
+        if details.weights == (gguf.WEIGHT,):
+            return ModelSpec(
+                name=package.model_name,
+                backbone=BackboneSpec(
+                    model_type="qwen3_5_text_gguf",
+                    config=text,
+                    weight_files=(package.ref.root / gguf.WEIGHT,),
+                ),
+                dtype=DtypePolicy(autocast=None, bf16_resident=False),
+                max_input_tokens=package.max_input_tokens,
+            )
         quantized = quantization.parse(details.config)
         state_cache_bytes = self.options.model_options.get("state_cache_bytes", 0)
         if type(state_cache_bytes) is not int or state_cache_bytes < 0:
@@ -477,9 +496,13 @@ class Decision3Family(ModelFamily):
             licence=package.licence,
             parameters=parameters,
             dtype=(
-                "fp32"
-                if held == "float32"
-                else f"bf16/{'fp32' if readout_dtype == 'float32' else 'bf16'}-readout"
+                "Q8_0/fp32-readout"
+                if spec.backbone.model_type == "qwen3_5_text_gguf"
+                else (
+                    "fp32"
+                    if held == "float32"
+                    else f"bf16/{'fp32' if readout_dtype == 'float32' else 'bf16'}-readout"
+                )
             ),
             modalities=modalities,
         )

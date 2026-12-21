@@ -217,6 +217,8 @@ class NativeEngineModel(EngineModel):
             options.exact_kernels_only,
         )
         self.kernels.use_variants(spec.kernel_variants)
+        if options.batch_invariant:
+            self.invariant_gaps = self.kernels.use_invariant()
         # Unpadded noncausal forwards longer than a graph holds attend to every key;
         # measured on CUDA only, so ROCm keeps the mask.
         self.unmasked_above = (
@@ -269,6 +271,7 @@ class NativeEngineModel(EngineModel):
         self.masks: fast.Masks | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
+        self.stage_graphs: fast.StageGraphs | None = None
         self._state_cache: LRUCache[EncodedState] | None = None
         self._packed_state_cache: LRUCache[tuple[torch.Tensor, ...]] | None = None
         self._packed_bytes_per_row = 0
@@ -295,7 +298,7 @@ class NativeEngineModel(EngineModel):
                 self.fast["fast_path_skipped"] = "gated adapters run eager"
         elif options.split is not None:
             if self.device.type == "cuda":
-                self.fast["fast_path_skipped"] = "a split model runs eager"
+                self._install_split()
         elif self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
         if (
@@ -368,6 +371,20 @@ class NativeEngineModel(EngineModel):
             assert self.masks is not None
             self.graphs = fast.Graphs(backbone, self.masks)
 
+    def _install_split(self) -> None:
+        """A split causal backbone's graphs, each stage's on its own device (``fast.StageGraphs``); its layers run unfused."""
+        options, backbone = self.options, cast(Qwen3_5Backbone, self.backbone)
+        if options.fused_kernels:
+            self.fast["fused_skipped"] = "a split model runs its layers unfused"
+        if not options.graphs or backbone.layout != "causal":
+            return
+        if not quantized.capture_safe(backbone):
+            self.fast["graphs_skipped"] = (
+                "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
+            )
+            return
+        self.stage_graphs = fast.StageGraphs(backbone, fast.Masks())
+
     def receipt(self) -> dict[str, Any]:
         """What runs this model: kernels, fast-path pieces and graph statistics."""
         out: dict[str, Any] = {"kernels": self.kernels.describe(), **self.fast}
@@ -379,6 +396,8 @@ class NativeEngineModel(EngineModel):
             )
         if self.graphs is not None:
             out["graphs"] = self.graphs.receipt()
+        if self.stage_graphs is not None:
+            out["graphs"] = self.stage_graphs.receipt()
         if self.branch_graphs is not None:
             out["branch_graphs"] = self.branch_graphs.receipt()
         if self._state_cache is not None:
@@ -427,7 +446,7 @@ class NativeEngineModel(EngineModel):
 
     @property
     def replays_graphs(self) -> bool:
-        return self.graphs is not None
+        return self.graphs is not None or self.stage_graphs is not None
 
     @property
     def approximate_kernels(self) -> bool:
@@ -1111,6 +1130,8 @@ class NativeEngineModel(EngineModel):
                 hidden = self._forward_noncausal(input_ids, attention_mask, padded)
             elif self.graphs is not None:
                 hidden = self.graphs(input_ids, attention_mask, batch.lengths)
+            elif self.stage_graphs is not None:
+                hidden = self.stage_graphs(input_ids, attention_mask, batch.lengths)
             elif self.masks is not None:
                 hidden = self.backbone(
                     input_ids,

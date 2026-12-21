@@ -241,7 +241,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		return nil, fmt.Errorf("resolve backend for model %q: %w", backendModel, err)
 	}
 	if !found {
-		return nil, fmt.Errorf("model %q has no configured backend", backendModel)
+		return nil, &modelNotReadyError{model: backendModel}
 	}
 	profile, err := r.Config.GetProviderProfileForEndpoint(backendName)
 	if err != nil {

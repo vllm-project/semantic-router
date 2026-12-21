@@ -6,7 +6,7 @@ import pytest
 import torch
 from vllm_srun.config import EngineArgs, ModelConfig, ServeConfig
 from vllm_srun.engines.native import engine
-from vllm_srun.errors import VerificationError
+from vllm_srun.errors import UnsupportedArgumentError, VerificationError
 from vllm_srun.families.decision3 import package as pkg
 from vllm_srun.plugins.base import BranchBatch
 from vllm_srun.runtime import Runtime
@@ -16,7 +16,7 @@ from vllm_srun.testing.decision3 import write_fixture, write_quantized_fixture
 from .test_state_once import FP32_TOLERANCE, QUESTIONS, STATE, call
 
 
-def start(package, budget, *, device="cpu", dtype="float32"):
+def start(package, budget, *, device="cpu", dtype="float32", batch_invariant=False):
     runtime = Runtime(
         ServeConfig(
             models=(
@@ -26,7 +26,7 @@ def start(package, budget, *, device="cpu", dtype="float32"):
                     options={"state_cache_bytes": budget},
                 ),
             ),
-            engine_args=EngineArgs(dtype=dtype),
+            engine_args=EngineArgs(dtype=dtype, batch_invariant=batch_invariant),
             result_cache_entries=0,
         )
     )
@@ -146,6 +146,15 @@ def test_header_v1_refuses_state_cache_only_when_enabled(tmp_path):
     with pytest.raises(ValueError, match="header-v1"):
         start(package, 4 << 20)
     start(package, 0).stop()
+
+
+def test_batch_invariant_rejects_state_reuse(tmp_path):
+    package = write_fixture(tmp_path / "fixture", "prefix_bidir", seed=31)
+    with pytest.raises(
+        UnsupportedArgumentError, match=r"state_cache_bytes.*batch_invariant"
+    ):
+        start(package, 4 << 20, dtype="auto", batch_invariant=True)
+    start(package, 0, dtype="auto", batch_invariant=True).stop()
 
 
 def test_cache_too_small_for_a_golden_hit_is_refused(tmp_path):

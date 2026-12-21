@@ -411,7 +411,9 @@ class EngineOptions:
     the copy the policy consents to on its device. ``cpu_neighbors`` names
     the engines of the process's other CPU models (``auto`` where only loading
     can tell): threads an engine leaves spinning after a run slow another
-    engine's next forward on those cores.
+    engine's next forward on those cores. ``batch_invariant`` runs each kernel
+    slot's ``invariant`` variant where the device registers one
+    (``KernelSet.use_invariant``).
     """
 
     graphs: bool = True
@@ -422,6 +424,7 @@ class EngineOptions:
     threads: int | None = None
     cpu_neighbors: frozenset[str] = frozenset()
     split: Split | None = None
+    batch_invariant: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -623,6 +626,8 @@ class EngineModel(ABC):
     spec: ModelSpec | None = None
     # Set at load when every encoder forward returns each row the same alone or in any batch.
     batch_invariant: bool = False
+    # The kernel slots without an ``invariant`` variant, when ``EngineOptions.batch_invariant`` loaded it.
+    invariant_gaps: tuple[str, ...] = ()
     # The LM head ``generate`` reads, when the spec names one. A tied head is the input embedding.
     lm_head: torch.Tensor | None = None
 
