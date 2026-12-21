@@ -55,6 +55,60 @@ func TestAnotherRouterReadsTheSessionMemos(t *testing.T) {
 	}
 }
 
+// A memo whose entry another Router may change or drop reads the store's
+// entry whenever a store answers: a change on one Router is read on another,
+// and a drop on one forgets the other's copy too, so no Router acts on a note
+// the session is done with. Without a store's answer a Router reads its own.
+func TestAMemoAnotherRouterChangesReadsTheStoresEntry(t *testing.T) {
+	publishSharedMemoStore(t)
+	key := sessionMemoKey{scope: "session-a", id: heldFailoverID}
+	now := time.Now()
+	a := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "noted on a", "model-a", time.Minute, now)
+
+	b.put(key, "moved on b", "model-b", time.Minute, now)
+	entry, ok := a.getStored(key, time.Minute, now)
+	require.True(t, ok)
+	require.Equal(t, "moved on b", entry.value)
+	require.Equal(t, "model-b", entry.model)
+
+	b.drop(key)
+	_, ok = a.getStored(key, time.Minute, now)
+	require.False(t, ok, "B's drop is A's too")
+	_, ok = a.peekLocal(key, now)
+	require.False(t, ok, "A no longer keeps a copy")
+
+	a.putLocal(key, "only on a", "model-a", time.Minute, now)
+	sessiontelemetry.SetRouterSessionStateStore(nil)
+	entry, ok = a.getStored(key, time.Minute, now)
+	require.True(t, ok)
+	require.Equal(t, "only on a", entry.value)
+}
+
+// A held turn's failover note goes at the next instruction on whichever
+// Router serves it: the Router that noted it no longer reads it.
+func TestAFailoverNoteDroppedOnAnotherRouterIsGone(t *testing.T) {
+	publishSharedMemoStore(t)
+	saved := routerHeldFailovers
+	t.Cleanup(func() { routerHeldFailovers = saved })
+	key, ttl, now := heldFailoverKey("owner-a"), time.Minute, time.Now()
+	a := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+
+	routerHeldFailovers = a
+	a.put(key, `{"user":"u","decision_turn":3,"held":{"model":"top"},"served":"fallback"}`, "top", ttl, now)
+	routerHeldFailovers = b
+	noted, ok := readHeldFailover(key, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "fallback", noted.Served)
+	b.drop(key)
+
+	routerHeldFailovers = a
+	_, ok = readHeldFailover(key, ttl, now)
+	require.False(t, ok, "the note B dropped is gone on A")
+}
+
 // Memos with the same key in different memos, or in different sessions, are
 // kept apart.
 func TestSessionMemosAreKeptApartByNameAndSession(t *testing.T) {
