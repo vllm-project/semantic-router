@@ -81,6 +81,16 @@ class KernelSet:
         """Run each named slot with the given variant where this device registers it."""
         self.variants = dict(variants)
 
+    def use_invariant(self) -> tuple[str, ...]:
+        """Run each slot with its ``INVARIANT`` variant where this device registers one; the slots without one, sorted."""
+        missing = []
+        for name, kernels in self.available.items():
+            if any(kernel.variant == INVARIANT for kernel in kernels):
+                self.variants[name] = INVARIANT
+            else:
+                missing.append(name)
+        return tuple(sorted(missing))
+
     def select(self, name: str) -> Kernel:
         candidates = self.available.get(name, [])
         for variant in dict.fromkeys((self.variants.get(name), None)):

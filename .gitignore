@@ -181,6 +181,9 @@ FactCHD_dataset/
 
 # Build-only mirror staged from config/recipes/built-in for Python packages.
 src/vllm-sr/cli/model_assets/*/
+src/vllm-sr/cli/harness_assets/harnesses.json
+src/vllm-sr/cli/recipe_assets/recipes/
+src/vllm-sr/cli/recipe_assets/config/
 
 # Dashboard Grafana configuration
 grafana/
