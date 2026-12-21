@@ -1,15 +1,17 @@
-# The Hybrid AI routing recipe. Its models are levels (free, fast, general, strong, max); a recommendation
+# The Private Assistant routing recipe. Its models are levels (free, fast, general, strong, max); a recommendation
 # style (packs/) suggests models for each, and recipes/tools/compose.py writes the Router config. See recipes/SCHEMA.md.
 schema: vllm-sr/routing-recipe/v1
-id: hybrid-ai
-title: Hybrid AI
+id: private-assistant
+title: Private Assistant
+previous_ids:
+- hybrid-ai
 summary: 'Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the
   cloud.'
 description: 'Sovereign by default: simple, everyday and private work runs on local or on-prem models, and only work that
   is hard, or that a local answer failed, goes to the cloud. A private instruction, or one that follows a private one, never
   leaves the local levels.'
 category: personal-on-prem
-scenario: hybrid-ai
+scenario: private-assistant
 tags:
 - agent-native
 - hybrid
@@ -18,11 +20,11 @@ tags:
 - sovereign
 version: 1.0.0
 date_added: '2026-12-20'
-date_updated: '2026-12-20'
+date_updated: '2026-12-21'
 license: Apache-2.0
 authors:
 - name: vLLM Semantic Router Maintainers
-entrypoint: vllm-sr/hybrid-ai
+entrypoint: vllm-sr/private-assistant
 levels:
 - free
 - fast
@@ -194,7 +196,7 @@ router:
     - ^<teammate-message teammate_id="team-lead"[^>]*>\s*
     - \s*</teammate-message>\s*$
 recipe:
-  name: hybrid-ai
+  name: private-assistant
   description: 'Sovereign by default: simple, everyday and private work runs on local or on-prem models, and only work that
     is hard, or that a local answer failed, goes to the cloud. A private instruction, or one that follows a private one, never
     leaves the local levels.'

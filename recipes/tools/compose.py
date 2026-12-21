@@ -152,8 +152,22 @@ class Recipes:
 
     def recipe(self, recipe_id: str) -> dict[str, Any]:
         if recipe_id not in self.routing:
+            current = self.renamed(recipe_id)
+            if current:
+                raise RecipeError(f"recipe {recipe_id!r} is now {current!r}")
             raise _unknown("recipe", recipe_id, list(self.routing))
         return self.routing[recipe_id]
+
+    def renamed(self, recipe_id: str) -> str | None:
+        """The current id of a recipe that recipe_id named before a rename (its previous_ids), else None."""
+        return next(
+            (
+                rid
+                for rid, recipe in self.routing.items()
+                if recipe_id in (recipe.get("previous_ids") or [])
+            ),
+            None,
+        )
 
     def style(self, style_id: str) -> dict[str, Any]:
         if style_id not in self.styles:

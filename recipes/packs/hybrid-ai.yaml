@@ -6,8 +6,8 @@ title: Hybrid AI
 summary: Local models for everyday work, Claude and GPT in the cloud for hard work.
 description: >-
   The free, fast and general levels run on open models on your own machine or servers, served by vLLM; the strong and
-  max levels go to Anthropic and OpenAI. With the Hybrid AI routing recipe, private work never leaves the local
-  levels. A recommendation, not a requirement: any model can take a level's place.
+  max levels go to Anthropic and OpenAI. With the Private Assistant routing recipe, private work never leaves the
+  local levels. A recommendation, not a requirement: any model can take a level's place.
 deployment: hybrid
 providers:
   vllm: {}

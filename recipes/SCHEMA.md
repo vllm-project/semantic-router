@@ -42,6 +42,7 @@ A directory per recipe, named by its id:
 schema: vllm-sr/routing-recipe/v1
 id: software-engineering
 title: Software Engineering
+previous_ids: [old-id]                   # optional: the ids it had before a rename, which still resolve to it
 summary: One line for the recipe's card.
 description: The recipe in two or three sentences; also the recipe's description in the Router config.
 category: engineering                    # taxonomy.categories
@@ -76,6 +77,9 @@ recipe:                                  # a vLLM-SR recipe in the canonical con
   signals: {...}
   decisions: [...]
 ```
+
+A renamed recipe keeps its old ids in `previous_ids`. `vllm-sr serve --recipe`, `vllm-sr recipe export` and the
+site's `/r/<old id>` links resolve one to the recipe, with a notice; an old id is never another recipe's id.
 
 A **slot** names a level's model in the style: `strong` is the level's first model, `strong.1` its second, and a slot
 past the end takes the level's last model. A **step** is a slot at an effort, with failover slots tried after it.

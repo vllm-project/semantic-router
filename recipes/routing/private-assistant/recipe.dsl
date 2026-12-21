@@ -11,17 +11,17 @@
 # =============================================================================
 
 ENTRYPOINT {
-  model_names: ["vllm-sr/hybrid-ai", "vllm-sr/auto"]
-  recipe: "hybrid-ai"
+  model_names: ["vllm-sr/private-assistant", "vllm-sr/auto"]
+  recipe: "private-assistant"
   reasoning_effort_policy: "always"
   default: true
 }
 
 # =============================================================================
-# RECIPE hybrid-ai
+# RECIPE private-assistant
 # =============================================================================
 
-RECIPE hybrid-ai (description = "Sovereign by default: simple, everyday and private work runs on local or on-prem models, and only work that is hard, or that a local answer failed, goes to the cloud. A private instruction, or one that follows a private one, never leaves the local levels.") {
+RECIPE private-assistant (description = "Sovereign by default: simple, everyday and private work runs on local or on-prem models, and only work that is hard, or that a local answer failed, goes to the cloud. A private instruction, or one that follows a private one, never leaves the local levels.") {
   # =============================================================================
   # SIGNALS
   # =============================================================================

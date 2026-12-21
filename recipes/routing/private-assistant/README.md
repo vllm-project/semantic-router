@@ -1,4 +1,4 @@
-# Hybrid AI Model Card
+# Private Assistant Model Card
 
 ## Overview
 
@@ -10,7 +10,7 @@ leaves the local levels.
 
 ## Model details
 
-- **Entrypoint:** `vllm-sr/hybrid-ai`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
+- **Entrypoint:** `vllm-sr/private-assistant`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
 - **Version:** 1.0.0.
 - **Levels:** free, fast and general on local models; strong and max in the cloud. The Hybrid AI recommendation style
   suggests models for each; any model can take a level's place.
@@ -99,7 +99,7 @@ the session goes idle.
 ## Quick start
 
 ```bash
-vllm-sr serve --recipe hybrid-ai
+vllm-sr serve --recipe private-assistant
 ```
 
 The Dashboard opens on the recipe's setup: connect your local models and your cloud keys, keep or replace the

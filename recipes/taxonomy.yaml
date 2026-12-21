@@ -41,7 +41,7 @@ scenarios:
   - {id: sales-marketing, title: Sales & Marketing}
   - {id: operations, title: Operations}
   - {id: business, title: Business}
-  - {id: hybrid-ai, title: Hybrid AI}
+  - {id: private-assistant, title: Private Assistant}
 
 # A recommendation style's deployment, the home page's second filter.
 deployments:

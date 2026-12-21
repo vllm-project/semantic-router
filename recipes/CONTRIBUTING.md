@@ -17,6 +17,7 @@ own check), and runs each recipe's probes on CPU with its validated decision mod
 ## A routing recipe
 
 - Copy the closest recipe's directory and give it a new id; `recipe.name`, the directory and `id` agree.
+- To rename a recipe, list its old id in `previous_ids`, so `--recipe <old id>` and the site's old links keep working.
 - Write the policy in `recipe:` without `modelRefs`, and give every decision a binding: a start on a level at an
   effort, the whole ladder for a decision that moves a session, or a pool.
 - Write a probe for every decision in the recipe's own domain, asserting the signals it reads. Probes go through

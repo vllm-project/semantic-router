@@ -107,6 +107,18 @@ def _routing(tree: compose.Recipes) -> list[str]:
         missing = [f for f in ROUTING_FILES if not (directory / f).is_file()]
         if missing:
             out.append(f"routing/{directory.name}: missing {', '.join(missing)}")
+    claimed: dict[str, str] = {}
+    for rid, recipe in tree.routing.items():
+        for old in recipe.get("previous_ids") or []:
+            if old in tree.routing:
+                out.append(
+                    f"routing/{rid}: previous id {old!r} is a current recipe's id"
+                )
+            elif old in claimed:
+                out.append(
+                    f"routing/{rid}: previous id {old!r} is also {claimed[old]}'s"
+                )
+            claimed[old] = rid
     for rid, recipe in tree.routing.items():
         where = f"routing/{rid}"
         if (tree.root / "routing" / rid / "recipe.yaml").is_file() is False or recipe[

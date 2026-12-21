@@ -158,6 +158,12 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                     "schema": {"const": "vllm-sr/routing-recipe/v1"},
                     "id": ID,
                     "title": STRING,
+                    "previous_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": ID,
+                        "uniqueItems": True,
+                    },
                     "summary": STRING,
                     "description": STRING,
                     "category": {"enum": [c["id"] for c in tax["categories"]]},

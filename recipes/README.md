@@ -38,7 +38,7 @@ There are two modes:
 | [Sales & Marketing](routing/sales-marketing/README.md) | Proposals, campaigns, copy and customer email |
 | [Operations](routing/operations/README.md) | Manufacturing and supply chain |
 | [Business](routing/business/README.md) | Finance, legal, HR and administration |
-| [Hybrid AI](routing/hybrid-ai/README.md) | Personal AI and on-prem teams: private work stays on local models |
+| [Private Assistant](routing/private-assistant/README.md) | Personal AI and on-prem teams: private work stays on local models |
 
 Every recipe serves every harness the Router recognizes with one configuration, and supports all three styles:
 [Frontier API](packs/frontier-api.yaml) (Anthropic, OpenAI and Google through their own APIs),

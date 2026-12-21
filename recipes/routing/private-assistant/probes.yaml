@@ -1,9 +1,9 @@
 # Probes for recipe conformance (schema v1). build.py bundles composes the recipe with its default style and
 # decision model and points routing_assets at the bundle. See recipes/SCHEMA.md.
 schema_version: v1
-name: hybrid-ai
-description: 'Routing probes for the hybrid-ai recipe: one request per decision, read by the recipe''s validated decision
-  model.'
+name: private-assistant
+description: 'Routing probes for the private-assistant recipe: one request per decision, read by the recipe''s validated
+  decision model.'
 router_eval_endpoint: /api/v1/routing/preview
 evaluation:
   request_timeout_seconds: 300
@@ -37,7 +37,7 @@ fixtures:
       data_base64: iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAIAAACoK28rAAACUklEQVR42u3dsU7rMBSAYR6ic5+EJ+G9GVmYkBA7WxkqRZaPcxqSqond71eGS2oqAl8t1+GKl4s0UC++BQJaAloCWgJaQEtAS0BLQEtAC2gJaAloCWgJaAEtAS0BLQEt/Rv0+fWtx2P1N6LT633aq14D+uP70tex8Uf7+fvV47Hxqi8/790dQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw306XS+HtOHFaZpwDSseaYc3xxzBNDllxRPTh+WD1WfteTM0UCXX1s8OXemeqh6nulMMmYH0E2ITVJxZES/ZOTuoCPWm2fyfy95dHfQkd3yM03i5Wsgf57dQOcEb4JuviQeDzqOfAbQzateDXo50HJM36DnFirVAmOXGboanC85VoOOz7PvkiNedbLkyBcPcfZNnqcaPNQMfZwlRzk+ztA52S0z9B01r1hyVFf9sBn6oEuOjWvoQ4Euf7rNJcf2GXpuybHvm8Lyqh+zhj4W6OYux5I9jZu7HEd4U3j9rHwNHXc5mmeSJUf+Mnj8m8LpqpcsFeKyoe9djo72obcc/e5Db/rPeW6sDHZjJc7Qz3BjJc7QQI8AurmGHh50cw0NdPeg53Y5xgY9t8sBdN+gk33ogUEn+9BAdww6v1M4Kuj8TiHQftvOb9sBDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EAD7S/2uepx/k6h1GNAC2gJaAloCWgBLQEtAS0BLQEtoCWgJaAloCWgBbQEtAS0dN/+AM+GJ8ptsLncAAAAAElFTkSuQmCC
 decisions:
 - id: private-hard
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: private-hard
   expected_algorithm: static
   expected_signals:
@@ -56,7 +56,7 @@ decisions:
     - language:en
     - private
 - id: private
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: private
   expected_algorithm: static
   expected_signals:
@@ -75,7 +75,7 @@ decisions:
     - language:en
     - private
 - id: titles
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: titles
   expected_algorithm: static
   expected_signals:
@@ -96,7 +96,7 @@ decisions:
     - language:en
     - agent
 - id: housekeeping
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: housekeeping
   expected_algorithm: static
   expected_signals:
@@ -121,7 +121,7 @@ decisions:
     - agent
     - multi_turn
 - id: escalate
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: escalate
   expected_algorithm: static
   expected_signals:
@@ -149,7 +149,7 @@ decisions:
     - language:en
     - multi_turn
 - id: faster
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: faster
   expected_algorithm: static
   expected_signals:
@@ -172,7 +172,7 @@ decisions:
     - language:en
     - multi_turn
 - id: another-approach
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: another-approach
   expected_algorithm: static
   expected_signals:
@@ -195,7 +195,7 @@ decisions:
     - language:en
     - multi_turn
 - id: deeper
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: deeper
   expected_algorithm: static
   expected_signals:
@@ -216,7 +216,7 @@ decisions:
     - language:en
     - multi_turn
 - id: keep-satisfied
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: keep-satisfied
   expected_algorithm: static
   expected_signals:
@@ -245,7 +245,7 @@ decisions:
     - language:en
     - multi_turn
 - id: escalate-reask
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: escalate-reask
   expected_algorithm: static
   expected_signals:
@@ -268,7 +268,7 @@ decisions:
     - language:en
     - multi_turn
 - id: keep-clarify
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: keep-clarify
   expected_algorithm: static
   expected_signals:
@@ -291,7 +291,7 @@ decisions:
     - language:en
     - multi_turn
 - id: keep
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: keep
   expected_algorithm: static
   expected_signals:
@@ -313,7 +313,7 @@ decisions:
     - language:en
     - multi_turn
 - id: plan-hard
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: plan-hard
   expected_algorithm: static
   expected_signals:
@@ -330,7 +330,7 @@ decisions:
     tags:
     - language:en
 - id: plan
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: plan
   expected_algorithm: static
   expected_signals:
@@ -369,7 +369,7 @@ decisions:
     - language:en
     - tools
 - id: review-hard
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: review-hard
   expected_algorithm: static
   expected_signals:
@@ -386,7 +386,7 @@ decisions:
     tags:
     - language:en
 - id: review
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: review
   expected_algorithm: static
   expected_signals:
@@ -401,7 +401,7 @@ decisions:
     tags:
     - language:en
 - id: implement-hard
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: implement-hard
   expected_algorithm: static
   expected_signals:
@@ -417,7 +417,7 @@ decisions:
     tags:
     - language:en
 - id: pictures-free
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: pictures-free
   expected_algorithm: static
   expected_signals:
@@ -442,7 +442,7 @@ decisions:
     - language:en
     - image
 - id: pictures
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: pictures
   expected_algorithm: static
   expected_signals:
@@ -462,7 +462,7 @@ decisions:
     - language:en
     - image
 - id: quick-free
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: quick-free
   expected_algorithm: static
   expected_signals:
@@ -480,7 +480,7 @@ decisions:
     tags:
     - language:en
 - id: quick-medium
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: quick-medium
   expected_algorithm: static
   expected_signals:
@@ -495,7 +495,7 @@ decisions:
     tags:
     - language:en
 - id: quick
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: quick
   expected_algorithm: static
   expected_signals:
@@ -522,7 +522,7 @@ decisions:
     - language:en
     - stress:long-input
 - id: implement
-  expected_recipe: hybrid-ai
+  expected_recipe: private-assistant
   expected_decision: implement
   expected_algorithm: static
   objective: Any other work starts on the default level.
