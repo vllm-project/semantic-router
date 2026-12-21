@@ -51,6 +51,8 @@ def prepare_recipe(
     into its workspace; return the selection and the config's path."""
     source = source or RecipeSource()
     setup = source.resolve(reference, platform=platform, decision_model=decision_model)
+    for note in setup.notes:
+        echo(note, err=True)
     config = source.placeholders(setup)
     config_path = write_workspace(
         recipe_workspace_directory(setup.recipe),

@@ -114,6 +114,27 @@ def test_a_recipe_resolves_offline_with_no_credential(setup, source):
     assert "api_key" not in rendered, "a placeholder config names no key"
 
 
+def test_a_renamed_recipes_link_reaches_it_and_says_so(
+    source, monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(
+        runtime_recipe, "recipe_workspace_directory", lambda recipe: tmp_path / recipe
+    )
+    setup, _ = runtime_recipe.prepare_recipe(
+        "https://recipes.vllm-sr.ai/r/hybrid-ai",
+        platform="cpu",
+        decision_model=None,
+        source=source,
+    )
+    assert setup.recipe == "private-assistant"
+    assert setup.link.startswith("https://recipes.vllm-sr.ai/r/private-assistant")
+    assert (
+        "hybrid-ai is now private-assistant (Private Assistant); using"
+        " private-assistant." in capsys.readouterr().err
+    )
+    assert "notes" not in setup.to_dict(), "the marker keeps no notes"
+
+
 def test_the_setup_document_names_every_step_by_a_group_it_lists(setup, source):
     document = source.document(setup)
     assert document["schema"] == "vllm-sr/recipe-setup/v1"

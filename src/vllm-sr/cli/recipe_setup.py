@@ -17,7 +17,7 @@ from __future__ import annotations
 import copy
 import json
 import os
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from functools import cached_property
 from pathlib import Path
@@ -49,7 +49,8 @@ FACT_FIELDS = (
 @dataclass(frozen=True)
 class RecipeSetup:
     """What `serve --recipe` resolved: the recipe and its link's choices, never
-    an endpoint or a key. The marker holds it for the Dashboard."""
+    an endpoint or a key. The marker holds it for the Dashboard; the resolver's
+    notes, such as a renamed recipe's, are said once and not kept."""
 
     recipe: str
     title: str = ""
@@ -63,10 +64,13 @@ class RecipeSetup:
     created_at: str = ""
     decisions: int = 0
     exempt: int = 0
+    notes: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            key: value for key, value in asdict(self).items() if value not in ("", None)
+            key: value
+            for key, value in asdict(self).items()
+            if key != "notes" and value not in ("", None)
         }
 
     @classmethod
@@ -207,6 +211,7 @@ class RecipeSource:
             created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             decisions=len(decisions) - exempt,
             exempt=exempt,
+            notes=tuple(resolved.notes),
         )
 
     def setup_decisions(self, recipe: str, style: str) -> list[dict[str, Any]]:
