@@ -12,7 +12,7 @@ The site for the recipes in this directory's parent, `recipes/`. It reads the la
   the hardware (verified, not yet verified or not supported) and the harness, and shows the
   commands that start it: `vllm-sr serve --recipe '<link>'`, the Dashboard setup, then
   `vllm-sr connect <harness> --check` or the harness's manual settings. A page's address is the
-  link `--recipe` takes; a recipe's old ids (`aliases:`) redirect to it.
+  link `--recipe` takes; a recipe's old ids (`previous_ids`) redirect to it.
 - **Engine mode** (`/engine/`, `/e/<model>/`): the decision models by provider, with family, size,
   modality and hardware filters, and the judgment sets; each model page shows where it's verified,
   `vllm-sr serve <model> -e`, its readiness check and requests in curl, Python and TypeScript.

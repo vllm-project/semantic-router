@@ -132,29 +132,17 @@ function examples(dir) {
   return { counts, prompt: pick?.text || null };
 }
 
-// A recipe's probe scores per decision model (routing/<id>/probe-scores.yaml's `scores`): passed of
-// total with the run's platform, date and record, or why the model wasn't run. Keys are model ids
-// (vllm-sr/<slug>) or slugs; "19/23" and a list of {model, passed, total} read too.
-export function probeScores(raw) {
-  const entries = Array.isArray(raw) ? raw.map((e) => [e.model || e.decision_model || e.id, e]) : Object.entries(raw || {});
-  const out = {};
-  for (const [key, value] of entries) {
-    if (!key) continue;
-    const v = typeof value === "string" ? { score: value } : value || {};
-    const [p, t] = String(v.score || "").split("/").map(Number);
-    const passed = v.passed ?? v.matched ?? v.pass ?? (Number.isFinite(p) ? p : null);
-    const total = v.total ?? v.probes ?? v.of ?? (Number.isFinite(t) ? t : null);
-    const id = String(key).includes("/") ? String(key) : `vllm-sr/${key}`;
-    out[id] = {
-      passed: typeof passed === "number" ? passed : null,
-      total: typeof total === "number" ? total : null,
-      date: v.date || v.run || v.recorded || v.run_date || null,
-      platform: v.platform || null,
-      record: v.record || null,
-      notRun: v.not_run || null,
-    };
-  }
-  return out;
+// A recipe's probe scores per decision model id (routing/<id>/probe-scores.yaml's `scores`): passed
+// of total with the run's platform, date and record, or why the model wasn't run.
+export function probeScores(scores) {
+  return Object.fromEntries(Object.entries(scores || {}).map(([id, v]) => [id, {
+    passed: v.passed ?? null,
+    total: v.total ?? null,
+    date: v.date ? String(v.date) : null,
+    platform: v.platform || null,
+    record: v.record || null,
+    notRun: v.not_run || null,
+  }]));
 }
 
 function routingRecipe(dir, root) {
@@ -168,7 +156,7 @@ function routingRecipe(dir, root) {
   return {
     id: r.id || path.basename(dir),
     // The ids this recipe had before; their pages and links redirect here.
-    aliases: [...list(r.aliases), ...list(r.previous_ids), ...list(r.renamed_from)].map(String),
+    aliases: list(r.previous_ids).map(String),
     title: r.title || r.id,
     summary: r.summary || "",
     description: r.description || summaryOf(readme) || "",
@@ -187,7 +175,7 @@ function routingRecipe(dir, root) {
       defaults: typeof dm.default === "object" && dm.default ? dm.default : dm.defaults || null,
       supported: dm.validated || dm.supported || [],
       judgment: dm.judgment || null,
-      scores: probeScores(readYaml(path.join(dir, "probe-scores.yaml")).scores || dm.probes || dm.scores || r.probe_scores),
+      scores: probeScores(readYaml(path.join(dir, "probe-scores.yaml")).scores),
     },
     category: r.category || null,
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
@@ -234,14 +222,11 @@ function pack(file, root) {
   };
 }
 
-const slugOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-
-// The provider block of decision-models/<provider>/<model>.yaml, else the provider named in
-// meta, else the directory.
+// The provider block of decision-models/<provider>/<model>.yaml.
 function providerOf(r, file) {
-  const p = typeof r.provider === "object" && r.provider ? r.provider : {};
+  const p = r.provider || {};
   const name = p.name || r.meta?.provider || path.basename(path.dirname(file));
-  const id = p.id || slugOf(name);
+  const id = p.id || path.basename(path.dirname(file));
   const logo = p.logo || null;
   // A logo is a link, or a file in the repository that scripts/prepare.mjs copies into public/providers/.
   const logoUrl = logo ? (/^https?:\/\//.test(logo) ? logo : `/providers/${id}${path.extname(logo)}`) : null;
@@ -279,7 +264,7 @@ function decisionModel(file, root, generated, families) {
     modalities: facts.modalities || [],
     spans: Array.isArray(facts.spans) ? facts.spans.length > 0 : typeof facts.spans === "boolean" ? facts.spans : null,
     revision: facts.revision ? String(facts.revision).slice(0, 12) : null,
-    records: (r.records || []).map((x) => (typeof x === "string" ? { source: x } : x)).filter((x) => x.source),
+    records: (r.records || []).filter((x) => x.source),
     // Where the runtime's recorded reference answers are listed: the model's docs page, Hardware.
     referencesUrl: referencesUrl(facts, providerOf(r, file).id, family, meta.slug),
     source: rel(root, file),

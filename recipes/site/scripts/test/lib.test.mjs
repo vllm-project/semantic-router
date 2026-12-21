@@ -337,11 +337,9 @@ test("search ranks title matches first, then recipes before models and harnesses
   assert.deepEqual(search(index, "   "), []);
 });
 
-test("probe scores read from a map, a string or a list, keyed by model id", () => {
-  assert.deepEqual(probeScores({ "d3-lite": { passed: 19, total: 23, date: "2026-12-21", platform: "cpu", record: "r.md" } })["vllm-sr/d3-lite"], { passed: 19, total: 23, date: "2026-12-21", platform: "cpu", record: "r.md", notRun: null });
+test("probe scores give passed of total with their run, or why a model wasn't run", () => {
+  assert.deepEqual(probeScores({ "vllm-sr/d3-lite": { passed: 19, total: 23, date: "2026-12-21", platform: "cpu", record: "r.md" } })["vllm-sr/d3-lite"], { passed: 19, total: 23, date: "2026-12-21", platform: "cpu", record: "r.md", notRun: null });
   assert.equal(probeScores({ "vllm-sr/d3": { not_run: "needs 72 GiB" } })["vllm-sr/d3"].notRun, "needs 72 GiB");
-  assert.deepEqual(probeScores({ "vllm-sr/d3-nano": "13/23" })["vllm-sr/d3-nano"].passed, 13);
-  assert.equal(probeScores([{ model: "vllm-sr/vela3-fast", matched: 12, total: 23 }])["vllm-sr/vela3-fast"].total, 23);
   assert.deepEqual(probeScores(undefined), {});
 });
 
