@@ -112,6 +112,31 @@ function hasDefaultRouting(ast: ASTProgram): boolean {
   )
 }
 
+// dslStringContinuationMask marks the lines that start inside a multi-line
+// string literal. A DSL string keeps its raw newlines, so a line's leading
+// whitespace inside a literal is part of its value: re-indenting it would
+// rewrite the value the user never edited.
+function dslStringContinuationMask(lines: string[]): boolean[] {
+  const continues: boolean[] = []
+  let inString = false
+  for (const line of lines) {
+    continues.push(inString)
+    for (let index = 0; index < line.length; index += 1) {
+      const character = line[index]
+      if (inString) {
+        if (character === '\\') {
+          index += 1
+        } else if (character === '"') {
+          inString = false
+        }
+      } else if (character === '"') {
+        inString = true
+      }
+    }
+  }
+  return continues
+}
+
 export function mutateBuilderRecipeSource(
   source: string,
   recipeName: string | null,
@@ -131,21 +156,23 @@ export function mutateBuilderRecipeSource(
     .replace(/^\r?\n/, '')
     .replace(/\r?\n[ \t]*$/, '')
     .split(/\r?\n/)
+  const bodyContinues = dslStringContinuationMask(bodyLines)
   const indents = bodyLines
-    .filter((line) => line.trim())
+    .filter((line, index) => line.trim() && !bodyContinues[index])
     .map((line) => line.match(/^[ \t]*/)?.[0].length ?? 0)
   const indentSize = indents.length > 0 ? Math.min(...indents) : 2
   const indent = ' '.repeat(indentSize || 2)
   const dedented = bodyLines
-    .map((line) => (line.trim() ? line.slice(Math.min(indentSize, line.length)) : ''))
+    .map((line, index) =>
+      line.trim() && !bodyContinues[index] ? line.slice(Math.min(indentSize, line.length)) : line,
+    )
     .join('\n')
   const mutated = mutation(dedented).trim()
-  const reindented = mutated
-    ? mutated
-        .split('\n')
-        .map((line) => (line ? `${indent}${line}` : ''))
-        .join('\n')
-    : ''
+  const mutatedLines = mutated ? mutated.split('\n') : []
+  const mutatedContinues = dslStringContinuationMask(mutatedLines)
+  const reindented = mutatedLines
+    .map((line, index) => (line && !mutatedContinues[index] ? `${indent}${line}` : line))
+    .join('\n')
 
   return `${source.slice(0, openBrace + 1)}\n${reindented}\n${source.slice(closeBrace)}`
 }
