@@ -6,19 +6,14 @@ from http import HTTPStatus
 from typing import Any
 
 from .grading import CACHE_OBSERVATION_RESULT
-from .transport import CACHE_OBSERVATION_VERSION
+from .transport import (
+    CACHE_OBSERVATION_VERSION,
+    CACHE_SNAPSHOT_MISMATCH,
+    reported_token_counts,
+)
 
 VERSION: str = "cache-probe-compatibility-v1"
 MAX_HTTP_STATUS: int = 599
-
-
-def _reported_count(raw: object, keys: tuple[str, ...]) -> int | None:
-    if not isinstance(raw, dict):
-        return None
-    values = [raw[key] for key in keys if key in raw]
-    if not values or any(type(value) is not int or value < 0 for value in values):
-        return None
-    return values[0] if all(value == values[0] for value in values) else None
 
 
 def _sum_known(values: list[int | None]) -> int | None:
@@ -32,7 +27,7 @@ def _sum_known(values: list[int | None]) -> int | None:
 def _turn(
     *, label: str, repeat: dict[str, Any], call: dict[str, Any]
 ) -> dict[str, Any]:
-    observation = call.get("provider_cache_observation") or {}
+    observation = repeat.get("provider_cache_observation") or {}
     known = observation.get("version") == CACHE_OBSERVATION_VERSION
     qualified = known and observation.get("qualification") in {
         "qualified",
@@ -52,6 +47,7 @@ def _turn(
     if source is None and known and len(sources) == 1:
         source = sources[0]
     model = call.get("model")
+    prompt, output, _ = reported_token_counts(call.get("raw_usage"))
     return {
         "label": label,
         "repeat_index": repeat["repeat_index"],
@@ -60,12 +56,8 @@ def _turn(
             HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES if status else None
         ),
         "latency_ms": latency,
-        "prompt_tokens": _reported_count(
-            raw=call.get("raw_usage"), keys=("prompt_tokens", "input_tokens")
-        ),
-        "completion_tokens": _reported_count(
-            raw=call.get("raw_usage"), keys=("completion_tokens", "output_tokens")
-        ),
+        "prompt_tokens": prompt,
+        "completion_tokens": output,
         "cached_tokens": (
             observation.get("cached_tokens")
             if qualified and not observation.get("event_issues")
@@ -131,20 +123,8 @@ def _summary(
         ratio = None
     if ratio is None:
         failures.append(f"{label}: complete qualified cache usage is unavailable")
-    for row in turns:
-        observation = row["provider_cache_observation"] or {}
-        normalized = observation.get("usage")
-        if isinstance(normalized, dict) and row["prompt_tokens"] is not None:
-            observed_prompt = sum(
-                normalized[key]
-                for key in ("input_tokens", "cached_input_tokens", "cache_write_tokens")
-            )
-            if observed_prompt != row["prompt_tokens"]:
-                failures.append(
-                    f"{label}: cache and final prompt usage snapshots differ"
-                )
-                ratio = None
-                break
+    if CACHE_SNAPSHOT_MISMATCH in probe["evidence_reason_counts"]:
+        failures.append(f"{label}: cache and final prompt usage snapshots differ")
     for name, predicate in probe["validation"]["predicates"].items():
         if predicate["status"] != "pass":
             failures.append(

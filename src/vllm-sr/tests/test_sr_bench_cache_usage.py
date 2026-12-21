@@ -25,7 +25,9 @@ def test_verified_aliases_are_one_observation_without_changing_accounting(
 ) -> None:
     raw = {
         "prompt_tokens": 100,
+        "input_tokens": 100,
         "completion_tokens": 5,
+        "output_tokens": 5,
         "prompt_tokens_details": {"cached_tokens": cached, "cache_write_tokens": 10},
         "input_tokens_details": {"cached_tokens": cached},
         "prompt_cache_hit_tokens": cached,
@@ -53,6 +55,8 @@ def test_verified_aliases_are_one_observation_without_changing_accounting(
 @pytest.mark.parametrize(
     "fields",
     [
+        {"input_tokens": 200, "prompt_tokens_details": {"cached_tokens": 40}},
+        {"output_tokens": 6, "prompt_tokens_details": {"cached_tokens": 40}},
         {"prompt_tokens_details": {"cached_tokens": 40}, "prompt_cache_hit_tokens": 41},
         {
             "prompt_tokens_details": {"cached_tokens": 40},
@@ -77,6 +81,18 @@ def test_conflicting_cache_evidence_never_selects_a_convenient_alias(
 @pytest.mark.parametrize(
     "raw",
     [
+        {
+            "prompt_tokens": 100,
+            "input_tokens": None,
+            "completion_tokens": 3,
+            "prompt_cache_hit_tokens": 40,
+        },
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 1,
+            "output_tokens": True,
+            "prompt_cache_hit_tokens": 0,
+        },
         {"prompt_tokens": "100", "prompt_cache_hit_tokens": 40},
         {"prompt_tokens": 20, "prompt_cache_hit_tokens": 40},
         {"completion_tokens": -1, "prompt_cache_hit_tokens": 40},
@@ -144,6 +160,20 @@ def test_legacy_root_value_is_only_raw_compatibility_evidence(cached: int) -> No
 @pytest.mark.parametrize(
     ("events", "qualification", "cached", "cost"),
     [
+        (
+            [
+                {
+                    "prompt_tokens": 100,
+                    "input_tokens": 200,
+                    "completion_tokens": 5,
+                    "output_tokens": 10,
+                    "prompt_tokens_details": {"cached_tokens": 40},
+                }
+            ],
+            "conflicting",
+            40,
+            0.000079,
+        ),
         (
             [{"prompt_tokens": 100, "completion_tokens": 5}],
             "missing",

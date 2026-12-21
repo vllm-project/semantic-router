@@ -29,7 +29,12 @@ from .grading import (
 )
 from .native_output import model_limits
 from .target_contracts import effective_auxiliary_targets, target_inventory
-from .transport import CACHE_REPORTING_STATES, TOOL_LOOP_PHASE
+from .transport import (
+    CACHE_REPORTING_STATES,
+    CACHE_SNAPSHOT_MISMATCH,
+    TOOL_LOOP_PHASE,
+    reported_token_counts,
+)
 
 BUCKETS = ("input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens")
 COMPARABLE_STATUSES = frozenset({"completed", "failed"})
@@ -785,6 +790,30 @@ def _cache_probe_validation(
     }
 
 
+def _final_cache_observation(call: dict[str, Any]) -> dict[str, Any] | None:
+    """Qualify the retained cache snapshot against final usage without rewriting the receipt."""
+    observation = call.get("provider_cache_observation")
+    if not isinstance(observation, dict):
+        return None
+    if observation.get("qualification") != "qualified":
+        return observation
+    prompt, output, count_issue = reported_token_counts(call.get("raw_usage"))
+    usage = observation.get("usage")
+    if prompt is None or output is None or not isinstance(usage, dict):
+        qualification = count_issue or "incomplete"
+        reason = "final_usage_counts_" + qualification
+    elif prompt != sum(usage[key] for key in BUCKETS if key != "output_tokens"):
+        qualification, reason = "conflicting", CACHE_SNAPSHOT_MISMATCH
+    else:
+        return observation
+    return {
+        **observation,
+        "qualification": qualification,
+        "state": None,
+        "reasons": [*observation["reasons"], reason],
+    }
+
+
 def cache_observation_report(
     *,
     cases: list[dict[str, Any]],
@@ -845,9 +874,7 @@ def cache_observation_report(
                         else None
                     ),
                     "phase_source": call.get("phase_source"),
-                    "provider_cache_observation": call.get(
-                        "provider_cache_observation"
-                    ),
+                    "provider_cache_observation": _final_cache_observation(call),
                 }
             )
     completed = [
@@ -1001,6 +1028,7 @@ def make_report(store, run_id):
     metrics = []
     benchmarks = []
     cells = planned_cells(manifest)
+    cache_calls: dict[str, dict[str, Any]] = {}
     for target in manifest["targets"]:
         selected_ids = {
             cell["case_id"] for cell in cells if cell["target_id"] == target["id"]
@@ -1080,10 +1108,16 @@ def make_report(store, run_id):
                 kinds[benchmark] == CACHE_OBSERVATION_RESULT
                 and manifest["mode"] != "preview"
             ):
+                subject_calls = [
+                    store.call(run_id=run_id, call_id=call["id"])
+                    for call in tcalls
+                    if call["role"] == "subject" and call["case_id"] in ids
+                ]
+                cache_calls.update((call["id"], call) for call in subject_calls)
                 benchmarks[-1]["cache_observation"] = cache_observation_report(
                     cases=[c for c in manifest["cases"] if c["id"] in ids],
                     results=rows,
-                    calls=tcalls,
+                    calls=subject_calls,
                     thresholds=manifest["benchmark_options"][benchmark]["thresholds"],
                     target=target,
                 )
@@ -1375,11 +1409,7 @@ def make_report(store, run_id):
         report["cache_probe_compatibility"] = cache_probe_compatibility.project(
             run=run,
             benchmarks=benchmarks,
-            calls={
-                call["id"]: store.call(run_id=run_id, call_id=call["id"])
-                for call in calls
-                if call["case_id"] in cache_case_ids and call["role"] == "subject"
-            },
+            calls=cache_calls,
         )
     return report
 

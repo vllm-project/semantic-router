@@ -89,16 +89,31 @@ describe('observation-only quality presentation', () => {
     expect(html).toContain('<td>1</td>')
   })
 
-  it('keeps incomplete and pending quality states for ordinary ungraded runs', () => {
-    const binary = {
-      ...observation,
-      result_kind: undefined,
-      observed: undefined,
-      correct: 0,
-      complete: false,
-    }
-    expect(renderMetrics(binary)).toContain('>Incomplete<')
-    expect(renderMetrics(binary, 'running')).toContain('>Pending<')
-    expect(renderMetrics(binary)).not.toContain('>Not applicable<')
-  })
+  it.each(['weighted-rubric-v1', 'token-coverage-v1'])(
+    'does not present a fully scored %s result as incomplete binary accuracy',
+    (result_kind) => {
+      const metrics = { ...observation, result_kind, scored: 1, observed: undefined }
+      expect(hasScoredOutcomes(metrics)).toBe(true)
+      const html = renderMetrics(metrics)
+      expect(html).toContain('>Not applicable<')
+      expect(html).not.toContain('>Incomplete<')
+      expect(html).not.toContain('failures count as incorrect')
+    },
+  )
+
+  it.each([undefined, 'binary'])(
+    'keeps incomplete and pending accuracy for %s binary runs',
+    (result_kind) => {
+      const binary = {
+        ...observation,
+        result_kind,
+        observed: undefined,
+        correct: 0,
+        complete: false,
+      }
+      expect(renderMetrics(binary)).toContain('>Incomplete<')
+      expect(renderMetrics(binary, 'running')).toContain('>Pending<')
+      expect(renderMetrics(binary)).not.toContain('>Not applicable<')
+    },
+  )
 })

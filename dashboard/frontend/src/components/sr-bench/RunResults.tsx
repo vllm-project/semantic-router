@@ -3,11 +3,11 @@ import { Button, cn } from '../../ui'
 import { QualityCostChart, RoutingBars } from './EvaluationCharts'
 import {
   active,
+  binaryAccuracyApplies,
   hasScoredOutcomes,
   money,
   number,
   percent,
-  qualityApplies,
   reportDistribution,
   seconds,
   tokenTotal,
@@ -56,7 +56,7 @@ export function MetricsTable({
               <td>
                 {preview
                   ? 'Preview only'
-                  : !qualityApplies(target)
+                  : !binaryAccuracyApplies(target)
                     ? 'Not applicable'
                     : hasScoredOutcomes(target)
                       ? percent(summary ? target.macro_accuracy : target.accuracy)
@@ -65,7 +65,7 @@ export function MetricsTable({
                         : 'Incomplete'}
                 {!preview &&
                   !summary &&
-                  qualityApplies(target) &&
+                  binaryAccuracyApplies(target) &&
                   hasScoredOutcomes(target) &&
                   Array.isArray(target.accuracy_ci95) && (
                     <small>
@@ -110,7 +110,10 @@ function BenchmarkMatrix({
       Math.max(
         ...targetIDs.map((target) => {
           const row = cell(target, benchmark)
-          return row && qualityApplies(row) && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
+          return row &&
+            binaryAccuracyApplies(row) &&
+            hasScoredOutcomes(row) &&
+            typeof row.accuracy === 'number'
             ? row.accuracy
             : -1
         }),
@@ -136,7 +139,11 @@ function BenchmarkMatrix({
               <th scope="row">{targetName(run.manifest, target)}</th>
               {benchmarks.map((benchmark) => {
                 const row = cell(target, benchmark)
-                const scored = !!row && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
+                const scored =
+                  !!row &&
+                  binaryAccuracyApplies(row) &&
+                  hasScoredOutcomes(row) &&
+                  typeof row.accuracy === 'number'
                 return (
                   <td
                     key={benchmark}
@@ -149,7 +156,7 @@ function BenchmarkMatrix({
                   >
                     {!row
                       ? '—'
-                      : !qualityApplies(row)
+                      : !binaryAccuracyApplies(row)
                         ? 'Not applicable'
                         : scored
                           ? percent(row.accuracy)
@@ -277,8 +284,8 @@ export default function RunResults({
         </p>
       )}
       <p className={benchText.muted}>
-        {metrics.some((target) => !qualityApplies(target))
-          ? 'Accuracy is not applicable to observation-only or mixed cohorts.'
+        {metrics.some((target) => !binaryAccuracyApplies(target))
+          ? 'Binary accuracy does not apply to non-binary or mixed cohorts.'
           : 'Scores wait for every planned outcome; failures count as incorrect.'}{' '}
         Unknown usage and cost remain “—”; incomplete evidence cannot establish a cost saving.
       </p>

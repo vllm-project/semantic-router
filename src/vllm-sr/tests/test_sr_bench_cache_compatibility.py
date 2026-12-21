@@ -370,6 +370,7 @@ def test_failed_calls_and_unstarted_baseline_remain_in_compatibility_output(
 ) -> None:
     with running_provider() as backend:
         provider.fault = fault
+        provider.omit_selection_header = fault == "truncated"
         value = paired_document(root=tmp_path, router=provider, backend=backend)
         result = run_cli(service=service, value=value)
         assert result.returncode == 2, result.stderr
@@ -398,6 +399,12 @@ def test_failed_calls_and_unstarted_baseline_remain_in_compatibility_output(
         if fault == "connection":
             assert export["router"]["turns"][1]["status"] is None
             assert "0" not in export["router"]["status_counts"]
+        failed_turn = export["router"]["turns"][1]
+        assert failed_turn["response_model"] == (
+            "reported-model" if fault in {"truncated", "length"} else None
+        )
+        if fault == "truncated":
+            assert failed_turn["selected_model"] is None
         assert backend.requests == []
 
 
@@ -448,7 +455,9 @@ def test_direct_only_and_mixed_runs_do_not_claim_a_native_router_pair(
         "null_cache",
         "zero_prompt",
         "prompt_aliases",
+        "output_aliases",
         "snapshot_drift",
+        "snapshot_aliases",
     ],
 )
 def test_unsupported_usage_never_becomes_complete_compatibility(
@@ -465,11 +474,22 @@ def test_unsupported_usage_never_becomes_complete_compatibility(
         elif problem == "zero_prompt":
             raw.update(prompt_tokens=0, prompt_tokens_details={"cached_tokens": 0})
         elif problem == "prompt_aliases":
-            raw["input_tokens"] = 101
+            raw["input_tokens"] = 200
+        elif problem == "output_aliases":
+            raw["output_tokens"] = 4
         provider.usage_events = [raw]
         if problem == "snapshot_drift":
-            provider.usage_events.append({"prompt_tokens": 110, "completion_tokens": 3})
+            provider.usage_events.append(
+                {"prompt_tokens": 1000, "completion_tokens": 3}
+            )
+        elif problem == "snapshot_aliases":
+            provider.usage_events.append(
+                {"prompt_tokens": 100, "input_tokens": 200, "completion_tokens": 3}
+            )
         value = paired_document(root=tmp_path, router=provider, backend=backend)
+        value["benchmark_options"] = {
+            cache_probe.BENCHMARK_ID: {"thresholds": {"min_cached_prompt_ratio": 0.3}}
+        }
         result = run_cli(service=service, value=value)
         assert result.returncode == (2 if problem == "null_cache" else 0), result.stderr
         report = json.loads(result.stdout)
@@ -486,15 +506,67 @@ def test_unsupported_usage_never_becomes_complete_compatibility(
             assert export["router"]["cached_prompt_ratio"] is None
         if problem == "prompt_aliases":
             assert export["router"]["prompt_tokens"] is None
+        if problem == "output_aliases":
+            assert export["router"]["completion_tokens"] is None
         if problem == "snapshot_drift":
-            assert export["router"]["prompt_tokens"] == 330
+            assert export["router"]["prompt_tokens"] == 3000
             assert any(
                 "snapshots differ" in reason for reason in export["validation_failures"]
             )
+        if problem in {
+            "prompt_aliases",
+            "output_aliases",
+            "snapshot_drift",
+            "snapshot_aliases",
+        }:
+            router, direct = [row["cache_observation"] for row in report["benchmarks"]]
+            assert router["cached_prompt_ratio"] is None
+            assert router["validation"]["status"] == "incomplete"
+            assert (
+                router["validation"]["predicates"]["min_cached_prompt_ratio"]["status"]
+                == "incomplete"
+            )
+            assert direct["cached_prompt_ratio"] == 0.4
+            assert direct["validation"]["status"] == "pass"
+            if problem.startswith("snapshot_"):
+                observation = router["repeats"][0]["provider_cache_observation"]
+                assert observation["usage_event_index"] == 0
+                assert (
+                    observation["values"]["usage.prompt_tokens_details.cached_tokens"]
+                    == 40
+                )
         original_calls = service.store.calls(report["run_id"])
         rendered = benchmark_cli(service=service, args=["report", report["run_id"]])
         assert rendered.returncode == 0, rendered.stderr
+        assert json.loads(rendered.stdout)["benchmarks"] == report["benchmarks"]
         assert service.store.calls(report["run_id"]) == original_calls
+
+
+def test_report_rechecks_final_counts_in_previously_qualified_receipts(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    value = document(root=tmp_path, provider=provider, repeats=1)
+    value["benchmark_options"] = {
+        cache_probe.BENCHMARK_ID: {"thresholds": {"min_cached_prompt_ratio": 0.3}}
+    }
+    result = run_cli(service=service, value=value)
+    assert result.returncode == 0, result.stderr
+    run_id = json.loads(result.stdout)["run_id"]
+    (call,) = service.store.calls(run_id)
+    assert call["provider_cache_observation"]["qualification"] == "qualified"
+    # Older collectors used the first alias even when the saved counts disagreed.
+    service.store.finish_call(
+        call["id"],
+        "completed",
+        {"raw_usage": {**call["raw_usage"], "input_tokens": 200}},
+    )
+    saved = service.store.calls(run_id)
+    reopened = benchmark_cli(service=service, args=["report", run_id])
+    assert reopened.returncode == 0, reopened.stderr
+    probe = json.loads(reopened.stdout)["benchmarks"][0]["cache_observation"]
+    assert probe["cached_prompt_ratio"] is None
+    assert probe["validation"]["status"] == "incomplete"
+    assert service.store.calls(run_id) == saved
 
 
 def test_declared_evidence_is_frozen_and_not_runtime_provenance(

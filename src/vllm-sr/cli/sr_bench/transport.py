@@ -35,6 +35,7 @@ FAULT_RECEIPT_HEADER = "x-mock-fault-receipt"
 FAULT_CALL_INDEX_HEADER = "x-vsr-fault-call-index"
 CACHE_OBSERVATION_VERSION: str = "provider-cache-observation-v1"
 CACHE_REPORTING_STATES: tuple[str, ...] = ("missing", "reported_zero", "positive")
+CACHE_SNAPSHOT_MISMATCH = "cache_and_final_prompt_usage_differ"
 # Native precedence: https://github.com/vllm-project/semantic-router/blob/a6d23eaff862a9d24dc10ccb778ad0618a839ef7/bench/cache_token_probe.py#L26-L37
 CACHE_READ_PATHS: tuple[tuple[str, ...], ...] = (
     ("prompt_tokens_details", "cached_tokens"),
@@ -185,6 +186,31 @@ def normalize_usage(raw):
     }
 
 
+def reported_token_counts(raw: object) -> tuple[int | None, int | None, str | None]:
+    """Read equivalent count fields without using billing's alias precedence."""
+    if not isinstance(raw, dict):
+        return None, None, None
+
+    def count(*keys: str) -> tuple[int | None, str | None]:
+        values = [raw[key] for key in keys if key in raw]
+        if not values:
+            return None, None
+        if any(type(value) is not int or value < 0 for value in values):
+            return None, "malformed"
+        if any(value != values[0] for value in values[1:]):
+            return None, "conflicting"
+        return values[0], None
+
+    prompt, prompt_issue = count("prompt_tokens", "input_tokens")
+    output, output_issue = count("completion_tokens", "output_tokens")
+    issue = (
+        "malformed"
+        if "malformed" in (prompt_issue, output_issue)
+        else prompt_issue or output_issue
+    )
+    return prompt, output, issue
+
+
 def observe_cache_usage(raw: object) -> dict[str, Any]:
     observation: dict[str, Any] = {
         "version": CACHE_OBSERVATION_VERSION,
@@ -228,18 +254,23 @@ def observe_cache_usage(raw: object) -> dict[str, Any]:
             for source, value in fields.items()
         },
     )
-    total = raw.get("prompt_tokens", raw.get("input_tokens"))
-    output = raw.get("completion_tokens", raw.get("output_tokens"))
+    total, _, count_issue = reported_token_counts(raw)
     missed = raw.get("prompt_cache_miss_tokens")
-    if any(
-        value is not None and (type(value) is not int or value < 0)
-        for value in (total, output, missed)
+    if count_issue == "malformed" or (
+        missed is not None and (type(missed) is not int or missed < 0)
     ):
         return {
             **observation,
             "qualification": "malformed",
             "state": None,
             "reasons": ["invalid_reported_token_count"],
+        }
+    if count_issue == "conflicting":
+        return {
+            **observation,
+            "qualification": "conflicting",
+            "state": None,
+            "reasons": ["reported_token_aliases_disagree"],
         }
     if malformed_details or any(
         type(value) is not int or value < 0 for value in fields.values()
@@ -565,6 +596,7 @@ def chat(
             "final": final_content(content),
             "reasoning": reasoning,
             "model": model,
+            "provider_model_observed": provider_model_observed,
             "selected_model": selected_model,
             **(
                 {"router_selected_model": selection_header}
@@ -687,11 +719,7 @@ def chat(
                     cache_observation_issues[qualification] = (
                         cache_observation_issues.get(qualification, 0) + 1
                     )
-                if (
-                    observed["field_present"]
-                    or observed["qualification"] in {"malformed", "conflicting"}
-                    or not cache_observation["field_present"]
-                ):
+                if observed["field_present"] or not cache_observation["field_present"]:
                     cache_observation = {
                         **observed,
                         "usage_event_index": usage_event_index,
@@ -828,7 +856,6 @@ def chat(
             result["inference_call_count"] = 1
         result["cost_complete"] = result["cost_usd"] is not None
         result["config_hash"] = router_receipts(response.headers).get("config_hash")
-        result["provider_model_observed"] = provider_model_observed
         if target.get("config_hash") and result["config_hash"] != target["config_hash"]:
             if response.headers.get(TRACE_HEADER) is None:
                 # The Router sends x-vsr-trace only to a caller its

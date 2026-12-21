@@ -219,14 +219,17 @@ detail and bounded SSE files retain the raw evidence. The diagnostic recognizes
 the two nested cached-token paths and the verified DeepSeek hit alias.
 [DeepSeek's schema](https://api-docs.deepseek.com/api/create-chat-completion/)
 defines that alias as the nested cached count and requires hit plus miss tokens
-to equal prompt tokens. Duplicate fields must agree, and each count is used once.
+to equal prompt tokens. Duplicate fields must agree, including aliases for prompt
+and output token counts. Each count is used once.
 The root `usage.cached_tokens` field remains unqualified legacy evidence.
 
 Malformed, conflicting, incomplete and unqualified observations carry distinct
 reasons. Earlier malformed/conflicting/unqualified events remain in `event_issues`
 even if a later event supplies valid values. Repeated SSE usage snapshots are not
 added together. A later event without cache fields does not erase the last
-cache-bearing snapshot.
+cache-bearing snapshot. If its prompt total differs from the final reported
+prompt total, the report preserves the observation but leaves the aggregate
+ratio unknown and cache-dependent checks incomplete. This does not change billing.
 
 The full-cohort `cached_prompt_ratio` is available only when every planned repeat
 completed and has qualified, complete usage. Its denominator includes fresh input,
@@ -259,9 +262,10 @@ jq -e '.status == "completed" and
 
 Cache and mixed cohorts have no combined quality, Wilson interval or published
 sr-bench score. Their `fault_summary` counts faulted and unfaulted tasks, but
-leaves each group's `correct` and `accuracy` null. Dashboard labels their
-accuracy as **Not applicable**, independently of execution status; observed
-cases do not become scored cases. Binary-only
+leaves each group's `correct` and `accuracy` null. The Dashboard shows binary
+accuracy as **Not applicable** for these cohorts, weighted rubrics and token
+coverage, independently of execution status. Observed cases do not become
+scored cases. Binary-only
 comparison, replay, regrade and training export reject
 them. Latency, URL differences and a stable session ID do not prove cache reuse,
 model equivalence or savings. Local HTTP fixtures establish observation behavior;
@@ -290,7 +294,8 @@ snapshot and final usage with different prompt totals cannot supply a ratio.
 Every planned repeat stays present, including an unstarted baseline. Unknown
 HTTP status, usage, latency and model names remain null rather than adopting the
 native runner's zero or empty-string defaults. `response_model` requires an actual
-provider model field; a requested model or selected-model header does not fill it.
+provider model field and retains it even if the stream ends early. A requested
+model or selected-model header does not fill it.
 For a MoM target, `selected_model` requires the recorded `x-vsr-selected-model`
 response header, including when a routed request returns an HTTP error. A model
 in the SSE body identifies the backend response, not the Router's selection.
