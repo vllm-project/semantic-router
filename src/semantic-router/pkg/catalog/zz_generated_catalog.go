@@ -181905,271 +181905,6 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
-          "benchmark_profiles": [
-            "independent-standard",
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.5
-        },
-        {
-          "benchmark": "cais/humanitys-last-exam@1.0.0",
-          "benchmark_profiles": [
-            "independent-text-only",
-            "text-only"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.5
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/reasoning@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "benchmark": "livecodebench/livecodebench@6.0.0",
-          "benchmark_profiles": [
-            "independent-code-generation",
-            "published-code-generation"
-          ],
-          "metric": "pass_at_1",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.5
-        },
-        {
-          "benchmark": "scicode-bench/scicode@1.0.0",
-          "benchmark_profiles": [
-            "independent-test-288",
-            "published-standard"
-          ],
-          "metric": "score",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.5
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/coding@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "benchmark": "harbor/terminal-bench@2.1.0",
-          "benchmark_profiles": [
-            "independent-agent",
-            "published-agent"
-          ],
-          "metric": "resolved",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 1.0
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/agentic@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "index": "vllm-sr/general@1.0.0",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.2
-        },
-        {
-          "index": "vllm-sr/reasoning@1.0.0",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.4
-        },
-        {
-          "index": "vllm-sr/coding@1.0.0",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.2
-        },
-        {
-          "index": "vllm-sr/agentic@1.0.0",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.2
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/intelligence@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "benchmark": "djghosh/geneval@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "overall",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.5
-        },
-        {
-          "benchmark": "hu-nlp/dpg-bench@1.0.0",
-          "benchmark_profiles": [
-            "published-standard"
-          ],
-          "metric": "overall",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.5
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/t2i@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "benchmark": "stepfun/gedit-bench@1.0.0",
-          "benchmark_profiles": [
-            "published-en"
-          ],
-          "metric": "g_o",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 1.0
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/image-edit@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "benchmark": "llair/daily-omni@1.0.0",
-          "benchmark_profiles": [
-            "published-av"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 1.0
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/omni-chat@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "benchmark": "bytedance/seed-tts-eval@1.0.0",
-          "benchmark_profiles": [
-            "published-zero-shot"
-          ],
-          "metric": "wer_en",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.5
-        },
-        {
-          "benchmark": "bytedance/seed-tts-eval@1.0.0",
-          "benchmark_profiles": [
-            "published-zero-shot"
-          ],
-          "metric": "cer_zh",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 0.5
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/tts@1.0.0",
-      "model": "vllm-sr/hybrid-ai",
-      "provenance": [],
-      "reasoning_effort": "default",
-      "score": null,
-      "status": "missing"
-    },
-    {
-      "components": [
-        {
-          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
-          "benchmark_profiles": [
-            "independent-standard",
-            "published-standard"
-          ],
-          "metric": "accuracy",
-          "normalized": null,
-          "status": "missing",
-          "value": null,
-          "weight": 1.0
-        }
-      ],
-      "coverage": 0.0,
-      "index": "vllm-sr/general@1.0.0",
       "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
@@ -182678,6 +182413,271 @@ const builtInCatalogJSON = `{
       "coverage": 0.0,
       "index": "vllm-sr/tts@1.0.0",
       "model": "vllm-sr/operations",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -193472,191 +193472,6 @@ const builtInCatalogJSON = `{
       }
     },
     {
-      "asset": "hybrid-ai",
-      "capabilities": [
-        "chat",
-        "reasoning",
-        "tools",
-        "multimodal"
-      ],
-      "description": "Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud.",
-      "display_name": "Hybrid AI",
-      "distribution": {
-        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/hybrid-ai",
-        "type": "router_recipe"
-      },
-      "entrypoint": "vllm-sr/hybrid-ai",
-      "family": "routing-recipe",
-      "generation": 1,
-      "id": "vllm-sr/hybrid-ai",
-      "kind": "virtual",
-      "lifecycle": "active",
-      "modalities": {
-        "input": [
-          "text",
-          "image"
-        ],
-        "output": [
-          "text"
-        ]
-      },
-      "policy_version": "1.0.0",
-      "presentation": {
-        "logo": "package:vllm",
-        "monochrome": false,
-        "monogram": "v"
-      },
-      "publisher": "vllm-sr.ai",
-      "recipe": "hybrid-ai",
-      "roles": [
-        {
-          "minimum_candidates": 1,
-          "name": "free",
-          "recommended_pool": [
-            "google/gemma-4-e4b-it"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "fast",
-          "recommended_pool": [
-            "google/gemma-4-26b-a4b-it"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "fast.1",
-          "recommended_pool": [
-            "google/gemma-4-e4b-it"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "general",
-          "recommended_pool": [
-            "qwen/qwen3.8-27b"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "general.1",
-          "recommended_pool": [
-            "google/gemma-4-26b-a4b-it"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "strong",
-          "recommended_pool": [
-            "anthropic/claude-sonnet-5.5"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "strong.1",
-          "recommended_pool": [
-            "openai/gpt-6.2-sol"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "max",
-          "recommended_pool": [
-            "anthropic/claude-opus-5.5"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "max.1",
-          "recommended_pool": [
-            "openai/gpt-6.2-astra"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "free-tier",
-          "recommended_pool": [
-            "google/gemma-4-e4b-it",
-            "google/gemma-4-26b-a4b-it"
-          ],
-          "required": true,
-          "traits": [
-            "chat"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "vision",
-          "recommended_pool": [
-            "qwen/qwen3.8-27b",
-            "google/gemma-4-26b-a4b-it"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "vision"
-          ]
-        }
-      ],
-      "traits": [
-        "agent-native",
-        "hybrid",
-        "local-first",
-        "privacy",
-        "sovereign"
-      ],
-      "verification": {
-        "asset_sha256": "sha256:e8351755d5dfff490dc809f9f110bd616edf5bef3f1a6a2f23c7259980da1d87",
-        "authority": "vllm-sr-maintainers",
-        "status": "claimed"
-      }
-    },
-    {
       "asset": "information-technology",
       "capabilities": [
         "chat",
@@ -194008,6 +193823,191 @@ const builtInCatalogJSON = `{
       ],
       "verification": {
         "asset_sha256": "sha256:eef1145b6f8cba981a976b556623850e57f7d6f76de51cf6e4684f0bc3b5ae0e",
+        "authority": "vllm-sr-maintainers",
+        "status": "claimed"
+      }
+    },
+    {
+      "asset": "private-assistant",
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "multimodal"
+      ],
+      "description": "Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud.",
+      "display_name": "Private Assistant",
+      "distribution": {
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/private-assistant",
+        "type": "router_recipe"
+      },
+      "entrypoint": "vllm-sr/private-assistant",
+      "family": "routing-recipe",
+      "generation": 1,
+      "id": "vllm-sr/private-assistant",
+      "kind": "virtual",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "policy_version": "1.0.0",
+      "presentation": {
+        "logo": "package:vllm",
+        "monochrome": false,
+        "monogram": "v"
+      },
+      "publisher": "vllm-sr.ai",
+      "recipe": "private-assistant",
+      "roles": [
+        {
+          "minimum_candidates": 1,
+          "name": "free",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast.1",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "anthropic/claude-sonnet-5.5"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "openai/gpt-6.2-sol"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "anthropic/claude-opus-5.5"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max.1",
+          "recommended_pool": [
+            "openai/gpt-6.2-astra"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b",
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
+          ]
+        }
+      ],
+      "traits": [
+        "agent-native",
+        "hybrid",
+        "local-first",
+        "privacy",
+        "sovereign"
+      ],
+      "verification": {
+        "asset_sha256": "sha256:980f21f670618cddb8305e0770e60a3050513b48c3ecdf2ada9cf2b9f9707e15",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }

@@ -15,9 +15,9 @@ from click.testing import CliRunner
 ROUTING_RECIPES = (
     "business",
     "hardware-engineering",
-    "hybrid-ai",
     "information-technology",
     "operations",
+    "private-assistant",
     "research",
     "sales-marketing",
     "software-engineering",

@@ -221,7 +221,7 @@ listeners:
 providers:
   models:
     - name: auto
-      catalog: vllm-sr/hybrid-ai
+      catalog: vllm-sr/private-assistant
 recipes:
   - name: default
 """

@@ -80,7 +80,7 @@ describe('model hub detail', () => {
 
   it('keeps required roles visible when the operator owns all backend assignments', () => {
     const row = structuredClone(
-      virtualRows().find((candidate) => candidate.model.id === 'vllm-sr/hybrid-ai')!,
+      virtualRows().find((candidate) => candidate.model.id === 'vllm-sr/private-assistant')!,
     )
     for (const role of row.model.roles!) role.recommended_pool = []
     const markup = renderToStaticMarkup(<VirtualPool row={row} catalog={catalog} />)

@@ -148,7 +148,7 @@ func TestCatalogBackedModelRejectsOperatorReasoningDefinition(t *testing.T) {
 	_, err := canonicalCatalogInput(&CanonicalConfig{
 		Providers: CanonicalProviders{Models: []CanonicalProviderModel{{
 			Name:      "built-in",
-			Catalog:   "vllm-sr/hybrid-ai",
+			Catalog:   "vllm-sr/private-assistant",
 			Reasoning: &CanonicalReasoning{Family: "qwen3"},
 		}}},
 	})

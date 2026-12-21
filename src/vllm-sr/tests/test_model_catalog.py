@@ -20,16 +20,16 @@ from cli.model_catalog import (
 from cli.model_catalog_export import packaged_model_catalog_document
 
 DEFAULT_MODEL = "vllm-sr/software-engineering"
-LITE_MODEL = "vllm-sr/hybrid-ai"
+LITE_MODEL = "vllm-sr/private-assistant"
 FLASH_MODEL = "vllm-sr/research"
 CATALOG_MODELS = {
     f"vllm-sr/{recipe}"
     for recipe in (
         "business",
         "hardware-engineering",
-        "hybrid-ai",
         "information-technology",
         "operations",
+        "private-assistant",
         "research",
         "sales-marketing",
         "software-engineering",
