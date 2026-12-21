@@ -64,7 +64,8 @@ func (s *VLLMRouter) readJSON(ctx context.Context, endpoint, path string) ([]byt
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, time.Time{}, fmt.Errorf("invalid vllm-router base URL")
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + path
+	u.RawPath = strings.TrimRight(u.EscapedPath(), "/") + path
+	u.Path, _ = url.PathUnescape(u.RawPath)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("create vllm-router metrics request")

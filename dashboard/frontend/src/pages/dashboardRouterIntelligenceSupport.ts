@@ -9,9 +9,17 @@ import { decisionModelRuntimeState, type ModelRuntimeInventory } from './decisio
 import {
   configuredDecisionModel,
   configuredDecisionDeployment,
+  configuredDecisionTransport,
   type DecisionModelName,
 } from './decisionModelSupport'
 import type { RouterConfig } from './dashboardPageTypes'
+import { endpointHost } from './systemOneDeploymentPresentation'
+import {
+  externalDecisionHealth,
+  formatLatency,
+  formatRate,
+  type DecisionObservations,
+} from './useDecisionObservations'
 
 interface NamedItem {
   name: string
@@ -104,6 +112,8 @@ export interface DecisionModelHealth {
   label: string
   /** Where it runs and how much of it is up, or why its state is what it is. */
   detail: string
+  /** It serves decisions now: the runtime reports it ready, or as an external API its calls answer. */
+  ready: boolean
 }
 
 const RUNTIME_TONE: Record<string, StatusTone> = {
@@ -121,9 +131,19 @@ export function decisionModelHealth(
   config: RouterConfig,
   inventory?: ModelRuntimeInventory | null,
   routerModels?: RouterModelsInfo | null,
+  observations?: DecisionObservations | null,
 ): DecisionModelHealth {
   const model = configuredDecisionModel(config)
   const deployment = configuredDecisionDeployment(config)
+  const transport = configuredDecisionTransport(config)
+  if (transport.provider === 'systemone')
+    return externalDecisionModelHealth(
+      model,
+      deployment,
+      transport.endpoint,
+      transport.model,
+      observations,
+    )
   const observed = inventory?.deployments?.find((entry) => entry.name === deployment)
   if (observed && inventory) {
     const label = decisionModelRuntimeState(deployment, inventory)
@@ -135,6 +155,7 @@ export function decisionModelHealth(
       deployment,
       tone: RUNTIME_TONE[label] ?? 'neutral',
       label,
+      ready: Boolean(observed.ready),
       detail: observed.ready
         ? [observed.device, replicas].filter(Boolean).join(' · ') ||
           'The model runtime reports it ready'
@@ -149,6 +170,7 @@ export function decisionModelHealth(
       deployment,
       tone: 'success',
       label: 'Ready',
+      ready: true,
       detail: 'The Router reports it ready',
     }
   if (bindings.state === 'attention')
@@ -157,6 +179,7 @@ export function decisionModelHealth(
       deployment,
       tone: 'warning',
       label: 'Needs attention',
+      ready: false,
       detail: 'The Router reports it is not ready',
     }
   return {
@@ -164,6 +187,47 @@ export function decisionModelHealth(
     deployment,
     tone: 'neutral',
     label: 'Not reported',
+    ready: false,
     detail: `The model runtime has not reported the ${deployment} deployment yet`,
+  }
+}
+
+/**
+ * An external decision API runs outside the model runtime, which never lists
+ * it: its state is what its recent decision calls show.
+ */
+function externalDecisionModelHealth(
+  model: DecisionModelName,
+  deployment: string,
+  endpoint: string | undefined,
+  servedModel: string | undefined,
+  observations: DecisionObservations | null | undefined,
+): DecisionModelHealth {
+  const host = endpointHost(endpoint)
+  const where = host ? `External decision API at ${host}` : 'External decision API'
+  const health = externalDecisionHealth(observations, deployment, servedModel)
+  if (!health || health.requests === 0)
+    return {
+      model,
+      deployment,
+      tone: 'neutral',
+      label: 'External API',
+      ready: false,
+      detail: health ? `${where} · no decision calls in recent Router Replay records` : where,
+    }
+  const rate = health.successRate ?? 0
+  return {
+    model,
+    deployment,
+    tone: rate >= 0.9 ? 'success' : rate >= 0.5 ? 'warning' : 'danger',
+    label: rate >= 0.9 ? 'Answering' : 'Failing calls',
+    ready: rate >= 0.9,
+    detail: [
+      where,
+      `${formatRate(health.successRate)} of ${health.requests} recent requests answered`,
+      health.p50 !== undefined ? `p50 ${formatLatency(health.p50)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
   }
 }

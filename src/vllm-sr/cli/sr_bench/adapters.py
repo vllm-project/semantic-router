@@ -146,12 +146,14 @@ def _initialize():
             agent_task,
             cache_probe,
             draco,
+            router_flow_gpqa,
         )
 
         for diagnostic in (
             draco.adapter(),
             agent_task.adapter(),
             cache_probe.adapter(),
+            router_flow_gpqa.ADAPTER,
         ):
             _validate(diagnostic)
             found[diagnostic.id] = diagnostic

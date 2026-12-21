@@ -12,8 +12,10 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 	// Preserve the provider's actual HTTP status even on the skip-processing
 	// path, without invoking routing, plugins or additional metrics there.
 	if ctx != nil && v != nil {
+		ctx.markFirstByte()
 		ctx.UpstreamStatusCode = getStatusFromHeaders(v.ResponseHeaders.GetHeaders())
 		ctx.UpstreamResponseGzip = isGzipContentEncoding(v.ResponseHeaders.GetHeaders())
+		ctx.UpstreamContentType = headerValueFromMap(v.ResponseHeaders.GetHeaders(), "content-type")
 	}
 	if skipResp := r.handleSkipProcessingResponseHeaders(v, ctx); skipResp != nil {
 		return skipResp, nil
@@ -39,7 +41,8 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 	if outcome.isSuccessful {
 		r.recordPrimarySuccess(ctx)
 	} else if r.shouldAttemptFallback(ctx) {
-		if fallbackResp := r.maybeExecuteFallback(nil, ctx); fallbackResp != nil {
+		// Headers that end the stream carry the whole reply: an empty body.
+		if fallbackResp := r.maybeExecuteFallback(nil, v != nil && v.ResponseHeaders.GetEndOfStream(), ctx); fallbackResp != nil {
 			return fallbackResp, nil
 		}
 	}

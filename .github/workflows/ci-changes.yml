@@ -143,8 +143,8 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             sha="$(git rev-parse --verify "$GITHUB_SHA^1")"
           elif [[ "$PROFILE" == main && "$GITHUB_EVENT_NAME" == push ]]; then
-            # A newer push cancels older pushes' qualification, so check their
-            # changes too: compare with the last commit whose checks finished.
+            # A newer push replaces older pushes still waiting to qualify, so check
+            # their changes too: compare with the last commit whose checks finished.
             sha="$(python3 tools/ci/main_push_base.py --head "$GITHUB_SHA" --before "$EVENT_BEFORE")"
           else
             sha="$EVENT_BEFORE"

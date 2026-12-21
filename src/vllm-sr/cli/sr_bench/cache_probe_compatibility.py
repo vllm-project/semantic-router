@@ -109,8 +109,17 @@ def _summary(
     failures: list[str] = []
     if not probe["execution_complete"]:
         failures.append(f"{label}: repeat sequence is incomplete")
-    if any(row["selected_model"] is None for row in turns):
-        failures.append(f"{label}: selected model observation is incomplete")
+    if any(
+        row["selected_model"] is None
+        for row in turns
+        if row["transport_status"] != "undispatched"
+    ):
+        reason = (
+            "Router selection header is missing"
+            if target["kind"] == "mom"
+            else "selected model observation is incomplete"
+        )
+        failures.append(f"{label}: {reason}")
     prompt = _sum_known([row["prompt_tokens"] for row in turns])
     output = _sum_known([row["completion_tokens"] for row in turns])
     ratio = probe["cached_prompt_ratio"]

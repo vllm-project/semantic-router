@@ -148,6 +148,18 @@ complete benchmarks:
 
 A subset macro result keeps its subset label, and is not the full score.
 
+### Router Flow GPQA diagnostic
+
+The opt-in `router-flow-gpqa-evalscope` smoke diagnostic has its own frozen
+adapter version. It applies EvalScope 1.8.1's grader to completed final answers,
+while sr-bench retains streaming, no retries and output-limit failures.
+Its accuracy still divides by all planned cases, including failed and
+undispatched cases. Reports label it an extension diagnostic and leave
+`sr_bench_score` null. This is not unchanged native benchmark parity.
+Retain the frozen manifest for the native source and suite digests, choice
+order, sampling and any smaller-prefix disclosure; the report's plan and case
+hashes identify that manifest. Public reference scores are not included.
+
 ### Paired comparisons
 
 Paired comparison selects the strongest observed single model, by the same
@@ -246,8 +258,10 @@ jq -e '.status == "completed" and
 ```
 
 Cache and mixed cohorts have no combined quality, Wilson interval or published
-sr-bench score. Dashboard labels their accuracy as **Not applicable**, independently
-of execution status; observed cases do not become scored cases. Binary-only
+sr-bench score. Their `fault_summary` counts faulted and unfaulted tasks, but
+leaves each group's `correct` and `accuracy` null. Dashboard labels their
+accuracy as **Not applicable**, independently of execution status; observed
+cases do not become scored cases. Binary-only
 comparison, replay, regrade and training export reject
 them. Latency, URL differences and a stable session ID do not prove cache reuse,
 model equivalence or savings. Local HTTP fixtures establish observation behavior;
@@ -277,8 +291,14 @@ Every planned repeat stays present, including an unstarted baseline. Unknown
 HTTP status, usage, latency and model names remain null rather than adopting the
 native runner's zero or empty-string defaults. `response_model` requires an actual
 provider model field; a requested model or selected-model header does not fill it.
-The configured `model`, observed `response_model`, and `selected_model` remain
-separate. Latency and requests-per-second describe this streaming execution,
+For a MoM target, `selected_model` requires the recorded `x-vsr-selected-model`
+response header, including when a routed request returns an HTTP error. A model
+in the SSE body identifies the backend response, not the Router's selection.
+A request refused before routing and a repeat never sent have no selection.
+A failed repeat still makes the sequence incomplete. Older calls without header
+evidence cannot qualify the Router arm. Direct baselines can still use their
+observed response model.
+Latency and requests-per-second describe this streaming execution,
 not the buffered native run or a cache-performance comparison.
 
 The projection carries `validation_failures` for incomplete execution, unknown

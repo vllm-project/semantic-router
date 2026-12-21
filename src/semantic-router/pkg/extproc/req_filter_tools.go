@@ -71,7 +71,9 @@ func applyToolsPolicy(request *llmprotocol.Request, policy *config.ToolsPolicyCo
 		}
 		return false
 	case config.ToolsPolicyModeFiltered:
+		removedTools := false
 		if filtered := filterToolsByPolicy(request.Tools, policy); len(filtered) != len(request.Tools) {
+			removedTools = true
 			request.Tools = filtered
 			// A tool_choice naming a removed tool goes with it, as under none,
 			// and the model chooses among the tools left.
@@ -84,10 +86,16 @@ func applyToolsPolicy(request *llmprotocol.Request, policy *config.ToolsPolicyCo
 		// type, the word its tool_choice uses too.
 		if request.ImageGeneration != nil && !policy.Allows(string(llmprotocol.ToolChoiceImageGeneration)) {
 			request.ImageGeneration = nil
+			removedTools = true
 			if request.ToolChoice.Mode == llmprotocol.ToolChoiceImageGeneration {
 				request.ToolChoice = llmprotocol.ToolChoice{}
 			}
 			request.Generation++
+		}
+		// A request with no tool left must not carry calls to tools it no
+		// longer declares: strict backends refuse it.
+		if removedTools && len(request.Tools) == 0 && request.ImageGeneration == nil {
+			stripSemanticToolPolicy(request, true)
 		}
 	}
 	return true

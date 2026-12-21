@@ -274,3 +274,11 @@ class PlacementError(RuntimeError):
 
 class UnsupportedDeviceError(PlacementError):
     """Every device the model may use lacks a capability it requires; loading again changes nothing."""
+
+
+class UnsupportedArgumentError(RuntimeError):
+    """A serve argument the model's package cannot honour; loading again changes nothing."""
+
+
+class DependencyError(RuntimeError):
+    """An installed library lacks an API the runtime reads; loading again changes nothing."""

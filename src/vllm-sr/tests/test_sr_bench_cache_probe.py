@@ -72,6 +72,7 @@ class Provider(ThreadingHTTPServer):
         self.fault: str | None = None
         self.fault_at: int = 1
         self.omit_model: bool = False
+        self.omit_selection_header: bool = False
         self.config_hash: str | None = "fixture-config"
         self.legacy_receipts: bool = False
         self.entered = threading.Event()
@@ -117,6 +118,14 @@ class Handler(BaseHTTPRequestHandler):
         if fault == "http":
             self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
             return
+        if fault in {"routed_error", "unrouted_error"}:
+            if fault == "routed_error":
+                self.send_response(HTTPStatus.TOO_MANY_REQUESTS)
+                self.send_header("x-vsr-selected-model", "reported-model")
+            else:
+                self.send_response(HTTPStatus.NOT_FOUND)
+            self.end_headers()
+            return
         streamed = body.get("stream") is True and fault != "buffered"
         self.send_response(HTTPStatus.OK)
         self.send_header(
@@ -132,8 +141,13 @@ class Handler(BaseHTTPRequestHandler):
             if provider.config_hash is not None:
                 trace.append(f"config_hash={json.dumps(provider.config_hash)}")
             self.send_header(keyword=TRACE_HEADER, value=", ".join(trace))
-        if not provider.omit_model:
+        if not provider.omit_model and not provider.omit_selection_header:
             self.send_header("x-vsr-selected-model", "reported-model")
+        if fault == "acknowledged_delay":
+            self.send_header("x-mock-fault-injected", "true")
+            self.send_header(
+                "x-mock-fault-receipt", json.dumps({"call_index": index, "delay": 0})
+            )
         self.end_headers()
         if fault == "cancel":
             self.wfile.write(b": waiting for cancellation\n\n")
@@ -971,6 +985,8 @@ def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
     )
     by_benchmark = {row["benchmark"]: row for row in report["benchmarks"]}
     assert by_benchmark["mmlu-pro"]["accuracy"] == 1
+    assert by_benchmark["mmlu-pro"]["fault_summary"]["unfaulted_tasks"]["accuracy"] == 1
+    assert target["fault_summary"]["unfaulted_tasks"]["accuracy"] is None
     assert (
         by_benchmark[cache_probe.BENCHMARK_ID]["cache_observation"]["planned_repeats"]
         == 1

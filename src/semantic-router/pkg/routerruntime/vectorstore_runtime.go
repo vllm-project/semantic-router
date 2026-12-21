@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -36,6 +37,8 @@ type VectorStoreRuntime struct {
 	// to drain before cancelling them. Sourced from
 	// vector_store.ingestion_drain_timeout_seconds.
 	drainTimeout time.Duration
+	shutdownMu   sync.Mutex
+	closed       bool
 }
 
 // defaultDrainTimeout is the fallback shutdown drain bound used when a runtime
@@ -61,6 +64,14 @@ func vectorStoreEmbeddingConfig(cfg *config.RouterConfig) *config.RouterConfig {
 // model runtime processes of runtimes (nil: only an OpenAI-compatible endpoint
 // can serve them); the vector store holds its own lease on them until Shutdown.
 func NewVectorStoreRuntime(cfg *config.RouterConfig, runtimes *modelservice.Manager, pool *binding.Pool) (*VectorStoreRuntime, error) {
+	return newVectorStoreRuntime(cfg, runtimes, pool, buildMetadataRegistries, vectorstore.NewBackend)
+}
+
+func newVectorStoreRuntime(
+	cfg *config.RouterConfig, runtimes *modelservice.Manager, pool *binding.Pool,
+	openRegistries func(*config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, io.Closer, error),
+	openBackend func(string, vectorstore.BackendConfigs) (vectorstore.VectorStoreBackend, error),
+) (*VectorStoreRuntime, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("vector store runtime requires config")
 	}
@@ -106,7 +117,7 @@ func NewVectorStoreRuntime(cfg *config.RouterConfig, runtimes *modelservice.Mana
 		return nil, err
 	}
 
-	storeReg, fileReg, regCloser, err := buildMetadataRegistries(cfg)
+	storeReg, fileReg, regCloser, err := openRegistries(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create metadata registry: %w", err)
 	}
@@ -122,7 +133,7 @@ func NewVectorStoreRuntime(cfg *config.RouterConfig, runtimes *modelservice.Mana
 		return nil, fmt.Errorf("failed to create vector store file store: %w", err)
 	}
 
-	backend, err := vectorstore.NewBackend(cfg.VectorStore.BackendType, buildVectorStoreBackendConfigs(cfg, dimension))
+	backend, err := openBackend(cfg.VectorStore.BackendType, buildVectorStoreBackendConfigs(cfg, dimension))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create vector store backend: %w", err)
 	}
@@ -134,12 +145,13 @@ func NewVectorStoreRuntime(cfg *config.RouterConfig, runtimes *modelservice.Mana
 	}()
 	manager := vectorstore.NewManager(backend, storeReg, dimension, cfg.VectorStore.BackendType, vectorstore.WithEmbeddingIdentity(identity.Fingerprint))
 
-	ctx := context.Background()
-	if err = manager.LoadFromRegistry(ctx); err != nil {
-		logging.Warnf("Failed to load vector store registry on startup: %v", err)
+	loadCtx, loadCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer loadCancel()
+	if err := manager.LoadFromRegistry(loadCtx); err != nil {
+		return nil, fmt.Errorf("initialize vector stores: %w", err)
 	}
-	if err = fileStore.LoadFromRegistry(ctx); err != nil {
-		logging.Warnf("Failed to load file registry on startup: %v", err)
+	if err := fileStore.LoadFromRegistry(loadCtx); err != nil {
+		return nil, fmt.Errorf("initialize vector store files: %w", err)
 	}
 
 	pipeline := vectorstore.NewIngestionPipeline(backend, fileStore, manager, embedder, vectorstore.PipelineConfig{
@@ -242,6 +254,11 @@ func (r *VectorStoreRuntime) ShutdownContext(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
+	r.shutdownMu.Lock()
+	defer r.shutdownMu.Unlock()
+	if r.closed {
+		return nil
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -263,6 +280,7 @@ func (r *VectorStoreRuntime) ShutdownContext(ctx context.Context) error {
 			return fmt.Errorf("stop vector store ingestion pipeline: %w", err)
 		}
 	}
+	r.closed = true
 	var closeErr error
 	if r.embeddings != nil {
 		closeErr = errors.Join(closeErr, r.embeddings.Close())

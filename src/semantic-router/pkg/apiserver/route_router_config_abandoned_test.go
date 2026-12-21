@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 // A config replacement whose client leaves while it is validated, as when the
@@ -28,10 +30,10 @@ func TestAConfigMutationWhoseClientLeftReleasesTheLock(t *testing.T) {
 
 	entered, release := make(chan struct{}), make(chan struct{})
 	validator := routerConfigMutationValidator
-	routerConfigMutationValidator = func(doc map[string]any) ([]byte, error) {
+	routerConfigMutationValidator = func(doc map[string]any, parsePath string) ([]byte, *config.RouterConfig, error) {
 		close(entered)
 		<-release
-		return validator(doc)
+		return validator(doc, parsePath)
 	}
 	t.Cleanup(func() { routerConfigMutationValidator = validator })
 	defer close(release)

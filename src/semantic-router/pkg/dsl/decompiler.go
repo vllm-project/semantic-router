@@ -110,7 +110,7 @@ func Format(input string) (string, error) {
 		return "", fmt.Errorf("compile errors: %v", compileErrs)
 	}
 
-	formatted, err := Decompile(cfg)
+	formatted, err := decompileConfig(cfg, recipeTestBlocks(prog))
 	if err != nil {
 		return "", err
 	}
@@ -118,6 +118,19 @@ func Format(input string) (string, error) {
 		return formatted, nil
 	}
 	return appendFormattedTestBlocks(formatted, prog.TestBlocks), nil
+}
+
+// recipeTestBlocks lists the TEST blocks each named recipe of the source
+// declares, by recipe name.
+func recipeTestBlocks(prog *Program) map[string][]*TestBlockDecl {
+	tests := make(map[string][]*TestBlockDecl)
+	for _, recipe := range prog.Recipes {
+		if recipe == nil || recipe.Program == nil || len(recipe.Program.TestBlocks) == 0 {
+			continue
+		}
+		tests[recipe.Name] = append(tests[recipe.Name], recipe.Program.TestBlocks...)
+	}
+	return tests
 }
 
 func sanitizeName(name string) string {

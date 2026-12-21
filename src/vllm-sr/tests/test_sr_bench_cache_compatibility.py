@@ -225,6 +225,7 @@ def test_native_summary_turns_and_release_consumers_match_on_complete_evidence(
         "root_unqualified",
         "usage_partial",
         "model_missing",
+        "selection_header_missing",
         "config_missing",
     ],
 )
@@ -249,6 +250,8 @@ def test_unknown_evidence_cannot_pass_release_readers_via_native_defaults(
             provider.usage_events = [raw]
         elif problem == "model_missing":
             provider.omit_model = True
+        elif problem == "selection_header_missing":
+            provider.omit_selection_header = backend.omit_selection_header = True
         else:
             provider.config_hash = None
         result = run_cli(service=service, value=value)
@@ -270,6 +273,22 @@ def test_unknown_evidence_cannot_pass_release_readers_via_native_defaults(
             assert all(
                 row["response_model"] is None for row in export["router"]["turns"]
             )
+        if problem == "selection_header_missing":
+            assert (
+                "router: Router selection header is missing"
+                in export["validation_failures"]
+            )
+            calls = service.store.calls(json.loads(result.stdout)["run_id"])
+            assert all(
+                call["selected_model"] is None and call["provider_model_observed"]
+                for call in calls
+                if call["target_id"] == "router"
+            )
+            for turn in export["router"]["turns"]:
+                assert turn["response_model"] == "reported-model"
+                assert turn["selected_model"] is None
+                assert turn["cached_tokens"] == 40
+            assert not export["baseline"]["validation_failures"]
         artifact = tmp_path / "incomplete.json"
         artifact.write_text(json.dumps(export))
         branch, ga = consume_cache_artifact(
@@ -278,6 +297,71 @@ def test_unknown_evidence_cannot_pass_release_readers_via_native_defaults(
         assert branch["checks"]["cache_token_probe_ok"] is False
         assert ga["status"] == "blocked"
         assert ga["failures"]
+
+
+def test_cache_fault_report_separates_selection_from_backend_and_quality(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    with running_provider() as backend:
+        provider.omit_selection_header = True
+        provider.fault = "acknowledged_delay"
+        receipt = {"call_index": provider.fault_at, "delay": 0}
+        value = paired_document(root=tmp_path, router=provider, backend=backend)
+        value["fault_schedules"] = {
+            cache_probe.BENCHMARK_ID + "/repeated-prefix": [receipt]
+        }
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 0, result.stderr
+        report = json.loads(result.stdout)
+
+    summary = report["fault_summary"]
+    for group in ("faulted_tasks", "unfaulted_tasks"):
+        assert summary[group]["total"] == summary[group]["completed"] == 1
+        assert summary[group]["correct"] is None
+        assert summary[group]["accuracy"] is None
+    (task,) = summary["faulted_tasks"]["tasks"]
+    (call,) = task["faulted_calls"]
+    assert task["target_id"] == "router"
+    assert call["injected_fault"] == receipt
+    assert call["selected_model"] is None
+    turn = report["cache_probe_compatibility"]["router"]["turns"][call["call_index"]]
+    assert turn["call_id"] == call["call_id"]
+    assert turn["response_model"] == "reported-model" and turn["cached_tokens"] == 40
+    assert turn["selected_model"] is None
+
+
+@pytest.mark.parametrize(
+    ("fault", "status", "selected"),
+    [("routed_error", 429, "reported-model"), ("unrouted_error", 404, None)],
+)
+def test_failed_repeat_keeps_only_the_reported_router_selection(
+    tmp_path: Path,
+    provider: Provider,
+    service: Server,
+    fault: str,
+    status: int,
+    selected: str | None,
+) -> None:
+    with running_provider() as backend:
+        provider.fault = fault
+        value = paired_document(root=tmp_path, router=provider, backend=backend)
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 2, result.stderr
+        report = json.loads(result.stdout)
+        export = report["cache_probe_compatibility"]
+        assert export["status"] == "incomplete"
+        _, error, undispatched = export["router"]["turns"]
+        assert error["status"] == status and error["success"] is False
+        assert error["selected_model"] == selected
+        assert error["response_model"] is None and error["cached_tokens"] is None
+        assert undispatched["status"] is None and undispatched["selected_model"] is None
+        assert (
+            "router: Router selection header is missing"
+            in export["validation_failures"]
+        ) == (selected is None)
+        reread = benchmark_cli(service=service, args=["report", report["run_id"]])
+        assert reread.returncode == 0, reread.stderr
+        assert json.loads(reread.stdout)["cache_probe_compatibility"] == export
 
 
 @pytest.mark.parametrize("fault", ["http", "connection", "truncated", "length"])

@@ -19,6 +19,7 @@ from cli.vsr_trace import TRACE_HEADER, parse_trace
 
 from . import native_output
 from .activity import CHECKPOINT_SECONDS
+from .fault_contract import validate_fault_receipt
 
 MAX_USAGE_RECEIPT_BYTES = 12288
 MAX_RECEIPT_CALLS = 256
@@ -29,6 +30,9 @@ UNKNOWN_PHASE = "unknown"
 SESSION_PHASES = frozenset({USER_TURN_PHASE, TOOL_LOOP_PHASE, PROVIDER_STATE_PHASE})
 SESSION_ID_HEADER = "x-vsr-session-id"
 CONVERSATION_ID_HEADER = "x-conversation-id"
+FAULT_INJECTED_HEADER = "x-mock-fault-injected"
+FAULT_RECEIPT_HEADER = "x-mock-fault-receipt"
+FAULT_CALL_INDEX_HEADER = "x-vsr-fault-call-index"
 CACHE_OBSERVATION_VERSION: str = "provider-cache-observation-v1"
 CACHE_REPORTING_STATES: tuple[str, ...] = ("missing", "reported_zero", "positive")
 # Native precedence: https://github.com/vllm-project/semantic-router/blob/a6d23eaff862a9d24dc10ccb778ad0618a839ef7/bench/cache_token_probe.py#L26-L37
@@ -46,6 +50,20 @@ class CallFailure(RuntimeError):  # noqa: N818
     def __init__(self, message, partial=None):
         super().__init__(message)
         self.partial = partial or {}
+
+
+def fault_receipt(headers: Mapping[str, str]) -> dict[str, Any] | None:
+    raw = headers.get(FAULT_RECEIPT_HEADER)
+    if headers.get(FAULT_INJECTED_HEADER) != "true":
+        if raw is not None:
+            raise CallFailure("Provider fault receipt has no injection acknowledgement")
+        return None
+    if raw is None or len(raw.encode("utf-8")) > MAX_USAGE_RECEIPT_BYTES:
+        raise CallFailure("Provider fault receipt is missing or oversized")
+    try:
+        return validate_fault_receipt(json.loads(raw))
+    except (TypeError, ValueError) as exc:
+        raise CallFailure("Provider fault receipt is invalid") from exc
 
 
 def final_content(content):
@@ -462,6 +480,9 @@ def chat(
     activity=None,
     session_id: str | None = None,
     conversation_id: str | None = None,
+    fault_schedule_id=None,
+    fault_session_id=None,
+    fault_call_index: int | None = None,
 ):
     started = time.monotonic()
     endpoint = target["base_url"].rstrip("/") + "/chat/completions"
@@ -488,11 +509,18 @@ def chat(
         headers["X-VSR-Bench-Expected-Config-Hash"] = target["config_hash"]
     if target.get("max_inference_calls"):
         headers["X-VSR-Bench-Max-Inference-Calls"] = str(target["max_inference_calls"])
+    if fault_schedule_id:
+        headers["x-vsr-fault-schedule-id"] = fault_schedule_id
+    if fault_session_id:
+        headers["x-vsr-fault-session-id"] = fault_session_id
+    if fault_call_index is not None:
+        headers[FAULT_CALL_INDEX_HEADER] = str(fault_call_index)
     content = ""
     reasoning = ""
     usage = None
     model = target["model"]
     provider_model_observed = False
+    injected_fault: dict[str, Any] | None = None
     finish = None
     ttft = None
     tool_calls = {}
@@ -507,6 +535,7 @@ def chat(
     observed_phase_source = "request"
     done = False
     response = None
+    selection_header: str | None = None
     stop = threading.Event()
     guard_error = []
     # The finalizer fsyncs partial evidence before closing on every exit path.
@@ -519,16 +548,38 @@ def chat(
         stream_file = open(stream_path, "xb", buffering=8192)  # noqa: SIM115
 
     def partial():
+        selected_model = selection_header
+        if (
+            target["kind"] == "single"
+            and selected_model is None
+            and provider_model_observed
+        ):
+            selected_model = model
+        resp_decision = (
+            response.headers.get("x-vsr-selected-decision")
+            if response is not None
+            else None
+        )
+        resp_status = response.status_code if response is not None else None
         return {
             "final": final_content(content),
             "reasoning": reasoning,
             "model": model,
+            "selected_model": selected_model,
+            **(
+                {"router_selected_model": selection_header}
+                if target["kind"] == "mom"
+                else {}
+            ),
+            "decision": resp_decision,
+            "response_status": resp_status,
+            "fault_injected": injected_fault is not None,
+            "injected_fault": injected_fault,
             "usage": usage,
             "latency_s": time.monotonic() - started,
             "ttft_s": ttft,
             "finish_reason": finish,
             "raw_usage": raw_usage,
-            "response_status": response.status_code if response is not None else None,
             "provider_cache_observation": {
                 **cache_observation,
                 "event_issues": cache_observation_issues,
@@ -575,6 +626,8 @@ def chat(
                 min(limits["idle_timeout_s"], limits["total_timeout_s"]),
             ),
         )
+        selection_header = response.headers.get("x-vsr-selected-model") or None
+        injected_fault = fault_receipt(response.headers)
         if response.status_code >= HTTPStatus.BAD_REQUEST:
             raise CallFailure(f"Target HTTP {response.status_code}")
         if "text/event-stream" not in response.headers.get("content-type", ""):
@@ -776,10 +829,6 @@ def chat(
         result["cost_complete"] = result["cost_usd"] is not None
         result["config_hash"] = router_receipts(response.headers).get("config_hash")
         result["provider_model_observed"] = provider_model_observed
-        result["selected_model"] = response.headers.get("x-vsr-selected-model") or (
-            model if provider_model_observed else None
-        )
-        result["decision"] = response.headers.get("x-vsr-selected-decision")
         if target.get("config_hash") and result["config_hash"] != target["config_hash"]:
             if response.headers.get(TRACE_HEADER) is None:
                 # The Router sends x-vsr-trace only to a caller its

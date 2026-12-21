@@ -131,7 +131,13 @@ export function Topbar({
         <Tooltip content={status.detail ? `${status.label} · ${status.detail}` : status.label}>
           <Button variant="ghost" size="icon-sm" className="hidden sm:inline-flex" asChild>
             <Link to="/observe/status" aria-label={`Status: ${status.label}`}>
-              <StatusDot tone={status.tone} pulse={status.tone !== 'neutral'} />
+              {/* Keyed by tone: a new status pulses a few times, and an idle page stays still. */}
+              <StatusDot
+                key={status.tone}
+                tone={status.tone}
+                pulse={status.tone !== 'neutral'}
+                pulseCount={3}
+              />
             </Link>
           </Button>
         </Tooltip>
