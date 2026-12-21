@@ -5,13 +5,19 @@
 {{- if $lookupCurrent }}
 {{- $current = lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) (include "semantic-router.pvcName" .) | default (dict) }}
 {{- end }}
-{{- $clusterDefaultSource := and (not .Values.persistence.storageClassName) (or (not $current) (eq (dig "metadata" "annotations" "semantic-router.vllm.ai/storage-class-source" "" $current) "cluster-default")) }}
-{{- $annotations := dict }}
-{{- with .Values.persistence.annotations }}
-{{- $annotations = merge $annotations (deepCopy .) }}
+{{- $sourceKey := "semantic-router.vllm.ai/storage-class-source" }}
+{{- $annotations := deepCopy (.Values.persistence.annotations | default (dict)) }}
+{{- $clusterDefaultSource := false }}
+{{- if not .Values.persistence.storageClassName }}
+{{- $clusterDefaultSource = or (not $current) (eq (get $annotations $sourceKey) "cluster-default") (eq (dig "metadata" "annotations" $sourceKey "" $current) "cluster-default") }}
+{{- if not $clusterDefaultSource }}
+{{- $clusterDefaultSource = eq (include "semantic-router.legacyModelClassSource" (dict "claim" $current "release" .Release)) "cluster-default" }}
+{{- end }}
 {{- end }}
 {{- if $clusterDefaultSource }}
-{{- $_ := set $annotations "semantic-router.vllm.ai/storage-class-source" "cluster-default" }}
+{{- $_ := set $annotations $sourceKey "cluster-default" }}
+{{- else }}
+{{- $_ := unset $annotations $sourceKey }}
 {{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim

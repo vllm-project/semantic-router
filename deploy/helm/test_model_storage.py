@@ -4,8 +4,8 @@ import json
 import os
 import threading
 import unittest
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING
@@ -13,7 +13,13 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import yaml
-from test_data_volume import claims, helm, render, router_pod, volume
+from model_storage_release import (
+    ModelRelease,
+    model_charts,
+    release_manifest,
+    run_release,
+)
+from test_data_volume import RELEASE, claims, helm, render, router_pod, volume
 
 if TYPE_CHECKING:
     import subprocess
@@ -61,16 +67,15 @@ def upgrade_render(
     )
 
 
-@contextmanager
 def pvc_api(
     *,
     storage_class: str | None,
     namespace: str = "default",
     name: str = CLAIM,
     annotations: dict[str, str] | None = None,
+    managed_fields: list[dict] | None = None,
     status: HTTPStatus = HTTPStatus.OK,
-) -> Iterator[tuple[str, list[str]]]:
-    requests: list[str] = []
+) -> AbstractContextManager[tuple[str, list[str]]]:
     spec: dict[str, object] = {
         "accessModes": ["ReadWriteOnce"],
         "resources": {"requests": {"storage": "10Gi"}},
@@ -81,6 +86,8 @@ def pvc_api(
     metadata: dict[str, object] = {"name": name, "namespace": namespace}
     if annotations is not None:
         metadata["annotations"] = annotations
+    if managed_fields is not None:
+        metadata["managedFields"] = managed_fields
     claim = {
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
@@ -89,8 +96,23 @@ def pvc_api(
         "status": {"phase": "Bound"},
     }
 
+    def get_claim(method: str, url: str, _: dict) -> tuple[HTTPStatus, dict]:
+        path = f"/api/v1/namespaces/{namespace}/persistentvolumeclaims/{name}"
+        if method == "GET" and urlsplit(url).path == path:
+            return status, claim if status == HTTPStatus.OK else {}
+        return HTTPStatus.NOT_FOUND, {}
+
+    return chart_api(get_claim)
+
+
+@contextmanager
+def chart_api(
+    respond: Callable[[str, str, dict], tuple[HTTPStatus, dict]],
+) -> Iterator[tuple[str, list[str]]]:
+    requests: list[str] = []
+
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
+        def handle_request(self) -> None:
             path = urlsplit(self.path).path
             requests.append(path)
             code = HTTPStatus.OK
@@ -126,27 +148,28 @@ def pvc_api(
                             "name": resource,
                             "kind": kind,
                             "namespaced": namespaced,
-                            "verbs": ["get"],
+                            "verbs": (
+                                ["get", "list", "create", "update", "patch"]
+                                if resource in ("persistentvolumeclaims", "secrets")
+                                else ["get"]
+                            ),
                         }
                         for resource, kind, namespaced in RESOURCES[group_version]
                     ],
                 }
-            elif path == (
-                f"/api/v1/namespaces/{namespace}/persistentvolumeclaims/{name}"
-            ):
-                code, body = status, claim
             else:
-                code, body = HTTPStatus.NOT_FOUND, {}
-            if code != HTTPStatus.OK:
+                length = int(self.headers.get("Content-Length", 0))
+                data = json.loads(self.rfile.read(length)) if length else {}
+                code, body = respond(self.command, self.path, data)
+            if code >= HTTPStatus.BAD_REQUEST:
                 body = {
                     "kind": "Status",
                     "apiVersion": "v1",
                     "status": "Failure",
-                    "reason": (
-                        "Forbidden" if code == HTTPStatus.FORBIDDEN else "NotFound"
-                    ),
+                    "reason": code.phrase.replace(" ", ""),
                     "message": f"{code.phrase}: {path}",
                     "code": code,
+                    **body,
                 }
             payload = json.dumps(body).encode()
             self.send_response(code)
@@ -154,6 +177,8 @@ def pvc_api(
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
+
+        do_GET = do_POST = do_PUT = do_PATCH = handle_request  # noqa: N815
 
         def log_message(self, format: str, *args: object) -> None:
             pass
@@ -170,6 +195,79 @@ def pvc_api(
 
 
 class ModelStorageTest(unittest.TestCase):
+    def test_legacy_model_claim_survives_upgrade_and_rollback(self) -> None:
+        for configured, live_class in (
+            ("", "standard"),
+            ("standard", "standard"),
+            ("-", ""),
+        ):
+            release = ModelRelease()
+            with (
+                self.subTest(configured=configured),
+                chart_api(release.respond) as (endpoint, _),
+                model_charts() as (legacy, current),
+            ):
+                original = release_manifest(
+                    endpoint,
+                    "install",
+                    legacy,
+                    {"storageClassName": configured},
+                )
+                self.assertEqual(release.claim["spec"]["storageClassName"], live_class)
+                self.assertNotIn(
+                    STORAGE_CLASS_SOURCE_ANNOTATION,
+                    original["metadata"].get("annotations", {}),
+                )
+                self.assertEqual(
+                    "storageClassName" in original["spec"], bool(configured)
+                )
+
+                manifest = release_manifest(endpoint, "upgrade", current, {})
+                run_release(endpoint, "rollback", RELEASE, "1")
+                self.assertEqual(release.claim["spec"]["storageClassName"], live_class)
+                self.assertNotIn(
+                    STORAGE_CLASS_SOURCE_ANNOTATION,
+                    release.claim["metadata"]["annotations"],
+                )
+                self.assertEqual(manifest["spec"], original["spec"])
+                self.assertEqual(
+                    manifest["metadata"]
+                    .get("annotations", {})
+                    .get(STORAGE_CLASS_SOURCE_ANNOTATION),
+                    None if configured else CLUSTER_DEFAULT_SOURCE,
+                )
+
+    def test_ambiguous_legacy_history_uses_the_previous_manifest(self) -> None:
+        for previous in ("", "standard"):
+            release = ModelRelease()
+            with (
+                self.subTest(previous=previous),
+                chart_api(release.respond) as (endpoint, _),
+                model_charts() as (legacy, current),
+            ):
+                release_manifest(endpoint, "install", legacy, {"storageClassName": ""})
+                previous_manifest = release_manifest(
+                    endpoint, "upgrade", legacy, {"storageClassName": previous}
+                )
+                with self.assertRaisesRegex(
+                    AssertionError, "helm get manifest data -n default"
+                ):
+                    release_manifest(endpoint, "upgrade", current, {})
+                spec = previous_manifest["spec"]
+                persistence = (
+                    {"storageClassName": spec["storageClassName"]}
+                    if "storageClassName" in spec
+                    else {
+                        "annotations": {
+                            STORAGE_CLASS_SOURCE_ANNOTATION: CLUSTER_DEFAULT_SOURCE
+                        }
+                    }
+                )
+                upgraded = release_manifest(endpoint, "upgrade", current, persistence)
+                run_release(endpoint, "rollback", RELEASE, "2")
+                self.assertEqual(upgraded["spec"], spec)
+                self.assertEqual(release.claim["spec"]["storageClassName"], "standard")
+
     def test_fresh_install_storage_class(self) -> None:
         for persistence, expected in (
             ({}, None),
@@ -229,11 +327,25 @@ class ModelStorageTest(unittest.TestCase):
 
     def test_upgrade_preserves_the_bound_claim_class(self) -> None:
         for storage_class in ("standard", "fast", ""):
-            with self.subTest(storage_class=storage_class), pvc_api(
-                storage_class=storage_class,
-                namespace="model-storage",
-                name="custom-router-models",
-            ) as (endpoint, requests):
+            with (
+                self.subTest(storage_class=storage_class),
+                pvc_api(
+                    storage_class=storage_class,
+                    namespace="model-storage",
+                    name="custom-router-models",
+                    annotations={
+                        "meta.helm.sh/release-name": RELEASE,
+                        "meta.helm.sh/release-namespace": "default",
+                    },
+                    managed_fields=[
+                        {
+                            "manager": "helm",
+                            "fieldsType": "FieldsV1",
+                            "fieldsV1": {"f:spec": {"f:storageClassName": {}}},
+                        }
+                    ],
+                ) as (endpoint, requests),
+            ):
                 result = upgrade_render(
                     endpoint=endpoint,
                     values={
@@ -254,6 +366,12 @@ class ModelStorageTest(unittest.TestCase):
                     "persistentvolumeclaims/custom-router-models",
                     requests,
                 )
+
+    def test_untracked_named_claim_does_not_guess_from_the_live_class(self) -> None:
+        with pvc_api(storage_class="standard") as (endpoint, _):
+            result = upgrade_render(endpoint=endpoint)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("helm get manifest data -n default", result.stderr)
 
     def test_claim_created_on_upgrade_keeps_storage_class_omitted(self) -> None:
         values = {"persistence": {"annotations": {"example.com/keep": "yes"}}}
@@ -306,9 +424,13 @@ class ModelStorageTest(unittest.TestCase):
 
     def test_upgrade_explicit_values_do_not_look_up_the_claim(self) -> None:
         for storage_class, expected in (("fast", "fast"), ("-", "")):
-            with self.subTest(storage_class=storage_class), pvc_api(
-                storage_class="standard", status=HTTPStatus.FORBIDDEN
-            ) as (endpoint, requests):
+            with (
+                self.subTest(storage_class=storage_class),
+                pvc_api(storage_class="standard", status=HTTPStatus.FORBIDDEN) as (
+                    endpoint,
+                    requests,
+                ),
+            ):
                 result = upgrade_render(
                     endpoint=endpoint,
                     values={"persistence": {"storageClassName": storage_class}},

@@ -279,7 +279,7 @@ lifecycle: null
 persistence:
   # -- Enable persistent volume
   enabled: true
-  # -- Leave empty to use the cluster default for new PVCs and keep storageClassName omitted on later upgrades. Existing unmarked PVCs keep their class; "-" sets an explicit empty class.
+  # -- Leave empty to use the cluster default and keep the field omitted on upgrade. For a legacy PVC, preserve the previous manifest's class; "-" sets an explicit empty class.
   storageClassName: ""
   # -- Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce.
   accessMode: ReadWriteOnce

@@ -271,7 +271,7 @@ the locked chart dependencies.
 | persistence.enabled | bool | `true` | Enable persistent volume |
 | persistence.existingClaim | string | `""` | Existing claim name (if provided, will use existing PVC instead of creating new one) |
 | persistence.size | string | `"10Gi"` | Storage size of the model volume. The runtime downloads the router's models here on first start; Vela Omni Mini alone takes 4.3 GB. |
-| persistence.storageClassName | string | `""` | Leave empty to use the cluster default for new PVCs and keep storageClassName omitted on later upgrades. Existing unmarked PVCs keep their class; "-" sets an explicit empty class. |
+| persistence.storageClassName | string | `""` | Leave empty to use the cluster default and keep the field omitted on upgrade. For a legacy PVC, preserve the previous manifest's class; "-" sets an explicit empty class. |
 | podAnnotations | object | `{}` |  |
 | podSecurityContext | object | `{}` |  |
 | prometheus.server.image.tag | string | `"v2.53.0"` |  |

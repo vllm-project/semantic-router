@@ -87,11 +87,30 @@ The chart marks these new cluster-default PVCs with the
 `semantic-router.vllm.ai/storage-class-source: cluster-default` annotation.
 With the setting still empty, later upgrades omit `storageClassName` even after
 Kubernetes assigns a class, so a rollback does not try to clear that immutable
-field. For an existing unmarked PVC, an empty setting preserves its current
-class, including an explicit empty class. Helm needs
-permission to get that PVC. Offline rendering cannot look up the claim; supply
-its current class explicitly, or `"-"` for a claim without a class. Changing
-this setting does not migrate an existing volume to another StorageClass.
+field. Changing this setting does not migrate an existing volume.
+
+On the first upgrade of a legacy Helm release, the chart uses the PVC's
+managed fields to distinguish a class Helm supplied from one Kubernetes
+assigned on creation. An explicit class stays explicit, even if it matches the
+cluster default. Helm needs permission to get the PVC.
+
+If that history is ambiguous (for example, field ownership is missing or a
+later revision could have pinned the assigned class), the upgrade stops rather
+than writing a manifest that cannot be rolled back. Check the model PVC in
+`helm get manifest RELEASE -n NAMESPACE`. If its spec omitted `storageClassName`,
+use these values for the upgrade:
+
+```yaml
+persistence:
+  storageClassName: ""
+  annotations:
+    semantic-router.vllm.ai/storage-class-source: cluster-default
+```
+
+After that upgrade the PVC carries the annotation, so the annotation override
+is no longer needed. If the manifest contains the field, set
+`persistence.storageClassName` to its value, using `"-"` for an explicit empty
+string. Use the same rule for an offline render, which cannot look up the PVC.
 
 ## Grafana Live behind an external proxy
 
@@ -247,8 +266,10 @@ shows. After resolving chart dependencies, run them directly:
 .venv-agent/bin/python -m unittest discover -s deploy/helm -p test_model_storage.py -v
 ```
 
-The model-storage tests use real Helm rendering and a loopback Kubernetes API
-fixture for upgrade lookups. They do not test PV binding or provisioning.
+The model-storage tests run Helm against a loopback Kubernetes API. The
+rollback regression installs the legacy model PVC template, upgrades it, and
+rolls back to the stored manifest. The fixture models storage admission and
+immutability; it does not provision or bind real volumes.
 
 When a chart value changes, update `values.yaml`, `values.schema.json`, the
 affected templates, and the generated
