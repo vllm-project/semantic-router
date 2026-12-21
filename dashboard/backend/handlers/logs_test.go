@@ -254,3 +254,23 @@ func newTestLogSpool(t *testing.T) string {
 	}
 	return root
 }
+
+// A record longer than the reader's limit is cut before redaction; whatever
+// the cut leaves of a sensitive field is still not shown.
+func TestLogSpoolRedactsARecordCutInsideRequestText(t *testing.T) {
+	t.Parallel()
+	root := newTestLogSpool(t)
+	record := `{"level":"info","msg":"routing","decision":"plan","query":"` + strings.Repeat("SYNTHETIC_PRIVATE_TEXT ", maxRuntimeLogLineBytes/16) + `"}` + "\n"
+	if err := os.WriteFile(filepath.Join(root, "router.log"), []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/logs?component=router&lines=5", nil)
+	response := httptest.NewRecorder()
+	newLogsHandler(root, nil).ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d", response.Code)
+	}
+	if strings.Contains(response.Body.String(), "SYNTHETIC_PRIVATE_TEXT") || !strings.Contains(response.Body.String(), `\"decision\":\"plan\"`) {
+		t.Fatalf("the cut record was not redacted safely: %.300s", response.Body.String())
+	}
+}

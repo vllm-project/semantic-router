@@ -37,7 +37,7 @@ func TestCodecBatchCarriesTheTaskDeadline(t *testing.T) {
 		done: make(chan struct{}), decision: &decisionCall{request: request},
 	}
 	codec := &plannedBatchCodec{}
-	(&systemOneDeployment{codec: codec}).sendCodec(ctx, fuseDecisions(1, []*bundleCall{call})[0])
+	(&systemOneDeployment{codec: codec}).sendCodec(ctx, fuseDecisions(1, []*bundleCall{call})[0], nil, false)
 	deadline, ok := codec.planned.Options.Deadline()
 	if !ok || deadline <= 0 || deadline > 1000 {
 		t.Fatalf("batch deadline %v (set %v), want the task's remaining second", deadline, ok)

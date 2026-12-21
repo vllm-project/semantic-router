@@ -110,6 +110,7 @@ func prepareDuplicateLoRAPrimary(t *testing.T, router *OpenAIRouter) *RequestCon
 func TestPrimarySuccessAccountingUsesSelectedLoRABackend(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.CircuitBreaker.ConsecutiveFailures = 1
+	policy.CircuitBreaker.MinDistinctSessions = 1
 	router := setupDuplicateLoRAAccountingRouter(t, policy)
 	ctx := prepareDuplicateLoRAPrimary(t, router)
 	circuitBreaker := router.FallbackOrchestrator.CircuitBreaker()
@@ -127,11 +128,12 @@ func TestPrimaryFailureAccountingUsesSelectedLoRABackend(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.MaxAttempts = 1
 	policy.CircuitBreaker.ConsecutiveFailures = 1
+	policy.CircuitBreaker.MinDistinctSessions = 1
 	router := setupDuplicateLoRAAccountingRouter(t, policy)
 	ctx := prepareDuplicateLoRAPrimary(t, router)
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
 
-	resp := router.maybeExecuteFallback([]byte("upstream unavailable"), ctx)
+	resp := router.maybeExecuteFallback([]byte("upstream unavailable"), true, ctx)
 	require.Nil(t, resp)
 	require.NotNil(t, ctx.FallbackRecord)
 	require.Len(t, ctx.FallbackRecord.Attempts, 1)
@@ -1885,6 +1887,7 @@ func TestFallbackRecipeCircuitBreakerConfigApplied(t *testing.T) {
 			ConsecutiveFailures: 1, // Recipe-level override
 			CooldownPeriod:      15 * time.Second,
 			HalfOpenProbes:      1,
+			MinDistinctSessions: 1,
 		},
 	}
 	defaultRecipePolicy := fallback.FallbackPolicy{
@@ -2099,7 +2102,7 @@ func TestFallbackVendorDecoratedCandidateResponseDecodedSuccessfully(t *testing.
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
 	}
 
-	resp := router.maybeExecuteFallback(nil, ctx)
+	resp := router.maybeExecuteFallback(nil, false, ctx)
 	if resp == nil || resp.GetImmediateResponse() == nil {
 		t.Fatalf("expected ImmediateResponse from Azure candidate, got: %#v", resp)
 	}

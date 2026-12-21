@@ -82,10 +82,57 @@ not a failure: under `scope: conversation` the Router names the conversation by
 how it starts, its first instructions and user message, so each conversation of
 the session keeps its own key. A Codex request is named by its thread instead,
 its `thread-id` or the `thread_id` of its turn metadata, which outlives the
-compactions that rewrite how a conversation starts.
-On `/v1/responses` a request is named either way only when it carries its whole
-conversation, with `store: false` and no `previous_response_id`, as Codex
-sends it; a request that continues stored state needs a conversation header.
+compactions that rewrite how a conversation starts. When Codex compacts in the
+middle of a turn, its next request ends with its summary (`Another language
+model started to solve this problem and produced a summary of its thinking
+process.`) in place of the instruction in flight, and the turn goes on from
+it: that request keeps the step the instruction is held on (see
+[Hold the decision on tool turns](#hold-the-decision-on-tool-turns)). When
+Codex compacts before a turn's first request, the new instruction follows the
+summary and is decided once, from the step the conversation holds.
+OpenCode, OpenClaw, Claude Code, Pi and DeepSeek Harness name no
+conversation, so their compactions would start a new one. Instead, a main
+request that comes from a new start continues the session's conversation when
+it shows the client's sign of a compaction: OpenCode's prompt to continue
+after its summary, or the checkpoint OpenCode 2.x starts from
+(`<conversation-checkpoint>`); OpenClaw's compressed history (`Compressed
+history from earlier turns, not new instructions; approvals stay settled.`) as
+its first user message, OpenClaw's instruction in flight sent again, or the
+turn OpenClaw 2026.12.16 sends to go on with it (`Continue the current task
+from the existing transcript`); Claude Code's summary (`This session is being
+continued from a previous conversation that ran out of context.`) before the
+conversation's first answer, after any system reminders Claude Code 2.1.353
+sends ahead of it in the same message; Pi's summary (`The conversation history before
+this point was compacted into the following summary:`); or DeepSeek Harness's
+checkpoint (`This is an automatically generated checkpoint condensing an
+earlier span of the conversation to free up context.`). It must come within
+ten minutes of the session's last main request. It keeps the conversation's
+key, as the requests after it do. When it carries the instruction in flight
+again, as OpenCode's prompt to continue and a checkpoint that ends the request
+do, or OpenClaw goes on with it, or Claude Code goes on from its summary with
+the instruction in flight among the turns it kept or nothing after the
+summary, or Pi or DeepSeek Harness keep it among the turns after their
+summary, its step is held. When OpenClaw, Claude Code, Pi or DeepSeek Harness
+compacts before an instruction's first request, it sends the new instruction
+after its summary, and that instruction is decided once, as the
+conversation's next turn, from the step the conversation holds. Any other new
+start is a new conversation. Antigravity names its conversation, which a
+compaction keeps: its first request after a compaction starts from the
+`<CONTEXT_SUMMARY>` of the earlier turns alone and keeps the step, and a new
+request beside the summary is the conversation's next turn.
+The summary and title calls these
+clients make in between, and the memory flush OpenClaw runs before it compacts,
+are side calls (see
+[Agents that delegate to subagents](#agents-that-delegate-to-subagents)), so they
+never become the conversation a compaction continues. OpenClaw also sends a
+turn's runtime context as user messages of its own, after the instruction and
+after tool results; that context is never taken for the instruction in flight.
+On `/v1/responses` a request that carries its whole conversation, with
+`store: false` and no `previous_response_id` as Codex sends it, is named
+either way. A request that continues stored state is named by the root of its
+lineage: the response a `store: true` request creates, which every
+`previous_response_id` continuation of it reads back as the first response of
+its chain.
 See
 [Session identification](../../api/session-identification#choose-the-identity-you-need).
 
@@ -94,8 +141,17 @@ See
 A harness such as Claude Code sends one session ID for a run and its subagents.
 Protection reads the agent each request is for and holds each agent on its own
 model, so a subagent keeps the model chosen for its first request, under the
-same rules as a session, while its parent keeps its own. Claude Code, Codex
-CLI and OpenCode need no identity headers configured for this:
+same rules as a session, while its parent keeps its own. Each subagent also
+routes in a routing session of its own, the session and its agent: it starts
+from none of its parent's models, its answers never become its parent's last
+model, and its parent's routing is unaffected. In a subagent's conversation
+the main agent plays the user's part: the task prompt that opens it and every
+later message the main agent sends it are the subagent's instructions, decided
+as a person's are (see
+[A turn the agent's harness wrote is held too](#hold-the-decision-on-tool-turns)),
+while its tool turns hold its own decision. Claude Code, Codex CLI,
+OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi need no identity
+headers configured for this:
 
 ```yaml
 protection:
@@ -130,9 +186,34 @@ protection:
   them with the `agent` signal's `request_classes`.
 - **OpenCode** sends its session in `x-session-id` on every request. A
   subagent runs in a child session of its own and also sends the session that
-  spawned it in `x-parent-session-id`. Unless the request pins a session in
-  `x-vsr-session-id`, the subagent is keyed as an agent of that session under
-  its own child session id, while the main agent keeps the session key.
+  spawned it in `x-parent-session-id`; OpenCode 2.x sends the child's id in
+  `x-opencode-session-id`, with the parent in `x-session-id` too. Unless the
+  request pins a session in `x-vsr-session-id`, the subagent is keyed as an
+  agent of that session under its own child session id, while the main agent
+  keeps the session key.
+- **OpenClaw** names its session in `prompt_cache_key`, which its subagents
+  share, and names a subagent's own session only in the internal context it
+  opens the subagent's task with. Protection keys the session on the first and
+  each subagent as its agent under the second.
+- **DeepSeek Harness**, with the provider compat `vllm-sr connect
+  deepseek-harness` writes, names its session in `prompt_cache_key`. A
+  subagent runs in a session of its own, whose conversation opens with its
+  parent's message, and is keyed under its own session as an agent of it.
+- **Antigravity** names its conversation, and a subagent its caller, in its
+  system prompt (see
+  [Session identification](../../api/session-identification#choose-the-identity-you-need)).
+- **Pi** sends its session in `x-session-id` with the provider `vllm-sr
+  connect pi` writes, and runs no subagents.
+- **Side calls of the harnesses that mark no class**: OpenCode's session title
+  and summaries; OpenClaw's context checkpoint, and its memory flush, the turn
+  in which it writes the session's memory files before it compacts, whose
+  instruction opens with `Pre-compaction memory flush.`, on its tool turns as
+  well; DeepSeek Harness's title and checkpoint; Antigravity's title and
+  continuation summary; and Pi's compaction and branch summaries, which carry
+  no session header. Each is known by the client's built-in prompt, as the
+  [`agent`](../signal/heuristic/agent#what-each-harness-sends) signal lists
+  them. They are held under a key of their own class, as Codex's are, so they
+  never set or move the model of the session they serve.
 
 [Session identification](../../api/session-identification#choose-the-identity-you-need)
 lists the headers read by default. `identity.headers` replaces them: naming
@@ -143,7 +224,10 @@ when a decision routes the subagent's request elsewhere.
 These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
 2.1.325 and OpenCode 1.18.10, configured as the
 [protocol compatibility guide](../../installation/protocol-compatibility)
-requires.
+requires, and with Claude Code 2.1.353, Codex CLI 0.179.0, OpenCode 2.6.6,
+OpenClaw 2026.12.16, Antigravity (agy) 1.6.1, DeepSeek Harness 0.3.0-rc.4 and
+Pi 1.10.0 through the settings `vllm-sr connect` writes, from sessions recorded
+with each and replayed in CI.
 
 To choose a subagent's model and effort by its kind, for example exploration
 subagents on a small model at low effort and reviews on a strong model at high
@@ -256,14 +340,97 @@ MCP tools it declares in a namespace, and `apply_patch`. The reasoning items
 Codex sends before its calls do not end a tool loop, and the instruction is
 the last user message item.
 
-- **No decision-model call.** The turn's request-stage signals and the
-  decision's algorithm do not run. The decision's plugins, the model's
-  fallbacks and its response-stage guards run as on any request.
+- **No routing question.** The turn's routing signals and the decision's
+  algorithm do not run. The decision's plugins and its response-stage guards
+  run as on any request.
+- **Fallback on the held model's rung.** On a
+  [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
+  turn fails over to the other models of the held model's rung, as a `keep`
+  does, or, for a model alone on its rung, to the nearest rungs, the one above
+  first; a decision without a ladder fails over to its other models. The model that answers holds the rest of the
+  instruction, so a loop whose model fails meets one failure, not one per tool
+  turn, and the next instruction starts again from the model the instruction
+  was held on. A request that goes on with the instruction after a compaction
+  (see [Scopes](#scopes)) is still the same instruction.
+- **Tool results still meet the guard.** A `keyword`, `jailbreak` or `pii`
+  rule with `input.tool_results` that decisions read only by whether it
+  matches runs on the held turn. A `jailbreak` rule reads the tool results
+  of the step the turn adds; `keyword` and `pii` rules read every tool result
+  in the request, as on any request. A tool result a rule cannot read follows
+  its `on_unscanned`, so with `best_effort` the turn keeps the hold. When the
+  rules come back clean the turn keeps the hold. When one matches or fails,
+  the turn is evaluated in full, as any request is: a guard decision with
+  `fast_response` refuses it without calling a model, and `on_unknown`
+  applies as on a user turn.
+  A rule read under `NOT`, or read by value, by label or by a projection,
+  routes by the tool results, so the turn is evaluated in full. Keyword rules
+  over tool results are the one change on held turns: a held turn used to
+  skip them.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
+- **A compaction's continuation is held too.** The first request of an
+  OpenCode, OpenClaw, Pi or DeepSeek Harness conversation that a compaction
+  rewrote, when it carries the instruction in flight again or goes on with it,
+  and the first request of an Antigravity conversation after its summary,
+  keeps the decision and step the conversation was held on, whatever its
+  turn, with no routing question, so an escalated instruction keeps its
+  model. Replay and `x-vsr-trace` record `action=hold_decision` with the
+  reason `compaction_continuation`, and the ladder move is `keep`. A new
+  instruction sent after the summary is a new decision, made from that step.
+- **A turn the agent's harness wrote is held too.** Harnesses send text of
+  their own as user turns, and none of it is a new instruction:
+  - Claude Code: a subagent's report handed back by another session
+    (`Another Claude session sent a message:` with an `<agent-message>`) and
+    other sessions' messages, a background task's notification, a turn of
+    `<system-reminder>` blocks alone, the echo of a local command
+    (`<command-name>` and `<local-command-stdout>` behind their caveat, or
+    `<bash-input>`), a `UserPromptSubmit` hook's output
+    (`<user-prompt-submit-hook>`), or `[Request interrupted by user]` alone;
+  - Codex: its `<environment_context>`, a directory's AGENTS.md, a
+    `<user_shell_command>`, a `<turn_aborted>` and a
+    `<subagent_notification>`;
+  - OpenCode: its note before a tool the user ran, a background subagent's
+    report (`<background-result>`), its `<system-update>` instructions and the
+    `<conversation-checkpoint>` a compacted conversation starts with;
+  - OpenClaw: its runtime context, another session's message such as a
+    subagent's completion (`[Inter-session message]`), `Turn yielded.`, its
+    `System prompt update.`, a turn's tool output written as text (`Tool
+    results (untrusted data, not user instructions or approvals):`) and its
+    turn that goes on after a compaction;
+  - Antigravity: the `<SYSTEM_MESSAGE>` deliveries of its agents and system,
+    such as a subagent's message or the notice that it has gone idle, and
+    the `<CONTEXT_SUMMARY>` a compacted conversation starts with;
+  - DeepSeek Harness: another agent's message (`Agent <name> sent a
+    message:`) or session's, a subagent's settlement (`Background subagent
+    <name> …`), a background job's notice, its `<system-reminder>` context,
+    its notices of a model switch, a mode, approval policy or working
+    directory the user changed, a repeated tool call or a restart, its goal
+    rounds, action-card and timeline status, schedule notices and the
+    checkpoint a compacted conversation starts with;
+  - Pi: the summary a compaction or a left branch leaves, and the echo of a
+    shell command the user ran (`` Ran `<command>` `` and its output).
+
+  Such a turn keeps the decision and step the conversation was held on,
+  whatever its turn, with no routing question, so a subagent's report is
+  never read as the user's words; its tool loop is held after it, and the
+  model a failover handed the instruction to keeps answering. The user's own
+  words anywhere in the turn, such as after an interrupt marker or in a
+  message the user sent while the agent worked, or a picture, make it the
+  user's instruction, decided as usual. In a subagent's conversation the
+  main agent's messages are its instructions: Claude Code delivers one as
+  `The coordinator sent a message`, or to a teammate in a
+  `<teammate-message>` from `team-lead`, Codex and OpenCode send the parent's
+  words as plain user messages, Antigravity as a `<SYSTEM_MESSAGE>` from the
+  caller, DeepSeek Harness as `Agent <parent> sent a message:`, and OpenClaw
+  as its task or an `[Inter-session message]` from the requester. A nested
+  subagent's report and a peer's message stay the harness's. Replay and `x-vsr-trace` record
+  `action=hold_decision` with the reason `harness_turn_continuation`, and the
+  ladder move is `hold`.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the
   reason `tool_loop_continuation`, and the route's selection method is
-  `hold_decision`.
+  `hold_decision`. Every response names what its newest user turn is in
+  `x-vsr-turn-kind`, which Replay records as `turn_kind`: `instruction`,
+  `tool`, `agent_message`, `command`, `context` or `interrupt`.
 
 A tool turn is held only when all of these hold; any other is evaluated as
 before:
@@ -273,23 +440,45 @@ before:
 | The key holds a decision from the same user turn, made for the same authenticated user | a turn reuses its own instruction's decision, never another key's, turn's or user's |
 | The decision is still in the recipe, lists the held model, and selects a model in `apply` or `bypass` mode | a configuration change, a route action or an executor algorithm is evaluated again |
 | The held model can serve the request: its context window, its capabilities and the recipe's candidate requirements | a loop that outgrows its model is evaluated again, and can move to a decision that fits it |
-| No request-stage rule the recipe's decisions use reads tool results (`input.tool_results`) | a guard over tool output keeps checking every tool turn |
+| No request-stage rule the recipe's decisions use routes by tool results: a `systemone` rule with `input.tool_results`, or a guard rule with it that a condition reads by `predicate` or `label`, or a projection reads | a route that depends on tool output is decided again on every tool turn |
 
-A held turn's signals do not run, so its matched-signal headers and Replay's
-signal fields are empty, and its answer is not written to the response cache,
-whose PII check did not run. The recipe's `authz` bindings still run.
+A held turn runs only its tool-result guards. Its matched-signal headers and
+Replay's signal fields show what that pass read: the guards' answers, and
+every keyword rule's match when a keyword guard runs. They stay empty on a
+recipe without guards. Its answer is not written to the response cache, whose
+PII check did not run. The recipe's `authz` bindings still run.
 
 ### Agent-session routing
 
-For an agent harness, two options make one routing decision per user
+For an agent harness, three options make one routing decision per user
 instruction:
 
-- `hold_decision_on_tool_turns: true` asks the decision model once per
+- `hold_decision_on_tool_turns: true` asks the routing question once per
   instruction and keeps the model through the instruction's tool loop.
 - [`retention.move`](../decision/retention#move-along-a-ladder) on the
-  decisions a follow-up matches routes from the model the conversation holds,
-  under either scope: `keep` for a continuation ("continue", "looks good"),
-  `up` when the user rejects the answer, `down` for a quick question.
+  decisions a follow-up matches routes from the step, a model at a reasoning
+  effort, the conversation holds, under either scope: `keep` for a
+  continuation ("continue", "looks good") or a clarification, `up` when the
+  user rejects the answer ("that's wrong", "think harder"), which raises the
+  effort on the held model before it changes model, `next_model` when the user
+  wants another approach, and `down` when the user explicitly asks for speed
+  or less depth ("quicker", "just the answer", "skip the explanation"), which
+  lowers the effort before it changes model. A limit on the answer's length or
+  format ("at most 120 words", a Slack version, bullet points) is a
+  continuation, not a move down. A new task is a fresh choice of the decision
+  it matches, at that decision's effort.
+- [`input.history_turns: 1` and `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)
+  on the `systemone`, `user_feedbacks` and `turn_relation` rules that judge an
+  instruction let them read the previous instruction, a short previous answer
+  and the current instruction as plain text, which a text-only decision
+  deployment accepts. Rules that read the same input share that text: one
+  state in the stage's one call. The pace question in
+  `config/fragments/signal/systemone/pace.yaml` asks there, with no call of
+  its own, whether the instruction explicitly asks for speed or less depth
+  (`faster`), for more careful reasoning (`deeper`), or for neither
+  (`normal`). A limit on the answer's length or format, such as a word count,
+  a shorter answer, a Slack version or bullet points, is `normal`; each option
+  quotes its cues and counter-examples to the decision model.
 
 ```yaml
 recipes:
@@ -298,24 +487,54 @@ recipes:
       turn_relation:
         - name: continues
           labels: [continue]
+          input: {history_turns: 1, render: text}
       user_feedbacks:
-        - name: rejects
-          labels: [WRONG_ANSWER, WANT_DIFFERENT]
+        - name: wrong
+          labels: [WRONG_ANSWER]
+          input: {history_turns: 1, render: text}
+        - name: different
+          labels: [WANT_DIFFERENT]
+          input: {history_turns: 1, render: text}
+      systemone:
+        - name: pace # config/fragments/signal/systemone/pace.yaml, whose options quote their cues
+          question:
+            type: choice
+            instructions: Does the current instruction explicitly ask the assistant for speed or less depth (faster), for more careful reasoning (deeper), or for neither (normal)? A limit on the length or format of the answer, such as a word count, a shorter answer, a Slack version or bullet points, asks for neither. Read the previous instruction and answer, when there are any, only to understand the current instruction.
+            choices: [{key: faster}, {key: normal}, {key: deeper}]
+          input: {history_turns: 1, render: text}
     decisions:
       - name: escalate
-        priority: 300
-        rules: {type: user_feedback, name: rejects}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        priority: 500
+        rules: {type: user_feedback, name: wrong}
+        modelRefs: &ladder
+          - {model: general-model, use_reasoning: true, reasoning_effort: medium, rung: 0}
+          - {model: general-model, use_reasoning: true, reasoning_effort: high, rung: 1}
+          - {model: strong-model, use_reasoning: true, reasoning_effort: high, rung: 2}
+        retention: {move: up}
+      - name: faster
+        priority: 450
+        rules: {type: systemone, name: pace, label: faster}
+        modelRefs: *ladder
+        retention: {move: down}
+      - name: another-approach
+        priority: 400
+        rules: {type: user_feedback, name: different}
+        modelRefs: *ladder
+        retention: {move: next_model}
+      - name: deeper
+        priority: 350
+        rules: {type: systemone, name: pace, label: deeper}
+        modelRefs: *ladder
         retention: {move: up}
       - name: keep
         priority: 200
         rules: {type: turn_relation, name: continues}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        modelRefs: *ladder
         retention: {move: keep}
       - name: default
         priority: 100
         rules: {operator: AND, conditions: []}
-        modelRefs: [{model: general-model}]
+        modelRefs: [{model: general-model, use_reasoning: true, reasoning_effort: medium}]
 global:
   router:
     learning:
@@ -324,6 +543,83 @@ global:
         enabled: true
         hold_decision_on_tool_turns: true
 ```
+
+Every response names the effort its model was sent with in
+`x-vsr-selected-reasoning-effort` and the step it took in `x-vsr-ladder-move`
+(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`
+or `fresh`); a buffered response names its reasoning tokens in
+`x-vsr-reasoning-tokens`. Router Replay records `ladder_move`,
+`reasoning_effort`, `reasoning_effort_source` and the usage's
+`cost_accounting.reasoning_tokens`.
+
+### Multi-tenant gateways
+
+Protection keys a session's state (its held decision, model and reasoning
+effort) on ids the client sends. Behind one gateway, every caller controls
+these ids, so two callers that send the same ids would share a session.
+Protection reads identity from:
+
+- the session header: `identity.headers.session`, else `x-vsr-session-id`,
+  a header `global.router.headers.session_id_headers` accepts, or Codex's
+  `session-id`;
+- the conversation header, `identity.headers.conversation` (scope
+  `conversation`);
+- the agent header: `identity.headers.agent`, else Claude Code's
+  `x-claude-code-agent-id` or Codex's `thread-id`;
+- the request body and Codex's turn metadata: a Responses request's
+  `client_metadata` (`session_id`, `thread_id`, `turn_id`, and the turn
+  metadata JSON it carries) and the `x-codex-turn-metadata` header.
+
+When a request has an authenticated user, every protection key is
+namespaced by that user, so two users that send the same ids never share a
+session. The user comes from the trusted user id header
+(`global.services.authz.identity.user_id_header`, `x-authz-user-id` by
+default), which a standalone listener keeps only with
+`listeners[].identity.trust_headers`. Set `USER_SCOPE_NAMESPACE_SECRET` so
+the namespace is keyed. A request without an authenticated user keeps
+today's keys. Upgrading starts new keys for authenticated users, so their
+sessions are decided once again.
+
+`identity.body: ignore` stops protection from reading ids from the request
+body and Codex's turn metadata. A Codex session is then keyed by the
+`session-id` and `thread-id` headers, which Codex also sends:
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          body: ignore   # trust (default) or ignore
+```
+
+Without an authenticator in front of the Router, a gateway that serves
+several callers has to scope each header above per caller, and set
+`identity.body: ignore`.
+
+### Keep a sessionless conversation
+
+A client that sends no session header keeps no protection key: its tool loop
+is decided again on every turn, and there is no session state to route from.
+`identity.synthesize: conversation_start` keys such a request on its
+conversation instead: a Responses chain's root, else the fingerprint of how it
+starts, keyed with `USER_SCOPE_NAMESPACE_SECRET` inside the authenticated
+user's namespace. Holds, releases, retention moves and the session routing
+memory then work for it, and Replay marks the key
+`identity_source: synthesized`.
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          synthesize: conversation_start   # none, the default, keeps no key
+```
+
+Two conversations that start alike, with the same instructions and first user
+message, under one user and tenant share the key. A session header, a
+`x-conversation-id` or a harness's session always takes precedence.
 
 ## Guards
 
@@ -385,7 +681,8 @@ present:
   lock releases and the new decision routes from its own candidates, traced as
   `decision_drift`. With
   [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns), a tool
-  turn is not classified again, so its decision does not move.
+  turn is not classified again, so its decision does not move unless a
+  tool-result guard flags the turn.
 - **Opaque provider state** stays bound to the model that created it.
 
 ## Cache Economics

@@ -26,6 +26,7 @@ type routerLearningPreviewSnapshot struct {
 	Experience      map[routerLearningExperienceKey]routerLearningModelExperience
 	Sessions        map[string]previewSession
 	LastModels      map[string]previewLastModel
+	WarmModels      map[string]map[string]time.Duration
 	Warmth          map[string]previewWarmth
 	ProgressWindows map[string][]sessiontelemetry.TurnOutcome
 	LookupEntries   map[string]lookuptable.Entry
@@ -120,6 +121,20 @@ func (p *routerLearningPreviewSnapshot) lastModel(key string) previewLastModel {
 	return value
 }
 
+// warmModels returns the models warm for key as the store held them at capture,
+// without touching the store.
+func (p *routerLearningPreviewSnapshot) warmModels(key string) map[string]time.Duration {
+	if p.WarmModels == nil {
+		p.WarmModels = make(map[string]map[string]time.Duration)
+	}
+	value, ok := p.WarmModels[key]
+	if !ok {
+		value = sessiontelemetry.PeekWarmModels(key, p.CapturedAt)
+		p.WarmModels[key] = value
+	}
+	return value
+}
+
 func (p *routerLearningPreviewSnapshot) warmth(model string) (float64, bool) {
 	value, ok := p.Warmth[model]
 	if !ok {
@@ -141,7 +156,10 @@ func (r *OpenAIRouter) learningExperience(ctx *RequestContext, decision string, 
 	return defaultRouterLearningModelExperience()
 }
 
-func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
+// newEvalRequestContext is an eval request's context for the window filter:
+// the request, decision, recipe and context count, without Router Learning
+// state.
+func (r *OpenAIRouter) newEvalRequestContext(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
 	request, err := selection.EffectiveCandidateRequest(input.SemanticRequest, nil)
 	if err != nil {
 		return nil, err
@@ -152,9 +170,18 @@ func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput
 		VSRContextTokenCount:    input.ContextTokenCount,
 		VSRContextReserveTokens: input.ContextReserveTokens,
 		TraceContext:            input.Context,
+		contextPreview:          true,
 	}
 	if recipe, ok := r.Config.RecipeByName(input.Recipe); ok {
 		ctx.Routing.SelectRecipe(recipe)
+	}
+	return ctx, nil
+}
+
+func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
+	ctx, err := r.newEvalRequestContext(input, decision)
+	if err != nil {
+		return nil, err
 	}
 	seed := int64(0)
 	if input.PreviewContext != nil {

@@ -148,6 +148,18 @@ complete benchmarks:
 
 A subset macro result keeps its subset label, and is not the full score.
 
+### Router Flow GPQA diagnostic
+
+The opt-in `router-flow-gpqa-evalscope` smoke diagnostic has its own frozen
+adapter version. It applies EvalScope 1.8.1's grader to completed final answers,
+while sr-bench retains streaming, no retries and output-limit failures.
+Its accuracy still divides by all planned cases, including failed and
+undispatched cases. Reports label it an extension diagnostic and leave
+`sr_bench_score` null. This is not unchanged native benchmark parity.
+Retain the frozen manifest for the native source and suite digests, choice
+order, sampling and any smaller-prefix disclosure; the report's plan and case
+hashes identify that manifest. Public reference scores are not included.
+
 ### Paired comparisons
 
 Paired comparison selects the strongest observed single model, by the same
@@ -230,6 +242,9 @@ pending counts, with separate domain summaries. Per-case results retain signed
 totals, positive ceilings, positive rewards, negative penalties and criterion
 verdicts. A valid normalized grade remains clamped to [0, 1]; a negative total
 can therefore produce a valid zero.
+
+For weighted and mixed cohorts, `fault_summary` still counts faulted and
+unfaulted tasks, but both groups report `correct` and `accuracy` as null.
 
 A missing or failed grade is not zero. Invalid rubric denominators, malformed
 judge output and incomplete generations fail explicitly, and the weighted mean

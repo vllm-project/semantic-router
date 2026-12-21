@@ -45,7 +45,7 @@ import {
   Switch,
   Tooltip,
   cn,
-  toast,
+  copyTextWithFeedback,
   type Column,
   type FilterOption,
 } from '../ui'
@@ -140,8 +140,8 @@ const VIEW_KEY = 'vsr-requests-view'
 type RequestsViewMode = 'requests' | 'sessions'
 
 const VIEW_OPTIONS: { value: RequestsViewMode; label: string }[] = [
-  { value: 'requests', label: 'Requests' },
-  { value: 'sessions', label: 'Sessions' },
+  { value: 'requests', label: 'List' },
+  { value: 'sessions', label: 'By session' },
 ]
 
 function readViewMode(params: URLSearchParams): RequestsViewMode {
@@ -163,8 +163,7 @@ function readBreakdown(): boolean {
 }
 
 function copyText(value: string, label: string) {
-  void navigator.clipboard?.writeText(value).catch(() => undefined)
-  toast.success(`${label} copied`, { description: value })
+  void copyTextWithFeedback(value, `${label} copied`, value)
 }
 
 // ---------------------------------------------------------------- summary
@@ -1047,7 +1046,7 @@ export default function InsightsRequestsView() {
                 onClick={() => navigate(getRunPath(scopedFilters.session))}
               >
                 <Bot />
-                Open run
+                Open session
               </Button>
             }
           />

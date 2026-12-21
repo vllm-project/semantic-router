@@ -20,6 +20,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/extproc"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/gateway"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/startupstatus"
@@ -39,7 +40,7 @@ func startNativeGateway(ctx context.Context, server *extproc.Server, writer star
 	engineOpts.ExecutesFallback = true
 	listeners, err := listenNative(cfg, bindAddress, gateway.Options{
 		Serving:   nativeServing{pin: server.Pin, engine: engineOpts},
-		Ready:     func() bool { return ready.Load() && server.ServingActive() },
+		Ready:     func() bool { return ready.Load() && server.ServingActive() && server.ResponseStoreReady() },
 		AccessLog: logAccess,
 	})
 	if err != nil {
@@ -280,8 +281,7 @@ func (s nativeServing) Pin(_ context.Context, listener string) (gateway.Serving,
 	models, _ := lease.Snapshot.Part(configsnapshot.ComponentModelService).(*extproc.FrontendModels)
 	remote, _ := lease.Snapshot.Part(configsnapshot.ComponentUpstream).(*upstream.Set)
 	local := func(ctx context.Context, deployment string, body json.RawMessage) (int, []byte, error) {
-		result, err := models.SystemOne(ctx, deployment, body)
-		return result.Status, result.Body, err
+		return modelservice.SystemOneAnswer(models.SystemOne(ctx, deployment, body))
 	}
 	var nativeRouter systemone.Router
 	var rules systemone.ListenerRules

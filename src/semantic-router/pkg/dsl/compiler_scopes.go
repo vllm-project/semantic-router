@@ -136,10 +136,20 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			c.addError(entrypoint.Pos, "ENTRYPOINT references unknown recipe %q", entrypoint.Recipe)
 			continue
 		}
+		if err := entrypoint.ClientAuth.Validate("client_auth"); err != nil {
+			c.addError(entrypoint.Pos, "ENTRYPOINT %v", err)
+			continue
+		}
 		api := entrypointAPI(entrypoint)
 		if api != config.ChatAPI && api != config.SystemOneAPI {
 			c.addError(entrypoint.Pos, "ENTRYPOINT api must be chat or systemone, got %q", entrypoint.API)
 			continue
+		}
+		switch entrypoint.ReasoningEffortPolicy {
+		case "", config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever:
+		default:
+			c.addError(entrypoint.Pos, "ENTRYPOINT reasoning_effort_policy must be %s, %s or %s, got %q",
+				config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever, entrypoint.ReasoningEffortPolicy)
 		}
 		if entrypoint.Default {
 			switch {
@@ -170,10 +180,12 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
 			Recipe:      recipeName,
 			Default:     entrypoint.Default,
+			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
 
 			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	switch {

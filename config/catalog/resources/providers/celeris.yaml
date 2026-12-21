@@ -18,9 +18,9 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:celeris
   monogram: C
-  monochrome: false
+  monochrome: true
 conformance:
   status: unverified
 models: []

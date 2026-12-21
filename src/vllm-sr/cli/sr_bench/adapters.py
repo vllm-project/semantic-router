@@ -140,9 +140,17 @@ def _initialize():
                 not in {"scicode", "tau3", "terminal-bench-2.1"},
                 weight=BENCHMARK_WEIGHTS[identity],
             )
-        from . import agent_task, draco  # noqa: PLC0415 - adapter initialization cycle
+        from . import (  # noqa: PLC0415 - registry cycle
+            agent_task,
+            draco,
+            router_flow_gpqa,
+        )
 
-        for diagnostic in (draco.adapter(), agent_task.adapter()):
+        for diagnostic in (
+            router_flow_gpqa.ADAPTER,
+            draco.adapter(),
+            agent_task.adapter(),
+        ):
             _validate(diagnostic)
             found[diagnostic.id] = diagnostic
         # Only the operator's installed Python environment supplies entry points.
