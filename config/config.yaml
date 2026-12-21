@@ -1,5 +1,11 @@
 version: v0.5
 
+# Optional operator-chosen tag of this config, e.g. a git tag or a counter
+# kept by deploy tooling. Unrelated to the schema version above and to the
+# Router's release. Reported by GET /api/v1/config/hash (active_tag) and
+# the x-vsr-config-tag response header.
+tag: reference-2026.12.1
+
 # Optional operator-owned benchmark definitions, versioned index DAGs, and
 # model-linked measurements live together under evaluation.
 
@@ -77,6 +83,12 @@ providers:
     # or chat_template_kwargs thinking switch) and sets a smaller limit than
     # this runs with the model's reasoning off. 0 or unset turns the rule off.
     reasoning_min_output_tokens: 512
+    # A request gets its decision's effort even when its client sets one
+    # (reasoning_effort, reasoning.effort, output_config.effort, a thinking
+    # budget or thinking turned off); when_client_unset keeps the client's,
+    # and never leaves every request's reasoning as the client sent it, as for
+    # a model without a reasoning family. An entrypoint can set its own.
+    reasoning_effort_policy: always
     # The CA bundle of every https backend whose own tls names no ca_file. It
     # replaces the system roots for those backends, in Envoy and in the
     # Router's own calls, so it must hold every CA they chain to.
@@ -188,6 +200,9 @@ providers:
         - name: delegated-gateway
           endpoint: https://gateway.example.com/v1
           provider: openai-compatible
+          # The gateway reads OpenAI's reasoning_effort, not the
+          # chat_template_kwargs an openai-compatible model server reads.
+          reasoning_transport: top_level_effort
           auth:
             credential: delegated
           # A backend behind a private CA: ca_file replaces the system roots
@@ -222,6 +237,13 @@ providers:
         completion_per_1m: 3.4
       external_model_ids:
         internal: qwen3-32b
+      # A Messages request whose client marked no prompt-cache breakpoint, as
+      # a Chat Completions or Responses client never does, gets the Router's:
+      # the end of the tools and system prompt, the end of the conversation
+      # and the end of the previous user turn. ttl is 5m (the default) or 1h.
+      prompt_cache:
+        automatic: true
+        ttl: 5m
       backend_refs:
         - name: large-primary
           provider: anthropic-compatible
@@ -251,9 +273,18 @@ providers:
       # Request capabilities the backends reject, as vLLM rejects min_p and
       # logit_bias under speculative decoding: the Router sends this model
       # requests without those fields and reports each in x-vsr-warnings.
+      # sampling_seed, sampling_top_k, sampling_penalties and
+      # repetition_penalty are declared the same way; a sampling control the
+      # model's API cannot carry is left out without a declaration.
       # developer_role, for a model that drops developer messages as DeepSeek V4
       # does, sends them to it as system messages instead.
       unsupported_capabilities: [sampling_min_p, sampling_logit_bias]
+      # The most tools the backends accept in one request, as Gemini on
+      # Vertex AI takes 512 function declarations. Auto routing passes the
+      # model over for a request that declares more, and a request that
+      # names it is refused. Unset, global.router.max_tools_per_request
+      # bounds it.
+      max_tools: 1024
       backend_refs:
         - name: omni-primary
           provider: vllm
@@ -302,7 +333,7 @@ providers:
       tags: [multimodal, image]
     # Catalog-backed models do not need a handwritten routing.modelCards entry.
     - name: built-in-catalog-example
-      catalog: vllm-sr/mom-v1-lite
+      catalog: vllm-sr/private-assistant
 
     # A native alias names a deployment instead of a second endpoint and key:
     # a model_runtime deployment, or a systemone deployment whose remote API
@@ -356,8 +387,11 @@ entrypoints:
     default: true
     review_model: vllm-sr/exhaustive-privacy
     memory_model: vllm-sr/exhaustive-privacy
+    allow_lossy_translation: [tools.defer_loading]
   - model_names: ["vllm-sr/exhaustive-privacy"]
     recipe: privacy-first
+    # Clients of this entrypoint keep the reasoning effort they set.
+    reasoning_effort_policy: when_client_unset
   - api: systemone
     model_names: ["vllm-sr/auto"]
     recipe: native-handwritten
@@ -365,6 +399,19 @@ entrypoints:
 recipes:
   - name: default
     strategy: priority
+    # Replaces global.router.hosted_tool_executors for this recipe's decisions.
+    hosted_tool_executors: [qwen3-32b]
+    # An instruction whose request_kind the decision model could not read (its
+    # call failed, or no option reached the threshold) keeps the session's
+    # model and effort instead of the catch-all decision; a session that holds
+    # none starts on this step of static_business_route.
+    no_reading:
+      action: hold
+      rules: [request_kind]
+      start: {decision: static_business_route, model: qwen3-32b, reasoning_effort: low}
+    # A provider's refusal goes once to the decision's next candidate from
+    # another vendor; a decision can set its own.
+    on_refusal: switch_vendor
 
     signals:
       keywords:
@@ -401,6 +448,28 @@ recipes:
           keywords: ["local model only", "do not upload to cloud"]
           case_sensitive: false
           include_history: true
+        # input adds the request's textual tool results, each matched on its
+        # own, and request: false leaves the current user turn out, so this
+        # rule reads only what an agent's tools brought back. on_unscanned
+        # decides a tool result the Router cannot read as text, such as an
+        # image or a fetched PDF, when no keyword was found in the text read:
+        # match counts it as a match (strict); a keyword found counts regardless.
+        # The x-vsr-trace header and Router Replay name a matched rule
+        # (keyword:<name>), and the matched keywords in logs are the configured
+        # patterns, not the text they matched; whether Replay stores the tool
+        # result itself is its own capture setting (capture_tool_results under
+        # raw prompt capture). The full gitleaks-derived rule set is in
+        # fragments/signal/keyword/credentials.yaml.
+        - name: credential_cloud_keys
+          description: Cloud provider access key ids in the output of an agent's tools.
+          operator: OR
+          method: regex
+          keywords: ['\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b']
+          case_sensitive: true
+          input:
+            tool_results: true
+            request: false
+          on_unscanned: match
         # count and density make an OR rule match on how often its keywords
         # occur: count on the number of occurrences, density on occurrences per
         # 1,000 characters. Either is published as keyword:<rule>.
@@ -531,6 +600,11 @@ recipes:
           labels: [NEED_CLARIFICATION]
           predicate:
             gte: 0.55
+          # The previous instruction beside the answer, as one labelled text.
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
           deployment: primary
           timeout_ms: 300
       language:
@@ -862,6 +936,52 @@ recipes:
           input:
             tool_results: true
             request: false
+        # The previous instruction, a short previous answer and the current
+        # instruction go as one labelled text, for a deployment whose gateway
+        # takes text states only. Rules asking one deployment with the same
+        # input share that text: one state of the stage's one call.
+        - name: instruction_follow_up
+          description: Whether the instruction follows up on the previous instruction.
+          deployment: decision-gateway
+          question:
+            type: noul
+            instructions: Does the current instruction follow up on the previous instruction?
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
+            session_memory: segment
+        # The session's tasks, as protection's session policy remembers them,
+        # go first for a rule that reads them (input.session_memory): the open
+        # task and up to three earlier ones, numbered 1 to 3 as returns:1 to
+        # returns:3 name them, each with its labels and, while the
+        # conversation holds it, the first sentence of its opening
+        # instruction. The whole question is in
+        # config/fragments/signal/systemone/continuity.yaml.
+        - name: continuity
+          description: Whether the instruction continues the previous task, starts a related one, returns to an earlier one or starts a new one.
+          deployment: decision-gateway
+          question:
+            type: choice
+            instructions: How does the current instruction relate to the task the previous instruction asked for?
+            choices:
+              - key: continues
+                description: the same task goes on
+              - key: related
+                description: a new subtask toward the same goal
+              - key: returns:1
+                description: back to the earlier task listed as [1], the most recent
+              - key: returns:2
+                description: back to the earlier task listed as [2]
+              - key: returns:3
+                description: back to the earlier task listed as [3]
+              - key: new
+                description: an unrelated task or a question on another topic
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
+            session_memory: segment
         # Image and video parts of the current turn go to a deployment that
         # declares the input modality (input.audio is refused until one can).
         - name: chart_request
@@ -966,6 +1086,14 @@ recipes:
             previous_turns: 8
           deployment: primary
           timeout_ms: 300
+        # The last instruction in place of the previous turns, as one text.
+        - name: continues_instruction
+          description: Whether the instruction continues the previous instruction's task.
+          labels: [continue]
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
     projections:
       # A partition keeps the highest-scoring member of a group of domain rules.
       partitions:
@@ -1024,6 +1152,8 @@ recipes:
         description: Static fallback for standard business traffic.
         priority: 200
         tier: 2
+        # Business answers keep a provider's refusal as it was sent.
+        on_refusal: pass
         output_contract: Preserve any explicit user-requested output format exactly.
         annotations:
           policy_class: business
@@ -1250,6 +1380,10 @@ recipes:
           escalate:
             order: size
             accept:
+              # gte is a placeholder, not a recommended default. Confidence ranks
+              # answers but is not calibrated, and its range differs by model and
+              # workload; pick gte from first-candidate scores in Router Replay
+              # (Escalate tutorial, "Choose gte").
               confidence:
                 method: hybrid
                 gte: 0.72
@@ -1274,6 +1408,9 @@ recipes:
                   action: annotate
                   details: true
               on_unknown: annotate
+              # Opt in to holding annotated streams so the rule's codes reach
+              # x-vsr-warnings at the cost of time to first token.
+              hold_stream: true
           # Disabled sample: field coverage only (reference config union coverage
           # for PromptCachePluginConfig). qwen3-32b speaks the Anthropic Messages
           # wire format this plugin targets; see tutorials/plugin/prompt-cache.
@@ -1324,6 +1461,15 @@ recipes:
               # result, bounded by max_tool_trace_bytes, and requires
               # prompt_capture: raw; use it for development or audit.
               capture_tool_results: false
+              # Records keep the name a run reads by, the harness's title or
+              # /rename, else the first 120 characters of a headless run's
+              # first prompt, whatever prompt_capture says; false keeps none.
+              capture_session_name: true
+              # Records keep the tool history, each call's tool name, call id
+              # and result status, the names of the tools each request offered
+              # and each subagent's kind, without arguments, results or schemas,
+              # whatever prompt_capture says; false keeps none.
+              capture_tool_names: true
               max_body_bytes: 4096
               # The prompt a record keeps under raw or verified, cut on a
               # character boundary with the whole prompt's size and SHA-256.
@@ -1878,6 +2024,9 @@ recipes:
       - name: content_privacy_route
         description: Route requests the content-risk question marks as a privacy risk.
         priority: 126
+        # No hosted tool executor: a search call this route's models cannot
+        # run is answered as unavailable, so its query stays on the route.
+        hosted_tool_executors: []
         rules:
           operator: AND
           on_unknown: fail_request
@@ -1946,6 +2095,9 @@ recipes:
           type: multi_factor
           multi_factor:
             expected_output_tokens: 4096
+            # Optional fleet adapter; null keeps the process-local signals.
+            # See tutorials/algorithm/selection/multi-factor for vllm_router.
+            runtime_metrics: null
             objective:
               strategy: weighted
             quality:
@@ -1966,6 +2118,12 @@ recipes:
             latency_percentile: 95
             latency_metric: ttft
             on_no_candidates: cheapest
+            # Ask the decision model, per candidate, for P(success) and the
+            # output length; recorded in Router Replay, selection unchanged.
+            # mode: apply (experimental) lets the objective choose with them.
+            estimates:
+              mode: observe
+              timeout_ms: 1000
 
       - name: random_route
         description: Uniform random baseline for routing experiments and evaluations.
@@ -2089,6 +2247,46 @@ recipes:
               add:
                 - name: x-escalation-reason
                   value: repeated-question
+
+      # retention.move routes from the step (a model at a reasoning effort)
+      # Router Learning protection holds for the conversation: up to the rung
+      # above it on this ladder, down to the rung below, keep to its own step,
+      # next_model to the nearest rung above with another model. A ladder may
+      # list one model at several efforts, so up raises the effort before it
+      # changes model; past the top, the top model's effort still rises. The
+      # models of one rung are one step, the first its primary and the others
+      # its failover. With nothing held, or a held model off the ladder, the
+      # decision does not apply and the next matching decision routes.
+      - name: wrong_answer_escalation
+        description: Move one rung up from the held model when the user says the answer was wrong.
+        priority: 113
+        rules:
+          operator: AND
+          conditions:
+            - type: user_feedback
+              name: wrong_answer
+        modelRefs:
+          - model: qwen3-8b
+            rung: 0
+          - model: qwen3-32b
+            rung: 1
+        retention:
+          move: up
+        # What an instruction this decision matches is worth to the session
+        # policy when solved first time; without it, the policy's value_usd.
+        # fresh_gate turns the session policy's fresh gate on for the
+        # decision: a new task the gate passes starts on model, every other
+        # new task on otherwise, and a move up from model goes to otherwise.
+        # observe records what it would do; apply routes by it. mode is the
+        # session policy's own for the decision's instructions, overriding
+        # the policy's mode.
+        session_policy:
+          value_usd: 3.0
+          mode: observe
+          fresh_gate:
+            mode: observe
+            model: qwen3-8b
+            otherwise: qwen3-32b
 
       # A route action sends every request matching this decision to
       # action.destination, overriding a caller-pinned model, so a detected
@@ -2261,6 +2459,7 @@ recipes:
         consecutive_failures: 3
         cooldown_period: 30s
         half_open_probes: 1
+        min_distinct_sessions: 2
       # Replaces global.router.fallback's list for this recipe.
       forward_request_headers: [x-user-id]
 
@@ -2309,6 +2508,7 @@ global:
     config_source: file
     strategy: priority
     list_backend_models: true
+    entrypoints_only: false
     clear_route_cache: true
     # Standalone mode: how long, in seconds, the listeners let the requests in
     # flight finish once the Router begins to shut down (25 when unset, at most
@@ -2330,6 +2530,9 @@ global:
         consecutive_failures: 3
         cooldown_period: 30s
         half_open_probes: 1
+        # Open only on a streak from at least this many sessions; a session
+        # failing alone is backed off by itself. 1 counts every failure.
+        min_distinct_sessions: 2
       # Client request headers a fallback attempt the Router sends itself
       # copies, when the client sent them, over a backend's static header of
       # the same name. Credential, framing and identity headers and the
@@ -2352,7 +2555,7 @@ global:
         groups: [platform-sre]
       # Client headers a request pins its session with when it carries no
       # x-vsr-session-id, in order. These are the defaults.
-      session_id_headers: [x-session-id, x-claude-code-session-id]
+      session_id_headers: [x-session-id, x-claude-code-session-id, x-litellm-session-id]
     # Protocol losses to translate with an x-vsr-warnings protocol entry instead
     # of rejecting them. tool_result.is_error omits the Anthropic failed tool
     # call flag that OpenAI Chat and Responses backends cannot carry, and
@@ -2369,21 +2572,42 @@ global:
     # thinking, which Chat and Responses clients cannot carry, and the one a
     # Messages client sends back to a Chat or Responses backend. store sends a
     # request's store: true without it to a backend that keeps no completions,
-    # such as a Messages backend; store: false needs no entry. Empty keeps every
-    # lossy translation failing closed.
+    # such as a Messages backend; store: false needs no entry. tools.web_search
+    # sends a request without its web search tool, OpenAI's hosted one that
+    # Codex declares unless web search is off or Anthropic's, to a backend that
+    # runs neither vendor's, so the model answers without searching; a
+    # Responses backend of the openai provider or of a model whose capabilities
+    # list server_tools, and a Messages backend of an Anthropic provider, run
+    # either. A request whose only tool is the search goes to a model that runs
+    # it and is never sent without it. Empty keeps every lossy translation
+    # failing closed.
     allow_lossy_translation: []
     allow_request_extension_fields: []
+    # The models, in order of preference, that answer a request made for a
+    # hosted tool, such as Claude Code's WebSearch call, when no candidate of
+    # its decision runs the tool: the first that runs it, as written or as the
+    # other vendor's web search. A recipe's or a decision's list replaces it;
+    # an empty one names none, and a search is then answered as unavailable.
+    hosted_tool_executors: [qwen3-32b]
+    # The most tools a request may declare; one that declares more is refused
+    # before routing with the count and the limit. Defaults to 512, the fewest
+    # a major provider takes (Gemini on Vertex AI); at most 4096.
+    max_tools_per_request: 512
     # The user text that routing reads. A user message whose text matches a
-    # skip pattern (RE2) is never routing text, and each strip block cuts its
-    # literal start...end spans from the routing text. Jailbreak, PII and
-    # content-safety signals still scan both; the request sent to the model is
-    # unchanged. Empty lists route on the last user message that has text.
+    # skip pattern (RE2) is never routing text, each strip block cuts its
+    # literal start...end spans from the routing text, and each strip pattern
+    # (RE2) then cuts its matches, such as a client's timestamp. Jailbreak,
+    # PII and content-safety signals still scan all of it; the request sent to
+    # the model is unchanged. Empty lists route on the last user message that
+    # has text.
     routing_input:
       skip_user_messages_matching:
         - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
       strip_blocks:
         - start: '<relevant-memories>'
           end: '</relevant-memories>'
+      strip_matching:
+        - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
     # The check of a prompt against the context windows of the models that
     # can serve it, counted beside the signals. A count with a model's own
     # tokenizer within margin of a window (3%) is left to the backend; beyond
@@ -2416,6 +2640,15 @@ global:
             # model inside the session. Unset, protection reads the agent Claude
             # Code (this header, on subagent calls) or Codex (thread-id) sends.
             agent: x-claude-code-agent-id
+          # trust (default) or ignore the session, thread and turn ids a
+          # request carries in its body (Codex's client_metadata) and in
+          # Codex's turn metadata header; ignore leaves the headers above.
+          body: trust
+          # conversation_start keys a request that names no session on its
+          # conversation, a Responses chain's root or the keyed fingerprint
+          # of how it starts, marked synthesized; two conversations that
+          # start alike under one user share the key. none keeps no key.
+          synthesize: none
         tuning:
           idle_timeout_seconds: 300
           min_turns_before_switch: 1
@@ -2448,6 +2681,88 @@ global:
           enabled: true
           header: x-vsr-protection-release
           min_user_turns_between: 2
+        # A request that continues an active tool loop reuses the decision and
+        # model of the instruction it serves, without evaluating routing
+        # signals. Guard rules over tool results still check its new results.
+        hold_decision_on_tool_turns: false
+        # Keep a routing memory of each agent session under its protection
+        # key: the tasks it works on, how each answer went and the models
+        # whose prompt cache is warm, as labels, counts and hashes, never the
+        # user's text. Observe mode records only; apply also routes each
+        # instruction to the step the policy chooses, and a decision's own
+        # session_policy.mode overrides it. Rules read its summary with
+        # input.session_memory.
+        session_policy:
+          enabled: true
+          mode: observe
+          memory:
+            ttl_seconds: 7200
+            max_bytes: 4096
+            opener_excerpt_bytes: 120
+            # The latest instructions, tasks and warm models the memory keeps.
+            # max_bytes grows with them: 4096 per 16, 8 and 8.
+            max_instructions: 16
+            max_segments: 8
+            max_warm_models: 8
+          # The systemone rules whose answers the memory records; empty
+          # records none. complexity is a choice of easy, medium or hard, and
+          # task_type of code, knowledge, writing or other.
+          questions:
+            continuity: continuity
+            feedback: ""
+            role: request_kind
+            pace: ""
+            complexity: ""
+            task_type: ""
+          # The keyword rules the policy reads: another_approach asks for
+          # another approach; satisfied, side, back, wrong and reask stand in
+          # for a continuity or feedback answer the decision model left out,
+          # and faster and deeper for a pace answer. reask also counts as a
+          # repeated instruction.
+          cues:
+            another_approach: ""
+            satisfied: ""
+            side: ""
+            back: ""
+            wrong: ""
+            reask: ""
+            faster: ""
+            deeper: ""
+          # In observe mode the policy scores each instruction's actions from the
+          # step the session holds and records its choice in Replay. The base
+          # success rates come from a bench, in priors_file or inline in
+          # priors, named by calibration_id; without them it reads
+          # placeholder rates. value_usd is what an instruction solved first
+          # time is worth; margin_usd how much better than keep a move must be.
+          calibration_id: example@1
+          priors_file: ""
+          priors:
+            bottom: {easy: 0.95, medium: 0.75, hard: 0.45}
+            middle: {easy: 0.96, medium: 0.88, hard: 0.70}
+            top: {easy: 0.97, medium: 0.93, hard: 0.85}
+          value_usd: 1.0
+          margin_usd: 0.02
+          # After the routed model fails before any answer byte, it is retried
+          # once. After a vendor's upstream answers a server error, the
+          # request's fallback tries the other vendors' candidates first,
+          # nearest in rung, and the session keeps off the vendor for a
+          # minute, or for cooldown_seconds after a second error within ten
+          # minutes. It routes, so it is off by default.
+          failover:
+            enabled: false
+            cooldown_seconds: 600
+          # The fresh gate's calibration. On a decision that turns the gate
+          # on, a new task that is coding work, by its harness or by a
+          # task_type answer of code at type_threshold or more, and whose
+          # P(complexity:easy) + P(role:ask) - P(complexity:hard) is at least
+          # score_threshold starts on the decision's gated model; every
+          # other new task starts on its otherwise model. A decision can turn
+          # the gate on only once score_threshold is set.
+          fresh_gate:
+            calibration_id: example-gate@1
+            score_threshold: -0.8
+            type_threshold: 0.5
+            code_harnesses: [claude_code, codex, opencode, openclaw]
       state_store:
         backend: redis
         ttl_seconds: 86400
@@ -2510,11 +2825,18 @@ global:
         dial_timeout: 5
         read_timeout: 5
         write_timeout: 5
+        # Seconds one store operation waits out a failover (a Sentinel promotion, NOREPLICAS); default 10.
+        failover_budget: 10
         tls_enabled: false
         tls_cert_path: certs/redis.crt
         tls_key_path: certs/redis.key
         tls_ca_path: certs/ca.crt
         config_path: config/backends/response-api-redis.yaml
+      # Seal every stored response and conversation (AES-256-GCM) before it reaches Redis. Each field names an
+      # environment variable holding a 32-byte key, base64 or hex; previous_key_env still opens records after a rotation.
+      encryption:
+        key_env: RESPONSES_ENCRYPTION_KEY
+        previous_key_env: RESPONSES_ENCRYPTION_KEY_PREVIOUS
     observability:
       tracing:
         enabled: true
@@ -2893,6 +3215,20 @@ global:
         database: 0
         tls: false
 
+    # The connection Redis-backed stores share when they name no address of
+    # their own (the learning state store and the Response API store). One
+    # server (address) or Sentinels that monitor a primary; passwords come
+    # from the named environment variables.
+    redis:
+      sentinel:
+        master_name: primary
+        addresses: [redis-sentinel-0:26379, redis-sentinel-1:26379, redis-sentinel-2:26379]
+        # password_env: VLLM_SR_SENTINEL_PASSWORD
+      username: router
+      password_env: VLLM_SR_REDIS_PASSWORD
+      database: 0
+      # tls: {ca_file: /etc/ssl/redis/ca.pem}
+
     # Session-scoped sticky tool-set selection's shared store (issue #3347).
     # Constructed only when at least one decision's tools.select.sticky is
     # enabled; see website/docs/tutorials/plugin/tools.md. backend:
@@ -3084,6 +3420,15 @@ global:
         auth:
           credential: delegated
         timeout_ms: 3000
+        # A slow call is hedged near the deployment's p95; at most 16 calls
+        # are in flight from this Router, and 4 for one user's credential
+        # (beyond them a request falls back as overloaded); after 3 failed
+        # calls in a row the breaker refuses calls for 5 s plus up to 2.5 s
+        # at random, then one probe tries again.
+        hedge_after_ms: 1200
+        max_in_flight: 16
+        max_in_flight_per_key: 4
+        breaker: {failures: 3, open_ms: 5000}
       # The same API behind a gateway with its own header and path prefix;
       # prefix "" sends the bare key. capabilities declares the question types,
       # presets and input modalities the model answers and reads, used only
@@ -3292,6 +3637,11 @@ global:
         capture_response_body: true
         # Client tool results stay redacted; true requires prompt_capture: raw.
         capture_tool_results: false
+        # Session names are kept whatever prompt_capture says; false keeps none.
+        capture_session_name: true
+        # Tool names, result statuses and subagent kinds are kept whatever
+        # prompt_capture says; false keeps none.
+        capture_tool_names: true
         max_records: 10000
         max_body_bytes: 4096
         # max_prompt_bytes is left unset, so the prompt keeps the bound of a

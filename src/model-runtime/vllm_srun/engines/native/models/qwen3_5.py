@@ -14,8 +14,9 @@ under the same mask.
 
 from __future__ import annotations
 
+import copy
 import itertools
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 import torch
 import torch.nn.functional as F
@@ -26,6 +27,8 @@ from ....accel.kernels import (
     causal_conv1d_update_ref,
     recurrent_gated_delta_rule_ref,
 )
+from ....scheduler import yielding
+from ....split import Split
 from .branch import (
     LAYOUTS,
     Branches,
@@ -36,6 +39,8 @@ from .branch import (
     state_once_mask,
 )
 from .common import (
+    ALL_KEYS,
+    AllKeys,
     GatedMLP,
     GatedRMSNorm,
     ZeroCenteredRMSNorm,
@@ -49,6 +54,8 @@ from .packed import Packed, is_packed, packed_gated_delta
 from .tree import Tree, is_tree, tree_gated_delta
 
 MODEL_TYPE = "qwen3_5_text"
+
+_V = TypeVar("_V")
 
 
 class GatedDeltaNet(nn.Module):
@@ -259,7 +266,7 @@ class GatedAttention(nn.Module):
         self,
         hidden_states: torch.Tensor,
         rotary: tuple[torch.Tensor, torch.Tensor],
-        mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | None,
+        mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | AllKeys | None,
         kernels: KernelSet,
     ) -> torch.Tensor:
         input_shape = hidden_states.shape[:-1]
@@ -343,7 +350,9 @@ class Qwen3_5Layer(nn.Module):
         self,
         hidden_states: torch.Tensor,
         rotary: tuple[torch.Tensor, torch.Tensor],
-        full_mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | None,
+        full_mask: (
+            torch.Tensor | Tree | Branches | StaticBranches | Packed | AllKeys | None
+        ),
         linear_mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | None,
         kernels: KernelSet,
     ) -> torch.Tensor:
@@ -360,8 +369,8 @@ class Qwen3_5Layer(nn.Module):
         hidden_states = residual + hidden_states
         residual = hidden_states
         hidden_states = self.post_attention_layernorm(hidden_states)
-        hidden_states = self.mlp(hidden_states)
-        return residual + hidden_states
+        out: torch.Tensor = residual + self.mlp(hidden_states)
+        return out
 
     def forward_cached(
         self,
@@ -529,16 +538,53 @@ def rope_index(
 
 
 def noncausal_masks(
-    attention_mask: torch.Tensor, padded: bool | None = None
-) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """The full-attention padding mask ``[B, 1, 1, L]`` (always given) and the gated-delta padding mask.
+    attention_mask: torch.Tensor,
+    padded: bool | None = None,
+    unmasked_above: int | None = None,
+) -> tuple[torch.Tensor | AllKeys, torch.Tensor | None]:
+    """The full-attention padding mask ``[B, 1, 1, L]`` and the gated-delta padding mask.
 
     ``padded`` (host-known) skips reading the mask back; None derives it from the mask.
+    Unpadded rows of more than ``unmasked_above`` tokens each attend to every key
+    (``ALL_KEYS``): SDPA then takes flash attention with GQA in-kernel, not the
+    memory-efficient kernel the key mask forces, which is not bit-identical.
     """
+    if (
+        padded is False
+        and unmasked_above is not None
+        and attention_mask.shape[1] > unmasked_above
+    ):
+        return ALL_KEYS, None
     full = attention_mask.bool()[:, None, None, :]
     if padded is None:
         return full, recurrent_mask(attention_mask, attention_mask.shape[1])
     return full, attention_mask if padded and attention_mask.shape[1] > 1 else None
+
+
+def to_device(value: Any, source: torch.device, target: torch.device) -> Any:
+    """``value`` with what it holds on ``source`` on ``target``: tensors, tuples of them and the layer masks.
+
+    A mask layout (``Packed``, ``Tree``, ``Forest``) is copied with its device
+    tensors, cached tensors and device moved; what it keeps on the host stays.
+    """
+    if isinstance(value, torch.Tensor):
+        return value.to(target) if value.device == source else value
+    if isinstance(value, tuple):
+        return tuple(to_device(item, source, target) for item in value)
+    if isinstance(value, AllKeys) or not hasattr(value, "__dict__"):
+        return value
+    moved = copy.copy(value)
+    for name, item in vars(value).items():
+        if isinstance(item, dict):
+            entries = {
+                key: to_device(entry, source, target) for key, entry in item.items()
+            }
+            object.__setattr__(moved, name, entries)
+        elif isinstance(item, torch.device) and item == source:
+            object.__setattr__(moved, name, target)
+        elif isinstance(item, torch.Tensor | tuple):
+            object.__setattr__(moved, name, to_device(item, source, target))
+    return moved
 
 
 class Qwen3_5Backbone(nn.Module):
@@ -561,12 +607,58 @@ class Qwen3_5Backbone(nn.Module):
         self.norm = ZeroCenteredRMSNorm(config["hidden_size"], config["rms_norm_eps"])
         self.rotary_emb = Qwen3_5Rotary(config)
         self.kernels: KernelSet | None = None
+        self.split: Split | None = None
+
+    def split_across(self, split: Split) -> None:
+        """Each layer on its device of ``split``: the embeddings and rotary tables on the towers' device, the
+        final norm on the last layer's."""
+        if len(split.layers) != len(self.layers):
+            raise ValueError(
+                f"the split places {len(split.layers)} layers; the backbone has {len(self.layers)}"
+            )
+        if list(split.layers) != sorted(split.layers):
+            raise ValueError("a split runs its layers in order across its devices")
+        home = split.devices[split.towers]
+        self.embed_tokens.to(home)
+        self.rotary_emb.to(home)
+        for layer, stage in zip(self.layers, split.layers, strict=True):
+            layer.to(split.devices[stage])
+        self.norm.to(split.devices[split.layers[-1]])
+        self.split = split
+
+    def _stage(self, index: int, values: _V) -> _V:
+        """``values`` on layer ``index``'s device where a split starts a stage there."""
+        split = self.split
+        if split is None:
+            return values
+        previous = split.layers[index - 1] if index else split.towers
+        return self._move(
+            values, split.devices[previous], split.devices[split.layers[index]]
+        )
+
+    def _home(self, values: _V) -> _V:
+        """The final norm's ``values`` back on the towers' device, where the heads read them."""
+        split = self.split
+        if split is None:
+            return values
+        return self._move(
+            values, split.devices[split.layers[-1]], split.devices[split.towers]
+        )
+
+    @staticmethod
+    def _move(values: _V, source: torch.device, target: torch.device) -> _V:
+        """``values`` on ``target``, made current: Triton kernels launch on the current device."""
+        if target == source:
+            return values
+        if target.type == "cuda":
+            torch.cuda.set_device(target)
+        return cast(_V, to_device(values, source, target))
 
     def forward(
         self,
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor | None,
-        masks: dict[str, torch.Tensor | None] | None = None,
+        masks: dict[str, torch.Tensor | AllKeys | None] | None = None,
     ) -> torch.Tensor:
         """``masks`` (``{"full", "linear"}``, built from host-known padding) replaces the masks derived
         from ``attention_mask``, which read the mask back to the host."""
@@ -578,7 +670,8 @@ class Qwen3_5Backbone(nn.Module):
             .expand(4, batch, -1)
         )
         if masks is not None:
-            full_mask, linear_mask = masks["full"], masks["linear"]
+            full_mask = masks["full"]
+            linear_mask = cast(torch.Tensor | None, masks["linear"])
         elif self.noncausal:
             assert (
                 attention_mask is not None
@@ -595,18 +688,21 @@ class Qwen3_5Backbone(nn.Module):
         self,
         hidden_states: torch.Tensor,
         rope_positions: torch.Tensor,
-        full_mask: torch.Tensor | Tree | Packed | None,
+        full_mask: torch.Tensor | Tree | Packed | AllKeys | None,
         linear_mask: torch.Tensor | Tree | Packed | None,
     ) -> torch.Tensor:
         """Every layer and the final norm over input embeddings, with rotary positions ``[3, B, L]``."""
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(hidden_states, rope_positions)
-        for layer in self.layers:
+        for index, layer in enumerate(self.layers):
+            hidden_states, rotary, full_mask, linear_mask = self._stage(
+                index, (hidden_states, rotary, full_mask, linear_mask)
+            )
             hidden_states = layer(
                 hidden_states, rotary, full_mask, linear_mask, self.kernels
             )
         normed: torch.Tensor = self.norm(hidden_states)
-        return normed
+        return self._home(normed)
 
     def embed(
         self,
@@ -678,15 +774,28 @@ class Qwen3_5Backbone(nn.Module):
         """
         if not self.state_once:
             raise ValueError(f"attention mode {self.layout!r} cannot branch")
+        if self.split is not None:
+            raise ValueError("a split model runs no branched forward")
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(embeds, positions[:, None])
         hidden_states = embeds
         last = len(self.layers) - 1
+        # A forward that may yield (``scheduler.yielding``) waits for the layer before the one just
+        # launched, so the host stays one layer ahead; the hook settles the last one before work runs.
+        pausing = yielding.active()
+        launched: torch.cuda.Event | None = None
         for index, layer in enumerate(self.layers):
             mask = branches
             if rows is not None and index == last and is_static(branches):
                 mask = branches.reading(rows)
             hidden_states = layer(hidden_states, rotary, mask, mask, self.kernels)
+            if pausing and index != last:
+                if hidden_states.device.type == "cuda":
+                    if launched is not None:
+                        launched.synchronize()
+                    launched = torch.cuda.Event()  # type: ignore[no-untyped-call]  # torch leaves Event's constructor unannotated
+                    launched.record()
+                yielding.between_layers(launched.synchronize if launched else None)
         if rows is not None and not is_static(branches):
             hidden_states = hidden_states[:, rows]
         normed: torch.Tensor = self.norm(hidden_states)
@@ -754,11 +863,14 @@ class Qwen3_5Backbone(nn.Module):
             ),
         )
         forest = Forest(prefix_mask, block_mask, owner, shape)
-        for layer in self.layers:
+        for index, layer in enumerate(self.layers):
+            prefix, blocks, rotary, forest = self._stage(
+                index, (prefix, blocks, rotary, forest)
+            )
             prefix, blocks = cast(Qwen3_5Layer, layer).forward_forest(
                 prefix, blocks, rotary, forest, self.kernels
             )
-        return self.norm(prefix), self.norm(blocks)
+        return self._home((self.norm(prefix), self.norm(blocks)))
 
     def forward_tree(self, input_ids: torch.Tensor, tree: Tree) -> torch.Tensor:
         """The packed shared-context row ([1, L] ids) through every layer; [1, L, hidden]."""
@@ -766,7 +878,10 @@ class Qwen3_5Backbone(nn.Module):
         hidden_states = self.embed_tokens(input_ids)
         rope_positions = tree.positions[None].expand(4, 1, -1)[1:]
         rotary = self.rotary_emb(hidden_states, rope_positions)
-        for layer in self.layers:
+        for index, layer in enumerate(self.layers):
+            hidden_states, rotary, tree = self._stage(
+                index, (hidden_states, rotary, tree)
+            )
             hidden_states = layer(hidden_states, rotary, tree, tree, self.kernels)
         normed: torch.Tensor = self.norm(hidden_states)
-        return normed
+        return self._home(normed)

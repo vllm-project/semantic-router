@@ -31,6 +31,7 @@
     {"name": "prompt_cache_options", "patch": {"prompt_cache_options": {"retention": "24h"}}},
     {"name": "prompt_cache_retention", "patch": {"prompt_cache_retention": "24h"}},
     {"name": "reasoning_budget_tokens", "patch": {"reasoning_budget_tokens": 1024}},
+    {"name": "reasoning_display", "patch": {"reasoning_display": "summarized"}},
     {"name": "reasoning_effort", "patch": {"reasoning_effort": "high"}},
     {"name": "response_format", "patch": {"response_format": {"type": "json_object"}}},
     {"name": "safety_identifier", "patch": {"safety_identifier": "safety-user"}},

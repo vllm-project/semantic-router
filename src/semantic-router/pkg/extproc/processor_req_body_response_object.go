@@ -24,7 +24,7 @@ func (r *OpenAIRouter) materializeResponseObjectContext(request *llmprotocol.Req
 		return false, nil
 	}
 
-	changed, err := r.prependStoredResponseHistory(request, state.ConversationHistory, state.HasTopLevelInstructions)
+	changed, err := r.prependStoredResponseHistory(ctx, request, state.ConversationHistory, state.HasTopLevelInstructions)
 	if err != nil {
 		return false, err
 	}
@@ -39,6 +39,7 @@ func (r *OpenAIRouter) materializeResponseObjectContext(request *llmprotocol.Req
 }
 
 func (r *OpenAIRouter) prependStoredResponseHistory(
+	ctx *RequestContext,
 	request *llmprotocol.Request,
 	stored []*responseapi.StoredResponse,
 	hasTopLevelInstructions bool,
@@ -46,7 +47,7 @@ func (r *OpenAIRouter) prependStoredResponseHistory(
 	if len(stored) == 0 {
 		return false, nil
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -87,6 +88,9 @@ func (r *OpenAIRouter) prependStoredResponseHistory(
 	}
 	request.Instructions = instructions
 	request.Messages = continued.Messages
+	// The additional_tools items' places don't survive the stored turns going
+	// in front; their tools stay among the top-level tools.
+	request.InputToolItems = nil
 	return true, nil
 }
 
@@ -161,7 +165,7 @@ func storedResponseItems(storedResponses []*responseapi.StoredResponse) ([]json.
 func marshalStoredInputItems(items []responseapi.InputItem) ([]json.RawMessage, error) {
 	encoded := make([]json.RawMessage, 0, len(items))
 	for _, item := range items {
-		if item.Type != responseapi.ItemTypeImageGenerationCall {
+		if !keepsStoredStatus(item.Type) {
 			item.Status = ""
 		}
 		body, err := json.Marshal(item)
@@ -173,10 +177,16 @@ func marshalStoredInputItems(items []responseapi.InputItem) ([]json.RawMessage, 
 	return encoded, nil
 }
 
+// keepsStoredStatus names the items whose status is part of what they say, so
+// a replayed history keeps it: a generated image, and a hosted tool's call.
+func keepsStoredStatus(itemType string) bool {
+	return itemType == responseapi.ItemTypeImageGenerationCall || itemType == responseapi.ItemTypeWebSearchCall
+}
+
 func marshalStoredOutputItems(items []responseapi.OutputItem) ([]json.RawMessage, error) {
 	encoded := make([]json.RawMessage, 0, len(items))
 	for _, item := range items {
-		if item.Type != responseapi.ItemTypeImageGenerationCall {
+		if !keepsStoredStatus(item.Type) {
 			item.Status = ""
 		}
 		body, err := json.Marshal(item)

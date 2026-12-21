@@ -25,6 +25,26 @@ const (
 	openClawUserAgentPrefix   = "openai/js "
 )
 
+// OpenClaw sends a turn's runtime context, such as its exec sessions and
+// subagents, as user messages of its own: after the instruction it sends the
+// turn with, and after a tool result. Each opens with one of these, and no
+// one wrote it.
+var openClawRuntimeContextOpenings = []string{
+	"OpenClaw runtime context", "OpenClaw runtime event",
+	"<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>", "[[OPENCLAW_INTERNAL_CONTEXT_BEGIN]]",
+}
+
+// openClawRuntimeContext reports whether a user message's text is OpenClaw's
+// runtime context.
+func openClawRuntimeContext(text string) bool {
+	for _, opening := range openClawRuntimeContextOpenings {
+		if strings.HasPrefix(text, opening) {
+			return true
+		}
+	}
+	return false
+}
+
 func isCursor(ctx *RequestContext) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent))), cursorUserAgentPrefix)
 }
@@ -38,7 +58,7 @@ func isOpenClaw(ctx *RequestContext) bool {
 	if strings.HasPrefix(strings.ToLower(instructions), openClawInstructionPrefix) {
 		return true
 	}
-	return len(request.Tools) == 0 && strings.HasPrefix(instructions, openClawCompactionPrompt) && openClawSession(ctx) != "" &&
+	return len(request.Tools) == 0 && strings.HasPrefix(instructions, contextSummarizationPrompt) && openClawSession(ctx) != "" &&
 		strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent))), openClawUserAgentPrefix)
 }
 
@@ -47,9 +67,11 @@ func isOpenClaw(ctx *RequestContext) bool {
 const maxOpenClawSessionBytes = 128
 
 // openClawSession is the session OpenClaw names in prompt_cache_key when its
-// model entry turns prompt cache keys on: <session>:<compaction generation>
-// on an agent turn, the bare session on a compaction. Empty for any other
-// request, or a key too long to be a session id.
+// model entry turns prompt cache keys on: openclaw-<session hash> since
+// OpenClaw 2026.12.16, which its subagents share, and before it
+// <session>:<compaction generation> on an agent turn and the bare session on
+// a compaction. Empty for any other request, or a key too long to be a
+// session id.
 func openClawSession(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil {
 		return ""
@@ -57,6 +79,9 @@ func openClawSession(ctx *RequestContext) string {
 	session, _, _ := strings.Cut(strings.TrimSpace(ctx.SemanticRequest.PromptCacheKey), ":")
 	if session == "" || len(session) > maxOpenClawSessionBytes {
 		return ""
+	}
+	if strings.HasPrefix(session, "openclaw-") {
+		return session
 	}
 	return "openclaw-" + session
 }
@@ -68,8 +93,8 @@ func openClawSession(ctx *RequestContext) string {
 // reads the whole first user message, with the start of the system
 // instructions, the request's user field and the authenticated tenant, keyed
 // as that fingerprint is. Every call of one conversation resends them; only
-// the hash is kept, and only Replay and tracing read it, never protection or
-// routing. A compaction that rewrites the conversation's opening starts a new
+// the hash is kept, and only Replay, tracing and run budgets read it, never
+// protection or routing. A compaction that rewrites the conversation's opening starts a new
 // id.
 func derivedConversationID(ctx *RequestContext, harness string) string {
 	if ctx == nil || ctx.SemanticRequest == nil {

@@ -1,0 +1,48 @@
+[
+  {
+    "name": "The previous instruction is read",
+    "description": "follow_up matches when the System One fixture finds the marker in the previous instruction, which reaches the text-only deployment as part of one text",
+    "messages": [
+      {"role": "user", "content": "Plan the cache migration. __SYSTEMONE_CHOICE__ follow_up"},
+      {"role": "assistant", "content": "Here is the plan: move the reads, then the writes."},
+      {"role": "user", "content": "Go ahead with step one."}
+    ],
+    "expected_decision": "follow_up_route",
+    "expected_matched_signal": "follow_up:follow_up",
+    "should_match": true
+  },
+  {
+    "name": "The answer the instruction replies to is read",
+    "description": "follow_up matches when the marker is in the answer the current instruction replies to",
+    "messages": [
+      {"role": "user", "content": "Plan the cache migration."},
+      {"role": "assistant", "content": "Here is the plan: move the reads, then the writes. __SYSTEMONE_CHOICE__ follow_up"},
+      {"role": "user", "content": "Go ahead with step one."}
+    ],
+    "expected_decision": "follow_up_route",
+    "expected_matched_signal": "follow_up:follow_up",
+    "should_match": true
+  },
+  {
+    "name": "An instruction before the previous one is not read",
+    "description": "history_turns: 1 reads only the last earlier instruction, so a marker two instructions back is not read and the rule answers new_task",
+    "messages": [
+      {"role": "user", "content": "Plan the cache migration. __SYSTEMONE_CHOICE__ follow_up"},
+      {"role": "assistant", "content": "Here is the plan: move the reads, then the writes."},
+      {"role": "user", "content": "Now list the risks."},
+      {"role": "assistant", "content": "Two risks: lock contention and stale reads."},
+      {"role": "user", "content": "Go ahead with step one."}
+    ],
+    "expected_decision": "default-route",
+    "expected_matched_signal": "follow_up:new_task",
+    "should_match": true
+  },
+  {
+    "name": "A first instruction has no previous instruction",
+    "description": "An unmarked first instruction answers new_task",
+    "query": "Plan the cache migration.",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "follow_up:new_task",
+    "should_match": true
+  }
+]

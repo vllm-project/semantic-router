@@ -37,7 +37,7 @@ func recipeZIPFromDirectory(t *testing.T, directory string, mutate func(*zip.Wri
 
 func copyMaintainedRecipe(t *testing.T, name string) string {
 	t.Helper()
-	source := filepath.Join("..", "..", "..", "config", "recipes", name)
+	source := filepath.Join("testdata", "recipes", name)
 	target := t.TempDir()
 	for _, spec := range recipeFiles {
 		input, err := os.Open(filepath.Join(source, spec.name))

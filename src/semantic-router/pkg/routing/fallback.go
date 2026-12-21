@@ -14,6 +14,13 @@ type Fallback interface {
 	Next(ctx context.Context, outcome Outcome) (FallbackStep, error)
 }
 
+// PrimaryStatusFallback can evaluate some primary failures from their status
+// alone. For those responses Next may receive an empty Body while the executor
+// keeps the original body available if no candidate is selected.
+type PrimaryStatusFallback interface {
+	CanUsePrimaryStatus(status int) bool
+}
+
 // Outcome describes the attempt that failed.
 type Outcome struct {
 	// Route is the route key the attempt used.
@@ -22,7 +29,9 @@ type Outcome struct {
 	// gateway produced for a failure without a response.
 	Status int
 	// Local reports that no backend answered; Failure then classifies why
-	// (for example connect_failure, reset, timeout, overflow).
+	// (for example connect_failure, reset, timeout, overflow). A 2xx stream
+	// the provider refused before any of its answer (Call.Refusal) has the
+	// Failure FailureRefusal.
 	Local   bool
 	Failure string
 	// Header and Body are the response's, bounded by the executor.
@@ -31,6 +40,10 @@ type Outcome struct {
 	// Duration is how long the attempt took.
 	Duration time.Duration
 }
+
+// FailureRefusal is the Failure of a successful stream its provider refused
+// before any of the answer.
+const FailureRefusal = "refusal"
 
 // FallbackStep is what to do next: send Call, answer with Immediate, or, with
 // neither set, return the failed response as it is.

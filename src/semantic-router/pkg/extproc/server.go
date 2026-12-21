@@ -43,6 +43,7 @@ const (
 
 var (
 	parseReloadConfig               = config.Parse
+	parseReloadConfigBytes          = config.ParseFileBytes
 	ensureReloadConfigModels        = modeldownload.EnsureModelsForConfig
 	buildReloadRouter               = buildOpenAIRouterFromConfig
 	buildReloadRouterSharingSignals = buildOpenAIRouterSharingSignals
@@ -423,6 +424,7 @@ func newRouterGeneration(router *OpenAIRouter, snapshot *configsnapshot.Snapshot
 	if router != nil {
 		if snapshot != nil {
 			router.configVersion.Store(snapshot.Version())
+			router.configTag.Store(snapshotTag(snapshot))
 		}
 		router.routerLearningMu.Lock()
 		router.generation = generation
@@ -494,6 +496,7 @@ func (rs *RouterService) swapSnapshot(r *OpenAIRouter, snapshot *configsnapshot.
 	generation.service = rs
 	if previous := rs.current.Load(); previous != nil {
 		nextResponseCache.AdoptEpochs(previous.router.loadedResponseCacheService())
+		r.inheritResponseMemory(previous.router)
 	}
 	old := rs.current.Swap(generation)
 	r.commitReplayFileRetention()
@@ -662,11 +665,38 @@ func (rs *RouterService) closeRetiredGeneration(generation *routerGeneration) {
 }
 
 func (s *Server) reloadRouterFromFile(configPath string) error {
+	return s.reloadRouterFromFileRevision(configPath, nil)
+}
+
+func (s *Server) reloadRouterFromFileRevision(configPath string, expected *configFileRevision) error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
-	before, _ := os.ReadFile(configPath)
-	candidateCfg, err := parseReloadConfig(configPath)
+	parsePath := configPath
+	if expected != nil {
+		if err := expected.verify(configPath); err != nil {
+			return err
+		}
+		parsePath = expected.path
+	}
+	before, readErr := os.ReadFile(parsePath)
+	var candidateCfg *config.RouterConfig
+	var err error
+	if expected == nil {
+		if candidateCfg = s.takeParsedConfig(parsePath, before, readErr); candidateCfg == nil {
+			candidateCfg, err = parseReloadConfig(parsePath)
+		}
+	} else {
+		if readErr != nil || documentDigest(before) != expected.digest() {
+			return errConfigReloadSuperseded
+		}
+		if candidateCfg = s.runtime.TakeParsedConfig(parsePath, expected.digest()); candidateCfg == nil {
+			candidateCfg, err = parseReloadConfigBytes(before, parsePath)
+		}
+	}
 	if err != nil {
+		if expected != nil && expected.verify(configPath) != nil {
+			return errConfigReloadSuperseded
+		}
 		// Do not attribute an older parse failure to a concurrent replacement.
 		if after, readErr := os.ReadFile(configPath); readErr == nil && bytes.Equal(after, before) {
 			return s.configManager().Reject(configsnapshot.Update{
@@ -675,8 +705,31 @@ func (s *Server) reloadRouterFromFile(configPath string) error {
 		}
 		return err
 	}
+	if expected != nil {
+		if candidateCfg == nil || candidateCfg.DocumentHash != expected.digest() {
+			return errConfigReloadSuperseded
+		}
+		update := sourceUpdate("file", configPath, candidateCfg)
+		update.Current = func() error { return expected.verify(configPath) }
+		_, err := s.configManager().Apply(context.Background(), update)
+		return err
+	}
 
 	return s.reloadRouterFromConfigLocked("file", configPath, candidateCfg)
+}
+
+// takeParsedConfig returns the parse the management API handed over for
+// document, read from the config file at path, which config.Parse would
+// parse under the path with symbolic links resolved.
+func (s *Server) takeParsedConfig(path string, document []byte, readErr error) *config.RouterConfig {
+	if readErr != nil {
+		return nil
+	}
+	resolved, _ := filepath.EvalSymlinks(path)
+	if resolved == "" {
+		resolved = path
+	}
+	return s.runtime.TakeParsedConfig(resolved, documentDigest(document))
 }
 
 func (s *Server) reloadRouterFromConfig(
@@ -803,12 +856,27 @@ func publishSnapshotState(
 			CompressionRecovery:   router.CompressionRecovery,
 			Plugins:               pluginruntime.Capabilities{Guards: router, Retrieval: router, Inspector: router},
 			NativeRouter:          router,
+			ResponseStoreReady:    router.ResponseAPIFilter.readiness(),
 		})
 		return
 	}
 	services.SetGlobalClassificationService(router.ClassificationService)
 	memory.SetGlobalMemoryStore(router.MemoryStore)
 	selection.SetGlobalRegistry(router.ModelSelector)
+}
+
+// ResponseStoreReady reports whether the serving router's Responses API store
+// has connected. A router without a Redis store is always ready.
+func (s *Server) ResponseStoreReady() bool {
+	if s == nil || s.service == nil {
+		return true
+	}
+	router := s.service.GetRouter()
+	if router == nil {
+		return true
+	}
+	ready := router.ResponseAPIFilter.readiness()
+	return ready == nil || ready()
 }
 
 func (s *Server) EmbeddingRuntimeState() modelruntime.EmbeddingRuntimeState {
@@ -833,4 +901,19 @@ func (r *OpenAIRouter) embeddingRuntimeState() modelruntime.EmbeddingRuntimeStat
 	}
 	state.AnyReady = state.AnyReady || r.serviceEmbeddings.Ready() || r.cacheEmbeddings.Ready() || r.RecipeClassifiers.HasAnyPreparedEmbeddings()
 	return state
+}
+
+// snapshotTag is the tag of the document a snapshot was compiled
+// from, "" when it sets none.
+func snapshotTag(snapshot *configsnapshot.Snapshot) string {
+	if snapshot == nil || snapshot.Config() == nil {
+		return ""
+	}
+	return snapshot.Config().Tag
+}
+
+// loadConfigTag is the tag the router serves, "" when none.
+func (r *OpenAIRouter) loadConfigTag() string {
+	tag, _ := r.configTag.Load().(string)
+	return tag
 }

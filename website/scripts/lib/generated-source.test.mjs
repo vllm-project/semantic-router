@@ -12,12 +12,15 @@ const helperPath = 'website/scripts/lib/generated-source.mjs'
 const snapshots = [
   {
     script: 'website/scripts/generate-contributor-rank.mjs',
-    dependency: 'website/scripts/lib/identity-audit.mjs',
+    dependencies: [
+      'website/scripts/lib/identity-audit.mjs',
+      'website/scripts/lib/release-ranges.mjs',
+    ],
     output: 'website/src/data/contributorRank.generated.ts',
   },
   {
     script: 'website/scripts/generate-committer-activity.mjs',
-    dependency: 'website/src/data/teamMembers.tsx',
+    dependencies: ['website/src/data/teamMembers.tsx'],
     output: 'website/src/data/committerActivity.generated.ts',
   },
 ]
@@ -37,7 +40,7 @@ for (const snapshot of snapshots) {
   test(`${snapshot.script}: check source offline and reject generator/input drift`, (context) => {
     const root = mkdtempSync(join(tmpdir(), 'generated-source-'))
     context.after(() => rmSync(root, { recursive: true, force: true }))
-    const sources = [snapshot.script, snapshot.dependency, helperPath]
+    const sources = [snapshot.script, ...snapshot.dependencies, helperPath]
     for (const source of sources) {
       mkdirSync(dirname(join(root, source)), { recursive: true })
       copyFileSync(join(repoRoot, source), join(root, source))

@@ -13,6 +13,7 @@ import yaml
 
 from cli import __version__
 from cli.config_translator import (
+    _environment_reference_names,
     load_profile_values,
     temporary_helm_values_file,
     translate_config_to_helm_values,
@@ -36,10 +37,12 @@ from cli.k8s_env_secret import (
     is_managed_env_secret_name,
     managed_env_secret_names,
     manifest_env_secret_names,
+    missing_preserved_env_secret_keys,
     referenced_secret_names,
 )
 from cli.logo import print_vllm_logo
 from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
+from cli.runtime_lifecycle import validate_startup_timeout
 from cli.terminal import echo, fields, heading, success
 from cli.utils import get_logger
 
@@ -75,6 +78,42 @@ K8S_SERVICE_TO_LABEL: dict[str, str] = {
     "dashboard": "app.kubernetes.io/component=dashboard",
     "envoy": "app.kubernetes.io/component=envoy",
 }
+
+DASHBOARD_SERVICE_LABELS = "app.kubernetes.io/component=dashboard"
+# The chart gives the Router Service only its common labels. `app` leaves out
+# the Services of chart dependencies; the other two leave out the chart's
+# headless, metrics and Dashboard Services.
+ROUTER_SERVICE_LABELS = (
+    "app=semantic-router,!service,app.kubernetes.io/component!=dashboard"
+)
+
+
+def _kubectl_json_or_raise(
+    result: subprocess.CompletedProcess,
+    *,
+    resource: str,
+) -> dict[str, Any] | None:
+    """Parse kubectl JSON output, distinguishing missing resources from errors."""
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip() or f"exit code {result.returncode}"
+        raise RuntimeError(f"Failed to inspect Kubernetes {resource}: {detail}")
+
+    if not result.stdout.strip():
+        return None
+
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"kubectl returned invalid JSON while inspecting {resource}"
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise RuntimeError(
+            f"kubectl returned an unexpected response while inspecting {resource}"
+        )
+
+    return payload
 
 
 def _external_dashboard_management_entry(
@@ -182,6 +221,377 @@ class K8sBackend:
         # read the release, so none of them needs one.
         self.chart_dir = chart_dir
 
+    def _resolve_config_map_settings(
+        self, values: dict[str, Any]
+    ) -> tuple[str, str, set[str], set[str]]:
+        """Resolve the ConfigMap name, effective revision and environment names through Helm."""
+        chart_dir = self._resolve_chart_dir()
+
+        try:
+            chart_metadata_path = os.path.join(chart_dir, "Chart.yaml")
+            with open(chart_metadata_path, encoding="utf-8") as chart_file:
+                chart_metadata = yaml.safe_load(chart_file)
+
+            if not isinstance(chart_metadata, dict):
+                raise ValueError("Chart.yaml must contain a mapping")
+
+            # The isolated chart doesn't need the production subcharts.
+            chart_metadata.pop("dependencies", None)
+
+            with tempfile.TemporaryDirectory(
+                prefix="vllm-sr-name-chart-"
+            ) as helper_chart_dir:
+                templates_dir = os.path.join(helper_chart_dir, "templates")
+                os.makedirs(templates_dir)
+
+                with open(
+                    os.path.join(helper_chart_dir, "Chart.yaml"),
+                    "w",
+                    encoding="utf-8",
+                ) as chart_file:
+                    yaml.safe_dump(
+                        chart_metadata,
+                        chart_file,
+                        sort_keys=False,
+                    )
+
+                chart_values_path = os.path.join(chart_dir, "values.yaml")
+                if os.path.isfile(chart_values_path):
+                    shutil.copyfile(
+                        chart_values_path,
+                        os.path.join(helper_chart_dir, "values.yaml"),
+                    )
+
+                shutil.copyfile(
+                    os.path.join(chart_dir, "templates", "_helpers.tpl"),
+                    os.path.join(templates_dir, "_helpers.tpl"),
+                )
+
+                with open(
+                    os.path.join(templates_dir, "configmap-name.yaml"),
+                    "w",
+                    encoding="utf-8",
+                ) as template_file:
+                    template_file.write(
+                        "{{- $configMap := .Values.configMap | default dict }}\n"
+                        "apiVersion: v1\n"
+                        "kind: ConfigMap\n"
+                        "metadata:\n"
+                        '  name: {{ include "semantic-router.configMapName" . }}\n'
+                        "data:\n"
+                        '  resolved-config-revision: {{ get $configMap "applyValuesRevision" | default "" | quote }}\n'
+                        "  resolved-additional-env-names: {{ concat (.Values.env | default list) (.Values.extraEnv | default list) | toJson | quote }}\n"
+                    )
+
+                with temporary_helm_values_file(values) as values_path:
+                    try:
+                        result = self._run(
+                            [
+                                *self._helm_base_cmd(),
+                                "template",
+                                self.release_name,
+                                helper_chart_dir,
+                                "--namespace",
+                                self.namespace,
+                                "--show-only",
+                                "templates/configmap-name.yaml",
+                                "-f",
+                                values_path,
+                            ],
+                            capture_output=True,
+                        )
+                    except subprocess.CalledProcessError as exc:
+                        detail = (exc.stderr or "").strip() or (
+                            f"exit code {exc.returncode}"
+                        )
+                        raise RuntimeError(
+                            "Cannot resolve the Router ConfigMap name "
+                            f"using Helm: {detail}"
+                        ) from exc
+
+        except (OSError, yaml.YAMLError, TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "Cannot prepare the isolated Helm naming chart: " f"{exc}"
+            ) from exc
+
+        try:
+            resources = [
+                resource
+                for resource in yaml.safe_load_all(result.stdout)
+                if isinstance(resource, dict) and resource.get("kind") == "ConfigMap"
+            ]
+        except yaml.YAMLError as exc:
+            raise RuntimeError("Cannot parse the Helm-rendered ConfigMap name") from exc
+
+        if len(resources) != 1:
+            raise RuntimeError(
+                "Expected exactly one ConfigMap from the Helm naming template, "
+                f"found {len(resources)}"
+            )
+
+        name = (resources[0].get("metadata") or {}).get("name")
+
+        if not isinstance(name, str) or not name:
+            raise RuntimeError(
+                "Helm naming template returned no ConfigMap metadata.name"
+            )
+
+        revision = (resources[0].get("data") or {}).get("resolved-config-revision", "")
+        if not isinstance(revision, str):
+            raise RuntimeError(
+                "Helm naming template returned an invalid ConfigMap revision"
+            )
+
+        additional_env_payload = (resources[0].get("data") or {}).get(
+            "resolved-additional-env-names", "[]"
+        )
+
+        if not isinstance(additional_env_payload, str):
+            raise RuntimeError(
+                "Helm naming template returned invalid additional environment names"
+            )
+
+        try:
+            additional_env_entries = json.loads(additional_env_payload)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                "Cannot parse Helm-resolved additional environment names"
+            ) from exc
+
+        if not isinstance(additional_env_entries, list):
+            raise RuntimeError(
+                "Helm naming template returned invalid additional environment names"
+            )
+
+        # Kubernetes applies explicit env entries over envFrom entries.
+        # For duplicate names, the last explicit entry wins.
+        effective_env_entries = {}
+
+        for entry in additional_env_entries:
+            if (
+                isinstance(entry, dict)
+                and isinstance(entry.get("name"), str)
+                and entry["name"]
+            ):
+                effective_env_entries[entry["name"]] = entry
+
+        additional_env_names = set()
+        masked_env_names = set()
+
+        for env_name, entry in effective_env_entries.items():
+            has_value = isinstance(entry.get("value"), str) and entry["value"] != ""
+            has_value_from = isinstance(entry.get("valueFrom"), dict) and bool(
+                entry["valueFrom"]
+            )
+
+            if has_value or has_value_from:
+                additional_env_names.add(env_name)
+            else:
+                masked_env_names.add(env_name)
+
+        return name, revision, additional_env_names, masked_env_names
+
+    def _resolve_config_map_name(self, values: dict[str, Any]) -> str:
+        """Resolve only the ConfigMap name for existing callers."""
+        return self._resolve_config_map_settings(values)[0]
+
+    def _validate_preserved_config_credentials(
+        self,
+        *,
+        values: dict[str, Any],
+        replacement_secret_plan: EnvSecretPlan | None,
+    ) -> None:
+        """Reject upgrades that remove credentials still required by a preserved ConfigMap."""
+        config_map_name, requested_revision, additional_env_names, masked_env_names = (
+            self._resolve_config_map_settings(values)
+        )
+
+        result = self._run(
+            [
+                *self._kubectl_base_cmd(),
+                "get",
+                "configmap",
+                config_map_name,
+                "--namespace",
+                self.namespace,
+                "-o",
+                "json",
+                "--ignore-not-found=true",
+            ],
+            check=False,
+            capture_output=True,
+        )
+
+        live_config_map = _kubectl_json_or_raise(
+            result,
+            resource=f"ConfigMap {config_map_name}",
+        )
+
+        if live_config_map is None:
+            return
+
+        annotations = live_config_map.get("metadata", {}).get("annotations", {})
+        applied_revision = annotations.get(
+            "semantic-router.vllm.ai/chart-config-revision", ""
+        )
+
+        # Helm will replace the ConfigMap when the revision changes.
+        if requested_revision != applied_revision:
+            return
+
+        config_text = live_config_map.get("data", {}).get("config.yaml", "")
+        live_config = yaml.safe_load(config_text) or {}
+
+        # References with non-empty Router defaults can resolve without a
+        # Secret binding, so they are not required during credential recovery.
+        required_env_names = _environment_reference_names(live_config)
+
+        if not required_env_names:
+            return
+
+        try:
+            current_secret_refs = self._current_release_env_secret_refs()
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                "failed to inspect the current Deployment's Secret references: "
+                f"{detail}"
+            ) from exc
+
+        try:
+            managed_secret_names = self._list_managed_env_secrets()
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                f"failed to list CLI-managed Secrets: {detail}"
+            ) from exc
+
+        # The legacy Secret predates revisioned ownership labels.
+        legacy_secret_refs = current_secret_refs & {LEGACY_ENV_SECRET_NAME}
+
+        missing_managed_refs = (
+            current_secret_refs - managed_secret_names - legacy_secret_refs
+        )
+
+        missing_managed_secret_refs: set[str] = set()
+        untracked_managed_refs: set[str] = set()
+
+        for secret_name in sorted(missing_managed_refs):
+            secret_result = self._run(
+                [
+                    *self._kubectl_base_cmd(),
+                    "get",
+                    "secret",
+                    secret_name,
+                    "--namespace",
+                    self.namespace,
+                    "-o",
+                    "json",
+                    "--ignore-not-found=true",
+                ],
+                check=False,
+                capture_output=True,
+            )
+
+            secret_payload = _kubectl_json_or_raise(
+                secret_result,
+                resource=f"Secret {secret_name}",
+            )
+
+            if secret_payload is None:
+                missing_managed_secret_refs.add(secret_name)
+            else:
+                untracked_managed_refs.add(secret_name)
+
+        if untracked_managed_refs:
+            names = ", ".join(sorted(untracked_managed_refs))
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                f"referenced managed Secret(s) are missing from the inventory: {names}."
+            )
+
+        previous_managed_keys: set[str] = set()
+
+        if missing_managed_secret_refs:
+            # The deleted Secret's contents are unavailable, so only
+            # references without usable defaults require replacement coverage.
+            recovery_required_names = _environment_reference_names(
+                live_config,
+                include_defaulted=False,
+            )
+            previous_managed_keys.update(recovery_required_names)
+
+        secrets_to_inspect = managed_secret_names & current_secret_refs
+        secrets_to_inspect |= legacy_secret_refs
+
+        for secret_name in secrets_to_inspect:
+            secret_result = self._run(
+                [
+                    *self._kubectl_base_cmd(),
+                    "get",
+                    "secret",
+                    secret_name,
+                    "--namespace",
+                    self.namespace,
+                    "-o",
+                    "json",
+                    "--ignore-not-found=true",
+                ],
+                check=False,
+                capture_output=True,
+            )
+
+            secret_payload = _kubectl_json_or_raise(
+                secret_result,
+                resource=f"Secret {secret_name}",
+            )
+
+            if secret_payload is None:
+                if secret_name in legacy_secret_refs:
+                    # The legacy Secret was deleted. Its previous keys are
+                    # unavailable, so only references without usable defaults
+                    # require replacement coverage.
+                    recovery_required_names = _environment_reference_names(
+                        live_config,
+                        include_defaulted=False,
+                    )
+                    previous_managed_keys.update(recovery_required_names)
+                    continue
+
+                raise RuntimeError(
+                    "Cannot validate preserved Router ConfigMap credentials: "
+                    f"referenced Secret {secret_name} no longer exists."
+                )
+
+            secret_data = secret_payload.get("data", {})
+            previous_managed_keys.update(secret_data.keys())
+
+        replacement_keys = (
+            set(replacement_secret_plan.keys) if replacement_secret_plan else set()
+        )
+
+        # Empty explicit env entries override matching envFrom Secret keys.
+        replacement_keys.difference_update(masked_env_names)
+
+        missing = missing_preserved_env_secret_keys(
+            required_env_names=required_env_names,
+            previous_managed_secret_keys=previous_managed_keys,
+            replacement_secret_keys=replacement_keys,
+            additional_env_names=additional_env_names,
+        )
+
+        if missing:
+            names = ", ".join(sorted(missing))
+            raise RuntimeError(
+                "Cannot upgrade Kubernetes release: the existing Router "
+                "ConfigMap will be preserved, but the replacement credential "
+                f"Secret no longer provides required environment variable(s): {names}. "
+                "Keep the existing variable names or change "
+                "configMap.applyValuesRevision to explicitly replace the ConfigMap."
+            )
+
     # -- Deployment operations ------------------------------------------------
 
     def deploy(
@@ -198,10 +608,14 @@ class K8sBackend:
         readonly: bool = False,
         gateway: str | None = None,
         platform: str | None = None,
+        startup_timeout: int | None = None,
         **kwargs: Any,
     ) -> None:
         self._require_tool("helm")
         self._require_tool("kubectl")
+        if startup_timeout is not None:
+            validate_startup_timeout(startup_timeout)
+        helm_timeout_seconds = startup_timeout if startup_timeout is not None else 3600
 
         print_vllm_logo()
         log.info("Deploying vLLM Semantic Router to Kubernetes")
@@ -237,6 +651,11 @@ class K8sBackend:
             platform=platform,
         )
 
+        self._validate_preserved_config_credentials(
+            values=values,
+            replacement_secret_plan=secret_plan,
+        )
+
         self._bind_env_secret_revision(values, secret_name)
         self._bind_dashboard_management_credential(values, secret_plan)
 
@@ -246,6 +665,7 @@ class K8sBackend:
                 secret_plan=secret_plan,
                 secret_name=secret_name,
                 client_port=client_service_port(values),
+                timeout_seconds=helm_timeout_seconds,
             )
 
     def _deploy_helm_values(
@@ -255,6 +675,7 @@ class K8sBackend:
         secret_plan: EnvSecretPlan | None,
         secret_name: str | None,
         client_port: int,
+        timeout_seconds: int = 3600,
     ) -> None:
         """Commit one prepared values file and its credential revision."""
 
@@ -273,7 +694,7 @@ class K8sBackend:
             "--cleanup-on-fail",
             "--wait",
             "--timeout",
-            "10m",
+            f"{timeout_seconds}s",
         ]
 
         log.info("Running helm upgrade --install ...")
@@ -336,7 +757,12 @@ class K8sBackend:
         )
         success("Helm release uninstalled")
 
-    def logs(self, service: str, follow: bool = False) -> None:
+    def logs(
+        self,
+        service: str,
+        follow: bool = False,
+        max_log_requests: int | None = None,
+    ) -> None:
         self._require_tool("kubectl")
 
         label = self._label_for_service(service)
@@ -352,6 +778,10 @@ class K8sBackend:
         ]
         if follow:
             cmd.append("--follow")
+            # kubectl follows at most five streams for a selector unless told
+            # otherwise, and a scaled-out release has more Pods than that.
+            if max_log_requests is not None:
+                cmd.append(f"--max-log-requests={max_log_requests}")
 
         log.info(f"Streaming {service} logs from Kubernetes ...")
         try:
@@ -437,7 +867,8 @@ class K8sBackend:
             return None
         return None
 
-    def _dashboard_service_query(self, jsonpath: str) -> str | None:
+    def _service_query(self, labels: str, jsonpath: str) -> str | None:
+        """Query the release's Services that also carry ``labels``."""
         cmd = [
             *self._kubectl_base_cmd(),
             "get",
@@ -445,8 +876,7 @@ class K8sBackend:
             "--namespace",
             self.namespace,
             "-l",
-            f"app.kubernetes.io/instance={self.release_name},"
-            "app.kubernetes.io/component=dashboard",
+            f"app.kubernetes.io/instance={self.release_name},{labels}",
             "-o",
             jsonpath,
         ]
@@ -454,6 +884,19 @@ class K8sBackend:
         if result.returncode != 0 or not result.stdout.strip():
             return None
         return result.stdout.strip()
+
+    def _dashboard_service_query(self, jsonpath: str) -> str | None:
+        return self._service_query(DASHBOARD_SERVICE_LABELS, jsonpath)
+
+    def _router_service_name(self) -> str | None:
+        """Return the name the chart gave the Router Service, or None.
+
+        ``fullnameOverride`` and ``nameOverride`` rename it, so the release
+        name is not the Service name.
+        """
+        return self._service_query(
+            ROUTER_SERVICE_LABELS, "jsonpath={.items[0].metadata.name}"
+        )
 
     def get_dashboard_url(self) -> str | None:
         """Return the in-cluster Dashboard address, not reachable from outside."""
@@ -871,6 +1314,9 @@ class K8sBackend:
         echo("  vllm-sr status --target kubernetes")
         echo("  vllm-sr logs router --target kubernetes [-f]")
         echo("  vllm-sr stop --target kubernetes")
+        service = self._router_service_name()
+        if service is None:
+            return
         echo()
         heading("Local access")
         fields(
@@ -878,7 +1324,7 @@ class K8sBackend:
                 (
                     "Port forward",
                     f"kubectl port-forward -n {self.namespace} "
-                    f"svc/{self.release_name} {client_port}:{client_port}",
+                    f"svc/{service} {client_port}:{client_port}",
                 ),
             )
         )
