@@ -247,6 +247,9 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "empty-model":
 		writeEmptyAnthropicAnswer(w, body["stream"] == true)
 		return
+	case "refuse-model", "refuse-late-model":
+		writeAnthropicRefusal(w, body["stream"] == true, model == "refuse-late-model")
+		return
 	case "wrapped-error-model":
 		writeGatewayWrappedRefusal(w)
 		return

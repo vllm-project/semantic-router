@@ -6,6 +6,8 @@ import (
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
+	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
@@ -54,15 +56,45 @@ var (
 		status: http.StatusBadRequest, category: llmprotocol.ErrorInvalidRequest,
 		code: "image_route_required", message: "the Images API needs a route that answers with a generated image",
 	}
+	// routingFailureModelNotReady answers a request routed to a model with no
+	// backend yet, as every model of a recipe has before its setup binds one.
+	routingFailureModelNotReady = routingFailure{
+		status: http.StatusServiceUnavailable, category: llmprotocol.ErrorUpstreamUnavailable,
+		code: "model_not_ready", message: "the model has no backend yet; finish setup in the Dashboard, then try again",
+	}
 )
+
+// modelNotReadyError is a model the config names with no backend, such as a
+// recipe's model before its setup binds one.
+type modelNotReadyError struct {
+	model string
+}
+
+func (err *modelNotReadyError) Error() string {
+	return fmt.Sprintf("model %q has no configured backend", err.model)
+}
+
+// declaresModelWithoutBackend reports whether the config declares model, under
+// providers.models, with no backend to reach it.
+func declaresModelWithoutBackend(cfg *config.RouterConfig, model string) bool {
+	if cfg == nil {
+		return false
+	}
+	_, declared := cfg.ModelConfig[model]
+	return declared && len(cfg.GetEndpointsForModel(model)) == 0
+}
 
 // modelNotFoundFailure answers a model the Router does not serve as OpenAI
 // does, which its SDKs read as an unknown model, not a credential problem.
 // The message names the model the client sent.
 func modelNotFoundFailure(model string) routingFailure {
+	message := fmt.Sprintf("The model `%s` does not exist or you do not have access to it.", model)
+	if modelcatalog.RetiredBuiltInModel(model) {
+		message = fmt.Sprintf("The model `%s` does not exist: %s", model, modelcatalog.RetiredBuiltInModelMessage(model))
+	}
 	return routingFailure{
 		status: http.StatusNotFound, category: llmprotocol.ErrorNotFound,
-		code: "model_not_found", message: fmt.Sprintf("The model `%s` does not exist or you do not have access to it.", model),
+		code: "model_not_found", message: message,
 	}
 }
 

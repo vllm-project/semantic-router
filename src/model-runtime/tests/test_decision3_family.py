@@ -718,8 +718,7 @@ def test_every_model_records_goldens_and_kernel_choices(model):
         "cpu:x86_64:avx2:bf16_emulated",
     }
     if model.repo_id == "vllm-sr/d3.1-nano":
-        # Only its generic FP32 CPU reference is recorded so far.
-        expected, devices, bf16 = {"cpu"}, set(), set()
+        expected, bf16 = {"cpu", "rocm:gfx942"}, set()
     elif model.repo_id == "vllm-sr/d3-edge":
         expected.add("cuda:sm_89")
         devices.add("cuda:sm_89")

@@ -71,8 +71,12 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr config validate`](#vllm-sr-config-validate) | Validate configuration file. |
 | [`vllm-sr config versions`](#vllm-sr-config-versions) | List the configuration history, newest first. |
 | [`vllm-sr connect`](#vllm-sr-connect) | Point an agent harness at a Router gateway (System Two). |
+| [`vllm-sr connect antigravity`](#vllm-sr-connect-antigravity) | Route Antigravity's model calls through the gateway, in the gateway mode of |
 | [`vllm-sr connect claude-code`](#vllm-sr-connect-claude-code) | Route Claude Code's model calls through the gateway. |
 | [`vllm-sr connect codex`](#vllm-sr-connect-codex) | Route Codex through the gateway, with a profile or (--app) as its default. |
+| [`vllm-sr connect deepseek-harness`](#vllm-sr-connect-deepseek-harness) | Route DeepSeek Harness's model calls through the gateway, as a provider in |
+| [`vllm-sr connect openclaw`](#vllm-sr-connect-openclaw) | Route OpenClaw's model calls through the gateway, as a provider in its |
+| [`vllm-sr connect opencode`](#vllm-sr-connect-opencode) | Route OpenCode's model calls through the gateway, as a provider in its |
 | [`vllm-sr connect pi`](#vllm-sr-connect-pi) | Route Pi's model calls through the gateway, as a provider in its models.json. |
 | [`vllm-sr connect sessions`](#vllm-sr-connect-sessions) | List the sessions --launch started and what is left of their worktrees. |
 | [`vllm-sr connect status`](#vllm-sr-connect-status) | Show what connect manages for each harness now, and whether it still holds. |
@@ -83,13 +87,13 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr logs`](#vllm-sr-logs) | Show logs from vLLM Semantic Router service. |
 | [`vllm-sr optimize`](#vllm-sr-optimize) | Analyze routing evidence and produce candidate recipe changes. |
 | [`vllm-sr optimize recipe-learning`](#vllm-sr-optimize-recipe-learning) | Analyze replay and outcomes to produce recipe-learning artifacts. |
-| [`vllm-sr recipe`](#vllm-sr-recipe) | Validate, plan, apply, inspect, or package routing recipes. |
+| [`vllm-sr recipe`](#vllm-sr-recipe) | Validate, plan, apply, inspect, export or package routing recipes. |
 | [`vllm-sr recipe apply`](#vllm-sr-recipe-apply) | Validate then compare-and-swap one recipe into the active config. |
-| [`vllm-sr recipe builtin`](#vllm-sr-recipe-builtin) | Discover, export, or bind installed Recipes without a running Router. |
+| [`vllm-sr recipe builtin`](#vllm-sr-recipe-builtin) | List or export the installed routing recipe bundles without a running Router. |
 | [`vllm-sr recipe builtin export`](#vllm-sr-recipe-builtin-export) | Export an exact five-file BUNDLE to a new directory. |
-| [`vllm-sr recipe builtin init`](#vllm-sr-recipe-builtin-init) | Bind one installed recipe to explicit models and validate the new config. |
-| [`vllm-sr recipe builtin list`](#vllm-sr-recipe-builtin-list) | List installed bundles, recipe names, and required candidate pools as JSON. |
+| [`vllm-sr recipe builtin list`](#vllm-sr-recipe-builtin-list) | List the installed bundles, their recipes and each decision's algorithm as JSON. |
 | [`vllm-sr recipe delete`](#vllm-sr-recipe-delete) | Compare-and-swap deletion of an unreferenced named recipe. |
+| [`vllm-sr recipe export`](#vllm-sr-recipe-export) | Write a recipe's configuration to a YAML file, for configuration as code. |
 | [`vllm-sr recipe get`](#vllm-sr-recipe-get) | Read one managed recipe. |
 | [`vllm-sr recipe list`](#vllm-sr-recipe-list) | List recipes and the collection ETag. |
 | [`vllm-sr recipe pack`](#vllm-sr-recipe-pack) | Create a deterministic ZIP from an exact five-file RECIPE_DIR. |
@@ -1006,6 +1010,31 @@ Point an agent harness at a Router gateway (System Two).
 | --- | --- |
 | `--help` | Show this message and exit. Default: false. |
 
+### `vllm-sr connect antigravity` {#vllm-sr-connect-antigravity}
+
+```text
+Usage: vllm-sr connect antigravity [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route Antigravity's model calls through the gateway, in the gateway mode of
+its user configuration, ~/.gemini/config/config.json.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--help` | Show this message and exit. Default: false. |
+
 ### `vllm-sr connect claude-code` {#vllm-sr-connect-claude-code}
 
 ```text
@@ -1074,6 +1103,80 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | `--delegate-edits` | With --delegate claude-code, also add a skill that hands Claude Code one task that may edit files: claude -p, which Codex asks to run outside its sandbox. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
+### `vllm-sr connect deepseek-harness` {#vllm-sr-connect-deepseek-harness}
+
+```text
+Usage: vllm-sr connect deepseek-harness [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route DeepSeek Harness's model calls through the gateway, as a provider in
+a dsh profile's patch that new sessions start on.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--profile TEXT` | The dsh profile whose patch to write: web for dsh web, headless for one-shot tasks, or one of your own.  [default: web] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect openclaw` {#vllm-sr-connect-openclaw}
+
+```text
+Usage: vllm-sr connect openclaw [OPTIONS]
+```
+
+Route OpenClaw's model calls through the gateway, as a provider in its
+openclaw.json that becomes its default model.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect opencode` {#vllm-sr-connect-opencode}
+
+```text
+Usage: vllm-sr connect opencode [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route OpenCode's model calls through the gateway, as a provider in its
+opencode.json that new sessions start on.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--help` | Show this message and exit. Default: false. |
+
 ### `vllm-sr connect pi` {#vllm-sr-connect-pi}
 
 ```text
@@ -1126,8 +1229,9 @@ Usage: vllm-sr connect status [OPTIONS]
 Show what connect manages for each harness now, and whether it still holds.
 
 Read from the undo records beside Claude Code's settings (user and project),
-in the Codex home and in Pi's agent directory; the gateway gets one short
-request per connection.
+in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
+configuration, each DeepSeek Harness profile and Antigravity's
+configuration; the gateway gets one short request per connection.
 
 | Parameter | Description |
 | --- | --- |
@@ -1267,7 +1371,7 @@ Analyze replay and outcomes to produce recipe-learning artifacts.
 Usage: vllm-sr recipe [OPTIONS] COMMAND [ARGS]...
 ```
 
-Validate, plan, apply, inspect, or package routing recipes.
+Validate, plan, apply, inspect, export or package routing recipes.
 
 | Parameter | Description |
 | --- | --- |
@@ -1295,7 +1399,7 @@ Validate then compare-and-swap one recipe into the active config.
 Usage: vllm-sr recipe builtin [OPTIONS] COMMAND [ARGS]...
 ```
 
-Discover, export, or bind installed Recipes without a running Router.
+List or export the installed routing recipe bundles without a running Router.
 
 | Parameter | Description |
 | --- | --- |
@@ -1316,38 +1420,13 @@ Export an exact five-file BUNDLE to a new directory.
 | `--catalog-version TEXT` | [default: latest] |
 | `--help` | Show this message and exit. Default: false. |
 
-### `vllm-sr recipe builtin init` {#vllm-sr-recipe-builtin-init}
-
-```text
-Usage: vllm-sr recipe builtin init [OPTIONS] NAME
-```
-
-Bind one installed recipe to explicit models and validate the new config.
-
-No model, endpoint, capability, or candidate pool is invented. Every recipe
-decision must meet its declared minimum_candidates before this succeeds.
-A --catalog-version made for another CLI release is refused; list and
-export still read it.
-
-| Parameter | Description |
-| --- | --- |
-| `NAME` | Required argument. Type: text. |
-| `--bundle TEXT` | Bundle from recipe builtin list.  [required] |
-| `--config FILE` | Existing canonical provider config to preserve.  [required] |
-| `--bindings FILE` | YAML mapping each decision that calls a backend to modelRefs; omit immediate responses.  [required] |
-| `--model-name TEXT` | Explicit public entrypoint name.  [required] |
-| `--exclude-decision TEXT` | Explicitly omit a named lane for an unavailable capability; creates a recipe derivative. Repeatable. May be repeated. |
-| `--output FILE` | New config path; existing files are never replaced. Keep beside --config when it references local KB assets.  [required] |
-| `--catalog-version TEXT` | [default: latest] |
-| `--help` | Show this message and exit. Default: false. |
-
 ### `vllm-sr recipe builtin list` {#vllm-sr-recipe-builtin-list}
 
 ```text
 Usage: vllm-sr recipe builtin list [OPTIONS]
 ```
 
-List installed bundles, recipe names, and required candidate pools as JSON.
+List the installed bundles, their recipes and each decision's algorithm as JSON.
 
 | Parameter | Description |
 | --- | --- |
@@ -1368,6 +1447,31 @@ Compare-and-swap deletion of an unreferenced named recipe.
 | `--endpoint TEXT` | Router management base URL; defaults to the local Router API port. |
 | `--timeout FLOAT` | [default: 15] |
 | `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr recipe export` {#vllm-sr-recipe-export}
+
+```text
+Usage: vllm-sr recipe export [OPTIONS] ID|LINK
+```
+
+Write a recipe's configuration to a YAML file, for configuration as code.
+
+Its decisions are bound to the recommendation style's models, which read
+their credentials from the variables it names; no key is written.
+ID|LINK is a recipe ID, such as software-engineering, or its page on
+recipes.vllm-sr.ai. Serve the file with vllm-sr serve --config, or deploy
+it as code, as Kubernetes does. Nothing is fetched: the recipes come with
+this vllm-sr.
+
+| Parameter | Description |
+| --- | --- |
+| `ID\|LINK` | Required argument. Type: text. |
+| `-o, --output TEXT` | Where to write the configuration; - writes it to standard output.  [default: config.yaml] |
+| `--style TEXT` | The recommendation style (a model pack) whose models it binds, in place of the link's. |
+| `--decision-model TEXT` | The decision model, by slug or model id, in place of the link's. |
+| `--platform CHOICE` | Where the decision model runs, in place of the link's hardware (default: the device the Router finds). Choices: cpu, cuda, rocm. |
+| `--force` | Replace an existing output file. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr recipe get` {#vllm-sr-recipe-get}
@@ -1776,6 +1880,9 @@ Examples:
 ```text
 # Dashboard-first setup or an existing ./config.yaml
 vllm-sr serve
+# A routing recipe, its models then set up in the Dashboard
+vllm-sr serve --recipe software-engineering
+vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=open-weights&hardware=mi300x'
 # Envoy in front of the Router, as before standalone became the default
 vllm-sr serve --gateway extproc
 # User-owned single or multi-model topology
@@ -1827,6 +1934,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `[MODEL]` | Optional argument. Type: text. |
 | `-e, --engine` | Start without recipe routing; otherwise start Router mode. Default: false. |
 | `--config TEXT` | Path to the Router configuration.  [default: config.yaml] |
+| `--recipe ID\|LINK` | Start a routing recipe by its ID or recipes.vllm-sr.ai link before its models are connected; the Dashboard then sets them up. Takes --config's place; MODEL picks its decision model. |
 | `--replace-active-config` | Replace this local Docker stack's active runtime config from --config, discarding Dashboard edits. Default: false. |
 | `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr at this release's tag, or latest from a source checkout) |
 | `--router-image TEXT` | Docker image for the router container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |

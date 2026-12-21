@@ -35,9 +35,11 @@ const sidebars: SidebarsConfig = {
       items: [
         'installation/installation',
         'installation/agent-harness',
+        'installation/agent-harness-support',
         'installation/agent',
         'installation/agent-skills',
         'installation/shell-completion',
+        'installation/jev-duo-desktop-client',
         {
           type: 'category',
           label: 'Plan a Deployment',
@@ -350,6 +352,7 @@ const sidebars: SidebarsConfig = {
               type: 'category',
               label: 'Hardware',
               items: [
+                'installation/amd-ai-pc',
                 'installation/amd-rocm',
                 'installation/nvidia-cuda',
                 'installation/ascend-npu',
