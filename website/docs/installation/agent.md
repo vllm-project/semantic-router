@@ -21,9 +21,16 @@ The prompt points to the <a href={AGENT_SKILL_PATH}>vLLM SR skill</a>, which
 takes the agent from a host with Docker to a verified, routed request on a
 CPU or GPU host or a Kubernetes cluster. Tell the agent which models to use,
 such as a local Ollama or vLLM server or a hosted API, and any constraints;
-it asks before it changes anything outside the stack. The same skill later
-upgrades the stack, migrates a configuration, diagnoses failures and tunes
-routing.
+it asks before it changes anything outside the stack. Dashboard and
+Playground checks are optional. The same skill later upgrades the stack,
+migrates a configuration, diagnoses failures and tunes routing.
+
+:::note Release channel
+The skill follows `main`, as these pages do. It installs the stable release
+when that release reads the v0.5 configuration (`vllm-sr config schema`
+reports `"config_version": "v0.5"`), and the development channel otherwise,
+and says which one it installed.
+:::
 
 Once the Router runs, [connect your agent harness](agent-harness) to it.
 
@@ -76,6 +83,7 @@ The agent uses the same contracts as the CLI and the Dashboard:
 | Inspect an operation | `GET /openapi.json?path=...&method=...` |
 | Discover configuration | `vllm-sr config schema` or `GET /api/v1/config/schema` |
 | Discover packaged recipes | `vllm-sr recipe builtin list` |
+| First launch | `vllm-sr config validate`, then `vllm-sr serve --config config.yaml` |
 | Check the stack | `vllm-sr status`, `GET /ready` |
 | Check the decision model | `GET /api/v1/inventory/model-runtime` |
 | Plan and apply a change | `vllm-sr config validate`, `vllm-sr config plan`, `vllm-sr config apply` |

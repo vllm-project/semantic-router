@@ -21,7 +21,11 @@ import {
 
 <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
 
-提示词指向 <a href={AGENT_SKILL_PATH}>vLLM SR skill</a>。它带着 agent 从一台装有 Docker 的主机出发，在 CPU、GPU 主机或 Kubernetes 集群上完成安装，直到一个经过路由的请求被验证通过。告诉 agent 要用哪些模型（例如本地的 Ollama、vLLM 服务或托管 API）以及有哪些约束；对服务之外的任何改动，它都会先征求你的同意。之后，同一个 skill 还能升级服务、迁移配置、诊断故障和调优路由。
+提示词指向 <a href={AGENT_SKILL_PATH}>vLLM SR skill</a>。它带着 agent 从一台装有 Docker 的主机出发，在 CPU、GPU 主机或 Kubernetes 集群上完成安装，直到一个经过路由的请求被验证通过。告诉 agent 要用哪些模型（例如本地的 Ollama、vLLM 服务或托管 API）以及有哪些约束；对服务之外的任何改动，它都会先征求你的同意。Dashboard 和 Playground 检查是可选的。之后，同一个 skill 还能升级服务、迁移配置、诊断故障和调优路由。
+
+:::note 发布渠道
+这个 skill 与本文档一样跟随 `main`。当稳定版能读取 v0.5 配置（`vllm-sr config schema` 报告 `"config_version": "v0.5"`）时，它安装稳定版，否则安装开发渠道，并告诉你装的是哪一个。
+:::
 
 Router 运行起来后，[接入你的 agent harness](agent-harness)。
 
@@ -64,6 +68,7 @@ Agent 使用与 CLI 和 Dashboard 相同的契约：
 | 查看某个操作 | `GET /openapi.json?path=...&method=...` |
 | 发现配置结构 | `vllm-sr config schema` 或 `GET /api/v1/config/schema` |
 | 发现内置配方 | `vllm-sr recipe builtin list` |
+| 首次启动 | `vllm-sr config validate`，然后 `vllm-sr serve --config config.yaml` |
 | 检查服务 | `vllm-sr status`、`GET /ready` |
 | 检查决策模型 | `GET /api/v1/inventory/model-runtime` |
 | 规划并应用修改 | `vllm-sr config validate`、`vllm-sr config plan`、`vllm-sr config apply` |

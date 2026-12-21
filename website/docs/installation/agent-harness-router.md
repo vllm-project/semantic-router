@@ -105,9 +105,38 @@ its system prompt. Protection reads each without identity headers configured.
 ## One gateway for Claude Code and Codex
 
 One Router can serve both harnesses. Give each its own entrypoint, with the
-losses that harness needs on its entrypoint:
+losses that harness needs on its entrypoint, so Claude Code's deferred tools
+are accepted only on its entrypoint:
 
 ```yaml
+version: v0.5
+listeners:
+  - name: http
+    address: 0.0.0.0
+    port: 8899
+    apis:
+      messages: {}
+      responses: {}
+providers:
+  defaults:
+    model: claude-sonnet-5-5
+  models:
+    - name: claude-sonnet-5-5
+      provider_model_id: claude-sonnet-5-5
+      api_format: anthropic
+      backend_refs:
+        - name: anthropic
+          endpoint: https://api.anthropic.com
+          provider: anthropic
+          auth: {api_key_env: ANTHROPIC_API_KEY}
+    - name: gpt-6-luna
+      provider_model_id: gpt-6-luna
+      api_format: responses
+      backend_refs:
+        - name: openai
+          endpoint: https://api.openai.com/v1
+          provider: openai
+          auth: {api_key_env: OPENAI_API_KEY}
 entrypoints:
   - model_names: [vllm-sr/claude-code]
     recipe: agents
@@ -116,6 +145,28 @@ entrypoints:
   - model_names: [vllm-sr/codex]
     recipe: agents
     allow_lossy_translation: [reasoning.signature]
+recipes:
+  - name: agents
+    decisions:
+      - name: agents
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: claude-sonnet-5-5}, {model: gpt-6-luna}]
+        plugins:
+          - type: request_params
+            configuration:
+              default_max_tokens: 32000
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        scope: session
+  services:
+    response_api:
+      enabled: true
+      store_backend: memory
 ```
 
 An entrypoint's `allow_lossy_translation` replaces the global list for
@@ -250,13 +301,9 @@ with the block to add.
 ## Sessions and continuity {#preserve-tool-and-conversation-continuity}
 
 Every supported harness sends a session id that protection reads with no
-identity headers configured. For another client, send both headers on
-related calls:
-
-```http
-x-session-id: harness-demo-session
-x-conversation-id: harness-demo-conversation
-```
+identity headers configured. For another client, send both `x-session-id` and
+`x-conversation-id` on related calls, with stable values from the harness or a
+trusted gateway.
 
 - With only the session header, `scope: session` holds the whole session.
 - Without it, requests stay routable, but protection keeps no model.

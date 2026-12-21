@@ -504,7 +504,7 @@ const sidebars: SidebarsConfig = {
         },
         {
           type: 'category',
-          label: 'Design Proposals',
+          label: 'Proposals',
           link: {
             type: 'doc',
             id: 'proposals/index',

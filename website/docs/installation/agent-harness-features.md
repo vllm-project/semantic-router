@@ -31,9 +31,42 @@ shell exports, so give it `--key-command` rather than `VLLM_SR_API_KEY`.
 Codex's **Approve for me** asks a model to review an action before it runs.
 `vllm-sr connect codex` keeps reviews on the gateway: by default they go to
 the session's model. To use a separate reviewer, publish a second entrypoint
-and point the main entrypoint's `review_model` at it:
+and point the main entrypoint's `review_model` at it. This complete
+configuration answers on `gpt-6-luna` and reviews with Codex's own
+`codex-auto-review`, both on the caller's ChatGPT login:
 
 ```yaml
+version: v0.5
+listeners:
+  - name: http
+    address: 0.0.0.0
+    port: 8899
+    apis:
+      responses: {}
+providers:
+  defaults:
+    model: gpt-6-luna
+  models:
+    - name: gpt-6-luna
+      provider_model_id: gpt-6-luna
+      api_format: responses
+      context_window_size: 272000
+      backend_refs:
+        - name: chatgpt
+          endpoint: https://chatgpt.com/backend-api/codex
+          provider: openai
+          auth:
+            credential: caller
+    - name: codex-auto-review
+      provider_model_id: codex-auto-review
+      api_format: responses
+      context_window_size: 272000
+      backend_refs:
+        - name: chatgpt
+          endpoint: https://chatgpt.com/backend-api/codex
+          provider: openai
+          auth:
+            credential: caller
 entrypoints:
   - model_names: [vllm-sr/auto]
     recipe: main
@@ -42,12 +75,31 @@ entrypoints:
   - model_names: [vllm-sr/review]
     recipe: review
 recipes:
+  - name: main
+    decisions:
+      - name: answer
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: gpt-6-luna}]
   - name: review
     decisions:
       - name: approve
         priority: 1
         rules: {operator: AND, conditions: []}
         modelRefs: [{model: codex-auto-review}]
+global:
+  router:
+    learning:
+      enabled: true
+      adaptation:
+        enabled: false
+      protection:
+        enabled: true
+        scope: session
+  services:
+    response_api:
+      enabled: true
+      store_backend: memory
 ```
 
 Run `vllm-sr connect codex` again after you change the review binding.
@@ -69,9 +121,39 @@ the background, with models of Codex's own the gateway doesn't serve.
 `vllm-sr connect codex` therefore points both memory models at the connected
 entrypoint. To send memory calls to a model of their own, such as a small
 local one that spends nothing from a plan's limits, set the main entrypoint's
-`memory_model`:
+`memory_model`. This complete configuration answers on `gpt-6-luna` on the
+caller's ChatGPT login and writes memories with a local model served by vLLM:
 
 ```yaml
+version: v0.5
+listeners:
+  - name: http
+    address: 0.0.0.0
+    port: 8899
+    apis:
+      responses: {}
+providers:
+  defaults:
+    model: gpt-6-luna
+  models:
+    - name: gpt-6-luna
+      provider_model_id: gpt-6-luna
+      api_format: responses
+      context_window_size: 272000
+      backend_refs:
+        - name: chatgpt
+          endpoint: https://chatgpt.com/backend-api/codex
+          provider: openai
+          auth:
+            credential: caller
+    - name: local-memory
+      provider_model_id: Qwen/Qwen3-8B
+      api_format: chat_completions
+      context_window_size: 32768
+      backend_refs:
+        - name: local
+          endpoint: http://localhost:8000/v1
+          provider: vllm
 entrypoints:
   - model_names: [vllm-sr/auto]
     recipe: main
@@ -80,12 +162,31 @@ entrypoints:
   - model_names: [vllm-sr/memory]
     recipe: memory
 recipes:
+  - name: main
+    decisions:
+      - name: answer
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: gpt-6-luna}]
   - name: memory
     decisions:
       - name: remember
         priority: 1
         rules: {operator: AND, conditions: []}
         modelRefs: [{model: local-memory}]
+global:
+  router:
+    learning:
+      enabled: true
+      adaptation:
+        enabled: false
+      protection:
+        enabled: true
+        scope: session
+  services:
+    response_api:
+      enabled: true
+      store_backend: memory
 ```
 
 Memory consolidation edits files with shell commands, so the memory model's
