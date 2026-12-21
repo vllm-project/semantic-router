@@ -518,7 +518,7 @@ def _stage_source_checkout(repository_root: Path, assets: Path) -> bool:
 @contextlib.contextmanager
 def _directory_lock(directory: Path) -> Iterator[None]:
     try:
-        import fcntl
+        import fcntl  # noqa: PLC0415
     except ImportError:  # no flock (Windows): stage unlocked
         yield
         return
