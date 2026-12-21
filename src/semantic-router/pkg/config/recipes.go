@@ -52,6 +52,15 @@ type RoutingProfile struct {
 	Decisions      []Decision
 	Strategy       RoutingStrategy
 	Fallback       *fallback.FallbackPolicy
+	// HostedToolExecutors, when set, replaces global.router's for the
+	// recipe's decisions (RouterConfig.HostedToolExecutorsFor).
+	HostedToolExecutors *[]string
+	// NoReading is what an instruction the decision model gives no reading
+	// does; nil routes the catch-all decision it matched.
+	NoReading *NoReadingPolicy
+	// OnRefusal is what the recipe's decisions do when a provider refuses
+	// to answer (OnRefusalOf).
+	OnRefusal string
 }
 
 // RoutingRecipe gives an isolated routing profile a stable name and optional

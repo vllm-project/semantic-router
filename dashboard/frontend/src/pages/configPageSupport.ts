@@ -3,7 +3,7 @@ import type { CanonicalGlobalConfig, ModelPricing } from './configPageGlobalType
 export type * from './configPageGlobalTypes'
 import type { Endpoint } from '../components/EndpointsEditor'
 import bundledCatalog from '../modelCatalogMetadata'
-import type { Listener, SafetySignal, SystemOneSignal } from '../types/config'
+import type { EntrypointClientAuth, Listener, SafetySignal, SystemOneSignal } from '../types/config'
 import type { BuiltInModelCatalog, CatalogBenchmark, CatalogIndex } from '../types/modelCatalog'
 
 export type ListenerConfig = Listener
@@ -308,6 +308,7 @@ export interface EntrypointProtectionConfig {
 }
 
 export interface EntrypointConfig {
+  client_auth?: EntrypointClientAuth
   /** Another entrypoint model used for agent approval reviews. */
   review_model?: string
   /** Another entrypoint model used for agent memory extraction and consolidation. */
@@ -448,7 +449,15 @@ export interface AgentSignal {
   name: string
   description?: string
   role?: 'main' | 'subagent'
-  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw' | 'antigravity'
+  harness?:
+    | 'claude_code'
+    | 'codex'
+    | 'opencode'
+    | 'deepseek_harness'
+    | 'cursor'
+    | 'openclaw'
+    | 'antigravity'
+    | 'pi'
   types?: string[]
   request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>
 }

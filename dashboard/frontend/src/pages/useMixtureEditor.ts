@@ -1,18 +1,14 @@
 import { useMemo, useState } from 'react'
 
-import { type BuiltInRecipeCatalog, composeBuiltInRecipe } from './configPageBuiltInRecipes'
 import {
   DEFAULT_RECIPE_NAME,
   delegatesCalls,
   getPublishableRecipeNames,
   normalizeEntrypointModelNames,
-  requireEntrypointModelNames,
   validateEntrypointForm,
 } from './configPageEntrypointsRecipesSupport'
 import {
   applyRecipeAssignments,
-  builtInRecipeBindings,
-  builtInRecipeChoices,
   type MixtureRecipeChoice,
   mixtureRecipeKey,
   type ModelAssignments,
@@ -26,7 +22,6 @@ const firstDecisionName = (decisionNames: string[]) => decisionNames[0] ?? ''
 export interface ConfigPageMixtureDialogProps {
   config: ConfigData
   models: NormalizedModel[]
-  builtInRecipes?: BuiltInRecipeCatalog | null
   initialRecipe?: MixtureRecipeChoice
   entrypoint?: EntrypointConfig
   entrypointIndex?: number
@@ -38,7 +33,6 @@ export interface ConfigPageMixtureDialogProps {
 export function useMixtureEditor({
   config,
   models,
-  builtInRecipes = null,
   initialRecipe,
   entrypoint,
   entrypointIndex,
@@ -46,15 +40,12 @@ export function useMixtureEditor({
   onSave,
 }: ConfigPageMixtureDialogProps) {
   const recipeNames = getPublishableRecipeNames(config)
-  // A built-in recipe publishes a new entrypoint, so editing offers config recipes only.
-  const catalog = entrypoint ? null : builtInRecipes
-  const builtInChoices = builtInRecipeChoices(catalog)
   const [recipeChoice, setRecipeChoice] = useState<MixtureRecipeChoice | null>(() => {
     const name = entrypoint?.recipe ?? recipeNames[0]
     return initialRecipe ?? (name === undefined ? null : { name })
   })
-  const choice = recipeChoice ?? builtInChoices[0] ?? null
-  const { description, decisions } = resolveMixtureRecipe(config, catalog, choice)
+  const choice = recipeChoice
+  const { description, decisions } = resolveMixtureRecipe(config, choice)
   const [primaryName, setPrimaryName] = useState(entrypoint?.model_names[0] ?? '')
   const [aliases, setAliases] = useState<string[]>(entrypoint?.model_names.slice(1) ?? [])
   const [reviewModel, setReviewModel] = useState(entrypoint?.review_model ?? '')
@@ -80,17 +71,15 @@ export function useMixtureEditor({
   )
 
   const chooseRecipe = (key: string) => {
-    const nextChoice = [...recipeNames.map((name) => ({ name })), ...builtInChoices].find(
-      (candidate) => mixtureRecipeKey(candidate) === key,
-    )
+    const nextChoice = recipeNames
+      .map((name) => ({ name }))
+      .find((candidate) => mixtureRecipeKey(candidate) === key)
     if (!nextChoice) return
     setRecipeChoice(nextChoice)
     setAssignments(recipeAssignments(config, nextChoice))
     setActiveDecisionName(
       firstDecisionName(
-        resolveMixtureRecipe(config, catalog, nextChoice).decisions.map(
-          (decision) => decision.name,
-        ),
+        resolveMixtureRecipe(config, nextChoice).decisions.map((decision) => decision.name),
       ),
     )
     setDecisionSearch('')
@@ -147,16 +136,7 @@ export function useMixtureEditor({
     try {
       setSaving(true)
       setError(null)
-      const next =
-        choice.bundle === undefined
-          ? publishConfigRecipe(choice.name, publicNames)
-          : await composeBuiltInRecipe({
-              bundle: choice.bundle,
-              recipe: choice.name,
-              bindings: builtInRecipeBindings(decisions, assignments),
-              model_names: requireEntrypointModelNames(publicNames),
-            })
-      await onSave(next)
+      await onSave(publishConfigRecipe(choice.name, publicNames))
       onClose()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Model could not be saved.')
@@ -172,7 +152,7 @@ export function useMixtureEditor({
       validateEntrypointForm(
         {
           modelNames: [primaryName, ...aliases].join('\n'),
-          recipe: choice && choice.bundle === undefined ? choice.name : DEFAULT_RECIPE_NAME,
+          recipe: choice ? choice.name : DEFAULT_RECIPE_NAME,
         },
         config,
         models,
@@ -218,7 +198,6 @@ export function useMixtureEditor({
   return {
     entrypoint,
     models,
-    catalog,
     recipeNames,
     choice,
     description,

@@ -91,14 +91,6 @@ def test_a_decision_routes_and_blocks_by_agent_rule():
             "set at least one of role, harness, types or request_classes",
         ),
         ({"name": "x", "request_classes": ["title"]}, "request_classes"),
-        (
-            {
-                "name": "x",
-                "harness": "deepseek_harness",
-                "request_classes": ["auxiliary"],
-            },
-            "request_classes cannot go with harness deepseek_harness",
-        ),
         ({"name": "x", "role": "child"}, "role"),
         (
             {"name": "x", "harness": "cursor", "request_classes": ["main"]},
@@ -128,6 +120,7 @@ def test_agent_rule_refuses_what_the_router_refuses(rule, message):
         "cursor",
         "openclaw",
         "antigravity",
+        "pi",
     ],
 )
 def test_agent_rule_accepts_every_harness_the_router_names(harness):
@@ -141,6 +134,14 @@ def test_agent_rule_matches_request_classes():
         {"name": "housekeeping", "request_classes": ["compaction", "auxiliary"]}
     )
     assert rule.request_classes == ["compaction", "auxiliary"]
+
+
+@pytest.mark.parametrize("harness", ["deepseek_harness", "pi"])
+def test_agent_rule_matches_the_classes_of_harnesses_that_send_none(harness):
+    rule = AgentRule.model_validate(
+        {"name": "titles", "harness": harness, "request_classes": ["auxiliary"]}
+    )
+    assert rule.request_classes == ["auxiliary"]
 
 
 def test_agent_rule_names_are_unique_ignoring_case():

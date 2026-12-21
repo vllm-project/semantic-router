@@ -29,7 +29,10 @@ SPAN_HEADS = (ROUTER_HEAD, BROAD_HEAD)
 
 def sigmoid(values: Any) -> NDArray[np.float64]:
     """Elementwise logistic in float64, as the packages compute probabilities."""
-    return 1 / (1 + np.exp(-np.asarray(values, dtype=np.float64)))
+    probabilities: NDArray[np.float64] = 1 / (
+        1 + np.exp(-np.asarray(values, dtype=np.float64))
+    )
+    return probabilities
 
 
 def softmax(values: Any) -> NDArray[np.float64]:

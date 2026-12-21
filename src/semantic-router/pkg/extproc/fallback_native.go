@@ -78,6 +78,9 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if f.session.ended || f.session.closed {
 		return routing.FallbackStep{}, errSessionEnded
 	}
+	if outcome.Failure == routing.FailureRefusal {
+		return f.refused(callCtx, outcome), nil
+	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
 	orch := r.fallbackOrchestratorForContext(ctx)
@@ -117,6 +120,32 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 			return f.refusal(failed, outcome)
 		}
 	}
+}
+
+// refused asks the decision's candidate from another vendor once, in place
+// of the primary's stream its provider refused before any of the answer
+// (routingSession.ResponseRefusal). With no such candidate, or one that
+// cannot be prepared, the client gets the refusal as it was sent.
+func (f *sessionFallback) refused(callCtx context.Context, outcome routing.Outcome) routing.FallbackStep {
+	r, ctx := f.session.router, f.session.ctx
+	model := f.model()
+	refusal := r.noteProviderRefusal(ctx, model, true, false)
+	orch := r.fallbackOrchestratorForContext(ctx)
+	candidate := r.otherVendorCandidate(ctx, refusal.vendor)
+	if f.current != nil || orch == nil || candidate == nil {
+		refusal.settle(ctx, refusalNoOtherVendor)
+		return f.end()
+	}
+	record := ensureFallbackRecord(orch, ctx, model)
+	record.Attempts = append(record.Attempts, r.refusedAttempt(ctx, model, outcome.Duration))
+	refusal.outcome = refusalRetried
+	step, _, err := f.prepare(callCtx, orch, candidate)
+	if err != nil {
+		refusal.settle(ctx, refusalRetryFailed)
+		return f.end()
+	}
+	refusal.settle(ctx, refusalRetried)
+	return step
 }
 
 // endAfter ends the chain after the call outcome describes. When a candidate

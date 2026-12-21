@@ -2,6 +2,7 @@ package all
 
 import (
 	"github.com/vllm-project/semantic-router/e2e/pkg/framework"
+	agentharnesses "github.com/vllm-project/semantic-router/e2e/profiles/agent-harnesses"
 	aigateway "github.com/vllm-project/semantic-router/e2e/profiles/ai-gateway"
 	authzrbac "github.com/vllm-project/semantic-router/e2e/profiles/authz-rbac"
 	dashboard "github.com/vllm-project/semantic-router/e2e/profiles/dashboard"
@@ -121,6 +122,7 @@ func init() {
 		framework.ProfileCapabilities{LocalImages: providerMockerLocalImages},
 	)
 	register("masking", func() framework.Profile { return masking.NewProfile() }, framework.ProfileCapabilities{LocalImages: providerMockerLocalImages})
+	register("agent-harnesses", func() framework.Profile { return agentharnesses.NewProfile() }, framework.ProfileCapabilities{LocalImages: providerMockerLocalImages})
 	register(
 		"route-action",
 		func() framework.Profile { return routeaction.NewProfile() },

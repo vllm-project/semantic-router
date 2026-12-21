@@ -24,7 +24,6 @@ INPUTS = {
         "pkg/k8s/configwriter",
     ),
     "config/config.yaml": ("cmd",),
-    "config/recipes/standalone-greetings/config.yaml": ("internal/gatewayparity",),
     "website/": ("pkg/config", "pkg/apiserver", "pkg/catalog", "cmd", "pkg/extproc"),
     "dashboard/frontend/src/generated/": ("pkg/configschema",),
     "src/vllm-sr/cli/config_schema/": ("pkg/configschema",),
@@ -39,6 +38,12 @@ INPUTS = {
     "src/vllm-sr/cli/templates/": ("pkg/config",),
     # Cross-package fixture reads do not appear in Go's import graph.
     MODULE_PATH + "/pkg/config/testdata/": ("pkg/classification",),
+    MODULE_PATH
+    + "/pkg/config/testdata/recipes/": (
+        "pkg/dsl",
+        "pkg/extproc",
+        "pkg/modeldownload",
+    ),
     MODULE_PATH + "/pkg/codexreview/testdata/": ("pkg/extproc",),
     MODULE_PATH + "/pkg/protocolcodec/testdata/": ("pkg/extproc",),
     MODULE_PATH

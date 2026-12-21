@@ -55,6 +55,17 @@ type CanonicalRecipe struct {
 	Strategy              RoutingStrategy          `yaml:"strategy,omitempty"`
 	Fallback              *fallback.FallbackPolicy `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 	CandidateRequirements *CandidateRequirements   `yaml:"candidate_requirements,omitempty"`
+	// HostedToolExecutors replaces global.router.hosted_tool_executors for
+	// the recipe's decisions. Unset, the global list applies; an empty list
+	// names no executor.
+	HostedToolExecutors *[]string `yaml:"hosted_tool_executors,omitempty"`
+	// NoReading is what an instruction the decision model gives no reading
+	// does. Unset, it routes the catch-all decision it matched.
+	NoReading *NoReadingPolicy `yaml:"no_reading,omitempty"`
+	// OnRefusal is what the recipe's decisions do when a provider refuses
+	// to answer: pass, the default, or switch_vendor. A decision's own
+	// replaces it.
+	OnRefusal string `yaml:"on_refusal,omitempty" jsonschema:"enum=pass,enum=switch_vendor"`
 }
 
 // recipePath is the document path of a recipe.
@@ -119,6 +130,9 @@ func routingRecipeFromCanonical(defaults RoutingDefaults, recipe CanonicalRecipe
 			Decisions:             decisions,
 			Strategy:              defaults.resolveStrategy(recipe.Strategy),
 			Fallback:              defaults.resolveFallback(recipe.Fallback),
+			HostedToolExecutors:   cloneStringListPtr(recipe.HostedToolExecutors),
+			NoReading:             recipe.NoReading.Clone(),
+			OnRefusal:             recipe.OnRefusal,
 		},
 	}
 }
@@ -147,6 +161,11 @@ func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) err
 	for _, model := range canonical.Providers.Models {
 		aliases[model.Name] = model
 	}
+	if canonical.Global != nil {
+		if err := validateHostedToolExecutors("global.router.hosted_tool_executors", canonical.Global.Router.HostedToolExecutors, aliases); err != nil {
+			return err
+		}
+	}
 
 	seen := make(map[RecipeName]struct{}, len(canonical.Recipes))
 	for _, recipe := range canonical.Recipes {
@@ -168,6 +187,17 @@ func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) err
 
 		if err := recipe.CandidateRequirements.Validate(); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
+		}
+		if recipe.HostedToolExecutors != nil {
+			if err := validateHostedToolExecutors(path+".hosted_tool_executors", *recipe.HostedToolExecutors, aliases); err != nil {
+				return err
+			}
+		}
+		if err := validateNoReading(path, recipe); err != nil {
+			return err
+		}
+		if err := validateOnRefusal(path, recipe.OnRefusal); err != nil {
+			return err
 		}
 		if err := validatePluginLayer(path+".plugins", recipe.Plugins); err != nil {
 			return err
@@ -367,6 +397,9 @@ func CanonicalRecipeFromRouting(recipe RoutingRecipe) CanonicalRecipe {
 		Strategy:              recipe.Profile.Strategy,
 		Fallback:              recipe.Profile.Fallback.Clone(),
 		CandidateRequirements: recipe.Profile.CandidateRequirements.Clone(),
+		HostedToolExecutors:   cloneStringListPtr(recipe.Profile.HostedToolExecutors),
+		NoReading:             recipe.Profile.NoReading.Clone(),
+		OnRefusal:             recipe.Profile.OnRefusal,
 	}
 }
 

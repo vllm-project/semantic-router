@@ -14,23 +14,51 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
-// searchModels are two Responses models: search-gpt behind a gateway that
-// runs OpenAI's hosted tools, as its server_tools capability says, and
-// plain-responses on a model server that runs none.
+// searchModels are two Responses models, search-gpt behind a gateway that
+// runs OpenAI's hosted tools and takes their encrypted reasoning back, as its
+// server_tools and reasoning_continuity capabilities say, and
+// plain-responses on a model server that runs none; search-claude behind an
+// Anthropic-compatible gateway, which runs Anthropic's; chat-only and
+// gemini-chat, Chat models that run neither, as Gemma and Gemini rungs do;
+// and fail-search-gpt, a GPT that runs search but answers every call with a
+// 503.
 const searchModels = `    - name: search-gpt
       provider_model_id: search-gpt
       api_format: responses
-      capabilities: [chat, tools, streaming, server_tools]
+      capabilities: [chat, tools, streaming, server_tools, reasoning_continuity]
       backend_refs: [{name: fake-search-gpt, endpoint: BACKEND, protocol: http, provider: openai-compatible}]
     - name: plain-responses
       provider_model_id: plain-responses
       api_format: responses
       backend_refs: [{name: fake-plain-responses, endpoint: BACKEND, protocol: http, provider: vllm}]
+    - name: search-claude
+      provider_model_id: search-claude
+      api_format: messages
+      backend_refs: [{name: fake-search-claude, endpoint: BACKEND, protocol: http, provider: anthropic-compatible}]
+    - name: chat-only
+      provider_model_id: chat-only
+      api_format: openai
+      backend_refs: [{name: fake-chat-only, endpoint: BACKEND, protocol: http, provider: vllm}]
+    - name: fail-search-gpt
+      provider_model_id: fail-model
+      api_format: responses
+      capabilities: [chat, tools, streaming, server_tools]
+      backend_refs: [{name: fake-fail-search-gpt, endpoint: BACKEND, protocol: http, provider: openai-compatible}]
+    - name: gemini-chat
+      provider_model_id: gemini-chat
+      api_format: openai
+      backend_refs: [{name: fake-gemini-chat, endpoint: BACKEND, protocol: http, provider: openai-compatible}]
 `
 
 const searchSignals = `        - {name: searchgpt, operator: OR, keywords: ["SEARCHGPT"], case_sensitive: true}
         - {name: plainresp, operator: OR, keywords: ["PLAINRESP"], case_sensitive: true}
         - {name: searcheither, operator: OR, keywords: ["SEARCHEITHER"], case_sensitive: true}
+        - {name: searchclaude, operator: OR, keywords: ["SEARCHCLAUDE"], case_sensitive: true}
+        - {name: chatonly, operator: OR, keywords: ["CHATONLY"], case_sensitive: true}
+        - {name: quickfree, operator: OR, keywords: ["QUICKFREE"], case_sensitive: true}
+        - {name: gptfirst, operator: OR, keywords: ["GPTFIRST"], case_sensitive: true}
+        - {name: geminiclaude, operator: OR, keywords: ["GEMINICLAUDE"], case_sensitive: true}
+        - {name: gptclaude, operator: OR, keywords: ["GPTCLAUDE"], case_sensitive: true}
 `
 
 const searchDecisions = `      - name: searchgpt
@@ -45,6 +73,32 @@ const searchDecisions = `      - name: searchgpt
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: searcheither}]}
         modelRefs: [{model: plain-responses}, {model: search-gpt}]
+      - name: searchclaude
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: searchclaude}]}
+        modelRefs: [{model: search-claude}]
+      - name: chatonly
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: chatonly}]}
+        modelRefs: [{model: chat-only}]
+      - name: quickfree
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: quickfree}]}
+        modelRefs: [{model: chat-only}, {model: search-claude}]
+        fallback: {enabled: true, max_attempts: 2}
+      - name: gptfirst
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: gptfirst}]}
+        modelRefs: [{model: fail-search-gpt}, {model: chat-only}, {model: search-claude}]
+        fallback: {enabled: true, max_attempts: 3}
+      - name: geminiclaude
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: geminiclaude}]}
+        modelRefs: [{model: gemini-chat}, {model: search-claude}]
+      - name: gptclaude
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: gptclaude}]}
+        modelRefs: [{model: search-gpt}, {model: search-claude}]
 `
 
 func withSearchModels(cfg string) string {
@@ -58,6 +112,7 @@ func acceptingWebSearchLoss(cfg string) string {
 
 const (
 	searchCallItem      = `{"type":"web_search_call","id":"ws_search_1","status":"completed","action":{"type":"search","query":"latest stable Linux kernel","queries":["latest stable Linux kernel"]}}`
+	searchCallSources   = `{"type":"web_search_call","id":"ws_search_1","status":"completed","action":{"type":"search","query":"latest stable Linux kernel","queries":["latest stable Linux kernel"],"sources":[{"type":"url","url":"https://www.kernel.org/"}]}}`
 	searchCallStarted   = `{"type":"web_search_call","id":"ws_search_1","status":"in_progress"}`
 	searchAnswerText    = "Linux 7.2 is the latest stable kernel."
 	searchCitation      = `{"type":"url_citation","url":"https://www.kernel.org/","title":"The Linux Kernel Archives","start_index":0,"end_index":9}`
@@ -76,6 +131,7 @@ func codexSearchTurn(text string, stream bool, history string) string {
 // writeResponsesSearchAnswer answers a Responses request as a gateway in front
 // of OpenAI's models does: with a web search and a cited answer when the
 // request declares web search and the model runs it, and plainly otherwise.
+// The call lists its sources when the request includes them.
 func writeResponsesSearchAnswer(w http.ResponseWriter, r *http.Request, body map[string]any, model string) {
 	if !strings.HasSuffix(r.URL.Path, "/responses") {
 		http.NotFound(w, r)
@@ -88,6 +144,13 @@ func writeResponsesSearchAnswer(w http.ResponseWriter, r *http.Request, body map
 			searches = model == "search-gpt"
 		}
 	}
+	call := searchCallItem
+	include, _ := body["include"].([]any)
+	for _, value := range include {
+		if value == "web_search_call.action.sources" {
+			call = searchCallSources
+		}
+	}
 	text, citations := "ok from "+model, ""
 	if searches {
 		text, citations = searchAnswerText, searchCitation
@@ -95,7 +158,7 @@ func writeResponsesSearchAnswer(w http.ResponseWriter, r *http.Request, body map
 	message := fmt.Sprintf(`{"type":"message","id":"msg_search_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q,"annotations":[%s]}]}`, text, citations)
 	output := message
 	if searches {
-		output = searchCallItem + "," + message
+		output = call + "," + message
 	}
 	usage := `{"input_tokens":20,"input_tokens_details":{"cached_tokens":0},"output_tokens":10,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}`
 	completed := fmt.Sprintf(`{"id":"resp_search_1","object":"response","created_at":1,"model":%q,"status":"completed","output":[%s],"usage":%s}`, model, output, usage)
@@ -118,7 +181,7 @@ func writeResponsesSearchAnswer(w http.ResponseWriter, r *http.Request, body map
 		for _, progress := range []string{"in_progress", "searching", "completed"} {
 			event("response.web_search_call."+progress, `"output_index":0,"item_id":"ws_search_1"`)
 		}
-		event("response.output_item.done", `"output_index":0,"item":`+searchCallItem)
+		event("response.output_item.done", `"output_index":0,"item":`+call)
 		index = 1
 	}
 	event("response.output_item.added", fmt.Sprintf(`"output_index":%d,"item":{"type":"message","id":"msg_search_1","role":"assistant","status":"in_progress","content":[]}`, index))

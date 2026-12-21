@@ -1,7 +1,63 @@
 {
-  "status": "error",
-  "error": {
-    "category": "unsupported_feature",
-    "code": "unsupported_tool"
-  }
+  "status": "ok",
+  "body": {
+    "max_tokens": 4096,
+    "messages": [
+      {
+        "content": [
+          {
+            "text": "What is the latest stable Linux kernel?",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "text": "Linux 7.2 is the latest stable kernel.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "text": "When was it released?",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "routed-model",
+    "tool_choice": {
+      "type": "auto"
+    },
+    "tools": [
+      {
+        "name": "web_search",
+        "type": "web_search_20250305"
+      }
+    ]
+  },
+  "diagnostics": [
+    {
+      "field": "tools.web_search",
+      "action": "approximated"
+    },
+    {
+      "field": "content.server_tool",
+      "action": "dropped"
+    },
+    {
+      "field": "content.citations",
+      "action": "dropped"
+    },
+    {
+      "field": "max_tokens",
+      "action": "generated"
+    }
+  ]
 }

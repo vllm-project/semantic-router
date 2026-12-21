@@ -338,7 +338,7 @@ providers:
 带有 `type` 的 Messages 工具（例如 `web_search_20250305`、`web_fetch_20250910` 或 `code_execution_20250825`）是由 Anthropic 定义的工具，其中的服务端工具在 Anthropic 一侧运行。Claude Code 的 WebSearch 会在单独的请求中发送 `web_search_20250305`。Router 没有这些工具的中性形式，因此它按原样携带每个带类型的工具，包括由客户端运行的工具（例如 `bash_20250124`），这些工具的调用以普通的 `tool_use` 块返回：
 
 - **发往 Anthropic。** `provider` 为 `anthropic` 或 `anthropic-compatible` 的 Messages 后端会原样收到工具定义，以及客户端在之后轮次中发回的 `server_tool_use` 和 `*_tool_result` 块和文本上的引用。它的回复（非流式或流式）带着每个块和引用到达 Messages 客户端，Router 原样透传的回复会保留 Anthropic 的 `usage.server_tool_use` 计数。
-- **发往其他任何后端。** Chat Completions 或 Responses 后端，或者使用其他提供方（例如 `vllm`）的 Messages 后端，都无法运行该工具。声明了此类工具的请求会在发送之前被拒绝，返回 HTTP 400 和错误码 `unsupported_server_tool`，例如 `Anthropic tool "web_search" (web_search_20250305) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1`。当决策有能运行该工具的模型时，选择和回退会跳过此类模型；没有这样的模型的决策返回该拒绝。Router Replay 把它记录为 `request_rejected`，带有客户端收到的状态。
+- **发往其他任何后端。** Chat Completions 或 Responses 后端，或者使用其他提供方（例如 `vllm`）的 Messages 后端，都无法运行该工具。网页搜索是例外：能运行 OpenAI 网页搜索的 Responses 后端会以 OpenAI 的工具收到它（见[跨厂商的网页搜索](#web-search-across-vendors)）。声明了其他服务端工具的请求会在发送之前被拒绝，返回 HTTP 400 和错误码 `unsupported_server_tool`，例如 `Anthropic tool "web_fetch" (web_fetch_20250910) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1`。当决策有能运行该工具的模型时，选择和回退会跳过此类模型；没有这样的模型的决策返回该拒绝。Router Replay 把它记录为 `request_rejected`，带有客户端收到的状态。
 - **其他后端上的历史。** 之后的轮次如果没有声明服务端工具，但携带了之前轮次留下的块，仍然可以发往任何后端。Router 会省略这些调用和结果（Anthropic 会加密其中的搜索结果），保留引用它们的文本但去掉引用，`x-vsr-warnings` 为 `content.server_tool` 报告一条 `dropped` 诊断。
 - **脱敏。** 在带有 `masking` 插件的决策上，这些块和引用的字符串值会像结构化工具结果一样被脱敏。
 - **成本。** Router 为 Anthropic 报告的 token 计价，其中包括一个轮次读取的搜索结果。它不为 Anthropic 按次收取的搜索费用（2026-11-17 时 Claude API 上每 1,000 次网页搜索 $10）或代码执行时间计价：`pricing` 没有按请求计的费率，因此两者都不会进入 Router Replay 中调用的成本或支出预算。
@@ -350,13 +350,33 @@ providers:
 除非 Codex 的 `web_search` 设置为 `disabled`，它会在每个 Responses 调用中声明 OpenAI 的托管工具 `web_search`（较旧的客户端为 `web_search_preview`）。这个工具在 OpenAI 一侧运行：
 
 - **发往能运行它的后端。** 即 `provider` 为 `openai` 的 Responses 后端，或其模型在 `capabilities` 中列出 `server_tools` 的 Responses 后端（OpenAI 模型前面的网关可以这样声明）。后端按客户端发送的原样收到该工具。它的 `web_search_call` 条目（含每次搜索的查询）按后端写出的原样到达客户端，无论缓冲还是流式：条目的 added 和 done 事件，以及 `response.web_search_call.in_progress`、`searching` 和 `completed` 进度，顺序与 OpenAI 相同。回答中的 `url_citation` 注释一并到达。客户端在后续轮次中发回的 `web_search_call` 条目也会到达这类后端，为 `previous_response_id` 保存的响应也会保留它们。
+- **发往 Anthropic 提供方的 Messages 后端。** 后端以 Anthropic 的网页搜索收到该工具（见[跨厂商的网页搜索](#web-search-across-vendors)）。
 - **发往其他后端。** 请求在发送前被拒绝，返回 HTTP 400 和错误码 `unsupported_tool`，并指出下面的设置。如果决策中有能运行该工具的后端，选择和回退会跳过不能运行它的后端。
 
-在 `global.router.allow_lossy_translation` 中列出 `tools.web_search`，可以让客户端在不能运行该工具的后端上继续工作：
+在 `global.router.allow_lossy_translation` 中列出 `tools.web_search`，可以让客户端在两家的网页搜索都不能运行的后端上继续工作，例如走 Chat Completions 的 Gemini 模型。该设置同样适用于 Anthropic 的网页搜索：
 
-- **不带该工具。** 请求发往该后端时不带网页搜索工具，也不带之前轮次的 `web_search_call` 条目，因此模型不经搜索直接回答。请求的其他工具保持不变。
+- **决策的顺序不变。** 选择不会因为一个轮次只是携带的工具而跳过某个模型（Codex 的每次调用都携带网页搜索）：这个轮次是否搜索，由模型在回答过程中决定。决策选中的模型来回答，按它能运行的形式带上该工具，或者不带。
+- **不带该工具。** 请求发往该后端时不带网页搜索工具，也不带之前轮次的搜索，因此模型不经搜索直接回答。请求的其他工具保持不变。
 - **会报告。** `x-vsr-warnings` 会为 `tools.web_search` 报告一条 `dropped` 诊断。
-- **强制搜索。** 强制使用网页搜索的 `tool_choice` 仍会被拒绝。
+- **搜索调用除外。** 为搜索而发的请求永远不会在不带搜索的情况下发送（见[搜索调用发往能运行它的模型](#a-search-call-goes-to-a-model-that-runs-it)）。
+
+### 搜索调用发往能运行它的模型 {#a-search-call-goes-to-a-model-that-runs-it}
+
+为托管工具而发的请求会发往其决策中能运行该工具的模型，按原样或以另一家的网页搜索运行，并且永远不会由不带该工具的模型回答，因为那样的回答是编造的。这类请求只带托管工具（例如 Claude Code 的 WebSearch 调用），或者其 `tool_choice` 强制使用某个托管工具：
+
+- **能运行的优先。** 选择和回退只考虑决策中能运行该工具的候选模型，并保持决策中的顺序。
+- **会报告。** `x-vsr-warnings` 会列出每个被跳过的候选模型，例如 `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search_20250305), which claude-haiku-5-5 runs"`，Replay 记录在 `route_diagnostics.passed_over` 中列出它们。被跳过的候选模型不会被调用，因此不会计为其后端熔断器或会话故障转移的失败。
+- **没有模型能运行时回答为不可用。** Router 不调用任何模型，而是以客户端自己的协议返回一个成功的响应，就像一次运行了但失败的搜索：对 Messages 客户端，是一个 `server_tool_use` 块和一个内容为 `web_search_tool_result_error`（`error_code` 为 `unavailable`）的 `web_search_tool_result`；对 Responses 客户端，是一个 `status` 为 `failed` 的 `web_search_call`；随后是一段说明网页搜索不可用的简短文本，非流式和流式都一样。`x-vsr-response-path` 为 `search_unavailable`，`x-vsr-warnings` 在 `search_unavailable` 成员中写明原因，并列出每个 `passed_over` 候选模型。Claude Code 2.1.341 会把这样的结果作为 `Web search error: unavailable` 告诉它的模型，然后继续。为其他服务端工具（例如 `web_fetch`）而发的请求仍会被拒绝，返回 HTTP 400。
+
+### 跨厂商的网页搜索 {#web-search-across-vendors}
+
+客户端的网页搜索发往能运行另一家网页搜索的后端时，会以那一家的工具送达，因此 Codex 和 Claude Code 在 GPT 和 Claude 模型上都能搜索。`x-vsr-warnings` 会为 `tools.web_search` 报告一条 `approximated` 诊断：
+
+- **Codex 用 Claude。** `provider` 为 `anthropic` 或 `anthropic-compatible` 的 Messages 后端以 Anthropic 的 `web_search_20250305` 收到 OpenAI 的 `web_search`，保留 `filters.allowed_domains` 和 `user_location`。Anthropic 的工具没有 `search_context_size` 和 `external_web_access`，因此这两项会被省略。Claude 的 `server_tool_use` 和 `web_search_tool_result` 块以一个 `web_search_call` 条目到达客户端，其中带有查询，并把每个结果的 URL 列为 `sources`；非流式时一次到达，流式时带有 OpenAI 的每个事件。Claude 的引用变为 `url_citation` 注释，覆盖其引用的文本。
+- **Claude Code 用 GPT。** 能运行 OpenAI 托管网页搜索的 Responses 后端以 OpenAI 的 `web_search` 收到 `web_search_20250305`，保留 `allowed_domains` 和 `user_location`，并被要求返回每次搜索的来源。OpenAI 的工具没有 `max_uses` 和 `blocked_domains`，因此这两项会被省略。每个 `web_search_call` 以一个带有查询的 `server_tool_use` 块和一个列出每个来源的 `web_search_tool_result` 到达客户端。非流式回复以引用该来源的引用为来源命名；流式回复在写出结果时还没有引用，因此以 URL 命名来源。回答的 `url_citation` 注释变为 `web_search_result_location` 引用，引述其覆盖的文本，`encrypted_index` 为空：只有 Anthropic 能为自己的结果编制索引。
+- **历史。** 每家的后端只能接收自己的搜索：OpenAI 不认识另一家的调用，Anthropic 需要它自己加密的结果。因此之后的轮次只把后端自己运行的搜索发给它。客户端发回的经过转换的搜索不会到达任何后端，Messages 后端收到的之前轮次文本不带 URL 引用。`x-vsr-warnings` 会为每一项报告一条 `dropped` 诊断。
+
+失败的搜索在另一家的形式中同样是失败的。Anthropic 的其他服务端工具（例如 `web_fetch`）在 OpenAI 一侧没有对应工具，在 Responses 后端上仍会被拒绝。
 
 ### 可选的采样控制 {#optional-sampling-controls}
 

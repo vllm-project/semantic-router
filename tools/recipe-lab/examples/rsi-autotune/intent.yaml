@@ -1,0 +1,19 @@
+# The whole description of what you want. Everything else is decided by the loop.
+apiVersion: rsi/v1alpha1
+kind: IntentSpec
+metadata:
+  name: autotune
+spec:
+  profile: cost_saver              # cheapest config that keeps quality
+  inventory:
+    models:
+      - {name: small, cost_class: low}
+      - {name: medium, cost_class: mid}
+      - {name: large, cost_class: high}
+  constraints:
+    quality: {min_quality: 0.80}   # the redline
+  autonomy:
+    mode: auto                     # observe | propose | shadow | canary | auto
+  runtime_bindings:
+    replay_path: .vllm-sr/router-replay.jsonl   # where the router records outcomes
+    config_path: .vllm-sr/rsi/active.yaml       # where the tuned config is written

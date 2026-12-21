@@ -68,8 +68,9 @@ func (encoder *responsesStreamEncoder) startResponsesHostedTool(event llmprotoco
 }
 
 // encodeCompletedResponsesHostedTool sends a hosted tool output's last
-// progress and its done event, with the item as it completed, or as it
-// started, completed, when its completion carries none.
+// progress, which a failed one has none of, and its done event, with the
+// item as it completed, or as it started, completed, when its completion
+// carries none.
 func (encoder *responsesStreamEncoder) encodeCompletedResponsesHostedTool(
 	event llmprotocol.Event,
 	key responsesOutputKey,
@@ -92,7 +93,7 @@ func (encoder *responsesStreamEncoder) encodeCompletedResponsesHostedTool(
 	}
 	index := encoder.outputIndexes[key]
 	var frames [][]byte
-	if progress := responsesHostedProgress[item.itemType].completed; progress != "" {
+	if progress := responsesHostedProgress[item.itemType].completed; progress != "" && status != "failed" {
 		frame, frameErr := encoder.encodeResponsesStreamFrame(responsesEventWire{
 			Type: progress, Sequence: encoder.nextWireSequence(), ItemID: encoder.outputIDs[key], OutputIndex: responsesOutputIndex(index),
 		})

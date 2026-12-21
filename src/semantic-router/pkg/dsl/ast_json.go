@@ -31,11 +31,12 @@ type ProgramJSON struct {
 
 // EntrypointDeclJSON is the JSON form of a request-facing recipe binding.
 type EntrypointDeclJSON struct {
-	ReviewModel string   `json:"reviewModel,omitempty"`
-	MemoryModel string   `json:"memoryModel,omitempty"`
-	ModelNames  []string `json:"modelNames"`
-	Recipe      string   `json:"recipe"`
-	Pos         Position `json:"pos"`
+	ClientAuth  *config.EntrypointClientAuth `json:"clientAuth,omitempty"`
+	ReviewModel string                       `json:"reviewModel,omitempty"`
+	MemoryModel string                       `json:"memoryModel,omitempty"`
+	ModelNames  []string                     `json:"modelNames"`
+	Recipe      string                       `json:"recipe"`
+	Pos         Position                     `json:"pos"`
 
 	// AllowLossyTranslation is absent when the entrypoint takes the global
 	// accepted losses.
@@ -192,15 +193,16 @@ type ModelDeclJSON struct {
 
 // ModelRefJSON is the JSON form of ModelRef.
 type ModelRefJSON struct {
-	Model     string   `json:"model"`
-	Reasoning *bool    `json:"reasoning,omitempty"`
-	Mode      string   `json:"mode,omitempty"`
-	Effort    string   `json:"effort,omitempty"`
-	LoRA      string   `json:"lora,omitempty"`
-	ParamSize string   `json:"paramSize,omitempty"`
-	Weight    float64  `json:"weight,omitempty"`
-	Rung      int      `json:"rung,omitempty"`
-	Pos       Position `json:"pos"`
+	Model                string   `json:"model"`
+	Reasoning            *bool    `json:"reasoning,omitempty"`
+	Mode                 string   `json:"mode,omitempty"`
+	Effort               string   `json:"effort,omitempty"`
+	ReasoningDescription string   `json:"reasoningDescription,omitempty"`
+	LoRA                 string   `json:"lora,omitempty"`
+	ParamSize            string   `json:"paramSize,omitempty"`
+	Weight               float64  `json:"weight,omitempty"`
+	Rung                 int      `json:"rung,omitempty"`
+	Pos                  Position `json:"pos"`
 }
 
 // AlgoSpecJSON is the JSON form of AlgoSpec.
@@ -291,6 +293,7 @@ func ProgramToJSON(prog *Program) *ProgramJSON {
 		result.Entrypoints = append(result.Entrypoints, &EntrypointDeclJSON{
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
 			Recipe:      entrypoint.Recipe,
+			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
 			Pos:         entrypoint.Pos,
@@ -455,15 +458,16 @@ func routeDeclToJSON(r *RouteDecl) *RouteDeclJSON {
 	}
 	for _, m := range r.Models {
 		rj.Models = append(rj.Models, &ModelRefJSON{
-			Model:     m.Model,
-			Reasoning: m.Reasoning,
-			Mode:      m.Mode,
-			Effort:    m.Effort,
-			LoRA:      m.LoRA,
-			ParamSize: m.ParamSize,
-			Weight:    m.Weight,
-			Rung:      m.Rung,
-			Pos:       m.Pos,
+			Model:                m.Model,
+			Reasoning:            m.Reasoning,
+			Mode:                 m.Mode,
+			Effort:               m.Effort,
+			ReasoningDescription: m.ReasoningDescription,
+			LoRA:                 m.LoRA,
+			ParamSize:            m.ParamSize,
+			Weight:               m.Weight,
+			Rung:                 m.Rung,
+			Pos:                  m.Pos,
 		})
 	}
 	if r.Algorithm != nil {

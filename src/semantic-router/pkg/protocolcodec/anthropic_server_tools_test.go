@@ -97,10 +97,33 @@ func TestAnthropicServerToolsSurviveRequestRoundTrip(t *testing.T) {
 	if !strings.Contains(err.Error(), "server_tools") {
 		t.Fatalf("Chat refusal does not name server tools: %v", err)
 	}
-	// Responses carries OpenAI's hosted tools, but not Anthropic's.
-	_, err = engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1, []byte(body), renameModel)
+	// Responses carries web search as OpenAI's, asking for the sources a
+	// Messages client receives as results, but no other Anthropic tool. The
+	// earlier search stays out, and its answer keeps its text.
+	result, err = engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1, []byte(body), renameModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hosted struct {
+		Tools   []json.RawMessage `json:"tools"`
+		Include []string          `json:"include"`
+		Input   []json.RawMessage `json:"input"`
+	}
+	if err = json.Unmarshal(result.Body, &hosted); err != nil || len(hosted.Tools) != 2 {
+		t.Fatalf("Responses request %s: %v", result.Body, err)
+	}
+	requireJSONEqual(t, "web search tool", hosted.Tools[0], `{"type":"web_search"}`)
+	if !reflect.DeepEqual(hosted.Include, []string{"web_search_call.action.sources"}) {
+		t.Fatalf("include = %v, want the search sources", hosted.Include)
+	}
+	if bytes.Contains(result.Body, []byte("srvtoolu_1")) || bytes.Contains(result.Body, []byte("encrypted_index")) ||
+		!bytes.Contains(result.Body, []byte("Go 1.27.4 is the current release.")) {
+		t.Fatalf("Responses history carries Anthropic's search or lost its answer: %s", result.Body)
+	}
+	fetch := strings.Replace(body, webSearchTool, `{"type":"web_fetch_20250910","name":"web_fetch"}`, 1)
+	_, err = engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1, []byte(fetch), renameModel)
 	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool")
-	if !strings.Contains(err.Error(), "web_search_20250305") {
+	if !strings.Contains(err.Error(), "web_fetch_20250910") {
 		t.Fatalf("Responses refusal does not name the tool: %v", err)
 	}
 }
