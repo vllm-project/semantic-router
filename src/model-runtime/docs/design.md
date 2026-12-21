@@ -170,6 +170,7 @@ src/model-runtime/
       native/               # PyTorch: models/qwen3.py, qwen3_5.py, modernbert.py, ultrabert.py, bert.py, siglip.py,
                             #   whisper.py, clap.py, lora.py, tree.py
       onnxruntime/          # ONNX Runtime sessions, execution providers, graph outputs
+      vllm/                 # vLLM pooling runner in process; gathered hidden states
     accel/                  # cpu, cuda, rocm, xpu, mps; kernels.py
     testing/
       fixtures.py           # tiny random-weight packages through each family's writer, and a tiny tokenizer
@@ -192,7 +193,7 @@ so the runtime has one discovery path.
 | Entry-point group | Base class | Built-in |
 | --- | --- | --- |
 | `vllm_srun.families` | `ModelFamily` | `decision3`, `decision2`, `decision1`, `task_heads`, `vela2`, `vela3`, `vela3_d3`, `vela3_pico`, `multimodal_embedding` |
-| `vllm_srun.engines` | `Engine` | `native`, `onnxruntime` |
+| `vllm_srun.engines` | `Engine` | `native`, `onnxruntime`, `vllm` |
 | `vllm_srun.accelerators` | `Accelerator` | `cpu`, `cuda`, `rocm`, `xpu`, `mps` |
 
 Every plugin class has a capability descriptor (`descriptor()`): a family's
@@ -289,7 +290,7 @@ never parses a package format.
 
 ```python
 class Engine(ABC):
-    name: ClassVar[str]                     # "native" | "onnxruntime"
+    name: ClassVar[str]                     # "native" | "onnxruntime" | "vllm"
     def supports(self, spec: ModelSpec, device: DeviceInfo) -> str | None: ...
     def read(self, spec, accelerator, device, options) -> Callable[[], EngineModel]: ...  # host work; returns the device work
     def load(self, spec, accelerator, device, options) -> EngineModel: ...
@@ -326,7 +327,8 @@ The engine defaults to `auto`: a built-in model's preferred engine for the
 placed device class (`BuiltinModel.engines`, set where an interleaved
 measurement shows it faster), else the first registered engine whose
 `supports()` accepts the model on the device, in the order of their
-`auto_priority` (`native` 0), then by name for engines without one. A load
+`auto_priority` (`native` 0), then by name for engines without one; an
+engine with `auto = False` (`vllm`) runs only when named. A load
 that no engine accepts fails with every engine's reason; cards, response meta
 and metrics name the engine chosen. `--engine NAME` pins one.
 
@@ -397,6 +399,7 @@ A served model batches and computes as its engine arguments say (`EngineArgs`,
 | `max_num_seqs` | by device | Most rows one forward holds, across requests: one per question of a decision request, one per input or window otherwise; 1 runs every row alone |
 | `max_num_batched_tokens` | by device, calibrated | Tokens one forward may hold: the sum of its rows (each rounded up to 8) for a model that packs merged rows (`packs_merged_rows`), else its rows times its longest row |
 | `batch_window_ms` | 2.0 | How long the scheduler collects requests after the first, before it plans the queue |
+| `layer_yield_tokens` | 0 (off) | A batch of more tokens than this pauses between its backbone layers and runs the waiting batches expected to finish before it (`scheduler/yielding.py`) |
 | `dtype` | `auto` | The precision the backbone computes in; `auto` is the one the model was published in, except Decision 3.0's FP32 on CPUs without their own BF16 references |
 | `enable_shared_context` | the family's | Shared-context trees for multi-question decision requests; on by default only where the family's records show no accuracy loss (Decision 2.0, and state-once Decision 3.0 packages, whose requests always branch from their state: there it only decides whether whole requests share forwards) |
 
@@ -418,11 +421,15 @@ The batcher (`scheduler/batching.py`) plans the rows of every queued request
 together (`coalesced`), one lane at a time (`LoadedModel.lane`; Decision 3.0:
 text rows and rows that read media), with a token budget per lane
 (`coalesced_token_budget(lane)`). Padded forwards take rows longest first; a
-model that packs merged rows fills forwards in arrival order and counts their
-summed length. The n-th batches of the lanes share one turn (`Batch.sub`): the
-scheduler runs each as its own forward, the one expected to take least first,
-and answers its rows as soon as it ran, so a planning round adds as many turns
-as its busiest lane needs. A row's padding, neighbours and GEMM shapes depend
+model that sets `length_cut_tokens` (Decision 2.0: 2,048) ends one at a row of
+a shorter power-of-two length class once it holds that many padded tokens, so
+the short rows of a busy round stop padding to its longest
+(`docs/records/rocm-mi300x-length-cut.md`). A model that packs merged rows
+fills forwards in arrival order and counts their summed length. The n-th
+batches of the lanes share one turn (`Batch.sub`): the scheduler runs each as
+its own forward, the one expected to take least first, and answers its rows as
+soon as it ran, so a planning round adds as many turns as its busiest lane
+needs. A row's padding, neighbours and GEMM shapes depend
 on the rows beside it, so an answer can move by rounding. A request here is one
 forward, with no later step where it could join others, so the batching window
 is what lets a burst share it. A
@@ -709,6 +716,14 @@ Before any model code runs, the family verifies the package:
   snapshot, loaded parameter counts are checked after loading, and
   `trust_remote_code` is never used: bundled Python (`modeling_*.py`,
   `decision1_*.py`, `vela2_inference.py`) is hashed but never imported.
+- **Verified digests** (`--digest-cache DIR`, default `$VLLM_SRUN_DIGEST_CACHE`,
+  off when unset): `artifacts.sha256_file`, which every family hashes through,
+  reuses a file's recorded SHA-256 while its resolved path, device, inode,
+  size, `mtime_ns` and `ctime_ns` are unchanged. A file changed while it was
+  hashed, or less than 2 s before, is not recorded. Only the digest is reused;
+  every check of it runs as before. A cache directory that can't be created,
+  or a directory or record another user can write, is not used: the runtime
+  warns and hashes the files.
 
 ### 7.3 First-party models
 
@@ -1285,14 +1300,19 @@ so requests that wait for the device share forwards up to the budget instead of
 keeping the batches their arrival formed; a started batch, a job split over
 forwards once one of them ran, and reference forwards keep their plan. Each job
 is answered as soon as its own batches have run. The order of
-forwards never changes a batch's contents, so answers are unchanged. Deadlines
+forwards never changes a batch's contents, so answers are unchanged. With
+`layer_yield_tokens` set, a batch of more tokens than that runs eagerly and
+may pause after each of its backbone layers: it then runs the waiting batches
+expected to finish before it, none of which pauses itself, and continues. Its own forward time, the one its lane's cost learns, excludes that
+work (`scheduler/yielding.py`). Deadlines
 travel with jobs; a job whose deadline passes before its next batch runs, or
 during its last one, is answered `deadline_exceeded` and its remaining batches
 are skipped. A client that disconnects before its answer cancels its jobs the
 same way: they leave the queue at once and stop counting against admission,
 and the request is counted with status 499 in the metrics. A forward stops at
 its next layer (`EngineModel.stop_points`) once every job in it is cancelled or
-past its deadline, so the next request does not wait for it. Admission
+past its deadline, so the next request does not wait for it; a batch run inside
+a pause stops on its own jobs, not the paused forward's. Admission
 bounds, per model, the jobs not yet answered (queued, planned or running) and
 their tokens, and answers 429 at once, for a whole group or none of it. On
 CPU, workers of different models share the process's intra-op thread pool
@@ -1387,7 +1407,8 @@ on a device cannot be interrupted, so on SIGTERM the server waits
 `--shutdown-grace-seconds` (8 s) for the requests and forwards in flight, then
 exits with status 4, logging each forward it abandoned. A model that fails
 to load releases its worker and device memory. A package or golden-answer
-failure is final; any other load failure (no device with enough free memory,
+failure, or a `--max-model-len` above the package's limit, is final; any
+other load failure (no device with enough free memory,
 a download, a busy device) is retried `--load-attempts` times in all (5),
 after `--load-retry-seconds` (5 s) doubling up to 300 s, while the model
 reports `loading` with the reason. An attempt, like the first load, reads the
@@ -1407,11 +1428,18 @@ Section 13.4.
 | --- | --- | --- |
 | `native` | Qwen3, Qwen3.5 (GDN hybrid), ModernBERT, BERT, unmerged LoRA; Omni's SigLIP, Whisper and CLAP towers; hidden states, gathered rows, shared-context trees, state-once branches | Every accelerator |
 | `onnxruntime` (optional: the `onnx` extra, not in the router images) | Package ONNX graphs (heads baked in) and prepared Omni bundles | CPU EP (validated); CUDA EP, ROCm / MIGraphX EPs and the OpenVINO EP when the installed build provides them (unvalidated until recorded) |
+| `vllm` (optional: the `vllm` extra, not in the router images; `auto` never picks it, so name it with `--engine vllm`) | Qwen3 and Qwen3.5 (GDN hybrid) backbones through vLLM's pooling runner, in process; gathered rows of padded text batches | CUDA or ROCm gfx942 with the matching vLLM build |
+
+On one MI300X, `--engine vllm --device rocm:0` matched all three ROCm
+golden answers each for Decision 2.0 Kai and Eos with vLLM 0.35.0+rocm101
+and PyTorch 2.13.0+rocm10.1.0. Eos also needs FLA 0.5.2 for its recorded
+kernel choices. Without it the check reported `unverified` even though
+all three answers matched.
 
 | Accelerator | Status | Kernels |
 | --- | --- | --- |
 | `cpu` | validated | pure-torch references, FP32; on x86, encoder linears through oneDNN's pre-packed FP32 kernel (weights reordered once at load, batch-invariant, within 3.3e-6 of `F.linear`); with `VLLM_SRUN_ZENTORCH` set on AMD EPYC Turin onwards (CPU family 1Ah), zentorch's prepacked FP32 and BF16 linear and `zentorch_sdpa` as approximate kernels for families that consent to those slots on CPUs (vela3-fast: linear, `cpu-zentorch-linear-vela3.md`; Decision 3.0 and Vela 3.0 d3: linear, `cpu-zentorch-d3.md`, and Decision 3.0's BF16 on a class with references naming zentorch, `cpu-zentorch-d3-bf16.md`; no family consents to SDPA yet) |
-| `rocm` | validated (MI300X, MI325X) | BF16 autocast, FLA gated delta, causal-conv1d, exact-shape HIP graphs, bit-exact fused Triton element-wise kernels (gfx942) |
+| `rocm` | validated (MI300X, MI325X) | BF16 autocast, FLA gated delta, causal-conv1d, exact-shape HIP graphs, bit-exact fused Triton element-wise kernels (gfx942; gfx1201, Windows and Linux, `rocm-gfx1201-fused.md`) |
 | `cuda` | validated (H200, A100, Tesla T4; Vela 2.0 0.3B@32 p50 known regression on H200; `docs/records/cuda-*.md`) | the same kernel slots; fused kernels without bit-exact evidence stay off the exact profile (`cuda-fused-kernels.md`); on Ampere and newer with Triton, a consenting family may use them under `max_speed` (Decision 2.0; `cuda-fused-approximate.md`); fused gated-delta prep (`gdn_prep`) needs FLA but does not require causal-conv1d to be installed; optional causal-conv1d is approximate on CUDA, so exact-only/non-consenting models use torch reference even when it is installed; [convolution evidence and released-runtime impact](records/cuda-causal-conv1d-exactness.md); [A/B model comparison](records/cuda-gdn-prep-without-causal-conv1d.md) |
 | `xpu`, `mps` | built-in plugins, **unvalidated** | pure-torch references |
 
@@ -1734,6 +1762,9 @@ layout and refuse every path below with a pointer to `config migrate`.
   loaded by ONNX Runtime without custom operators.
 - Every loaded byte is verified against the manifest or the built-in file
   digests before load; built-in models are pinned by revision and identity.
+  With `--digest-cache` (section 7.2), whoever can write both a package and the
+  cache could change a file unnoticed, so the runtime creates the cache 0700
+  and doesn't use a directory or record that another user can write.
 - Managed runtimes listen only on a UDS inside a 0700 directory; engine mode
   binds `127.0.0.1` unless `--host` says otherwise.
 - Tokens come from the environment or token files, never argv, logs or
@@ -1883,7 +1914,7 @@ hardware, with the records in `docs/records/<workstream>-*`. The techniques:
 
 | Where | Technique | Records |
 | --- | --- | --- |
-| Decision models | exact-shape HIP / CUDA graphs with host-built masks (and, on CUDA only, of Vela 2.0's forest forward), bit-exact fused Triton kernels (FP32 and BF16 streams on gfx942), lean LoRA, shared-context trees (prefix plus GDN state hand-off), cross-request batching, pinned kernel choices, the 2 GiB guard; Decision 1.0 encoders keep one graph set and one reduced copy per layer stack | `rocm-mi325x-*`, `rocm-mi300x-fused.md` (each fast path on and off), `cuda-vela-forest-graphs.md`, `decision1-performance.md`, `vela2-performance.md`, `decision3-graphs.md` |
+| Decision models | exact-shape HIP / CUDA graphs with host-built masks (and, on CUDA only, of Vela 2.0's forest forward), bit-exact fused Triton kernels (FP32 and BF16 streams on gfx942 and gfx1201), lean LoRA, shared-context trees (prefix plus GDN state hand-off), cross-request batching, pinned kernel choices, the 2 GiB guard; Decision 1.0 encoders keep one graph set and one reduced copy per layer stack | `rocm-mi325x-*`, `rocm-mi300x-fused.md` (each fast path on and off), `rocm-gfx1201-fused.md`, `cuda-vela-forest-graphs.md`, `decision1-performance.md`, `vela2-performance.md`, `decision3-graphs.md` |
 | Runtime core | one bundled call per request and process; a bundle's tasks for one model as one job group (one forward for every head reading the same input); per-model content-hash result cache; shortest-expected-finish scheduling that answers each job when its own batches ran and lets short requests run between the windows of a long one (section 9); package files verified in parallel | `router-latency-cpu.md` |
 | Encoders | packed (varlen) attention in length groups; banded local attention for long rows (from 1,024 tokens on CPU, 2,048 on GPU); oneDNN pre-packed FP32 linears on the CPU reference path, batch-invariant as probed at load, so concurrent requests merge without a window; power-of-two LoRA scalings folded into the B factor at load (bit-exact, one kernel less per adapter layer); dynamic cross-request batching (the default); encoder graphs per shape bucket on GPU, replayed only when padding stays small; a fused gfx942 rotary kernel; reduced copies in merged forwards only where the records show no decision changed (CPU `float32-packed` for Decision 1.0 Kai, Lex and Route and the Vela 2.0 0.3B; BF16 and int8 measured and refused elsewhere); Omni's four towers on the CPU's one OpenMP team, with NumPy's OpenBLAS on one thread; per-hardware kernel registry | `vela1-performance.md`, `embed-performance.md`, `decision1-performance.md`, `vela2-performance.md` |
 | Router | parallel signal goroutines with one `/v1/bundle` per request stage and runtime process; a per-deployment result cache; independent deployment/replica workers with a stable CPU thread budget; deadlines and fail-open; pure-Go keyword scoring and model selectors (AVX2 / FMA and NEON dot kernels with a pure-Go fallback) | `router-latency-cpu.md` (historical process layout), `router-latency-rocm.md`, `stores-algorithms.md`, `stores-consumers.md` |
@@ -1898,8 +1929,7 @@ models on gfx942, and the graph-cap and batch-shape bucket measurements
 Later: a serving option for the graph cap (1,024 is 1–5% faster under
 Index-like traffic); kernel choices for other device classes; more
 approximate kernels with their accuracy records; an opt-in deterministic mode
-(every row the same answer in any batch); a `vllm` engine (pooling runner plus the family readouts) and a
-`llamacpp` engine.
+(every row the same answer in any batch); a `llamacpp` engine.
 
 Router `decision` signals ask Choice, Noul and Score questions, which every
 decision family answers, Vela 2.0 included. Set and Span answers are served

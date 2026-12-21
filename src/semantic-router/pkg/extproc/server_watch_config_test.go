@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -122,7 +123,7 @@ func TestConfigWrittenAsTheServerReportsServingIsReloaded(t *testing.T) {
 }
 
 func TestConfigWatchFollowsSymlinkUpdates(t *testing.T) {
-	for _, layout := range []string{"target file", "ancestor link", "dangling link", "link added after startup"} {
+	for _, layout := range []string{"target file", "ancestor link", "dangling link", "link added after startup", "kubelet ConfigMap volume"} {
 		t.Run(layout, func(t *testing.T) {
 			core, events := observer.New(zap.InfoLevel)
 			t.Cleanup(zap.ReplaceGlobals(zap.New(core)))
@@ -154,6 +155,28 @@ func TestConfigWatchFollowsSymlinkUpdates(t *testing.T) {
 				}
 			case "link added after startup":
 				writeWatchedConfig(t, configPath, "A")
+			case "kubelet ConfigMap volume":
+				// kubelet's projection of a ConfigMap directory (configMap.liveReload):
+				// config.yaml -> ..data/config.yaml, ..data -> ..<timestamp>, and an
+				// update writes a new timestamped directory and swaps ..data.
+				revision := 0
+				projectRevision := func(contents string) {
+					revision++
+					dir := filepath.Join(runtimeDir, fmt.Sprintf("..2026_12_10_%02d", revision))
+					if err := os.Mkdir(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					writeWatchedConfig(t, filepath.Join(dir, "config.yaml"), contents)
+					data := filepath.Join(runtimeDir, "..data")
+					if revision == 1 {
+						makeConfigSymlink(t, filepath.Base(dir), data)
+						return
+					}
+					replaceConfigSymlink(t, filepath.Base(dir), data)
+				}
+				projectRevision("A")
+				makeConfigSymlink(t, filepath.Join("..data", "config.yaml"), configPath)
+				advance = projectRevision
 			}
 
 			parseReloadConfigBytes = func(contents []byte, _ string) (*config.RouterConfig, error) {

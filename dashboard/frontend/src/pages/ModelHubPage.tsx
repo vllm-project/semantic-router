@@ -19,6 +19,8 @@ import {
   Button,
   Card,
   DataToolbar,
+  GRID_PAGE_SIZE_OPTIONS,
+  Pager,
   EmptyState,
   FilterPill,
   IconTile,
@@ -35,6 +37,7 @@ import {
   Skeleton,
   StatCard,
   cn,
+  usePagination,
 } from '../ui'
 import { HubLogo, ModelHubSheet, type ModelHubSheetView } from './ModelHubSheet'
 import {
@@ -55,7 +58,6 @@ import {
   type ModelHubSort,
 } from './modelHubSupport'
 
-const PAGE = 24
 const VIEWS: readonly ModelHubSheetView[] = ['overview', 'providers', 'evidence', 'pool']
 const DISTRIBUTION_ICONS = { open_weights: LockOpen, proprietary_api: Cloud, router_recipe: Route }
 
@@ -193,8 +195,11 @@ export default function ModelHubPage() {
   const { catalog, error, loading, ready, source, retry } = useBuiltInModelCatalog()
   const [params, setParams] = useSearchParams()
   const [filters, setFilters] = useState<ModelHubFilters>(MODEL_HUB_DEFAULT_FILTERS)
-  const [limit, setLimit] = useState(PAGE)
   const rows = useMemo(() => modelHubRows(catalog, filters), [catalog, filters])
+  const paged = usePagination(rows, {
+    pageSizeOptions: GRID_PAGE_SIZE_OPTIONS,
+    resetKey: JSON.stringify(filters),
+  })
   const stats = useMemo(() => modelHubStats(catalog), [catalog])
   const creators = useMemo(() => {
     const logos = new Map(
@@ -234,7 +239,6 @@ export default function ModelHubPage() {
     requestedView && VIEWS.includes(requestedView) ? requestedView : 'overview'
   const update = (patch: Partial<ModelHubFilters>) => {
     setFilters((current) => ({ ...current, ...patch }))
-    setLimit(PAGE)
   }
   const open = (id: string, next: ModelHubSheetView = 'overview') =>
     setParams(next === 'overview' ? { model: id } : { model: id, view: next }, {
@@ -415,7 +419,7 @@ export default function ModelHubPage() {
           {rows.length ? (
             <>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                {rows.slice(0, limit).map((row, index) => (
+                {paged.items.map((row, index) => (
                   <ModelCard
                     key={row.model.id}
                     row={row}
@@ -425,14 +429,7 @@ export default function ModelHubPage() {
                   />
                 ))}
               </div>
-              {rows.length > limit ? (
-                <div className="flex justify-center">
-                  <Button variant="outline" onClick={() => setLimit((current) => current + PAGE)}>
-                    Show {Math.min(PAGE, rows.length - limit)} more
-                    <span className="text-subtle-foreground">· {rows.length - limit} left</span>
-                  </Button>
-                </div>
-              ) : null}
+              <Pager {...paged.pagerProps('models')} />
             </>
           ) : (
             <div className={cn('rounded-xl border border-dashed border-border-strong')}>

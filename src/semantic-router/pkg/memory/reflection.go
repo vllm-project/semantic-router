@@ -150,7 +150,7 @@ func (g *ReflectionGate) filterBlocked(memories []*RetrieveResult) []*RetrieveRe
 // At halfLife days old the factor is 0.5; at 0 days it's 1.0.
 func (g *ReflectionGate) applyRecencyDecay(memories []*RetrieveResult, now time.Time) {
 	ln2 := math.Ln2 // 0.693...
-	for _, m := range memories {
+	for i, m := range memories {
 		if m.Memory == nil || m.Memory.CreatedAt.IsZero() {
 			continue
 		}
@@ -159,7 +159,10 @@ func (g *ReflectionGate) applyRecencyDecay(memories []*RetrieveResult, now time.
 			ageDays = 0
 		}
 		factor := math.Exp(-ln2 * ageDays / g.decayHalfLife)
-		m.Score = float32(float64(m.Score) * factor)
+		// Keep the original similarity available to other users of this result.
+		adjusted := *m
+		adjusted.Score = float32(float64(m.Score) * factor)
+		memories[i] = &adjusted
 	}
 }
 

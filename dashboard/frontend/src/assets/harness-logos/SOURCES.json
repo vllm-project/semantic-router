@@ -1,0 +1,54 @@
+{
+  "note": "The marks of the agent harnesses vLLM-SR supports, as the Dashboard shows them. Six come from LobeHub Icons, which the Dashboard bundles as a package; Pi's isn't in it, so its own file is bundled here, byte-identical to its source. Every mark belongs to its owner and is shown only to name the harness; it implies no partnership or endorsement. Retrieved 2026-12-21.",
+  "marks": {
+    "claude_code": {
+      "name": "Claude Code",
+      "file": "@lobehub/icons-static-svg/icons/claudecode-color.svg",
+      "source": "@lobehub/icons-static-svg@1.94.0 (npm, the version package-lock.json pins)",
+      "license": "MIT (lobehub/lobe-icons); the mark is Anthropic's trademark",
+      "sha256": "670b3d8d749d0815ad8f7e62a59d51cb5e2053cb19403f3541a8aed7036a877f"
+    },
+    "codex": {
+      "name": "Codex",
+      "file": "@lobehub/icons-static-svg/icons/codex-color.svg",
+      "source": "@lobehub/icons-static-svg@1.94.0 (npm, the version package-lock.json pins)",
+      "license": "MIT (lobehub/lobe-icons); the mark is OpenAI's trademark",
+      "sha256": "4a2f43ce46b5b6e3722c95088f88d26ef91e6a8c2e598e70642a1c54367386e4"
+    },
+    "opencode": {
+      "name": "OpenCode",
+      "file": "@lobehub/icons-static-svg/icons/opencode.svg",
+      "source": "@lobehub/icons-static-svg@1.94.0 (npm, the version package-lock.json pins)",
+      "license": "MIT (lobehub/lobe-icons); the mark is the OpenCode project's",
+      "sha256": "7cfa6e9d6726f7c9fa26c7d9aef0dfec52d20a137380454340f30f12ccbfd302"
+    },
+    "openclaw": {
+      "name": "OpenClaw",
+      "file": "@lobehub/icons-static-svg/icons/openclaw-color.svg",
+      "source": "@lobehub/icons-static-svg@1.94.0 (npm, the version package-lock.json pins)",
+      "license": "MIT (lobehub/lobe-icons); the mark is the OpenClaw project's",
+      "sha256": "4123c0c75dda5b28e3e0d38075514085bf546178a620776344813c08fa41277c"
+    },
+    "antigravity": {
+      "name": "Antigravity",
+      "file": "@lobehub/icons-static-svg/icons/antigravity-color.svg",
+      "source": "@lobehub/icons-static-svg@1.94.0 (npm, the version package-lock.json pins)",
+      "license": "MIT (lobehub/lobe-icons); the mark is Google's trademark",
+      "sha256": "652128cf55a28bb958563ee372d0bd00208d9e6fd446f523f77aafd811eef8ca"
+    },
+    "deepseek_harness": {
+      "name": "DeepSeek Harness",
+      "file": "@lobehub/icons-static-svg/icons/deepseek-color.svg",
+      "source": "@lobehub/icons-static-svg@1.94.0 (npm, the version package-lock.json pins); DeepSeek Harness has no mark of its own (github.com/deepseek-ai/deepseek-harness), so it shows its maker's",
+      "license": "MIT (lobehub/lobe-icons); the mark is DeepSeek's trademark",
+      "sha256": "deba5f98a5c1796e20fcac3149bcd7eb8a32f0bdd04d048819400b1f28bd1439"
+    },
+    "pi": {
+      "name": "Pi",
+      "file": "pi-logo.svg",
+      "source": "https://github.com/earendil-works/pi/blob/28a6bc4156470f36fe8e24b520aa355fceb010b3/apps/p4-mac/App/AppIcon.icon/Assets/pi-logo.svg (the project's own mark)",
+      "license": "MIT (the earendil-works/pi repository); the mark is the Pi project's",
+      "sha256": "6d88e263d766447efcdb9b21ed64725310f72e79dca009b49859e2c7a0161de1"
+    }
+  }
+}

@@ -1,0 +1,3 @@
+# PyYAML for recipes/tools (compose.py, build.py); the CLI's dependencies, pinned as for the docs build, for
+# recipes/tools/connect_matrix.py, which reads src/vllm-sr in place.
+-r ../../tools/docs/requirements.txt

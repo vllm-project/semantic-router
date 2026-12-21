@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,8 +94,8 @@ func (l *LocalLimiter) reserve(ctx Context, modelsOnly bool) (*Decision, []quota
 	l.pruneExpired(now)
 	decision := &Decision{Allowed: true, Remaining: -1, Limit: -1, Provider: l.Name()}
 	var charges []quotaCharge
-	consume := func(rule *Rule, kind string, limit, cost int64) bool {
-		key := l.bucketKey(rule.Name, ctx.UserID, quotaModel(rule, ctx), kind)
+	consume := func(ruleIndex int, rule *Rule, kind string, limit, cost int64) bool {
+		key := l.bucketKey(ruleIndex, rule.Name, ctx.UserID, quotaModel(rule, ctx), kind)
 		b := l.lockedBucket(key, limit, rule.Unit)
 		allowed, remaining, resetAt := b.tryConsume(cost, now)
 		b.mu.Unlock()
@@ -125,10 +126,10 @@ func (l *LocalLimiter) reserve(ctx Context, modelsOnly bool) (*Decision, []quota
 		if !l.ruleMatches(rule, ctx) || modelsOnly && !modelRule(rule) {
 			continue
 		}
-		if rule.RequestsPerUnit > 0 && !consume(rule, "rpm", int64(rule.RequestsPerUnit), 1) {
+		if rule.RequestsPerUnit > 0 && !consume(i, rule, "rpm", int64(rule.RequestsPerUnit), 1) {
 			return decision, nil
 		}
-		if rule.TokensPerUnit > 0 && !consume(rule, "tpm", int64(rule.TokensPerUnit), int64(max(0, ctx.TokenCount))) {
+		if rule.TokensPerUnit > 0 && !consume(i, rule, "tpm", int64(rule.TokensPerUnit), int64(max(0, ctx.TokenCount))) {
 			return decision, nil
 		}
 	}
@@ -152,7 +153,7 @@ func (l *LocalLimiter) Report(ctx Context, usage TokenUsage) error {
 			continue
 		}
 
-		key := l.bucketKey(rule.Name, ctx.UserID, quotaModel(rule, ctx), "tpm")
+		key := l.bucketKey(i, rule.Name, ctx.UserID, quotaModel(rule, ctx), "tpm")
 
 		// The Check() already consumed estimated input tokens.
 		// Now add the output tokens (the part we didn't know during Check).
@@ -201,8 +202,8 @@ func quotaModel(rule *Rule, ctx Context) string {
 	return ctx.Model
 }
 
-func (l *LocalLimiter) bucketKey(ruleName, userID, model, kind string) string {
-	return strings.Join([]string{ruleName, userID, model, kind}, "|")
+func (l *LocalLimiter) bucketKey(ruleIndex int, ruleName, userID, model, kind string) string {
+	return strings.Join([]string{strconv.Itoa(ruleIndex), ruleName, userID, model, kind}, "|")
 }
 
 func (l *LocalLimiter) getOrCreateBucket(key string, limit int64, unit time.Duration) *bucket {
@@ -256,13 +257,13 @@ func (b *bucket) tryConsume(cost int64, now time.Time) (bool, int64, time.Time) 
 		b.windowEnd = now.Add(b.unit)
 	}
 
-	remaining := b.limit - b.count
+	remaining := max(0, b.limit-b.count)
 	if cost > remaining {
 		return false, remaining, b.windowEnd
 	}
 
 	b.count += cost
-	return true, b.limit - b.count, b.windowEnd
+	return true, remaining - cost, b.windowEnd
 }
 
 // consumeOnly decrements the bucket, whose lock the caller holds, without

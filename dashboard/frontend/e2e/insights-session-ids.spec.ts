@@ -8,6 +8,7 @@ import { mockAuthenticatedAppShell } from './support/auth'
 const RAW = 'ses_e0e5a17c2YCOSIf'
 const SCOPED = `key_3fa9c2:${RAW}`
 const OTHER = `key_77b104:${RAW}`
+const BETA = 'ses_beta'
 const FLASH = 'deepseek/deepseek-v4.1-flash'
 const QWEN = 'qwen/qwen3.8-27b'
 const REPLAYS = '**/api/router/api/v1/observability/replays'
@@ -47,6 +48,7 @@ const runOf = (session_id: string, session_name: string) => ({
 })
 const RUN = runOf(SCOPED, 'Find file mentioning release codename')
 const OTHER_RUN = runOf(OTHER, 'Rename the billing queue')
+const BETA_RUN = runOf(`key_3fa9c2:${BETA}`, 'Review the retry policy')
 
 const call = (index: number, fields: Record<string, unknown> = {}) => ({
   record_id: `call-${index}`,
@@ -131,10 +133,9 @@ const aggregateOf = (count: number) => ({
   available_models: [FLASH],
 })
 
-async function setup(page: Page, { shared = false }: { shared?: boolean } = {}) {
+async function setup(page: Page, sessions = [RUN]) {
   await mockAuthenticatedAppShell(page)
   const seen = { aggregates: [] as URLSearchParams[], runs: [] as URLSearchParams[] }
-  const sessions = shared ? [RUN, OTHER_RUN] : [RUN]
   await page.route(/\/api\/router\/api\/v1\/observability\/replays(\?|$)/, (route) => {
     const query = new URL(route.request().url()).searchParams
     const data = query.get('session_id') === SCOPED ? records : []
@@ -197,7 +198,7 @@ test('the summary counts what a session filter by the harness id lists', async (
   const summary = page.getByRole('region', { name: 'Requests summary' })
   await expect(summary).toContainText('5 completed')
   await expect(summary).toContainText('23.8K')
-  const sessions = page.getByRole('region', { name: 'Sessions' })
+  const sessions = page.getByRole('region', { name: 'Requests by session' })
   await expect(sessions.locator(`[data-session="${SCOPED}"]`)).toContainText(
     'Find file mentioning release codename',
   )
@@ -207,11 +208,11 @@ test('the summary counts what a session filter by the harness id lists', async (
   expect(seen.runs.some((query) => query.get('session_id') === SCOPED)).toBe(true)
   await expect(page.locator('body')).not.toContainText('key_')
 
-  await page.getByRole('radio', { name: 'Requests' }).click()
+  await page.getByRole('radio', { name: 'List' }).click()
   await expect(page.getByText('1–5 of 5 requests')).toBeVisible()
   await expect(summary).toContainText('5 completed')
 
-  await page.getByRole('button', { name: 'Open run' }).click()
+  await page.getByRole('button', { name: 'Open session' }).click()
   await expect(page).toHaveURL(new RegExp(`/observe/runs\\?session=${RAW}$`))
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
     'Find file mentioning release codename',
@@ -237,10 +238,10 @@ test('a run opens by the id its harness shows, and copies that id', async ({ pag
   await expect(page.getByRole('region', { name: 'Requests summary' })).toContainText('5 completed')
 })
 
-test('a harness id two keys chose opens the newest session and offers the other', async ({
-  page,
-}) => {
-  await setup(page, { shared: true })
+const isBetaLookup = (url: URL) =>
+  url.pathname.endsWith('/replays/runs') && url.searchParams.get('search') === BETA
+
+async function checkSessionSwitch(page: Page, lookupStatus: number, expectedId: string) {
   await page.goto(`/observe/runs?session=${RAW}`)
 
   const title = page.getByRole('heading', { level: 1 })
@@ -250,6 +251,38 @@ test('a harness id two keys chose opens the newest session and offers the other'
   await expect(title).toContainText('Rename the billing queue')
   await expect(page).toHaveURL(new RegExp(`/observe/runs\\?session=${RAW}$`))
   await expect(page.locator('body')).not.toContainText('key_')
+
+  // Change the query without remounting the run page.
+  const [lookup] = await Promise.all([
+    page.waitForResponse((response) => isBetaLookup(new URL(response.url()))),
+    page.evaluate((session) => {
+      history.pushState({}, '', `?session=${session}`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }, BETA),
+  ])
+  expect(lookup.status()).toBe(lookupStatus)
+  await expect(title).toContainText(BETA_RUN.session_name)
+  await expect(page.getByRole('button', { name: '2 sessions use this id' })).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(`/observe/runs\\?session=${BETA}$`))
+
+  const [refresh] = await Promise.all([
+    page.waitForRequest(`${REPLAYS}/run?*`),
+    page.getByRole('button', { name: 'Refresh', exact: true }).click(),
+  ])
+  expect(new URL(refresh.url()).searchParams.get('session_id')).toBe(expectedId)
+}
+
+test('a choice between two sessions sharing an id stays with that id', async ({ page }) => {
+  await setup(page, [RUN, OTHER_RUN, BETA_RUN])
+  await checkSessionSwitch(page, 200, BETA_RUN.session_id)
+})
+
+test('a failed lookup after a choice falls back to the new harness id', async ({ page }) => {
+  await setup(page, [RUN, OTHER_RUN, { ...BETA_RUN, session_id: BETA }])
+  await page.route(isBetaLookup, (route) =>
+    route.fulfill({ status: 503, json: { error: 'lookup failed' } }),
+  )
+  await checkSessionSwitch(page, 503, BETA)
 })
 
 test('the call card keeps Routing beside Usage and Outcome', async ({ page }, info) => {

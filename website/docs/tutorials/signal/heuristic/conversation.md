@@ -82,6 +82,9 @@ recipes:
 | `flow_tool_state` | — | Returns 1 only when the request ends with a Router Flow tool result carrying resumable workflow state. Historical Flow tool results do not match. |
 | `invalid_tool_call` | — | Counts tool calls in the last assistant message whose arguments miss a required property of the named tool's schema, or are not a JSON object at all. |
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
+| `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
+| `interrupted_turn` | — | Returns 1 when the user stopped the assistant since it last spoke, as the harness marks it in the conversation. |
+| `repeated_instruction` | — | Returns 1 when the current user instruction repeats the instruction before it. |
 | `turn_index` | — | Zero-based user turn index within the session. Tool continuations (tool results, including tool-result text the client sent as user content) are grouped with the user message that started them, matching the router-replay turn semantics. Resolves to 0 when no user history is visible. |
 | `session_history_tokens` | — | Estimated token size of the conversation history the request carries, excluding the current user message. Resolves to 0 when no history is visible. |
 
@@ -242,6 +245,83 @@ under `signals.conversation` and the count under `signal_values`, as
 `conversation:repeated_tool_failures`, and `x-vsr-trace` lists
 `conversation:repeated_tool_failures` under `signals` for a caller allowed to
 see it.
+
+## Read How the Turn Is Going
+
+Three more sources say how an agent's work is going, from the conversation the
+client resends: whether its test runs fail, whether the user stopped it, and
+whether the user sent the same instruction again. Like `failed_tool_result`
+they need no session state and read the same on every replica.
+
+```yaml
+recipes:
+  - name: agent
+    signals:
+      conversation:
+        - name: failing_tests
+          description: A test run of the current turn failed.
+          feature:
+            type: count
+            source:
+              type: failed_test_result
+          predicate:
+            gte: 1
+        - name: interrupted
+          description: The user stopped the assistant since it last spoke.
+          feature:
+            type: exists
+            source:
+              type: interrupted_turn
+        - name: repeated_instruction
+          description: The current instruction repeats the previous one.
+          feature:
+            type: exists
+            source:
+              type: repeated_instruction
+```
+
+**What counts as a test run.** A tool result is a test run when one of its
+last 40 lines is the summary a test runner ends its output with, in the
+runner's own format:
+
+| Runner | Fails on | Passes on |
+| --- | --- | --- |
+| pytest | `=== 1 failed, 2 passed in 0.12s ===`, or the same counts bare under `-q`, with any failure or error | the same line with passes and no failure or error |
+| Python unittest | `FAILED (failures=N)` or `FAILED (errors=N)` below `Ran N tests in Xs` | `OK` below `Ran N tests in Xs` |
+| go test | `--- FAIL: TestName (0.00s)`, or `FAIL <package> <time>` or `FAIL <package> [build failed]` | `ok <package> <time>` with no failing line |
+| Jest | `Tests: 1 failed, 5 passed, 6 total` | `Tests: 6 passed, 6 total` |
+| Vitest | `Tests 2 failed \| 10 passed (12)` | `Tests 12 passed (12)` |
+| cargo test | `test result: FAILED. ...` | `test result: ok. ...` |
+
+The last summary in the result wins, so a run that fails and then passes on
+a retry passes. Output that only mentions failures, such as a log line or a
+task description, is no summary, and a bare `FAIL` line is not go's. The text
+is read whatever the tool, so a CI log an agent fetches counts when it ends
+with a runner's summary. The count runs over the test runs of the current user
+turn: a failing run adds one, a passing run resets it to zero, a result with
+no summary changes nothing, and a user message that is not sent with tool
+results starts a new turn at zero.
+
+**Interrupts.** Claude Code writes `[Request interrupted by user]`, or
+`[Request interrupted by user for tool use]`, as user text when the user stops
+the assistant. `interrupted_turn` is 1 from that marker until the assistant's
+next message, so it describes the instruction the user writes next, and its
+tool loop no longer reads it.
+
+**Repeated instructions.** `repeated_instruction` compares the current user
+instruction with the one before it, ignoring case, spacing and punctuation.
+User text sent with tool results continues the turn and is no instruction,
+and neither is an interrupt marker. It holds through the instruction's tool
+loop. A reworded instruction is not a repeat; to read those, ask the decision
+model, as the `feedback` question in
+[`config/fragments/signal/systemone/feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml)
+does.
+
+The classify API reads Chat Completions messages the same way, so a preview
+reports the same three values as live routing for a Chat request. The replay
+record lists each value under `signal_values`, as
+`conversation:failing_tests` for the example above. See
+[`config/fragments/signal/conversation/turn-outcome.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/conversation/turn-outcome.yaml).
 
 ## Dependencies and Limitations
 

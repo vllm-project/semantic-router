@@ -373,7 +373,8 @@ func hybridRerankCandidates(candidates []*RetrieveResult, opts RetrieveOptions) 
 	keyToCandidate := make(map[string]*RetrieveResult, len(candidates))
 
 	for i, c := range candidates {
-		key := fmt.Sprintf("_mem_%d", i)
+		// Sort ties by memory ID. Keep duplicate hits distinct without changing ID prefix order.
+		key := fmt.Sprintf("%s\x00%d", c.Memory.ID, i)
 		pseudoChunks[key] = vectorstore.EmbeddedChunk{ID: key, Content: c.Memory.Content}
 		vectorScores[key] = float64(c.Score)
 		keyToCandidate[key] = c

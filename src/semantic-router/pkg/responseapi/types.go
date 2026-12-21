@@ -166,6 +166,9 @@ type InputItem struct {
 	// The canonical codec validates their shape before storage and on replay.
 	Result json.RawMessage `json:"result,omitempty"`
 
+	// Action is what a hosted tool's call did, such as a web search's query.
+	Action json.RawMessage `json:"action,omitempty"`
+
 	// Status of the item
 	Status string `json:"status,omitempty"`
 }
@@ -191,6 +194,9 @@ type OutputItem struct {
 
 	// Preserve the generated-image payload across public object reads.
 	Result json.RawMessage `json:"result,omitempty"`
+
+	// Action is what a hosted tool's call did, such as a web search's query.
+	Action json.RawMessage `json:"action,omitempty"`
 
 	// Status of the output item
 	Status string `json:"status,omitempty"`
