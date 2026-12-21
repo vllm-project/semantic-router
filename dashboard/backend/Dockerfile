@@ -134,6 +134,15 @@ RUN PROJECT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' /app/src/vllm-sr/pypr
       -ldflags="-w -s -X github.com/vllm-project/semantic-router/dashboard/backend/handlers.dashboardStatusVersion=${RESOLVED_DASHBOARD_VERSION}" \
       -o /app/dashboard-backend main.go
 
+# The routing recipes and the catalog resources their composer reads, staged
+# as the CLI's wheel carries them, for the recipe setup's describe and compose.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm AS recipe-assets
+WORKDIR /repo
+COPY tools/release/stage_recipe_assets.py tools/release/
+COPY recipes/ recipes/
+COPY config/catalog/resources/ config/catalog/resources/
+RUN python3 tools/release/stage_recipe_assets.py
+
 # Stage 3: Final runtime image
 FROM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm
 ARG VLLM_SR_SOURCE_REVISION
@@ -167,6 +176,7 @@ COPY --chmod=0444 src/vllm-sr/pyproject.toml /app/pyproject.toml
 COPY src/vllm-sr/cli/ /app/cli/
 COPY src/semantic-router/pkg/configschema/router-config-v0.5.schema.json /app/cli/config_schema/router-config-v0.5.schema.json
 COPY config/recipes/built-in/ /app/cli/model_assets/
+COPY --from=recipe-assets /repo/src/vllm-sr/cli/recipe_assets/ /app/cli/recipe_assets/
 COPY config/fragments/algorithm/selection/latency-aware.yaml /app/cli/proposal_assets/fragments/algorithm/selection/latency-aware.yaml
 COPY src/vllm-sr/start-dashboard.sh /app/start-dashboard.sh
 COPY src/vllm-sr/cli/templates/tools_db.json /app/config/tools_db.json
@@ -206,6 +216,11 @@ RUN groupadd --gid 65532 nonroot && \
 # unreadable package data.
 RUN cd /tmp && gosu nonroot python3 -m cli.model_catalog_export >/dev/null
 RUN cd /tmp && gosu nonroot python3 -m cli.builtin_recipes_json list >/dev/null
+# Without its catalog the composer describes models without their facts, so
+# check for a context window.
+RUN cd /tmp && echo '{"selection": {"recipe": "software-engineering"}}' | \
+    gosu nonroot python3 -m cli.recipe_setup_json describe | \
+    python3 -c 'import json, sys; groups = json.load(sys.stdin)["groups"]; sys.exit(0 if any(p.get("facts", {}).get("context_window_size") for g in groups for p in g["positions"]) else "the recipe setup found no model catalog")'
 # This directory contains only bundled public ToolsDB and knowledge-base
 # assets at build time. Keep them readable under a restrictive build context
 # umask without changing mounted runtime configuration or user state.

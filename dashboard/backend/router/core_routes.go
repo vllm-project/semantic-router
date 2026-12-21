@@ -34,6 +34,7 @@ func registerCoreRoutes(mux routeRegistrar, cfg *config.Config, setupResolver *s
 	}
 	store := selectedRecipeStore(cfg, []*recipe.Store{options.recipeStore})
 	registerHealthAndSetupRoutes(mux, cfg, setupResolver)
+	registerRecipeSetupRoutes(mux, cfg, setupResolver, store)
 	registerConfigRoutes(mux, cfg, configRouteOptions{
 		credentialStore:          store,
 		modelVerificationAuditor: options.modelVerificationAuditor,

@@ -1,4 +1,5 @@
 import type { RouterConfigWarning } from '../utils/configSaveWarnings';
+import type { RecipeSetupSelection } from './recipeSetup';
 
 export interface SetupState {
   setupMode: boolean;
@@ -8,6 +9,8 @@ export interface SetupState {
   hasModels: boolean;
   hasDecisions: boolean;
   canActivate: boolean;
+  /** The recipe `vllm-sr serve --recipe` started, while its models are set up. */
+  recipe?: RecipeSetupSelection;
 }
 
 export interface SetupValidateResponse {

@@ -43,6 +43,12 @@ An empty local workspace starts the Dashboard in setup mode. Use it to bind
 model endpoints, choose a baseline policy, preview the result, and activate a
 complete config; the waiting `vllm-sr serve` then starts the Router from it.
 
+`vllm-sr serve --recipe <id|link>` starts the Dashboard in a recipe's setup
+instead. The Router already serves the recipe with placeholder models. There
+you connect your providers, bind and test a model for each level, preview
+routing, and activate with a hot reload. See
+[Start from a recipe](installation.md#start-from-a-recipe).
+
 After activation, open **Models → Backend models** to connect physical Chat
 backends. **Routing → Recipes** has three tabs:
 

@@ -131,9 +131,9 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:agnesai
     monogram: A
-    monochrome: false
+    monochrome: true
   conformance:
     status: unverified
   models: []
@@ -158,7 +158,7 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:aionlabs
     monogram: Ai
     monochrome: true
   conformance:
@@ -421,7 +421,7 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:apodex
     monogram: A
     monochrome: false
   conformance:
@@ -454,9 +454,9 @@ providers:
     prefix: ''
     injected_header: x-user-azure-openai-key
   presentation:
-    logo: package:openai
+    logo: package:azure
     monogram: Az
-    monochrome: true
+    monochrome: false
     featured: true
   conformance:
     status: fixture_verified
@@ -648,7 +648,7 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:baseten
     monogram: B
     monochrome: true
   conformance:
@@ -898,7 +898,7 @@ providers:
     prefix: Bearer
     injected_header: x-user-bedrock-key
   presentation:
-    logo: monogram
+    logo: package:bedrock
     monogram: AWS
     monochrome: false
     featured: false
@@ -926,9 +926,9 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:celeris
     monogram: C
-    monochrome: false
+    monochrome: true
   conformance:
     status: unverified
   models: []
@@ -970,7 +970,7 @@ providers:
     prefix: Bearer
     injected_header: x-user-cloudflare-workers-ai-key
   presentation:
-    logo: monogram
+    logo: package:cloudflare
     monogram: Cf
     monochrome: false
   conformance:
@@ -1072,7 +1072,7 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:compactifai
     monogram: MV
     monochrome: false
   conformance:
@@ -1354,7 +1354,7 @@ providers:
     header: ''
     prefix: ''
   presentation:
-    logo: url:https://www.docker.com/wp-content/uploads/2022/03/Moby-logo.png
+    logo: package:docker
     monogram: D
     monochrome: false
     featured: true
@@ -1735,9 +1735,9 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:inception
     monogram: I
-    monochrome: false
+    monochrome: true
   conformance:
     status: unverified
   models: []
@@ -1757,9 +1757,9 @@ providers:
     header: ''
     prefix: ''
   presentation:
-    logo: public:/img/amd-logo.svg
+    logo: package:lemonade
     monogram: L
-    monochrome: true
+    monochrome: false
   conformance:
     status: unverified
 - id: lm-studio
@@ -1803,7 +1803,7 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:longcat
     monogram: LC
     monochrome: true
   conformance:
@@ -3368,9 +3368,9 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:reflection
     monogram: R
-    monochrome: true
+    monochrome: false
   conformance:
     status: unverified
   models:
@@ -3401,9 +3401,9 @@ providers:
     header: X-Api-Key
     prefix: ''
   presentation:
-    logo: monogram
+    logo: package:reka
     monogram: R
-    monochrome: true
+    monochrome: false
   conformance:
     status: unverified
   models: []
@@ -3431,9 +3431,9 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:sakana
     monogram: S
-    monochrome: true
+    monochrome: false
   conformance:
     status: unverified
   models: []
@@ -3476,7 +3476,7 @@ providers:
     header: api-subscription-key
     prefix: ''
   presentation:
-    logo: monogram
+    logo: package:sarvam
     monogram: S
     monochrome: false
   conformance:
@@ -3501,7 +3501,7 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: url:https://raw.githubusercontent.com/sgl-project/sgl-docs/main/favicon.png
+    logo: package:sglang
     monogram: S
     monochrome: false
     featured: true
@@ -3694,9 +3694,9 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:snowflake
     monogram: SF
-    monochrome: true
+    monochrome: false
   conformance:
     status: fixture_verified
     verified_at: '2026-09-20'
@@ -3940,7 +3940,7 @@ providers:
     prefix: Bearer
     injected_header: x-user-vertex-ai-key
   presentation:
-    logo: package:gemini
+    logo: package:vertexai
     monogram: V
     monochrome: false
     featured: true
@@ -5166,9 +5166,9 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: package:bytedance
+    logo: package:volcengine
     monogram: S
-    monochrome: true
+    monochrome: false
     featured: true
   conformance:
     status: unverified
@@ -5224,7 +5224,7 @@ providers:
     header: Authorization
     prefix: Bearer
   presentation:
-    logo: monogram
+    logo: package:writer
     monogram: W
     monochrome: true
   conformance:
