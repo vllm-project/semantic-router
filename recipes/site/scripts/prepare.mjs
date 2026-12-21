@@ -69,9 +69,14 @@ for (const p of content.providers) {
 }
 
 // A recipe's old ids: Netlify answers their links with a 301 to the recipe's page, keeping the
-// query; the page at the old path does the same on any static server.
-const redirects = content.recipes.flatMap((r) => r.aliases.flatMap((a) => [`/r/${a} /r/${r.id}/ 301!`, `/r/${a}/* /r/${r.id}/ 301!`]));
+// query, and their config download with the new one; the page at the old path does the same on
+// any static server.
+const redirects = content.recipes.flatMap((r) => r.aliases.flatMap((a) => [
+  `/r/${a} /r/${r.id}/ 301!`,
+  `/r/${a}/* /r/${r.id}/ 301!`,
+  `/configs/${a}.yaml /configs/${r.id}.yaml 301!`,
+]));
 fs.writeFileSync(path.join(site, "public/_redirects"), redirects.length ? `${redirects.join("\n")}\n` : "");
 
 const index = renderConfigs(path.join(site, "public/configs"), { defaultsOnly: true });
-console.log(`prepared ${BRAND_FILES.length} brand files, ${content.providers.length} provider logos, ${redirects.length / 2} redirects and ${index.length} default configs from ${recipesRoot()}`);
+console.log(`prepared ${BRAND_FILES.length} brand files, ${content.providers.length} provider logos, ${redirects.length} redirects and ${index.length} default configs from ${recipesRoot()}`);

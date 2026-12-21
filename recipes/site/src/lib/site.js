@@ -12,11 +12,6 @@ export const SITE = {
 
 export const OG_IMAGE = { url: "/brand/vllm-sr-logo.social.png", width: 2802, height: 1320, alt: "vLLM Semantic Router" };
 
-// decision-3 -> Decision 3, vela-3 -> Vela 3.
-export function familyTitle(id) {
-  return String(id || "").split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-}
-
 export const THEME_KEY = "vsr-recipes-theme";
 // The system's theme unless the reader chose one, applied before the first paint.
 export const THEME_SCRIPT = `try{var t=localStorage.getItem("${THEME_KEY}");if(t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("dark")}catch(e){}`;

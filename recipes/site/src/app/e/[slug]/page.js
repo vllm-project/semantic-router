@@ -5,7 +5,7 @@ import { loadContent } from "@/lib/content";
 import { engineData } from "@/lib/builder-data";
 import { modelTree } from "@/lib/catalog";
 import { engineSelection } from "@/lib/selection";
-import { OG_IMAGE, SITE, familyTitle } from "@/lib/site";
+import { OG_IMAGE, SITE } from "@/lib/site";
 import { Badge } from "@/components/ui";
 import { EngineBuilder } from "@/components/EngineBuilder";
 import { ModelSidebar } from "@/components/CategorySidebar";
@@ -62,7 +62,7 @@ export default async function EngineRecipePage({ params }) {
           <div className="flex items-start gap-4">
             <ProviderMark provider={dm.provider} size={44} className="mt-0.5" />
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Decision model · {familyTitle(dm.family)}</p>
+              <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Decision model · {dm.familyTitle}</p>
               <h1 className="text-2xl sm:text-[32px] font-semibold tracking-tight font-mono break-all leading-tight">
                 {org && <span className="text-muted-foreground font-normal">{org}/</span>}{name}
               </h1>

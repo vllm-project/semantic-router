@@ -5,7 +5,6 @@ import Link from "next/link";
 import { ArrowRight, Search, Sparkles, X } from "lucide-react";
 import { Badge, Chip, StateIcon } from "@/components/ui";
 import { ProviderMark } from "@/components/Logo";
-import { familyTitle } from "@/lib/site";
 
 // Sizes by parameter count, smallest first.
 export const SIZES = [
@@ -94,7 +93,7 @@ export function EngineHub({ catalog }) {
                   <ProviderMark provider={p} size={32} />
                   <span className="min-w-0 flex-1">
                     <span className="block font-semibold text-[14px] truncate">{p.name}</span>
-                    <span className="block text-[12px] text-muted-foreground truncate">{p.families.map(familyTitle).join(" · ")}</span>
+                    <span className="block text-[12px] text-muted-foreground truncate">{p.families.map((f) => f.title).join(" · ")}</span>
                   </span>
                   <span className="text-[13px] font-semibold tabular-nums">{p.models}</span>
                 </button>
@@ -166,7 +165,7 @@ export function EngineHub({ catalog }) {
             </FacetRow>
           )}
           <FacetRow id="f-family" label="Family">
-            {catalog.families.map((f) => <Chip key={f} active={state.family === f} count={count("family", f)} onClick={() => toggle("family", f)}>{familyTitle(f)}</Chip>)}
+            {catalog.families.map((f) => <Chip key={f.id} active={state.family === f.id} count={count("family", f.id)} onClick={() => toggle("family", f.id)}>{f.title}</Chip>)}
           </FacetRow>
           <FacetRow id="f-size" label="Size">
             {SIZES.map((s) => <Chip key={s.id} active={state.size === s.id} count={count("size", s.id)} onClick={() => toggle("size", s.id)}>{s.title}</Chip>)}
@@ -206,7 +205,7 @@ export function EngineHub({ catalog }) {
                   <div className="mt-auto flex flex-wrap gap-1.5">
                     {m.parameters && <Badge className="font-mono">{m.parameters}</Badge>}
                     {m.memoryGib && <Badge className="font-mono">{m.memoryGib} GiB</Badge>}
-                    <Badge>{familyTitle(m.family)}</Badge>
+                    <Badge>{m.familyTitle}</Badge>
                     {m.modalities.filter((x) => x !== "text").map((x) => <Badge key={x}>{x}</Badge>)}
                     {m.spans === true && <Badge>spans</Badge>}
                   </div>

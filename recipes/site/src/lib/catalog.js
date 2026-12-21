@@ -92,6 +92,7 @@ export function engineCatalog(content) {
     slug: dm.slug,
     title: dm.title,
     family: dm.family,
+    familyTitle: dm.familyTitle,
     provider: dm.provider,
     description: dm.description,
     parameters: dm.parameters,
@@ -111,23 +112,21 @@ export function engineCatalog(content) {
       models: models.filter((m) => m.judgments.includes(j.id)).length,
     })),
     platforms: content.taxonomy.platforms.map((p) => ({ id: p.id, title: p.title })),
-    families: [...new Set(models.map((m) => m.family))],
+    families: content.providers.flatMap((p) => p.families),
     modalities: MODALITY_ORDER.filter((m) => models.some((x) => x.modalities.includes(m))),
   };
 }
 
 // Engine mode's sidebar: providers, their families, and each family's models, smallest first.
 export function modelTree(content) {
-  const familyTitle = (id) => String(id || "").split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
   return content.providers.map((p) => {
     const mine = content.decisionModels.filter((dm) => dm.provider.id === p.id);
     return {
       ...p,
       models: mine.map((dm) => ({ slug: dm.slug })),
       families: p.families.map((f) => ({
-        id: f,
-        title: familyTitle(f),
-        models: mine.filter((dm) => dm.family === f)
+        ...f,
+        models: mine.filter((dm) => dm.family === f.id)
           .sort((a, b) => (a.parameterCount || 0) - (b.parameterCount || 0))
           .map((dm) => ({ slug: dm.slug, parameters: dm.parameters })),
       })),

@@ -103,8 +103,14 @@ function taxonomyOf(t) {
     questionTypes: t.question_types || [],
     modalities: t.modalities || [],
     routerHarnesses: t.router_harnesses || [],
+    // decision-3 -> "Decision 3.x": the taxonomy's titles, else the id in words.
+    families: Object.fromEntries((t.decision_model_families || []).map((f) => [f.id, f.title || f.id])),
     support: contractOf(t),
   };
+}
+
+function wordsOf(id) {
+  return String(id || "").split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
 // The recipe's example prompts per decision (each probe's variants, on the decision it expects),
@@ -126,9 +132,9 @@ function examples(dir) {
   return { counts, prompt: pick?.text || null };
 }
 
-// A recipe's probe scores per decision model, from the shapes recipes/ may record them in:
-// {<model>: {passed, total, date, platform}}, {<model>: "19/23"} or [{model, passed, total, ...}].
-// Keys are model ids (vllm-sr/<slug>) or slugs.
+// A recipe's probe scores per decision model (routing/<id>/probe-scores.yaml's `scores`): passed of
+// total with the run's platform, date and record, or why the model wasn't run. Keys are model ids
+// (vllm-sr/<slug>) or slugs; "19/23" and a list of {model, passed, total} read too.
 export function probeScores(raw) {
   const entries = Array.isArray(raw) ? raw.map((e) => [e.model || e.decision_model || e.id, e]) : Object.entries(raw || {});
   const out = {};
@@ -144,7 +150,8 @@ export function probeScores(raw) {
       total: typeof total === "number" ? total : null,
       date: v.date || v.run || v.recorded || v.run_date || null,
       platform: v.platform || null,
-      note: v.note || v.reason || null,
+      record: v.record || null,
+      notRun: v.not_run || null,
     };
   }
   return out;
@@ -180,7 +187,7 @@ function routingRecipe(dir, root) {
       defaults: typeof dm.default === "object" && dm.default ? dm.default : dm.defaults || null,
       supported: dm.validated || dm.supported || [],
       judgment: dm.judgment || null,
-      scores: probeScores(dm.probes || dm.scores || dm.probe_scores || r.probe_scores),
+      scores: probeScores(readYaml(path.join(dir, "probe-scores.yaml")).scores || dm.probes || dm.scores || r.probe_scores),
     },
     category: r.category || null,
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
@@ -241,16 +248,18 @@ function providerOf(r, file) {
   return { id, name, logo, logoUrl, homepage: p.homepage || null };
 }
 
-function decisionModel(file, root, generated) {
+function decisionModel(file, root, generated, families) {
   const r = readYaml(file);
   const meta = r.meta || {};
   const model = r.model || {};
   const facts = generated[meta.slug] || {};
+  const family = model.family || r.family || path.basename(path.dirname(file));
   return {
     id: model.model_id || `vllm-sr/${meta.slug}`,
     slug: meta.slug || path.basename(file).replace(/\.ya?ml$/, ""),
     provider: providerOf(r, file),
-    family: model.family || r.family || path.basename(path.dirname(file)),
+    family,
+    familyTitle: families[family] || wordsOf(family),
     title: meta.title || meta.slug,
     description: meta.description || "",
     dateUpdated: meta.date_updated ? String(meta.date_updated) : null,
@@ -327,7 +336,7 @@ function providersOf(decisionModels) {
   for (const dm of decisionModels) {
     const p = byId.get(dm.provider.id) || { ...dm.provider, models: 0, families: [] };
     p.models += 1;
-    if (!p.families.includes(dm.family)) p.families.push(dm.family);
+    if (!p.families.some((f) => f.id === dm.family)) p.families.push({ id: dm.family, title: dm.familyTitle });
     byId.set(p.id, p);
   }
   return [...byId.values()].sort((a, b) => b.models - a.models || a.name.localeCompare(b.name));
@@ -339,7 +348,7 @@ export function loadContent(root = recipesRoot()) {
   if (cached && cached.root === root) return cached;
   const generated = generatedIndex();
   const taxonomy = taxonomyOf(readYaml(path.join(root, "taxonomy.yaml")));
-  const decisionModels = yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, generated.facts));
+  const decisionModels = yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, generated.facts, taxonomy.families));
   cached = {
     root,
     taxonomy,

@@ -14,11 +14,31 @@ import {
   routerSteps, vllmRecipeUrl,
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
+import { SITE } from "@/lib/site";
 
 const QUERY_KEYS = ["style", "decision_model", "hardware", "harness"];
 
 function scoreText(score) {
   return score && score.passed != null && score.total ? `${score.passed}/${score.total}` : null;
+}
+
+const PLATFORM_NAMES = { cpu: "CPU", amd: "AMD Instinct", nvidia: "NVIDIA" };
+const repoUrl = (path) => `${SITE.repo}/blob/main/${path}`;
+
+// What a model's probe run says about this recipe, for the not-validated warning.
+function ScoreLine({ dm, recipe }) {
+  const s = dm.score;
+  if (scoreText(s)) {
+    return (
+      <>
+        It routes {s.passed} of the recipe&apos;s {s.total} example prompts as written
+        {s.date && <> (run {s.date}{s.platform ? ` on ${PLATFORM_NAMES[s.platform] || s.platform}` : ""}{s.record && <>, <a href={repoUrl(s.record)} className="underline underline-offset-2">record</a></>})</>};
+        the validated models route all {s.total}.
+      </>
+    );
+  }
+  if (s?.notRun) return <>Its probes weren&apos;t run for {recipe}: {s.notRun}.</>;
+  return <>Its probes haven&apos;t run for {recipe}.</>;
 }
 
 // The distinct marks a style recommends across the recipe's levels, strongest level first.
@@ -73,7 +93,7 @@ export function RouterBuilder({ data, initial }) {
       id: m.id, m, s, warn: f.warn,
       disabled: !f.ok,
       muted: !m.validated,
-      title: [m.description, s.state === "unsupported" ? s.reason : fitNote(m, hw)].filter(Boolean).join(" "),
+      title: [m.description, s.state === "unsupported" ? s.reason : fitNote(m, hw), m.score?.notRun && `Probes not run: ${m.score.notRun}.`].filter(Boolean).join(" "),
     };
   };
   const dmPill = (o) => (
@@ -142,9 +162,7 @@ export function RouterBuilder({ data, initial }) {
                 <TriangleExclamationPoint size={14} className="text-warn shrink-0 mt-px" aria-hidden />
                 <span>
                   <strong className="font-semibold">{dm.title} isn&apos;t validated for {data.recipe.title}.</strong>{" "}
-                  {scoreText(dm.score)
-                    ? <>It routes {dm.score.passed} of the recipe&apos;s {dm.score.total} example prompts as written{dm.score.date ? ` (run ${dm.score.date}${dm.score.platform ? ` on ${dm.score.platform}` : ""})` : ""}; the validated models route every one.</>
-                    : <>Its probes haven&apos;t run for this recipe yet.</>}{" "}
+                  <ScoreLine dm={dm} recipe={data.recipe.title} />{" "}
                   The command still works; the CLI notes that the model isn&apos;t validated.
                 </span>
               </p>
