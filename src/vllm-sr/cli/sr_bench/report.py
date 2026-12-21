@@ -805,7 +805,7 @@ def _final_cache_observation(call: dict[str, Any]) -> dict[str, Any] | None:
     elif prompt != sum(usage[key] for key in BUCKETS if key != "output_tokens"):
         qualification, reason = "conflicting", CACHE_SNAPSHOT_MISMATCH
     else:
-        return observation
+        return {**observation, "usage": {**usage, "output_tokens": output}}
     return {
         **observation,
         "qualification": qualification,

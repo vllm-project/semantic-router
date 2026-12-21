@@ -227,9 +227,10 @@ Malformed, conflicting, incomplete and unqualified observations carry distinct
 reasons. Earlier malformed/conflicting/unqualified events remain in `event_issues`
 even if a later event supplies valid values. Repeated SSE usage snapshots are not
 added together. A later event without cache fields does not erase the last
-cache-bearing snapshot. If its prompt total differs from the final reported
-prompt total, the report preserves the observation but leaves the aggregate
-ratio unknown and cache-dependent checks incomplete. This does not change billing.
+cache-bearing snapshot. When its prompt total matches the final reported total,
+the report combines the retained cache counts with the final completion count.
+If the prompt totals differ, the aggregate ratio stays unknown and cache-dependent
+checks stay incomplete. Neither projection changes the stored receipt or billing.
 
 The full-cohort `cached_prompt_ratio` is available only when every planned repeat
 completed and has qualified, complete usage. Its denominator includes fresh input,

@@ -737,23 +737,33 @@ def test_stream_snapshots_and_duplicate_aliases_are_not_added(
     raw["prompt_tokens_details"]["cache_write_tokens"] = 10
     raw["prompt_cache_hit_tokens"] = 40
     raw["prompt_cache_miss_tokens"] = 60
-    provider.usage_events = [raw, usage(cached=None) if later_omission else raw]
-    result = run_cli(
-        service=service, value=document(root=tmp_path, provider=provider, repeats=1)
-    )
+    final = {**usage(cached=None), "completion_tokens": 13} if later_omission else raw
+    provider.usage_events = [raw, final]
+    value = document(root=tmp_path, provider=provider, repeats=1)
+    value["targets"][0].update(kind="mom", config_hash="fixture-config")
+    result = run_cli(service=service, value=value)
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     probe = report["summary"]["targets"][0]["cache_observation"]
     assert probe["cached_tokens"] == 40
     assert probe["prompt_tokens"] == 100
     assert probe["cached_prompt_ratio"] == 0.4
+    assert probe["completion_tokens"] == final["completion_tokens"]
+    assert (
+        report["cache_probe_compatibility"]["router"]["completion_tokens"]
+        == probe["completion_tokens"]
+    )
     observation = probe["repeats"][0]["provider_cache_observation"]
     assert observation["source"] == "usage.prompt_tokens_details.cached_tokens"
     assert observation["usage_event_index"] == (0 if later_omission else 1)
-    assert service.store.calls(report["run_id"])[0]["usage"] == normalize_usage(
-        provider.usage_events[-1]
-    )
-    assert "cache_write_tokens" in observation["usage"]
+    assert observation["usage"]["cache_write_tokens"] == 10
+    assert observation["usage"]["output_tokens"] == final["completion_tokens"]
+    reread = make_report(service.store, report["run_id"])
+    assert reread["benchmarks"][0]["cache_observation"] == probe
+    (call,) = service.store.calls(report["run_id"])
+    assert call["raw_usage"] == final
+    assert call["response_usage"] == normalize_usage(final)
+    assert call["provider_cache_observation"]["usage"]["output_tokens"] == 3
 
 
 def test_later_valid_event_does_not_hide_an_invalid_alias(
