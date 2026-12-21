@@ -59,6 +59,7 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 	if refusal := r.refuseExhaustedSpend(ctx); refusal != nil {
 		return requestDecisionState{}, r.respondBudgetRefused(ctx, "", refusal)
 	}
+	ctx.responseThread = r.openResponseThread(ctx)
 	// Keep the general snapshot payload-free, but attach tool-result text at the
 	// signal-history boundary so opt-in PII rules can inspect it. This is the
 	// only pre-routing path for normal request-body processing.
@@ -71,6 +72,9 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 		ctx,
 	)
 	if refusal := r.contextAdmissionRefusal(ctx); refusal != nil {
+		// The count runs beside the signals, so the decision may or may not
+		// have finished; the refusal is the same either way.
+		ctx.refusedBeforeRouting = true
 		logRoutingFailure(ctx, "context_window_exceeded", routingFailureContextLength.code, refusal)
 		return requestDecisionState{}, r.routingFailureResponse(ctx, refuseForLength(refusal, ctx.SourceFormat))
 	}

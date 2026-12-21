@@ -17,6 +17,7 @@ def _add_test_command(subparsers):
         required=True,
         choices=[
             "mmlu",
+            "mmlu-pro",
             "arc",
             "arc-challenge",
             "gpqa",
@@ -55,6 +56,7 @@ def _add_compare_command(subparsers):
         required=True,
         choices=[
             "mmlu",
+            "mmlu-pro",
             "arc",
             "arc-challenge",
             "gpqa",

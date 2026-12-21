@@ -30,7 +30,10 @@ const status = (overrides: Partial<SystemStatus> = {}): SystemStatus => ({
   ...overrides,
 })
 
-const history = (name: string, states: ServiceStatusHistory['hours'][number]['status'][]) => ({
+const history = (
+  name: string,
+  states: ServiceStatusHistory['hours'][number]['status'][],
+): ServiceStatusHistory => ({
   name,
   hours: states.map((state, index) => ({
     observedAt: new Date(Date.UTC(2026, 7, 24, index)).toISOString(),
@@ -117,6 +120,31 @@ describe('status page support', () => {
     })
     expect(deploymentUptime(value)).toBe(75)
     expect(deploymentUptime(status())).toBeNull()
+  })
+
+  it('weighs uptime by the checks an hour counted, so a brief restart costs only its seconds', () => {
+    const router = history('Router', ['operational', 'operational'])
+    router.hours[0].samples = { operational: 118, starting: 0, unavailable: 2 }
+    router.hours[1].samples = { operational: 120, starting: 0, unavailable: 0 }
+    expect(historyUptime(router)).toBeCloseTo((238 / 240) * 100)
+    const mixed = history('Router', ['unavailable', 'operational'])
+    mixed.hours[1].samples = { operational: 120, starting: 0, unavailable: 0 }
+    expect(historyUptime(mixed)).toBe(50)
+  })
+
+  it('shows a check the deployment does not configure as neutral, after the live services', () => {
+    const value = status({
+      not_configured: [
+        { name: 'Routing access', status: 'not_configured', healthy: false, message: 'No endpoint' },
+      ],
+    })
+    expect(orderedServiceNames(value)).toEqual(['Router', 'Dashboard', 'Routing access'])
+    expect(describeService(value.not_configured?.[0])).toEqual({
+      label: 'Not configured',
+      condition: 'Not configured',
+      tone: 'neutral',
+    })
+    expect(describeOverall(value).fullyOperational).toBe(true)
   })
 
   it('counts the hours observed, not the retention window', () => {

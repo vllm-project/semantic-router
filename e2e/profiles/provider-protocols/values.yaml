@@ -33,9 +33,28 @@ config:
         description: Deterministic Anthropic Messages provider fixture
         capabilities:
           - chat
+      # The same fixture, for which the Router places prompt-cache
+      # breakpoints in requests whose client sent none.
+      - name: MoM-auto-cache
+        provider_model_id: MoM
+        api_format: anthropic
+        prompt_cache:
+          automatic: true
+        backend_refs:
+          - name: provider-mocker-auto-cache
+            endpoint: provider-mocker.provider-protocols-system.svc.cluster.local:8000
+            weight: 1
+            provider: anthropic
+        description: Anthropic Messages provider fixture with automatic prompt-cache breakpoints
+        capabilities:
+          - chat
   evaluation:
     records:
       - model: MoM
+        benchmark: vllm-sr/operator-rating@1.0.0
+        metrics:
+          score: 0.5
+      - model: MoM-auto-cache
         benchmark: vllm-sr/operator-rating@1.0.0
         metrics:
           score: 0.5
@@ -88,6 +107,17 @@ config:
                   - instructions
                   - tools
                 on_unsupported: reject
+        - name: automatic_prompt_cache
+          description: Route the automatic prompt-cache probe to the model that places breakpoints
+          priority: 75
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: automatic_prompt_cache
+          modelRefs:
+            - model: MoM-auto-cache
+              use_reasoning: false
         - name: prompt_cache_disabled
           description: Preserve the disabled prompt-cache policy contract
           priority: 60
@@ -132,6 +162,12 @@ config:
             operator: OR
             keywords:
               - "__PROMPT_CACHE_DISABLED__"
+          - name: automatic_prompt_cache
+            operator: OR
+            # The probe's later turns end in tool results.
+            include_history: true
+            keywords:
+              - "__AUTO_PROMPT_CACHE__"
           - name: all_requests
             operator: OR
             keywords:

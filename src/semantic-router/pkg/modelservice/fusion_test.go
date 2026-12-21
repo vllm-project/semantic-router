@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -128,5 +129,33 @@ func TestSplitClassifyRefusesResultsThatMissAnInput(t *testing.T) {
 	parts := splitClassify(body, []int{1, 2})
 	if len(parts) != 2 || len(parts[1].Results) != 2 || parts[1].Results[0].Index != 0 || parts[1].Results[1].Index != 1 {
 		t.Fatalf("split %+v", parts)
+	}
+}
+
+func TestFusionRejectsDuplicateIndicesWithinOneCall(t *testing.T) {
+	task := bundleTask{
+		sizes: []int{1, 2},
+		calls: []*bundleCall{
+			{ctx: t.Context(), done: make(chan struct{})},
+			{ctx: t.Context(), done: make(chan struct{})},
+		},
+	}
+	body := api.ClassifyResponse{Results: []api.ClassifyResult{{Index: 0}, {Index: 1}, {Index: 1}}}
+	task.answer(api.BundleResult{Status: http.StatusOK, Classify: &body}, nil)
+	for i, call := range task.calls {
+		if !errors.Is(call.err, ErrFailed) {
+			t.Errorf("call %d: got %v, want ErrFailed", i, call.err)
+		}
+	}
+}
+
+func TestSplitClassifyAcceptsOutOfOrderResults(t *testing.T) {
+	body := api.ClassifyResponse{Results: []api.ClassifyResult{{Index: 2}, {Index: 0}, {Index: 1}}}
+	parts := splitClassify(body, []int{1, 2})
+	if len(parts) != 2 || len(parts[0].Results) != 1 || len(parts[1].Results) != 2 {
+		t.Fatalf("unexpected split: %+v", parts)
+	}
+	if parts[0].Results[0].Index != 0 || parts[1].Results[0].Index != 1 || parts[1].Results[1].Index != 0 {
+		t.Fatalf("unexpected local indices: %+v", parts)
 	}
 }

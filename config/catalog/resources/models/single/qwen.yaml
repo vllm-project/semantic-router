@@ -1,3 +1,46 @@
+- id: qwen/qwen4-max
+  display_name: Qwen4 Max
+  description: Alibaba Cloud flagship Qwen model for multimodal reasoning, coding, and agentic work.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://help.aliyun.com/en/model-studio/qwen4-max
+  family: qwen4
+  lifecycle: active
+  limits:
+    context_window_size: 1000000
+    max_output_tokens: 262144
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    output:
+    - text
+  reasoning_family: qwen4
+  verification:
+    authority: Alibaba Cloud
+    status: claimed
+    verified_at: 2026-11-22
+    source: https://help.aliyun.com/en/model-studio/qwen4-max
+  tags:
+  - proprietary
+  - multimodal
+  - frontier
+  - agentic
+  released_at: '2026-11-16'
 - id: qwen/qwen3.8-max
   display_name: Qwen3.8 Max
   description: Alibaba Cloud current frontier Qwen model for multimodal reasoning and agents.
@@ -475,3 +518,358 @@
   - moe
   - efficient
   released_at: '2025-07-29'
+- id: qwen/qwen-image
+  display_name: Qwen Image
+  description: Open-weight Qwen text-to-image diffusion model for generation backends
+    such as vLLM-Omni.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen-Image
+    license: Apache-2.0
+  family: qwen-image
+  parameter_size: 20B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  modalities:
+    input:
+    - text
+    output:
+    - image
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen-Image
+  tags:
+  - open_weights
+  - multimodal
+  - t2i
+  - image_generation
+  - vllm-omni
+  released_at: '2025-08-04'
+- id: qwen/qwen-image-edit-2511
+  display_name: Qwen Image Edit 2511
+  description: Open-weight Qwen image-editing model for instruction-guided edits on
+    vLLM-Omni and compatible image backends.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+    license: Apache-2.0
+  family: qwen-image
+  parameter_size: 20B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  - vision
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - image
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+  tags:
+  - open_weights
+  - multimodal
+  - image_edit
+  - image_generation
+  - vllm-omni
+  released_at: '2025-12-17'
+- id: qwen/qwen3-omni-30b-a3b-instruct
+  display_name: Qwen3 Omni 30B A3B Instruct
+  description: Native omni-modal Qwen instruct model with text, image, audio, and video
+    input and text plus speech output for vLLM-Omni serving.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+    license: Apache-2.0
+  family: qwen3-omni
+  parameter_size: 30B (3B active)
+  lifecycle: active
+  limits:
+    context_window_size: 65536
+    max_output_tokens: 32768
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - moe
+  - vllm-omni
+  released_at: '2025-09-22'
+- id: qwen/qwen3-omni-30b-a3b-thinking
+  display_name: Qwen3 Omni 30B A3B Thinking
+  description: Native omni-modal Qwen thinking model with text, image, audio, and video
+    input and text plus speech output for vLLM-Omni serving.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking
+    license: Apache-2.0
+  family: qwen3-omni
+  parameter_size: 30B (3B active)
+  lifecycle: active
+  limits:
+    context_window_size: 65536
+    max_output_tokens: 32768
+  capabilities:
+  - chat
+  - reasoning
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - moe
+  - reasoning
+  - vllm-omni
+  released_at: '2025-09-22'
+- id: qwen/qwen2.5-omni-7b
+  display_name: Qwen2.5 Omni 7B
+  description: Open-weight Qwen2.5 omni-modal instruct model with text, image, audio, and
+    video understanding for vLLM-Omni and compatible runtimes.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+    license: Apache-2.0
+  family: qwen2.5-omni
+  parameter_size: 7B
+  lifecycle: active
+  limits:
+    context_window_size: 32768
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-7B
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - vllm-omni
+  released_at: '2025-03-27'
+- id: qwen/qwen2.5-omni-3b
+  display_name: Qwen2.5 Omni 3B
+  description: Compact open-weight Qwen2.5 omni-modal instruct model for multimodal chat
+    on vLLM-Omni and compatible runtimes.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-3B
+    license: Apache-2.0
+  family: qwen2.5-omni
+  parameter_size: 3B
+  lifecycle: active
+  limits:
+    context_window_size: 32768
+    max_output_tokens: 8192
+  capabilities:
+  - chat
+  - vision
+  - audio
+  - video
+  - multimodal
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    output:
+    - text
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen2.5-Omni-3B
+  tags:
+  - open_weights
+  - multimodal
+  - omni-chat
+  - vllm-omni
+  released_at: '2025-03-27'
+
+
+- id: qwen/qwen3.5-omni-plus
+  display_name: Qwen3.5 Omni Plus
+  description: Proprietary Qwen3.5 omni-modal API model on the Daily-Omni audiovisual leaderboard.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://chat.qwen.ai/
+  family: qwen3.5-omni
+  lifecycle: active
+  limits:
+    context_window_size: 131072
+    max_output_tokens: 32768
+  capabilities: [chat, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://lliar-liar.github.io/Daily-Omni/
+  tags: [proprietary, multimodal, omni-chat]
+  released_at: '2026-01-01'
+- id: qwen/qwen3.8-omni-flash
+  display_name: Qwen3.8 Omni Flash
+  description: Proprietary Qwen3.8 omni-modal flash API model with thinking, scored on Daily-Omni and WorldSense.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://chat.qwen.ai/
+  family: qwen3.8-omni
+  lifecycle: active
+  limits:
+    context_window_size: 131072
+    max_output_tokens: 32768
+  capabilities: [chat, reasoning, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://lliar-liar.github.io/Daily-Omni/
+  tags: [proprietary, multimodal, omni-chat, reasoning]
+  released_at: '2026-09-01'
+- id: qwen/qwen3-tts-12hz-1.7b-customvoice
+  display_name: Qwen3 TTS 12Hz 1.7B CustomVoice
+  description: Open-weight Qwen text-to-speech model with instruction-controlled timbre
+    for vLLM-Omni speech serving.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    license: Apache-2.0
+  family: qwen3-tts
+  parameter_size: 1.7B
+  lifecycle: active
+  capabilities:
+  - audio_output
+  modalities:
+    input:
+    - text
+    output:
+    - audio
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+  tags:
+  - open_weights
+  - multimodal
+  - tts
+  - vllm-omni
+  released_at: '2026-01-23'

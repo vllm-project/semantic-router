@@ -49,7 +49,7 @@ class LoRALinear(nn.Module):
         adapter_dtype = adapter_dtype_of(self.lora_A)
         if x.dtype != adapter_dtype and x.is_floating_point():
             x = x.to(adapter_dtype)
-        update = self.lora_B(self.lora_A(x))
+        update: torch.Tensor = self.lora_B(self.lora_A(x))
         if self.scaling != 1:
             update = update * self.scaling
         result = result + update
