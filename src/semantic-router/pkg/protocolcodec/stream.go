@@ -105,38 +105,45 @@ func (framer *sseFramer) Push(chunk []byte) ([][]byte, error) {
 // completeFrame advances the scan over one frame, resuming where the previous
 // Push stopped. A CR that ends the buffer is left for the next Push unless it
 // already terminates an empty line: a following LF turns it into CRLF.
+//
+// The cursors stay in locals while scanning and are written back on return, so
+// a frame read from its own chunk does not pay a field store per byte.
 func (framer *sseFramer) completeFrame() (int, bool) {
-	for framer.scan < len(framer.buffer) {
-		index := framer.scan
+	scan := framer.scan
+	lineStart := framer.lineStart
+	for scan < len(framer.buffer) {
+		index := scan
 		switch framer.buffer[index] {
 		case '\n':
-			framer.scan = index + 1
-			if index == framer.lineStart {
-				framer.lineStart = framer.scan
-				return framer.scan, true
+			scan = index + 1
+			if index == lineStart {
+				framer.scan, framer.lineStart = scan, scan
+				return scan, true
 			}
-			framer.lineStart = framer.scan
+			lineStart = scan
 		case '\r':
 			terminator := 1
 			if index+1 < len(framer.buffer) {
 				if framer.buffer[index+1] == '\n' {
 					terminator = 2
 				}
-			} else if index != framer.lineStart {
+			} else if index != lineStart {
 				// Leave the CR unresolved: the next chunk decides whether it
 				// ends the line or pairs with an LF.
+				framer.scan, framer.lineStart = scan, lineStart
 				return 0, false
 			}
-			framer.scan = index + terminator
-			if index == framer.lineStart {
-				framer.lineStart = framer.scan
-				return framer.scan, true
+			scan = index + terminator
+			if index == lineStart {
+				framer.scan, framer.lineStart = scan, scan
+				return scan, true
 			}
-			framer.lineStart = framer.scan
+			lineStart = scan
 		default:
-			framer.scan = index + 1
+			scan = index + 1
 		}
 	}
+	framer.scan, framer.lineStart = scan, lineStart
 	return 0, false
 }
 
