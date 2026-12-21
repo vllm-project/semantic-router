@@ -2,4 +2,4 @@
 
 ## 1.0.0 - 2026-12-20
 
-- First release of the Hardware Engineering routing recipe, with its models as levels that a model pack binds; Frontier API is the default pack.
+- First release of the Hardware Engineering routing recipe, with its models as levels that a model pack binds; Open Weights is the default style.

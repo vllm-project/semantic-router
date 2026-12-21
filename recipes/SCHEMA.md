@@ -57,8 +57,8 @@ authors: [{name: vLLM Semantic Router Maintainers}]
 entrypoint: vllm-sr/software-engineering # the model name clients send; vllm-sr/auto is served too
 levels: [free, fast, general, strong, max]
 packs:
-  default: frontier-api                  # the recommendation style the recipe opens with
-  supported: [frontier-api, open-weights, hybrid-ai]
+  default: open-weights                  # the recommendation style the recipe opens with
+  supported: [open-weights, closed-models, hybrid-ai]
 decision_model:
   default: {cpu: vllm-sr/d3-mini, gpu: vllm-sr/d3-flash}   # gpu covers amd and nvidia
   validated: [vllm-sr/d3-mini, vllm-sr/d3-flash]           # the decision models the probes pass with on CPU
@@ -80,7 +80,8 @@ recipe:                                  # a vLLM-SR recipe in the canonical con
 ```
 
 A renamed recipe keeps its old ids in `previous_ids`. `vllm-sr serve --recipe`, `vllm-sr recipe export` and the
-site's `/r/<old id>` links resolve one to the recipe, with a notice; an old id is never another recipe's id.
+site's `/r/<old id>` links resolve one to the recipe, with a notice; an old id is never another recipe's id. A renamed
+style does the same, for a link's `style=<old id>`.
 
 A **slot** names a level's model in the style: `strong` is the level's first model, `strong.1` its second, and a slot
 past the end takes the level's last model. A **step** is a slot at an effort, with failover slots tried after it.
@@ -119,8 +120,9 @@ any level.
 
 ```yaml
 schema: vllm-sr/model-pack/v1
-id: frontier-api
-title: Frontier API
+id: closed-models
+title: Closed Models
+previous_ids: [frontier-api]             # optional: the ids it had before a rename, which still resolve to it
 summary: One line.
 description: A paragraph.
 deployment: cloud                        # taxonomy.deployments

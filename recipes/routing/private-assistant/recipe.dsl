@@ -21,7 +21,7 @@ ENTRYPOINT {
 # RECIPE private-assistant
 # =============================================================================
 
-RECIPE private-assistant (description = "Sovereign by default: simple, everyday and private work runs on local or on-prem models, and only work that is hard, or that a local answer failed, goes to the cloud. A private instruction, or one that follows a private one, never leaves the local levels.") {
+RECIPE private-assistant (description = "Sovereign by default: simple, everyday and private work runs on the free, fast and general levels, and only work that is hard, or that an answer there failed, climbs to the strong and max levels, which can be cloud models. A private instruction, or one that follows a private one, never leaves the lower levels.") {
   # =============================================================================
   # SIGNALS
   # =============================================================================
@@ -199,8 +199,6 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
   # PLUGINS
   # =============================================================================
 
-  PLUGIN prompt_cache prompt_cache {}
-
   PLUGIN request_params request_params {}
 
   # =============================================================================
@@ -211,48 +209,52 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 330
     WHEN agent("titles-agent") AND context("titles-context") AND NOT input_modality("images")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+          "qwen/qwen3.6-35b-a3b" (reasoning = true)
   }
 
   ROUTE housekeeping (description = "Compactions, on the fast level") {
     PRIORITY 320
     WHEN agent("housekeeping-agent")
-    MODEL "google/gemma-4-26b-a4b-it" (reasoning = true),
-          "google/gemma-4-e4b-it" (reasoning = true)
+    MODEL "qwen/qwen3.6-35b-a3b" (reasoning = true),
+          "google/gemma-4-26b-a4b-it" (reasoning = true)
   }
 
   ROUTE private-hard (description = "Hard private work: the local levels' top step", on_unknown = "match") {
     PRIORITY 310
     WHEN (systemone("private") OR keyword("private-cue")) AND systemone("complexity", label: "hard")
-    MODEL "qwen/qwen3.8-27b" (reasoning = true, effort = "medium"),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+    MODEL "zai/glm-5.3-flash" (reasoning = true, effort = "high"),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium")
+    PLUGIN request_params {
+      default_max_tokens: 131072
+    }
   }
 
   ROUTE private (description = "Private work: it stays on the local levels", on_unknown = "match") {
     PRIORITY 300
     WHEN (systemone("private") OR keyword("private-cue"))
-    MODEL "qwen/qwen3.8-27b" (reasoning = true, effort = "low"),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+    MODEL "zai/glm-5.3-flash" (reasoning = true, effort = "low"),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "low")
+    PLUGIN request_params {
+      default_max_tokens: 131072
+    }
   }
 
   ROUTE escalate (description = "The last answer was wrong: one step up, the effort first", on_unknown = "no_match") {
     PRIORITY 290
     WHEN user_feedback("feedback-wrong-answer") AND turn_relation("relation-continue-reask-shift-return")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "low", rung = 2),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "low", rung = 2),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 3),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 3),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low", rung = 4),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low", rung = 4),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 5),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high", rung = 5),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 6),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high", rung = 6)
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 4),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 4),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high", rung = 5),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 6)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "up"
@@ -263,20 +265,18 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 280
     WHEN systemone("pace", label: "faster", predicate: { gte: 0.5 })
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "low", rung = 2),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "low", rung = 2),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 3),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 3),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low", rung = 4),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low", rung = 4),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 5),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high", rung = 5),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 6),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high", rung = 6)
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 4),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 4),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high", rung = 5),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 6)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "down"
@@ -287,20 +287,18 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 270
     WHEN user_feedback("feedback-want-different") AND turn_relation("relation-continue-reask-shift-return")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "low", rung = 2),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "low", rung = 2),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 3),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 3),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low", rung = 4),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low", rung = 4),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 5),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high", rung = 5),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 6),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high", rung = 6)
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 4),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 4),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high", rung = 5),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 6)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "next_model"
@@ -311,20 +309,18 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 260
     WHEN systemone("pace", label: "deeper", predicate: { gte: 0.5 })
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "low", rung = 2),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "low", rung = 2),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 3),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 3),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low", rung = 4),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low", rung = 4),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 5),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high", rung = 5),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 6),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high", rung = 6)
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 4),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 4),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high", rung = 5),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 6)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "up"
@@ -335,20 +331,18 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 250
     WHEN keyword("cue-satisfied") AND NOT keyword("cue-wrong") AND NOT keyword("cue-side") AND NOT keyword("cue-speed") AND NOT turn_relation("relation-shift-return") AND NOT systemone("role-change")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "low", rung = 2),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "low", rung = 2),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 3),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 3),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low", rung = 4),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low", rung = 4),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 5),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high", rung = 5),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 6),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high", rung = 6)
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 4),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 4),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high", rung = 5),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 6)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "keep"
@@ -359,20 +353,18 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 240
     WHEN turn_relation("relation-reask")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "low", rung = 2),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "low", rung = 2),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 3),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 3),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low", rung = 4),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low", rung = 4),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 5),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high", rung = 5),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 6),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high", rung = 6)
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 4),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 4),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high", rung = 5),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 6)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "up"
@@ -383,20 +375,18 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 230
     WHEN NOT systemone("role", label: "work") AND user_feedback("feedback-need-clarification") AND turn_relation("relation-continue-reask-shift")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "low", rung = 2),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "low", rung = 2),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 3),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 3),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low", rung = 4),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low", rung = 4),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 5),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high", rung = 5),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 6),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high", rung = 6)
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 4),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 4),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high", rung = 5),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 6)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "keep"
@@ -407,20 +397,18 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 220
     WHEN systemone("same-kind") AND turn_relation("relation-continue")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "low", rung = 2),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "low", rung = 2),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 3),
           "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 3),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low", rung = 4),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low", rung = 4),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 5),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high", rung = 5),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 6),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high", rung = 6)
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 4),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 4),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high", rung = 5),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 6)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "keep"
@@ -430,53 +418,50 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
   ROUTE plan-hard (description = "Hard planning and design, in the cloud", on_unknown = "no_match") {
     PRIORITY 210
     WHEN systemone("role", label: "plan") AND systemone("complexity", label: "hard")
-    MODEL "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high"),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high")
+    MODEL "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high"),
+          "moonshot/kimi-k2.6" (reasoning = true)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 393216
     }
   }
 
   ROUTE plan (description = "Planning and design, on the local levels", on_unknown = "no_match") {
     PRIORITY 200
     WHEN systemone("role", label: "plan")
-    MODEL "qwen/qwen3.8-27b" (reasoning = true, effort = "medium"),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+    MODEL "zai/glm-5.3-flash" (reasoning = true, effort = "high"),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium")
+    PLUGIN request_params {
+      default_max_tokens: 131072
+    }
   }
 
   ROUTE review-hard (description = "Hard reviews and judgement, in the cloud", on_unknown = "no_match") {
     PRIORITY 190
     WHEN systemone("role", label: "judge") AND systemone("complexity", label: "hard")
-    MODEL "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high"),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "high")
+    MODEL "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high"),
+          "moonshot/kimi-k2.6" (reasoning = true)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 393216
     }
   }
 
   ROUTE review (description = "Reviews and judgement, on the local levels", on_unknown = "no_match") {
     PRIORITY 180
     WHEN systemone("role", label: "judge")
-    MODEL "qwen/qwen3.8-27b" (reasoning = true, effort = "medium"),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+    MODEL "zai/glm-5.3-flash" (reasoning = true, effort = "high"),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium")
+    PLUGIN request_params {
+      default_max_tokens: 131072
+    }
   }
 
   ROUTE implement-hard (description = "Hard implementation, in the cloud", on_unknown = "no_match") {
     PRIORITY 170
     WHEN systemone("role", label: "work") AND systemone("complexity", label: "hard")
-    MODEL "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "low"),
-          "openai/gpt-6.2-sol" (reasoning = true, effort = "low")
+    MODEL "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low"),
+          "moonshot/kimi-k2.6" (reasoning = true)
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 393216
     }
   }
 
@@ -484,41 +469,50 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     PRIORITY 160
     WHEN context("pictures-free-context") AND systemone("role", label: "ask") AND systemone("complexity", label: "easy") AND input_modality("images")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+          "qwen/qwen3.6-35b-a3b" (reasoning = true)
   }
 
   ROUTE pictures (description = "Instructions with pictures") {
     PRIORITY 150
     WHEN input_modality("images")
-    MODEL "qwen/qwen3.8-27b" (reasoning = true),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+    MODEL "zai/glm-5.3-flash" (reasoning = true),
+          "qwen/qwen3.8-27b" (reasoning = true)
+    PLUGIN request_params {
+      default_max_tokens: 131072
+    }
   }
 
   ROUTE quick-free (description = "Quick questions, on the free level", on_unknown = "no_match") {
     PRIORITY 140
     WHEN context("quick-free-context") AND systemone("role", label: "ask") AND systemone("complexity", label: "easy") AND NOT input_modality("images")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+          "qwen/qwen3.6-35b-a3b" (reasoning = true)
   }
 
   ROUTE quick-medium (description = "Questions that need some thought", on_unknown = "no_match") {
     PRIORITY 130
     WHEN systemone("role", label: "ask") AND (systemone("complexity", label: "medium") OR systemone("complexity", label: "hard"))
-    MODEL "qwen/qwen3.8-27b" (reasoning = true, effort = "low"),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+    MODEL "zai/glm-5.3-flash" (reasoning = true, effort = "low"),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "low")
+    PLUGIN request_params {
+      default_max_tokens: 131072
+    }
   }
 
   ROUTE quick (description = "Quick questions", on_unknown = "no_match") {
     PRIORITY 120
     WHEN systemone("role", label: "ask")
-    MODEL "google/gemma-4-26b-a4b-it" (reasoning = true),
-          "google/gemma-4-e4b-it" (reasoning = true)
+    MODEL "qwen/qwen3.6-35b-a3b" (reasoning = true),
+          "google/gemma-4-26b-a4b-it" (reasoning = true)
   }
 
   ROUTE implement (description = "Implementation") {
     PRIORITY 1
-    MODEL "qwen/qwen3.8-27b" (reasoning = true, effort = "low"),
-          "google/gemma-4-26b-a4b-it" (reasoning = true)
+    MODEL "zai/glm-5.3-flash" (reasoning = true, effort = "low"),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "low")
+    PLUGIN request_params {
+      default_max_tokens: 131072
+    }
   }
 
 }

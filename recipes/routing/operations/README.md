@@ -10,7 +10,7 @@ Plans and spreadsheet models are worked out on a strong model; requests, reports
 
 - **Entrypoint:** `vllm-sr/operations`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
 - **Version:** 1.0.0.
-- **Levels:** free, fast, general, strong, max; a recommendation style suggests models for each (Frontier API by default).
+- **Levels:** free, fast, general, strong, max; a recommendation style suggests models for each (Open Weights by default).
 - **Decision model:** one System One call reads each user instruction (role, complexity, relation to the session, feedback on the last answer, pace); `vllm-sr/d3-mini` by default on a CPU and `vllm-sr/d3-flash` on a GPU.
 - **License:** Apache-2.0.
 
@@ -64,7 +64,7 @@ Examples:
 
 ## Requirements
 
-- Models for its levels, from any provider or endpoint. The recommendation styles name them: Frontier API (Anthropic, OpenAI and Google), Open Weights (open models served by vLLM) and Hybrid AI (local models, the cloud for hard work).
+- Models for its levels, from any provider or endpoint. The recommendation styles name them: Open Weights (open models served by vLLM, the default), Closed Models (Anthropic, OpenAI and Google) and Hybrid AI (local models, the cloud for hard work).
 - A Decision 3.x model to read the instructions; `decision_model.validated` in `recipe.yaml` lists those the probes pass with.
 
 ## Data handling and safety

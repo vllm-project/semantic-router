@@ -2,18 +2,20 @@
 
 ## Overview
 
-Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the cloud.
+Personal AI and on-prem teams: everyday and private work stays on the local levels, and only hard or failed work climbs
+to the strong ones, local or in the cloud.
 
-Sovereign by default: simple, everyday and private work runs on local or on-prem models, and only work that is hard,
-or that a local answer failed, goes to the cloud. A private instruction, or one that follows a private one, never
-leaves the local levels.
+Sovereign by default: simple, everyday and private work runs on the free, fast and general levels, and only work that
+is hard, or that an answer there failed, climbs to the strong and max levels, which can be cloud models. A private
+instruction, or one that follows a private one, never leaves the lower levels.
 
 ## Model details
 
 - **Entrypoint:** `vllm-sr/private-assistant`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
 - **Version:** 1.0.0.
-- **Levels:** free, fast and general on local models; strong and max in the cloud. The Hybrid AI recommendation style
-  suggests models for each; any model can take a level's place.
+- **Levels:** free, fast and general take everyday and private work; strong and max take hard work. The Open Weights
+  recommendation style, the default, suggests open models for every level; the Hybrid AI style keeps the lower levels
+  local and puts strong and max in the cloud. Any model can take a level's place.
 - **Decision model:** one System One call reads each user instruction (role, complexity, relation to the session,
   feedback on the last answer, pace, and whether it carries private data); `vllm-sr/d3-mini` by default on a CPU
   and `vllm-sr/d3-flash` on a GPU.
@@ -29,7 +31,7 @@ and Antigravity.
 
 The first matching route wins. Only a user's instruction gets a decision: a tool loop keeps the instruction's model,
 and a subagent is decided on its own task. The private routes come before every move, so a private instruction is
-never moved up to the cloud.
+never moved up past the general level.
 
 | Route | When | Where it goes |
 | --- | --- | --- |
@@ -45,11 +47,11 @@ never moved up to the cloud.
 | `escalate-reask` | the instruction asks the same again | one step up the ladder |
 | `keep-clarify` | anything but work, the user asks for a clarification | the same model and effort |
 | `keep` | the instruction goes on with the same task, the same kind of work as the last instruction | the same model and effort |
-| `plan-hard` | a plan, hard | the strong level, high effort (cloud) |
+| `plan-hard` | a plan, hard | the strong level, high effort |
 | `plan` | a plan | the general level, high effort |
-| `review-hard` | a review, hard | the strong level, high effort (cloud) |
+| `review-hard` | a review, hard | the strong level, high effort |
 | `review` | a review | the general level, high effort |
-| `implement-hard` | work, hard | the strong level, low effort (cloud) |
+| `implement-hard` | work, hard | the strong level, low effort |
 | `pictures-free` | a question, easy, at most 12K tokens, with a picture | the free level, a fast model behind it |
 | `pictures` | with a picture | the style's vision models |
 | `quick-free` | a question, easy, at most 12K tokens, no picture | the free level, a fast model behind it |
@@ -70,8 +72,8 @@ choice, `strong.1` its second model.
 | 6 | `strong` | high |
 | 7 | `max` | high |
 
-A wrong answer or a re-ask on the general level moves the session to the cloud's strong level; "think harder" raises
-the effort first.
+A wrong answer or a re-ask on the general level moves the session to the strong level, the first that can be in the
+cloud; "think harder" raises the effort first.
 
 Examples:
 
@@ -82,18 +84,18 @@ Examples:
 
 ## Requirements
 
-- Models for its levels, from any provider or endpoint. The Hybrid AI style recommends open models served by vLLM on
-  your own machine for the free, fast and general levels (Gemma 4 E4B, Gemma 4 26B A4B, Qwen3.8 27B) and Claude or GPT
-  for the strong and max levels.
+- Models for its levels, from any provider or endpoint. The Open Weights style, the default, recommends open models
+  served by vLLM for every level. The Hybrid AI style recommends them on your own machine for the free, fast and general
+  levels (Gemma 4 E4B, Gemma 4 26B A4B, Qwen3.8 27B), and Claude or GPT for the strong and max levels.
 - A Decision 3.x model to read the instructions; `decision_model.validated` in `recipe.yaml` lists those the probes
   pass with.
 
 ## Data handling and safety
 
 The decision model runs inside the Router and reads each instruction once. An instruction with personal or
-confidential data, or one whose previous turn had it, stays on the local levels, and so does every instruction when
-the decision model gives no reading. Only the strong and max levels leave your machines, and only for work that is
-not private. Routing memory keeps labels, counts and hashes of a session, never what anyone wrote, and expires when
+confidential data, or one whose previous turn had it, stays on the lower levels, and so does every instruction when
+the decision model gives no reading. Only the strong and max levels can leave your machines, when cloud models are
+bound to them, and only for work that is not private. Routing memory keeps labels, counts and hashes of a session, never what anyone wrote, and expires when
 the session goes idle.
 
 ## Quick start
@@ -102,8 +104,8 @@ the session goes idle.
 vllm-sr serve --recipe private-assistant
 ```
 
-The Dashboard opens on the recipe's setup: connect your local models and your cloud keys, keep or replace the
-recommended ones for each level, test them and activate. Then connect your agent, for example
+The Dashboard opens on the recipe's setup: connect your local models, and a cloud provider if you want one for hard
+work, keep or replace the recommended ones for each level, test them and activate. Then connect your agent, for example
 `vllm-sr connect claude-code --check`.
 
 ## Evaluation
@@ -114,8 +116,8 @@ with each validated decision model, and validates the configuration of every sup
 ## Limitations
 
 - Privacy is read per instruction, with the instruction and answer before it. A hard, non-private instruction later in
-  a session that handled private data earlier goes to the cloud with the conversation it carries. For strict
-  containment, bind local models to every level.
+  a session that handled private data earlier climbs to the strong level with the conversation it carries. For strict
+  containment, keep local models on every level, as the default style does.
 - The decision model's readings choose the route; a smaller decision model reads them less reliably.
 - Quality, cost and data handling follow the models you bind.
 

@@ -17,8 +17,8 @@ authors:
 entrypoint: vllm-sr/hardware-engineering
 levels: [free, fast, general, strong, max]
 packs:
-  default: frontier-api
-  supported: [frontier-api, open-weights, hybrid-ai]
+  default: open-weights
+  supported: [open-weights, closed-models, hybrid-ai]
 decision_model:
   default:
     cpu: vllm-sr/d3-mini

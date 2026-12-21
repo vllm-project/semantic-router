@@ -1,7 +1,9 @@
-# The Frontier API recommendation style: the public models the recipes recommend for each level. See recipes/SCHEMA.md.
+# The Closed Models recommendation style: the closed models the recipes recommend for each level, through their
+# publishers' own APIs. See recipes/SCHEMA.md.
 schema: vllm-sr/model-pack/v1
-id: frontier-api
-title: Frontier API
+id: closed-models
+title: Closed Models
+previous_ids: [frontier-api]
 summary: Anthropic, OpenAI and Google models through their own APIs.
 description: 'The models the routing recipes recommend for each level, through their publishers'' own APIs: Claude from the fast to the max level, Gemini as each level''s failover, and OpenAI''s top model above Claude''s. A recommendation, not a requirement: any model can take a level''s place.'
 deployment: cloud

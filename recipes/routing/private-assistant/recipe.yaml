@@ -5,11 +5,11 @@ id: private-assistant
 title: Private Assistant
 previous_ids:
 - hybrid-ai
-summary: 'Personal AI and on-prem teams: everyday and private work stays on local models, hard or failed work goes to the
-  cloud.'
-description: 'Sovereign by default: simple, everyday and private work runs on local or on-prem models, and only work that
-  is hard, or that a local answer failed, goes to the cloud. A private instruction, or one that follows a private one, never
-  leaves the local levels.'
+summary: 'Personal AI and on-prem teams: everyday and private work stays on the local levels, and only hard or failed work
+  climbs to the strong ones, local or in the cloud.'
+description: 'Sovereign by default: simple, everyday and private work runs on the free, fast and general levels, and only
+  work that is hard, or that an answer there failed, climbs to the strong and max levels, which can be cloud models. A private
+  instruction, or one that follows a private one, never leaves the lower levels.'
 category: personal-on-prem
 scenario: private-assistant
 tags:
@@ -32,11 +32,11 @@ levels:
 - strong
 - max
 packs:
-  default: hybrid-ai
+  default: open-weights
   supported:
-  - hybrid-ai
   - open-weights
-  - frontier-api
+  - closed-models
+  - hybrid-ai
 decision_model:
   default:
     cpu: vllm-sr/d3-mini
@@ -197,9 +197,9 @@ router:
     - \s*</teammate-message>\s*$
 recipe:
   name: private-assistant
-  description: 'Sovereign by default: simple, everyday and private work runs on local or on-prem models, and only work that
-    is hard, or that a local answer failed, goes to the cloud. A private instruction, or one that follows a private one, never
-    leaves the local levels.'
+  description: 'Sovereign by default: simple, everyday and private work runs on the free, fast and general levels, and only
+    work that is hard, or that an answer there failed, climbs to the strong and max levels, which can be cloud models. A private
+    instruction, or one that follows a private one, never leaves the lower levels.'
   decisions:
   - name: titles
     description: Session titles, on the free level

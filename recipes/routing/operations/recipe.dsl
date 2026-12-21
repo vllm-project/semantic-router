@@ -185,8 +185,6 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   # PLUGINS
   # =============================================================================
 
-  PLUGIN prompt_cache prompt_cache {}
-
   PLUGIN request_params request_params {}
 
   # =============================================================================
@@ -196,45 +194,30 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE titles (description = "Session titles, on the free level") {
     PRIORITY 310
     WHEN agent("titles-agent") AND context("titles-context") AND NOT input_modality("images")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true)
-    PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
-    }
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true)
   }
 
   ROUTE housekeeping (description = "Compactions, on the fast level") {
     PRIORITY 300
     WHEN agent("housekeeping-agent")
-    MODEL "anthropic/claude-haiku-5.5" (reasoning = true),
-          "google/gemini-3.8-flash" (reasoning = true)
-    PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
-    }
+    MODEL "qwen/qwen3.6-35b-a3b" (reasoning = true),
+          "google/gemma-4-26b-a4b-it" (reasoning = true)
   }
 
   ROUTE escalate (description = "The last answer was wrong: one step up, the effort first", on_unknown = "no_match") {
     PRIORITY 290
     WHEN user_feedback("feedback-wrong-answer") AND turn_relation("relation-continue-reask-shift-return")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true, rung = 1),
-          "google/gemini-3.8-flash" (reasoning = true, rung = 1),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 2),
-          "google/gemini-3.8-flash" (reasoning = true, effort = "high", rung = 2),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "low", rung = 3),
-          "google/gemini-4-neon" (reasoning = true, effort = "low", rung = 3),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 4)
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
+          "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 2),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 2),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 3),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 3),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 4)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "up"
@@ -244,19 +227,16 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE faster (description = "Faster: one step down, the effort first", on_unknown = "no_match") {
     PRIORITY 280
     WHEN systemone("pace", label: "faster", predicate: { gte: 0.5 })
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true, rung = 1),
-          "google/gemini-3.8-flash" (reasoning = true, rung = 1),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 2),
-          "google/gemini-3.8-flash" (reasoning = true, effort = "high", rung = 2),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "low", rung = 3),
-          "google/gemini-4-neon" (reasoning = true, effort = "low", rung = 3),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 4)
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
+          "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 2),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 2),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 3),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 3),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 4)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "down"
@@ -266,19 +246,16 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE another-approach (description = "Another approach: the next model", on_unknown = "no_match") {
     PRIORITY 270
     WHEN user_feedback("feedback-want-different") AND turn_relation("relation-continue-reask-shift-return")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true, rung = 1),
-          "google/gemini-3.8-flash" (reasoning = true, rung = 1),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 2),
-          "google/gemini-3.8-flash" (reasoning = true, effort = "high", rung = 2),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "low", rung = 3),
-          "google/gemini-4-neon" (reasoning = true, effort = "low", rung = 3),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 4)
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
+          "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 2),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 2),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 3),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 3),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 4)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "next_model"
@@ -288,19 +265,16 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE deeper (description = "Think harder: one step up, the effort first", on_unknown = "no_match") {
     PRIORITY 260
     WHEN systemone("pace", label: "deeper", predicate: { gte: 0.5 })
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true, rung = 1),
-          "google/gemini-3.8-flash" (reasoning = true, rung = 1),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 2),
-          "google/gemini-3.8-flash" (reasoning = true, effort = "high", rung = 2),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "low", rung = 3),
-          "google/gemini-4-neon" (reasoning = true, effort = "low", rung = 3),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 4)
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
+          "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 2),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 2),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 3),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 3),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 4)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "up"
@@ -310,19 +284,16 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE keep-satisfied (description = "A satisfied or plain continuation of the same task: the same model and effort", on_unknown = "match") {
     PRIORITY 250
     WHEN keyword("cue-satisfied") AND NOT keyword("cue-wrong") AND NOT keyword("cue-side") AND NOT keyword("cue-speed") AND NOT turn_relation("relation-shift-return") AND NOT systemone("role-change")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true, rung = 1),
-          "google/gemini-3.8-flash" (reasoning = true, rung = 1),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 2),
-          "google/gemini-3.8-flash" (reasoning = true, effort = "high", rung = 2),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "low", rung = 3),
-          "google/gemini-4-neon" (reasoning = true, effort = "low", rung = 3),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 4)
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
+          "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 2),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 2),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 3),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 3),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 4)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "keep"
@@ -332,19 +303,16 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE escalate-reask (description = "Asked again: one step up", on_unknown = "no_match") {
     PRIORITY 240
     WHEN turn_relation("relation-reask")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true, rung = 1),
-          "google/gemini-3.8-flash" (reasoning = true, rung = 1),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 2),
-          "google/gemini-3.8-flash" (reasoning = true, effort = "high", rung = 2),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "low", rung = 3),
-          "google/gemini-4-neon" (reasoning = true, effort = "low", rung = 3),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 4)
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
+          "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 2),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 2),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 3),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 3),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 4)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "up"
@@ -354,19 +322,16 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE keep-clarify (description = "A clarification: the same model", on_unknown = "no_match") {
     PRIORITY 230
     WHEN NOT systemone("role", label: "work") AND user_feedback("feedback-need-clarification") AND turn_relation("relation-continue-reask-shift")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true, rung = 1),
-          "google/gemini-3.8-flash" (reasoning = true, rung = 1),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 2),
-          "google/gemini-3.8-flash" (reasoning = true, effort = "high", rung = 2),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "low", rung = 3),
-          "google/gemini-4-neon" (reasoning = true, effort = "low", rung = 3),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 4)
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
+          "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 2),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 2),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 3),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 3),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 4)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "keep"
@@ -376,19 +341,16 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE keep (description = "The same task goes on: the same model", on_unknown = "no_match") {
     PRIORITY 220
     WHEN systemone("same-kind") AND turn_relation("relation-continue")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true, rung = 1),
-          "google/gemini-3.8-flash" (reasoning = true, rung = 1),
-          "anthropic/claude-sonnet-5.5" (reasoning = true, effort = "high", rung = 2),
-          "google/gemini-3.8-flash" (reasoning = true, effort = "high", rung = 2),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "low", rung = 3),
-          "google/gemini-4-neon" (reasoning = true, effort = "low", rung = 3),
-          "anthropic/claude-opus-5.5" (reasoning = true, effort = "high", rung = 4)
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
+          "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
+          "zai/glm-5.3-flash" (reasoning = true, effort = "high", rung = 2),
+          "qwen/qwen3.8-27b" (reasoning = true, effort = "medium", rung = 2),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low", rung = 3),
+          "moonshot/kimi-k2.6" (reasoning = true, rung = 3),
+          "moonshot/kimi-k3" (reasoning = true, effort = "high", rung = 4)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
     RETENTION {
       move: "keep"
@@ -398,143 +360,95 @@ RECIPE operations (description = "Plans and spreadsheet models are worked out on
   ROUTE plan-hard (description = "Hard planning and design", on_unknown = "no_match") {
     PRIORITY 210
     WHEN systemone("role", label: "plan") AND systemone("complexity", label: "hard")
-    MODEL "anthropic/claude-opus-5.5" (reasoning = true, effort = "high"),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high")
+    MODEL "moonshot/kimi-k3" (reasoning = true, effort = "high"),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high")
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 393216
     }
   }
 
   ROUTE plan (description = "Planning and design", on_unknown = "no_match") {
     PRIORITY 200
     WHEN systemone("role", label: "plan")
-    MODEL "anthropic/claude-opus-5.5" (reasoning = true, effort = "high"),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high")
+    MODEL "moonshot/kimi-k3" (reasoning = true, effort = "high"),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high")
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 393216
     }
   }
 
   ROUTE review-hard (description = "Hard reviews and judgement", on_unknown = "no_match") {
     PRIORITY 190
     WHEN systemone("role", label: "judge") AND systemone("complexity", label: "hard")
-    MODEL "anthropic/claude-opus-5.5" (reasoning = true, effort = "low"),
-          "google/gemini-4-neon" (reasoning = true, effort = "low")
+    MODEL "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low"),
+          "moonshot/kimi-k2.6" (reasoning = true)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 393216
     }
   }
 
   ROUTE review (description = "Reviews and judgement", on_unknown = "no_match") {
     PRIORITY 180
     WHEN systemone("role", label: "judge")
-    MODEL "anthropic/claude-opus-5.5" (reasoning = true, effort = "low"),
-          "google/gemini-4-neon" (reasoning = true, effort = "low")
+    MODEL "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "low"),
+          "moonshot/kimi-k2.6" (reasoning = true)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 393216
     }
   }
 
   ROUTE implement-hard (description = "Hard implementation", on_unknown = "no_match") {
     PRIORITY 170
     WHEN systemone("role", label: "work") AND systemone("complexity", label: "hard")
-    MODEL "anthropic/claude-opus-5.5" (reasoning = true, effort = "high"),
-          "openai/gpt-6.2-astra" (reasoning = true, effort = "high")
+    MODEL "moonshot/kimi-k3" (reasoning = true, effort = "high"),
+          "deepseek/deepseek-v4.1-flash" (reasoning = true, effort = "high")
     PLUGIN request_params {
-      default_max_tokens: 128000
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 393216
     }
   }
 
   ROUTE pictures-free (description = "Simple questions about a picture, on the free level", on_unknown = "no_match") {
     PRIORITY 160
     WHEN context("pictures-free-context") AND systemone("role", label: "ask") AND systemone("complexity", label: "easy") AND input_modality("images")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true)
-    PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
-    }
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true)
   }
 
   ROUTE pictures (description = "Instructions with pictures") {
     PRIORITY 150
     WHEN input_modality("images")
-    MODEL "anthropic/claude-sonnet-5.5" (reasoning = true),
-          "google/gemini-4-hydrogen" (reasoning = true)
+    MODEL "zai/glm-5.3-flash" (reasoning = true),
+          "qwen/qwen3.8-27b" (reasoning = true)
     PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
+      default_max_tokens: 131072
     }
   }
 
   ROUTE quick-free (description = "Quick questions, on the free level", on_unknown = "no_match") {
     PRIORITY 140
     WHEN context("quick-free-context") AND systemone("role", label: "ask") AND systemone("complexity", label: "easy") AND NOT input_modality("images")
-    MODEL "google/gemini-3.5-flash-lite" (reasoning = true),
-          "anthropic/claude-haiku-5.5" (reasoning = true)
-    PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
-    }
+    MODEL "google/gemma-4-e4b-it" (reasoning = true),
+          "qwen/qwen3.6-35b-a3b" (reasoning = true)
   }
 
   ROUTE quick-medium (description = "Questions that need some thought", on_unknown = "no_match") {
     PRIORITY 130
     WHEN systemone("role", label: "ask") AND (systemone("complexity", label: "medium") OR systemone("complexity", label: "hard"))
-    MODEL "anthropic/claude-haiku-5.5" (reasoning = true),
-          "google/gemini-3.8-flash" (reasoning = true)
-    PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
-    }
+    MODEL "qwen/qwen3.6-35b-a3b" (reasoning = true),
+          "google/gemma-4-26b-a4b-it" (reasoning = true)
   }
 
   ROUTE quick (description = "Quick questions", on_unknown = "no_match") {
     PRIORITY 120
     WHEN systemone("role", label: "ask")
-    MODEL "anthropic/claude-haiku-5.5" (reasoning = true),
-          "google/gemini-3.8-flash" (reasoning = true)
-    PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
-    }
+    MODEL "qwen/qwen3.6-35b-a3b" (reasoning = true),
+          "google/gemma-4-26b-a4b-it" (reasoning = true)
   }
 
   ROUTE implement (description = "Implementation") {
     PRIORITY 1
-    MODEL "anthropic/claude-haiku-5.5" (reasoning = true),
-          "google/gemini-3.8-flash" (reasoning = true)
-    PLUGIN request_params {
-      default_max_tokens: 65536
-    }
-    PLUGIN prompt_cache {
-      enabled: true
-    }
+    MODEL "qwen/qwen3.6-35b-a3b" (reasoning = true),
+          "google/gemma-4-26b-a4b-it" (reasoning = true)
   }
 
 }

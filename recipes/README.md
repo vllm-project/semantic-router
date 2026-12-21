@@ -41,9 +41,9 @@ There are two modes:
 | [Private Assistant](routing/private-assistant/README.md) | Personal AI and on-prem teams: private work stays on local models |
 
 Every recipe serves every harness the Router recognizes with one configuration, and supports all three styles:
-[Frontier API](packs/frontier-api.yaml) (Anthropic, OpenAI and Google through their own APIs),
-[Open Weights](packs/open-weights.yaml) (open models served by vLLM) and [Hybrid AI](packs/hybrid-ai.yaml) (local
-models for everyday work, the cloud for hard work).
+[Open Weights](packs/open-weights.yaml) (open models served by vLLM, every recipe's default),
+[Closed Models](packs/closed-models.yaml) (Anthropic, OpenAI and Google through their own APIs) and
+[Hybrid AI](packs/hybrid-ai.yaml) (local models for everyday work, the cloud for hard work).
 
 ## Engine mode
 

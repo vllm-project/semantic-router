@@ -191,6 +191,14 @@ def _routing(tree: compose.Recipes) -> list[str]:
 
 def _styles(tree: compose.Recipes) -> list[str]:
     out = []
+    claimed: dict[str, str] = {}
+    for sid, style in tree.styles.items():
+        for old in style.get("previous_ids") or []:
+            if old in tree.styles:
+                out.append(f"packs/{sid}: previous id {old!r} is a current style's id")
+            elif old in claimed:
+                out.append(f"packs/{sid}: previous id {old!r} is also {claimed[old]}'s")
+            claimed[old] = sid
     for sid, style in tree.styles.items():
         where = f"packs/{sid}"
         named = {m for ids in (style.get("levels") or {}).values() for m in ids}

@@ -171,8 +171,22 @@ class Recipes:
 
     def style(self, style_id: str) -> dict[str, Any]:
         if style_id not in self.styles:
+            current = self.renamed_style(style_id)
+            if current:
+                raise RecipeError(f"style {style_id!r} is now {current!r}")
             raise _unknown("style", style_id, list(self.styles))
         return self.styles[style_id]
+
+    def renamed_style(self, style_id: str) -> str | None:
+        """The current id of a style that style_id named before a rename (its previous_ids), else None."""
+        return next(
+            (
+                sid
+                for sid, style in self.styles.items()
+                if style_id in (style.get("previous_ids") or [])
+            ),
+            None,
+        )
 
     def decision_model(self, name: str) -> dict[str, Any]:
         slug = name.split("/", 1)[1] if "/" in name else name

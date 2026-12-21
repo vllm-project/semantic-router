@@ -42,6 +42,7 @@ def edit(path: Path, change) -> None:
 def test_the_tree_keeps_its_own_rules():
     tree = compose.default()
     assert check._routing(tree) == []
+    assert check._styles(tree) == []
     assert check._decision_model_providers(tree) == []
 
 
@@ -53,6 +54,28 @@ def test_a_renamed_recipe_names_its_new_id():
         compose.RecipeError, match="'hybrid-ai' is now 'private-assistant'"
     ):
         tree.recipe("hybrid-ai")
+
+
+def test_a_renamed_style_names_its_new_id():
+    tree = compose.default()
+    assert tree.renamed_style("frontier-api") == "closed-models"
+    with pytest.raises(
+        compose.RecipeError, match="'frontier-api' is now 'closed-models'"
+    ):
+        tree.style("frontier-api")
+
+
+def test_a_styles_previous_id_is_never_a_current_one_nor_twice_claimed(tree):
+    edit(
+        tree.root / "packs" / "hybrid-ai.yaml",
+        lambda doc: doc.update(previous_ids=["open-weights", "frontier-api"]),
+    )
+    problems = check._styles(tree())
+    assert (
+        "packs/hybrid-ai: previous id 'open-weights' is a current style's id"
+        in problems
+    )
+    assert any("previous id 'frontier-api' is also" in p for p in problems)
 
 
 def test_a_previous_id_is_never_a_current_one_nor_twice_claimed(tree):
