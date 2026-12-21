@@ -1,9 +1,13 @@
-# Probes for recipe conformance (schema v1). build.py bundles composes the recipe with its default style and
-# decision model and points routing_assets at the bundle. See recipes/SCHEMA.md.
+# Probes for recipe conformance (schema v1). build.py bundles composes the recipe with its default style and the
+# reader below, the decision model the expectations are written against, and points routing_assets at the bundle.
+# The probes check the recipe's rules; they don't grade decision models. See recipes/SCHEMA.md.
 schema_version: v1
 name: hardware-engineering
-description: 'Routing probes for the hardware-engineering recipe: one request per decision, read by the recipe''s default
-  decision model.'
+description: 'Routing probes for the hardware-engineering recipe: one request per decision, written against d3-mini on a CPU,
+  their reader.'
+reader:
+  decision_model: vllm-sr/d3-mini
+  platform: cpu
 router_eval_endpoint: /api/v1/routing/preview
 evaluation:
   request_timeout_seconds: 300

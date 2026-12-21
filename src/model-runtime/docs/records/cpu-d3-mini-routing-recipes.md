@@ -14,8 +14,9 @@ faster models decide the same probes.
   [cpu-zentorch-d3.md](cpu-zentorch-d3.md)).
 - **Package:** d3-mini at `a475367d`, the revision
   `registry/tables/decision3.py` pins.
-- **Method:** each routing recipe's default bundle, composed for CPU
-  (`recipes/tools/build.py bundles --platform cpu`), runs in the Router. Its
+- **Method:** each routing recipe's default bundle, composed with d3-mini for
+  CPU (`recipes/tools/build.py bundles --decision-model vllm-sr/d3-mini
+  --platform cpu`), runs in the Router. Its
   probes (`recipes/routing/*/probes.yaml`, 193 for the nine recipes) go to
   Router Preview one at a time (`tools/calibration/recipe/recipe_conformance.py
   eval --scope policy`), which records each probe's wall time and each signal's.
@@ -50,7 +51,8 @@ each would take alone.
 | d3-nano | 2.2B | 116 / 193 | 4.8 s | 10.6 s |
 | vela3-fast | 1.5B | 101 / 193 | 3.6 s | 8.0 s |
 
-None of them routes every probe as d3-mini does. The probes check the recipes
-with their default decision models; they don't rank decision models.
+None of them routes every probe as d3-mini does. The probes are written against
+d3-mini, their reader, and check the recipes' rules; they don't rank decision
+models.
 vela3.1-fast, the recipes' default on a CPU, measured alone:
 [cpu-vela3.1-fast-routing-recipes.md](cpu-vela3.1-fast-routing-recipes.md).

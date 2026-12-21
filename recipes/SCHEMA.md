@@ -106,6 +106,9 @@ group in `probes.yaml` expects it.
 Recipe probe schema v1 (`config/schemas/recipe-probes-v1.schema.json`), the one recipe conformance runs. A routing
 recipe's probes:
 
+- name their reader, `reader: {decision_model: vllm-sr/d3-mini, platform: cpu}`, the decision model and platform their
+  expectations are written against; `build.py bundles` composes the recipe with it and leaves it out of the bundle, and
+  CI's live run needs every probe to pass with it;
 - leave `routing_assets` out; `build.py bundles` points it at the composed bundle;
 - set `expected_recipe` to the recipe's id, `expected_decision` and `expected_algorithm` on each group, and assert the
   signals each decision reads (`expected_signals`, and `forbidden_signals` for its exclusions);
@@ -115,6 +118,9 @@ recipe's probes:
 
 Probes check decision selection through Preview, which is stateless; a move's effect on a session is covered by the
 Router's own tests.
+
+The probes check the recipe's rules, not a decision model. Another decision model, a recipe's default included, may
+read some of them differently, and no page presents probe results as a decision model's grade.
 
 ## Recommendation style: `packs/<id>.yaml`
 

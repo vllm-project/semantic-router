@@ -594,7 +594,9 @@ def bundles(
     all_styles: bool,
 ) -> int:
     """One five-file bundle per recipe and style, in the shape recipe conformance discovers, and their catalog.
-    Conformance reads a bundle's assets by repository path, so the bundles live in the repository.
+    Each recipe composes with its probes' reader, the decision model and platform their expectations are written
+    against, unless a decision model or platform is given. Conformance reads a bundle's assets by repository path, so
+    the bundles live in the repository.
     """
     out = out.resolve()
     if not out.is_relative_to(REPO):
@@ -611,11 +613,15 @@ def bundles(
         styles = (
             recipe["packs"]["supported"] if all_styles else [recipe["packs"]["default"]]
         )
+        source = compose._load(tree.root / "routing" / rid / "probes.yaml")
+        reader = source.pop("reader")
+        model = decision_model or reader["decision_model"]
+        where = platform or reader["platform"]
         for style in styles:
             name = f"{rid}-{style}"
             directory = out / name
             directory.mkdir(parents=True, exist_ok=True)
-            config = tree.compose(rid, style, decision_model, platform)
+            config = tree.compose(rid, style, model, where)
             (directory / "config.yaml").write_text(
                 compose.render(config), encoding="utf-8"
             )
@@ -635,12 +641,14 @@ def bundles(
             (directory / "README.md").write_bytes(
                 (tree.root / "routing" / rid / "README.md").read_bytes()
             )
-            probes = compose._load(tree.root / "routing" / rid / "probes.yaml")
-            probes["name"] = name
             relative = directory.relative_to(REPO).as_posix()
-            probes["routing_assets"] = {
-                "yaml": f"{relative}/config.yaml",
-                "dsl": f"{relative}/recipe.dsl",
+            probes = {
+                **source,
+                "name": name,
+                "routing_assets": {
+                    "yaml": f"{relative}/config.yaml",
+                    "dsl": f"{relative}/recipe.dsl",
+                },
             }
             (directory / "probes.yaml").write_text(
                 compose.dump(probes), encoding="utf-8"
@@ -758,8 +766,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=REPO / ".agent-harness" / "recipes" / "bundles-work",
     )
-    p.add_argument("--decision-model")
-    p.add_argument("--platform")
+    p.add_argument(
+        "--decision-model", help="in place of each recipe's probe reader's model"
+    )
+    p.add_argument(
+        "--platform", help="in place of each recipe's probe reader's platform"
+    )
     p.add_argument(
         "--all-styles",
         action="store_true",

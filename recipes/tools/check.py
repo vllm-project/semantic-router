@@ -179,6 +179,8 @@ def _routing(tree: compose.Recipes) -> list[str]:
         }
         if probes and set(decisions) - probed:
             out.append(f"{where}: no probe reaches {sorted(set(decisions) - probed)}")
+        if probes:
+            out += _reader(tree, f"{where}/probes.yaml", probes.get("reader"))
         changelog = build._changelog(tree.root / "routing" / rid / "CHANGELOG.md")
         if (
             not changelog
@@ -189,6 +191,22 @@ def _routing(tree: compose.Recipes) -> list[str]:
                 f"{where}: CHANGELOG.md must open with '## {recipe['version']} - {recipe['date_updated']}'"
             )
     return out
+
+
+def _reader(tree: compose.Recipes, where: str, reader: object) -> list[str]:
+    """A probe set's reader: the decision model and platform its expectations are written against, which CI runs it
+    with."""
+    if not isinstance(reader, dict) or set(reader) != {"decision_model", "platform"}:
+        return [f"{where}: reader must name a decision_model and a platform"]
+    try:
+        serving = tree.decision_model(reader["decision_model"]).get("serving") or {}
+    except compose.RecipeError as error:
+        return [f"{where}: reader: {error}"]
+    if reader["platform"] not in serving:
+        return [
+            f"{where}: its reader {reader['decision_model']} has no serving entry for {reader['platform']}"
+        ]
+    return []
 
 
 def _styles(tree: compose.Recipes) -> list[str]:

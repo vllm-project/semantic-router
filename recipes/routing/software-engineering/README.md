@@ -85,7 +85,7 @@ The Dashboard opens on the recipe's setup: connect your models, keep or replace 
 
 ## Evaluation
 
-`probes.yaml` holds one probe for each route. CI composes the recipe with its default style and runs them on CPU with its default decision model, and validates the configuration of every supported style.
+`probes.yaml` holds one probe for each route. CI composes the recipe with its default style and runs them on CPU with d3-mini, the decision model they're written against, and validates the configuration of every supported style. They check the recipe's rules; another decision model, a default included, may read some of them differently.
 
 ## Limitations
 

@@ -14,9 +14,10 @@ System One call (`recipes/judgments/agent-turn-reading`).
   (`OMP_NUM_THREADS=24`).
 - **Package:** vela3.1-fast at `0ed6ed30`, the revision
   `registry/tables/vela3.py` pins.
-- **Method:** each routing recipe's bundle with its defaults, composed for CPU
-  (`recipes/tools/build.py bundles --platform cpu`), runs in the Router, one
-  recipe at a time. Its probes (`recipes/routing/*/probes.yaml`, 193 for the
+- **Method:** each routing recipe's bundle with its default style, composed
+  with vela3.1-fast for CPU (`recipes/tools/build.py bundles --decision-model
+  vllm-sr/vela3.1-fast --platform cpu`), runs in the Router, one recipe at a
+  time. Its probes (`recipes/routing/*/probes.yaml`, 193 for the
   nine recipes) go to Router Preview one at a time
   (`tools/calibration/recipe/recipe_conformance.py eval --scope policy`), which
   records each probe's wall time.
@@ -37,8 +38,9 @@ core ([cpu-d3-mini-routing-recipes.md](cpu-d3-mini-routing-recipes.md)).
 
 ## The probes
 
-134 of the 193 probes route as they expect; all 193 do with d3-mini. The 59
-others, by what vela3.1-fast read:
+134 of the 193 probes route as they expect. The probes are written against
+d3-mini, their reader, with which all 193 do; they check the recipes' rules,
+not a decision model. The 59 others, by what vela3.1-fast read:
 
 - 28 hard instructions (every `plan-hard`, `review-hard` and `implement-hard`
   probe, and one `private-hard`) read as medium, so they stay a level lower.

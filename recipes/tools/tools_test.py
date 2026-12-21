@@ -14,6 +14,7 @@ import yaml
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
+import build  # noqa: E402
 import check  # noqa: E402
 import compose  # noqa: E402
 
@@ -88,6 +89,50 @@ def test_a_previous_id_is_never_a_current_one_nor_twice_claimed(tree):
         "routing/research: previous id 'business' is a current recipe's id" in problems
     )
     assert any("previous id 'hybrid-ai' is also" in p for p in problems)
+
+
+def test_a_probe_set_names_a_reader_that_serves_on_its_platform(tree):
+    routing = tree.root / "routing"
+    edit(routing / "research" / "probes.yaml", lambda doc: doc.pop("reader"))
+    edit(
+        routing / "business" / "probes.yaml",
+        lambda doc: doc["reader"].update(decision_model="vllm-sr/no-such-model"),
+    )
+    edit(
+        routing / "operations" / "probes.yaml",
+        lambda doc: doc["reader"].update(platform="tpu"),
+    )
+    problems = check._routing(tree())
+    assert (
+        "routing/research/probes.yaml: reader must name a decision_model and a platform"
+        in problems
+    )
+    assert any(p.startswith("routing/business/probes.yaml: reader: ") for p in problems)
+    assert (
+        "routing/operations/probes.yaml: its reader vllm-sr/d3-mini has no serving entry for tpu"
+        in problems
+    )
+
+
+def test_bundles_compose_each_recipe_with_its_probes_reader(tmp_path, monkeypatch):
+    monkeypatch.setattr(build, "REPO", tmp_path)
+    tree = compose.default()
+    out = tmp_path / "bundles"
+    assert (
+        build.bundles(
+            tree, out, tmp_path / "sr-dsl", tmp_path / "work", None, None, False
+        )
+        == 0
+    )
+    bundle = out / "business-open-weights"
+    probes = yaml.safe_load((bundle / "probes.yaml").read_text(encoding="utf-8"))
+    assert "reader" not in probes
+    assert (
+        probes["routing_assets"]["yaml"] == "bundles/business-open-weights/config.yaml"
+    )
+    config = (bundle / "config.yaml").read_text(encoding="utf-8")
+    assert "vllm-sr/d3-mini" in config
+    assert "vllm-sr/vela3.1-fast" not in config
 
 
 def test_a_decision_model_sits_under_the_org_that_publishes_it(tree):
