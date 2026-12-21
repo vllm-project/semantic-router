@@ -11,7 +11,7 @@ meta:
   slug: d3-ultra
   provider: vLLM Semantic Router
   description: A 27B Decision 3.0 model that reads a text request's list of questions in front of its state, so every question
-    sees what else is asked. It is also offered as a hosted System One API.
+    sees what else is asked.
   date_added: '2026-10-24'
   date_updated: '2026-12-21'
   tasks:
