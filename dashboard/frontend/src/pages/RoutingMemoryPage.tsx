@@ -30,9 +30,9 @@ import RoutingMemoryAnatomy from './RoutingMemoryAnatomy'
 import RoutingMemoryFleet from './RoutingMemoryFleet'
 import { SegmentGraph, TransitionSankey } from './RoutingMemoryGraph'
 import { SessionHero, SessionKpis } from './RoutingMemoryKpis'
-import { HarnessLabel, HarnessMark, LiveDot } from '../components/marks/BrandMarks'
+import { HarnessLabel, HarnessMark, LiveDot } from '../components/marks/BrandMarks.tsx'
 import { ModelProvidersProvider } from '../components/marks/modelProviders'
-import RoutingMemoryPlayback from './RoutingMemoryPlayback'
+import RoutingMemoryPlayback from './RoutingMemoryPlayback.tsx'
 import RoutingMemoryTimeline from './RoutingMemoryTimeline'
 import {
   RoutingMemoryError,

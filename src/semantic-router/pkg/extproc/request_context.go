@@ -188,6 +188,9 @@ type RequestContext struct {
 	// reply's Content-Encoding. The response-body phase decodes a gzip reply
 	// before any phase reads it.
 	UpstreamResponseGzip bool
+	// UpstreamContentType is that reply's Content-Type, which describes an
+	// error reply the Router cannot read.
+	UpstreamContentType string
 
 	// ToolResultFailed is a request-scoped fact: the live semantic request
 	// carries a structured tool-result failure (ToolResult.IsError=true).
@@ -239,9 +242,22 @@ type RequestContext struct {
 	// per request.
 	antigravityIdentity antigravityIdentity
 	antigravityTaken    bool
+	// turnKindValue is read through turnKind, which takes it once per request.
+	turnKindValue string
+	turnKindTaken bool
+	// noReadingCause is why the decision model gave the instruction no
+	// reading when its recipe's no_reading policy routed it (noReadingHold),
+	// such as systemone_timeout or below_threshold.
+	noReadingCause string
+	// providerRefusal is the provider's refusal of the request's answer and
+	// what the Router did with it, nil when no provider refused.
+	providerRefusal *providerRefusal
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
+	// protection is global.router.learning.protection, which names the
+	// headers the request's session and agent are read from.
+	protection config.RouterLearningProtectionConfig
 	// AuthenticatedPrincipal is the trusted gateway-authenticated user ID
 	// (from the configured authz header, via authHeaderUserID) — never a
 	// client-supplied or derived value. Empty when the request carries no
@@ -375,8 +391,9 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
-	// toolTurnHold is the decision and model a tool-loop continuation reuses
-	// instead of evaluating signals (hold_decision_on_tool_turns).
+	// toolTurnHold is the decision and model a tool-loop continuation, or a
+	// turn the agent's harness wrote, reuses instead of evaluating signals
+	// (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
 	// compactionContinuity is the conversation a compacted start continues,
 	// resolved once for the request.
@@ -394,7 +411,8 @@ type RequestContext struct {
 	// not its decision finished first.
 	refusedBeforeRouting bool
 	// protectionKeyApart marks a request protection holds under a key of its
-	// own in the session: a subagent's or a side request's.
+	// own in its routing session: a side request's. A subagent routes in a
+	// session of its own (routingSessionComponents).
 	protectionKeyApart bool
 	// routingMemory is the request's view of its session's routing memory,
 	// nil when the session policy keeps none for it.
@@ -550,9 +568,12 @@ type RequestContext struct {
 	// preparedDispatchReceipt identifies the final primary payload returned to
 	// Envoy without retaining its bytes beyond the existing body mutation.
 	preparedDispatchReceipt *routerreplay.PreparedDispatchReceipt
-	projectionObservations  *[]func()
-	finalAdmission          *dispatchAdmission
-	admissionProposalModel  string
+	// upstreamError is the first upstream error reply the request got, as
+	// Replay keeps it.
+	upstreamError          *routerreplay.UpstreamError
+	projectionObservations *[]func()
+	finalAdmission         *dispatchAdmission
+	admissionProposalModel string
 
 	// Router replay context
 	RouterReplayID           string                           // ID of the router replay session, if applicable

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,7 +143,7 @@ func TestRouterReplayHarnessFilterIsCanonicalAndChecked(t *testing.T) {
 		t.Fatalf("unknown harness status = %v", got)
 	}
 	message := decodeJSONBody(t, response.GetImmediateResponse().Body)["error"].(map[string]interface{})["message"]
-	if message != "harness must list one or more of claude_code, codex, opencode, deepseek_harness, cursor, openclaw, antigravity, api_client" {
+	if message != "harness must list one or more of "+strings.Join(routerReplayHarnesses, ", ") || !slices.Contains(routerReplayHarnesses, store.HarnessPi) {
 		t.Fatalf("unknown harness message = %v", message)
 	}
 }

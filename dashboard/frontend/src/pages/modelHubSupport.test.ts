@@ -199,10 +199,23 @@ describe('model hub benchmark evidence', () => {
     expect(rows.map((row) => row.model.id)).toEqual([`openai/${id}`])
     const evidence = modelHubPublicEvaluations(catalog).filter(
       (record) =>
-        record.model === rows[0].model.id && record.benchmark === 'artificial-analysis/gdp-pdf@1.0.0',
+        record.model === rows[0].model.id &&
+        record.benchmark === 'artificial-analysis/gdp-pdf@1.0.0',
     )
     expect(evidence.map((record) => [record.reasoning_effort, record.metrics.all_pass])).toEqual([
       [effort, score],
+    ])
+  })
+
+  it('finds GLM-5.4 on Z.ai with its measured GDP.pdf effort', () => {
+    const rows = modelHubRows(catalog, filters({ query: 'glm-5.4', providers: ['zai'] }))
+    expect(rows.map((row) => row.model.id)).toEqual(['zai/glm-5.4'])
+    const evidence = modelHubPublicEvaluations(catalog).filter(
+      (record) =>
+        record.model === 'zai/glm-5.4' && record.benchmark === 'artificial-analysis/gdp-pdf@1.0.0',
+    )
+    expect(evidence.map((record) => [record.reasoning_effort, record.metrics.all_pass])).toEqual([
+      ['max', 0.216],
     ])
   })
 

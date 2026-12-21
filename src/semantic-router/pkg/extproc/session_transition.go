@@ -111,13 +111,13 @@ func populatePinnedSessionFromHeaders(ctx *RequestContext) {
 	populateLastSessionObservation(ctx)
 }
 
-// pinHarnessSession takes the session a harness declares in the request body,
-// Antigravity's conversation, when no header pinned one.
+// pinHarnessSession takes the session a harness declares in the request body
+// (harnessDeclaredSession) when no header pinned one.
 func pinHarnessSession(ctx *RequestContext) {
 	if ctx.SessionID != "" && ctx.SessionProvenance != SessionProvenanceHarness {
 		return
 	}
-	if session := antigravitySession(ctx); session != "" {
+	if session := harnessDeclaredSession(ctx); session != "" {
 		ctx.SessionID, ctx.SessionProvenance, ctx.SessionIDHeader = session, SessionProvenanceHarness, ""
 	}
 }
