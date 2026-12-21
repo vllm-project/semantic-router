@@ -926,7 +926,10 @@ def write_private(
     leaves the settings half written.
     """
     path = path.resolve()  # a settings file linked from elsewhere stays a link
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # a folder made here is its owner's only: OpenClaw drops its logs when its
+    # state folder is writable by the group, as umask 002 makes it
+    for folder in reversed([p for p in path.parents if not p.exists()]):
+        folder.mkdir(mode=0o700, exist_ok=True)
     if mode is None:
         keep = path.exists() and not always
         mode = stat.S_IMODE(path.stat().st_mode) if keep else 0o600

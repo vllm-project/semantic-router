@@ -91,7 +91,15 @@ def model_settings(model: str, context_window: int | None, max_tokens: int) -> d
     tier, so a subagent that asks for agy's pro, flash or flash-lite tier stays
     on it. provider names the wire its requests take, which agy's orchestrator
     needs for a model it does not know; the gateway may route a request to any
-    vendor's model, so agy replays earlier thinking without a signature."""
+    vendor's model, so agy replays earlier thinking without a signature.
+
+    agy 1.6.1 sends nothing for a model whose maxTokens is 40,960, or whose
+    maxInputTokens leaves under about 9,000 tokens beside its opening request:
+    it fails each turn with "maxMessageTokens must be positive, got 0". So the
+    window goes in as maxInputTokens beside the output, and output gets at most
+    a quarter of it, which left Qwen3-32B's 40,960 a working agy."""
+    if context_window:
+        max_tokens = min(max_tokens, context_window // 4)
     entry: dict[str, Any] = {
         "modelId": model,
         "displayName": model,
@@ -100,9 +108,16 @@ def model_settings(model: str, context_window: int | None, max_tokens: int) -> d
         "supportsThoughtCirculation": True,
     }
     if context_window:
-        entry["maxTokens"] = context_window
+        entry["maxInputTokens"] = context_window - max_tokens
     tiers = {tier: [model] for tier in ("flashLite", "flash", "pro")}
     return {"defaultModelId": model, "list": [entry], "tiers": tiers}
+
+
+def _window(model: dict[str, Any]) -> int | None:
+    """The context window an entry connect wrote holds: its input and output."""
+    if "maxInputTokens" not in model:
+        return model.get("maxTokens")  # written by an earlier connect
+    return model["maxInputTokens"] + model.get("maxOutputTokens", 0)
 
 
 def owned(gateway: dict[str, Any], models: dict[str, Any]) -> dict[str, Any]:
@@ -166,7 +181,7 @@ def connections(manifest_dir: Path) -> list[dict[str, Any]]:
                 "harness": "antigravity",
                 "gateway": gateway.get("url"),
                 "model": models.get("defaultModelId"),
-                "context_window": model.get("maxTokens"),
+                "context_window": _window(model),
                 "login": "gateway key" if keyed else "no key",
                 "key_env": None,
                 "files": [hc.file_state(item), *hooks],

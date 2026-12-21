@@ -51,7 +51,7 @@ support:
         versions: [agy 1.6.1]
     limits:
       status: done
-      note: maxTokens and maxOutputTokens; the entrypoint as the default and every tier a subagent may ask for; search_web, which needs Google Search, denied by a hook, since no agy setting removes it (google-antigravity/antigravity-cli#296).
+      note: maxInputTokens and maxOutputTokens, output at most a quarter of the window, since agy 1.6.1 fails every turn on a 40,960 maxTokens; the entrypoint as the default and every tier a subagent may ask for; search_web, which needs Google Search, denied by a hook, since no agy setting removes it (google-antigravity/antigravity-cli#296).
       evidence:
         test: src/vllm-sr/tests/test_connect_harnesses.py::test_agy_denies_search_web_by_a_hook_beside_yours
         docs: https://vllm-sr.ai/docs/installation/agent-harness#antigravity

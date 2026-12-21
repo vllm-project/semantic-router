@@ -1982,7 +1982,8 @@ sessions start on. dsh makes a profile the first time it starts it, so start
   the listener's `/v1` as `baseURL`).
 - `apiKeyEnv: VLLM_SR_API_KEY` names the variable dsh reads the key from.
   dsh refuses a provider without a key, so with a listener that takes none,
-  set the variable to any value.
+  set the variable to any value. The command then prints the start line with
+  it, `VLLM_SR_API_KEY=vllm-sr-no-key dsh web`.
 - The model's `maxTokens` is the output limit, since dsh asks for 128,000
   tokens for a model it does not know, and `contextWindow` is the context
   window.
@@ -2021,10 +2022,12 @@ the user configuration Google documents for that mode, and leaves the rest:
 - `gateway`: the gateway (agy adds `/v1/chat/completions` itself), the key,
   and `wireProtocol: openai`, Chat Completions. agy takes plain `http://` only
   to a loopback address, so a remote gateway needs HTTPS.
-- `models`: the entrypoint as the default model, listed with the context
-  window and output limit as `maxTokens` and `maxOutputTokens`, and as each
-  tier (`pro`, `flash`, `flashLite`) a subagent may ask for, so subagents stay
-  on it.
+- `models`: the entrypoint as the default model, listed with its output
+  limit as `maxOutputTokens`, at most a quarter of the context window, and the
+  rest of the window as `maxInputTokens`, and as each tier (`pro`, `flash`,
+  `flashLite`) a subagent may ask for, so subagents stay on it. agy 1.6.1
+  fails every turn with `maxMessageTokens must be positive, got 0` on a
+  40,960-token window given as `maxTokens`, or with 32,000 of it for output.
 
 It also adds one hook, `vllm-sr`, to `hooks.json` beside the file. agy's
 `search_web` tool asks Google Search through a model call of its own, which

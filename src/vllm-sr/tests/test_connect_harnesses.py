@@ -4,6 +4,7 @@ the harness layer's entries for them."""
 import hashlib
 import importlib
 import json
+import os
 import stat
 import sys
 import threading
@@ -273,6 +274,42 @@ def test_agy_holds_the_key_and_shows_it_as_its_variable(tmp_path):
     assert found["login"] == "gateway key" and "sk-secret-key" not in json.dumps(found)
 
 
+def test_agy_takes_the_window_as_input_beside_a_quarter_for_output(tmp_path):
+    """agy 1.6.1 fails every turn on a 40,960 maxTokens, or on 8,960 input
+    beside 32,000 output, and answers on 30,720 input beside 10,240 output."""
+    models = ha.model_settings("vllm-sr/auto", 40960, 32000)
+    (entry,) = models["list"]
+    assert "maxTokens" not in entry
+    assert (entry["maxInputTokens"], entry["maxOutputTokens"]) == (30720, 10240)
+    path = tmp_path / "config.json"
+    change = ha.change(path, ha.gateway_settings("http://gw:8899", None), models, None)
+    hc.apply_changes([change], tmp_path)
+    (found,) = ha.connections(tmp_path)
+    assert found["context_window"] == 40960
+
+
+def test_folders_connect_makes_are_its_owners_only(tmp_path):
+    """OpenClaw drops its logs when its state folder is group-writable, as a
+    umask of 002 would make a folder created with the default mode."""
+    old = os.umask(0o002)
+    try:
+        hc.write_private(tmp_path / "state" / "inner" / "openclaw.json", "{}")
+    finally:
+        os.umask(old)
+    for folder in (tmp_path / "state", tmp_path / "state" / "inner"):
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+def test_the_check_runs_the_harness_with_pwd_at_its_directory(tmp_path):
+    """OpenCode runs its shell tool in $PWD, so the check's file has to be there."""
+    out, _, code, _ = hk._run_harness(
+        [sys.executable, "-c", "import os; print(os.environ['PWD'], end='')"],
+        {**os.environ, "PWD": "/"},
+        tmp_path,
+    )
+    assert code == 0 and out == str(tmp_path)
+
+
 # --- reading each harness's run for --check ------------------------------------
 
 TOKEN = "vsr-check-1234abcd"
@@ -494,6 +531,25 @@ def test_connect_writes_probes_reports_and_undoes(
     undone = CliRunner().invoke(main, ["connect", harness, "--undo"])
     assert undone.exit_code == 0, undone.output
     assert _sha(target) == original
+
+
+def test_dsh_without_a_key_is_started_with_the_placeholder_it_needs(
+    homes, gateway, monkeypatch
+):
+    """dsh refuses a provider whose key variable is unset, so on a listener
+    without keys the start line sets it."""
+    tmp_path, config = homes
+    monkeypatch.delenv("VLLM_SR_API_KEY")
+    profile = tmp_path / "dsh" / "profiles" / "web"
+    profile.mkdir(parents=True)
+    (profile / "cordis.yml").write_text("[]\n")
+    args = ["connect", "deepseek-harness", "--config", str(config)]
+    written = CliRunner().invoke(main, [*args, "--base-url", gateway[0], "--yes"])
+    assert written.exit_code == 0, written.output
+    assert (
+        f"Start DeepSeek Harness with: VLLM_SR_API_KEY={hc.NO_KEY} dsh web"
+        in written.output
+    )
 
 
 def test_agy_denies_search_web_by_a_hook_beside_yours(homes, gateway):
