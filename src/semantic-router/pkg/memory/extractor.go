@@ -420,20 +420,25 @@ func countTurns(history []openai.ChatCompletionMessageParamUnion) int {
 	return n
 }
 
-// buildSessionChunk concatenates the last windowSize turns from history plus
-// the current turn into a single multi-turn context chunk.
+// buildSessionChunk keeps the newest complete turns that fit with the current
+// turn. If the current turn alone is oversized, sanitization bounds that turn.
 func buildSessionChunk(history []openai.ChatCompletionMessageParamUnion, userMsg, assistantResp string, windowSize int) string {
-	var pairs []string
+	pairs := []string{formatTurnChunk(userMsg, assistantResp)}
+	size := len(pairs[0])
 	turnEnd := len(history)
-	for i := len(history) - 1; i >= 0 && len(pairs) < windowSize-1; i-- {
+	for i := len(history) - 1; i >= 0 && len(pairs) < windowSize; i-- {
 		if history[i].OfUser != nil {
 			answer := historicalTurnAnswer(history[i+1 : turnEnd])
-			pairs = append(pairs, formatTurnChunk(SDKMessageContent(history[i]), answer))
+			turn := formatTurnChunk(SDKMessageContent(history[i]), answer)
+			size += len(sessionTurnSeparator) + len(turn)
+			if size > maxMemoryContentBytes {
+				break
+			}
+			pairs = append(pairs, turn)
 			turnEnd = i
 		}
 	}
 	slices.Reverse(pairs)
-	pairs = append(pairs, formatTurnChunk(userMsg, assistantResp))
 	return strings.Join(pairs, sessionTurnSeparator)
 }
 

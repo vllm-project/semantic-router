@@ -699,6 +699,113 @@ func TestReflectionGateDoesNotGuessHistoricalTurnIdentity(t *testing.T) {
 	}
 }
 
+func TestReflectionGateMatchesOnlyTheChangedFact(t *testing.T) {
+	denver := formatTurnChunk("I live in Denver.", "")
+	terrier := formatTurnChunk("I have a Boston terrier.", "You have a Boston terrier.")
+	otherDog := formatTurnChunk("I have a border terrier.", "")
+	beagle := formatTurnChunk("I changed my dog from a Boston terrier to a beagle.", "")
+	logo := formatTurnChunk("I changed my logo from a Boston terrier to a beagle.", "")
+	while := formatTurnChunk("I live in Boston while I work as a nurse.", "")
+	because := formatTurnChunk("I live in Boston because my parents need me.", "")
+	tentative := formatTurnChunk("I moved apartments, and I might work as a paramedic now.", "")
+	conditional := formatTurnChunk("I moved apartments, and I work as a paramedic now if they need me.", "")
+	port := formatTurnChunk("I live in Port of Dover.", "")
+	leftPort := formatTurnChunk("I no longer live in Port of Spain.", "")
+	for _, tc := range []struct {
+		name       string
+		older      []string
+		correction string
+		keep       []string
+	}{
+		{"denying Boston leaves Denver", []string{denver, bostonTurn}, leftCityTurn, []string{denver}},
+		{"a negation needs the entire place name", []string{port, formatTurnChunk("I live in Port of Spain.", "")}, leftPort, []string{port}},
+		{"a breed change replaces only the named old breed", []string{terrier, otherDog}, beagle, []string{otherDog}},
+		{"a logo is not a pet", []string{terrier}, logo, []string{terrier}},
+		{"an elided work clause survives a move", []string{formatTurnChunk("I live in Boston.", "You live in Boston and work in Boston.")}, denverTurn, []string{"A: You work in Boston."}},
+		{"while introduces another fact", []string{while}, denverTurn, []string{while}},
+		{"because introduces another fact", []string{because}, denverTurn, []string{because}},
+		{"a possible job change is not an asserted one", []string{nurseTurn}, tentative, []string{nurseTurn}},
+		{"a conditional job change is not an asserted one", []string{nurseTurn}, conditional, []string{nurseTurn}},
+		{"grouped currency with a unit", []string{formatTurnChunk("My budget for the Japan trip is $4,000 USD.", "")}, budget6kTurn, nil},
+		{"grouped currency with cents", []string{formatTurnChunk("My budget for the Japan trip is $4,000.50.", "")}, budget6kTurn, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			results := []datedContent{{content: tc.correction, daysAgo: 1}}
+			for _, old := range tc.older {
+				results = append(results, datedContent{content: old, daysAgo: 2})
+			}
+			want := append([]string{tc.correction}, tc.keep...)
+			assert.ElementsMatch(t, want, injectedContents(t, results))
+		})
+	}
+}
+
+func TestReflectionGateLimitsCorrectionsToTheirUserAndProject(t *testing.T) {
+	for _, tc := range []struct {
+		name, user, project string
+		wantOld             bool
+	}{
+		{"another conversation in this project", "user", "trip", false},
+		{"another project", "user", "house", true},
+		{"unscoped is not every project", "user", "", true},
+		{"another user", "other", "trip", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			old := &Memory{Content: budget4kTurn, UserID: "user", ProjectID: "trip", ConversationID: "first", CreatedAt: now.Add(-time.Hour)}
+			update := &Memory{Content: budget6kTurn, UserID: tc.user, ProjectID: tc.project, ConversationID: "second", CreatedAt: now}
+			got := NewReflectionGate(config.MemoryReflectionConfig{}, nil).Filter([]*RetrieveResult{{Memory: old, Score: 0.8}, {Memory: update, Score: 0.7}})
+			var kept []*Memory
+			for _, result := range got {
+				kept = append(kept, result.Memory)
+			}
+			want := []*Memory{update}
+			if tc.wantOld {
+				want = append(want, old)
+			}
+			assert.ElementsMatch(t, want, kept)
+		})
+	}
+}
+
+func TestReflectionGateDoesNotDateATruncatedHistoricalTurnAsCurrent(t *testing.T) {
+	const old = "I moved to Boston, and I now live in Boston."
+	const current = "My dog enjoys the afternoon walk."
+	longReply := strings.Repeat("x", maxMemoryContentBytes)
+	history := []openai.ChatCompletionMessageParamUnion{
+		sdkUserMessage(old), sdkAssistantMessage(longReply),
+		sdkUserMessage("My favorite activity is hiking."), sdkAssistantMessage("Noted."),
+	}
+	store := newTestInMemoryStore()
+	chunks := NewMemoryChunkStore(store)
+	n, err := chunks.ProcessResponseWithHistoryCount(t.Context(), "resumed", "user", current, "Noted.", history)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	listed, err := store.List(t.Context(), ListOptions{UserID: "user"})
+	require.NoError(t, err)
+	var window *Memory
+	for _, m := range listed.Memories {
+		if isTrustedWindow(m.Source) {
+			window = m
+		}
+	}
+	require.NotNil(t, window)
+	assert.Contains(t, window.Content, current, "the current turn must fit in a newly written window")
+	prefix, err := sanitizeMemoryContent(formatTurnChunk(old, longReply))
+	require.NoError(t, err)
+	for _, candidate := range []*Memory{window, {Content: prefix, Source: sessionChunkSource, UserID: "user", CreatedAt: window.CreatedAt}} {
+		laterResidence := &Memory{Content: "Q: I live in Denver.", UserID: "user", CreatedAt: window.CreatedAt.Add(-time.Hour)}
+		got := NewReflectionGate(config.MemoryReflectionConfig{MaxInjectTokens: maxMemoryContentBytes}, nil).Filter(
+			[]*RetrieveResult{{Memory: candidate, Score: 0.8}, {Memory: laterResidence, Score: 0.7}},
+		)
+		var found bool
+		for _, result := range got {
+			found = found || result.Memory == laterResidence
+		}
+		assert.True(t, found, "history predating Denver must not supersede it")
+	}
+}
+
 func TestReflectionGateDedupKeepsACorrectionBesideTheFactItCorrects(t *testing.T) {
 	other := formatTurnChunk("I'm planning a trip to Japan next spring and want to see Kyoto, Osaka and the temples.", "")
 	require.GreaterOrEqual(t, wordJaccard(hospitalTurn, noHospitalTurn), float32(0.90), "plain dedup would drop the lower-scored correction")

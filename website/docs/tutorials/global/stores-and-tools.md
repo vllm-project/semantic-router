@@ -212,6 +212,8 @@ switched", "I'm no longer" or "I don't ... anymore", and the part about the
 change matches the subject and fact in the older message. A move changes the
 speaker's residence, not their parents' residence or their own work location.
 A workplace type ("in a hospital") doesn't replace a work city ("in Boston").
+A value-specific negative only rules out the place it names: "I don't live in
+Boston anymore" can retire Boston, but not Denver.
 A shared verb must keep its complement and a shared noun its purpose, so
 "I work as a paramedic now" doesn't correct "I work out every
 morning" and "my budget for groceries" doesn't correct "my budget for the Japan
@@ -226,13 +228,16 @@ assistant's reply and restore the literal text in the prompt.
 Windows stored before turn-boundary escaping can still lose a corrected turn, but
 their turns never correct other memories.
 
-Stored records don't change. An old turn is hidden only when its correction is
-injected in the same request, and only if it states a single fact. A turn with
+Stored records don't change. An old turn is hidden only when its correction
+belongs to the same user and project, passes the request's similarity bound
+and optional judge, and fits the injection budget. The old turn must state a
+single fact. A turn with
 several sentences or clauses, such as "I live in Boston and work as a nurse" or
 "I live in Boston, my dog is Biscuit", is kept because it may hold other facts.
 When a turn is hidden, a reply sentence about something else stays in the
 prompt, such as "Your dog Biscuit is a Boston terrier" after a move away from
-Boston. A resumed window uses the original time of a historical turn when the
+Boston. Windows keep the current turn and the newest complete earlier turns
+that fit. A resumed window uses the original time of a historical turn when the
 retrieved memories include a unique matching standalone question and reply in
 the same scope. Otherwise the window only establishes the order of its own
 turns, not an earlier turn's time in another session.

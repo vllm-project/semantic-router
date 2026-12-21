@@ -23,7 +23,8 @@ var (
 	changeVerbs           = vocabulary("moved relocated changed switched raised lowered increased decreased reduced")
 	firstPersonSubjects   = vocabulary("i we i've we've i'm we're")
 	changeModifiers       = vocabulary("just recently finally already also actually have am are")
-	hypotheticalMarkers   = vocabulary("if wish unless whether had have has would could should might may")
+	tentativeMarkers      = vocabulary("if wish unless whether will would could should might may")
+	subordinateMarkers    = vocabulary("while because although though whereas")
 	negations             = vocabulary("not don't doesn't can't never")
 	elidedSubjectVerbs    = vocabulary("work live drive study teach own rent use run manage lead stay")
 	verbParticles         = vocabulary("as out up off down away back for with from to into about like over")
@@ -113,12 +114,17 @@ func newSupersession(memories []*RetrieveResult) *supersession {
 		turns:      turns,
 		correctors: make([][][]turnRef, len(memories)),
 	}
+	found := false
 	for i, m := range memories {
 		s.index[m] = i
 		s.correctors[i] = make([][]turnRef, len(turns[i]))
 		for ti := range turns[i] {
-			s.correctors[i][ti] = correctorsOf(turns, correctionsByPair, turnRef{memory: i, turn: ti})
+			s.correctors[i][ti] = correctorsOf(memories, turns, correctionsByPair, turnRef{memory: i, turn: ti})
+			found = found || len(s.correctors[i][ti]) != 0
 		}
+	}
+	if !found {
+		return nil
 	}
 	return s
 }
@@ -271,6 +277,7 @@ type assistantClause struct {
 	text      string
 	words     []string
 	separator string
+	elidedYou bool
 }
 
 func filterAssistantSentence(
@@ -284,9 +291,17 @@ func filterAssistantSentence(
 	keep := make([]bool, len(clauses))
 	kept := 0
 	var keptWords []string
+	previousYou := false
 	for i, clause := range clauses {
+		join := strings.Trim(strings.ToLower(clause.separator), " ,\t\n\r")
+		if previousYou && (join == "and" || join == "but") && elidedSubjectVerbs[clause.words[0]] &&
+			(len(clause.words) == 1 || !auxiliaries[clause.words[1]]) {
+			clause.words = append([]string{"you"}, clause.words...)
+			clauses[i].elidedYou = true
+		}
+		previousYou = clause.words[0] == "you"
 		activity := userActivity(clause.words)
-		if (activity.verb == "" || originalActivity.verb == "" || activity == originalActivity) &&
+		if !activity.differsFrom(originalActivity) &&
 			restatesOriginal(clause.text, clause.words, originalContentWords, originalPairs) {
 			continue
 		}
@@ -331,6 +346,9 @@ func filterAssistantSentence(
 			continue
 		}
 		text := clause.text
+		if clause.elidedYou && !keep[i-1] {
+			text = "you " + text
+		}
 		if first {
 			if i > 0 {
 				text = capitalizeFirstLetter(text)
@@ -360,7 +378,7 @@ func splitAssistantClauses(sentence string) []assistantClause {
 		}
 	}
 	for _, match := range matches {
-		if groupsDigits(sentence, match) {
+		if groupsDigits(sentence, match[0]) {
 			continue
 		}
 		appendClause(match[0])
@@ -373,13 +391,8 @@ func splitAssistantClauses(sentence string) []assistantClause {
 
 // groupsDigits reports a bare comma between digits, as in "$1,200", which
 // groups thousands rather than ending a clause.
-func groupsDigits(sentence string, match []int) bool {
-	if sentence[match[0]:match[1]] != "," {
-		return false
-	}
-	before, _ := utf8.DecodeLastRuneInString(sentence[:match[0]])
-	after, _ := utf8.DecodeRuneInString(sentence[match[1]:])
-	return unicode.IsDigit(before) && unicode.IsDigit(after)
+func groupsDigits(sentence string, i int) bool {
+	return sentence[i] == ',' && unicode.IsDigit(runeBefore(sentence, i)) && unicode.IsDigit(runeAfter(sentence, i, ','))
 }
 
 func capitalizeFirstLetter(text string) string {
@@ -487,6 +500,7 @@ func (s *supersession) correctsAll(corrector turnRef, turns []turnRef) bool {
 
 // correctorsOf returns the newer turns that correct the given turn.
 func correctorsOf(
+	memories []*RetrieveResult,
 	turns [][]retrievedTurn,
 	correctionsByPair map[factAnchor][]turnRef,
 	older turnRef,
@@ -500,13 +514,17 @@ func correctorsOf(
 		}
 		seenPairs[pair] = true
 		for _, newer := range correctionsByPair[pair] {
-			if !checked[newer] && supersedes(turns, newer, older) {
+			if !checked[newer] && sameFactScope(memories[newer.memory].Memory, memories[older.memory].Memory) && supersedes(turns, newer, older) {
 				found = append(found, newer)
 			}
 			checked[newer] = true
 		}
 	}
 	return found
+}
+
+func sameFactScope(a, b *Memory) bool {
+	return a.UserID == b.UserID && a.ProjectID == b.ProjectID
 }
 
 func supersedes(turns [][]retrievedTurn, newer turnRef, older turnRef) bool {
@@ -548,10 +566,14 @@ func dateRetrievedTurns(memories []*RetrieveResult, turns [][]retrievedTurn) {
 	for i, result := range memories {
 		m := result.Memory
 		latest := m.CreatedAt
+		// Older writers truncated the window's tail at a UTF-8 boundary. At
+		// that limit the last visible turn need not be the one that was saved.
+		window := isTrustedWindow(m.Source) || m.Source == "session_window"
+		knownTail := !window || len(m.Content) <= maxMemoryContentBytes-utf8.UTFMax
 		for j := len(turns[i]) - 1; j >= 0; j-- {
 			t := &turns[i][j]
-			t.dated = j == len(turns[i])-1 && !latest.IsZero()
-			if j < len(turns[i])-1 && isTrustedWindow(m.Source) {
+			t.dated = j == len(turns[i])-1 && knownTail && !latest.IsZero()
+			if !t.dated && isTrustedWindow(m.Source) {
 				if original := originals[key(m, t.text)]; !original.IsZero() && !original.After(latest) {
 					latest, t.dated = original, true
 				}
@@ -585,11 +607,18 @@ func parseRetrievedTurns(m *Memory, statementIDs map[string]int) []retrievedTurn
 			changed := false
 			for ci, clause := range clauses {
 				statement = append(statement, clause...)
+				if sub := slices.IndexFunc(clause, func(w string) bool { return subordinateMarkers[w] }); sub >= 0 && sub+1 < len(clause) {
+					otherFacts++
+					clause = clause[:sub]
+					if len(clause) == 0 {
+						continue
+					}
+				}
 				subject, speaker = factSubject(clause, speaker)
 				turn.anchors = append(turn.anchors, factAnchors(clause, subject)...)
 				if trusted && !sentence.question && reportsCorrection(clause, changed) {
 					changed = true
-					turn.correction = append(turn.correction, factAnchors(withoutNewValue(clause), subject)...)
+					turn.correction = append(turn.correction, correctionAnchors(clause, subject)...)
 				} else if ci == 0 || joined[ci] || statesAnotherFact(clause) {
 					otherFacts++
 				}
@@ -640,7 +669,8 @@ func withoutBlockquotes(text string) string {
 // "I moved to Denver, and I live there now", but not "and I still work there".
 func reportsCorrection(clause []string, changed bool) bool {
 	return reportsOwnChange(clause) ||
-		(changed && slices.Contains(clause, "now") && describesUser(clause) && !reaffirms(clause))
+		(changed && slices.Contains(clause, "now") && describesUser(clause) && !reaffirms(clause) &&
+			!slices.ContainsFunc(clause, func(w string) bool { return tentativeMarkers[w] }))
 }
 
 var reaffirmingWords = vocabulary("still continue continues continued remain remains remained stay stays stayed")
@@ -893,7 +923,13 @@ func withoutQuotedContent(s string) string {
 func sentenceClauses(sentence string) ([][]string, []bool) {
 	var clauses [][]string
 	var joined []bool
-	for _, part := range strings.Split(sentence, ",") {
+	start := 0
+	for i := 0; i <= len(sentence); i++ {
+		if i < len(sentence) && (sentence[i] != ',' || groupsDigits(sentence, i)) {
+			continue
+		}
+		part := sentence[start:i]
+		start = i + 1
 		var clause []string
 		startsWithConjunction := false
 		for _, word := range statementWords(part) {
@@ -959,7 +995,7 @@ func endsWithOwnSubject(before []string) bool {
 }
 
 func isHypotheticalMarker(word string) bool {
-	return hypotheticalMarkers[word]
+	return tentativeMarkers[word] || word == "had" || word == "have" || word == "has"
 }
 
 // negatesOwnState finds "I don't", "I'm not" or "I do not" earlier in the clause.

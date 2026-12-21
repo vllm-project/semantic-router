@@ -1,28 +1,68 @@
 package memory
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type factAnchor struct {
 	subject  string
 	pair     wordPair
 	location bool
+	value    string
 }
 
 // factAnchors binds a lexical match to the speaker or to the thing the
-// speaker changed. In a location statement the place is the value, not an
-// anchor: "I live in Boston" and "I work in Boston" describe different facts.
+// speaker changed. A move can replace a residence; denying residence in one
+// place can replace only that value, never a work location or a different city.
 func factAnchors(words []string, subject string) []factAnchor {
 	if subject == "" {
 		return nil
 	}
 	activity := userActivity(words)
 	if activity.complement == "place" || activity.complement == "kind of place" {
-		return []factAnchor{{subject: subject, pair: wordPair{activity.verb, activity.complement}, location: true}}
+		key := factAnchor{subject: subject, pair: wordPair{activity.verb, activity.complement}, location: true}
+		var anchors []factAnchor
+		if !slices.Contains(words, "no") && !slices.ContainsFunc(words, func(w string) bool { return negations[w] }) {
+			anchors = append(anchors, key)
+		}
+		if activity.place != "" {
+			key.value = activity.place
+			anchors = append(anchors, key)
+		}
+		return anchors
 	}
 	pairs := anchorPairs(words)
 	anchors := make([]factAnchor, len(pairs))
 	for i, pair := range pairs {
 		anchors[i] = factAnchor{subject: subject, pair: pair}
+	}
+	if (subject == "i" || subject == "we") && len(words) >= 4 && words[0] == subject &&
+		(words[1] == "have" || words[1] == "own") && (words[2] == "a" || words[2] == "an") {
+		owner := "my "
+		if subject == "we" {
+			owner = "our "
+		}
+		noun := words[len(words)-1]
+		// These breed nouns can be the object of "my dog changed from X to Y"
+		// without the older statement also containing the word "dog".
+		switch noun {
+		case "terrier", "hound", "retriever", "beagle", "poodle":
+			noun = "dog"
+		}
+		anchors = append(anchors, factAnchor{subject: owner + noun, value: strings.Join(words[3:], " ")})
+	}
+	return anchors
+}
+
+func correctionAnchors(words []string, subject string) []factAnchor {
+	anchors := factAnchors(withoutNewValue(words), subject)
+	// A change from X to Y names the previous value of this possession.
+	// Match the whole value: another terrier, or a terrier logo, can remain.
+	from, to := slices.Index(words, "from"), slices.Index(words, "to")
+	if (strings.HasPrefix(subject, "my ") || strings.HasPrefix(subject, "our ")) &&
+		from >= 0 && to > from+2 && to+1 < len(words) && (words[from+1] == "a" || words[from+1] == "an") {
+		anchors = append(anchors, factAnchor{subject: subject, value: strings.Join(words[from+2:to], " ")})
 	}
 	return anchors
 }
@@ -49,7 +89,11 @@ func factSubject(words []string, inherited string) (subject, speaker string) {
 }
 
 type activityPredicate struct {
-	verb, complement string
+	verb, complement, place string
+}
+
+func (a activityPredicate) differsFrom(other activityPredicate) bool {
+	return a.verb != "" && other.verb != "" && (a.verb != other.verb || a.complement != other.complement)
 }
 
 // userActivity identifies an explicit personal predicate, including its
@@ -72,7 +116,30 @@ func userActivity(words []string) activityPredicate {
 		if complement == "place" && j+2 < len(words) && (words[j+2] == "a" || words[j+2] == "an") {
 			complement = "kind of place"
 		}
-		return activityPredicate{words[j], complement}
+		activity := activityPredicate{verb: words[j], complement: complement}
+		if complement == "place" || complement == "kind of place" {
+			activity.place = namedPlace(words[j+1:])
+		}
+		return activity
 	}
 	return activityPredicate{}
+}
+
+// Keep every word of a named place, including prepositions in names such as
+// "Port of Spain". A deictic "there" has no comparable value on its own.
+func namedPlace(words []string) string {
+	if words[0] == "here" || words[0] == "there" {
+		return ""
+	}
+	end := len(words)
+	switch {
+	case end >= 2 && words[end-2] == "any" && words[end-1] == "more":
+		end -= 2
+	case words[end-1] == "now" || words[end-1] == "anymore":
+		end--
+	}
+	if end <= 1 {
+		return ""
+	}
+	return strings.Join(words[:end], " ")
 }

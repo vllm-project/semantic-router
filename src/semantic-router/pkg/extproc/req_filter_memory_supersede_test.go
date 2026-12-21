@@ -11,11 +11,72 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 )
 
 type storedMemoryTurn struct {
 	user      string
 	assistant string
+}
+
+func TestMemoryRetrievalHidesOnlyFinallySelectedCorrections(t *testing.T) {
+	const old = "Q: I live in Boston."
+	const update = "Q: I moved to Denver, and I now live in Denver."
+	for _, tc := range []struct {
+		name  string
+		judge bool
+		list  bool
+	}{
+		{"correction below the decayed similarity bound", false, false},
+		{"judge rejects the recalled correction", true, false},
+		{"judge rejects the listed correction", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			results := []*memory.RetrieveResult{
+				{Memory: &memory.Memory{ID: "old", UserID: "user-1", Content: old, CreatedAt: now.Add(-48 * time.Hour)}, Score: 0.9},
+				{Memory: &memory.Memory{ID: "move", UserID: "user-1", Content: update, CreatedAt: now.Add(-24 * time.Hour)}, Score: 0.5},
+			}
+			router := &OpenAIRouter{
+				Config:      &config.RouterConfig{Memory: config.MemoryConfig{InUse: true, Backend: "memory"}},
+				MemoryStore: &receiptMemoryStore{results: results},
+			}
+			floor := 0.5
+			block := &config.MatchConfig{Recall: &config.MatchRecall{TopK: 2, MinSimilarity: &floor}}
+			if tc.judge {
+				router.decisionCards = map[string]modelservice.ModelCard{"judge": {ID: "judge", Family: "decision2", Surfaces: []string{"decisions"}}}
+				router.decisionDecider = nativeRoutingDecider(func(_ context.Context, _ string, req modelservice.Request) (modelservice.Response, error) {
+					q := req.Questions[0]
+					var score float64
+					if req.Parts["candidate"] == old {
+						score = 1
+					}
+					return modelservice.Response{Answers: map[string]modelservice.Answer{q.ID: {Type: q.Type, Noul: score}}}, nil
+				})
+				block.Recall.MinSimilarity = nil
+				block.Judge = &config.MatchJudge{
+					Deployment: "judge", MinScore: &floor, OnError: config.MatchOnErrorFail,
+					Question: &config.SystemOneQuestion{Type: config.SystemOneQuestionNoul, Instructions: "Is the memory relevant?"},
+				}
+			}
+			if tc.list {
+				store := memory.NewInMemoryStoreWithConfig(memory.EmbeddingConfig{})
+				for _, m := range results {
+					m.Memory.Embedding = []float32{1}
+					require.NoError(t, store.Store(t.Context(), m.Memory))
+				}
+				router.MemoryStore, block.Recall = store, nil
+			}
+			ctx, request := contextRequestContext(config.ContextPluginConfig{Enabled: true, Sources: []config.ContextSource{{Type: config.ContextSourceMemory, Match: block}}})
+			require.NoError(t, router.retrieveContextSources(ctx, "Where do I live?", request))
+			require.Equal(t, "used", ctx.MemoryStatus)
+			require.Len(t, request.Messages, 3)
+			result := request.Messages[2].Content[0].ToolResult
+			require.NotNil(t, result)
+			assert.Contains(t, result.Content[0].Text, old)
+			assert.NotContains(t, result.Content[0].Text, update)
+		})
+	}
 }
 
 func TestMemoryRetrievalDropsSupersededFacts(t *testing.T) {
@@ -319,7 +380,7 @@ func TestMemoryRetrievalDropsSupersededFacts(t *testing.T) {
 				{user: "I have a Boston terrier.", assistant: "You have a Boston terrier."},
 				{user: "I changed my dog from a Boston terrier to a beagle.", assistant: "Your dog is now a beagle."},
 			},
-			query:      "What breed is my dog now?",
+			query:      "What breed is my dog after the change from a Boston terrier?",
 			injected:   []string{"beagle"},
 			superseded: []string{"You have a Boston terrier.", "I have a Boston terrier."},
 		},
