@@ -1311,9 +1311,14 @@ tools or error translation.
   error in its own protocol, without the gateway's own fields. A provider
   error body that is not a readable error, such as an empty one, reaches the
   client with the provider's HTTP status and a message that names the status
-  and what came back; the body's text is not repeated, since a provider may
-  echo the prompt there, and Router Replay keeps it when response capture is
-  on.
+  and what came back: its size and media type, and the error `type`, `code`
+  and `param` it names, else its top-level JSON keys, as in `the model service
+  answered HTTP 400 with a reply that is not a readable error (220 bytes of
+  application/json with keys message, statusCode)`. The body's text is not
+  repeated, since a provider may echo the prompt there, and Router Replay
+  keeps it when response capture is on. Every upstream error reply, readable
+  or not, is also recorded without its text in the record's
+  `route_diagnostics.upstream_error`.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
   interpreted as null with a bounded compatibility diagnostic. This applies to
   buffered Messages, `message_start.message`, and `message_delta.delta`.
@@ -1474,6 +1479,8 @@ The Router handles them as follows:
 | `client_metadata` | Accepted and not forwarded, because it carries Codex telemetry rather than model input. |
 | `input[].internal_chat_message_metadata_passthrough` | Accepted and not forwarded. Codex CLI 0.163 attaches it to every input message to record which instructions the message carries; it is client metadata, not model input. |
 | `text.verbosity` | Forwarded to `responses` backends, mapped to `verbosity` for `openai` Chat backends, and reported as `dropped` for `anthropic` Messages backends. The only accepted values are `low`, `medium`, and `high`. |
+| `reasoning.context` | Forwarded to `responses` backends. Chat Completions and Messages can't choose which turns' reasoning a model reads, so a route to an `openai` Chat or `anthropic` backend omits it and reports `dropped`. The accepted values are `auto`, `current_turn`, and `all_turns`. Codex CLI sends it in [Responses lite mode](#responses-lite-additional_tools). |
+| `additional_tools` input items | Accepted. Codex CLI declares its tools in one in [Responses lite mode](#responses-lite-additional_tools). |
 | `text.format` with `strict: false` | Codex CLI's Approve for me review asks for its answer this way, with a schema that requires only some of its properties. Forwarded with the flag to `openai` and `responses` backends. Messages always enforces an output schema, so an `anthropic` backend receives the schema without the flag, and `x-vsr-warnings` reports `output_format.strict` as `approximated`. The same applies to a Chat `response_format`. |
 | Omitted `max_output_tokens` | Codex CLI sends no output limit, so a route to an `anthropic` backend gets `max_tokens: 4096` as described above. A reasoning model can spend all of it before it answers, which Codex CLI reports as `Incomplete response returned, reason: max_output_tokens`. Set a positive integer `request_params.default_max_tokens` on the decisions that send Codex CLI to an `anthropic` backend. |
 
@@ -1647,8 +1654,33 @@ copy its `gpt-5.5` entry, set `slug` and `display_name` to the Router model name
 and set `supports_search_tool` to `false`, because Codex otherwise replaces the
 namespaces with a `tool_search` tool, which the Router does not support. For a
 Messages backend, also set `apply_patch_tool_type` to `null`, because Codex
-otherwise sends `apply_patch` as a custom tool. The `gpt-6` entries send tools
-in an `additional_tools` input item with `reasoning.context`, which the Router
-rejects. `vllm-sr connect codex` writes such a catalog: the bundled entries and
+otherwise sends `apply_patch` as a custom tool. The `gpt-6` entries run Codex in
+[Responses lite mode](#responses-lite-additional_tools). `vllm-sr connect codex`
+writes such a catalog: the bundled entries and
 one for the profile's model, with `apply_patch_tool_type` set to `null`
 whatever the backends; add an entry to it for each other name.
+
+### Responses lite: `additional_tools`
+
+For a model its catalog runs in Responses lite mode, such as the bundled
+`gpt-6` and `gpt-5.6` entries in Codex CLI 0.179.0, Codex declares no top-level
+tools. Its first input item is an `additional_tools` item that holds them: its
+code-mode `exec` and the other function tools in a namespace named
+`functions`. Its requests also set `reasoning.context`. This was checked with
+Codex CLI 0.179.0, whose `spawn_agent` started a subagent on `gpt-6.3-astra`.
+
+- The item's tools join the request's tools, after the top-level ones. A name
+  declared twice takes its later definition, so no backend receives a name
+  twice.
+- An OpenAI-hosted Responses backend receives the item as Codex sent it, in its
+  place in the input, as it receives namespaces.
+- Every other backend, a compatible Responses backend included, receives the
+  item's tools among the top-level tools, under the flat names above, such as
+  `functions__exec`. So does an OpenAI-hosted backend when a tool filter
+  removed one of them, or when the request continues history retained behind
+  `previous_response_id`.
+- Tool filters, conversation signals and Router Replay see the item's tools.
+- `exec` is a custom tool and follows the custom-tool rules above, so a request
+  in Responses lite mode cannot reach a Messages backend.
+- `reasoning.context` reaches `responses` backends. Chat Completions and
+  Messages backends omit it and report `dropped` in `x-vsr-warnings`.

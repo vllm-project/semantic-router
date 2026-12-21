@@ -148,7 +148,8 @@ var responseHeaderPaths = []struct {
 var publicSet = []string{
 	headers.VSRSchemaVersion, headers.VSRConfigVersion, headers.VSRResponsePath, headers.VSRSelectedRecipe,
 	headers.VSRSelectedDecision, headers.VSRSelectedModel, headers.VSRSelectedReasoningEffort, headers.VSRLadderMove,
-	headers.VSRTurnKind, headers.RouterReplayID, headers.VSRWarnings, headers.VSRCost, headers.VSRCostCurrency, headers.VSRReasoningTokens,
+	headers.VSRTurnKind, headers.VSRFinishReason, headers.RouterReplayID, headers.VSRWarnings, headers.VSRCost, headers.VSRCostCurrency,
+	headers.VSRReasoningTokens,
 }
 
 // Every path writes only public headers, plus the trace when the caller is
