@@ -35,6 +35,9 @@ class Spec:
     model: str  # the variable that names the entrypoint
     key: str  # the variable the key goes in
     headers: str  # the variable of extra request headers, `Name: Value` lines
+    # what a shell may still hold for another provider: a credential that wins
+    # over the key, or a setting that sends the calls elsewhere
+    clears: tuple[str, ...] = ()
 
     def header_value(self, headers: dict[str, str]) -> str:
         return "\n".join(f"{name}: {value}" for name, value in headers.items())
@@ -47,6 +50,19 @@ COPILOT = Spec(
     model="COPILOT_MODEL",
     key="COPILOT_PROVIDER_API_KEY",
     headers="COPILOT_PROVIDER_HEADERS",
+    # copilot help environment (1.0.129): the key command and bearer token win
+    # over the key, and a providers file named here wins over the base URL
+    clears=(
+        "COPILOT_PROVIDERS_CONFIG",
+        "COPILOT_PROVIDER_API_KEY_COMMAND",
+        "COPILOT_PROVIDER_BEARER_TOKEN",
+        "COPILOT_PROVIDER_HEADERS",
+        "COPILOT_PROVIDER_WIRE_MODEL",
+        "COPILOT_PROVIDER_MODEL_ID",
+        "COPILOT_PROVIDER_TRANSPORT",
+        "COPILOT_PROVIDER_AZURE_API_VERSION",
+        "COPILOT_PROVIDER_MAX_PROMPT_TOKENS",
+    ),
 )
 CURSOR = Spec(
     harness="cursor",
@@ -55,6 +71,11 @@ CURSOR = Spec(
     model="CURSOR_MODEL",
     key="CURSOR_LOCAL_AGENT_API_KEY",
     headers="CURSOR_LOCAL_AGENT_HEADERS",
+    clears=(
+        "CURSOR_LOCAL_AGENT_API_KEY_HELPER",
+        "CURSOR_LOCAL_AGENT_API_KEY_HELPER_TTL_MS",
+        "CURSOR_LOCAL_AGENT_HEADERS",
+    ),
 )
 SPECS = {spec.harness: spec for spec in (COPILOT, CURSOR)}
 
@@ -94,6 +115,13 @@ def settings(
     return found
 
 
+def unset(spec: Spec, values: dict[str, str], key_env: str | None) -> list[str]:
+    """What the file unsets before it sets its own: the key, unless the key is
+    read from that same variable, and what spec.clears names."""
+    dropped = [] if key_env == spec.key else [spec.key]
+    return [*dropped, *(name for name in spec.clears if name not in values)]
+
+
 def text(spec: Spec, values: dict[str, str], key_env: str | None) -> str:
     """The shell file that sets the harness's variables when it is loaded, with
     the key read from key_env, never written."""
@@ -101,8 +129,8 @@ def text(spec: Spec, values: dict[str, str], key_env: str | None) -> str:
     lines = [
         f"# {command}: {spec.binary}'s gateway settings. Load them in the shell",
         f"# that starts {spec.binary}; {command} --undo removes them.",
+        f"unset {' '.join(unset(spec, values, key_env))}",
         *(f"export {name}={shlex.quote(value)}" for name, value in values.items()),
-        f"unset {spec.key}",
     ]
     if key_env:
         lines += [f'{spec.key}="${{{key_env}}}"', f"export {spec.key}"]

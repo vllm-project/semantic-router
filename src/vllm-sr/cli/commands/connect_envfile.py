@@ -3,7 +3,9 @@ and Cursor's local CLI through a Router gateway, from a shell file each loads.""
 
 from __future__ import annotations
 
+import functools
 import os
+import re
 import shlex
 import tempfile
 
@@ -18,29 +20,27 @@ from cli.commands import connect as base
 from cli.terminal import echo
 
 
-def _envfile_options(command):
-    return base._options(command, launch_and_vsr=False, launch=True, key_command=False)
-
-
 @click.command("copilot-cli")
-@_envfile_options
+@functools.partial(base._options, launch_and_vsr=False, launch=True, key_command=False)
 def copilot_cli(**options):
     """Route Copilot CLI's model calls through the gateway, as its
     bring-your-own-key provider, from a shell file in its home."""
     _connect(he.COPILOT, **options)
 
 
+# Cursor CLI has no setting for a model's context window, so it takes none
 @click.command("cursor")
-@_envfile_options
+@functools.partial(
+    base._options,
+    launch_and_vsr=False,
+    launch=True,
+    key_command=False,
+    context_window=False,
+)
 def cursor(**options):
     """Route Cursor CLI's local agent (cursor-agent-local) through the gateway,
     in its authless mode, from a shell file in ~/.cursor."""
-    if options["context_window"]:
-        raise click.UsageError(
-            "Cursor CLI has no setting for a model's context window, so it takes"
-            " no --context-window."
-        )
-    _connect(he.CURSOR, **options)
+    _connect(he.CURSOR, context_window=None, **options)
 
 
 def _connect(
@@ -62,6 +62,11 @@ def _connect(
     harness = spec.harness
     home = he.home(spec, env)
     base._check_launch(launch, harness_args, undo, check=check)
+    if not re.fullmatch(r"[A-Za-z_]\w*", api_key_env):
+        raise click.BadParameter(
+            "the file reads the key from it, so it is a shell variable's name",
+            param_hint="--api-key-env",
+        )
     if undo:
         base._undo(home, dry_run)
         return
@@ -71,11 +76,16 @@ def _connect(
     base._require_key(doc, base_url, from_env, api_key_env, False)
     live = base._from_running_router(router_config, base_url)
     base._require_ready(gateway, doc, model, token, live)
-    window, notes = base._context_window(doc, model, context_window)
+    window, notes = (
+        (None, [])
+        if spec is he.CURSOR
+        else base._context_window(doc, model, context_window)
+    )
     values = he.settings(spec, gateway, model, window, rc.output_limit(doc, model))
     # what the harness holds once the file is loaded; only that key reaches it
     loaded = {**values, **({spec.key: token} if from_env else {})}
-    env = {k: v for k, v in env.items() if k != spec.key}
+    dropped = {spec.key, *he.unset(spec, values, None)}
+    env = {k: v for k, v in env.items() if k not in dropped}
     secrets = [token] if from_env else []
     if launch:
         session_id = hs.session_id()
@@ -84,6 +94,10 @@ def _connect(
             spec.headers: spec.header_value({hs.SESSION_HEADER: session_id}),
             hs.SESSION_ENV: session_id,
         }
+        # the harness starts from this process's environment, where a key or a
+        # provider setting for another gateway would otherwise reach this one
+        for name in dropped:
+            os.environ.pop(name, None)
         base._launch_with(
             harness,
             lambda _: [spec.binary, "--model", model, *harness_args],

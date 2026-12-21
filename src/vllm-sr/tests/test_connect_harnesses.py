@@ -4,7 +4,9 @@ the harness layer's entries for them."""
 import hashlib
 import importlib
 import json
+import os
 import stat
+import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -284,14 +286,45 @@ def test_copilot_gets_the_window_as_prompt_and_output():
     body = he.text(he.COPILOT, values, "VLLM_SR_API_KEY")
     lines = body.splitlines()
     # a key an earlier file left in the shell never reaches this gateway
-    assert lines.index("unset COPILOT_PROVIDER_API_KEY") < lines.index(
-        'COPILOT_PROVIDER_API_KEY="${VLLM_SR_API_KEY}"'
-    )
+    assert lines[2].startswith("unset COPILOT_PROVIDER_API_KEY ")
+    assert lines.index('COPILOT_PROVIDER_API_KEY="${VLLM_SR_API_KEY}"') > 2
     shown = hc.hide_secrets(body)
     assert "<hidden>" not in shown and "=10240" in shown
     assert he.written(body)["key_env"] == "VLLM_SR_API_KEY"
     keyless = he.text(he.COPILOT, values, None)
     assert "COPILOT_PROVIDER_API_KEY=" not in keyless
+    # what wins over the key or the base URL goes first, the prompt limit it sets
+    # stays
+    dropped = lines[2].split()[1:]
+    assert {"COPILOT_PROVIDER_BEARER_TOKEN", "COPILOT_PROVIDERS_CONFIG"} <= set(dropped)
+    assert "COPILOT_PROVIDER_MAX_PROMPT_TOKENS" not in dropped
+
+
+@pytest.mark.parametrize("spec", [he.COPILOT, he.CURSOR], ids=["copilot", "cursor"])
+def test_the_shell_file_drops_another_providers_settings_and_keeps_the_key(
+    tmp_path, spec
+):
+    """Loaded in a shell that holds another provider's credential, the file
+    leaves only the gateway's key, also when it reads it from the key's own
+    variable."""
+    values = he.settings(spec, "http://gw:8899", "vllm-sr/auto", None, 32000)
+    stale = dict.fromkeys(spec.clears, "other")
+    for key_env in ("VLLM_SR_API_KEY", spec.key):
+        path = tmp_path / "vllm-sr.env"
+        path.write_text(he.text(spec, values, key_env))
+        shell = f'. {path}; env | grep -E "^({spec.key}|{"|".join(spec.clears)})="'
+        held = {**os.environ, **stale, key_env: "sk-gateway"}
+        out = subprocess.run(
+            ["bash", "-c", shell], env=held, capture_output=True, text=True, check=True
+        ).stdout
+        assert out.splitlines() == [f"{spec.key}=sk-gateway"], key_env
+
+
+def test_the_key_variable_has_to_be_a_shell_name(homes, gateway):
+    _, config = homes
+    args = ["connect", "copilot-cli", "--config", str(config), "--dry-run"]
+    bad = CliRunner().invoke(main, [*args, "--api-key-env", "MY-KEY"])
+    assert bad.exit_code == 2 and "--api-key-env" in bad.output
 
 
 def test_cursor_runs_authless_and_takes_no_window(homes, gateway):
@@ -304,7 +337,10 @@ def test_cursor_runs_authless_and_takes_no_window(homes, gateway):
     }
     args = ["connect", "cursor", "--config", str(config), "--base-url", gateway[0]]
     wide = CliRunner().invoke(main, [*args, "--context-window", "9"])
-    assert wide.exit_code == 2 and "no --context-window" in wide.output
+    assert wide.exit_code == 2 and "No such option '--context-window'" in wide.output
+    # and no hint to pass one when the configuration states no window
+    dry = CliRunner().invoke(main, [*args, "--dry-run"])
+    assert dry.exit_code == 0 and "--context-window" not in dry.output
 
 
 # --- reading each harness's run for --check ------------------------------------
@@ -694,6 +730,21 @@ def test_launch_runs_the_harness_through_the_gateway_and_writes_nothing(
         assert ran["env"][spec.key] == "sk-gateway-secret"
         assert ran["env"][spec.headers] == f"{hs.SESSION_HEADER}: {session}"
     assert not (tmp_path / written).exists()
+
+
+@pytest.mark.parametrize("harness", ["copilot-cli", "cursor"])
+def test_launch_without_a_key_leaves_out_one_this_shell_holds(
+    homes, gateway, launch_bin, monkeypatch, harness
+):
+    """A key the shell holds for another gateway never reaches this one."""
+    _, config = homes
+    spec = he.SPECS[harness]
+    monkeypatch.delenv("VLLM_SR_API_KEY")
+    monkeypatch.setenv(spec.key, "sk-another-gateway")
+    args = ["--config", str(config), "--base-url", gateway[0], "--launch"]
+    result = CliRunner().invoke(main, ["connect", harness, *args])
+    assert result.exit_code == 3, result.output
+    assert spec.key not in json.loads(launch_bin.read_text())["env"]
 
 
 def test_dsh_refuses_a_profile_it_has_not_made(homes, gateway):

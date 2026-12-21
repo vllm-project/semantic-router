@@ -2101,20 +2101,24 @@ that starts `copilot`, or add the `.` line to your shell's startup file.
 sends that session as `x-vsr-session-id` in `COPILOT_PROVIDER_HEADERS`.
 
 ```bash
+unset COPILOT_PROVIDER_API_KEY COPILOT_PROVIDERS_CONFIG COPILOT_PROVIDER_API_KEY_COMMAND COPILOT_PROVIDER_BEARER_TOKEN ...
 export COPILOT_PROVIDER_BASE_URL=http://localhost:8899/v1
 export COPILOT_MODEL=vllm-sr/auto
 export COPILOT_PROVIDER_TYPE=openai
 export COPILOT_PROVIDER_WIRE_API=completions
 export COPILOT_PROVIDER_MAX_OUTPUT_TOKENS=32000
 export COPILOT_PROVIDER_MAX_PROMPT_TOKENS=99072
-unset COPILOT_PROVIDER_API_KEY
 COPILOT_PROVIDER_API_KEY="${VLLM_SR_API_KEY}"
 export COPILOT_PROVIDER_API_KEY
 ```
 
 - The file holds no key. It reads `$VLLM_SR_API_KEY` when it is loaded, and a
-  listener without keys gets no key line. It first unsets the key variable, so
-  a key an earlier file left in the shell never reaches this gateway.
+  listener without keys gets no key line.
+- It first unsets what a shell may still hold for another provider and
+  Copilot CLI would use over these settings: the key, the key command and
+  bearer token that win over it, a providers file that wins over the base
+  URL, headers, and the wire model and transport. So no other credential
+  reaches this gateway, and `--launch` leaves them out the same way.
 - For a model it does not know, Copilot CLI assumes 128,000 prompt tokens. The
   command sets the output limit to the one it gives the other harnesses, or a
   quarter of the context window when that is lower, and the prompt limit to
@@ -2239,16 +2243,18 @@ and sends nothing to Cursor's servers. The command writes its variables to
 that session as `x-vsr-session-id` in `CURSOR_LOCAL_AGENT_HEADERS`.
 
 ```bash
+unset CURSOR_LOCAL_AGENT_API_KEY CURSOR_LOCAL_AGENT_API_KEY_HELPER CURSOR_LOCAL_AGENT_API_KEY_HELPER_TTL_MS CURSOR_LOCAL_AGENT_HEADERS
 export CURSOR_LOCAL_AGENT_BASE_URL=http://localhost:8899/v1
 export CURSOR_MODEL=vllm-sr/auto
 export CURSOR_ENABLE_AUTHLESS=1
-unset CURSOR_LOCAL_AGENT_API_KEY
 CURSOR_LOCAL_AGENT_API_KEY="${VLLM_SR_API_KEY}"
 export CURSOR_LOCAL_AGENT_API_KEY
 ```
 
-The file holds no key, as for Copilot CLI. Cursor CLI has no setting for a
-model's context window, so the command takes no `--context-window`.
+The file holds no key, and first unsets the key, the key helper and headers a
+shell may hold for another provider, as for Copilot CLI. Cursor CLI has no
+setting for a model's context window, so the command takes no
+`--context-window`.
 `--check` runs `cursor-agent-local -p` once with its event stream, in a home
 of the check's own and a directory that holds only the check's file. It has
 no allowlist for one command, so the check runs it with `--force`, as the Pi

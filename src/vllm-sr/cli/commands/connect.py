@@ -57,13 +57,15 @@ def _options(
     launch_and_vsr: bool = True,
     launch: bool | None = None,
     key_command: bool = True,
+    context_window: bool = True,
 ):
     """The options every harness takes; without launch_and_vsr, those only Claude
     Code and Codex take are left out: Pi has no vSR plugin, and no command-line
     setting that adds a provider for one session. launch (by default
     launch_and_vsr) adds --launch and the harness's own arguments, without
     --worktree and --home for a harness that takes neither; without key_command,
-    --key-command is left out for a harness with no key helper."""
+    --key-command is left out for a harness with no key helper, and without
+    context_window, --context-window for one with no setting for it."""
     launch = launch_and_vsr if launch is None else launch
 
     def theirs(option):
@@ -74,6 +76,9 @@ def _options(
 
     def keyed(option):
         return option if key_command else None
+
+    def windowed(option):
+        return option if context_window else None
 
     for option in reversed(
         [
@@ -119,13 +124,15 @@ def _options(
                 is_flag=True,
                 help="Take back what earlier runs set; keys changed since are left as they are.",
             ),
-            click.option(
-                "--context-window",
-                type=click.IntRange(min=1),
-                default=None,
-                help="The smallest context window, in tokens, of the models the gateway"
-                " can pick; by default read from the configuration's model cards. Claude"
-                " Code, Codex and Pi then budget with it instead of a window of their own.",
+            windowed(
+                click.option(
+                    "--context-window",
+                    type=click.IntRange(min=1),
+                    default=None,
+                    help="The smallest context window, in tokens, of the models the gateway"
+                    " can pick; by default read from the configuration's model cards. Claude"
+                    " Code, Codex and Pi then budget with it instead of a window of their own.",
+                ),
             ),
             theirs(
                 click.option(
