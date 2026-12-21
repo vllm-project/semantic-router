@@ -1,21 +1,27 @@
-# The vela3-flash decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# The vela3.1-fast decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
 # parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
 # build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
 meta:
-  title: vela3-flash
-  slug: vela3-flash
+  title: vela3.1-fast
+  slug: vela3.1-fast
   provider: vLLM Semantic Router
-  description: 'Vela 3.0 on d3-flash: a 9B decision model with trained adapters for the built-in questions and spans.'
-  date_added: '2026-10-18'
+  description: 'The Vela 3.1 release of vela3-fast: the same router questions and spans with new weights, and described yes/no
+    questions such as "can wait" or "needs immediate action". Opt-in; it has no calibrated thresholds yet.'
+  date_added: '2026-11-02'
   date_updated: '2026-12-20'
   tasks:
   - decision
   hardware:
-    cpu: unverified
+    cpu: verified
     amd: verified
     nvidia: verified
 model:
-  model_id: vllm-sr/vela3-flash
+  model_id: vllm-sr/vela3.1-fast
   family: vela-3
   install:
     docker:
@@ -46,6 +52,7 @@ serving:
     - h200
 variants:
   default:
-    precision: bf16
+    precision: fp32
 records:
-- source: src/model-runtime/docs/records/vela3-d3-parity.md
+- source: src/model-runtime/docs/records/cuda-vela3-parity.md
+- source: src/model-runtime/docs/records/rocm-vela3-golden-answers.md

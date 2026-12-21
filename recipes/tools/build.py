@@ -281,8 +281,20 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
         "decision-model": {
             **head("decision-model", "vLLM-SR decision model (Engine-mode recipe)"),
             **_obj(
-                ["meta", "model", "serving", "variants"],
+                ["provider", "meta", "model", "serving", "variants"],
                 {
+                    "provider": _obj(
+                        ["id", "name", "logo", "homepage"],
+                        {
+                            "id": ID,
+                            "name": STRING,
+                            "logo": {
+                                "type": "string",
+                                "pattern": r"^[\w.-]+(/[\w.-]+)*\.(svg|png)$",
+                            },
+                            "homepage": {"type": "string", "pattern": "^https://"},
+                        },
+                    ),
                     "meta": _obj(
                         [
                             "title",
@@ -312,9 +324,13 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                         {
                             "model_id": {
                                 "type": "string",
-                                "pattern": r"^vllm-sr/[\w.-]+$",
+                                "pattern": r"^[\w.-]+/[\w.-]+$",
                             },
-                            "family": {"enum": ["decision-3", "vela-3"]},
+                            "family": {
+                                "enum": [
+                                    f["id"] for f in tax["decision_model_families"]
+                                ]
+                            },
                             "install": {"type": "object"},
                         },
                     ),
@@ -466,11 +482,20 @@ def index(tree: compose.Recipes | None = None) -> dict[str, Any]:
     judgments = [
         compose._load(p) for p in sorted((root / "judgments").glob("*/judgment.yaml"))
     ]
+    providers: dict[str, dict[str, Any]] = {}
+    for doc in tree.decision_models.values():
+        provider = providers.setdefault(
+            doc["provider"]["id"], {**doc["provider"], "families": [], "models": 0}
+        )
+        provider["models"] += 1
+        if doc["model"]["family"] not in provider["families"]:
+            provider["families"].append(doc["model"]["family"])
     return {
         "schema": "vllm-sr/recipes-index/v1",
         "taxonomy": tree.taxonomy,
         "routing": routing,
         "styles": list(tree.styles.values()),
+        "providers": list(providers.values()),
         "decision_models": [
             {**doc, "facts": f}
             for doc, f in zip(

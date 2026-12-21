@@ -1,23 +1,28 @@
-# The vela3-turbo decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# The d3-lite decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
 # parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
 # build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
 meta:
-  title: vela3-turbo
-  slug: vela3-turbo
+  title: d3-lite
+  slug: d3-lite
   provider: vLLM Semantic Router
-  description: 'Vela 3.0 on d3-turbo, the largest Vela: it answers each request on d3-turbo''s state-once path, then asks
-    the router questions again with their adapters on.'
-  date_added: '2026-10-21'
+  description: A small Decision 3.0 model for questions about text, images and video, and the base that vela3-lite's adapters
+    were trained on.
+  date_added: '2026-10-10'
   date_updated: '2026-12-20'
   tasks:
   - decision
   hardware:
-    cpu: unverified
+    cpu: verified
     amd: verified
     nvidia: unverified
 model:
-  model_id: vllm-sr/vela3-turbo
-  family: vela-3
+  model_id: vllm-sr/d3-lite
+  family: decision-3
   install:
     docker:
       image: ghcr.io/vllm-project/semantic-router/vllm-sr
@@ -47,5 +52,4 @@ variants:
   default:
     precision: bf16
 records:
-- source: src/model-runtime/docs/records/vela3-d3-parity.md
-- source: src/model-runtime/docs/records/state-once.md
+- source: src/model-runtime/docs/records/decision3-parity.md

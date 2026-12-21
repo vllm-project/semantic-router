@@ -61,7 +61,14 @@ def problems(tree: compose.Recipes) -> list[str]:
 def _taxonomy(tree: compose.Recipes) -> list[str]:
     """Each vocabulary entry is an id with a title; an unquoted comma in a flow mapping would split it in two."""
     out = []
-    for section in ("levels", "categories", "scenarios", "deployments", "platforms"):
+    for section in (
+        "levels",
+        "categories",
+        "scenarios",
+        "deployments",
+        "decision_model_families",
+        "platforms",
+    ):
         ids = []
         for entry in tree.taxonomy.get(section) or []:
             if (
@@ -217,11 +224,11 @@ def _styles(tree: compose.Recipes) -> list[str]:
 
 
 def _decision_models(tree: compose.Recipes) -> list[str]:
-    out = []
+    out = _decision_model_providers(tree)
     runtime = build.facts(tree)
     hardware = tree.taxonomy["hardware"]
     for slug, doc in tree.decision_models.items():
-        where = f"decision-models/{doc['model']['family']}/{slug}"
+        where = f"decision-models/{doc['provider']['id']}/{slug}"
         recorded = set(runtime[slug]["reference_device_classes"])
         for platform, status in doc["meta"]["hardware"].items():
             has = PLATFORM_CLASSES[platform] in recorded
@@ -247,6 +254,48 @@ def _decision_models(tree: compose.Recipes) -> list[str]:
         for record in doc.get("records") or []:
             if not (build.REPO / record["source"]).is_file():
                 out.append(f"{where}: record {record['source']} doesn't exist")
+    return out
+
+
+def _decision_model_providers(tree: compose.Recipes) -> list[str]:
+    """decision-models/<provider>/<slug>.yaml: the provider is the org that publishes the model, its block is the same
+    in all of its files, and a slug names one model across providers."""
+    out = []
+    families = {f["id"]: f for f in tree.taxonomy["decision_model_families"]}
+    blocks: dict[str, dict] = {}
+    slugs: dict[str, str] = {}
+    for path in sorted((tree.root / "decision-models").glob("*/*.yaml")):
+        doc = compose._load(path)
+        where = path.relative_to(tree.root).with_suffix("").as_posix()
+        provider, pid = doc.get("provider") or {}, path.parent.name
+        meta, model = doc.get("meta") or {}, doc.get("model") or {}
+        if provider.get("id") != pid:
+            out.append(f"{where}: provider.id must be its directory, {pid!r}")
+        if str(model.get("model_id", "")).split("/", 1)[0] != pid:
+            out.append(
+                f"{where}: its model_id must be under its provider's org, {pid}/"
+            )
+        if meta.get("slug") != path.stem:
+            out.append(f"{where}: the file must be named by meta.slug")
+        if meta.get("provider") != provider.get("name"):
+            out.append(f"{where}: meta.provider must be provider.name")
+        if blocks.setdefault(pid, provider) != provider:
+            out.append(
+                f"{where}: its provider block differs from another {pid} model's"
+            )
+        if meta.get("slug") in slugs:
+            out.append(
+                f"{where}: slug {meta['slug']!r} is also {slugs[meta['slug']]}'s"
+            )
+        slugs.setdefault(meta.get("slug"), where)
+        family = families.get(model.get("family"))
+        if family and family["provider"] != pid:
+            out.append(
+                f"{where}: family {family['id']} belongs to {family['provider']}"
+            )
+        logo = provider.get("logo")
+        if logo and not (build.REPO / logo).is_file():
+            out.append(f"{where}: provider logo {logo} doesn't exist")
     return out
 
 

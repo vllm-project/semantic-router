@@ -1,23 +1,28 @@
-# The d3-turbo decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# The vela3-lite decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
 # parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
 # build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
 meta:
-  title: d3-turbo
-  slug: d3-turbo
+  title: vela3-lite
+  slug: vela3-lite
   provider: vLLM Semantic Router
-  description: A 27B Decision 3.0 model that reads a request's input once and answers every question from that reading, so
-    asking many questions about one input costs little more than asking one. It also locates things in images and videos.
-  date_added: '2026-10-19'
+  description: 'Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans, and image input, with lower latency
+    on a small GPU.'
+  date_added: '2026-10-17'
   date_updated: '2026-12-20'
   tasks:
   - decision
   hardware:
-    cpu: verified
+    cpu: unverified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
-  model_id: vllm-sr/d3-turbo
-  family: decision-3
+  model_id: vllm-sr/vela3-lite
+  family: vela-3
   install:
     docker:
       image: ghcr.io/vllm-project/semantic-router/vllm-sr
@@ -43,8 +48,10 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - h200
 variants:
   default:
     precision: bf16
 records:
-- source: src/model-runtime/docs/records/state-once.md
+- source: src/model-runtime/docs/records/vela3-d3-parity.md

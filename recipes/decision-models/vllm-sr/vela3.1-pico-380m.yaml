@@ -1,13 +1,18 @@
-# The vela3.1-fast decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# The vela3.1-pico-380m decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
 # parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
 # build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
 meta:
-  title: vela3.1-fast
-  slug: vela3.1-fast
+  title: vela3.1-pico-380m
+  slug: vela3.1-pico-380m
   provider: vLLM Semantic Router
-  description: 'The Vela 3.1 release of vela3-fast: the same router questions and spans with new weights, and described yes/no
-    questions such as "can wait" or "needs immediate action". Opt-in; it has no calibrated thresholds yet.'
-  date_added: '2026-11-02'
+  description: 'A small Vela 3.1 model: one 380M encoder answers the built-in routing questions and the PII and hallucination
+    spans, a whole call in one pass when it fits 8,192 tokens. Opt-in; it has no calibrated thresholds yet.'
+  date_added: '2026-11-04'
   date_updated: '2026-12-20'
   tasks:
   - decision
@@ -16,7 +21,7 @@ meta:
     amd: verified
     nvidia: verified
 model:
-  model_id: vllm-sr/vela3.1-fast
+  model_id: vllm-sr/vela3.1-pico-380m
   family: vela-3
   install:
     docker:
@@ -49,5 +54,6 @@ variants:
   default:
     precision: fp32
 records:
-- source: src/model-runtime/docs/records/cuda-vela3-parity.md
+- source: src/model-runtime/docs/records/vela31-pico-parity.md
+- source: src/model-runtime/docs/records/cuda-vela31-pico-parity.md
 - source: src/model-runtime/docs/records/rocm-vela3-golden-answers.md

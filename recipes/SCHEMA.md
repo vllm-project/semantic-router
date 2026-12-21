@@ -17,6 +17,7 @@ The one vocabulary every other file draws from.
 | `categories` | The groups routing recipes are listed under |
 | `scenarios` | What each routing recipe is for, one per recipe |
 | `deployments` | Where a style's models run: `cloud`, `self-hosted`, `hybrid` |
+| `decision_model_families` | Decision-model families, each with its title and the provider that publishes it: `decision-3`, `vela-3` |
 | `platforms` | Where a decision model runs, with the `vllm-sr serve --platform` value and the Router's device: `cpu`, `amd` (`rocm`), `nvidia` (`cuda`) |
 | `hardware` | Hardware ids, `cpu` and the GPUs from [vLLM recipes](https://github.com/vllm-project/recipes)' taxonomy, each with its platform |
 | `router_harnesses` | The harness ids the Router's agent signal recognizes |
@@ -162,15 +163,22 @@ composed config reaches it on; `local: true` marks a model that runs on the user
 The same inputs always give the same bytes, so the site's files, the CLI's and CI's are identical. `setup()` gives the
 Dashboard what it binds: each decision with its binding, steps, slots and recommended models.
 
-## Decision model: `decision-models/<family>/<model>.yaml`
+## Decision model: `decision-models/<provider>/<model>.yaml`
 
-An Engine-mode recipe, and a routing recipe's decision model. Field names follow vLLM recipes'.
+An Engine-mode recipe, and a routing recipe's decision model, filed under its provider: the org that publishes it,
+whose Hugging Face ids it holds (`vllm-sr` for `vllm-sr/d3-mini`). vLLM-SR's own models are one provider; another's
+open decision models go in a directory of their own. Field names follow vLLM recipes'.
 
 ```yaml
+provider:                                # the same block in every file of the provider's directory
+  id: vllm-sr                            # the directory, and the org in model_id
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg   # a repository path
+  homepage: https://vllm-sr.ai
 meta:
   title: d3-mini
-  slug: d3-mini
-  provider: vLLM Semantic Router
+  slug: d3-mini                          # the file's name, unique across providers
+  provider: vLLM Semantic Router         # provider.name, as vLLM recipes' meta has it
   description: A paragraph.
   date_added: "2026-10-10"
   date_updated: "2026-12-20"
@@ -178,7 +186,7 @@ meta:
   hardware: {cpu: verified, amd: verified, nvidia: unverified}
 model:
   model_id: vllm-sr/d3-mini
-  family: decision-3                     # decision-3 or vela-3
+  family: decision-3                     # taxonomy.decision_model_families, one of the provider's
   install:
     docker: {image: ghcr.io/vllm-project/semantic-router/vllm-sr}
     pip: {command: pip install vllm-sr}
@@ -274,12 +282,13 @@ Nothing generated is committed but `recipe.dsl`, the judgment sets' samples and 
 | --- | --- |
 | `build.py schema --out DIR` | One JSON Schema per layer |
 | `build.py facts --out FILE` | Each decision model's facts, by slug |
-| `build.py index --out FILE` | Everything the site reads: the taxonomy, every layer, each recipe's card text and changelog, the facts |
+| `build.py index --out FILE` | Everything the site reads: the taxonomy, every layer, each recipe's card text and changelog, the facts, and each decision-model provider with its families and model count |
 | `build.py dsl [--check]` | Each `recipe.dsl`, or a check that they're current |
 | `build.py bundles [--out DIR]` | One five-file bundle per recipe (`config.yaml`, `metadata.yaml`, `recipe.dsl`, `probes.yaml`, `README.md`) for recipe conformance, under `.agent-harness/recipes/bundles` |
 | `build.py support-matrix [--check]` | The docs' harness support table, `website/docs/installation/_harness-support-matrix.md` |
 | `build.py record SET --url URL --model ID --platform P` | A judgment set's sample, from a running Engine |
 
 `check.py` validates every file against its schema and checks the cross-references (levels, slots, styles, decision
-models, judgment sets), that probes reach every decision, that each default decision model is validated, that every
-recipe composes with every style it supports, and that nothing looks like an address, a mail address or a credential.
+models, judgment sets), that probes reach every decision, that each default decision model is validated, that a
+decision model sits under its provider with that provider's one block, that every recipe composes with every style it
+supports, and that nothing looks like an address, a mail address or a credential.

@@ -49,6 +49,12 @@ deployments:
   - {id: self-hosted, title: "Open weights, self-hosted"}
   - {id: hybrid, title: "Local first, the cloud when needed"}
 
+# Decision-model families, each published by one provider (a decision model's `provider.id`, the org whose model
+# ids it holds): the model hub's family filter.
+decision_model_families:
+  - {id: decision-3, title: Decision 3.x, provider: vllm-sr}
+  - {id: vela-3, title: Vela 3.x, provider: vllm-sr}
+
 # Where a decision model runs: `vllm-sr serve --platform` and the device the Router's config names.
 platforms:
   - {id: cpu, title: CPU, serve_platform: cpu, device: cpu}

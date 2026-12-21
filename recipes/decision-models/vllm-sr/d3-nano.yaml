@@ -1,12 +1,16 @@
-# The d3-lite decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# The d3-nano decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
 # parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
 # build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
 meta:
-  title: d3-lite
-  slug: d3-lite
+  title: d3-nano
+  slug: d3-nano
   provider: vLLM Semantic Router
-  description: A small Decision 3.0 model for questions about text, images and video, and the base that vela3-lite's adapters
-    were trained on.
+  description: A 2B Decision 3.0 model for your own questions about text, images and video.
   date_added: '2026-10-10'
   date_updated: '2026-12-20'
   tasks:
@@ -16,7 +20,7 @@ meta:
     amd: verified
     nvidia: unverified
 model:
-  model_id: vllm-sr/d3-lite
+  model_id: vllm-sr/d3-nano
   family: decision-3
   install:
     docker:

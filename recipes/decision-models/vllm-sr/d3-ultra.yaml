@@ -1,12 +1,18 @@
-# The d3-nano decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# The d3-ultra decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
 # parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
 # build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
 meta:
-  title: d3-nano
-  slug: d3-nano
+  title: d3-ultra
+  slug: d3-ultra
   provider: vLLM Semantic Router
-  description: A 2B Decision 3.0 model for your own questions about text, images and video.
-  date_added: '2026-10-10'
+  description: A 27B Decision 3.0 model that reads a text request's list of questions in front of its state, so every question
+    sees what else is asked. It is also offered as a hosted System One API.
+  date_added: '2026-10-24'
   date_updated: '2026-12-20'
   tasks:
   - decision
@@ -15,7 +21,7 @@ meta:
     amd: verified
     nvidia: unverified
 model:
-  model_id: vllm-sr/d3-nano
+  model_id: vllm-sr/d3-ultra
   family: decision-3
   install:
     docker:
@@ -46,4 +52,5 @@ variants:
   default:
     precision: bf16
 records:
-- source: src/model-runtime/docs/records/decision3-parity.md
+- source: src/model-runtime/docs/records/d3-ultra.md
+- source: src/model-runtime/docs/records/state-once.md

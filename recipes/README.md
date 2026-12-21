@@ -18,10 +18,10 @@ There are two modes:
 | --- | --- |
 | `routing/<id>/` | A routing recipe: `recipe.yaml` (the policy, its models abstracted to levels), `recipe.dsl` (generated), `probes.yaml`, `README.md` (the model card) and `CHANGELOG.md` |
 | `packs/<id>.yaml` | A recommendation style: the models it suggests for each level and pool, and how each is reached |
-| `decision-models/<family>/<model>.yaml` | A System One decision model: an Engine-mode recipe, and the decision model a routing recipe can use |
+| `decision-models/<provider>/<model>.yaml` | A System One decision model, under the org that publishes it: an Engine-mode recipe, and the decision model a routing recipe can use |
 | `judgments/<id>/judgment.yaml` | A judgment set: a System One request for Engine mode, the models that can answer it, and a recorded answer |
 | `harnesses/<id>.yaml` | How an agent harness connects to the Router |
-| `taxonomy.yaml` | The one vocabulary: levels, efforts, scenarios, deployments, platforms, hardware, harness ids |
+| `taxonomy.yaml` | The one vocabulary: levels, efforts, scenarios, deployments, decision-model families, platforms, hardware, harness ids |
 | `tools/` | `compose.py` (a recipe and a style into a Router config), `build.py` (what the tree generates) and `check.py` (CI's checks) |
 
 [SCHEMA.md](SCHEMA.md) defines every file; [CONTRIBUTING.md](CONTRIBUTING.md) says how to add or change one.
@@ -47,9 +47,10 @@ models for everyday work, the cloud for hard work).
 
 ## Engine mode
 
-The decision models are the current generation, Decision 3.x (`decision-models/decision-3/`) and Vela 3.x
-(`decision-models/vela-3/`). Each file says which platforms are verified; its numbers (revision, parameters, memory,
-question types, modalities) are read from the runtime's catalogs at build time.
+The decision models are filed by provider, the org that publishes them. vLLM Semantic Router's own
+(`decision-models/vllm-sr/`) are the current generation, the Decision 3.x and Vela 3.x families; other providers' open
+decision models go beside them. Each file says which platforms are verified; its numbers (revision, parameters,
+memory, question types, modalities) are read from the runtime's catalogs at build time.
 
 The judgment sets: [agent turn reading](judgments/agent-turn-reading/judgment.yaml),
 [guardrails](judgments/guardrails/judgment.yaml), [image and video moderation](judgments/image-video-moderation/judgment.yaml),

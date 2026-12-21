@@ -1,13 +1,18 @@
-# The vela3.1-pico-380m decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# The d3-edge decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
 # parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
 # build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
 meta:
-  title: vela3.1-pico-380m
-  slug: vela3.1-pico-380m
+  title: d3-edge
+  slug: d3-edge
   provider: vLLM Semantic Router
-  description: 'A small Vela 3.1 model: one 380M encoder answers the built-in routing questions and the PII and hallucination
-    spans, a whole call in one pass when it fits 8,192 tokens. Opt-in; it has no calibrated thresholds yet.'
-  date_added: '2026-11-04'
+  description: The smallest Decision 3.0 model, a pruned d3-lite. It answers your own questions about text, images and video
+    on a small GPU.
+  date_added: '2026-10-10'
   date_updated: '2026-12-20'
   tasks:
   - decision
@@ -16,8 +21,8 @@ meta:
     amd: verified
     nvidia: verified
 model:
-  model_id: vllm-sr/vela3.1-pico-380m
-  family: vela-3
+  model_id: vllm-sr/d3-edge
+  family: decision-3
   install:
     docker:
       image: ghcr.io/vllm-project/semantic-router/vllm-sr
@@ -47,8 +52,8 @@ serving:
     - h200
 variants:
   default:
-    precision: fp32
+    precision: bf16
 records:
-- source: src/model-runtime/docs/records/vela31-pico-parity.md
-- source: src/model-runtime/docs/records/cuda-vela31-pico-parity.md
-- source: src/model-runtime/docs/records/rocm-vela3-golden-answers.md
+- source: src/model-runtime/docs/records/decision3-parity.md
+- source: src/model-runtime/docs/records/decision3-batching.md
+- source: src/model-runtime/docs/records/d3-edge-cuda-validation.md

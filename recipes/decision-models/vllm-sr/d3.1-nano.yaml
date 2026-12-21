@@ -1,23 +1,28 @@
-# The vela3-fast-vision decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# The d3.1-nano decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
 # parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
 # build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
 meta:
-  title: vela3-fast-vision
-  slug: vela3-fast-vision
+  title: d3.1-nano
+  slug: d3.1-nano
   provider: vLLM Semantic Router
-  description: 'A CPU-friendly encoder that reads images: it answers choice and noul questions about a state and up to three
-    images. It answers no span or score questions, and needs PyTorch 2.12 or newer.'
-  date_added: '2026-10-21'
+  description: A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads
+    a request's input once and answers every question from that reading.
+  date_added: '2026-11-12'
   date_updated: '2026-12-20'
   tasks:
   - decision
   hardware:
     cpu: verified
     amd: verified
-    nvidia: verified
+    nvidia: unverified
 model:
-  model_id: vllm-sr/vela3-fast-vision
-  family: vela-3
+  model_id: vllm-sr/d3.1-nano
+  family: decision-3
   install:
     docker:
       image: ghcr.io/vllm-project/semantic-router/vllm-sr
@@ -43,12 +48,8 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
-    validated_on:
-    - h200
 variants:
   default:
-    precision: fp32
+    precision: bf16
 records:
-- source: src/model-runtime/docs/records/vela3v-parity.md
-- source: src/model-runtime/docs/records/vela3v-preprocessing.md
-- source: src/model-runtime/docs/records/rocm-vela3-golden-answers.md
+- source: src/model-runtime/docs/records/rocm-d3.1-nano.md
