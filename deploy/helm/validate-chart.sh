@@ -84,7 +84,7 @@ python3 -m unittest discover -s deploy/helm -p test_data_volume.py -v
 echo ""
 
 log_info "Testing the Router's model PVC rollout strategy..."
-python3 -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
+python3 -m unittest discover -s deploy/helm -p test_router_rollout.py -v
 echo ""
 
 log_info "Testing the Router pod's grace period and lifecycle hooks..."
@@ -97,6 +97,10 @@ echo ""
 
 log_info "Testing the opt-in ConfigMap live-reload mount..."
 python3 -m unittest discover -s deploy/helm -p test_config_live_reload.py -v
+echo ""
+
+log_info "Testing the bundled response-cache embedding width..."
+python3 -m unittest discover -s deploy/helm -p test_semantic_cache_dimension.py -v
 echo ""
 
 # A Dashboard config edit on Kubernetes is saved to a ConfigMap and activated

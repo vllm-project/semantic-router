@@ -6,7 +6,6 @@ import {
   FileDown,
   MoreHorizontal,
   Plus,
-  Save,
   Split,
   Trash2,
 } from 'lucide-react'
@@ -21,7 +20,6 @@ import {
   Button,
   DetailSheet,
   DetailSheetBody,
-  DetailSheetFooter,
   DetailSheetHeader,
   DropdownMenu,
   DropdownMenuContent,
@@ -41,6 +39,7 @@ import {
   toast,
   useCopy,
 } from '../ui'
+import ConfigPageEditorFooter from './ConfigPageEditorFooter'
 import ConfigPageSchemaFieldsEditor from './ConfigPageSchemaFieldsEditor'
 import { NumberInput, OptionSelect } from './ConfigPageSchemaFieldsEditorControls'
 import { EntityYamlPanel, SignalChip, TryPromptPanel } from './configPageRoutingScopeViews'
@@ -786,43 +785,16 @@ export default function ConfigPageProjectionSheet({
             </TabsContent>
           </DetailSheetBody>
         </Tabs>
-        <DetailSheetFooter highlight={dirty}>
-          <span className="min-w-0 truncate text-xs text-muted-foreground">
-            {readOnly
-              ? 'View only'
-              : dirty
-                ? 'Unsaved changes'
-                : 'The Router validates every change when you save.'}
-          </span>
-          <div className="ml-auto flex items-center gap-2">
-            {readOnly ? (
-              <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-                Close
-              </Button>
-            ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => (dirty ? setDraft(clone(target.draft)) : onOpenChange(false))}
-                >
-                  {dirty ? 'Discard' : 'Close'}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => void save()}
-                  loading={saving}
-                  disabled={!dirty && target.mode !== 'create'}
-                >
-                  {saving ? null : <Save />}
-                  {target.mode === 'create'
-                    ? `Create ${PROJECTION_KIND_LABEL[kind].toLowerCase()}`
-                    : 'Save and apply'}
-                </Button>
-              </>
-            )}
-          </div>
-        </DetailSheetFooter>
+        <ConfigPageEditorFooter
+          readOnly={readOnly}
+          dirty={dirty}
+          saving={saving}
+          creating={target.mode === 'create'}
+          createLabel={`Create ${PROJECTION_KIND_LABEL[kind].toLowerCase()}`}
+          onClose={() => onOpenChange(false)}
+          onDiscard={() => setDraft(clone(target.draft))}
+          onSave={() => void save()}
+        />
       </DetailSheet>
       <ConfirmDialog
         isOpen={confirmDiscard}

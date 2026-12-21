@@ -16,7 +16,7 @@ translation:
 
 ## 解决什么问题？
 
-让 Harness 保持 `vllm-sr/mom-v1-flash` 等稳定名称，独立调整背后的模型、阈值和算法。
+让 Harness 保持 `company/flash` 等稳定名称，独立调整背后的模型、阈值和算法。
 
 ## 何时使用
 
@@ -38,7 +38,7 @@ entrypoints:
     recipe: default
     default: true
   - model_names:
-      - vllm-sr/mom-v1-flash
+      - company/flash
       - company/fast
     recipe: flash
 recipes:
@@ -55,7 +55,7 @@ recipes:
 curl http://localhost:8899/v1/chat/completions \
   -H 'content-type: application/json' \
   -d '{
-    "model": "vllm-sr/mom-v1-flash",
+    "model": "company/flash",
     "messages": [{"role": "user", "content": "Summarize this request."}]
   }'
 ```

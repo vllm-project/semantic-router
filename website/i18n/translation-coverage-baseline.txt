@@ -135,6 +135,7 @@ zh-Hans	proposals/unified-config-contract-v0-3.md
 zh-Hans	proposals/unified-model-catalog-and-evaluation-index.md
 zh-Hans	release-notes/decision-model-first-class.md
 zh-Hans	release-notes/router-memory-prometheus-labels.md
+zh-Hans	release-notes/routing-recipes.md
 zh-Hans	release-notes/unified-model-resources.md
 zh-Hans	system-one/deploy/deployments.md
 zh-Hans	system-one/deploy/performance.md

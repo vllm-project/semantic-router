@@ -56,7 +56,8 @@
             "deepseek_harness",
             "cursor",
             "openclaw",
-            "antigravity"
+            "antigravity",
+            "pi"
           ]
         },
         "types": {

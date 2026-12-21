@@ -1,0 +1,69 @@
+# The Closed Models recommendation style: the closed models the recipes recommend for each level, through their
+# publishers' own APIs. See recipes/SCHEMA.md.
+schema: vllm-sr/model-pack/v1
+id: closed-models
+title: Closed Models
+previous_ids: [frontier-api]
+summary: Anthropic, OpenAI and Google models through their own APIs.
+description: 'The models the routing recipes recommend for each level, through their publishers'' own APIs: Claude from the fast to the max level, Gemini as each level''s failover, and OpenAI''s top model above Claude''s. A recommendation, not a requirement: any model can take a level''s place.'
+deployment: cloud
+notes:
+  - 'google/gemini-3.5-flash-lite: the recipes were tuned with Gemma 4 31B, self-hosted, on the free level; a style of cloud APIs takes the cheapest Gemini model there'
+  - 'openai/gpt-6.2-astra: GPT-6.3 Astra has no card in vLLM-SR''s catalog yet; GPT-6.2 Astra, the model it replaced, takes its place'
+providers:
+  anthropic:
+    api_key_env: ANTHROPIC_API_KEY
+  gemini:
+    api_key_env: GEMINI_API_KEY
+  openai:
+    api_key_env: OPENAI_API_KEY
+models:
+  anthropic/claude-fable-5.2: {provider: anthropic, protocol: messages}
+  anthropic/claude-haiku-5.5: {provider: anthropic, protocol: messages}
+  anthropic/claude-opus-5.5: {provider: anthropic, protocol: messages}
+  anthropic/claude-sonnet-5.5: {provider: anthropic, protocol: messages}
+  google/gemini-3.5-flash-lite: {provider: gemini, protocol: chat}
+  google/gemini-3.8-flash: {provider: gemini, protocol: chat}
+  google/gemini-4-argon: {provider: gemini, protocol: chat}
+  google/gemini-4-carbon: {provider: gemini, protocol: chat}
+  google/gemini-4-hydrogen: {provider: gemini, protocol: chat}
+  google/gemini-4-neon: {provider: gemini, protocol: chat}
+  openai/gpt-6.2-astra: {provider: openai, protocol: responses}
+  openai/gpt-6.2-sol: {provider: openai, protocol: responses}
+levels:
+  free: [google/gemini-3.5-flash-lite]
+  fast: [anthropic/claude-haiku-5.5, google/gemini-3.8-flash]
+  general: [anthropic/claude-sonnet-5.5, google/gemini-4-hydrogen]
+  strong: [anthropic/claude-opus-5.5, google/gemini-4-argon]
+  max: [anthropic/claude-fable-5.2, openai/gpt-6.2-astra]
+pools:
+  free-tier: [google/gemini-3.5-flash-lite, anthropic/claude-haiku-5.5]
+  vision: [anthropic/claude-sonnet-5.5, google/gemini-4-hydrogen]
+recipes:
+  business:
+    levels:
+      general: [anthropic/claude-sonnet-5.5, google/gemini-3.8-flash]
+      max: [anthropic/claude-opus-5.5]
+  hardware-engineering:
+    levels:
+      general: [anthropic/claude-sonnet-5.5, google/gemini-3.8-flash]
+  information-technology:
+    levels:
+      general: [anthropic/claude-sonnet-5.5, google/gemini-3.8-flash]
+      max: [openai/gpt-6.2-sol]
+  operations:
+    levels:
+      general: [anthropic/claude-sonnet-5.5, google/gemini-3.8-flash]
+      strong: [anthropic/claude-opus-5.5, google/gemini-4-neon]
+      max: [anthropic/claude-opus-5.5, openai/gpt-6.2-astra]
+  research:
+    levels:
+      strong: [anthropic/claude-opus-5.5, google/gemini-4-carbon]
+  sales-marketing:
+    levels:
+      strong: [anthropic/claude-sonnet-5.5, google/gemini-4-hydrogen]
+      max: [anthropic/claude-opus-5.5, openai/gpt-6.2-astra]
+  solutions:
+    levels:
+      general: [anthropic/claude-sonnet-5.5, google/gemini-3.8-flash]
+      max: [openai/gpt-6.2-sol]
