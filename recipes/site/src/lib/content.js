@@ -132,19 +132,6 @@ function examples(dir) {
   return { counts, prompt: pick?.text || null };
 }
 
-// A recipe's probe scores per decision model id (routing/<id>/probe-scores.yaml's `scores`): passed
-// of total with the run's platform, date and record, or why the model wasn't run.
-export function probeScores(scores) {
-  return Object.fromEntries(Object.entries(scores || {}).map(([id, v]) => [id, {
-    passed: v.passed ?? null,
-    total: v.total ?? null,
-    date: v.date ? String(v.date) : null,
-    platform: v.platform || null,
-    record: v.record || null,
-    notRun: v.not_run || null,
-  }]));
-}
-
 function routingRecipe(dir, root) {
   const r = readYaml(path.join(dir, "recipe.yaml"));
   const readme = readText(path.join(dir, "README.md"));
@@ -168,14 +155,12 @@ function routingRecipe(dir, root) {
     entrypoint: r.entrypoint || `vllm-sr/${r.id}`,
     levels: r.levels || [],
     packs: { default: packs.default || supported[0] || null, supported },
-    // default: one model id, or one per platform (cpu, gpu, amd, nvidia); validated: where the
-    // recipe's probes pass, which the site offers first.
+    // default: one model id, or one per platform (cpu, gpu); the CPU one is where a page opens, as
+    // `serve --recipe` starts. Every model that answers the judgment set can run the recipe.
     decisionModel: {
-      default: typeof dm.default === "object" && dm.default ? dm.default.gpu || dm.default.cpu || Object.values(dm.default)[0] : dm.default || null,
-      defaults: typeof dm.default === "object" && dm.default ? dm.default : dm.defaults || null,
-      supported: dm.validated || dm.supported || [],
+      default: typeof dm.default === "object" && dm.default ? dm.default.cpu || dm.default.gpu || Object.values(dm.default)[0] : dm.default || null,
+      defaults: typeof dm.default === "object" && dm.default ? dm.default : null,
       judgment: dm.judgment || null,
-      scores: probeScores(readYaml(path.join(dir, "probe-scores.yaml")).scores),
     },
     category: r.category || null,
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
@@ -210,6 +195,8 @@ function pack(file, root) {
   }]));
   return {
     id: p.id || path.basename(file).replace(/\.ya?ml$/, ""),
+    // The ids this style had before; links naming them open it.
+    aliases: list(p.previous_ids).map(String),
     title: p.title || p.id,
     summary: p.summary || "",
     description: p.description || "",

@@ -1,6 +1,6 @@
 // What the catalogs, the home page and the search need, taken from the loaded content at build time.
 import { answers, byId } from "./content.js";
-import { LOGOS, logoSrc, modelLogo, modelTitle } from "./logos.js";
+import { modelLogo, modelTitle } from "./logos.js";
 
 // The home page's featured recipes, in this order, when the tree has them.
 const FEATURED = ["software-engineering", "private-assistant", "research"];
@@ -145,9 +145,8 @@ export function modeAnimation(content) {
   const titles = Object.fromEntries(content.taxonomy.levels.map((l) => [l.id, l.title]));
   const levels = ["max", "strong", "general", "fast"].filter((id) => recipe.levels.includes(id)).map((id) => {
     const modelId = pack?.levels[id]?.[0];
-    const logo = modelLogo(modelId);
     const name = modelTitle(modelId, pack?.models[modelId]?.hfId).replace(/^Claude /, "");
-    return { id, title: titles[id] || id, model: modelId ? { title: name, logo: logo && !LOGOS[logo]?.mono ? logoSrc(logo) : null } : null };
+    return { id, title: titles[id] || id, model: modelId ? { title: name, logo: modelLogo(modelId) } : null };
   });
   const startOf = (name) => setup?.decisions.find((d) => d.name === name)?.steps?.[0] || null;
   // A wrong answer moves one step up the ladder from where implementation started.
@@ -158,7 +157,7 @@ export function modeAnimation(content) {
     { text: "Plan the cache layer", short: "Plan the cache", reading: "plan · hard", level: startOf("plan-hard")?.level },
     { text: "Now write the tests", short: "Write the tests", reading: "work", level: implement?.level },
     { text: "That's wrong", short: "That's wrong", reading: "wrong answer", level: at >= 0 ? up : null },
-    { text: "Quick: what's grep -i?", short: "Quick question", reading: "ask", level: startOf("quick")?.level },
+    { text: "Quick: grep -i?", short: "Quick question", reading: "ask", level: startOf("quick")?.level },
   ].filter((t) => t.level && levels.some((l) => l.id === t.level));
 
   const sample = (id) => byId(content.judgments, id)?.sample || null;

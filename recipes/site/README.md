@@ -7,12 +7,12 @@ The site for the recipes in this directory's parent, `recipes/`. It reads the la
 - **Router mode** (`/`, `/r/<recipe>/`): featured recipes, the recipes by category, and the
   harnesses they work with. Each recipe page opens on a diagram of how it routes (its decisions by
   role, sized by the example prompts in `probes.yaml`, and the step each starts on in the chosen
-  style), then picks the recommended models, the decision model (validated ones first, every
-  other one that can run the recipe marked "Not validated for this recipe" with its probe score),
-  the hardware (verified, not yet verified or not supported) and the harness, and shows the
-  commands that start it: `vllm-sr serve --recipe '<link>'`, the Dashboard setup, then
-  `vllm-sr connect <harness> --check` or the harness's manual settings. A page's address is the
-  link `--recipe` takes; a recipe's old ids (`previous_ids`) redirect to it.
+  style), then picks the recommended models, the hardware (verified, not yet verified or not
+  supported for the decision model), the decision model (every one that fits that hardware, the
+  recipe's CPU and GPU defaults marked) and the harness, and shows the commands that start it:
+  `vllm-sr serve --recipe '<link>'`, the Dashboard setup, then `vllm-sr connect <harness> --check`
+  or the harness's manual settings. A page's address is the link `--recipe` takes; a recipe's old
+  ids (`previous_ids`) redirect to it, and a style's old id opens the style it became.
 - **Engine mode** (`/engine/`, `/e/<model>/`): the decision models by provider, with family, size,
   modality and hardware filters, and the judgment sets; each model page shows where it's verified,
   `vllm-sr serve <model> -e`, its readiness check and requests in curl, Python and TypeScript.

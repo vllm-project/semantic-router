@@ -5,14 +5,11 @@ import { groupOf, ruleText } from "./rules.js";
 
 const keyed = (items) => Object.fromEntries(items.filter(Boolean).map((x) => [x.id, x]));
 
-// The decision models a recipe offers: the validated ones (its probes pass with them) first, then
-// every other model that answers the recipe's judgment set, which the page marks as not validated.
+// The decision models that can run a recipe: every one that answers its judgment set. A page
+// offers those that fit the chosen hardware.
 export function decisionModelsFor(content, recipe) {
-  const find = (id) => content.decisionModels.find((dm) => dm.id === id || dm.slug === id);
-  const validated = recipe.decisionModel.supported.map(find).filter(Boolean);
   const judgmentSet = byId(content.judgments, recipe.decisionModel.judgment);
-  const others = content.decisionModels.filter((dm) => !validated.includes(dm) && answers(dm, judgmentSet));
-  return { validated, others, all: [...validated, ...others] };
+  return content.decisionModels.filter((dm) => answers(dm, judgmentSet));
 }
 
 function dmCard(dm) {
@@ -21,6 +18,7 @@ function dmCard(dm) {
     slug: dm.slug,
     title: dm.title,
     family: dm.family,
+    familyTitle: dm.familyTitle,
     provider: dm.provider,
     description: dm.description,
     parameters: dm.parameters,
@@ -65,8 +63,6 @@ function diagramSetup(setup) {
 }
 
 export function routerData(content, recipe) {
-  const offered = decisionModelsFor(content, recipe);
-  const scores = recipe.decisionModel.scores;
   const supported = recipe.packs.supported.filter((id) => byId(content.packs, id));
   const setups = content.setups[recipe.id] || {};
   return {
@@ -93,11 +89,7 @@ export function routerData(content, recipe) {
       bindings: recipe.bindings,
     },
     packs: keyed(supported.map((id) => byId(content.packs, id))),
-    decisionModels: keyed(offered.all.map((dm) => ({
-      ...dmCard(dm),
-      validated: offered.validated.includes(dm),
-      score: scores[dm.id] || null,
-    }))),
+    decisionModels: keyed(decisionModelsFor(content, recipe).map(dmCard)),
     hardware: content.taxonomy.hardware,
     platforms: content.taxonomy.platforms,
     harnesses: keyed(content.harnesses.map(harnessCard)),

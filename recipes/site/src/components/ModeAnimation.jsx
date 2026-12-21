@@ -1,4 +1,5 @@
 import { Plug } from "lucide-react";
+import { Logo } from "@/components/Logo";
 import { logoSrc } from "@/lib/logos";
 
 // Router mode and Engine mode side by side, in one loop: an agent's turns reach the Router, where
@@ -8,7 +9,7 @@ import { logoSrc } from "@/lib/logos";
 // motion it holds the first frame. Two geometries: wide, and narrow for phones.
 
 const WIDE = {
-  w: 560, h: 232, x: [16, 208, 392], cw: [130, 132, 152], font: 11, small: 9.5, rowH: 18, models: true,
+  w: 560, h: 232, x: [16, 180, 350], cw: [124, 124, 194], font: 11, small: 9.5, rowH: 18, models: true,
 };
 const NARROW = {
   w: 340, h: 232, x: [8, 118, 232], cw: [100, 102, 100], font: 10, small: 8.5, rowH: 18, models: false,
@@ -64,10 +65,12 @@ function Lanes({ g, mode, levels, turns, engine }) {
             <rect x={cx} y={rowY(i, levelTop)} width={cw} height={g.rowH} rx={g.rowH / 2} className="ma-row" />
             <text x={cx + 10} y={rowY(i, levelTop) + 12.5} className="ma-label" style={{ fontSize: g.small + 1 }}>{l.title}</text>
             {l.model && (
-              <g>
-                <image href={l.model.logo} x={g.models ? cx + 62 : cx + cw - 20} y={rowY(i, levelTop) + 3.5} width={11} height={11} />
-                {g.models && <text x={cx + 77} y={rowY(i, levelTop) + 12.5} className="ma-muted" style={{ fontSize: g.small + 0.5 }}>{l.model.title}</text>}
-              </g>
+              <foreignObject x={g.models ? cx + 60 : cx + cw - 22} y={rowY(i, levelTop)} width={g.models ? cw - 66 : 16} height={g.rowH}>
+                <div className="ma-model" style={{ fontSize: g.small + 0.5 }}>
+                  {l.model.logo && <Logo id={l.model.logo} size={11} />}
+                  {g.models && <span className="truncate">{l.model.title}</span>}
+                </div>
+              </foreignObject>
             )}
           </g>
         ))}
@@ -83,7 +86,7 @@ function Lanes({ g, mode, levels, turns, engine }) {
         <text x={ax} y={134} className="ma-caption">Engine mode</text>
         <rect x={ax} y={150} width={aw} height={50} rx={12} className="ma-node" />
         <Plug x={ax + 11} y={159} width={13} height={13} className="ma-icon" aria-hidden />
-        <text x={ax + 29} y={170} className="ma-title" style={{ fontSize: g.small + 1 }}>{g.models ? "Your app or gateway" : "App or gateway"}</text>
+        <text x={ax + 29} y={170} className="ma-title" style={{ fontSize: g.small + 1 }}>App or gateway</text>
         {engine.requests.map((r, i) => (
           <text key={r.text} x={ax + 11} y={189} className="ma-req" style={{ "--i": i, fontSize: g.small }} data-i={i}>{g.models ? r.text : r.shortText || r.text}</text>
         ))}

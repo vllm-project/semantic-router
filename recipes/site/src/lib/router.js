@@ -61,48 +61,45 @@ export function recommendations(data, packId) {
 }
 
 // The decision models the docs size CPU routing for (vela3-fast takes 12 GiB) stay at or under
-// this; a bigger one runs on a CPU host but is flagged.
+// this; where a page opens on a CPU host.
 export const CPU_ROUTING_GIB = 16;
 const GIB = 1024 ** 3 / 1e9;
 
 // How a decision model fits where the selection runs it: within one GPU of the node (GiB against
-// the node's GB), which it must, or on a CPU host, where a large model is flagged.
+// the node's GB), or in a CPU host's memory.
 export function memoryFit(dm, hw) {
   const need = dm?.memoryGib || null;
   if (!hw) return { ok: true, need };
-  if (hw.platform === "cpu") return { ok: true, need, cpu: true, warn: !!need && need > CPU_ROUTING_GIB };
+  if (hw.platform === "cpu") return { ok: true, need, cpu: true };
   return { ok: !need || need * GIB <= hw.perGpuGb, need, perGpuGb: hw.perGpuGb, gpu: hw.displayName };
 }
 
 export function fitNote(dm, hw) {
   const fit = memoryFit(dm, hw);
   if (!fit.need) return null;
-  if (fit.cpu) {
-    return fit.warn
-      ? `Needs ${fit.need} GiB of memory on the CPU host; on a CPU, a model of ${CPU_ROUTING_GIB} GiB or less suits routing.`
-      : `Needs ${fit.need} GiB of memory on the CPU host.`;
-  }
+  if (fit.cpu) return `Needs ${fit.need} GiB of memory on the CPU host.`;
   return fit.ok
     ? `Needs ${fit.need} GiB; fits on one ${fit.gpu} GPU (${fit.perGpuGb} GB).`
     : `Needs ${fit.need} GiB, more than one ${fit.gpu} GPU has (${fit.perGpuGb} GB).`;
 }
 
 // The decision model a selection moves to when its hardware changes: the recipe's default for that
-// platform, else its default, else the largest validated model that fits and is verified there,
-// else any that fits.
+// platform, else its default, else the largest model verified there that fits (on a CPU host, of
+// those sized for one), else any that fits.
 export function decisionModelFor(data, hwId) {
   const hw = data.hardware[hwId];
   const platform = hw?.platform || "cpu";
   const models = Object.values(data.decisionModels);
-  const fits = (m) => memoryFit(m, hw).ok && !memoryFit(m, hw).warn;
-  const byDefault = [data.recipe.decisionModelDefaults?.[platform], data.recipe.decisionModelDefaults?.[platform === "cpu" ? "cpu" : "gpu"], data.recipe.defaultDecisionModel]
-    .map((id) => models.find((m) => m.id === id || m.slug === id))
-    .find((m) => m && fits(m));
-  if (byDefault) return byDefault.id;
+  const fits = (m) => memoryFit(m, hw).ok && (platform !== "cpu" || (m.memoryGib || 0) <= CPU_ROUTING_GIB);
+  const find = (id) => models.find((m) => m.id === id || m.slug === id);
+  const defaults = data.recipe.decisionModelDefaults || {};
+  const byPlatform = [defaults[platform], defaults[platform === "cpu" ? "cpu" : "gpu"]].map(find).find((m) => m && memoryFit(m, hw).ok);
+  if (byPlatform) return byPlatform.id;
+  const general = find(data.recipe.defaultDecisionModel);
+  if (general && fits(general)) return general.id;
   const ranked = (pool) => [...pool].sort((a, b) => (b.memoryGib || 0) - (a.memoryGib || 0))[0];
-  const validated = models.filter((m) => m.validated !== false && fits(m));
-  const pick = ranked(validated.filter((m) => m.platforms?.[platform] === "verified")) || ranked(validated)
-    || ranked(models.filter((m) => fits(m) && m.platforms?.[platform] === "verified")) || ranked(models.filter(fits));
+  const pick = ranked(models.filter((m) => fits(m) && m.platforms?.[platform] === "verified")) || ranked(models.filter(fits))
+    || ranked(models.filter((m) => memoryFit(m, hw).ok));
   return pick?.id || models[0]?.id;
 }
 

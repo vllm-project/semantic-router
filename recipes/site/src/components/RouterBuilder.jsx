@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CircleCheck, Download, ExternalLink, Link2, TriangleExclamationPoint } from "lucide-react";
+import { CircleCheck, Download, ExternalLink, Link2 } from "lucide-react";
 import { CommandCard, ConfigRow, CopyButton, PillGroup, StatusBadge, Tabs } from "@/components/ui";
 import { LevelBadge } from "@/components/support";
 import { HardwarePicker, evidence } from "@/components/HardwarePicker";
@@ -14,32 +14,8 @@ import {
   routerSteps, vllmRecipeUrl,
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
-import { SITE } from "@/lib/site";
 
 const QUERY_KEYS = ["style", "decision_model", "hardware", "harness"];
-
-function scoreText(score) {
-  return score && score.passed != null && score.total ? `${score.passed}/${score.total}` : null;
-}
-
-const PLATFORM_NAMES = { cpu: "CPU", amd: "AMD Instinct", nvidia: "NVIDIA" };
-const repoUrl = (path) => `${SITE.repo}/blob/main/${path}`;
-
-// What a model's probe run says about this recipe, for the not-validated warning.
-function ScoreLine({ dm, recipe }) {
-  const s = dm.score;
-  if (scoreText(s)) {
-    return (
-      <>
-        It routes {s.passed} of the recipe&apos;s {s.total} example prompts as written
-        {s.date && <> (run {s.date}{s.platform ? ` on ${PLATFORM_NAMES[s.platform] || s.platform}` : ""}{s.record && <>, <a href={repoUrl(s.record)} className="underline underline-offset-2">record</a></>})</>};
-        the validated models route all {s.total}.
-      </>
-    );
-  }
-  if (s?.notRun) return <>Its probes weren&apos;t run for {recipe}: {s.notRun}.</>;
-  return <>Its probes haven&apos;t run for {recipe}.</>;
-}
 
 // The distinct marks a style recommends across the recipe's levels, strongest level first.
 function styleMarks(data, packId) {
@@ -57,12 +33,18 @@ function styleMarks(data, packId) {
 export function RouterBuilder({ data, initial }) {
   const [sel, setSel] = useState(initial);
   const [switched, setSwitched] = useState(null);
-  useEffect(() => setSel(routerSelection(data, readQuery(QUERY_KEYS))), [data]);
+  useEffect(() => {
+    const opened = routerSelection(data, readQuery(QUERY_KEYS));
+    setSel(opened);
+    // A link with a style's old id: the address becomes the link with its new one.
+    if (opened.styleRenamedFrom) window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, opened)}`);
+  }, [data]);
 
   // Commands always carry the production link; the CLI reads only its path and query.
   const result = useMemo(() => routerSteps(data, sel, SITE_URL), [data, sel]);
   const choose = (patch) => {
     const next = { ...sel, ...patch };
+    if (patch.pack) delete next.styleRenamedFrom;
     setSwitched(null);
     // New hardware the decision model doesn't fit moves it to one that does, and says so.
     if (patch.hw && !memoryFit(data.decisionModels[next.dm], data.hardware[patch.hw]).ok) {
@@ -78,32 +60,19 @@ export function RouterBuilder({ data, initial }) {
   const hw = data.hardware[sel.hw];
   const fit = memoryFit(dm, hw);
   const state = hardwareState(dm, hw, data.hardware);
+  // Every decision model that fits the chosen hardware, by family.
   const models = Object.values(data.decisionModels);
-  const validated = models.filter((m) => m.validated);
-  const others = models.filter((m) => !m.validated);
+  const fitting = models.filter((m) => memoryFit(m, hw).ok && hardwareState(m, hw, data.hardware).state !== "unsupported");
+  const families = [...new Set(fitting.map((m) => m.family))].map((f) => ({ id: f, models: fitting.filter((m) => m.family === f) }));
   const harnessTiers = [
     { id: "command", label: "One command", ids: data.recipe.harnesses.filter((id) => data.harnesses[id]?.connect) },
     { id: "manual", label: "Manual settings", ids: data.recipe.harnesses.filter((id) => !data.harnesses[id]?.connect) },
   ].filter((t) => t.ids.length);
   const steps = sel.target === "kubernetes" ? result.kubernetes : result.docker;
-  const dmOption = (m) => {
-    const s = hardwareState(m, hw, data.hardware);
-    const f = memoryFit(m, hw);
-    return {
-      id: m.id, m, s, warn: f.warn,
-      disabled: !f.ok,
-      muted: !m.validated,
-      title: [m.description, s.state === "unsupported" ? s.reason : fitNote(m, hw), m.score?.notRun && `Probes not run: ${m.score.notRun}.`].filter(Boolean).join(" "),
-    };
-  };
   const dmPill = (o) => (
     <>
       <span className="font-mono font-semibold">{o.m.title}</span>
-      {o.m.parameters && <span className={`ml-1.5 font-mono ${o.warn ? "text-warn" : "text-muted-foreground"} ${o.m.validated ? "" : "hidden sm:inline"}`}>{o.m.parameters}</span>}
-      {!o.m.validated && (
-        <span className="ml-1.5 font-mono text-warn" title="Example prompts it routes as the recipe expects">{scoreText(o.m.score) || "not run"}</span>
-      )}
-      {o.m.validated && scoreText(o.m.score) && <span className="ml-1.5 font-mono text-verified">{scoreText(o.m.score)}</span>}
+      {o.m.parameters && <span className="ml-1.5 font-mono text-muted-foreground">{o.m.parameters}</span>}
       {o.id === data.recipe.decisionModelDefaults?.cpu && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-accent-text">CPU default</span>}
       {o.id === data.recipe.decisionModelDefaults?.gpu && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-accent-text">GPU default</span>}
     </>
@@ -115,7 +84,16 @@ export function RouterBuilder({ data, initial }) {
 
       <section aria-labelledby="choose" className="rounded-2xl border border-border divide-y divide-border bg-card">
         <h2 id="choose" className="sr-only">Choose your setup</h2>
-        <ConfigRow id="row-pack" label="Models" hint={data.packs[sel.pack]?.summary}>
+        <ConfigRow
+          id="row-pack"
+          label="Models"
+          hint={
+            <>
+              {sel.styleRenamedFrom && <span className="block mb-1 text-foreground/85" aria-live="polite">Links with style={sel.styleRenamedFrom} open {data.packs[sel.pack]?.title}, its new name.</span>}
+              {data.packs[sel.pack]?.summary}
+            </>
+          }
+        >
           <PillGroup
             label="Recommended models"
             value={sel.pack}
@@ -129,48 +107,39 @@ export function RouterBuilder({ data, initial }) {
             )}
           />
         </ConfigRow>
+        <ConfigRow id="row-hw" label="Hardware">
+          <HardwarePicker hardware={data.hardware} dm={dm} value={sel.hw} onChange={(id) => choose({ hw: id })} />
+        </ConfigRow>
         <ConfigRow
           id="row-dm"
           label="Decision model"
           hint={
             <>
               <span>{dm?.description}</span>
-              {fitNote(dm, hw) && <span className={`block mt-1 ${fit.warn ? "text-warn" : ""}`} aria-live="polite">{fitNote(dm, hw)}</span>}
-              {switched && <span className="block mt-1 text-warn" aria-live="polite">Switched from {switched.from}: {switched.note}</span>}
+              {fitNote(dm, hw) && <span className="block mt-1" aria-live="polite">{fitNote(dm, hw)}</span>}
+              {switched && <span className="block mt-1" aria-live="polite">Switched from {switched.from}: {switched.note}</span>}
             </>
           }
         >
-          <div className="space-y-3">
-            {validated.length > 0 && (
-              <div>
-                <div id="dm-validated" className="mb-1.5 inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-verified">
-                  <CircleCheck size={12} aria-hidden /> Validated for this recipe
-                </div>
-                <PillGroup label="Decision models validated for this recipe" value={sel.dm} onChange={(id) => choose({ dm: id })} options={validated.map(dmOption)} renderOption={dmPill} />
+          <div className="space-y-1.5">
+            {families.map((f) => (
+              <div key={f.id} className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground w-20 shrink-0">{f.models[0].familyTitle}</span>
+                <PillGroup
+                  label={`${f.models[0].familyTitle} decision models`}
+                  value={sel.dm}
+                  onChange={(id) => choose({ dm: id })}
+                  options={f.models.map((m) => ({ id: m.id, m, title: [m.description, fitNote(m, hw)].filter(Boolean).join(" ") }))}
+                  renderOption={dmPill}
+                />
               </div>
-            )}
-            {others.length > 0 && (
-              <div>
-                <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Not validated for this recipe <span className="normal-case tracking-normal font-normal">· the example prompts each routes as written</span>
-                </div>
-                <PillGroup label="Decision models not validated for this recipe" value={sel.dm} onChange={(id) => choose({ dm: id })} options={others.map(dmOption)} renderOption={dmPill} />
-              </div>
-            )}
-            {dm && !dm.validated && (
-              <p role="note" className="flex gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] leading-snug">
-                <TriangleExclamationPoint size={14} className="text-warn shrink-0 mt-px" aria-hidden />
-                <span>
-                  <strong className="font-semibold">{dm.title} isn&apos;t validated for {data.recipe.title}.</strong>{" "}
-                  <ScoreLine dm={dm} recipe={data.recipe.title} />{" "}
-                  The command still works; the CLI notes that the model isn&apos;t validated.
-                </span>
+            ))}
+            {fitting.length < models.length && (
+              <p className="text-[11px] text-muted-foreground">
+                {models.length - fitting.length} more need more memory than one {hw?.displayName} GPU has.
               </p>
             )}
           </div>
-        </ConfigRow>
-        <ConfigRow id="row-hw" label="Hardware">
-          <HardwarePicker hardware={data.hardware} dm={dm} value={sel.hw} onChange={(id) => choose({ hw: id })} />
         </ConfigRow>
         {harnessTiers.length > 0 && (
           <ConfigRow
@@ -252,18 +221,14 @@ function StepShell({ n, step, children }) {
   );
 }
 
-// The status a start command carries: the decision model on this hardware, and whether the
-// recipe validated it.
+// The status a start command carries: the decision model on this hardware.
 function serveBadge(dm, hw, state) {
   const where = hw?.displayName || "this hardware";
   const text = state.state === "verified"
     ? `${dm.title} verified on ${hw?.platform === "cpu" ? "CPU" : `${hw?.brand} ${where}`}`
     : state.state === "unsupported" ? `${dm.title} doesn't run on ${where}` : `${dm.title} not yet verified on ${where}`;
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-      <StatusBadge state={state.state} href={evidence(dm, state)?.href}>{text}</StatusBadge>
-      {!dm.validated && <StatusBadge state="warn">Not validated for this recipe</StatusBadge>}
-    </span>
+    <StatusBadge state={state.state} href={evidence(dm, state)?.href}>{text}</StatusBadge>
   );
 }
 

@@ -187,6 +187,8 @@ html {
 .ma-kind { fill: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 650; }
 .ma-value { fill: var(--foreground); }
 .ma-icon { color: var(--muted-foreground); }
+.ma-model { height: 100%; display: flex; align-items: center; gap: 5px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; }
+.ma-model > span { font-weight: 500; }
 .ma-dot, .ma-edot, .ma-mem { fill: var(--color-vsr-blue); }
 .ma-pick, .ma-out { fill: color-mix(in oklch, var(--color-vsr-blue) 16%, transparent); stroke: var(--color-vsr-blue); stroke-width: 1.2; }
 .ma-pulse { fill: none; stroke: var(--color-vsr-blue); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }

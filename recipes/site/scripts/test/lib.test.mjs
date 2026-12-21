@@ -9,7 +9,6 @@ import { hardwareState, recordFor, recordPlatforms } from "../../src/lib/hardwar
 import { groupOf, ruleText } from "../../src/lib/rules.js";
 import { diagramModel, layoutDiagram, stepText } from "../../src/lib/diagram.js";
 import { search } from "../../src/lib/search.js";
-import { probeScores } from "../../src/lib/content.js";
 import { modelLogo, modelTitle } from "../../src/lib/logos.js";
 
 const data = {
@@ -77,13 +76,13 @@ test("the download is the recipe's defaults; any other selection comes from reci
   assert.match(steps.kubernetes.find((s) => s.id === "export").code, /style=open-weights&decision_model=vela3-fast&hardware=cpu/);
 });
 
-test("a decision model must fit one GPU of the node; a large one on a CPU host is flagged", () => {
+test("a decision model must fit one GPU of the node; any fits a CPU host's memory", () => {
   const big = { id: "vllm-sr/d3", memoryGib: 72 };
   const small = { id: "vllm-sr/vela3-fast", memoryGib: 12 };
   assert.deepEqual(memoryFit(big, { platform: "amd", perGpuGb: 192, displayName: "MI300X" }).ok, true);
   assert.equal(memoryFit(big, { platform: "nvidia", perGpuGb: 48, displayName: "L40S" }).ok, false);
-  assert.equal(memoryFit(big, { platform: "cpu" }).warn, true);
-  assert.equal(memoryFit(small, { platform: "cpu" }).warn, false);
+  assert.equal(memoryFit(big, { platform: "cpu" }).ok, true);
+  assert.equal(fitNote(small, { platform: "cpu" }), "Needs 12 GiB of memory on the CPU host.");
   assert.match(fitNote(big, { platform: "nvidia", perGpuGb: 48, displayName: "L40S" }), /more than one L40S GPU has/);
 });
 
@@ -337,12 +336,6 @@ test("search ranks title matches first, then recipes before models and harnesses
   assert.deepEqual(search(index, "   "), []);
 });
 
-test("probe scores give passed of total with their run, or why a model wasn't run", () => {
-  assert.deepEqual(probeScores({ "vllm-sr/d3-lite": { passed: 19, total: 23, date: "2026-12-21", platform: "cpu", record: "r.md" } })["vllm-sr/d3-lite"], { passed: 19, total: 23, date: "2026-12-21", platform: "cpu", record: "r.md", notRun: null });
-  assert.equal(probeScores({ "vllm-sr/d3": { not_run: "needs 72 GiB" } })["vllm-sr/d3"].notRun, "needs 72 GiB");
-  assert.deepEqual(probeScores(undefined), {});
-});
-
 test("models read as names with their family's mark", () => {
   assert.equal(modelTitle("anthropic/claude-sonnet-5.5"), "Claude Sonnet 5.5");
   assert.equal(modelTitle("openai/gpt-6.2-astra"), "GPT-6.2 Astra");
@@ -352,4 +345,34 @@ test("models read as names with their family's mark", () => {
   assert.equal(modelLogo("zai/glm-5.3-flash"), "zai");
   assert.equal(modelLogo("moonshot/kimi-k3"), "kimi");
   assert.equal(modelLogo("openai/gpt-6.2-sol"), "openai");
+});
+
+test("a link with a style's old id opens the style it became, and says so", () => {
+  const renamed = {
+    ...data,
+    recipe: { ...data.recipe, packs: ["open-weights", "closed-models"], defaultPack: "open-weights" },
+    packs: {
+      "open-weights": { id: "open-weights", title: "Open Weights", levels: {}, models: {} },
+      "closed-models": { id: "closed-models", title: "Closed Models", aliases: ["frontier-api"], levels: {}, models: {} },
+    },
+  };
+  const sel = routerSelection(renamed, { style: "frontier-api" });
+  assert.equal(sel.pack, "closed-models");
+  assert.equal(sel.styleRenamedFrom, "frontier-api");
+  assert.equal(routerSelection(renamed, {}).pack, "open-weights");
+  assert.equal(routerSelection(renamed, {}).styleRenamedFrom, undefined);
+});
+
+test("a page opens on the CPU default, and GPU hardware takes the GPU default", () => {
+  const defaults = {
+    ...data,
+    recipe: { ...data.recipe, defaultDecisionModel: "vllm-sr/vela3.1-fast", decisionModelDefaults: { cpu: "vllm-sr/vela3.1-fast", gpu: "vllm-sr/d3-flash" } },
+    decisionModels: {
+      "vllm-sr/vela3.1-fast": { id: "vllm-sr/vela3.1-fast", slug: "vela3.1-fast", memoryGib: 15, platforms: { cpu: "verified", amd: "verified" } },
+      "vllm-sr/d3-flash": { id: "vllm-sr/d3-flash", slug: "d3-flash", memoryGib: 32, platforms: { cpu: "verified", amd: "verified" }, serving: { amd: { validatedOn: ["mi300x"] } } },
+    },
+  };
+  assert.deepEqual([routerSelection(defaults, {}).hw, routerSelection(defaults, {}).dm], ["cpu", "vllm-sr/vela3.1-fast"]);
+  assert.equal(decisionModelFor(defaults, "mi300x"), "vllm-sr/d3-flash");
+  assert.equal(decisionModelFor(defaults, "cpu"), "vllm-sr/vela3.1-fast");
 });

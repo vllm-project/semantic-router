@@ -81,10 +81,10 @@ export function StateLegend({ className = "" }) {
 
 // The status line on top of a command block: green and linked when verified.
 export function StatusBadge({ state, children, href }) {
-  const tone = state === "verified" ? "text-verified" : state === "warn" ? "text-warn" : "text-[var(--command-fg)]/70";
+  const tone = state === "verified" ? "text-verified" : "text-[var(--command-fg)]/70";
   const body = (
     <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${tone}`}>
-      {state === "warn" ? <CircleDashed size={13} aria-hidden /> : <StateIcon state={state} size={13} className={state === "verified" ? "" : "text-current"} />}
+      <StateIcon state={state} size={13} className={state === "verified" ? "" : "text-current"} />
       {children}
     </span>
   );
