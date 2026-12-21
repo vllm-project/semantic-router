@@ -6444,7 +6444,8 @@
           "type": "string",
           "enum": [
             "",
-            "routing_sampling"
+            "routing_sampling",
+            "success_constrained"
           ]
         }
       },
@@ -6645,9 +6646,6 @@
         },
         "redis": {
           "$ref": "#/$defs/RouterLearningRedisStateStoreConfig"
-        },
-        "experience_share": {
-          "type": "boolean"
         }
       },
       "additionalProperties": false,
