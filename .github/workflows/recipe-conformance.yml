@@ -40,6 +40,9 @@ jobs:
       - name: Install conformance dependencies
         run: python -m pip install -r tools/agent/requirements.txt -e src/vllm-sr
 
+      - name: Compose the recipes tree's bundles
+        run: python recipes/tools/build.py bundles
+
       - name: Validate maintained recipe contracts
         # Routing Tools owns the authoring unit tests; this checks the actual assets.
         run: |
@@ -128,6 +131,10 @@ jobs:
           cpu_threads="$(nproc)"
           printf 'VLLM_SRUN_CPU_THREADS=%s\n' "$cpu_threads" >> "$GITHUB_ENV"
           printf 'Serial long-context worker threads: %s\n' "$cpu_threads"
+      - name: Compose the recipes tree's bundles
+        if: matrix.source == 'recipes'
+        run: python recipes/tools/build.py bundles
+
       - name: Run maintained recipe probes
         env:
           RECIPE_CONFORMANCE_RECIPES: ${{ matrix.recipes }}

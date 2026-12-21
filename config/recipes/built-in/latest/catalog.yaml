@@ -5803,6 +5803,19 @@ reasoning_families:
   - adaptive
   - disabled
   default_mode: adaptive
+- id: claude-effort-always-on-medium
+  type: reasoning_effort
+  parameter: effort
+  levels:
+  - low
+  - medium
+  - high
+  - xhigh
+  - max
+  default: medium
+  modes:
+  - adaptive
+  default_mode: adaptive
 - id: kimi-k3
   type: reasoning_effort
   parameter: reasoning_effort
@@ -6509,6 +6522,7 @@ models:
     type: proprietary_api
     source: https://platform.claude.com/docs/en/models/fable-5-2/overview
   family: claude-fable
+  reasoning_family: claude-effort-always-on
   lifecycle: active
   limits:
     context_window_size: 1000000
@@ -6548,6 +6562,7 @@ models:
     type: proprietary_api
     source: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
   family: claude-sonnet
+  reasoning_family: claude-effort-always-on
   lifecycle: active
   limits:
     context_window_size: 1000000
@@ -6587,6 +6602,7 @@ models:
     type: proprietary_api
     source: https://platform.claude.com/docs/en/models/opus-5-5/overview
   family: claude-opus
+  reasoning_family: claude-effort-always-on-medium
   lifecycle: active
   limits:
     context_window_size: 1000000

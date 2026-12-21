@@ -637,6 +637,20 @@ domains:
     verify: [make recipe-conformance-live-cpu-all]
     verifications: [recipe-conformance]
 
+  # The recipes tree: routing recipes, recommendation styles, decision models,
+  # judgment sets and harnesses. recipes/tools composes them with the model
+  # catalog's cards, and the routing recipes' probes are a recipe conformance
+  # source (make recipes-bundles).
+  recipes:
+    owner: router-core
+    paths:
+      - recipes/**
+      - config/catalog/resources/**
+      - tools/make/recipes.mk
+    checks: [make recipes-check, make recipes-validate]
+    verify: [make recipes-bundles recipe-conformance-live-cpu-all]
+    verifications: [recipe-conformance]
+
   # The model, pins and thresholds the built-in signals use by default decide
   # what every recipe and E2E profile reads. #5512 changed them without these
   # lanes and broke the balance recipe (#5592) and two CPU E2E lanes (#5594).

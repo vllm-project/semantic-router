@@ -14,7 +14,7 @@ RECIPE_CONFORMANCE_PROBE_SHARD ?=
 
 ##@ Recipe Conformance
 
-recipe-conformance-assets: vllm-sr-install-cli ## Validate maintained assets and source CLI recipe composition
+recipe-conformance-assets: vllm-sr-install-cli recipes-bundles ## Validate maintained assets and source CLI recipe composition
 	@$(LOG_TARGET)
 	@$(RECIPE_CONFORMANCE_PYTHON) -m unittest \
 		tools/calibration/recipe/router_calibration_fixture_test.py \
@@ -31,7 +31,7 @@ recipe-conformance-static: recipe-conformance-assets ## Validate assets and Rout
 		./pkg/dsl/... \
 		./pkg/decision/...
 
-recipe-conformance-plan: ## Emit one live-CPU job per recipe (set RECIPE_CONFORMANCE_SHARDS to group)
+recipe-conformance-plan: recipes-bundles ## Emit one live-CPU job per recipe (set RECIPE_CONFORMANCE_SHARDS to group)
 	@$(LOG_TARGET)
 	@$(RECIPE_CONFORMANCE_PYTHON) tools/calibration/recipe/recipe_conformance.py \
 		plan-all $(if $(strip $(RECIPE_CONFORMANCE_SHARDS)),--shards "$(RECIPE_CONFORMANCE_SHARDS)",)
@@ -71,7 +71,7 @@ recipe-conformance-live-cpu: ## Build once and run live CPU probes (set RECIPE_C
 		REPORT_ROOT="$(RECIPE_CONFORMANCE_REPORT_DIR)" \
 		bash e2e/testing/run_recipe_conformance.sh
 
-recipe-conformance-live-cpu-all: ## Build once and run every CPU-compatible live source
+recipe-conformance-live-cpu-all: ## Build once and run every CPU-compatible live source (make recipes-bundles first for the recipes tree)
 	@$(MAKE) vllm-sr-router-build vllm-sr-envoy-build
 	@set -e; sources="$$(mktemp)"; trap 'rm -f "$$sources"' EXIT; \
 	$(RECIPE_CONFORMANCE_PYTHON) tools/calibration/recipe/recipe_conformance.py sources --format pipe > "$$sources"; \

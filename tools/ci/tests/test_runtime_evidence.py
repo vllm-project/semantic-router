@@ -9,14 +9,9 @@ import runtime_evidence
 from ci_results import collection_errors
 
 sys.path.insert(0, str(runtime_evidence.ROOT / "tools/calibration/recipe"))
-from recipe_conformance import (
-    cpu_inventory,
-    discover_inventory,
-    load_probe_manifest,
-)
+from recipe_conformance import load_probe_manifest
 from recipe_conformance_sources import (
     CI_SHARDS_PER_SOURCE,
-    discover_source_inventories,
     source_matrix_payload,
 )
 
@@ -60,10 +55,7 @@ class RuntimeEvidenceTests(unittest.TestCase):
         self.assertTrue(any("missing" in error for error in errors))
 
     def write_planned_recipe_outputs(self, directory: Path) -> list[Path]:
-        inventories = discover_source_inventories(
-            runtime_evidence.ROOT / "config/recipes",
-            lambda root: cpu_inventory(discover_inventory(root)),
-        )
+        inventories = runtime_evidence.planned_recipe_inventories()
         receipts = []
         for job in source_matrix_payload(
             inventories, CI_SHARDS_PER_SOURCE, runtime_evidence.ROOT
