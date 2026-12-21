@@ -131,6 +131,7 @@ describe('the harness filter', () => {
       'openclaw',
       'deepseek_harness',
       'antigravity',
+      'pi',
       'api_client',
     ])
     expect(harnessFilterValues(null, [])[0].count).toBeUndefined()

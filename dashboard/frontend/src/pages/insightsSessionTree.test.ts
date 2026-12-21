@@ -191,9 +191,15 @@ describe('signals by harness', () => {
       'openclaw',
       'deepseek_harness',
       'antigravity',
+      'pi',
     ])
+    expect(harnessInfo('pi')).toMatchObject({ label: 'Pi', known: true })
     expect(harnessInfo('openclaw')).toMatchObject({ label: 'OpenClaw', known: true })
     expect(harnessInfo('cursor')).toMatchObject({ label: 'Cursor', known: true })
-    expect(harnessInfo('agy')).toMatchObject({ id: 'antigravity', label: 'Antigravity', known: true })
+    expect(harnessInfo('agy')).toMatchObject({
+      id: 'antigravity',
+      label: 'Antigravity',
+      known: true,
+    })
   })
 })

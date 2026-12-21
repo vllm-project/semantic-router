@@ -56,7 +56,8 @@
             "deepseek_harness",
             "cursor",
             "openclaw",
-            "antigravity"
+            "antigravity",
+            "pi"
           ]
         },
         "types": {
@@ -908,6 +909,7 @@
             "responses",
             "messages",
             "images",
+            "image_edits",
             "speech",
             "systemone",
             "openai",
@@ -3624,6 +3626,7 @@
               "responses",
               "messages",
               "images",
+              "image_edits",
               "speech",
               "systemone",
               "openai",

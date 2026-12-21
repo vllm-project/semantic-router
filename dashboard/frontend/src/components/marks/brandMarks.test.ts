@@ -39,9 +39,10 @@ describe('brand marks', () => {
     })
   })
 
-  it('inlines every mark from the package, unaltered in shape', () => {
+  it('inlines every mark from its source, unaltered in shape', () => {
     for (const [id, mark] of Object.entries(MARKS)) {
-      expect(mark.viewBox, id).toBe('0 0 24 24')
+      // LobeHub's marks share its 24-unit grid; Pi's own file keeps the grid it was drawn on.
+      expect(mark.viewBox, id).toBe(id === 'pi' ? '0 0 560 560' : '0 0 24 24')
       expect(
         mark.nodes.some((node) => node.tag === 'path'),
         id,
@@ -77,6 +78,10 @@ describe('brand marks', () => {
     expect(harnessMark('Open-Claw')).toBe('openclaw')
     expect(harnessMark('antigravity')).toBe('antigravity')
     expect(harnessMark('agy')).toBe('antigravity')
+    expect(harnessMark('deepseek-harness')).toBe('deepseek')
+    expect(harnessMark('dsh')).toBe('deepseek')
+    expect(harnessMark('pi')).toBe('pi')
+    expect(MARKS.pi.nodes).toHaveLength(3)
     expect(harnessMark('cursor')).toBeNull()
     expect(harnessMark('')).toBeNull()
   })

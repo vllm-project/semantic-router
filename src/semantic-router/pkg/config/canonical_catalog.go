@@ -79,6 +79,12 @@ func applyEffectiveModelRegistry(
 				return err
 			}
 		}
+		if params.AuthoredModel != nil && CanonicalAPIFormat(strings.ToLower(strings.TrimSpace(params.AuthoredModel.APIFormat))) == APIFormatImageEdits {
+			params.APIFormat = APIFormatImageEdits
+		}
+		if params.APIFormat == APIFormatSpeech && !slices.Contains(params.Capabilities, "speech_generation") {
+			params.Capabilities = append(params.Capabilities, "speech_generation")
+		}
 		cfg.ModelConfig[model.Alias] = params
 	}
 	if len(cfg.ProviderProfiles) == 0 {
@@ -484,6 +490,8 @@ func apiFormatForProtocol(protocol string) (string, error) {
 		return APIFormatMessages, nil
 	case "openai/images@1":
 		return APIFormatImages, nil
+	case "openai/image-edits@1":
+		return APIFormatImageEdits, nil
 	case "openai/audio-speech@1":
 		return APIFormatSpeech, nil
 	default:
