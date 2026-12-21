@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
@@ -25,6 +26,26 @@ func (r *OpenAIRouter) captureRequestClass(ctx *RequestContext) {
 	}
 	if ctx.requestClassHint == "" && ctx.SemanticRequest != nil {
 		ctx.requestClassHint = input.MetadataRequestClass(ctx.SemanticRequest.Metadata)
+	}
+}
+
+// Only a recipe that declares recovery opts into inference. Explicit hints
+// and native request classes take precedence. Leave requestClassHeader empty
+// for inferred classes so replay must derive the same fact from the body.
+func (r *OpenAIRouter) inferRecoveryClass(ctx *RequestContext) {
+	recipe := ctx.Routing.SelectedRecipe()
+	if recipe == nil || ctx.requestClassHint != "" || ctx.SemanticRequest == nil {
+		return
+	}
+	for _, rule := range recipe.Profile.Signals.AgentRules {
+		if !slices.Contains(rule.RequestClasses, config.AgentRequestClassRecovery) {
+			continue
+		}
+		if classification.ToolRecoveryFollowup(ctx.SemanticRequest.Messages) &&
+			agentFacts(ctx, r.Config.RouterLearning.Protection).RequestClass == "" {
+			ctx.requestClassHint = config.AgentRequestClassRecovery
+		}
+		return
 	}
 }
 

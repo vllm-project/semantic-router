@@ -442,7 +442,7 @@ export interface AgentSignal {
   role?: 'main' | 'subagent'
   harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw' | 'antigravity'
   types?: string[]
-  request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>
+  request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary' | 'recovery'>
 }
 
 export interface InputModalitySignal {

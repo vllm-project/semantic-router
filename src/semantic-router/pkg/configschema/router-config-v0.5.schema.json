@@ -73,7 +73,8 @@
               "subagent",
               "workflow",
               "compaction",
-              "auxiliary"
+              "auxiliary",
+              "recovery"
             ]
           },
           "type": "array"

@@ -290,7 +290,7 @@ export interface StageContext {
 /** How long a prompt cache stays warm by default (the routing memory's own assumption). */
 export const CACHE_TTL_SECONDS = 300
 
-const SIDE_CLASSES = new Set(['compaction', 'auxiliary', 'workflow'])
+const SIDE_CLASSES = new Set(['compaction', 'auxiliary', 'workflow', 'recovery'])
 
 /** A call's kind: an instruction a person or agent gave, a turn of its tool loop, or a harness's side call. */
 export function requestKindOf(

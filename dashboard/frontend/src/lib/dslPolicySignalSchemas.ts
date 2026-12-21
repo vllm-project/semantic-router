@@ -50,7 +50,7 @@ export function getPolicySignalFieldSchema(signalType: string): FieldSchema[] | 
           type: 'string[]',
           placeholder: 'compaction',
           description:
-            'Any of these request classes matches: main, subagent, workflow, compaction or auxiliary. Claude Code sends the class; OpenCode session titles are auxiliary and its summaries compaction.',
+            'Matches main, subagent, workflow, compaction, auxiliary or recovery. Use recovery for one corrective response.',
         },
       ]
     case 'input_modality':

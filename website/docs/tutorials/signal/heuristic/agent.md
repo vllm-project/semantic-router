@@ -64,7 +64,7 @@ recipes:
 | `role` | `main` or `subagent`. |
 | `harness` | `claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw` or `antigravity`. |
 | `types` | Subagent types, any of which matches. The comparison ignores case. A rule with `types` matches subagents only, so `role: main` is refused with it. |
-| `request_classes` | Request classes, any of which matches: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`. Claude Code sends the class, and OpenCode, Codex, OpenClaw and Antigravity calls get one as the table below shows; DeepSeek Harness and Cursor calls carry none, so `harness: deepseek_harness` and `harness: cursor` are refused with it. |
+| `request_classes` | Matches any listed class among `main`, `subagent`, `workflow`, `compaction`, `auxiliary` and `recovery`. Omit `harness` for client-independent routing. The table below lists the classes supplied by individual harnesses. |
 
 A rule matches when every field it sets matches, and must set at least one.
 Rule names are unique within a recipe.
@@ -90,10 +90,43 @@ back to native classification. Class values are trimmed and compared without
 case. Use a lowercase header name and ensure the gateway forwards it. Only
 use the hint for routing. It conveys no authorization.
 
-Compactions and auxiliary calls keep their own tool-turn state within the
+Compaction, auxiliary and recovery calls keep separate tool-turn state within the
 same recipe and public session. They neither inherit a main task's hold nor
 advance its step counter. A later main call still needs the expected history
 prefix to continue its hold.
+
+### Give a correction one stronger response
+
+With the routing input above, a client can send `X-Request-Purpose: recovery`
+or set `metadata.request_purpose` to `recovery` for the corrective request
+alone. Add a signal and a decision above your normal work rules, using a
+model from your own provider list. The decision keeps tools available.
+
+```yaml
+signals:
+  agent:
+    - name: correction
+      request_classes: [recovery]
+decisions:
+  - name: recover
+    priority: 400
+    rules: {type: agent, name: correction}
+    modelRefs: [{model: premium}]
+```
+
+For an unclassified request, a recipe naming `recovery` also recognizes a
+narrow pattern in the current history. A matching tool call and result must
+immediately precede a text-only assistant response that repeats a substantial
+line at least three times. The next text-only user message must quote the
+start of that line, at least 24 characters including eight letters or digits.
+The check reads at most 16 KiB of answer and 4 KiB of
+follow-up, and skips longer messages. Cancellation alone, a repeated tool
+result or an unrelated follow-up cannot trigger this inference.
+
+This repetition check is a routing heuristic. Mark a
+normal follow-up explicitly as `main` if it intentionally quotes repeated
+material. A declared class takes precedence. The next tool result or new
+instruction is evaluated on its own evidence.
 
 ### What each harness sends
 

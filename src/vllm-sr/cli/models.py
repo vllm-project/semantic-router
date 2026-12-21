@@ -701,7 +701,11 @@ class AgentRule(BaseModel):
     harness: Optional[str] = None
     types: Optional[List[str]] = None
     request_classes: Optional[
-        List[Literal["main", "subagent", "workflow", "compaction", "auxiliary"]]
+        List[
+            Literal[
+                "main", "subagent", "workflow", "compaction", "auxiliary", "recovery"
+            ]
+        ]
     ] = None
 
     @model_validator(mode="after")

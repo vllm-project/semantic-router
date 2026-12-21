@@ -18,6 +18,9 @@ func TestRoutingClassHints(t *testing.T) {
 		{"", "unknown", ""},
 		{strings.Repeat("x", 512), "", ""},
 		{"main", "compaction", "main"},
+		{" RECOVERY ", "compaction", "recovery"},
+		{"compaction", "recovery", "compaction"},
+		{"", "Recovery", "recovery"},
 	} {
 		ctx := &RequestContext{
 			Headers:         map[string]string{"x-purpose": tc.header},
@@ -40,12 +43,18 @@ func TestSideRequestKeepsMainToolWindow(t *testing.T) {
 	doc := strings.Replace(toolTurnWindowConfig(1, "progress"), "    signals:", `    signals:
       agent:
         - name: side
-          request_classes: [compaction, auxiliary]`, 1)
+          request_classes: [compaction, auxiliary]
+        - name: correction
+          request_classes: [recovery]`, 1)
 	doc = strings.Replace(doc, "    decisions:", `    decisions:
       - name: summarize
         priority: 300
         rules: {type: agent, name: side}
-        modelRefs: [{model: worker}]`, 1)
+        modelRefs: [{model: worker}]
+      - name: recover
+        priority: 250
+        rules: {type: agent, name: correction}
+        modelRefs: [{model: premium}]`, 1)
 	r := toolTurnWindowRouterFromConfig(t, doc+`
 global:
   router:
@@ -76,6 +85,8 @@ global:
 		{3, "compaction", "main", "summarize", "evaluate", 1},
 		{3, "", "auxiliary", "summarize", "evaluate", 1},
 		{3, "", "compaction", "summarize", "evaluate", 2},
+		{3, "recovery", "", "recover", "evaluate", 1},
+		{3, "", "recovery", "recover", "evaluate", 2},
 		{3, "", "", "escalate", "hold", 2},
 		{4, "", "", "work", "evaluate", 3},
 	} {
@@ -90,6 +101,54 @@ global:
 		name, _, d, err := r.ReplayToolTurnWithClass(req.Model, "single", strconv.Itoa(i), &req, tc.header)
 		if err != nil || name != tc.name || d == nil || d.Action != tc.action || d.Sequence != tc.sequence || d.RequestClassHeader != tc.header {
 			t.Fatalf("turn %d: decision=%q trace=%+v err=%v", i, name, d, err)
+		}
+	}
+}
+
+func TestReplayRecoveryIsOptInAndLocalToOneRequest(t *testing.T) {
+	const line = "The service is waiting for another sample."
+	ordinary := toolTurnWindowConfig(1, "progress")
+	doc := strings.Replace(ordinary, "    signals:", `    signals:
+      agent:
+        - name: correction
+          request_classes: [recovery]`, 1)
+	doc = strings.Replace(doc, "    decisions:", `    decisions:
+      - name: recover
+        priority: 300
+        rules: {type: agent, name: correction}
+        modelRefs: [{model: premium}]`, 1)
+	input := `
+global:
+  router:
+    routing_input:
+      request_class_header: x-purpose
+`
+	call := map[string]any{"id": "lookup", "type": "function", "function": map[string]any{"name": "lookup", "arguments": "{}"}}
+	messages := []map[string]any{
+		{"role": "user", "content": "Find the latest sample."},
+		{"role": "assistant", "tool_calls": []any{call}},
+		{"role": "tool", "tool_call_id": "lookup", "content": "ready"},
+		{"role": "assistant", "content": strings.Repeat(line+"\n", 4)},
+		{"role": "user", "content": "Stop repeating " + line},
+		{"role": "assistant", "content": "Found the sample."},
+		{"role": "user", "content": "Explain it."},
+	}
+	for _, tc := range []struct{ session, policy, header, first string }{
+		{"legacy", ordinary, "", "worker"},
+		{"correction", doc, "", "premium"},
+		{"explicit", doc, "main", "worker"},
+	} {
+		r := toolTurnWindowRouterFromConfig(t, tc.policy+input)
+		for i, want := range []string{tc.first, "worker"} {
+			body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "messages": messages[:5+2*i]})
+			req, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, model, trace, err := r.ReplayToolTurnWithClass(req.Model, tc.session, strconv.Itoa(i), &req, tc.header)
+			if err != nil || model != want || trace == nil || trace.RequestClassHeader != tc.header || trace.Action != "evaluate" {
+				t.Fatalf("%s step %d: model=%s trace=%+v err=%v", tc.session, i, model, trace, err)
+			}
 		}
 	}
 }

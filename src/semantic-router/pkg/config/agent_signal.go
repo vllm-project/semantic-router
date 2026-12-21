@@ -21,16 +21,15 @@ const (
 	AgentHarnessAntigravity     = "antigravity"
 )
 
-// The request classes Claude Code documents for x-claude-code-request-class.
-// OpenCode, Codex, OpenClaw and Antigravity send none; the Router gives the
-// calls their built-in prompts mark the auxiliary or compaction class and
-// every other call main or subagent.
+// A client can declare a request class through configured routing input.
+// Recovery is a single corrective request, independent of the agent's identity.
 const (
 	AgentRequestClassMain       = "main"
 	AgentRequestClassSubagent   = "subagent"
 	AgentRequestClassWorkflow   = "workflow"
 	AgentRequestClassCompaction = "compaction"
 	AgentRequestClassAuxiliary  = "auxiliary"
+	AgentRequestClassRecovery   = "recovery"
 )
 
 // AgentRule matches the agent a request belongs to, as its harness's headers
@@ -62,7 +61,7 @@ func SupportedAgentHarnesses() []string {
 func SupportedAgentRequestClasses() []string {
 	return []string{
 		AgentRequestClassMain, AgentRequestClassSubagent, AgentRequestClassWorkflow,
-		AgentRequestClassCompaction, AgentRequestClassAuxiliary,
+		AgentRequestClassCompaction, AgentRequestClassAuxiliary, AgentRequestClassRecovery,
 	}
 }
 
