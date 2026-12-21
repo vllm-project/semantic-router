@@ -153,7 +153,7 @@ The plan derives its evidence token ceiling from the frozen native limits:
 
 ## Answer grading
 
-The MMLU-Pro and GPQA adapters use `sr-bench-mcq-final-v2`. Capability
+The MMLU-Pro and GPQA adapters use `sr-bench-mcq-final-v3`. Capability
 scoring extracts an unambiguous answer from the visible final channel:
 
 - **Accepted:** a leading answer line, an explicit answer declaration, or a
