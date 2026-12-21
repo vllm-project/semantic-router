@@ -2,9 +2,15 @@
 
 from recipe_lab.search import parent_comparison, ranking, stability
 
+REVISION = 2
+
 
 def enabled(enrollment):
     return enrollment.get("parent_selection") == "portfolio"
+
+
+def adaptive(enrollment):
+    return enrollment.get("portfolio_revision") == REVISION
 
 
 def describe(enrollment, events, closed, summary):
@@ -92,9 +98,26 @@ def describe(enrollment, events, closed, summary):
     if main is None and branches:
         main = events[0]["stage_sha256"]
     confirmation = None
+    impacts = None
     if not summary["open_slots"] and available > 0:
+        if adaptive(enrollment):
+            groups = stability.observations(enrollment, closed)
+            impacts = {
+                slot: parent_comparison.repeat_impact(
+                    enrollment,
+                    row,
+                    groups[row["candidate_sha256"]],
+                    summary["best"],
+                    can_expand=available > 1 and row["candidate_sha256"] not in seen,
+                )
+                for slot, row in comparisons.items()
+                if closed[slot].get("sample")
+            }
         confirmation = stability.confirmation(
-            enrollment, {**summary, "remaining_trials": available}, closed
+            enrollment,
+            {**summary, "remaining_trials": available},
+            closed,
+            impacts=impacts,
         )
     if confirmation:
         pending = None
@@ -102,6 +125,7 @@ def describe(enrollment, events, closed, summary):
         "main_stage_sha256": main,
         "branches": branches,
         "comparisons": comparisons,
+        **({"repeat_impacts": impacts} if impacts is not None else {}),
         "available_trials": max(0, available),
         "confirmation": confirmation,
         "prepare": pending,
@@ -143,6 +167,16 @@ def _proposal(decision, info):
             and target.get("cases")
             and not measurement.get("missing_evidence")
         ):
+            optional = decision.get("mode", {}).get("deferrable_repeat")
+            if optional and not confirmation and "repeat_impacts" in info:
+                impact = info["repeat_impacts"].get(optional)
+                detail["repeat_impact"] = impact
+                if not impact or not impact["changes"]:
+                    return {
+                        **detail,
+                        "state": "paused",
+                        "reason": "no_supported_decision_change",
+                    }
             return {
                 **detail,
                 "state": "measure",
@@ -217,7 +251,14 @@ def allocate(summary, decisions):
     chosen = next((p for p in proposals if p.get("confirmation_of")), None)
     reason = "confirm_sensitive_result"
     if not chosen:
-        chosen = next((p for p in proposals if p["state"] == "measure"), None)
+        chosen = next(
+            (
+                p
+                for p in proposals
+                if p["state"] == "measure" and "repeat_impact" not in p
+            ),
+            None,
+        )
         reason = "repair_measurement"
     if not chosen:
         chosen = _choose(proposals, info["available_trials"])
@@ -226,6 +267,9 @@ def allocate(summary, decisions):
             if info["available_trials"] == 1
             else "least_recent_frontier"
         )
+    if not chosen:
+        chosen = next((p for p in proposals if p["state"] == "measure"), None)
+        reason = "repeat_sensitive_result"
     if not chosen:
         return {**summary, "status": "no_eligible_candidate", "proposals": proposals}
     selected = decisions[proposals.index(chosen)]

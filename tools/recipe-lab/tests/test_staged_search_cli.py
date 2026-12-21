@@ -456,19 +456,19 @@ def test_prior_study_reuse_separates_exploration_and_scoring(
     install_recipe(trial)
     evidence = observed_prefixes(trial, "fixed")
     trial.base = trial.run.record("fixed")
-    options = dict(
-        parent_selection="portfolio",
-        ranking={"priorities": ["resolved", "seconds"]},
-        objectives={
+    options = {
+        "parent_selection": "portfolio",
+        "ranking": {"priorities": ["resolved", "seconds"]},
+        "objectives": {
             "batch": {
                 "guards": [{"metric": "resolved"}],
                 "improve_all": [{"metric": "seconds"}],
             }
         },
-        baselines=[
+        "baselines": [
             {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "batch"}
         ],
-    )
+    }
     enroll(trial, slots=("previous",), **options)
     stage = ["search-stage", "--study", STUDY]
     start = ["--parent", trial.base, "--fast", "B", "--signal-evidence", evidence]

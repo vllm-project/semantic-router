@@ -12,7 +12,7 @@ from recipe_lab.core.loop_evidence import (
     sha,
 )
 from recipe_lab.evidence.schedule import canonical, episode_ids
-from recipe_lab.search import objectives, parent_comparison, stability
+from recipe_lab.search import objectives, parent_comparison, portfolio, stability
 
 
 def _unconditional(rules):
@@ -427,7 +427,7 @@ def development_context(
     ):
         # A smaller step towards all objectives may seed a later stage. Only
         # the original fixed thresholds can qualify a policy for freezing.
-        if enrollment.get("portfolio_revision") == 2:
+        if portfolio.adaptive(enrollment):
             result["local_feedback"] = parent_comparison.local_feedback(
                 enrollment, parent_cells, candidate, feedback
             )
@@ -516,7 +516,7 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
     acceptance = objectives.acceptance(feedback)
     # The initial parent may itself be a fixed reference. It cannot beat
     # itself, but its observations still define the first local comparison.
-    compare_parent = enrollment.get("parent_selection") == "portfolio" and all(
+    compare_parent = portfolio.enabled(enrollment) and all(
         score.get("paired_cells") == len(controls) for score in feedback.values()
     )
     return {

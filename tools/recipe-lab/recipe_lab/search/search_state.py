@@ -119,7 +119,7 @@ def _f1(tree, headroom):
     )
 
 
-def build(tree, *, window=WINDOW, headroom=None):
+def build(tree, *, window=WINDOW, headroom=None, respect_exclusions=True):
     """Compute F1-F7 from the tree; every missing input stays null, never zero."""
     rows = _studies(tree)
     scored = [
@@ -139,7 +139,10 @@ def build(tree, *, window=WINDOW, headroom=None):
             item
             for item in exposed
             if item["n"] == 0
-            and item.get("stage_exclusion") != "previously_measured_behavior"
+            and (
+                not respect_exclusions
+                or item.get("stage_exclusion") != "previously_measured_behavior"
+            )
         ]
         f2 = _feature(
             round(len(untried) / len(exposed), 6),

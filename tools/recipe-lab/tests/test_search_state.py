@@ -66,6 +66,20 @@ class SearchStateTest(unittest.TestCase):
             self.assertTrue(state["features"][name]["null_reason"])
         self.assertEqual(mode_control.diagnose(state)["mode"], "EXPLORE")
 
+    def test_new_schedules_discount_measured_behavior_without_importing_visits(self):
+        tree = search_tree.build(self.f.ledger, self.f.base, fast="B")
+        node = next(n for f in tree["root"]["families"] for n in f["classes"])
+        node.update(
+            consumed=True,
+            changed_requests=1,
+            n=0,
+            stage_exclusion="previously_measured_behavior",
+        )
+        self.assertEqual(search_state.build(tree)["features"]["F2"]["value"], 0)
+        legacy = search_state.build(tree, respect_exclusions=False)
+        self.assertEqual(legacy["features"]["F2"]["value"], 1)
+        self.assertEqual(legacy["studies"], 0)
+
     def test_headroom_report_is_divided_by_mde(self):
         self.complete()
         report = self.f.root / "headroom.json"
@@ -448,6 +462,8 @@ class SearchStateTest(unittest.TestCase):
         self.assertEqual(
             mode_control.diagnose(state, [*losses, second])["mode"], "MEASURE"
         )
+        pending = mode_control.diagnose(state, [*losses, second], adaptive=True)
+        self.assertEqual(pending["deferrable_repeat"], "s2")
         for changed in ({"candidate_sha256": "c" * 64}, {"cases": ["other"]}):
             trial = {**repeated, **changed}
             self.assertEqual(
@@ -483,6 +499,10 @@ class SearchStateTest(unittest.TestCase):
         self.assertEqual(mode_control.diagnose(state)["mode"], "EXPLORE")
         state["features"]["F4"]["value"] = 0.31
         self.assertNotIn("deferrable_repeat", mode_control.diagnose(state, losses))
+        self.assertNotIn(
+            "deferrable_repeat",
+            mode_control.diagnose(state, [*losses, second], adaptive=True),
+        )
         missing = mode_control.diagnose(state)["measurement"]
         self.assertIsNone(missing["target"])
         self.assertTrue(missing["missing_evidence"])

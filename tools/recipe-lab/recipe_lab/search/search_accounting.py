@@ -6,7 +6,7 @@ from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, component, digest
 from recipe_lab.evidence.schedule import canonical, parse
-from recipe_lab.search import baselines, objectives, search_protocol
+from recipe_lab.search import baselines, objectives, portfolio, search_protocol
 
 
 def io():
@@ -203,9 +203,9 @@ def enroll(ledger, args):
         )
         folder.mkdir(exist_ok=True)
         result = dict(identity, enrollment=secrets.token_hex(32))
-        if result.get("parent_selection") == "portfolio":
+        if portfolio.enabled(result):
             # Existing schedules must reproduce their original advancement rules.
-            result["portfolio_revision"] = 2
+            result["portfolio_revision"] = portfolio.REVISION
         if exploration:
             # Paths are pinned at registration. Keep the existing preflight
             # digest and score-only enrollments reproducible.

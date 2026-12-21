@@ -1691,6 +1691,18 @@ such as paired timing, new task coverage and extra strong calls. A paused
 branch can re-enter on a later decision. An eligible confirmation or
 required measurement takes priority over a new edit.
 
+New portfolio enrollments report `parent_search.repeat_impacts` while
+budget remains. For each measured edit, the allocator checks whether one
+more result like a previously observed full trial could change qualification,
+the winner, or the choice of parent with time left to expand it. These
+scenarios preserve the observed tradeoffs between tasks, time and resources.
+They are sensitivity checks only and never contribute to the score. A
+protected loss remains disqualifying. When the starting policy still leads
+or no policy qualifies, a reserved confirmation may test a current challenger
+that could win under this check. Optional losing-streak repeats wait behind
+fresh proposals and are skipped without evidence of a decision change.
+Required repairs and confirmation of sensitive leaders keep their priority.
+
 Use the selected edit and the original allocator receipt in a v3 schedule
 card. Set its top-level `search_stage_sha256` to the stage returned by
 `--decide`. The scheduler verifies the decision before admitting a new

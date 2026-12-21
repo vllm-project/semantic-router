@@ -1,7 +1,7 @@
 """Task-balanced scoring and selective confirmation."""
 
 import pytest
-from recipe_lab.search import objectives, stability
+from recipe_lab.search import objectives, parent_comparison, stability
 
 
 def study():
@@ -108,3 +108,46 @@ def test_failed_replication_counts_and_history_alone_cannot_win():
 def test_confirmations_must_leave_exploration_capacity(cap):
     with pytest.raises(ValueError, match="exploration slot"):
         stability.resolve(None, {"stability": {"confirmation_trials": cap}}, {}, 2, {})
+
+
+def test_reserved_challenger_needs_a_supported_change_and_a_current_trial():
+    setup = study()
+    setup["stability"]["history"] = [result("a", "fast", 10, 10)]
+    closed = {"current": result("a", "slow", 35, 35)}
+    groups = stability.observations(setup, closed)["a"]
+    initial = {"config_sha256": "origin", "rank": None}
+    comparison = {
+        "candidate_sha256": "a",
+        "protected_losses": [],
+        "qualified": False,
+        "relation": "worse",
+        "parent_rank": [2, -38],
+    }
+
+    def impact(expand=False):
+        return parent_comparison.repeat_impact(
+            setup, comparison, groups, initial, can_expand=expand
+        )
+
+    assert impact() == {"observations": 2, "changes": ["qualification", "winner"]}
+    assert "parent" in impact(True)["changes"]
+    assert len(groups["x"]) == 2
+    summary = {"best": initial, "remaining_trials": 1}
+    assert stability.confirmation(setup, summary, closed) is None
+    assert (
+        stability.confirmation(setup, summary, closed, impacts={"current": impact()})
+        == "current"
+    )
+    initial["rank"] = [2, -30]
+    assert impact()["changes"] == ["qualification"]
+    assert (
+        stability.confirmation(setup, summary, closed, impacts={"current": impact()})
+        is None
+    )
+    comparison["protected_losses"] = ["x"]
+    assert impact(True)["changes"] == []
+    comparison["protected_losses"] = []
+    # A perfect new result cannot erase a prior loss against a perfect baseline.
+    closed["current"] = result("a", "bad", 1, 1, False)
+    groups = stability.observations(setup, closed)["a"]
+    assert impact()["changes"] == []

@@ -194,7 +194,9 @@ def _totals(cells, key, metric):
     return tuple(math.fsum(group) if group else None for group in totals)
 
 
-def evaluate(enrollment, policy, cells, *, require_qualified=True):
+def evaluate(
+    enrollment, policy, cells, *, require_qualified=True, require_guards=False
+):
     """Use the same task-balanced ranks for qualification and local comparisons."""
 
     def compare(key, control):
@@ -207,6 +209,10 @@ def evaluate(enrollment, policy, cells, *, require_qualified=True):
 
     feedback = {k: compare(k, c) for k, c in enrollment["baselines"].items()}
     if require_qualified and objectives.acceptance(feedback) != "met":
+        return None
+    if require_guards and any(
+        not rule["passed"] for result in feedback.values() for rule in result["guards"]
+    ):
         return None
     values = {
         metric: sign
@@ -308,11 +314,23 @@ def selection(enrollment, closed, candidates):
     return winner, report
 
 
-def confirmation(enrollment, summary, closed):
+def confirmation(enrollment, summary, closed, *, impacts=None):
     """Spend only tail slots, and only when a repeat can inform the final choice."""
     cap = enrollment.get("stability", {}).get("confirmation_trials", 0)
-    if not cap or summary["remaining_trials"] > cap or not summary["best"].get("study"):
+    if not cap or not 0 < summary["remaining_trials"] <= cap:
         return None
+    if not summary["best"].get("study"):
+        # A measured challenger can displace the starting policy only with
+        # fresh evidence. Never dispatch a historical observation by itself.
+        return min(
+            (
+                slot
+                for slot, impact in (impacts or {}).items()
+                if "winner" in impact["changes"]
+            ),
+            key=lambda slot: impacts[slot]["observations"],
+            default=None,
+        )
     leader = summary["best"]["config_sha256"]
     report = summary["stability"]
     policies = report["policies"]

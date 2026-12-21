@@ -233,15 +233,15 @@ class DeliveryEvidenceTest(unittest.TestCase):
 
     def test_portfolio_streak_and_completed_repeat_do_not_exhaust_other_edits(self):
         def event(key, kind="EXPLORE", status="drop", score=-1):
-            return dict(
-                study=key,
-                candidate_sha256=key,
-                mode=kind,
-                decision=status,
-                reward=score,
-                cases=["task"],
-                class_id=key,
-            )
+            return {
+                "study": key,
+                "candidate_sha256": key,
+                "mode": kind,
+                "decision": status,
+                "reward": score,
+                "cases": ["task"],
+                "class_id": key,
+            }
 
         def decide(events, **features):
             node = intervention("fresh", "group", 1)
@@ -272,7 +272,7 @@ class DeliveryEvidenceTest(unittest.TestCase):
             == "suffix"
         )
         losses = [
-            dict(study=str(i), mode="EXPLORE", decision="revise", reward=0)
+            {"study": str(i), "mode": "EXPLORE", "decision": "revise", "reward": 0}
             for i in range(3)
         ]
         plan = mode_control.diagnose(state(), losses, tree=view, adaptive=True)

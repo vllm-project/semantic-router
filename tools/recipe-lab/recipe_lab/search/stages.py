@@ -182,15 +182,17 @@ def _local(ledger, events, closed, stage, enrollment, summary):
                 node["stage_exclusion"] = "previously_measured_behavior"
             else:
                 node["stage_exclusion"] = "outside_active_stage_or_previously_accepted"
-    state = search_state.build(tree, headroom=None)
+    # Preserve the state digest and repeat gates of enrolled legacy schedules.
+    adaptive = portfolio.adaptive(enrollment)
+    state = search_state.build(
+        tree, headroom=None, respect_exclusions=adaptive or bool(prior)
+    )
     mode = mode_control.diagnose(
         state,
         mode_control.previous_from_tree(tree),
         tree=tree,
-        adaptive=enrollment.get("portfolio_revision") == 2,
-        reversions=(
-            comparison.get("reversions") if portfolio.enabled(enrollment) else None
-        ),
+        adaptive=adaptive,
+        reversions=comparison.get("reversions") if adaptive else None,
     )
     multi = portfolio.enabled(enrollment)
     if multi and mode_control.environment_blocked(state):

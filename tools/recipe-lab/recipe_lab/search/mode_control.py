@@ -309,10 +309,11 @@ def diagnose(state, previous=(), *, tree=None, adaptive=False, reversions=None):
     # Losing evidence applies to the tested interventions. A hard block or
     # missing measurement still takes priority over new work.
     gates = [m for m, _ in rules if m in ("STOP", "MEASURE")]
-    repeat_only = brake == "MEASURE" and gates == ["MEASURE"]
-    if repeat_only or (
-        adaptive and (brake or streak) and not repair and not environment_blocked(state)
-    ):
+    # A third loss can add a soft STOP to a pending repeat. It does not
+    # convert that repeat into a required evidence repair.
+    soft_gate = adaptive and not repair and not environment_blocked(state)
+    repeat_only = brake == "MEASURE" and (gates == ["MEASURE"] or soft_gate)
+    if repeat_only or (soft_gate and (brake or streak)):
         opportunity = _fresh_exploration(
             tree, state, history, adaptive=adaptive, reversions=reversions
         )
@@ -325,15 +326,15 @@ def diagnose(state, previous=(), *, tree=None, adaptive=False, reversions=None):
             )
     mode, reason = rules[0]
     measurement = None
+    complete = (
+        target and target["candidate_sha256"] and target["class_id"] and target["cases"]
+    )
     if mode == "MEASURE":
         measurement = {
             "target": target,
             "missing_evidence": (
                 None
-                if target
-                and target["candidate_sha256"]
-                and target["class_id"]
-                and target["cases"]
+                if complete
                 else "identify a replayable candidate and paired cases on the current parent"
             ),
         }
@@ -350,7 +351,7 @@ def diagnose(state, previous=(), *, tree=None, adaptive=False, reversions=None):
         "measurement": measurement,
         **(
             {"deferrable_repeat": target["study"]}
-            if repeat_only and measurement and not measurement["missing_evidence"]
+            if repeat_only and complete and (measurement or adaptive)
             else {}
         ),
         "action_modes": ACTION_MODES,

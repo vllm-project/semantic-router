@@ -115,3 +115,21 @@ def test_local_stop_does_not_block_other_branches():
     assert [p["state"] for p in result["proposals"]] == ["stopped", "paused"]
     assert result["proposals"][0]["blocked_confirmation"] == "trial-one"
     assert result["proposals"][0]["blocking_rules"] == [gate]
+
+
+def test_optional_repeat_requires_decision_value_and_waits_behind_fresh_edits():
+    report = summary()
+    impact = {"observations": 2, "changes": []}
+    report["parent_search"]["repeat_impacts"] = {"b": impact}
+    retry = measure("old", "edit")
+    retry["mode"] = {"deferrable_repeat": "b"}
+    blocked = portfolio.allocate(report, [retry])
+    assert blocked["status"] == "no_eligible_candidate"
+    assert blocked["proposals"][0]["reason"] == "no_supported_decision_change"
+    impact["changes"] = ["parent"]
+    candidate = proposal("new", 1, 0)
+    assert portfolio.allocate(report, [retry, candidate]) is candidate
+    assert portfolio.allocate(report, [retry]) is retry
+    assert retry["receipt"]["parent_search"]["reason"] == "repeat_sensitive_result"
+    repair = measure("old", "other")
+    assert portfolio.allocate(report, [candidate, repair]) is repair

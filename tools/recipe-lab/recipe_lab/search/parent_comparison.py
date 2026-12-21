@@ -60,6 +60,50 @@ def local_feedback(enrollment, parent, candidate, fixed):
     return {"immediate_parent": report}
 
 
+def repeat_impact(enrollment, comparison, observations, best, *, can_expand):
+    """Stress a decision with one more complete outcome like an observed one.
+
+    Each scenario preserves the within-trial correlations between tasks, time
+    and resource use. It adds no observations to the ledger or to the score.
+    """
+    key = comparison["candidate_sha256"]
+    order = enrollment["ranking"]
+    groups = list(observations.values())
+    count = len(groups[0])
+    if comparison["protected_losses"]:
+        return {"observations": count, "changes": [], "reason": "protected_loss"}
+
+    def improves(cells, *, fresh):
+        rank = stability.evaluate(
+            enrollment, key, cells, require_qualified=False, require_guards=fresh
+        )
+        return _relation(order, comparison["parent_rank"], rank, []) == "better"
+
+    changes = set()
+    for outcome in zip(*groups, strict=True):
+        fresh = [[cell] for cell in outcome]
+        pooled = [[*rows, cell] for rows, cell in zip(groups, outcome, strict=True)]
+        # A new contender needs both an admissible trial and a pooled rank.
+        rank = stability.evaluate(enrollment, key, pooled)
+        if rank is not None and stability.evaluate(enrollment, key, fresh) is not None:
+            if not comparison["qualified"]:
+                changes.add("qualification")
+            if best["config_sha256"] != key and (
+                best.get("rank") is None
+                or _relation(order, best["rank"], rank, []) == "better"
+            ):
+                changes.add("winner")
+        # A local-only result still needs to clear the declared guards.
+        if (
+            can_expand
+            and comparison["relation"] in ("worse", "tie")
+            and improves(fresh, fresh=True)
+            and improves(pooled, fresh=False)
+        ):
+            changes.add("parent")
+    return {"observations": count, "changes": sorted(changes)}
+
+
 def compare(enrollment, closed, stage, slot):
     """Recompute at the current evidence cutoff, retaining rejected replications."""
     parent = stage["parent"]["config_sha256"]
