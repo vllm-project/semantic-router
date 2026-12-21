@@ -68,21 +68,20 @@ func (h *HybridCache) findSimilar(
 	}
 
 	candidatesWithIDs, totalCandidates := h.searchCandidates(queryEmbedding, threshold)
-	if len(candidatesWithIDs) == 0 {
-		h.recordLookupMiss(start, metricOp, logPrefix, threshold, model, totalCandidates, 0)
-		return SimilarEntries{}, nil
-	}
-
 	logging.Debugf("%s: HNSW returned %d candidates, %d above threshold",
 		logPrefix, totalCandidates, len(candidatesWithIDs))
 
-	var queryTokenBuffer [32]string
-	queryTokens := tokenizeForPolarity(query, queryTokenBuffer[:0])
-	fetched, fetchErr := h.fetchResponsesFromCandidates(ctx, logPrefix, model, queryTokens, candidatesWithIDs, bounds)
-	if len(fetched.hits) >= max(bounds.TopK, 1) {
-		entries := fetched.entries()
-		h.recordLookupHit(start, metricOp, threshold, model, entries.Hits[0].Similarity)
-		return entries, nil
+	var fetched similarHits
+	var fetchErr error
+	if len(candidatesWithIDs) > 0 {
+		var queryTokenBuffer [32]string
+		queryTokens := tokenizeForPolarity(query, queryTokenBuffer[:0])
+		fetched, fetchErr = h.fetchResponsesFromCandidates(ctx, logPrefix, model, queryTokens, candidatesWithIDs, bounds)
+		if len(fetched.hits) >= max(bounds.TopK, 1) {
+			entries := fetched.entries()
+			h.recordLookupHit(start, metricOp, threshold, model, entries.Hits[0].Similarity)
+			return entries, nil
+		}
 	}
 
 	// The global HNSW graph may return a nearest neighbor from another model
