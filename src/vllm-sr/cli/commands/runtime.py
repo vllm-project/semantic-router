@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 
 import click
@@ -24,6 +25,12 @@ from cli.commands.runtime_mode_config import (
     MODE_HELP,
     removed_runtime_profile,
     validate_model_options,
+)
+from cli.commands.runtime_recipe import (
+    KUBERNETES_MESSAGE,
+    finish_recipe_serve,
+    prepare_recipe,
+    recipe_marker_hook,
 )
 from cli.commands.runtime_serve_config import (
     _prepare_effective_serve_config,
@@ -53,6 +60,7 @@ from cli.consts import (
     SUPPORTED_CONTAINER_RUNTIMES,
     VLLM_SR_CONTAINER_IMAGE_DEFAULT,
 )
+from cli.container_cli import container_status
 from cli.container_run_command import RESTART_POLICIES, RESTART_POLICY_ENV
 from cli.deployment_backend import (
     DEFAULT_TARGET,
@@ -77,6 +85,7 @@ from cli.gateway_mode import (
 )
 from cli.instance_paths import engine_workspace_directory
 from cli.runtime_lifecycle import validate_startup_timeout
+from cli.runtime_stack import resolve_runtime_stack
 from cli.terminal import (
     echo,
     fields,
@@ -196,9 +205,12 @@ def _deploy_serve_backend(
     startup_timeout: int | None,
     gateway: str,
     platform: str,
-    observability: bool,
+    observability: bool | None,
 ) -> None:
-    """Deploy one prepared runtime; *minimal* leaves the Dashboard out."""
+    """Deploy one prepared runtime; *minimal* leaves the Dashboard out.
+
+    *observability* ``None`` lets a Helm profile decide the observability stack.
+    """
 
     backend = _build_backend(
         resolved_target,
@@ -218,7 +230,7 @@ def _deploy_serve_backend(
         router_image=router_image,
         envoy_image=envoy_image,
         dashboard_image=dashboard_image,
-        pull_policy=image_pull_policy,
+        pull_policy=image_pull_policy if resolved_target == TARGET_DOCKER else None,
         enable_observability=observability,
         minimal=minimal,
         readonly=readonly,
@@ -253,24 +265,35 @@ def _execute_serve(
     engine: bool = False,
     model_options: dict | None = None,
     observability: bool | None = None,
+    observability_from_profile: bool = False,
     cli_workspace: bool = False,
-) -> None:
+    on_prepared: Callable[[Path], None] | None = None,
+) -> Path | None:
     """Bootstrap workspace, resolve config, and delegate to the deployment backend.
 
     *minimal* leaves the Dashboard (and sr-bench) out; *observability*
     (default: not *minimal*) starts Jaeger, Prometheus and Grafana.
+    *observability_from_profile*: the command line did not choose, so a
+    Kubernetes Helm profile may.
     *cli_workspace*: *config* is Engine mode's own workspace, not the user's.
+    *on_prepared* receives the local runtime config before the stack starts.
+    Returns that runtime config on the docker target.
     """
+    resolved_target = resolve_target(target)
     if observability is None:
         observability = not minimal
-    resolved_target = resolve_target(target)
+    # Without --minimal/--no-minimal/--observability, a Kubernetes profile
+    # decides the observability stack; the CLI only overrides what it was told.
+    deploy_observability = (
+        None
+        if observability_from_profile
+        and observability
+        and resolved_target == TARGET_KUBERNETES
+        else observability
+    )
     resolved_gateway = resolve_gateway(gateway)
     if startup_timeout is not None:
         validate_startup_timeout(startup_timeout)
-        if resolved_target != TARGET_DOCKER:
-            raise ValueError(
-                "--startup-timeout is supported only for local Docker deployments"
-            )
     apply_container_runtime_override(runtime)
     platform = resolve_execution_platform(
         platform, target=resolved_target, context=context
@@ -327,15 +350,21 @@ def _execute_serve(
                 platform=platform,
                 recipe_env_bindings=recipe_env_bindings,
                 replace_active_config=replace_active_config,
+                gateway=resolved_gateway,
                 minimal=minimal,
                 readonly=readonly,
                 engine=engine,
                 available_devices=available_devices,
                 model_options=model_options,
                 observability=observability,
+                image=image,
+                router_image=router_image,
+                image_pull_policy=image_pull_policy,
             )
         )
         validate_setup_mode_flags(setup_mode, minimal, readonly)
+        if on_prepared is not None and resolved_target == TARGET_DOCKER:
+            on_prepared(Path(effective_config_path))
         apply_runtime_mode_env_vars(
             env_vars,
             minimal,
@@ -372,11 +401,12 @@ def _execute_serve(
             startup_timeout=startup_timeout,
             gateway=resolved_gateway,
             platform=_platform_hint(platform),
-            observability=observability,
+            observability=deploy_observability,
         )
     finally:
         if runtime_lock is not None:
             runtime_lock.close()
+    return Path(effective_config_path) if resolved_target == TARGET_DOCKER else None
 
 
 @click.command(cls=GroupedServeCommand, help=SERVE_HELP + MODE_HELP)
@@ -394,6 +424,17 @@ def _execute_serve(
     help="Path to the Router configuration.",
 )
 @click.option(
+    "--recipe",
+    "recipe_reference",
+    default=None,
+    metavar="ID|LINK",
+    help=(
+        "Start a routing recipe by its ID or recipes.vllm-sr.ai link before its "
+        "models are connected; the Dashboard then sets them up. Takes --config's "
+        "place; MODEL picks its decision model."
+    ),
+)
+@click.option(
     "--replace-active-config",
     is_flag=True,
     help=(
@@ -404,7 +445,13 @@ def _execute_serve(
 @click.option(
     "--image",
     default=None,
-    help=f"Docker image to use (default: {VLLM_SR_CONTAINER_IMAGE_DEFAULT})",
+    # The default tag follows the installed release, so the help names the
+    # rule rather than the tag and the generated reference stays put.
+    help=(
+        "Docker image to use (default: "
+        f"{VLLM_SR_CONTAINER_IMAGE_DEFAULT.rsplit(':', 1)[0]} at this release's "
+        "tag, or latest from a source checkout)"
+    ),
 )
 @click.option(
     "--router-image",
@@ -451,8 +498,8 @@ def _execute_serve(
     default=None,
     metavar="SECONDS",
     help=(
-        "Local Docker startup readiness budget in seconds, including model loading "
-        f"and compilation (default: {HEALTH_CHECK_TIMEOUT})."
+        "Startup readiness budget in seconds, including model loading and "
+        f"compilation (default: {HEALTH_CHECK_TIMEOUT} for Docker, 3600 for Kubernetes)."
     ),
 )
 @click.option(
@@ -633,6 +680,7 @@ def serve(
     model: str | None,
     engine: bool,
     config: str,
+    recipe_reference: str | None,
     replace_active_config: bool,
     image: str | None,
     router_image: str | None,
@@ -668,6 +716,15 @@ def serve(
     enable_shared_context: bool | None,
 ) -> None:
     ctx = click.get_current_context()
+    recipe = None
+    if recipe_reference is not None:
+        recipe_target = resolve_target(target)
+        reject_recipe_options(ctx, engine, recipe_target, minimal, readonly)
+        recipe, recipe_config = prepare_recipe(
+            recipe_reference, platform=platform, decision_model=model
+        )
+        config, model = str(recipe_config), None
+        platform = platform or recipe.platform or None
     model_options = validate_model_options(
         model=model,
         revision=revision,
@@ -701,7 +758,7 @@ def serve(
     quiet = engine and resolved_target == TARGET_DOCKER and not verbose
     set_quiet_logs(quiet)
     try:
-        _execute_serve(
+        runtime_config = _execute_serve(
             config,
             replace_active_config,
             image,
@@ -726,10 +783,41 @@ def serve(
             engine=engine,
             model_options=model_options,
             observability=not minimal or with_observability,
+            observability_from_profile=not (
+                with_observability or explicit(ctx, "minimal")
+            ),
             cli_workspace=workspace,
+            on_prepared=recipe_marker_hook(recipe) if recipe else None,
         )
     finally:
         set_quiet_logs(False)
+    if recipe is not None and runtime_config is not None:
+        layout = resolve_runtime_stack()
+        finish_recipe_serve(
+            recipe,
+            runtime_config,
+            layout,
+            dashboard_running=lambda: container_status(layout.dashboard_container_name)
+            == "running",
+        )
+
+
+def reject_recipe_options(
+    ctx: click.Context, engine: bool, target: str, minimal: bool | None, readonly: bool
+) -> None:
+    """--recipe starts Router mode with its own config, set up in the Dashboard."""
+    if target == TARGET_KUBERNETES:
+        raise click.UsageError(KUBERNETES_MESSAGE)
+    if engine:
+        raise click.UsageError("--recipe starts Router mode; remove --engine")
+    if explicit(ctx, "config"):
+        raise click.UsageError(
+            "--recipe writes its own config; remove --config, or serve your file without --recipe"
+        )
+    if minimal or readonly:
+        raise click.UsageError(
+            "--recipe sets models up in the Dashboard; remove --minimal and --readonly"
+        )
 
 
 @click.command()
@@ -784,6 +872,15 @@ def status(
 @click.option(
     "--context", default=None, help="kubectl / Helm context (kubernetes target only)"
 )
+@click.option(
+    "--max-log-requests",
+    type=click.IntRange(min=1),
+    default=None,
+    help=(
+        "Maximum number of log streams to follow at once; kubectl allows 5 "
+        "by default (kubernetes target only)"
+    ),
+)
 @_container_runtime_options
 @exit_with_logged_error(log, interrupt_message="\nLog streaming stopped")
 def logs(
@@ -792,6 +889,7 @@ def logs(
     target: str | None,
     namespace: str | None,
     context: str | None,
+    max_log_requests: int | None,
     container_runtime: str | None,
     runtime: str | None,
 ) -> None:
@@ -806,6 +904,7 @@ def logs(
         vllm-sr logs router -f
         vllm-sr logs router --target kubernetes     # Kubernetes logs
         vllm-sr logs router --target kubernetes -f  # Follow K8s logs
+        vllm-sr logs router --target kubernetes -f --max-log-requests 10  # More than five Pods
     """
     apply_container_runtime_override(
         resolve_container_runtime(
@@ -813,7 +912,7 @@ def logs(
         )
     )
     backend = _build_backend(target, namespace=namespace, context=context)
-    backend.logs(service, follow=follow)
+    backend.logs(service, follow=follow, max_log_requests=max_log_requests)
 
 
 @click.command()

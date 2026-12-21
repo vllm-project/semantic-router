@@ -14,14 +14,21 @@ under the same mask.
 
 from __future__ import annotations
 
+import copy
 import itertools
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 import torch
 import torch.nn.functional as F
 from torch import nn
 
-from ....accel.kernels import KernelSet
+from ....accel.kernels import (
+    KernelSet,
+    causal_conv1d_update_ref,
+    recurrent_gated_delta_rule_ref,
+)
+from ....scheduler import yielding
+from ....split import Split
 from .branch import (
     LAYOUTS,
     Branches,
@@ -32,6 +39,8 @@ from .branch import (
     state_once_mask,
 )
 from .common import (
+    ALL_KEYS,
+    AllKeys,
     GatedMLP,
     GatedRMSNorm,
     ZeroCenteredRMSNorm,
@@ -45,6 +54,8 @@ from .packed import Packed, is_packed, packed_gated_delta
 from .tree import Tree, is_tree, tree_gated_delta
 
 MODEL_TYPE = "qwen3_5_text"
+
+_V = TypeVar("_V")
 
 
 class GatedDeltaNet(nn.Module):
@@ -136,6 +147,95 @@ class GatedDeltaNet(nn.Module):
         out: torch.Tensor = self.out_proj(core)
         return out
 
+    def forward_cached(
+        self,
+        hidden_states: torch.Tensor,
+        mask: torch.Tensor | None,
+        kernels: KernelSet,
+        past: tuple[torch.Tensor, torch.Tensor] | None,
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        """``forward`` plus the conv and recurrent state a later token continues from.
+
+        ``past`` is that state. A first call (``past`` None) runs the chunked rule and keeps the
+        last ``conv_kernel_size`` pre-convolution frames, left-padded with zeros when the prompt
+        is shorter. A later call is one token: ``causal_conv1d_update`` and the recurrent rule.
+        """
+        if mask is not None:
+            dtype = hidden_states.dtype
+            hidden_states = (hidden_states * mask[:, :, None]).to(dtype)
+        batch_size, seq_len, _ = hidden_states.shape
+        mixed_qkv = self.in_proj_qkv(hidden_states).transpose(1, 2)
+        z = self.in_proj_z(hidden_states).reshape(
+            batch_size, seq_len, -1, self.head_v_dim
+        )
+        b = self.in_proj_b(hidden_states)
+        a = self.in_proj_a(hidden_states)
+        if past is None:
+            conv_state = conv_cache(mixed_qkv, self.conv_kernel_size)
+            mixed_qkv = kernels("causal_conv1d")(
+                mixed_qkv,
+                self.conv1d.weight.squeeze(1),
+                self.conv1d.bias,
+                activation=self.activation,
+            )
+        else:
+            mixed_qkv, conv_state = causal_conv1d_update_ref(
+                mixed_qkv,
+                past[0],
+                self.conv1d.weight.squeeze(1),
+                self.conv1d.bias,
+                self.activation,
+            )
+        mixed_qkv = mixed_qkv.transpose(1, 2)
+        query, key, value = torch.split(
+            mixed_qkv, [self.key_dim, self.key_dim, self.value_dim], dim=-1
+        )
+        query = query.reshape(batch_size, seq_len, -1, self.head_k_dim)
+        key = key.reshape(batch_size, seq_len, -1, self.head_k_dim)
+        value = value.reshape(batch_size, seq_len, -1, self.head_v_dim)
+        beta = b.sigmoid()
+        g = -self.A_log.float().exp() * F.softplus(a.float() + self.dt_bias)
+        if self.num_v_heads // self.num_k_heads > 1:
+            query = query.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
+            key = key.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
+        if past is None:
+            core, recurrent = kernels("chunk_gated_delta_rule")(
+                query,
+                key,
+                value,
+                g=g,
+                beta=beta,
+                initial_state=None,
+                output_final_state=True,
+                use_qk_l2norm_in_kernel=True,
+            )
+        else:
+            core, recurrent = recurrent_gated_delta_rule_ref(
+                query,
+                key,
+                value,
+                g,
+                beta,
+                initial_state=past[1],
+                output_final_state=True,
+                use_qk_l2norm_in_kernel=True,
+            )
+        if recurrent is None:
+            raise RuntimeError("a cached gated-delta step produced no recurrent state")
+        core = core.reshape(-1, self.head_v_dim)
+        z = z.reshape(-1, self.head_v_dim)
+        core = self.norm(core, z)
+        core = core.reshape(batch_size, seq_len, -1)
+        out: torch.Tensor = self.out_proj(core)
+        return out, (conv_state, recurrent)
+
+
+def conv_cache(mixed_qkv: torch.Tensor, kernel: int) -> torch.Tensor:
+    """The last ``kernel`` frames before the convolution, left-padded with zeros if shorter."""
+    if mixed_qkv.shape[-1] >= kernel:
+        return mixed_qkv[:, :, -kernel:].contiguous()
+    return F.pad(mixed_qkv, (kernel - mixed_qkv.shape[-1], 0))
+
 
 class GatedAttention(nn.Module):
     def __init__(self, config: dict[str, Any]):
@@ -166,7 +266,7 @@ class GatedAttention(nn.Module):
         self,
         hidden_states: torch.Tensor,
         rotary: tuple[torch.Tensor, torch.Tensor],
-        mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | None,
+        mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | AllKeys | None,
         kernels: KernelSet,
     ) -> torch.Tensor:
         input_shape = hidden_states.shape[:-1]
@@ -189,6 +289,43 @@ class GatedAttention(nn.Module):
         output = output * torch.sigmoid(gate)
         out: torch.Tensor = self.o_proj(output)
         return out
+
+    def forward_cached(
+        self,
+        hidden_states: torch.Tensor,
+        rotary: tuple[torch.Tensor, torch.Tensor],
+        mask: torch.Tensor | None,
+        kernels: KernelSet,
+        past: tuple[torch.Tensor, torch.Tensor] | None,
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        """``forward``, keeping the keys and values (already rotary-applied) a later token attends to.
+
+        ``past`` is those cached keys and values. A later call concatenates the new ones after them
+        and runs SDPA with no mask: one query is not causal.
+        """
+        input_shape = hidden_states.shape[:-1]
+        hidden_shape = (*input_shape, -1, self.head_dim)
+        query, gate = torch.chunk(
+            self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2),
+            2,
+            dim=-1,
+        )
+        gate = gate.reshape(*input_shape, -1)
+        query = self.q_norm(query.view(hidden_shape)).transpose(1, 2)
+        key = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
+        value = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        cos, sin = rotary
+        query, key = apply_partial_rotary(query, key, cos, sin)
+        if past is not None:
+            key = torch.cat([past[0], key], dim=2)
+            value = torch.cat([past[1], value], dim=2)
+        output = attention(
+            kernels, query, key, value, mask, groups=self.groups, scaling=self.scaling
+        )
+        output = output.reshape(*input_shape, -1).contiguous()
+        output = output * torch.sigmoid(gate)
+        out: torch.Tensor = self.o_proj(output)
+        return out, (key, value)
 
 
 class Qwen3_5Layer(nn.Module):
@@ -213,7 +350,9 @@ class Qwen3_5Layer(nn.Module):
         self,
         hidden_states: torch.Tensor,
         rotary: tuple[torch.Tensor, torch.Tensor],
-        full_mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | None,
+        full_mask: (
+            torch.Tensor | Tree | Branches | StaticBranches | Packed | AllKeys | None
+        ),
         linear_mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | None,
         kernels: KernelSet,
     ) -> torch.Tensor:
@@ -230,8 +369,34 @@ class Qwen3_5Layer(nn.Module):
         hidden_states = residual + hidden_states
         residual = hidden_states
         hidden_states = self.post_attention_layernorm(hidden_states)
+        out: torch.Tensor = residual + self.mlp(hidden_states)
+        return out
+
+    def forward_cached(
+        self,
+        hidden_states: torch.Tensor,
+        rotary: tuple[torch.Tensor, torch.Tensor],
+        full_mask: torch.Tensor | None,
+        linear_mask: torch.Tensor | None,
+        kernels: KernelSet,
+        past: tuple[torch.Tensor, torch.Tensor] | None,
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        """The layer plus the state (conv and recurrent, or keys and values) the next token needs."""
+        residual = hidden_states
+        hidden_states = self.input_layernorm(hidden_states)
+        if self.kind == "linear_attention":
+            hidden_states, state = self.linear_attn.forward_cached(
+                hidden_states, linear_mask, kernels, past
+            )
+        else:
+            hidden_states, state = self.self_attn.forward_cached(
+                hidden_states, rotary, full_mask, kernels, past
+            )
+        hidden_states = residual + hidden_states
+        residual = hidden_states
+        hidden_states = self.post_attention_layernorm(hidden_states)
         hidden_states = self.mlp(hidden_states)
-        return residual + hidden_states
+        return residual + hidden_states, state
 
     def forward_forest(
         self,
@@ -373,16 +538,53 @@ def rope_index(
 
 
 def noncausal_masks(
-    attention_mask: torch.Tensor, padded: bool | None = None
-) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """The full-attention padding mask ``[B, 1, 1, L]`` (always given) and the gated-delta padding mask.
+    attention_mask: torch.Tensor,
+    padded: bool | None = None,
+    unmasked_above: int | None = None,
+) -> tuple[torch.Tensor | AllKeys, torch.Tensor | None]:
+    """The full-attention padding mask ``[B, 1, 1, L]`` and the gated-delta padding mask.
 
     ``padded`` (host-known) skips reading the mask back; None derives it from the mask.
+    Unpadded rows of more than ``unmasked_above`` tokens each attend to every key
+    (``ALL_KEYS``): SDPA then takes flash attention with GQA in-kernel, not the
+    memory-efficient kernel the key mask forces, which is not bit-identical.
     """
+    if (
+        padded is False
+        and unmasked_above is not None
+        and attention_mask.shape[1] > unmasked_above
+    ):
+        return ALL_KEYS, None
     full = attention_mask.bool()[:, None, None, :]
     if padded is None:
         return full, recurrent_mask(attention_mask, attention_mask.shape[1])
     return full, attention_mask if padded and attention_mask.shape[1] > 1 else None
+
+
+def to_device(value: Any, source: torch.device, target: torch.device) -> Any:
+    """``value`` with what it holds on ``source`` on ``target``: tensors, tuples of them and the layer masks.
+
+    A mask layout (``Packed``, ``Tree``, ``Forest``) is copied with its device
+    tensors, cached tensors and device moved; what it keeps on the host stays.
+    """
+    if isinstance(value, torch.Tensor):
+        return value.to(target) if value.device == source else value
+    if isinstance(value, tuple):
+        return tuple(to_device(item, source, target) for item in value)
+    if isinstance(value, AllKeys) or not hasattr(value, "__dict__"):
+        return value
+    moved = copy.copy(value)
+    for name, item in vars(value).items():
+        if isinstance(item, dict):
+            entries = {
+                key: to_device(entry, source, target) for key, entry in item.items()
+            }
+            object.__setattr__(moved, name, entries)
+        elif isinstance(item, torch.device) and item == source:
+            object.__setattr__(moved, name, target)
+        elif isinstance(item, torch.Tensor | tuple):
+            object.__setattr__(moved, name, to_device(item, source, target))
+    return moved
 
 
 class Qwen3_5Backbone(nn.Module):
@@ -405,12 +607,58 @@ class Qwen3_5Backbone(nn.Module):
         self.norm = ZeroCenteredRMSNorm(config["hidden_size"], config["rms_norm_eps"])
         self.rotary_emb = Qwen3_5Rotary(config)
         self.kernels: KernelSet | None = None
+        self.split: Split | None = None
+
+    def split_across(self, split: Split) -> None:
+        """Each layer on its device of ``split``: the embeddings and rotary tables on the towers' device, the
+        final norm on the last layer's."""
+        if len(split.layers) != len(self.layers):
+            raise ValueError(
+                f"the split places {len(split.layers)} layers; the backbone has {len(self.layers)}"
+            )
+        if list(split.layers) != sorted(split.layers):
+            raise ValueError("a split runs its layers in order across its devices")
+        home = split.devices[split.towers]
+        self.embed_tokens.to(home)
+        self.rotary_emb.to(home)
+        for layer, stage in zip(self.layers, split.layers, strict=True):
+            layer.to(split.devices[stage])
+        self.norm.to(split.devices[split.layers[-1]])
+        self.split = split
+
+    def _stage(self, index: int, values: _V) -> _V:
+        """``values`` on layer ``index``'s device where a split starts a stage there."""
+        split = self.split
+        if split is None:
+            return values
+        previous = split.layers[index - 1] if index else split.towers
+        return self._move(
+            values, split.devices[previous], split.devices[split.layers[index]]
+        )
+
+    def _home(self, values: _V) -> _V:
+        """The final norm's ``values`` back on the towers' device, where the heads read them."""
+        split = self.split
+        if split is None:
+            return values
+        return self._move(
+            values, split.devices[split.layers[-1]], split.devices[split.towers]
+        )
+
+    @staticmethod
+    def _move(values: _V, source: torch.device, target: torch.device) -> _V:
+        """``values`` on ``target``, made current: Triton kernels launch on the current device."""
+        if target == source:
+            return values
+        if target.type == "cuda":
+            torch.cuda.set_device(target)
+        return cast(_V, to_device(values, source, target))
 
     def forward(
         self,
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor | None,
-        masks: dict[str, torch.Tensor | None] | None = None,
+        masks: dict[str, torch.Tensor | AllKeys | None] | None = None,
     ) -> torch.Tensor:
         """``masks`` (``{"full", "linear"}``, built from host-known padding) replaces the masks derived
         from ``attention_mask``, which read the mask back to the host."""
@@ -422,7 +670,8 @@ class Qwen3_5Backbone(nn.Module):
             .expand(4, batch, -1)
         )
         if masks is not None:
-            full_mask, linear_mask = masks["full"], masks["linear"]
+            full_mask = masks["full"]
+            linear_mask = cast(torch.Tensor | None, masks["linear"])
         elif self.noncausal:
             assert (
                 attention_mask is not None
@@ -439,18 +688,21 @@ class Qwen3_5Backbone(nn.Module):
         self,
         hidden_states: torch.Tensor,
         rope_positions: torch.Tensor,
-        full_mask: torch.Tensor | Tree | Packed | None,
+        full_mask: torch.Tensor | Tree | Packed | AllKeys | None,
         linear_mask: torch.Tensor | Tree | Packed | None,
     ) -> torch.Tensor:
         """Every layer and the final norm over input embeddings, with rotary positions ``[3, B, L]``."""
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(hidden_states, rope_positions)
-        for layer in self.layers:
+        for index, layer in enumerate(self.layers):
+            hidden_states, rotary, full_mask, linear_mask = self._stage(
+                index, (hidden_states, rotary, full_mask, linear_mask)
+            )
             hidden_states = layer(
                 hidden_states, rotary, full_mask, linear_mask, self.kernels
             )
         normed: torch.Tensor = self.norm(hidden_states)
-        return normed
+        return self._home(normed)
 
     def embed(
         self,
@@ -522,15 +774,28 @@ class Qwen3_5Backbone(nn.Module):
         """
         if not self.state_once:
             raise ValueError(f"attention mode {self.layout!r} cannot branch")
+        if self.split is not None:
+            raise ValueError("a split model runs no branched forward")
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(embeds, positions[:, None])
         hidden_states = embeds
         last = len(self.layers) - 1
+        # A forward that may yield (``scheduler.yielding``) waits for the layer before the one just
+        # launched, so the host stays one layer ahead; the hook settles the last one before work runs.
+        pausing = yielding.active()
+        launched: torch.cuda.Event | None = None
         for index, layer in enumerate(self.layers):
             mask = branches
             if rows is not None and index == last and is_static(branches):
                 mask = branches.reading(rows)
             hidden_states = layer(hidden_states, rotary, mask, mask, self.kernels)
+            if pausing and index != last:
+                if hidden_states.device.type == "cuda":
+                    if launched is not None:
+                        launched.synchronize()
+                    launched = torch.cuda.Event()  # type: ignore[no-untyped-call]  # torch leaves Event's constructor unannotated
+                    launched.record()
+                yielding.between_layers(launched.synchronize if launched else None)
         if rows is not None and not is_static(branches):
             hidden_states = hidden_states[:, rows]
         normed: torch.Tensor = self.norm(hidden_states)
@@ -598,11 +863,14 @@ class Qwen3_5Backbone(nn.Module):
             ),
         )
         forest = Forest(prefix_mask, block_mask, owner, shape)
-        for layer in self.layers:
+        for index, layer in enumerate(self.layers):
+            prefix, blocks, rotary, forest = self._stage(
+                index, (prefix, blocks, rotary, forest)
+            )
             prefix, blocks = cast(Qwen3_5Layer, layer).forward_forest(
                 prefix, blocks, rotary, forest, self.kernels
             )
-        return self.norm(prefix), self.norm(blocks)
+        return self._home((self.norm(prefix), self.norm(blocks)))
 
     def forward_tree(self, input_ids: torch.Tensor, tree: Tree) -> torch.Tensor:
         """The packed shared-context row ([1, L] ids) through every layer; [1, L, hidden]."""
@@ -610,7 +878,10 @@ class Qwen3_5Backbone(nn.Module):
         hidden_states = self.embed_tokens(input_ids)
         rope_positions = tree.positions[None].expand(4, 1, -1)[1:]
         rotary = self.rotary_emb(hidden_states, rope_positions)
-        for layer in self.layers:
+        for index, layer in enumerate(self.layers):
+            hidden_states, rotary, tree = self._stage(
+                index, (hidden_states, rotary, tree)
+            )
             hidden_states = layer(hidden_states, rotary, tree, tree, self.kernels)
         normed: torch.Tensor = self.norm(hidden_states)
-        return normed
+        return self._home(normed)

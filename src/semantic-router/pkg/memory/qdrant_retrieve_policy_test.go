@@ -57,6 +57,20 @@ func TestFinalizePolicyRetrieveAdaptiveDropsTail(t *testing.T) {
 	}
 }
 
+func TestFinalizePolicyRetrieveRRFTies(t *testing.T) {
+	opts := RetrieveOptions{Query: "xyz", HybridSearch: true, HybridMode: "rrf"}
+	for _, ids := range [][]string{{"a", "a0"}, {"a0", "a"}} {
+		candidates := []*RetrieveResult{
+			{Memory: &Memory{ID: ids[0]}, Score: 0.8},
+			{Memory: &Memory{ID: ids[1]}, Score: 0.8},
+		}
+		got := finalizePolicyRetrieve(candidates, opts, 0, 1)
+		if len(got) != 1 || got[0].Memory.ID != "a" {
+			t.Fatalf("candidate order %v: want memory a at limit 1, got %v", ids, got)
+		}
+	}
+}
+
 func TestFinalizePolicyRetrieveHybridPromotesLexicalMatch(t *testing.T) {
 	candidates := []*RetrieveResult{
 		{Memory: &Memory{ID: "weather", Content: "tomorrow will be sunny and warm"}, Score: 0.55},

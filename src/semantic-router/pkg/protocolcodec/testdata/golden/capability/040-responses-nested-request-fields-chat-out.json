@@ -3,11 +3,23 @@
     {
       "name": "reasoning_context",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_reasoning_context"
-        }
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "hello",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "reasoning_effort": "high"
+        },
+        "diagnostics": [
+          {
+            "field": "reasoning.context",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {
@@ -202,8 +214,14 @@
         "status": "error",
         "error": {
           "category": "unsupported_feature",
-          "code": "unsupported_input_encrypted_content"
-        }
+          "code": "chat_messages_required"
+        },
+        "diagnostics": [
+          {
+            "field": "input[].encrypted_content",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {

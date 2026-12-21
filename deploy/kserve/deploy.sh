@@ -27,16 +27,6 @@ MODEL_NAME_B="Model-B"
 STORAGE_CLASS=""
 MODELS_PVC_SIZE="20Gi"
 CACHE_PVC_SIZE="5Gi"
-# Embedding model directory for semantic caching and tools similarity.
-# Supported canonical options:
-#   - Vela-1.0-Encoder-307M-Embedding (default)
-#   - mom-embedding-ultra (explicit legacy mmBERT)
-#   - mom-embedding-pro   (Qwen3 embedding)
-EMBEDDING_MODEL="Vela-1.0-Encoder-307M-Embedding"
-EMBEDDING_MODEL_REPO=""
-EMBEDDING_MODEL_REVISION="main"
-EMBEDDING_MODEL_TYPE="mmbert"
-EMBEDDING_MODEL_PATH_KEY="mmbert_model_path"
 DRY_RUN=false
 SKIP_VALIDATION=false
 CLASSIFIER_GPU=false
@@ -65,7 +55,6 @@ Optional:
   -s, --storage-class CLASS          StorageClass for PVCs (default: cluster default)
   --models-pvc-size SIZE             Size for models PVC (default: 20Gi)
   --cache-pvc-size SIZE              Size for cache PVC (default: 5Gi)
-  --embedding-model MODEL            Embedding model directory (default: Vela-1.0-Encoder-307M-Embedding)
   --dry-run                          Generate manifests without applying
   --skip-validation                  Skip pre-deployment validation
   -h, --help                         Show this help message
@@ -80,8 +69,8 @@ Examples:
   # Deploy simulator with GPU-backed classifier
   $0 -n semantic --simulator --classifier-gpu
 
-  # Deploy with custom storage class and a canonical embedding model
-  $0 -n myproject -i llama3-70b -m llama3-70b -s gp3-csi --embedding-model mom-embedding-pro
+  # Deploy with custom storage class
+  $0 -n myproject -i llama3-70b -m llama3-70b -s gp3-csi
 
   # Dry run to see what will be deployed
   $0 -n semantic -i granite32-8b -m granite32-8b --dry-run
@@ -109,9 +98,6 @@ substitute_vars() {
         -e "s|{{MODEL_NAME}}|$MODEL_NAME|g" \
         -e "s|{{MODEL_NAME_A}}|$MODEL_NAME_A|g" \
         -e "s|{{MODEL_NAME_B}}|$MODEL_NAME_B|g" \
-        -e "s|{{EMBEDDING_MODEL}}|$EMBEDDING_MODEL|g" \
-        -e "s|{{EMBEDDING_MODEL_REPO}}|$EMBEDDING_MODEL_REPO|g" \
-        -e "s|{{EMBEDDING_MODEL_REVISION}}|$EMBEDDING_MODEL_REVISION|g" \
         -e "s|{{PREDICTOR_SERVICE_IP}}|${PREDICTOR_SERVICE_IP:-10.0.0.1}|g" \
         -e "s|{{PREDICTOR_SERVICE_IP_A}}|${PREDICTOR_SERVICE_IP_A:-10.0.0.1}|g" \
         -e "s|{{PREDICTOR_SERVICE_IP_B}}|${PREDICTOR_SERVICE_IP_B:-10.0.0.1}|g" \
@@ -124,36 +110,6 @@ substitute_vars() {
         sed -i.bak "s/# storageClassName:.*/storageClassName: $STORAGE_CLASS/g" "$output_file"
         rm -f "${output_file}.bak"
     fi
-}
-
-resolve_embedding_settings() {
-    EMBEDDING_MODEL_REVISION="main"
-    case "$1" in
-        Vela-1.0-Encoder-307M-Embedding)
-            EMBEDDING_MODEL="Vela-1.0-Encoder-307M-Embedding"
-            EMBEDDING_MODEL_REPO="vllm-sr/Vela-1.0-Encoder-307M-Embedding"
-            EMBEDDING_MODEL_REVISION="1e57cebf5a7b7fec6e6973f05bbca97c5cca4436"
-            EMBEDDING_MODEL_TYPE="mmbert"
-            EMBEDDING_MODEL_PATH_KEY="mmbert_model_path"
-            ;;
-        mom-embedding-ultra|mmbert|mmbert-embedding|mmbert-embed-32k-2d-matryoshka)
-            EMBEDDING_MODEL="mmbert-embed-32k-2d-matryoshka"
-            EMBEDDING_MODEL_REPO="vllm-sr/mmbert-embed-32k-2d-matryoshka"
-            EMBEDDING_MODEL_TYPE="mmbert"
-            EMBEDDING_MODEL_PATH_KEY="mmbert_model_path"
-            ;;
-        mom-embedding-pro|qwen3|qwen3-embedding)
-            EMBEDDING_MODEL="mom-embedding-pro"
-            EMBEDDING_MODEL_REPO="Qwen/Qwen3-Embedding-0.6B"
-            EMBEDDING_MODEL_TYPE="qwen3"
-            EMBEDDING_MODEL_PATH_KEY="qwen3_model_path"
-            ;;
-        *)
-            echo -e "${RED}Unsupported embedding model: $1${NC}"
-            echo "Use one of: Vela-1.0-Encoder-307M-Embedding, mom-embedding-ultra, mom-embedding-pro"
-            exit 1
-            ;;
-    esac
 }
 
 patch_generated_router_config() {
@@ -222,10 +178,6 @@ while [[ $# -gt 0 ]]; do
             CACHE_PVC_SIZE="$2"
             shift 2
             ;;
-        --embedding-model)
-            EMBEDDING_MODEL="$2"
-            shift 2
-            ;;
         --dry-run)
             DRY_RUN=true
             shift
@@ -243,8 +195,6 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
-
-resolve_embedding_settings "$EMBEDDING_MODEL"
 
 # Validate required arguments
 if [ -z "$NAMESPACE" ]; then
@@ -285,12 +235,23 @@ else
     echo "  LLMInferenceService:    $INFERENCESERVICE_NAME"
     echo "  Model Name:             $MODEL_NAME"
 fi
-echo "  Embedding Model:        $EMBEDDING_MODEL"
 echo "  Storage Class:          ${STORAGE_CLASS:-<cluster default>}"
 echo "  Models PVC Size:        $MODELS_PVC_SIZE"
 echo "  Cache PVC Size:         $CACHE_PVC_SIZE"
 echo "  Dry Run:                $DRY_RUN"
 echo ""
+
+get_existing_service_ip() {
+    local name="$1"
+    local ip
+    ip=$(oc get svc "${name}-predictor-stable" -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}' 2>/dev/null || echo "")
+    if [[ -z "$ip" || ( "$DRY_RUN" = true && "$ip" = "None" ) ]]; then
+        echo -e "${YELLOW}⚠ Warning: No ClusterIP for ${name}-predictor-stable. Using placeholder 10.0.0.1.${NC}" >&2
+        echo "10.0.0.1"  # fallback
+    else
+        echo "$ip"
+    fi
+}
 
 # Pre-deployment validation
 if [ "$SKIP_VALIDATION" = false ]; then
@@ -321,7 +282,13 @@ if [ "$SKIP_VALIDATION" = false ]; then
     fi
 
     # Check if namespace exists
-    if ! oc get namespace "$NAMESPACE" &> /dev/null; then
+    namespace_available=true
+    if oc get namespace "$NAMESPACE" &> /dev/null; then
+        echo -e "${GREEN}✓${NC} Namespace exists: $NAMESPACE"
+    elif [ "$DRY_RUN" = true ]; then
+        namespace_available=false
+        echo -e "${YELLOW}Namespace '$NAMESPACE' unavailable. Previewing without model validation.${NC}"
+    else
         echo -e "${YELLOW}⚠ Warning: Namespace '$NAMESPACE' does not exist.${NC}"
         read -p "Create namespace? (y/n) " -n 1 -r
         echo
@@ -332,12 +299,13 @@ if [ "$SKIP_VALIDATION" = false ]; then
             echo -e "${RED}✗ Aborted${NC}"
             exit 1
         fi
-    else
-        echo -e "${GREEN}✓${NC} Namespace exists: $NAMESPACE"
     fi
 
     validate_inferenceservice() {
         local name="$1"
+        if [ "$namespace_available" = false ]; then
+            return
+        fi
         if ! oc get llminferenceservice "$name" -n "$NAMESPACE" &> /dev/null; then
             echo -e "${RED}✗ Error: LLMInferenceService '$name' not found in namespace '$NAMESPACE'${NC}"
             echo "  Please deploy your LLMInferenceService first."
@@ -397,29 +365,22 @@ if [ "$SKIP_VALIDATION" = false ]; then
         echo "serving.kserve.io/llm-inferenceservice"
     }
 
-    create_stable_service() {
+    prepare_stable_service() {
         local name="$1"
-        local output
+        local output="$TEMP_DIR/service-predictor-stable-${name}.yaml"
         local selector_label
         local selector_value
 
-        echo "Creating stable ClusterIP service for predictor: $name" >&2
         selector_label=$(detect_predictor_selector_label "$name")
         selector_value="$name"
         if [ -f "$SCRIPT_DIR/service-predictor-stable.yaml" ]; then
-            output="$TEMP_DIR/service-predictor-stable-${name}.yaml.tmp"
             sed -e "s|{{INFERENCESERVICE_NAME}}|$name|g" \
                 -e "s|{{NAMESPACE}}|$NAMESPACE|g" \
                 -e "s|{{PREDICTOR_SELECTOR_LABEL}}|$selector_label|g" \
                 -e "s|{{PREDICTOR_SELECTOR_VALUE}}|$selector_value|g" \
                 "$SCRIPT_DIR/service-predictor-stable.yaml" > "$output"
-            oc apply -f "$output" -n "$NAMESPACE" > /dev/null 2>&1
-            # Ensure selector is replaced (not merged) in case a previous selector exists.
-            oc patch svc "${name}-predictor-stable" -n "$NAMESPACE" --type='json' \
-                -p="[{'op':'replace','path':'/spec/selector','value':{'${selector_label}':'${selector_value}'}}]" \
-                > /dev/null 2>&1 || true
         else
-            cat <<EOF | oc apply -f - -n "$NAMESPACE" > /dev/null 2>&1
+            cat > "$output" <<EOF
 apiVersion: v1
 kind: Service
 metadata:
@@ -442,6 +403,20 @@ spec:
 EOF
         fi
 
+        if [ "$DRY_RUN" = true ]; then
+            get_existing_service_ip "$name"
+            return
+        fi
+
+        echo "Creating stable ClusterIP service for predictor: $name" >&2
+        oc apply -f "$output" -n "$NAMESPACE" > /dev/null 2>&1
+        if [ -f "$SCRIPT_DIR/service-predictor-stable.yaml" ]; then
+            # Ensure selector is replaced (not merged) in case a previous selector exists.
+            oc patch svc "${name}-predictor-stable" -n "$NAMESPACE" --type='json' \
+                -p="[{'op':'replace','path':'/spec/selector','value':{'${selector_label}':'${selector_value}'}}]" \
+                > /dev/null 2>&1 || true
+        fi
+
         local ip
         ip=$(oc get svc "${name}-predictor-stable" -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}' 2>/dev/null || echo "")
         if [ -z "$ip" ]; then
@@ -456,15 +431,15 @@ EOF
         validate_inferenceservice "$SIM_INFERENCESERVICE_A"
         validate_inferenceservice "$SIM_INFERENCESERVICE_B"
 
-        PREDICTOR_SERVICE_IP_A=$(create_stable_service "$SIM_INFERENCESERVICE_A")
-        echo -e "${GREEN}✓${NC} Predictor service ClusterIP A: $PREDICTOR_SERVICE_IP_A (stable across pod restarts)"
-        PREDICTOR_SERVICE_IP_B=$(create_stable_service "$SIM_INFERENCESERVICE_B")
-        echo -e "${GREEN}✓${NC} Predictor service ClusterIP B: $PREDICTOR_SERVICE_IP_B (stable across pod restarts)"
+        PREDICTOR_SERVICE_IP_A=$(prepare_stable_service "$SIM_INFERENCESERVICE_A")
+        echo -e "${GREEN}✓${NC} Predictor service ClusterIP A: $PREDICTOR_SERVICE_IP_A"
+        PREDICTOR_SERVICE_IP_B=$(prepare_stable_service "$SIM_INFERENCESERVICE_B")
+        echo -e "${GREEN}✓${NC} Predictor service ClusterIP B: $PREDICTOR_SERVICE_IP_B"
     else
         validate_inferenceservice "$INFERENCESERVICE_NAME"
 
-        PREDICTOR_SERVICE_IP=$(create_stable_service "$INFERENCESERVICE_NAME")
-        echo -e "${GREEN}✓${NC} Predictor service ClusterIP: $PREDICTOR_SERVICE_IP (stable across pod restarts)"
+        PREDICTOR_SERVICE_IP=$(prepare_stable_service "$INFERENCESERVICE_NAME")
+        echo -e "${GREEN}✓${NC} Predictor service ClusterIP: $PREDICTOR_SERVICE_IP"
     fi
 
     echo ""
@@ -472,18 +447,6 @@ else
     # When validation is skipped, we still need to get the service ClusterIPs
     # for the config template substitution
     echo -e "${BLUE}Skipping validation, retrieving existing service IPs...${NC}"
-
-    get_existing_service_ip() {
-        local name="$1"
-        local ip
-        ip=$(oc get svc "${name}-predictor-stable" -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}' 2>/dev/null || echo "")
-        if [ -z "$ip" ]; then
-            echo -e "${YELLOW}⚠ Warning: Could not get ClusterIP for ${name}-predictor-stable${NC}" >&2
-            echo "10.0.0.1"  # fallback
-        else
-            echo "$ip"
-        fi
-    }
 
     if [ "$SIMULATOR" = true ]; then
         PREDICTOR_SERVICE_IP_A=$(get_existing_service_ip "$SIM_INFERENCESERVICE_A")
@@ -515,20 +478,10 @@ else
     echo -e "${YELLOW}⚠ Missing configmap source: $CONFIGMAP_SRC${NC}"
 fi
 
-if [ "$EMBEDDING_MODEL" != "Vela-1.0-Encoder-307M-Embedding" ]; then
-    patch_generated_router_config "$TEMP_DIR/configmap-router-config.yaml" \
-      ".global.stores.response_cache.embedding_model = \"$EMBEDDING_MODEL_TYPE\" |
-       .global.model_catalog.embeddings.semantic.$EMBEDDING_MODEL_PATH_KEY = \"models/$EMBEDDING_MODEL\" |
-       .global.model_catalog.embeddings.semantic.embedding_config.model_type = \"$EMBEDDING_MODEL_TYPE\""
-    echo -e "${GREEN}✓${NC} Patched configmap-router-config.yaml for custom embedding model"
-fi
-
 if [ "$CLASSIFIER_GPU" = true ]; then
     patch_generated_router_config "$TEMP_DIR/configmap-router-config.yaml" \
-      ".global.model_catalog.modules.prompt_guard.use_cpu = false |
-       .global.model_catalog.modules.classifier.domain.use_cpu = false |
-       .global.model_catalog.modules.classifier.pii.use_cpu = false"
-    echo -e "${GREEN}✓${NC} Patched configmap-router-config.yaml for GPU classifier"
+      '.global.model_catalog.deployments.primary = {"provider": "model_runtime", "artifact": "vllm-sr/vela3-fast", "device": "auto"}'
+    echo -e "${GREEN}✓${NC} Patched configmap-router-config.yaml for a GPU decision model"
 fi
 
 if [ -f "$ENVOY_CONFIG_SRC" ]; then
@@ -636,18 +589,12 @@ for i in {1..60}; do
         fi
     fi
 
-    # Show init container progress
-    INIT_STATUS=$(oc get pods -l app=semantic-router -n "$NAMESPACE" -o jsonpath='{.items[0].status.initContainerStatuses[0].state.running}' 2>/dev/null || echo "")
-    if [ -n "$INIT_STATUS" ]; then
-        echo "  Initializing... (downloading models)"
-    else
-        echo "  Waiting for pod... ($i/60)"
-    fi
+    echo "  Waiting for pod... ($i/60)"
 
     if [ "$i" -eq 12 ]; then
         echo ""
-        echo "  Quick status (init logs):"
-        oc logs -l app=semantic-router -n "$NAMESPACE" -c model-downloader --tail=15 2>/dev/null || true
+        echo "  Quick status (router logs; the model runtime downloads its models at startup):"
+        oc logs -l app=semantic-router -n "$NAMESPACE" -c semantic-router --tail=15 2>/dev/null || true
         echo ""
     fi
 
@@ -661,7 +608,6 @@ if ! oc get pods -l app=semantic-router -n "$NAMESPACE" -o jsonpath='{.items[0].
     echo -e "${YELLOW}Warning: Pod may not be fully ready yet${NC}"
     echo "  Check status with: oc get pods -l app=semantic-router -n $NAMESPACE"
     echo "  View logs with: oc logs -l app=semantic-router -c semantic-router -n $NAMESPACE"
-    echo "  Init logs with: oc logs -l app=semantic-router -c model-downloader -n $NAMESPACE --tail=30"
 fi
 
 echo ""

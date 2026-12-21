@@ -19,9 +19,12 @@ package controllers
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -29,7 +32,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -161,6 +166,13 @@ func TestReconcileConfigMapRecoversWhenKServeAppears(t *testing.T) {
 	if err := r.Create(ctx, inferenceService); err != nil {
 		t.Fatal(err)
 	}
+	predictor := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "missing-isvc-predictor", Namespace: "default"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "http", Port: 80}}},
+	}
+	if err := r.Create(ctx, predictor); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := r.reconcileConfigMap(ctx, sr); err != nil {
 		t.Fatalf("reconcileConfigMap() after dependency recovery failed: %v", err)
@@ -283,5 +295,207 @@ func backendDiscoveryTestRouter() *vllmv1alpha1.SemanticRouter {
 				},
 			}},
 		},
+	}
+}
+
+func TestGenerateConfigYAMLUsesKServePredictorService(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		inferenceServiceName string
+		ports                []corev1.ServicePort
+		wantEndpoint         string
+		wantProtocol         string
+		wantErr              bool
+	}{
+		{
+			name: "standard HTTP Service",
+			ports: []corev1.ServicePort{{
+				Name: "inference-model-predictor", Protocol: corev1.ProtocolTCP, Port: 80,
+				TargetPort: intstr.FromInt32(8080),
+			}},
+			wantEndpoint: "inference-model-predictor.test.svc.cluster.local:80",
+			wantProtocol: "http",
+		},
+		{
+			name:                 "standard HTTP Service for an InferenceService named https-model",
+			inferenceServiceName: "https-model",
+			ports: []corev1.ServicePort{{
+				Name: "https-model-predictor", Protocol: corev1.ProtocolTCP, Port: 80,
+				TargetPort: intstr.FromInt32(8080),
+			}},
+			wantEndpoint: "https-model-predictor.test.svc.cluster.local:80",
+			wantProtocol: "http",
+		},
+		{
+			name:                 "standard HTTP Service for an InferenceService named grpc-model",
+			inferenceServiceName: "grpc-model",
+			ports: []corev1.ServicePort{{
+				Name: "grpc-model-predictor", Protocol: corev1.ProtocolTCP, Port: 80,
+				TargetPort: intstr.FromInt32(8080),
+			}},
+			wantEndpoint: "grpc-model-predictor.test.svc.cluster.local:80",
+			wantProtocol: "http",
+		},
+		{
+			name: "legacy TLS port alongside HTTP",
+			ports: []corev1.ServicePort{
+				{Name: "http", Port: 80},
+				{Name: "tls", Port: 8443},
+			},
+			wantEndpoint: "inference-model-predictor.test.svc.cluster.local:8443",
+			wantProtocol: "https",
+		},
+		{
+			name:         "TLS on a custom named port",
+			ports:        []corev1.ServicePort{{Name: "https-inference", Port: 9443}},
+			wantEndpoint: "inference-model-predictor.test.svc.cluster.local:9443",
+			wantProtocol: "https",
+		},
+		{
+			name:         "declared HTTPS on a custom Service port",
+			ports:        []corev1.ServicePort{{Name: "predictor", AppProtocol: ptr.To("https"), Port: 4443}},
+			wantEndpoint: "inference-model-predictor.test.svc.cluster.local:4443",
+			wantProtocol: "https",
+		},
+		{
+			name:         "declared HTTP on a conventional TLS port",
+			ports:        []corev1.ServicePort{{Name: "https", AppProtocol: ptr.To("http"), Port: 8443}},
+			wantEndpoint: "inference-model-predictor.test.svc.cluster.local:8443",
+			wantProtocol: "http",
+		},
+		{
+			name: "HTTP after other protocols",
+			ports: []corev1.ServicePort{
+				{Name: "dns", Protocol: corev1.ProtocolUDP, Port: 443},
+				{Name: "grpc", AppProtocol: ptr.To("kubernetes.io/h2c"), Port: 8443},
+				{Name: "predictor", Port: 8181},
+			},
+			wantEndpoint: "inference-model-predictor.test.svc.cluster.local:8181",
+			wantProtocol: "http",
+		},
+		{
+			name:    "no HTTP port",
+			ports:   []corev1.ServicePort{{Name: "grpc", AppProtocol: ptr.To("kubernetes.io/h2c"), Port: 80}},
+			wantErr: true,
+		},
+		{name: "predictor Service only in another namespace", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := tc.inferenceServiceName
+			if name == "" {
+				name = "inference-model"
+			}
+			testKServePredictorConfig(t, name, tc.ports, tc.wantEndpoint, tc.wantProtocol, tc.wantErr)
+		})
+	}
+}
+
+func testKServePredictorConfig(t *testing.T, inferenceServiceName string, ports []corev1.ServicePort, wantEndpoint, wantProtocol string, wantErr bool) {
+	t.Helper()
+
+	isvc := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "serving.kserve.io/v1beta1",
+		"kind":       "InferenceService",
+		"metadata":   map[string]interface{}{"name": inferenceServiceName, "namespace": "test"},
+		"status":     map[string]interface{}{"url": "https://inference-model.example.test"},
+	}}
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-router", Namespace: "test"},
+		Spec: vllmv1alpha1.SemanticRouterSpec{VLLMEndpoints: []vllmv1alpha1.VLLMEndpointSpec{{
+			Name: "predictor", Model: "inference-model",
+			Backend: vllmv1alpha1.VLLMBackend{Type: "kserve", InferenceServiceName: isvc.GetName()},
+		}}},
+	}
+	predictorName := inferenceServiceName + "-predictor"
+	otherNamespacePredictor := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: predictorName, Namespace: "other"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "https", Port: 443}}},
+	}
+	clientBuilder := fake.NewClientBuilder().WithObjects(isvc, otherNamespacePredictor)
+	if ports != nil {
+		clientBuilder.WithObjects(&corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: predictorName, Namespace: "test"},
+			Spec:       corev1.ServiceSpec{Ports: ports},
+		})
+	}
+	r := &SemanticRouterReconciler{Client: clientBuilder.Build()}
+	configYAML, err := r.generateConfigYAML(t.Context(), sr)
+	if wantErr {
+		if err == nil {
+			t.Fatal("expected config generation to fail for an unavailable KServe predictor")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config routerconfig.CanonicalConfig
+	if err := yaml.Unmarshal([]byte(configYAML), &config); err != nil {
+		t.Fatal(err)
+	}
+	models := config.Providers.Models
+	if len(models) != 1 || len(models[0].BackendRefs) != 1 {
+		t.Fatalf("expected one discovered backend, got %+v", models)
+	}
+	ref := models[0].BackendRefs[0]
+	if ref.Endpoint != wantEndpoint || ref.Protocol != wantProtocol {
+		t.Errorf("expected %s://%s, got %s://%s", wantProtocol, wantEndpoint, ref.Protocol, ref.Endpoint)
+	}
+}
+
+func TestClusterDNSDomainDefaultsToClusterLocal(t *testing.T) {
+	// A missing resolv.conf (or one without usable search entries) must fall
+	// back to the default Kubernetes cluster domain.
+	got := clusterDNSDomainFromFile(filepath.Join(t.TempDir(), "resolv.conf"))
+	if got != "cluster.local" {
+		t.Fatalf("expected default cluster domain %q, got %q", "cluster.local", got)
+	}
+}
+
+func TestClusterDNSDomainFromSearchEntry(t *testing.T) {
+	// Kubernetes renders search entries as "<namespace>.svc.<cluster-domain>";
+	// the operator must pick the custom domain, not assume cluster.local.
+	file := filepath.Join(t.TempDir(), "resolv.conf")
+	contents := "nameserver 10.96.0.10\nsearch custom-ns.svc.my.corp my.corp\noptions ndots:5\n"
+	if err := os.WriteFile(file, []byte(contents), 0o644); err != nil {
+		t.Fatalf("failed to write resolv.conf fixture: %v", err)
+	}
+	if got := clusterDNSDomainFromFile(file); got != "my.corp" {
+		t.Fatalf("expected custom domain %q, got %q", "my.corp", got)
+	}
+}
+
+func TestBackendServiceFQDNIncludesSvcLabel(t *testing.T) {
+	// Regression test: generated backend addresses must keep the ".svc." DNS
+	// label for both the default and custom cluster domains.
+	testCases := []struct {
+		name      string
+		service   string
+		namespace string
+		domain    string
+		want      string
+	}{
+		{
+			name:      "default domain",
+			service:   "qwen3-svc",
+			namespace: "default",
+			domain:    "cluster.local",
+			want:      "qwen3-svc.default.svc.cluster.local",
+		},
+		{
+			name:      "custom domain",
+			service:   "model-server",
+			namespace: "custom-ns",
+			domain:    "my.corp",
+			want:      "model-server.custom-ns.svc.my.corp",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := backendServiceFQDN(tc.service, tc.namespace, tc.domain); got != tc.want {
+				t.Fatalf("backendServiceFQDN(%q, %q, %q) = %q, want %q",
+					tc.service, tc.namespace, tc.domain, got, tc.want)
+			}
+		})
 	}
 }

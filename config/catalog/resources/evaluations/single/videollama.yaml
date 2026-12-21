@@ -1,0 +1,157 @@
+- id: independent/videollama2-7b-daily-omni@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.3517
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/videollama2-7b-worldsense@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2 (7B)
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.254
+  status: available
+  observed_at: 2026-11-04
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/videollama2-7b-omnivideobench@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: omnivideobench/omnivideobench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2-7B
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.292
+  status: available
+  observed_at: 2026-11-04
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: independent/videollama2-7b-lvomnibench@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: lvomnibench/lvomnibench@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: default
+  subject:
+    source_model: VideoLLaMA2-7B
+    source_model_slug: videollama2-7b
+    run_kind: independent
+  metrics:
+    accuracy: 0.272
+  status: available
+  observed_at: 2026-11-04
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2611.06083
+    redistributable: true
+- id: videollama/videollama2-7b-videomme@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: videomme/videomme@1.0.0
+  benchmark_profile: published-wo-subs
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.451
+  status: available
+  observed_at: 2024-06-11
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-mvbench@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: mvbench/mvbench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.534
+  status: available
+  observed_at: 2024-06-11
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-activitynet-qa@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: activitynet/activitynet-qa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.499
+  status: available
+  observed_at: 2024-06-11
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-egoschema@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: egoschema/egoschema@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.505
+  status: available
+  observed_at: 2024-06-11
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true
+- id: videollama/videollama2-7b-perception-test@1.0.0
+  model: videollama/videollama2-7b
+  benchmark: perception-test/perception-test@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    variant: VideoLLaMA2 7B
+    source_kind: official_model_card
+  metrics:
+    accuracy: 0.496
+  status: available
+  observed_at: 2024-06-11
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://arxiv.org/abs/2406.07476
+    redistributable: true

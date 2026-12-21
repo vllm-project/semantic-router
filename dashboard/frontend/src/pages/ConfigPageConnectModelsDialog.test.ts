@@ -24,10 +24,10 @@ describe('connected model naming', () => {
   })
 
   it('scopes an upstream model id that conflicts with a virtual model', () => {
-    const reserved = new Set(['vllm-sr/mom-v1-blend'])
+    const reserved = new Set(['vllm-sr/software-engineering'])
 
-    expect(resolveConnectedModelName('', 'vllm', 'vllm-sr/mom-v1-blend', reserved)).toBe(
-      'vllm/vllm-sr/mom-v1-blend',
+    expect(resolveConnectedModelName('', 'vllm', 'vllm-sr/software-engineering', reserved)).toBe(
+      'vllm/vllm-sr/software-engineering',
     )
   })
 
@@ -171,7 +171,7 @@ describe('quick connect provider model payloads', () => {
       backend_refs: [
         {
           provider: 'microsoft-foundry',
-          base_url: 'https://foundry.example.test',
+          endpoint: 'https://foundry.example.test',
         },
       ],
     })

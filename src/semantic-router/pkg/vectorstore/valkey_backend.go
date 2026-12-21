@@ -139,22 +139,15 @@ func (v *ValkeyBackend) CreateCollection(ctx context.Context, vectorStoreID stri
 	return nil
 }
 
-// DeleteCollection drops the FT index and deletes all associated hash keys.
-// Maps to: FT.DROPINDEX <index> followed by SCAN+DEL cleanup.
+// DeleteCollection removes the hashes before dropping the index so cleanup can be retried.
 func (v *ValkeyBackend) DeleteCollection(ctx context.Context, vectorStoreID string) error {
+	if err := v.deleteKeysByPrefix(ctx, v.keyPrefix(vectorStoreID)); err != nil {
+		return err
+	}
 	idxName := v.indexName(vectorStoreID)
-
-	// FT.DROPINDEX <name> — valkey-search does not support the DD flag.
-	// Associated hash keys remain but are no longer indexed.
-	_, err := v.client.CustomCommand(ctx, []string{"FT.DROPINDEX", idxName})
-	if err != nil {
+	if _, err := v.client.CustomCommand(ctx, []string{"FT.DROPINDEX", idxName}); err != nil {
 		return fmt.Errorf("failed to drop index %s: %w", idxName, err)
 	}
-
-	// Clean up hash keys that were under this index prefix.
-	prefix := v.keyPrefix(vectorStoreID)
-	v.deleteKeysByPrefix(ctx, prefix)
-
 	return nil
 }
 
@@ -263,13 +256,16 @@ func (v *ValkeyBackend) Search(
 
 	// Build filter expression.
 	filterExpr := "*"
-	if filter != nil {
-		if fid, ok := filter["file_id"].(string); ok && fid != "" {
-			if !safeIdentifierPattern.MatchString(fid) {
-				return nil, fmt.Errorf("invalid file_id filter: contains disallowed characters")
-			}
-			filterExpr = fmt.Sprintf("@file_id:{%s}", escapeTagValue(fid))
+	fileIDs, err := safeFilterFileIDs(filter)
+	if err != nil {
+		return nil, err
+	}
+	if len(fileIDs) > 0 {
+		tags := make([]string, len(fileIDs))
+		for i, fid := range fileIDs {
+			tags[i] = escapeTagValue(fid)
 		}
+		filterExpr = fmt.Sprintf("@file_id:{%s}", strings.Join(tags, " | "))
 	}
 
 	// Build KNN query with AS alias. The filter expression is wrapped in parentheses

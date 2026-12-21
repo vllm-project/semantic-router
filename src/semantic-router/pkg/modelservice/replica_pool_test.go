@@ -27,6 +27,12 @@ func testReplicaPool(t *testing.T, models ...runtimetest.Model) (*Lease, []*runt
 // the engine arguments of declaration.
 func testDeclaredReplicaPool(t *testing.T, declaration config.ModelDeployment, models ...runtimetest.Model) (*Lease, []*runtimetest.Runtime) {
 	t.Helper()
+	return testReplicaPoolAt(t, "", declaration, models...)
+}
+
+// testReplicaPoolAt serves each replica under the escaped base path prefix.
+func testReplicaPoolAt(t *testing.T, prefix string, declaration config.ModelDeployment, models ...runtimetest.Model) (*Lease, []*runtimetest.Runtime) {
+	t.Helper()
 	declaration.Provider, declaration.Artifact = config.ModelRuntimeProvider, poolArtifact
 	var runtimes []*runtimetest.Runtime
 	for _, model := range models {
@@ -39,13 +45,20 @@ func testDeclaredReplicaPool(t *testing.T, declaration config.ModelDeployment, m
 		runtime := runtimetest.New(model)
 		runtimes = append(runtimes, runtime)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rest, ok := strings.CutPrefix(r.URL.EscapedPath(), prefix)
+			if !ok {
+				t.Errorf("request target = %q, want it under %q", r.RequestURI, prefix)
+				http.NotFound(w, r)
+				return
+			}
+			r.URL.Path, r.URL.RawPath = rest, ""
 			if r.URL.Path == "/v1/systemone" {
 				r.URL.Path = "/v1/decisions"
 			}
 			runtime.Handler().ServeHTTP(w, r)
 		}))
 		t.Cleanup(server.Close)
-		declaration.Replicas = append(declaration.Replicas, config.ModelReplica{Endpoint: server.URL, ServedName: model.ID})
+		declaration.Replicas = append(declaration.Replicas, config.ModelReplica{Endpoint: server.URL + prefix, Model: model.ID})
 	}
 	manager := NewManager()
 	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
@@ -229,7 +242,7 @@ func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	defer server.Close()
 	manager := NewManager()
 	defer func() { _ = manager.Shutdown(context.Background()) }()
-	lease, err := manager.AcquireDeployments(map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Artifact: poolArtifact, Replicas: []config.ModelReplica{{Endpoint: server.URL, ServedName: "worker"}}}})
+	lease, err := manager.AcquireDeployments(map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Artifact: poolArtifact, Replicas: []config.ModelReplica{{Endpoint: server.URL, Model: "worker"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,9 +263,13 @@ func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	}
 	manager.mu.Lock()
 	remaining := len(manager.groups)
+	clients := len(manager.attachedClients)
 	manager.mu.Unlock()
 	if remaining != 1 {
 		t.Fatalf("accepted worker stopped during reload: %d", remaining)
+	}
+	if clients != 1 {
+		t.Fatalf("accepted worker release removed its attached client: %d", clients)
 	}
 	close(finish)
 	if err := <-completed; err != nil {
@@ -260,9 +277,20 @@ func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	}
 	manager.mu.Lock()
 	remaining = len(manager.groups)
+	clients = len(manager.attachedClients)
 	manager.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("drained worker leaked: %d", remaining)
+	}
+	if clients != 0 {
+		t.Fatalf("drained worker left its attached client: %d", clients)
+	}
+}
+
+func TestReplicaPoolKeepsEscapedBasePathSegment(t *testing.T) {
+	lease, _ := testReplicaPoolAt(t, "/gateway/tenant%2Fblue", config.ModelDeployment{}, runtimetest.Model{ID: "worker"})
+	if _, err := lease.SystemOne(context.Background(), "primary", json.RawMessage(`{"state":"hello","questions":{"q":{"type":"noul","instructions":"Relevant?"}}}`)); err != nil {
+		t.Fatal(err)
 	}
 }
 

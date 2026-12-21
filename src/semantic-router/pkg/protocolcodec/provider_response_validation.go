@@ -74,7 +74,7 @@ func responsesOutputItemRequiredFields(item responsesItemWire) ([]string, error)
 		required = append(required, "call_id", "name", "input")
 	case "reasoning":
 		required = append(required, "id", "summary")
-	case "image_generation_call":
+	case "image_generation_call", "web_search_call":
 		required = append(required, "id", "status")
 	default:
 		return nil, invalidProviderResponse("invalid_response_item", "Responses output item type is unsupported")
@@ -134,11 +134,26 @@ func validChatFinishReason(reason string) bool {
 	case "stop", "length", "tool_calls", "content_filter", "function_call":
 		return true
 	default:
+		return isProviderChatFinishReason(reason)
+	}
+}
+
+// isProviderChatFinishReason reports documented provider Chat finish_reason
+// extensions beyond OpenAI's canonical set: vLLM (abort, repetition, error),
+// Mistral (model_length, error), and DeepSeek (insufficient_system_resource).
+func isProviderChatFinishReason(reason string) bool {
+	switch reason {
+	case "abort", "repetition", "error", "model_length", "insufficient_system_resource":
+		return true
+	default:
 		return false
 	}
 }
 
 func validateResponsesResponseResource(wire responsesResponseWire, allowNonterminal bool) error {
+	if err := validateResponsesProviderDefaults(wire); err != nil {
+		return err
+	}
 	if err := validateResponsesResourceStatus(wire, allowNonterminal); err != nil {
 		return err
 	}
@@ -207,6 +222,14 @@ func validateResponsesOutputItemStatus(item responsesItemWire) error {
 			return nil
 		default:
 			return invalidProviderResponse("invalid_responses_item_status", "Responses image generation status is not recognized")
+		}
+	}
+	if item.Type == "web_search_call" {
+		switch item.Status {
+		case "completed", "in_progress", "searching", "failed":
+			return nil
+		default:
+			return invalidProviderResponse("invalid_responses_item_status", "Responses web search status is not recognized")
 		}
 	}
 	switch item.Status {
@@ -280,5 +303,9 @@ func validAnthropicStopReason(reason string) bool {
 }
 
 func invalidProviderResponse(code, message string) error {
-	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, code, message, nil)
+	return invalidProviderResponseWithCause(code, message, nil)
+}
+
+func invalidProviderResponseWithCause(code, message string, cause error) error {
+	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, code, message, cause)
 }

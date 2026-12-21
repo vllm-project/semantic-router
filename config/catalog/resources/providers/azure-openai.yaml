@@ -28,9 +28,9 @@ auth:
   prefix: ''
   injected_header: x-user-azure-openai-key
 presentation:
-  logo: package:openai
+  logo: package:azure
   monogram: Az
-  monochrome: true
+  monochrome: false
   featured: true
 conformance:
   status: fixture_verified

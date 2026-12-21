@@ -1,13 +1,44 @@
 import { cloneConfigData } from './configPageCanonicalization'
-import { DEFAULT_RECIPE_NAME } from './configPageEntrypointsRecipesSupport'
-import type { ConfigData, DecisionConfig } from './configPageSupport'
+import { DEFAULT_RECIPE_NAME, getRecipeByName } from './configPageEntrypointsRecipesSupport'
+import type { ConfigData, DecisionConfig, DecisionModelRef } from './configPageSupport'
 
 export type ModelAssignments = Record<string, string[]>
+
+export interface MixtureRecipeChoice {
+  name: string
+}
+
+/** A decision to assign. A minimum of 0 means it responds without calling a model. */
+export interface MixtureDecision {
+  name: string
+  description?: string
+  minimumCandidates: number
+}
 
 export function minimumCandidatesForDecision(decision: DecisionConfig): number {
   const value = decision.algorithm?.minimum_candidates
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 1
 }
+
+export const mixtureRecipeKey = ({ name }: MixtureRecipeChoice): string => JSON.stringify([name])
+
+export function resolveMixtureRecipe(
+  config: ConfigData,
+  choice: MixtureRecipeChoice | null,
+): { description?: string; decisions: MixtureDecision[] } {
+  if (!choice) return { decisions: [] }
+  const recipe = getRecipeByName(config, choice.name)
+  return {
+    description: recipe?.description,
+    decisions: (recipe?.routing.decisions ?? []).map((decision) => ({
+      name: decision.name,
+      description: decision.description,
+      minimumCandidates: minimumCandidatesForDecision(decision),
+    })),
+  }
+}
+
+const newModelRef = (model: string): DecisionModelRef => ({ model, use_reasoning: false })
 
 export function assignmentState(decisions: DecisionConfig[]): ModelAssignments {
   return Object.fromEntries(
@@ -16,6 +47,16 @@ export function assignmentState(decisions: DecisionConfig[]): ModelAssignments {
       (decision.modelRefs ?? []).map((reference) => reference.model).filter(Boolean),
     ]),
   )
+}
+
+/** Models the chosen config recipe already assigns. */
+export function recipeAssignments(
+  config: ConfigData,
+  choice: MixtureRecipeChoice | null,
+): ModelAssignments {
+  return choice
+    ? assignmentState(getRecipeByName(config, choice.name)?.routing.decisions ?? [])
+    : {}
 }
 
 export function assignDecisionModels(
@@ -27,7 +68,7 @@ export function assignDecisionModels(
       (decision.modelRefs ?? []).map((reference) => [reference.model, reference]),
     )
     const modelRefs = (assignments[decision.name] ?? []).map((model) => ({
-      ...(existing.get(model) ?? { model, use_reasoning: false }),
+      ...(existing.get(model) ?? newModelRef(model)),
       model,
     }))
     return {

@@ -1,14 +1,22 @@
-"""Native Chat Completions HTTP boundary and fixture selection."""
+from __future__ import annotations
 
-import json
+import asyncio
 import time
 from typing import Any
 
 from fastapi import APIRouter, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import ValidationError
 
-from . import ollama_fixture, openrouter_fixture, vllm_fixture, workflow_chat
+from . import (
+    held_stream,
+    ollama_fixture,
+    openrouter_fixture,
+    signed_tool_call_fixture,
+    stall_after_role,
+    vllm_fixture,
+    workflow_chat,
+)
 from .chat_request import ChatRequest, build_chat_content
 from .chat_wire import (
     build_chat_custom_tool_response,
@@ -23,6 +31,10 @@ from .chat_wire import (
     generate_chat_stream,
     generate_chat_tool_stream,
     mock_chat_tool_response,
+)
+from .fault_schedule import (
+    apply_response_fault,
+    request_fault,
 )
 from .provider_boundary import (
     SESSION_HEADER,
@@ -43,40 +55,6 @@ CUSTOM_TOOL_KIND_STREAM_MARKERS = {
 }
 
 
-def is_hallucination_detection_request(req: ChatRequest) -> bool:
-    if not req.response_format or req.response_format.get("type") != "json_schema":
-        return False
-    schema = req.response_format.get("json_schema", {})
-    return schema.get("name") == "hallucination_detection"
-
-
-def extract_answer_under_review(req: ChatRequest) -> str:
-    for m in req.messages:
-        if (
-            m.role == "user"
-            and isinstance(m.content, str)
-            and "Answer to verify:\n" in m.content
-        ):
-            return m.content.split("Answer to verify:\n")[-1]
-    return ""
-
-
-def build_hallucination_detection_content(req: ChatRequest) -> str:
-    answer = extract_answer_under_review(req)
-    flagged_text = answer[:80] if answer else "mocked hallucination"
-    return json.dumps(
-        {
-            "hallucinated_spans": [
-                {
-                    "text": flagged_text,
-                    "category": "unsupported_addition",
-                    "subcategory": "claim",
-                }
-            ]
-        }
-    )
-
-
 _chat_control = workflow_chat.ChatControlHelpers(
     chat_contains=chat_contains,
     chat_has_tool_result=chat_has_tool_result,
@@ -89,12 +67,19 @@ _chat_control = workflow_chat.ChatControlHelpers(
 )
 
 
-def mock_chat_control_response(req: ChatRequest, created_ts: int) -> Any | None:
-    return workflow_chat.mock_chat_control_response(req, created_ts, _chat_control)
+def mock_chat_control_response(
+    req: ChatRequest,
+    created_ts: int,
+    *,
+    complete: bool = True,
+) -> Response | dict[str, Any] | None:
+    return workflow_chat.mock_chat_control_response(
+        req=req, created_ts=created_ts, helpers=_chat_control, complete=complete
+    )
 
 
-@router.post("/v1/chat/completions")
-async def chat_completions(request: Request):
+@router.post("/v1/chat/completions", response_model=None)
+async def chat_completions(request: Request) -> Response | dict[str, Any]:
     raw_body = await request.body()
     body, error_response = await parse_provider_request(
         request, "openai_chat_completions"
@@ -113,17 +98,85 @@ async def chat_completions(request: Request):
         field = ".".join(str(part) for part in detail.get("loc", ())) or None
         return invalid_request_response(detail["msg"], field)
 
+    execution = request_fault(request)
+    fault = execution.fault if execution is not None else None
+    if fault is not None:
+        if fault.delay and fault.delay > 0:
+            await asyncio.sleep(fault.delay)
+        if fault.status is not None:
+            return apply_response_fault(
+                response=JSONResponse(
+                    status_code=fault.status,
+                    content={
+                        "error": {
+                            "message": f"fault schedule injected {fault.status}",
+                            "type": "fault_schedule_injected",
+                            "param": None,
+                            "code": f"fault_{fault.status}",
+                        }
+                    },
+                ),
+                fault=fault,
+                execution=execution,
+                provider_model=req.model,
+            )
+
+    return apply_response_fault(
+        response=await _chat_reply(request=request, req=req),
+        fault=fault,
+        execution=execution,
+        provider_model=req.model,
+    )
+
+
+async def _chat_reply(
+    *, request: Request, req: ChatRequest
+) -> Response | dict[str, Any]:
+    is_complete = not chat_contains(req, "__mock_incomplete_stream__")
+
     await apply_fixture_delay()
     created_ts = int(time.time())
     scenario_response = await respond_to_scenario(request, req, created_ts)
     if scenario_response is not None:
         return scenario_response
-    if chat_contains(req, openrouter_fixture.MARKER):
+    if stall_after_role.stalls(req):
+        return StreamingResponse(
+            stall_after_role.stalled_reply(req, created_ts),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+    if chat_contains(req, signed_tool_call_fixture.MARKER):
+        if signed_tool_call_fixture.follow_up(
+            req
+        ) and not signed_tool_call_fixture.signatures_intact(req):
+            return signed_tool_call_fixture.missing_signature_response()
+        if req.stream:
+            return StreamingResponse(
+                signed_tool_call_fixture.streamed_reply(req, created_ts),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+            )
+        return signed_tool_call_fixture.buffered_reply(req, created_ts)
+    if chat_contains(req, openrouter_fixture.MARKER) or chat_contains(
+        req, openrouter_fixture.REASONING_MARKER
+    ):
+        if (
+            openrouter_fixture.reasoning_turn(req)
+            and any(message.role == "tool" for message in req.messages)
+            and not openrouter_fixture.reasoning_follow_up_valid(req)
+        ):
+            return invalid_request_response(
+                "OpenRouter reasoning continuity blocks were lost or changed",
+                "messages.reasoning_details",
+            )
         if req.stream:
             return StreamingResponse(
                 openrouter_fixture.streamed_reply(req, created_ts),
                 media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                },
             )
         return openrouter_fixture.buffered_reply(req, created_ts)
     vllm_reasoning = vllm_fixture.reasoning_answer_reply(req, created_ts)
@@ -138,7 +191,10 @@ async def chat_completions(request: Request):
             return StreamingResponse(
                 vllm_fixture.streamed_reply(req, created_ts, vllm_stop),
                 media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                },
             )
         return vllm_fixture.buffered_reply(req, created_ts, vllm_stop)
     if req.tools and chat_contains(req, ollama_fixture.MARKER):
@@ -146,7 +202,10 @@ async def chat_completions(request: Request):
             return StreamingResponse(
                 ollama_fixture.streamed_tool_call(req, created_ts),
                 media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                },
             )
         return ollama_fixture.buffered_tool_call(req, created_ts)
     if (
@@ -169,12 +228,17 @@ async def chat_completions(request: Request):
     if req.tools and chat_contains(req, "__mock_responses_custom_tool__"):
         if req.stream:
             return StreamingResponse(
-                generate_chat_custom_tool_stream(req, created_ts),
+                generate_chat_custom_tool_stream(req, created_ts, complete=is_complete),
                 media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                },
             )
         return build_chat_custom_tool_response(req, created_ts)
-    control_response = mock_chat_control_response(req, created_ts)
+    control_response = mock_chat_control_response(
+        req=req, created_ts=created_ts, complete=is_complete
+    )
     if control_response is not None:
         return control_response
 
@@ -186,8 +250,6 @@ async def chat_completions(request: Request):
         if shadow_response is not None:
             return shadow_response
         content = f"Hello from {req.model}."
-    elif is_hallucination_detection_request(req):
-        content = build_hallucination_detection_content(req)
     else:
         content = build_chat_content(req)
     usage = build_chat_usage(req, content)
@@ -199,18 +261,24 @@ async def chat_completions(request: Request):
         return StreamingResponse(
             generate_chat_midstream_error(req, response, created_ts),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+            },
         )
 
+    chunks = generate_chat_stream(
+        req,
+        response,
+        content,
+        usage,
+        created_ts,
+        complete=is_complete,
+    )
+    if chat_contains(req, held_stream.MARKER):
+        chunks = held_stream.hold(request.headers.get(SESSION_HEADER, ""), chunks)
     return StreamingResponse(
-        generate_chat_stream(
-            req,
-            response,
-            content,
-            usage,
-            created_ts,
-            complete=not chat_contains(req, "__mock_incomplete_stream__"),
-        ),
+        chunks,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

@@ -31,7 +31,7 @@ type RedisRouterSessionStoreConfig struct {
 }
 
 type redisRouterSessionStore struct {
-	client    *redis.Client
+	client    redis.UniversalClient
 	timeout   time.Duration
 	ttl       time.Duration
 	keyPrefix string
@@ -93,6 +93,28 @@ func NewRedisRouterSessionStateStore(
 		ttl:       config.TTL,
 		keyPrefix: prefix,
 	}, nil
+}
+
+// NewRedisRouterSessionStateStoreWithClient creates the state store on a
+// client the caller built, such as one of global.stores.redis, which may
+// follow a Sentinel primary. config's connection fields are not used; the
+// store owns client and closes it.
+func NewRedisRouterSessionStateStoreWithClient(
+	client redis.UniversalClient,
+	config RedisRouterSessionStoreConfig,
+) (RouterSessionStateStore, error) {
+	if client == nil {
+		return nil, fmt.Errorf("redis router session store client is required")
+	}
+	timeout := config.Timeout
+	if timeout <= 0 {
+		timeout = 50 * time.Millisecond
+	}
+	prefix := config.KeyPrefix
+	if prefix == "" {
+		prefix = "vsr:router-session:v1:"
+	}
+	return &redisRouterSessionStore{client: client, timeout: timeout, ttl: config.TTL, keyPrefix: prefix}, nil
 }
 
 // NewRouterSessionStateStoreSlot creates an unpublished, generation-owned
@@ -251,10 +273,30 @@ func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrat
 	snapshot.LastPolicy = clonePolicyMap(snapshot.LastPolicy)
 	snapshot.RecentOutcomes = cloneTurnOutcomes(snapshot.RecentOutcomes)
 	snapshot.SwitchTimestamps = cloneInt64Slice(snapshot.SwitchTimestamps)
+	snapshot.LastCacheReceipt = cloneCacheReceipt(snapshot.LastCacheReceipt)
 	if hydrate {
 		hydrateRouterSessionSnapshot(snapshot)
 	}
 	return snapshot, true
+}
+
+// newerSharedRouterSessionSnapshot is the shared store's snapshot of the
+// session when another Router recorded a turn after this one last did, so a
+// session whose requests reach several Routers holds the step its last turn
+// was served with. With mutate it replaces this Router's entry.
+func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
+	shared, ok := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
+	if !ok || (shared.TurnCount <= local.TurnCount && !shared.LastSeen.After(local.LastSeen)) {
+		return RouterSessionSnapshot{}, false
+	}
+	if mutate {
+		s := globalRouterSessionMemory
+		s.mu.Lock()
+		delete(s.sessions, shared.SessionID)
+		s.mu.Unlock()
+		hydrateRouterSessionSnapshot(shared)
+	}
+	return shared, true
 }
 
 func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
@@ -282,6 +324,8 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 		turnCount:                       snapshot.TurnCount,
 		switchCount:                     snapshot.SwitchCount,
 		modelTurns:                      modelTurns,
+		userTurnCount:                   snapshot.UserTurnCount,
+		lastReleaseUserTurn:             snapshot.LastReleaseUserTurn,
 		cumulativePrompt:                snapshot.CumulativePromptTokens,
 		cumulativeCached:                snapshot.CumulativeCachedTokens,
 		cumulativeCacheWrite:            snapshot.CumulativeCacheWriteTokens,
@@ -294,7 +338,9 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 		lastDecisionReason:              snapshot.LastDecisionReason,
 		lastCacheAccountingSource:       snapshot.LastCacheAccountingSource,
 		lastPolicy:                      clonePolicyMap(snapshot.LastPolicy),
+		decisionTurn:                    snapshot.DecisionTurn,
 		recentOutcomes:                  cloneTurnOutcomes(snapshot.RecentOutcomes),
+		lastCacheReceipt:                cloneCacheReceipt(snapshot.LastCacheReceipt),
 	}
 }
 

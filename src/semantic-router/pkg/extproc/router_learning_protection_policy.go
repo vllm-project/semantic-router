@@ -28,16 +28,25 @@ type routerLearningProtectionDiagnostics struct {
 	switchMargin    float64
 	stabilityWeight float64
 	rescue          bool
+	release         *protectionReleaseVerdict
 }
 
 type routerLearningIdentityDiagnostics struct {
 	scope         string
 	sessionHeader string
 	convoHeader   string
+	agentHeader   string
 	session       routerLearningIdentityPart
 	conversation  routerLearningIdentityPart
+	agent         routerLearningIdentityPart
 	memoryKeyHash string
+	// synthesized marks a key protection.identity.synthesize made for a
+	// request that named no session.
+	synthesized bool
 }
+
+// identitySourceSynthesized is the identity source of a synthesized key.
+const identitySourceSynthesized = "synthesized"
 
 type routerLearningIdentityPart struct {
 	source   string
@@ -59,16 +68,23 @@ func newProtectionPolicy(
 	policy.Action = action
 	policy.Reason = reason
 	policy.Scope = scope
+	sessionID, sessionHeader, synthesized := protectionSessionOrSynthesized(ctx, cfg)
+	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
+	agentID, agentHeader := protectionAgentID(ctx, cfg)
 	policy.Details.Protection = newRouterLearningProtectionDiagnostics(
 		nil,
-		newRouterLearningIdentityDiagnostics(
-			scope,
-			cfg.HeaderName("session"),
-			cfg.HeaderName("conversation"),
-			strings.TrimSpace(headerValueCI(ctx, cfg.HeaderName("session"))),
-			strings.TrimSpace(headerValueCI(ctx, cfg.HeaderName("conversation"))),
-			"",
-		),
+		newRouterLearningIdentityDiagnostics(routerLearningIdentity{
+			scope:               scope,
+			sessionHeader:       sessionHeader,
+			conversationHeader:  conversationHeader,
+			agentHeader:         agentHeader,
+			sessionID:           sessionID,
+			conversationID:      conversationID,
+			conversationDerived: conversationDerived,
+			conversationSource:  derivedConversationSource(ctx, conversationID, conversationDerived),
+			sessionSynthesized:  synthesized,
+			agentID:             agentID,
+		}),
 	)
 	return policy
 }
@@ -90,14 +106,7 @@ func protectionPolicyFromSelectionResult(
 	policy.Reason = protectionLearningReason(trace, identity.scope, proposalModel, finalModel)
 	policy.Details.Protection = newRouterLearningProtectionDiagnostics(
 		trace,
-		newRouterLearningIdentityDiagnostics(
-			identity.scope,
-			identity.sessionHeader,
-			identity.conversationHeader,
-			identity.sessionID,
-			identity.conversationID,
-			identity.memoryKey,
-		),
+		newRouterLearningIdentityDiagnostics(identity),
 	)
 	policy.Details.Protection.baseModel = baseModel
 	policy.Details.Protection.proposalModel = proposalModel
@@ -280,38 +289,56 @@ func (d *routerLearningProtectionDiagnostics) toPolicyMap() map[string]interface
 	if d.rescue {
 		setLearningPolicyValue(out, learningPolicyFieldRescue, map[string]interface{}{"active": true})
 	}
+	if d.release != nil {
+		setLearningPolicyValue(out, learningPolicyFieldRelease, d.release.toPolicyMap())
+	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
 }
 
-func newRouterLearningIdentityDiagnostics(
-	scope string,
-	sessionHeader string,
-	conversationHeader string,
-	sessionID string,
-	conversationID string,
-	memoryKey string,
-) routerLearningIdentityDiagnostics {
-	conversationRequired := scope == config.RouterLearningScopeConversation
-	return routerLearningIdentityDiagnostics{
-		scope:         scope,
-		sessionHeader: sessionHeader,
-		convoHeader:   conversationHeader,
-		session:       newRouterLearningIdentityPart(sessionHeader, sessionID, true),
-		conversation:  newRouterLearningIdentityPart(conversationHeader, conversationID, conversationRequired),
-		memoryKeyHash: shortLearningIdentityHash(memoryKey),
+func newRouterLearningIdentityDiagnostics(identity routerLearningIdentity) routerLearningIdentityDiagnostics {
+	conversationRequired := identity.scope == config.RouterLearningScopeConversation
+	diagnostics := routerLearningIdentityDiagnostics{
+		scope:         identity.scope,
+		sessionHeader: identity.sessionHeader,
+		convoHeader:   identity.conversationHeader,
+		agentHeader:   identity.agentHeader,
+		session:       newRouterLearningIdentityPart(identity.sessionHeader, identity.sessionID, true),
+		conversation:  newRouterLearningIdentityPart(identity.conversationHeader, identity.conversationID, conversationRequired),
+		memoryKeyHash: shortLearningIdentityHash(identity.memoryKey),
 	}
+	if identity.conversationDerived {
+		diagnostics.conversation.source = string(SessionProvenanceMessageHash)
+		if identity.conversationSource != "" {
+			diagnostics.conversation.source = string(identity.conversationSource)
+		}
+	}
+	if identity.sessionSynthesized {
+		diagnostics.session.source = identitySourceSynthesized
+		diagnostics.synthesized = true
+	}
+	if identity.agentHeader != "" || identity.agentID != "" {
+		diagnostics.agent = newRouterLearningIdentityPart(identity.agentHeader, identity.agentID, false)
+	}
+	return diagnostics
 }
 
+// newRouterLearningIdentityPart names where a part of the identity came
+// from: its header, or the harness, which declares a value no header carries,
+// as Antigravity names its conversation in its system prompt.
 func newRouterLearningIdentityPart(
 	headerName string,
 	value string,
 	required bool,
 ) routerLearningIdentityPart {
+	source := "header:" + headerName
+	if headerName == "" && strings.TrimSpace(value) != "" {
+		source = string(SessionProvenanceHarness)
+	}
 	part := routerLearningIdentityPart{
-		source:   "header:" + headerName,
+		source:   source,
 		required: required,
 		status:   routerLearningIdentityStatusNotRequired,
 	}
@@ -326,17 +353,27 @@ func newRouterLearningIdentityPart(
 }
 
 func (d routerLearningIdentityDiagnostics) toPolicyMap() map[string]interface{} {
+	headers := map[string]interface{}{
+		"session":      d.sessionHeader,
+		"conversation": d.convoHeader,
+	}
 	identity := map[string]interface{}{
-		"scope": d.scope,
-		"headers": map[string]interface{}{
-			"session":      d.sessionHeader,
-			"conversation": d.convoHeader,
-		},
+		"scope":        d.scope,
+		"headers":      headers,
 		"session":      d.session.toMap(),
 		"conversation": d.conversation.toMap(),
 	}
+	if d.agentHeader != "" {
+		headers["agent"] = d.agentHeader
+	}
+	if d.agentHeader != "" || d.agent.hash != "" {
+		identity["agent"] = d.agent.toMap()
+	}
 	if d.memoryKeyHash != "" {
 		identity["memory_key_hash"] = d.memoryKeyHash
+	}
+	if d.synthesized {
+		identity["identity_source"] = identitySourceSynthesized
 	}
 	return identity
 }
