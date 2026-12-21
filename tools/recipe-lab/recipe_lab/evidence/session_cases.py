@@ -39,6 +39,7 @@ USER_TURN_PHASE = "user_turn"
 TOOL_LOOP_PHASE = "tool_loop"
 PROVIDER_STATE_PHASE = "provider_state"
 _VALID_PHASES = frozenset({USER_TURN_PHASE, TOOL_LOOP_PHASE, PROVIDER_STATE_PHASE})
+_INSTRUCTION_ROLES = frozenset({"system", "developer"})
 
 
 def _short_hash(text: str) -> str:
@@ -152,7 +153,17 @@ def _extract_request_body(
         normalized = _normalize_go_messages(go_messages)
         if not normalized:
             return None, False
-        last = go_messages[-1]
+        last = next(
+            (
+                msg
+                for msg in reversed(go_messages)
+                if not (
+                    isinstance(msg, Mapping)
+                    and str(msg.get("Role") or "").strip().lower() in _INSTRUCTION_ROLES
+                )
+            ),
+            None,
+        )
         trailing = isinstance(last, Mapping) and last.get("WithToolResults") is True
         return normalized, trailing
     return None, False
@@ -201,17 +212,29 @@ def request_phase_of(messages: Sequence[Any]) -> str:
     The replay record itself carries no phase; the phase of a replayed
     request is a property of its own messages (a tool result last, an
     assistant message carrying tool calls, or a user message right after a
-    tool result means the conversation sits inside a tool loop).
+    tool result means the conversation sits inside a tool loop; system and
+    developer instructions do not open or close a turn).
     """
-    if not messages or not isinstance(messages[-1], Mapping):
+    turns = [
+        msg
+        for msg in messages
+        if not (
+            isinstance(msg, Mapping)
+            and str(msg.get("role") or "").strip().lower() in _INSTRUCTION_ROLES
+        )
+    ]
+    if not turns or not isinstance(turns[-1], Mapping):
         return USER_TURN_PHASE
-    latest = messages[-1]
-    role = latest.get("role")
+    latest = turns[-1]
+    role = str(latest.get("role") or "").strip().lower()
     if role == "tool" or (role == "assistant" and latest.get("tool_calls")):
         return TOOL_LOOP_PHASE
-    if role == "user" and len(messages) > 1:
-        previous = messages[-2]
-        if isinstance(previous, Mapping) and previous.get("role") == "tool":
+    if role == "user" and len(turns) > 1:
+        previous = turns[-2]
+        if (
+            isinstance(previous, Mapping)
+            and str(previous.get("role") or "").strip().lower() == "tool"
+        ):
             return TOOL_LOOP_PHASE
     return USER_TURN_PHASE
 

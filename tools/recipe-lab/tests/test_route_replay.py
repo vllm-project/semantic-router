@@ -1200,3 +1200,99 @@ def test_provider_state_phase_preserved_for_complete_and_privacy_trimmed_records
             PROVIDER_STATE_PHASE,
         ),
     ]
+
+
+@pytest.mark.parametrize("instruction_role", ["system", "developer"])
+def test_trailing_instruction_messages_keep_tool_loop_phase_and_trigger_gate(
+    instruction_role,
+):
+    from recipe_lab.evidence.session_cases import record_phase_of
+
+    # Non-tool user turn followed by system/developer stays user_turn.
+    assert (
+        request_phase_of(
+            [
+                {"role": "user", "content": "first ask"},
+                {"role": "assistant", "content": "done"},
+                {"role": "user", "content": "next ask"},
+                {"role": instruction_role, "content": "context reminder"},
+            ]
+        )
+        == USER_TURN_PHASE
+    )
+    # Tool result -> instruction -> user also stays in tool_loop.
+    assert (
+        request_phase_of(
+            [
+                {"role": "tool", "tool_call_id": "t1", "content": "ok"},
+                {"role": instruction_role, "content": "reminder"},
+                {"role": "user", "content": "continue"},
+            ]
+        )
+        == TOOL_LOOP_PHASE
+    )
+
+    source_records = [
+        _record("orig-0", "conv-instr", 0, "fix parser", ts="01"),
+        {
+            **_record("orig-1", "conv-instr", 0, "fix parser", body=False, ts="02"),
+            "request_body": json.dumps(
+                {
+                    "messages": [
+                        {"role": "user", "content": "fix parser"},
+                        {"role": "assistant", "tool_calls": [{"id": "t1"}]},
+                        {"role": "tool", "tool_call_id": "t1", "content": "patched"},
+                        {"role": instruction_role, "content": "file-changed-reminder"},
+                    ]
+                }
+            ),
+        },
+        {
+            **_record("orig-2", "conv-instr", 0, "fix parser", body=False, ts="03"),
+            "RequestBody": _go_request_body(
+                [
+                    {
+                        "Role": "user",
+                        "Content": [{"Kind": "text", "Text": "keep going"}],
+                        "WithToolResults": True,
+                    },
+                    {
+                        "Role": instruction_role,
+                        "Content": [{"Kind": "text", "Text": "policy reminder"}],
+                    },
+                ]
+            ),
+        },
+    ]
+
+    assert [record_phase_of(rec) for rec in source_records] == [
+        USER_TURN_PHASE,
+        TOOL_LOOP_PHASE,
+        TOOL_LOOP_PHASE,
+    ]
+    cases, _ = cases_from_replays(source_records, "session")
+    assert [req["phase"] for req in cases[0]["requests"]] == [
+        USER_TURN_PHASE,
+        TOOL_LOOP_PHASE,
+        TOOL_LOOP_PHASE,
+    ]
+
+    prefix, case_id = "rl-rt-instr-", cases[0]["case_id"]
+    replayed = [
+        _record(
+            f"{prefix}{case_id}-0", "conv-instr", 0, "fix parser", "local/a", ts="01"
+        ),
+        _record(
+            f"{prefix}{case_id}-1", "conv-instr", 0, "fix parser", "local/b", ts="02"
+        ),
+        _record(
+            f"{prefix}{case_id}-2", "conv-instr", 0, "fix parser", "local/c", ts="03"
+        ),
+    ]
+    evidence = route_replay_evidence(
+        replayed,
+        phases_by_request_id=route_replay_phases(cases, prefix),
+        gates={"max_unprotected_tool_loop_switches": 0},
+    )
+    assert evidence["summary"]["tool_loop_switches"] == 2
+    assert evidence["gate_results"][0].passed is False
