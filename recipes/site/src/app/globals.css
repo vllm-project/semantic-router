@@ -212,31 +212,33 @@ html {
   .ma-out { animation: ma-out 12s ease infinite backwards; animation-delay: calc(var(--i) * 4s); }
 }
 
+/* Within each turn's 3 s (25% of the loop): the turn arrives, travels to the Router (0.96–1.44 s),
+   System One's reading and memory update land (from 1.44 s), then the chosen level lights (from 1.68 s). */
 @keyframes ma-chip {
   0% { opacity: 0; transform: translateX(-8px); }
-  3%, 15% { opacity: 1; transform: translateX(0); }
-  21%, 100% { opacity: 0; transform: translateX(10px); }
+  3%, 19% { opacity: 1; transform: translateX(0); }
+  23%, 100% { opacity: 0; transform: translateX(10px); }
 }
 @keyframes ma-dot {
-  0%, 10% { opacity: 0; transform: translateX(0); }
-  11% { opacity: 1; transform: translateX(0); }
-  16% { opacity: 1; transform: translateX(var(--dx)); }
-  17%, 100% { opacity: 0; transform: translateX(var(--dx)); }
+  0%, 7.5% { opacity: 0; transform: translateX(0); }
+  8% { opacity: 1; transform: translateX(0); }
+  12% { opacity: 1; transform: translateX(var(--dx)); }
+  12.5%, 100% { opacity: 0; transform: translateX(var(--dx)); }
 }
 @keyframes ma-read {
-  0%, 15% { opacity: 0; }
-  17%, 24% { opacity: 1; }
-  25.5%, 100% { opacity: 0; }
+  0%, 11.5% { opacity: 0; }
+  13%, 24% { opacity: 1; }
+  25%, 100% { opacity: 0; }
 }
 @keyframes ma-pick {
-  0%, 17% { opacity: 0; }
-  19%, 24% { opacity: 1; }
-  25.5%, 100% { opacity: 0; }
+  0%, 13.5% { opacity: 0; }
+  15%, 24% { opacity: 1; }
+  25%, 100% { opacity: 0; }
 }
-@keyframes ma-mem-0 { 0% { opacity: 0.25; } 4% { opacity: 1; } }
-@keyframes ma-mem-1 { 0% { opacity: 0.25; } 29% { opacity: 1; } }
-@keyframes ma-mem-2 { 0% { opacity: 0.25; } 54% { opacity: 1; } }
-@keyframes ma-mem-3 { 0% { opacity: 0.25; } 79% { opacity: 1; } }
+@keyframes ma-mem-0 { 0% { opacity: 0.25; } 12% { opacity: 1; } }
+@keyframes ma-mem-1 { 0% { opacity: 0.25; } 37% { opacity: 1; } }
+@keyframes ma-mem-2 { 0% { opacity: 0.25; } 62% { opacity: 1; } }
+@keyframes ma-mem-3 { 0% { opacity: 0.25; } 87% { opacity: 1; } }
 @keyframes ma-req {
   0% { opacity: 0; }
   3%, 30% { opacity: 1; }
