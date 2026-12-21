@@ -21,13 +21,34 @@ CONFIG = {
     "length": {"warn": {"words": 50, "lines": 40}, "fail": {"words": 100, "lines": 80}},
     "frontmatter": ["title", "description"],
     "smells": [
-        {"id": "process-talk", "pattern": r"\b(?:READY FOR main|the board says)\b", "message": "process talk."},
-        {"id": "version-notes", "pattern": r"\bchecked with (?:[A-Z][\w.+-]*\s){1,3}v?\d+\.\d+", "message": "versions."},
-        {"id": "test-names", "pattern": r"\bTest[A-Z]\w+\b", "code_spans": True, "message": "test name."},
+        {
+            "id": "process-talk",
+            "pattern": r"\b(?:READY FOR main|the board says)\b",
+            "message": "process talk.",
+        },
+        {
+            "id": "version-notes",
+            "pattern": r"\bchecked with (?:[A-Z][\w.+-]*\s){1,3}v?\d+\.\d+",
+            "message": "versions.",
+        },
+        {
+            "id": "test-names",
+            "pattern": r"\bTest[A-Z]\w+\b",
+            "code_spans": True,
+            "message": "test name.",
+        },
     ],
     "exemptions": [
-        {"paths": ["release-notes/*"], "rules": ["length", "smell"], "reason": "release notes"},
-        {"paths": ["community/*"], "rules": ["smell:test-names"], "reason": "contributors"},
+        {
+            "paths": ["release-notes/*"],
+            "rules": ["length", "smell"],
+            "reason": "release notes",
+        },
+        {
+            "paths": ["community/*"],
+            "rules": ["smell:test-names"],
+            "reason": "contributors",
+        },
     ],
     "link_sources": ["src/*"],
     "link_sources_ignore": [],
@@ -74,7 +95,10 @@ class DocsLintTest(unittest.TestCase):
         self.write("website/sidebars.ts", SIDEBARS)
         self.write("website/docusaurus.config.ts", REDIRECTS)
         self.write("website/docs/intro.md", page("Intro"))
-        self.write("website/docs/guide/page.md", page(body="""
+        self.write(
+            "website/docs/guide/page.md",
+            page(
+                body="""
             # Guide
 
             ## Start from a recipe
@@ -88,9 +112,14 @@ class DocsLintTest(unittest.TestCase):
             ### Pick a style {#style}
 
             <a id="raw-anchor"></a>
-            """))
+            """
+            ),
+        )
         self.write("website/docs/guide/other.md", page())
-        self.write("website/docs/guide/custom-file.md", "---\nid: custom\ntitle: C\ndescription: D\n---\n\n# C\n")
+        self.write(
+            "website/docs/guide/custom-file.md",
+            "---\nid: custom\ntitle: C\ndescription: D\n---\n\n# C\n",
+        )
         self.write("website/docs/runtime/deep/auto.md", page())
         self.write("website/docs/release-notes/one.md", page())
         self.write("website/docs/community/contributing.md", page())
@@ -104,7 +133,9 @@ class DocsLintTest(unittest.TestCase):
         return lint_docs.Linter(self.root, config).run()
 
     def rules(self, rel=None, config=CONFIG):
-        return sorted(f.rule for f in self.findings(config) if rel is None or f.page == rel)
+        return sorted(
+            f.rule for f in self.findings(config) if rel is None or f.page == rel
+        )
 
     def test_a_healthy_tree_has_no_findings(self):
         self.assertEqual(self.findings(), [])
@@ -112,22 +143,36 @@ class DocsLintTest(unittest.TestCase):
     def test_length_warns_then_fails_counting_prose_not_code(self):
         prose = " ".join(["word"] * 60)
         self.write("website/docs/guide/other.md", page(body=f"# T\n\n{prose}\n"))
-        self.assertEqual([(f.rule, f.severity) for f in self.findings()], [("length", "warning")])
-        self.write("website/docs/guide/other.md", page(body=f"# T\n\n{prose} {prose}\n"))
-        self.assertEqual([(f.rule, f.severity) for f in self.findings()], [("length", "error")])
+        self.assertEqual(
+            [(f.rule, f.severity) for f in self.findings()], [("length", "warning")]
+        )
+        self.write(
+            "website/docs/guide/other.md", page(body=f"# T\n\n{prose} {prose}\n")
+        )
+        self.assertEqual(
+            [(f.rule, f.severity) for f in self.findings()], [("length", "error")]
+        )
         code = "\n".join(["```yaml", *(["key: value with words"] * 30), "```"])
         self.write("website/docs/guide/other.md", page(body=f"# T\n\n{code}\n"))
         self.assertEqual(self.findings(), [])
         self.write("website/docs/guide/other.md", page(body="# T\n" + "\n" * 90))
-        self.assertEqual([(f.rule, f.severity) for f in self.findings()], [("length", "error")])
+        self.assertEqual(
+            [(f.rule, f.severity) for f in self.findings()], [("length", "error")]
+        )
 
     def test_exempt_pages_skip_length_and_smells(self):
         prose = " ".join(["word"] * 300)
-        self.write("website/docs/release-notes/one.md", page(body=f"# R\n\n{prose}\nREADY FOR main\n"))
+        self.write(
+            "website/docs/release-notes/one.md",
+            page(body=f"# R\n\n{prose}\nREADY FOR main\n"),
+        )
         self.assertEqual(self.findings(), [])
 
     def test_smells_read_prose_only(self):
-        self.write("website/docs/guide/other.md", page(body="""
+        self.write(
+            "website/docs/guide/other.md",
+            page(
+                body="""
             # T
 
             This was checked with Claude Code 2.1.322 and works.
@@ -137,16 +182,24 @@ class DocsLintTest(unittest.TestCase):
             ```
 
             Run `READY FOR main` as a literal, then see `TestRecordedSessions`.
-            """))
+            """
+            ),
+        )
         found = {(f.rule, f.line) for f in self.findings()}
         self.assertEqual(found, {("smell:version-notes", 9), ("smell:test-names", 15)})
 
     def test_contributor_pages_may_name_tests(self):
-        self.write("website/docs/community/contributing.md", page(body="# C\n\nRun `TestRecordedSessions`.\n"))
+        self.write(
+            "website/docs/community/contributing.md",
+            page(body="# C\n\nRun `TestRecordedSessions`.\n"),
+        )
         self.assertEqual(self.findings(), [])
 
     def test_html_comment_in_inline_code_does_not_hide_the_rest(self):
-        self.write("website/docs/guide/other.md", page(body="""
+        self.write(
+            "website/docs/guide/other.md",
+            page(
+                body="""
             # T
 
             OpenClaw opens with a `<!-- openclaw:` comment.
@@ -154,19 +207,30 @@ class DocsLintTest(unittest.TestCase):
             ## Later heading
 
             See [later](#later-heading).
-            """))
+            """
+            ),
+        )
         self.assertEqual(self.findings(), [])
 
     def test_frontmatter_needs_title_and_description(self):
         self.write("website/docs/guide/other.md", "# A page\n\nSome words.\n")
-        self.assertEqual(self.rules("guide/other.md"), ["frontmatter:description", "frontmatter:title"])
+        self.assertEqual(
+            self.rules("guide/other.md"),
+            ["frontmatter:description", "frontmatter:title"],
+        )
 
     def test_invalid_frontmatter_is_a_finding_not_a_crash(self):
-        self.write("website/docs/guide/other.md", "---\ntitle: T\ndescription: Router: where to start\n---\n\n# T\n")
+        self.write(
+            "website/docs/guide/other.md",
+            "---\ntitle: T\ndescription: Router: where to start\n---\n\n# T\n",
+        )
         self.assertEqual(self.rules("guide/other.md"), ["frontmatter:yaml"])
 
     def test_headings_have_one_h1_and_skip_no_level(self):
-        self.write("website/docs/guide/other.md", page(body="""
+        self.write(
+            "website/docs/guide/other.md",
+            page(
+                body="""
             # One
 
             #### Too deep
@@ -174,24 +238,37 @@ class DocsLintTest(unittest.TestCase):
             ## Fine
 
             # Two
-            """))
+            """
+            ),
+        )
         messages = [f.message for f in self.findings()]
         self.assertEqual(len(messages), 2)
         self.assertTrue(any("is an H4 under an H1" in m for m in messages))
         self.assertTrue(any("2 H1 headings" in m for m in messages))
 
     def test_headings_in_code_blocks_do_not_count(self):
-        self.write("website/docs/guide/other.md", page(body="# T\n\n```bash\n# a comment\n### not a heading\n```\n"))
+        self.write(
+            "website/docs/guide/other.md",
+            page(body="# T\n\n```bash\n# a comment\n### not a heading\n```\n"),
+        )
         self.assertEqual(self.findings(), [])
 
     def test_orphans_are_pages_no_sidebar_reaches(self):
         self.write("website/docs/guide/lost.md", page())
         self.write("website/docs/guide/_partial.md", "Included elsewhere.\n")
-        self.write("website/docs/guide/hidden.md", "---\nunlisted: true\ntitle: H\ndescription: D\n---\n# H\n")
-        self.assertEqual([(f.page, f.rule) for f in self.findings()], [("guide/lost.md", "orphan")])
+        self.write(
+            "website/docs/guide/hidden.md",
+            "---\nunlisted: true\ntitle: H\ndescription: D\n---\n# H\n",
+        )
+        self.assertEqual(
+            [(f.page, f.rule) for f in self.findings()], [("guide/lost.md", "orphan")]
+        )
 
     def test_links_reach_pages_and_anchors(self):
-        self.write("website/docs/guide/other.md", page(body="""
+        self.write(
+            "website/docs/guide/other.md",
+            page(
+                body="""
             # T
 
             [ok](page#start-from-a-recipe) [second](page.md#start-from-a-recipe-1)
@@ -205,37 +282,66 @@ class DocsLintTest(unittest.TestCase):
             [no page](missing-page)
             [no file](missing.md)
             [html id](/docs/guide/page#raw-anchor)
-            """))
+            """
+            ),
+        )
         broken = [(f.line, f.message.split(" ")[0]) for f in self.findings()]
-        self.assertEqual(broken, [
-            (16, "page#no-such-heading:"), (17, "missing-page"), (18, "missing.md"),
-            (19, "/docs/guide/page#raw-anchor:"),
-        ])
+        self.assertEqual(
+            broken,
+            [
+                (16, "page#no-such-heading:"),
+                (17, "missing-page"),
+                (18, "missing.md"),
+                (19, "/docs/guide/page#raw-anchor:"),
+            ],
+        )
         self.assertIn("An HTML id doesn't count", self.findings()[-1].message)
 
     def test_index_pages_resolve_links_inside_their_folder(self):
-        self.write("website/docs/guide/guide.md", page(body="# G\n\n[x](other) [y](../intro)\n"))
-        self.write("website/sidebars.ts", SIDEBARS.replace("'intro',", "'intro', 'guide/guide',"))
+        self.write(
+            "website/docs/guide/guide.md",
+            page(body="# G\n\n[x](other) [y](../intro)\n"),
+        )
+        self.write(
+            "website/sidebars.ts",
+            SIDEBARS.replace("'intro',", "'intro', 'guide/guide',"),
+        )
         self.assertEqual(self.findings(), [])
 
     def test_repository_links_into_the_docs_are_checked(self):
-        self.write("src/app/links.py", 'DOCS = "https://vllm-sr.ai/docs/guide/page#style"\n'
-                   'BAD = "https://vllm-sr.ai/docs/guide/page#gone"\n'
-                   'OLD = "https://vllm-sr.ai/docs/guide/older#start-from-a-recipe"\n'
-                   'GONE = "https://vllm-sr.ai/docs/nowhere"\n'
-                   'RAW = "https://vllm-sr.ai/docs/guide/page#raw-anchor"\n')
+        self.write(
+            "src/app/links.py",
+            'DOCS = "https://vllm-sr.ai/docs/guide/page#style"\n'
+            'BAD = "https://vllm-sr.ai/docs/guide/page#gone"\n'
+            'OLD = "https://vllm-sr.ai/docs/guide/older#start-from-a-recipe"\n'
+            'GONE = "https://vllm-sr.ai/docs/nowhere"\n'
+            'RAW = "https://vllm-sr.ai/docs/guide/page#raw-anchor"\n',
+        )
         found = [(f.page, f.line) for f in self.findings()]
         self.assertEqual(found, [("/src/app/links.py", 2), ("/src/app/links.py", 4)])
 
     def test_slugs_follow_github_slugger(self):
-        self.assertEqual(lint_docs.slugify(lint_docs.strip_inline("Connect with `vllm-sr connect`")), "connect-with-vllm-sr-connect")
-        self.assertEqual(lint_docs.slugify(lint_docs.strip_inline("vela3.1-fast & [Pi](pi.md)")), "vela31-fast--pi")
-        self.assertEqual(lint_docs.slugify(lint_docs.strip_inline("Model names the harness picks itself {#names}")), "model-names-the-harness-picks-itself")
+        self.assertEqual(
+            lint_docs.slugify(lint_docs.strip_inline("Connect with `vllm-sr connect`")),
+            "connect-with-vllm-sr-connect",
+        )
+        self.assertEqual(
+            lint_docs.slugify(lint_docs.strip_inline("vela3.1-fast & [Pi](pi.md)")),
+            "vela31-fast--pi",
+        )
+        self.assertEqual(
+            lint_docs.slugify(
+                lint_docs.strip_inline("Model names the harness picks itself {#names}")
+            ),
+            "model-names-the-harness-picks-itself",
+        )
 
 
 class AllowlistTest(unittest.TestCase):
     finding = lint_docs.Finding("guide/long.md", "length", "error", None, "too long")
-    smell = lint_docs.Finding("guide/long.md", "smell:version-notes", "error", 3, "versions")
+    smell = lint_docs.Finding(
+        "guide/long.md", "smell:version-notes", "error", 3, "versions"
+    )
 
     def entry(self, **changes):
         entry = {
@@ -248,11 +354,15 @@ class AllowlistTest(unittest.TestCase):
         return entry
 
     def test_an_allowlisted_finding_passes(self):
-        remaining, problems = lint_docs.apply_allowlist([self.finding], [self.entry()], None)
+        remaining, problems = lint_docs.apply_allowlist(
+            [self.finding], [self.entry()], None
+        )
         self.assertEqual((remaining, problems), ([], []))
 
     def test_a_rule_family_covers_its_members(self):
-        remaining, problems = lint_docs.apply_allowlist([self.smell], [self.entry(rules=["smell"])], None)
+        remaining, problems = lint_docs.apply_allowlist(
+            [self.smell], [self.entry(rules=["smell"])], None
+        )
         self.assertEqual((remaining, problems), ([], []))
 
     def test_a_stale_entry_fails_so_the_list_shrinks(self):
@@ -262,11 +372,22 @@ class AllowlistTest(unittest.TestCase):
         self.assertIn("no longer breaks", problems[0])
 
     def test_an_entry_main_lacks_fails(self):
-        _, problems = lint_docs.apply_allowlist([self.finding, self.smell], [self.entry(rules=["length", "smell"])], [self.entry()])
-        self.assertEqual(problems, ["allowlist: guide/long.md `smell` is new. Fix the page instead; the allowlist only shrinks."])
+        _, problems = lint_docs.apply_allowlist(
+            [self.finding, self.smell],
+            [self.entry(rules=["length", "smell"])],
+            [self.entry()],
+        )
+        self.assertEqual(
+            problems,
+            [
+                "allowlist: guide/long.md `smell` is new. Fix the page instead; the allowlist only shrinks."
+            ],
+        )
 
     def test_entries_need_a_reason_and_an_issue(self):
-        _, problems = lint_docs.load_allowlist("entries:\n  - page: a.md\n    rules: [length]\n    issue: https://example.com/1\n")
+        _, problems = lint_docs.load_allowlist(
+            "entries:\n  - page: a.md\n    rules: [length]\n    issue: https://example.com/1\n"
+        )
         self.assertTrue(any("no `reason`" in p for p in problems))
         self.assertTrue(any("must link a semantic-router issue" in p for p in problems))
 
@@ -279,7 +400,9 @@ class AllowlistTest(unittest.TestCase):
 
 class RepositoryConfigTest(unittest.TestCase):
     def test_every_allowlist_entry_is_complete(self):
-        _, problems = lint_docs.load_allowlist((lint_docs.ROOT / lint_docs.ALLOWLIST).read_text(encoding="utf-8"))
+        _, problems = lint_docs.load_allowlist(
+            (lint_docs.ROOT / lint_docs.ALLOWLIST).read_text(encoding="utf-8")
+        )
         self.assertEqual(problems, [])
 
     def test_every_smell_pattern_compiles_and_explains_itself(self):
@@ -287,7 +410,9 @@ class RepositoryConfigTest(unittest.TestCase):
 
         import yaml
 
-        config = yaml.safe_load((lint_docs.ROOT / lint_docs.CONFIG).read_text(encoding="utf-8"))
+        config = yaml.safe_load(
+            (lint_docs.ROOT / lint_docs.CONFIG).read_text(encoding="utf-8")
+        )
         for smell in config["smells"]:
             re.compile(smell["pattern"])
             self.assertTrue(smell["message"].strip(), smell["id"])

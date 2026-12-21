@@ -39,17 +39,40 @@ FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 EXPLICIT_ID = re.compile(r"\s*\{#([^}\s]+)\}\s*$")
 HTML_ID = re.compile(r"""\b(?:id|name)=["']([^"']+)["']""")
-LINK = re.compile(r"(?<!!)\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+LINK = re.compile(
+    r"(?<!!)\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)"
+)
 INLINE_CODE = re.compile(r"(`+)(.+?)\1")
 TAG = re.compile(r"</?[A-Za-z][^>]*>")
-SITE_LINK = re.compile(r"https?://(?:www\.)?vllm-sr\.ai(/docs(?:/[A-Za-z0-9_.~%/-]*)?)(?:#([A-Za-z0-9_.~%-]+))?")
+SITE_LINK = re.compile(
+    r"https?://(?:www\.)?vllm-sr\.ai(/docs(?:/[A-Za-z0-9_.~%/-]*)?)(?:#([A-Za-z0-9_.~%-]+))?"
+)
 WORD = re.compile(r"[A-Za-z0-9]")
 VERSIONED = re.compile(r"^/docs/(?:v\d+\.\d+|next)(?:/|$)")
 INVALID = "\0invalid"
-MDX_STATEMENT = re.compile(r"^(?:import\s.+\sfrom\s+['\"]|import\s+['\"]|export\s+(?:const|default|function|let)\b)")
+MDX_STATEMENT = re.compile(
+    r"^(?:import\s.+\sfrom\s+['\"]|import\s+['\"]|export\s+(?:const|default|function|let)\b)"
+)
 TEXT_SUFFIXES = {
-    ".go", ".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".json", ".yaml", ".yml",
-    ".toml", ".md", ".mdx", ".sh", ".txt", ".html", ".tmpl", ".j2", ".rst",
+    ".go",
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".md",
+    ".mdx",
+    ".sh",
+    ".txt",
+    ".html",
+    ".tmpl",
+    ".j2",
+    ".rst",
 }
 
 
@@ -80,7 +103,9 @@ class Finding:
     message: str
 
     def render(self, docs: str) -> str:
-        where = f"{docs}/{self.page}" if not self.page.startswith("/") else self.page[1:]
+        where = (
+            f"{docs}/{self.page}" if not self.page.startswith("/") else self.page[1:]
+        )
         line = f":{self.line}" if self.line else ""
         return f"{where}{line}: {self.severity} [{self.rule}] {self.message}"
 
@@ -98,7 +123,11 @@ def split_frontmatter(text: str) -> tuple[dict, list[str], int]:
                     data = yaml.safe_load("\n".join(lines[1:index])) or {}
                 except yaml.YAMLError as error:
                     data = {INVALID: str(error).replace("\n", " ")}
-                return (data if isinstance(data, dict) else {}), lines[index + 1 :], index + 2
+                return (
+                    (data if isinstance(data, dict) else {}),
+                    lines[index + 1 :],
+                    index + 2,
+                )
     return {}, lines, 1
 
 
@@ -143,8 +172,12 @@ def parse_page(rel: str, text: str) -> Page:
         number = body_start + offset
         marker = FENCE.match(line)
         if fence:
-            closing = marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence)
-            if closing and not line.strip()[len(marker.group(1)):].strip():
+            closing = (
+                marker
+                and marker.group(1)[0] == fence[0]
+                and len(marker.group(1)) >= len(fence)
+            )
+            if closing and not line.strip()[len(marker.group(1)) :].strip():
                 fence = None
             continue
         if marker and not in_comment:
@@ -162,10 +195,16 @@ def parse_page(rel: str, text: str) -> Page:
             base = slugify(visible)
             count = seen.get(base, 0)
             seen[base] = count + 1
-            page.anchors.add(explicit.group(1) if explicit else (base if count == 0 else f"{base}-{count}"))
+            page.anchors.add(
+                explicit.group(1)
+                if explicit
+                else (base if count == 0 else f"{base}-{count}")
+            )
         page.html_ids.update(HTML_ID.findall(line))
         page.prose.append((number, line))
-        page.links.extend((number, target) for target in LINK.findall(INLINE_CODE.sub(" ", line)))
+        page.links.extend(
+            (number, target) for target in LINK.findall(INLINE_CODE.sub(" ", line))
+        )
     page.words = sum(count_words(line) for _, line in page.prose)
     return page
 
@@ -176,7 +215,11 @@ def strip_comments(line: str, in_comment: bool) -> tuple[str, bool]:
     kept, index = "", 0
     while index <= len(line):
         marks = ("-->", "*/}") if in_comment else ("<!--", "{/*")
-        found = [(masked.find(mark, index), mark) for mark in marks if masked.find(mark, index) >= 0]
+        found = [
+            (masked.find(mark, index), mark)
+            for mark in marks
+            if masked.find(mark, index) >= 0
+        ]
         if not found:
             if not in_comment:
                 kept += line[index:]
@@ -204,12 +247,18 @@ def sidebar_coverage(text: str) -> tuple[set[str], list[str]]:
 def redirect_targets(text: str) -> dict[str, str]:
     """Old docs paths the client redirects send on, from docusaurus.config.ts."""
     targets: dict[str, str] = {}
-    for sources, target in re.findall(r"from:\s*\[([^\]]*)\]\s*,\s*to:\s*['\"]([^'\"]+)['\"]", text):
+    for sources, target in re.findall(
+        r"from:\s*\[([^\]]*)\]\s*,\s*to:\s*['\"]([^'\"]+)['\"]", text
+    ):
         for source in re.findall(r"""['"]([^'"]+)['"]""", sources):
             targets[source.strip("/")] = target.strip("/")
-    for source, target in re.findall(r"from:\s*['\"]([^'\"]+)['\"]\s*,\s*to:\s*['\"]([^'\"]+)['\"]", text):
+    for source, target in re.findall(
+        r"from:\s*['\"]([^'\"]+)['\"]\s*,\s*to:\s*['\"]([^'\"]+)['\"]", text
+    ):
         if re.match(r"^/docs(/|$)", source) and target.startswith("/docs/"):
-            targets[source[len("/docs"):].strip("/")] = target[len("/docs/"):].strip("/")
+            targets[source[len("/docs") :].strip("/")] = target[len("/docs/") :].strip(
+                "/"
+            )
     released = re.search(r"releasedOnlyDocs\s*=\s*\[([^\]]*)\]", text)
     if released:
         for source in re.findall(r"""['"]([^'"]+)['"]""", released.group(1)):
@@ -232,15 +281,22 @@ class Linter:
                 continue
             self.pages[rel] = parse_page(rel, path.read_text(encoding="utf-8"))
         self.by_url = {page.url.rstrip("/"): page for page in self.pages.values()}
-        self.by_file = {posixpath.join("/", rel): page for rel, page in self.pages.items()}
+        self.by_file = {
+            posixpath.join("/", rel): page for rel, page in self.pages.items()
+        }
         config_ts = root / config.get("redirects", "website/docusaurus.config.ts")
-        self.redirects = redirect_targets(config_ts.read_text(encoding="utf-8")) if config_ts.exists() else {}
+        self.redirects = (
+            redirect_targets(config_ts.read_text(encoding="utf-8"))
+            if config_ts.exists()
+            else {}
+        )
         self.findings: list[Finding] = []
 
     def skips(self, rel: str, rule: str) -> bool:
         for exemption in self.config.get("exemptions", []):
             if matches(rel, exemption["paths"]) and any(
-                rule == skipped or rule.startswith(skipped + ":") for skipped in exemption["rules"]
+                rule == skipped or rule.startswith(skipped + ":")
+                for skipped in exemption["rules"]
             ):
                 return True
         return False
@@ -268,54 +324,109 @@ class Linter:
         for severity, key in (("error", "fail"), ("warning", "warn")):
             words_limit, lines_limit = limits[key]["words"], limits[key]["lines"]
             if page.words > words_limit or lines > lines_limit:
-                self.add(page.rel, "length", severity, None,
-                         f"{page.words} words and {lines} lines; the {key} limit is "
-                         f"{words_limit} words or {lines_limit} lines. Split it by task, "
-                         "or move reference detail to a reference page.")
+                self.add(
+                    page.rel,
+                    "length",
+                    severity,
+                    None,
+                    f"{page.words} words and {lines} lines; the {key} limit is "
+                    f"{words_limit} words or {lines_limit} lines. Split it by task, "
+                    "or move reference detail to a reference page.",
+                )
                 return
 
     def check_smells(self, page: Page):
         for smell in self.config.get("smells", []):
-            pattern = re.compile(smell["pattern"], 0 if smell.get("case_sensitive", True) else re.IGNORECASE)
+            pattern = re.compile(
+                smell["pattern"],
+                0 if smell.get("case_sensitive", True) else re.IGNORECASE,
+            )
             for number, line in page.prose:
-                text = line if smell.get("code_spans", False) else INLINE_CODE.sub(" ", line)
+                text = (
+                    line
+                    if smell.get("code_spans", False)
+                    else INLINE_CODE.sub(" ", line)
+                )
                 hit = pattern.search(text)
                 if hit:
-                    self.add(page.rel, f"smell:{smell['id']}", "error", number,
-                             f"\"{hit.group(0).strip()}\": {smell['message']}")
+                    self.add(
+                        page.rel,
+                        f"smell:{smell['id']}",
+                        "error",
+                        number,
+                        f"\"{hit.group(0).strip()}\": {smell['message']}",
+                    )
 
     def check_frontmatter(self, page: Page):
         if INVALID in page.frontmatter:
-            self.add(page.rel, "frontmatter:yaml", "error", 2, f"the frontmatter isn't valid YAML: {page.frontmatter[INVALID]}")
+            self.add(
+                page.rel,
+                "frontmatter:yaml",
+                "error",
+                2,
+                f"the frontmatter isn't valid YAML: {page.frontmatter[INVALID]}",
+            )
             return
         for key in self.config.get("frontmatter", ["title", "description"]):
             value = page.frontmatter.get(key)
             if not isinstance(value, str) or not value.strip():
-                self.add(page.rel, f"frontmatter:{key}", "error", None, f"no `{key}` in the frontmatter.")
+                self.add(
+                    page.rel,
+                    f"frontmatter:{key}",
+                    "error",
+                    None,
+                    f"no `{key}` in the frontmatter.",
+                )
 
     def check_headings(self, page: Page):
         h1 = [line for line, level, _ in page.headings if level == 1]
         if len(h1) > 1:
-            self.add(page.rel, "headings", "error", h1[1], f"{len(h1)} H1 headings; a page has one, its title.")
+            self.add(
+                page.rel,
+                "headings",
+                "error",
+                h1[1],
+                f"{len(h1)} H1 headings; a page has one, its title.",
+            )
         if h1 and page.headings[0][1] != 1:
-            self.add(page.rel, "headings", "error", h1[0], "the H1 comes after other headings; it must come first.")
+            self.add(
+                page.rel,
+                "headings",
+                "error",
+                h1[0],
+                "the H1 comes after other headings; it must come first.",
+            )
         previous = 1
         for line, level, text in page.headings:
             if level > previous + 1:
-                self.add(page.rel, "headings", "error", line,
-                         f"\"{text}\" is an H{level} under an H{previous}; don't skip a level.")
+                self.add(
+                    page.rel,
+                    "headings",
+                    "error",
+                    line,
+                    f'"{text}" is an H{level} under an H{previous}; don\'t skip a level.',
+                )
             previous = level
 
     def check_orphans(self):
         sidebars = self.root / self.config.get("sidebars", "website/sidebars.ts")
-        referenced, autogenerated = sidebar_coverage(sidebars.read_text(encoding="utf-8"))
+        referenced, autogenerated = sidebar_coverage(
+            sidebars.read_text(encoding="utf-8")
+        )
         for page in self.pages.values():
             if page.frontmatter.get("unlisted") or page.frontmatter.get("draft"):
                 continue
-            if page.doc_id in referenced or any(page.doc_id.startswith(d.rstrip("/") + "/") for d in autogenerated):
+            if page.doc_id in referenced or any(
+                page.doc_id.startswith(d.rstrip("/") + "/") for d in autogenerated
+            ):
                 continue
-            self.add(page.rel, "orphan", "error", None,
-                     "no sidebar lists this page. Add it to website/sidebars.ts, or remove it with a redirect.")
+            self.add(
+                page.rel,
+                "orphan",
+                "error",
+                None,
+                "no sidebar lists this page. Add it to website/sidebars.ts, or remove it with a redirect.",
+            )
 
     def check_titles(self):
         seen: dict[str, str] = {}
@@ -325,8 +436,13 @@ class Linter:
                 continue
             key = title.strip().lower()
             if key in seen:
-                self.add(page.rel, "duplicate-title", "warning", None,
-                         f"\"{title}\" is also the title of {seen[key]}; search shows both alike.")
+                self.add(
+                    page.rel,
+                    "duplicate-title",
+                    "warning",
+                    None,
+                    f'"{title}" is also the title of {seen[key]}; search shows both alike.',
+                )
             else:
                 seen[key] = page.rel
 
@@ -336,7 +452,7 @@ class Linter:
         for _ in range(5):
             if key in self.by_url:
                 return self.by_url[key], True
-            old = key[len("/docs/"):] if key.startswith("/docs/") else ""
+            old = key[len("/docs/") :] if key.startswith("/docs/") else ""
             if (old or key == "/docs") and old in self.redirects:
                 target = self.redirects[old]
                 if not target:
@@ -346,7 +462,9 @@ class Linter:
             return None, False
         return None, False
 
-    def target_of(self, page: Page, target: str) -> tuple[str | None, str | None, Page | None]:
+    def target_of(
+        self, page: Page, target: str
+    ) -> tuple[str | None, str | None, Page | None]:
         """The URL a link in a page reaches, its anchor, and the page when it's a file link."""
         target, _, anchor = target.partition("#")
         target = target.split("?", 1)[0]
@@ -358,11 +476,17 @@ class Linter:
         if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
             return None, None, None
         if target.startswith("/"):
-            return (target if target.startswith("/docs") else None), anchor or None, None
+            return (
+                (target if target.startswith("/docs") else None),
+                anchor or None,
+                None,
+            )
         if target.endswith((".md", ".mdx")):
             # Docusaurus tries the linking file's folder first, then the docs root.
             for base in (posixpath.join("/", posixpath.dirname(page.rel)), "/"):
-                file = posixpath.normpath(posixpath.join(base, target.removeprefix("@site/docs/")))
+                file = posixpath.normpath(
+                    posixpath.join(base, target.removeprefix("@site/docs/"))
+                )
                 if file in self.by_file:
                     return None, anchor or None, self.by_file[file]
             return None, anchor or None, Page(target, "", "", {}, [], 0)
@@ -373,36 +497,77 @@ class Linter:
         for number, raw in page.links:
             url, anchor, file_page = self.target_of(page, raw)
             if file_page is not None and not file_page.url:
-                self.add(page.rel, "link", "error", number, f"{raw} links to a file that isn't a docs page.")
+                self.add(
+                    page.rel,
+                    "link",
+                    "error",
+                    number,
+                    f"{raw} links to a file that isn't a docs page.",
+                )
                 continue
             if file_page is None:
                 if not url or not url.startswith("/docs") or VERSIONED.match(url):
                     continue
                 file_page, exists = self.resolve(url)
                 if not exists:
-                    self.add(page.rel, "link", "error", number, f"{raw} reaches {url}, which is no page and no redirect.")
+                    self.add(
+                        page.rel,
+                        "link",
+                        "error",
+                        number,
+                        f"{raw} reaches {url}, which is no page and no redirect.",
+                    )
                     continue
             if anchor and file_page is not None and anchor not in file_page.anchors:
-                hint = " An HTML id doesn't count: Docusaurus checks links against headings." if anchor in file_page.html_ids else ""
-                self.add(page.rel, "link", "error", number, f"{raw}: {file_page.rel} has no heading `{anchor}`.{hint}")
+                hint = (
+                    " An HTML id doesn't count: Docusaurus checks links against headings."
+                    if anchor in file_page.html_ids
+                    else ""
+                )
+                self.add(
+                    page.rel,
+                    "link",
+                    "error",
+                    number,
+                    f"{raw}: {file_page.rel} has no heading `{anchor}`.{hint}",
+                )
 
     def repository_files(self) -> list[Path]:
         sources = self.config.get("link_sources", [])
         ignored = self.config.get("link_sources_ignore", [])
         try:
-            listed = subprocess.run(["git", "ls-files", "-z"], cwd=self.root, capture_output=True, check=True)
+            listed = subprocess.run(
+                ["git", "ls-files", "-z"],
+                cwd=self.root,
+                capture_output=True,
+                check=True,
+            )
             files = [name for name in listed.stdout.decode().split("\0") if name]
         except (OSError, subprocess.CalledProcessError):
             files = []
-            skip = {".git", "node_modules", "build", ".docusaurus", "dist", "__pycache__"}
+            skip = {
+                ".git",
+                "node_modules",
+                "build",
+                ".docusaurus",
+                "dist",
+                "__pycache__",
+            }
             for directory, subdirs, names in os.walk(self.root):
-                subdirs[:] = [d for d in subdirs if d not in skip and not d.startswith(".venv")]
+                subdirs[:] = [
+                    d for d in subdirs if d not in skip and not d.startswith(".venv")
+                ]
                 base = Path(directory).relative_to(self.root).as_posix()
-                files.extend(posixpath.join(base, name) if base != "." else name for name in names)
+                files.extend(
+                    posixpath.join(base, name) if base != "." else name
+                    for name in names
+                )
         return [
             self.root / name
             for name in files
-            if matches(name, sources) and not matches(name, ignored) and Path(name).suffix in TEXT_SUFFIXES
+            if matches(name, sources)
+            and not matches(name, ignored)
+            and Path(name).suffix in TEXT_SUFFIXES
         ]
 
     def check_repository_links(self):
@@ -419,9 +584,25 @@ class Linter:
                         continue
                     page, exists = self.resolve(url)
                     if not exists:
-                        self.add(rel, "link", "error", number, f"{match.group(0)} is no docs page and no redirect.")
-                    elif anchor and page is not None and anchor not in page.anchors | page.html_ids:
-                        self.add(rel, "link", "error", number, f"{match.group(0)}: {page.rel} has no heading or id `{anchor}`.")
+                        self.add(
+                            rel,
+                            "link",
+                            "error",
+                            number,
+                            f"{match.group(0)} is no docs page and no redirect.",
+                        )
+                    elif (
+                        anchor
+                        and page is not None
+                        and anchor not in page.anchors | page.html_ids
+                    ):
+                        self.add(
+                            rel,
+                            "link",
+                            "error",
+                            number,
+                            f"{match.group(0)}: {page.rel} has no heading or id `{anchor}`.",
+                        )
 
 
 def load_allowlist(text: str) -> tuple[list[dict], list[str]]:
@@ -430,33 +611,54 @@ def load_allowlist(text: str) -> tuple[list[dict], list[str]]:
     for index, entry in enumerate(entries):
         for key in ("page", "rules", "reason", "issue"):
             if not entry.get(key):
-                problems.append(f"allowlist entry {index + 1} ({entry.get('page', '?')}) has no `{key}`.")
+                problems.append(
+                    f"allowlist entry {index + 1} ({entry.get('page', '?')}) has no `{key}`."
+                )
         issue = str(entry.get("issue", ""))
-        if issue and not re.match(r"^https://github\.com/vllm-project/semantic-router/issues/\d+$", issue):
-            problems.append(f"allowlist entry for {entry.get('page')}: `issue` must link a semantic-router issue.")
+        if issue and not re.match(
+            r"^https://github\.com/vllm-project/semantic-router/issues/\d+$", issue
+        ):
+            problems.append(
+                f"allowlist entry for {entry.get('page')}: `issue` must link a semantic-router issue."
+            )
     return entries, problems
 
 
 def allowed_pairs(entries: list[dict]) -> set[tuple[str, str]]:
-    return {(entry.get("page", ""), rule) for entry in entries for rule in entry.get("rules") or []}
+    return {
+        (entry.get("page", ""), rule)
+        for entry in entries
+        for rule in entry.get("rules") or []
+    }
 
 
 def base_allowlist(root: Path, ref: str) -> str | None:
     try:
-        shown = subprocess.run(["git", "show", f"{ref}:{ALLOWLIST.as_posix()}"], cwd=root, capture_output=True, check=True)
+        shown = subprocess.run(
+            ["git", "show", f"{ref}:{ALLOWLIST.as_posix()}"],
+            cwd=root,
+            capture_output=True,
+            check=True,
+        )
     except (OSError, subprocess.CalledProcessError):
         return None
     return shown.stdout.decode()
 
 
-def apply_allowlist(findings: list[Finding], entries: list[dict], base: list[dict] | None) -> tuple[list[Finding], list[str]]:
+def apply_allowlist(
+    findings: list[Finding], entries: list[dict], base: list[dict] | None
+) -> tuple[list[Finding], list[str]]:
     allowed = allowed_pairs(entries)
     used: set[tuple[str, str]] = set()
     remaining = []
     for finding in findings:
         key = next(
-            ((finding.page, rule) for page, rule in allowed
-             if page == finding.page and (finding.rule == rule or finding.rule.startswith(rule + ":"))),
+            (
+                (finding.page, rule)
+                for page, rule in allowed
+                if page == finding.page
+                and (finding.rule == rule or finding.rule.startswith(rule + ":"))
+            ),
             None,
         )
         if finding.severity == "error" and key:
@@ -486,8 +688,18 @@ def report(linter: Linter) -> dict:
         "median_words": int(statistics.median(words)) if words else 0,
         "max_words": max(words) if words else 0,
         "max_words_page": max(user, key=lambda p: p.words).rel if user else "",
-        "over_warn": sum(1 for p in user if p.words > limits["warn"]["words"] or len(p.lines) > limits["warn"]["lines"]),
-        "over_fail": sum(1 for p in user if p.words > limits["fail"]["words"] or len(p.lines) > limits["fail"]["lines"]),
+        "over_warn": sum(
+            1
+            for p in user
+            if p.words > limits["warn"]["words"]
+            or len(p.lines) > limits["warn"]["lines"]
+        ),
+        "over_fail": sum(
+            1
+            for p in user
+            if p.words > limits["fail"]["words"]
+            or len(p.lines) > limits["fail"]["lines"]
+        ),
         "orphans": sum(1 for f in errors if f.rule == "orphan"),
         "broken_links": sum(1 for f in errors if f.rule == "link"),
         "smells": sum(1 for f in errors if f.rule.startswith("smell:")),
@@ -499,16 +711,24 @@ def report(linter: Linter) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--base-ref", help="fail on allowlist entries this ref's allowlist lacks")
-    parser.add_argument("--report", action="store_true", help="print page metrics as JSON")
-    parser.add_argument("--json", type=Path, help="write every finding and page metric to this file")
+    parser.add_argument(
+        "--base-ref", help="fail on allowlist entries this ref's allowlist lacks"
+    )
+    parser.add_argument(
+        "--report", action="store_true", help="print page metrics as JSON"
+    )
+    parser.add_argument(
+        "--json", type=Path, help="write every finding and page metric to this file"
+    )
     parser.add_argument("--quiet", action="store_true", help="print errors only")
     args = parser.parse_args(argv)
 
     config = yaml.safe_load((args.root / CONFIG).read_text(encoding="utf-8"))
     linter = Linter(args.root, config)
     findings = linter.run()
-    entries, problems = load_allowlist((args.root / ALLOWLIST).read_text(encoding="utf-8"))
+    entries, problems = load_allowlist(
+        (args.root / ALLOWLIST).read_text(encoding="utf-8")
+    )
     base = None
     if args.base_ref:
         text = base_allowlist(args.root, args.base_ref)
@@ -517,24 +737,38 @@ def main(argv: list[str] | None = None) -> int:
     problems += stale
 
     if args.json:
-        args.json.write_text(json.dumps({
-            "metrics": report(linter),
-            "pages": {p.rel: {"words": p.words, "lines": len(p.lines), "url": p.url} for p in linter.pages.values()},
-            "findings": [f.__dict__ for f in findings],
-        }, indent=2) + "\n", encoding="utf-8")
+        args.json.write_text(
+            json.dumps(
+                {
+                    "metrics": report(linter),
+                    "pages": {
+                        p.rel: {"words": p.words, "lines": len(p.lines), "url": p.url}
+                        for p in linter.pages.values()
+                    },
+                    "findings": [f.__dict__ for f in findings],
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     if args.report:
         print(json.dumps(report(linter), indent=2))
 
     errors = [f for f in remaining if f.severity == "error"]
     warnings = [f for f in remaining if f.severity == "warning"]
-    for finding in sorted(remaining, key=lambda f: (f.severity != "error", f.page, f.line or 0)):
+    for finding in sorted(
+        remaining, key=lambda f: (f.severity != "error", f.page, f.line or 0)
+    ):
         if finding.severity == "error" or not args.quiet:
             print(finding.render(linter.docs))
     for problem in problems:
         print(f"error {problem}")
     allowed = len(findings) - len(remaining)
-    print(f"docs lint: {len(linter.pages)} pages, {len(errors) + len(problems)} errors, "
-          f"{len(warnings)} warnings, {allowed} allowlisted findings.")
+    print(
+        f"docs lint: {len(linter.pages)} pages, {len(errors) + len(problems)} errors, "
+        f"{len(warnings)} warnings, {allowed} allowlisted findings."
+    )
     if errors or problems:
         print(f"How to fix each finding: {GUIDE}")
         return 1
