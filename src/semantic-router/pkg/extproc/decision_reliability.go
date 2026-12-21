@@ -103,6 +103,16 @@ func (r *OpenAIRouter) addEnvoyReliabilityHeaders(response *ext_proc.ProcessingR
 // apply to, so it gets the default ones, as the native merge does. Envoy has
 // no per-request header for the other fields; validation keeps them to the
 // native gateway.
+// envoyTimeoutMillis keeps a configured timeout at least 1 ms: Envoy reads 0 as
+// no timeout at all, so truncating a positive sub-millisecond duration would
+// turn the configured guard into its opposite.
+func envoyTimeoutMillis(timeout time.Duration) int64 {
+	if timeout <= 0 {
+		return 0 // an explicit zero keeps Envoy's disabled-timeout value
+	}
+	return max(timeout.Milliseconds(), 1)
+}
+
 func envoyReliabilityHeaders(r *routing.Reliability, routeRetries bool) []*core.HeaderValueOption {
 	var out []*core.HeaderValueOption
 	set := func(name, value string) {
@@ -112,10 +122,10 @@ func envoyReliabilityHeaders(r *routing.Reliability, routeRetries bool) []*core.
 		})
 	}
 	if r.TotalTimeout != nil {
-		set(headers.EnvoyUpstreamRqTimeoutMs, strconv.FormatInt(r.TotalTimeout.Milliseconds(), 10))
+		set(headers.EnvoyUpstreamRqTimeoutMs, strconv.FormatInt(envoyTimeoutMillis(*r.TotalTimeout), 10))
 	}
 	if r.PerTryTimeout != nil {
-		set(headers.EnvoyUpstreamRqPerTryTimeoutMs, strconv.FormatInt(r.PerTryTimeout.Milliseconds(), 10))
+		set(headers.EnvoyUpstreamRqPerTryTimeoutMs, strconv.FormatInt(envoyTimeoutMillis(*r.PerTryTimeout), 10))
 	}
 	if r.RetryCount != nil {
 		set(headers.EnvoyMaxRetries, strconv.Itoa(*r.RetryCount))
