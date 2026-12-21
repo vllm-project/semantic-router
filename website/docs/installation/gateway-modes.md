@@ -48,12 +48,15 @@ See the [release note](../release-notes/standalone-mode).
 
 - **Listeners:** a standalone Router needs at least one, and a config without
   any fails `vllm-sr config validate` as it fails the start. Each entry of
-  `listeners` is served with HTTP/1.1 and HTTP/2
-  (h2c in cleartext). Its `timeout` bounds reading a request, so a client that
-  stops sending its body gets 408, and how long an idle connection stays open;
-  it does not bound a response the backend is still streaming. A request body
-  is limited to 500 MiB and a listener to 50,000 connections, the limits of the
-  Envoy template.
+  `listeners` is served with HTTP/1.1 and prior-knowledge HTTP/2 (`h2c` in
+  cleartext), matching Envoy's automatic codec. HTTP/1.1 `Upgrade: h2c`
+  (`101 Switching Protocols`) is not served; requests carrying `Upgrade: h2c`
+  are handled as HTTP/1.1 instead (clients needing HTTP/2 can use
+  prior-knowledge HTTP/2 or TLS with ALPN). Its `timeout` bounds reading a
+  request, so a client that stops sending its body gets 408, and how long an
+  idle connection stays open; it does not bound a response the backend is
+  still streaming. A request body is limited to 500 MiB and a listener to
+  50,000 connections, the limits of the Envoy template.
 - **API keys:** with `api_keys` or `api_key_files` set, a client sends one of
   them as `Authorization: Bearer <key>` or `api-key: <key>`; other requests get
   an OpenAI-style 401. The key is removed before the request reaches a
@@ -231,10 +234,14 @@ after the deletion began. The Router uses that time in three parts:
 
 Give the pod a grace period of at least preStop + drain + 5 s, with some
 margin: when it runs out, Kubernetes kills the Router whatever it is doing.
-The defaults, no preStop, a 25 s drain and Kubernetes' 30 s, fit with no
-margin. For requests that run longer, such as long generations or agent
-sessions, raise the drain and the grace period together. With requests of up
-to about 100 s, for example:
+The Helm chart's defaults, a 5 s preStop sleep, the 25 s drain and a 40 s
+grace period, leave 5 s of margin; a `lifecycle` set in its values replaces
+that preStop, and `{}` removes it. Pods created by an older chart have no
+preStop hook, so the first upgrade to this chart can still refuse connections
+while those pods are replaced; later upgrades are covered. With no preStop,
+the 25 s drain fits Kubernetes' 30 s with no margin. For requests that run
+longer, such as long generations or agent sessions, raise the drain and the
+grace period together. With requests of up to about 100 s, for example:
 
 ```yaml
 global:

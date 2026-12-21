@@ -1,6 +1,7 @@
 import { useSearchParams } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
 import { Alert, Button, cn } from '../ui'
+import DecisionCallsPanel from './DecisionCallsPanel'
 import DecisionModelRuntimePanel from './DecisionModelRuntimePanel'
 import DecisionTaskMonitoring from './DecisionTaskMonitoring'
 import SystemOneAutoMonitoring from './SystemOneAutoMonitoring'
@@ -41,6 +42,7 @@ export default function DecisionMonitoringTab() {
           </Alert>
         </div>
       ) : null}
+      <DecisionCallsPanel />
       <DecisionModelRuntimePanel
         inventory={runtime.inventory}
         refreshedAt={runtime.updatedAt}

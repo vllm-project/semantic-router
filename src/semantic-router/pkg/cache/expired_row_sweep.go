@@ -41,6 +41,10 @@ func startExpiredRowSweeper(interval time.Duration, sweep func(context.Context) 
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				// A ready tick can win the select after cancellation.
+				if ctx.Err() != nil {
+					return
+				}
 				passCtx, cancelPass := context.WithTimeout(ctx, expiredRowSweepTimeout)
 				if err := sweep(passCtx); err != nil {
 					logging.Warnf("expiredRowSweeper: pass failed or timed out: %v", err)

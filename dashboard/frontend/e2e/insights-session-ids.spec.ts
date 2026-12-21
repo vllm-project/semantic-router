@@ -197,7 +197,7 @@ test('the summary counts what a session filter by the harness id lists', async (
   const summary = page.getByRole('region', { name: 'Requests summary' })
   await expect(summary).toContainText('5 completed')
   await expect(summary).toContainText('23.8K')
-  const sessions = page.getByRole('region', { name: 'Sessions' })
+  const sessions = page.getByRole('region', { name: 'Requests by session' })
   await expect(sessions.locator(`[data-session="${SCOPED}"]`)).toContainText(
     'Find file mentioning release codename',
   )
@@ -207,11 +207,11 @@ test('the summary counts what a session filter by the harness id lists', async (
   expect(seen.runs.some((query) => query.get('session_id') === SCOPED)).toBe(true)
   await expect(page.locator('body')).not.toContainText('key_')
 
-  await page.getByRole('radio', { name: 'Requests' }).click()
+  await page.getByRole('radio', { name: 'List' }).click()
   await expect(page.getByText('1–5 of 5 requests')).toBeVisible()
   await expect(summary).toContainText('5 completed')
 
-  await page.getByRole('button', { name: 'Open run' }).click()
+  await page.getByRole('button', { name: 'Open session' }).click()
   await expect(page).toHaveURL(new RegExp(`/observe/runs\\?session=${RAW}$`))
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
     'Find file mentioning release codename',

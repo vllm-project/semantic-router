@@ -141,6 +141,13 @@ describe('config write access', () => {
     ).toBe(false)
     expect(canPreviewRouting({ role: 'viewer' })).toBe(true)
     expect(canAccessDashboardPath(viewer, '/observe/requests')).toBe(true)
+    expect(canAccessDashboardPath(viewer, '/observe/routing-memory')).toBe(true)
+    expect(
+      canAccessDashboardPath(
+        { role: 'viewer', permissions: ['logs.read'] },
+        '/observe/routing-memory',
+      ),
+    ).toBe(false)
     expect(canAccessDashboardPath(viewer, '/observe/logs')).toBe(false)
     expect(
       canAccessDashboardPath({ role: 'read', permissions: ['inference.run'] }, '/playground'),
