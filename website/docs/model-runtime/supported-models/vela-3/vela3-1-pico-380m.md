@@ -54,9 +54,8 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
-
-On an AMD GPU or an NVIDIA GPU no reference is recorded, so the model serves
-there with its self-check reported as `unverified`.
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
+- AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
 validated hardware.
@@ -125,4 +124,6 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/vela3.1-pico-380m) on Hugging Face
 - [vela31-pico-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela31-pico-parity.md) record
+- [cuda-vela31-pico-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela31-pico-parity.md) record
+- [rocm-vela3-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-vela3-golden-answers.md) record
 - [Vela 3.1](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ

@@ -705,14 +705,10 @@ fixtures:
                 )
 
     def test_mom_materialization_preserves_canonical_semantic_receipt(self) -> None:
+        # The retired MoM bundle's probes, frozen as the Router's test fixture.
         manifest_path = (
             SCRIPT_DIR.parents[2]
-            / "config"
-            / "recipes"
-            / "built-in"
-            / "latest"
-            / "mom-v1"
-            / "probes.yaml"
+            / "src/semantic-router/pkg/config/testdata/recipes/mom-v1/probes.yaml"
         )
         document = manifest_path.read_text(encoding="utf-8")
         self.assertLess(len(document.encode("utf-8")), 300_000)

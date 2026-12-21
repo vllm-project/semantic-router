@@ -7,7 +7,11 @@ const recipeScope = (page: Page) => page.getByRole('combobox', { name: 'Recipe',
 /** Picks a recipe from the design-system Select, whose options read "<name> <counts>". */
 async function chooseRecipe(page: Page, recipe: string) {
   await recipeScope(page).click()
-  await page.getByRole('option', { name: new RegExp(`^${recipe}\\b`) }).click()
+  // A recipe chosen before is listed under Recent as well; either option selects it.
+  await page
+    .getByRole('option', { name: new RegExp(`^${recipe}\\b`) })
+    .first()
+    .click()
 }
 
 const config = {
@@ -89,23 +93,23 @@ const builtInRecipes = {
   catalog_version: 'latest',
   bundles: [
     {
-      name: 'mom-v1',
+      name: 'software-engineering',
       sha256: 'sha256:aaaa',
       recipes: [
         {
-          name: 'vault',
-          description: 'Keep private traffic inside the deployment boundary.',
+          name: 'software-engineering',
+          description: "Route a coding agent's session by what each instruction asks for.",
           decisions: [
             {
-              name: 'guard',
-              description: 'Contain prompt attacks.',
+              name: 'blocked',
+              description: 'Refuse a prompt attack.',
               algorithm: null,
               minimum_candidates: 0,
             },
             {
-              name: 'private',
-              description: 'Serve private requests.',
-              algorithm: 'multi_factor',
+              name: 'plan',
+              description: 'Plan the work before doing it.',
+              algorithm: 'static',
               minimum_candidates: 1,
             },
           ],
@@ -219,60 +223,25 @@ test('creates a public model without clipped aliases or assignments', async ({ p
   expect(balanced?.decisions[0].modelRefs).toEqual([{ model: 'model-a', use_reasoning: false }])
 })
 
-test('publishes a built-in recipe from the config the packaged CLI composes', async ({ page }) => {
-  let composeRequest: unknown
-  const vault = { name: 'vault', description: 'Composed vault', decisions: [] }
-  await page.route('**/api/recipes/builtin/compose', async (route) => {
-    composeRequest = route.request().postDataJSON()
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ...config,
-        entrypoints: [
-          ...config.entrypoints,
-          { model_names: ['acme/vault', 'vault'], recipe: 'vault' },
-        ],
-        recipes: [...config.recipes, vault],
-      }),
-    })
-  })
+test('sends a built-in recipe to the recipe setup', async ({ page }) => {
   await page.goto('/routing/recipes')
   await page.getByRole('tab', { name: /^Recipes/ }).click()
-  await page.getByRole('button', { name: 'Actions for vault', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Create public model' }).click()
+  await page.getByRole('button', { name: 'Actions for software-engineering', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Create public model' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Set up this recipe' }).click()
 
-  const dialog = page.getByRole('dialog', { name: 'New public model' })
-  await expect(dialog.getByLabel('Recipe', { exact: true }).locator('option:checked')).toHaveText(
-    'vault',
+  const sheet = page.getByRole('dialog')
+  await expect(sheet.getByText('Set up this recipe')).toBeVisible()
+  await expect(sheet.getByText('vllm-sr serve --recipe software-engineering')).toBeVisible()
+  await expect(
+    sheet.getByText('vllm-sr recipe export software-engineering --output config.yaml'),
+  ).toBeVisible()
+  await expect(sheet.getByRole('link', { name: /recipes\.vllm-sr\.ai/ })).toHaveAttribute(
+    'href',
+    'https://recipes.vllm-sr.ai/r/software-engineering',
   )
-  await dialog.getByLabel('Model name').fill('acme/vault')
-  const aliasInput = dialog.getByLabel('Aliases')
-  await aliasInput.fill('vault')
-  await aliasInput.press('Enter')
-  await expect(dialog.getByRole('tabpanel', { name: 'guard model assignment' })).toContainText(
-    'No model needed',
-  )
-  await dialog.getByRole('tab', { name: /private/ }).click()
-  await dialog
-    .getByRole('tabpanel', { name: 'private model assignment' })
-    .getByText('model-a', { exact: true })
-    .click()
-  await dialog.getByRole('button', { name: 'Create public model' }).click()
-  await expect(dialog).toBeHidden()
-
-  expect(composeRequest).toEqual({
-    bundle: 'mom-v1',
-    recipe: 'vault',
-    bindings: { private: [{ model: 'model-a', use_reasoning: false }] },
-    model_names: ['acme/vault', 'vault'],
-  })
-  await expect.poll(() => savedConfig).toBeDefined()
-  expect(savedConfig?.entrypoints).toContainEqual({
-    model_names: ['acme/vault', 'vault'],
-    recipe: 'vault',
-  })
-  expect(savedConfig?.recipes).toContainEqual(vault)
+  await expect(sheet.getByRole('button', { name: 'Copy setup command' })).toBeVisible()
+  expect(savedConfig).toBeUndefined()
 })
 
 test('dashboard and managers expose recipe-owned routing state', async ({ page }) => {
@@ -297,12 +266,13 @@ test('dashboard and managers expose recipe-owned routing state', async ({ page }
   await expect(page.getByRole('row', { name: /private-pii/ })).toBeVisible()
   await expect(page.getByRole('row', { name: /balanced-keyword/ })).toHaveCount(0)
 
+  // A page without a recipe in its URL opens on the one chosen last in this browser.
   await page.goto('/routing/projections')
-  await expect(recipeScope(page)).toContainText('balanced')
-  await expect(page.getByText('balanced-score').first()).toBeVisible()
-  await chooseRecipe(page, 'privacy')
+  await expect(recipeScope(page)).toContainText('privacy')
   await expect(page.getByText('private-score').first()).toBeVisible()
-  await expect(page.getByText('balanced-score')).toHaveCount(0)
+  await chooseRecipe(page, 'balanced')
+  await expect(page.getByText('balanced-score').first()).toBeVisible()
+  await expect(page.getByText('private-score')).toHaveCount(0)
 
   await page.goto('/routing/decisions')
   await expect(recipeScope(page)).toContainText('balanced')

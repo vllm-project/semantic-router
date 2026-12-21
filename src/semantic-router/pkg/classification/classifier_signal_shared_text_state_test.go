@@ -7,6 +7,9 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -167,10 +170,15 @@ func gatewayAnswers(raw json.RawMessage) map[string]any {
 
 func sharedTextStateClassifier(t *testing.T, gateway http.Handler, input string) *Classifier {
 	t.Helper()
+	return sharedTextStateClassifierFor(t, gateway, sharedTextStateConfig, input)
+}
+
+func sharedTextStateClassifierFor(t *testing.T, gateway http.Handler, document, input string) *Classifier {
+	t.Helper()
 	t.Setenv("TEST_SHARED_STATE_KEY", "shared-state-test-key")
 	server := httptest.NewServer(gateway)
 	t.Cleanup(server.Close)
-	cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(sharedTextStateConfig, server.URL, input)))
+	cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(document, server.URL, input)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +193,115 @@ func sharedTextStateClassifier(t *testing.T, gateway http.Handler, input string)
 	}
 	t.Cleanup(func() { _ = classifier.Close() })
 	return classifier
+}
+
+// paceFragment is config/fragments/signal/systemone/pace.yaml: the pace
+// question an agent session's instruction rules ask beside their others.
+func paceFragment(t *testing.T) string {
+	t.Helper()
+	return systemOneFragment(t, "pace.yaml", "pace")
+}
+
+// systemOneFragment is the systemone rule name of a file in
+// config/fragments/signal/systemone, as a rule list entry.
+func systemOneFragment(t *testing.T, fragment, name string) string {
+	t.Helper()
+	_, file, _, _ := runtime.Caller(0)
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../config/fragments/signal/systemone", fragment))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := strings.Index(string(data), "        - name: "+name+"\n")
+	if at < 0 {
+		t.Fatalf("%s asks no %s question", fragment, name)
+	}
+	return string(data)[at:]
+}
+
+// The pace question rides the call of an agent session's other instruction
+// questions: on their text state, with no call of its own, and its answer
+// reaches the decisions that name its labels.
+func TestThePaceQuestionSharesTheInstructionCall(t *testing.T) {
+	gateway := &decisionGateway{}
+	document := strings.Replace(sharedTextStateConfig, "      user_feedbacks:\n", paceFragment(t)+"      user_feedbacks:\n", 1)
+	document = strings.Replace(document, "            - {type: turn_relation, name: continues}\n",
+		"            - {type: turn_relation, name: continues}\n            - {type: systemone, name: pace, label: deeper}\n", 1)
+	classifier := sharedTextStateClassifierFor(t, gateway, document, sharedTextStateInput)
+	current := "That is wrong, think harder."
+	signals, err := classifier.EvaluateAllSignalsWithHeaders(SignalEvaluationInput{
+		Text: current, CurrentUserText: current, HasPriorAssistantReply: true,
+		PriorUserMessages: []string{"Plan the cache migration."},
+		RequestFacts: RequestFacts{Context: t.Context(), Turns: []ConversationTurn{
+			{Role: "user", Text: "Plan the cache migration."},
+			{Role: "assistant", Text: "Plan: move reads, then writes."},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := gateway.requests()
+	if len(requests) != 1 {
+		t.Fatalf("%d calls, want one", len(requests))
+	}
+	var questions map[string]json.RawMessage
+	_ = json.Unmarshal(requests[0]["questions"], &questions)
+	asked := slices.Sorted(maps.Keys(questions))
+	wantAsked := []string{"preset:feedback", "preset:turn_relation", "systemone:difficulty", "systemone:pace", "systemone:role", "systemone:same_kind"}
+	if !slices.Equal(asked, wantAsked) {
+		t.Fatalf("questions %v, want %v", asked, wantAsked)
+	}
+	var state string
+	if err := json.Unmarshal(requests[0]["state"], &state); err != nil || !strings.HasPrefix(state, "Previous instruction:\n") {
+		t.Fatalf("state %.200s is not the shared text state: %v", requests[0]["state"], err)
+	}
+	if !slices.Contains(signals.MatchedSystemOneRules, "pace:deeper") {
+		t.Fatalf("the pace answer does not reach its label: %v", signals.MatchedSystemOneRules)
+	}
+	assertThePaceQuestionSaysWhatIsFaster(t, questions["systemone:pace"])
+}
+
+// assertThePaceQuestionSaysWhatIsFaster checks the pace question the decision
+// model receives: faster is an explicit ask for speed or less depth, quoted
+// as its cues, and says a quick question on another topic is a new task. A
+// limit on the answer's length or format is normal, with a word count,
+// "shorter", a Slack version, bullet points and two whole counter-examples
+// quoted there and not under faster, and so is a quick side question, with
+// its example quoted there.
+func assertThePaceQuestionSaysWhatIsFaster(t *testing.T, raw json.RawMessage) {
+	t.Helper()
+	var pace struct {
+		Instructions string            `json:"instructions"`
+		Criteria     map[string]string `json:"criteria"`
+	}
+	if err := json.Unmarshal(raw, &pace); err != nil {
+		t.Fatalf("the pace question %.300s: %v", raw, err)
+	}
+	for option, cues := range map[string][]string{
+		"faster": {`"quicker"`, `"faster"`, `"hurry"`, `"just the answer"`, `"skip the explanation"`},
+		"normal": {
+			`"at most 120 words"`, `"shorter"`, `"Slack version"`, `"bullet points"`,
+			`"Good. Now give me the Slack version: at most 120 words, keeping every fact"`, `"Make it shorter, as bullet points"`,
+			`"Unrelated quick question while I have you: ...? One sentence."`,
+		},
+		"deeper": {`"think harder"`},
+	} {
+		for _, cue := range cues {
+			if !strings.Contains(pace.Criteria[option], cue) {
+				t.Errorf("the %s option does not quote %s: %q", option, cue, pace.Criteria[option])
+			}
+		}
+	}
+	for _, limit := range []string{"shorter", "Slack", "bullet", "words"} {
+		if strings.Contains(pace.Criteria["faster"], limit) {
+			t.Errorf("the faster option names the length or format limit %q: %q", limit, pace.Criteria["faster"])
+		}
+	}
+	if !strings.Contains(pace.Criteria["faster"], "a quick or short question on another topic is a new task, not faster") {
+		t.Errorf("the faster option does not say a quick question on another topic is a new task: %q", pace.Criteria["faster"])
+	}
+	if !strings.Contains(pace.Instructions, "A limit on the length or format of the answer") {
+		t.Errorf("the instructions do not say a length or format limit is neither: %q", pace.Instructions)
+	}
 }
 
 // The routing rules of an agent session read one input as one text: they
@@ -225,9 +342,19 @@ func TestRulesOfOneTextInputAskOneStateInOneCall(t *testing.T) {
 			if err := json.Unmarshal(request["state"], &state); err != nil {
 				t.Fatalf("state %.300s is not one text: %v", request["state"], err)
 			}
-			want := "Previous instruction:\nImplement step one.\n\nPrevious answer:\nStep one is done.\n\nCurrent instruction:\n" + tailCap(current, 8000)
-			if state != want {
+			sections := []textSection{
+				{label: textLabelPreviousInstruction, text: "Implement step one."},
+				{label: textLabelPreviousAnswer, text: "Step one is done."},
+				{label: textLabelCurrentInstruction, text: currentTurnCap(current, 8000)},
+			}
+			budget, share := classifier.routingViewBudget("gateway", sectionTexts(sections)...)
+			if want := boundedTextState(sections, budget, share); state != want {
 				t.Fatalf("state = %.300q, want %.300q", state, want)
+			}
+			// The decision model reads the instruction's opening within its
+			// view's tokens however long the log after it is.
+			if !strings.Contains(state, "Current instruction:\nThat is wrong") || signalTextUnits(state)/4 > 1024+32 {
+				t.Fatalf("state of %d estimated tokens: %.300q", signalTextUnits(state)/4, state)
 			}
 			var questions map[string]json.RawMessage
 			_ = json.Unmarshal(request["questions"], &questions)

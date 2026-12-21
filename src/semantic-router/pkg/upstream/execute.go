@@ -64,7 +64,7 @@ func (s *Set) Execute(ctx context.Context, call *routing.Call, listener string) 
 				return nil, err
 			}
 			return &Result{Response: primary, Hops: hop}, nil
-		case fallback == nil || !failed(resp):
+		case fallback == nil || (!failed(resp) && !resp.Refused):
 			if primary != nil {
 				_ = primary.Body.Close()
 			}
@@ -123,6 +123,9 @@ func failureOutcome(route string, resp *Response, elapsed time.Duration, statusO
 	if resp.Local != nil {
 		outcome.Failure = string(resp.Local.Kind)
 	}
+	if resp.Refused {
+		outcome.Failure = routing.FailureRefusal
+	}
 	if statusOnly {
 		return outcome, resp.Body
 	}
@@ -177,5 +180,7 @@ func RequestFromCall(call *routing.Call, listener string) *Request {
 		Listener:              listener,
 		Reliability:           call.Reliability,
 		ResponseStartDeadline: call.ResponseStartDeadline,
+		Started:               call.Started,
+		Refusal:               call.Refusal,
 	}
 }

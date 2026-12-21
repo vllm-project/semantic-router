@@ -186,6 +186,9 @@ func (r *OpenAIRouter) noteContextVerdict(
 	ctx *RequestContext, decision *config.Decision, model string, window, tokens int,
 	kind contextCountKind, verdict contextWindowVerdict,
 ) {
+	if ctx.contextPreview {
+		return
+	}
 	key := strings.TrimSpace(model) + "\x00" + promptShape(decision)
 	if _, noted := ctx.contextVerdicts[key]; noted {
 		return
@@ -284,6 +287,9 @@ func (r *OpenAIRouter) keepUnprovenContextModels(
 		} else if modelRefInEligibility(ref, eligible) {
 			result = append(result, ref)
 		}
+	}
+	if ctx.contextPreview {
+		return result
 	}
 	logging.ComponentEvent("extproc", "context_window_unproven", map[string]interface{}{
 		"request_id":     ctx.RequestID,
