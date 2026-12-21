@@ -64,8 +64,10 @@ func TestToolsPluginKeepsCalledToolsForMessagesHistory(t *testing.T) {
 		judge  *toolsJudge
 	}{
 		"selection finds no tool needed": {notNeeded, &toolsJudge{need: 0}},
-		"selection fails and strips": {toolsSelect(config.ToolsSelectModeFilter, func(s *config.ToolsSelectConfig) { s.OnError = config.ToolsSelectOnErrorStrip }),
-			&toolsJudge{err: errors.New("judge down")}},
+		"selection fails and strips": {
+			toolsSelect(config.ToolsSelectModeFilter, func(s *config.ToolsSelectConfig) { s.OnError = config.ToolsSelectOnErrorStrip }),
+			&toolsJudge{err: errors.New("judge down")},
+		},
 		"policy none keeps history":      {config.ToolsPluginConfig{Enabled: true, Policy: &config.ToolsPolicyConfig{Mode: config.ToolsPolicyModeNone}}, &toolsJudge{}},
 		"policy filtered allows nothing": {config.ToolsPluginConfig{Enabled: true, Policy: &config.ToolsPolicyConfig{Mode: config.ToolsPolicyModeFiltered, AllowTools: []string{"missing"}}}, &toolsJudge{}},
 	} {
