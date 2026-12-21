@@ -28,6 +28,7 @@ from cli.sr_bench.legacy_reasoning_modes import (
 from cli.sr_bench.report import make_report
 from cli.sr_bench.service import Server
 from cli.sr_bench.store import Store
+from cli.sr_bench.transport import SESSION_ID_HEADER
 from cli.vsr_trace import TRACE_HEADER
 from sr_bench_legacy_reasoning_native_checks import (
     native_python,
@@ -1045,10 +1046,10 @@ def test_condition_and_category_reports_preserve_the_wire_session_mode(
     for call, headers in zip(calls, target.request_headers, strict=True):
         if session_mode == "session_aware":
             assert call["session_id"]
-            assert headers["x-session-id"] == call["session_id"]
+            assert headers[SESSION_ID_HEADER] == call["session_id"]
         else:
             assert "session_id" not in call
-            assert "x-session-id" not in headers
+            assert SESSION_ID_HEADER not in headers
     report = make_report(store, run["id"])
     condition = report[FIELD]["conditions"][0]
     for metric in (
