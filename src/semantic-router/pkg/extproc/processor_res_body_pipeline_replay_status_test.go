@@ -29,4 +29,7 @@ func TestReplayRecordsTheStatusTheClientReceived(t *testing.T) {
 	if record.ResponseStatus != status || record.LifecycleState != routerreplay.LifecycleFailed {
 		t.Fatalf("replay recorded HTTP %d (%s), client received HTTP %d; want replay HTTP 503 (failed)", record.ResponseStatus, record.LifecycleState, status)
 	}
+	if got := string(record.ResponseBody); got != string(reply.GetImmediateResponse().GetBody()) {
+		t.Fatalf("replay body = %q, client got %q", got, string(reply.GetImmediateResponse().GetBody()))
+	}
 }

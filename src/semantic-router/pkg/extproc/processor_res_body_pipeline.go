@@ -15,7 +15,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
 
 func (r *OpenAIRouter) handleNonStreamingResponseBody(
@@ -151,10 +150,10 @@ func (r *OpenAIRouter) finalizeResponsePolicy(
 	plan.commit()
 	if plan.blocked == nil {
 		if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
-			// The client gets 503 here, so the replay records 503 and a failed
-			// lifecycle instead of the success finalized above.
-			r.updateRouterReplayStatus(ctx, http.StatusServiceUnavailable, false)
-			r.finalizeRouterReplay(ctx, routerreplay.LifecycleFailed, "response_store_unavailable")
+			// The client gets 503 here, so the replay records 503, the body it
+			// got and a failed lifecycle instead of the success above.
+			r.failAnsweredRouterReplay(ctx, http.StatusServiceUnavailable,
+				unavailable.GetImmediateResponse().GetBody(), "response_store_unavailable")
 			return unavailable, plan.finalBody, nil
 		}
 	}
