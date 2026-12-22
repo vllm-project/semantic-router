@@ -1,0 +1,177 @@
+{
+  "note": "Every mark belongs to its owner. The marks name the harnesses, model families, providers and hardware vLLM Semantic Router works with; they are not partnerships or endorsements. Each file is byte-identical to its source unless `variant` says otherwise.",
+  "marks": {
+    "amd-logo.svg": {
+      "name": "AMD",
+      "source": "vllm-project/semantic-router website/static/img/amd-logo.svg (AMD's official logo; the same file the vLLM-SR film used)",
+      "license": "AMD trademark, shown as hardware the decision models run on",
+      "sha256": "fcccd9a77ef0cba368a10b5725abeb20ea8ef591da2036ec6a13d164131368a0"
+    },
+    "anthropic.svg": {
+      "name": "Anthropic",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/anthropic.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "e833fdfa7e7187a86a05b870925067556a506dcd4239089aed73e1e58c9366a3"
+    },
+    "antigravity-color.svg": {
+      "name": "Antigravity",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/antigravity-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "652128cf55a28bb958563ee372d0bd00208d9e6fd446f523f77aafd811eef8ca"
+    },
+    "claude-color.svg": {
+      "name": "Claude",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/claude-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "a3101f3047a119aa11825ad9369510f0c472428c8c52d420e31bc62db44a8364"
+    },
+    "claudecode-color.svg": {
+      "name": "Claude Code",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/claudecode-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "670b3d8d749d0815ad8f7e62a59d51cb5e2053cb19403f3541a8aed7036a877f"
+    },
+    "codex-color.svg": {
+      "name": "Codex",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/codex-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "4a2f43ce46b5b6e3722c95088f88d26ef91e6a8c2e598e70642a1c54367386e4"
+    },
+    "deepseek-color.svg": {
+      "name": "DeepSeek (also DeepSeek Harness)",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/deepseek-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "deba5f98a5c1796e20fcac3149bcd7eb8a32f0bdd04d048819400b1f28bd1439"
+    },
+    "gemini-color.svg": {
+      "name": "Gemini",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/gemini-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "8ab0a9bafec11f7e69bcb9fc4ffd8f1bc927d1ddcbbb6ff36dee5ae8b5a9d602"
+    },
+    "gemma-color.svg": {
+      "name": "Gemma",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/gemma-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "8cdc48e35113d2f76f602fc93977ce8b8eebe41bc66a65f532ed9c89f6a68e2d"
+    },
+    "google-color.svg": {
+      "name": "Google",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/google-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "sha256": "4e6aa8892ef15a6b431f40f2c9045979bf7e2357524e7bbb89b353cf4f32a5ac"
+    },
+    "huggingface-color.svg": {
+      "name": "Hugging Face",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/huggingface-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "sha256": "5d39d66bb6c9b026d3cb5de7bd9978dad3906570df2aca8f00078a6f8a3d0f5e"
+    },
+    "kimi-color.dark.svg": {
+      "name": "Kimi, for dark backgrounds",
+      "source": "kimi-color.svg (this folder)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "variant": "currentColor set to #F1F5F9",
+      "sha256": "5d21790f1bac179f6a230bc49ec90a6309a7c3dcb6380024557108d5c5ebb9a2"
+    },
+    "kimi-color.svg": {
+      "name": "Kimi",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/kimi-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "0bdb95375d7c6e90a1850e91cd36770da2bc98fa33ec2d783f4a8fed027da85f"
+    },
+    "moonshot.svg": {
+      "name": "Moonshot AI",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/moonshot.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "435f41b74e6a87639b6bf860e9628f20cbe7d6229bece412d548f4cea3081852"
+    },
+    "nvidia-color.svg": {
+      "name": "NVIDIA",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/nvidia-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "sha256": "8c941e4eb8b782eccaaea1240c059d20be33ab8eda28d7c9ed9b53ac802fe683"
+    },
+    "openai.svg": {
+      "name": "OpenAI",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/openai.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "a595df6b423920c67a7f8f73c063e4bfb72d415948097b6cac063a2366bb5186"
+    },
+    "openclaw-color.svg": {
+      "name": "OpenClaw",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/openclaw-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "4123c0c75dda5b28e3e0d38075514085bf546178a620776344813c08fa41277c"
+    },
+    "opencode.svg": {
+      "name": "OpenCode",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/opencode.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "7cfa6e9d6726f7c9fa26c7d9aef0dfec52d20a137380454340f30f12ccbfd302"
+    },
+    "pi-logo.svg": {
+      "name": "Pi",
+      "source": "github.com/earendil-works/pi at 28a6bc415647, apps/p4-mac/App/AppIcon.icon/Assets/pi-logo.svg (the project's own mark; the same file the vLLM-SR film used)",
+      "license": "MIT (the repository); the mark is the Pi project's",
+      "homepage": "https://github.com/earendil-works/pi",
+      "sha256": "6d88e263d766447efcdb9b21ed64725310f72e79dca009b49859e2c7a0161de1"
+    },
+    "qwen-color.svg": {
+      "name": "Qwen",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/qwen-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
+      "sha256": "a158a0e3ed5b541e4f91384ece02c3acf0a0d81b7b11a46d77bafb248b09e32c"
+    },
+    "vllm-color.svg": {
+      "name": "vLLM",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/vllm-color.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "sha256": "3f837bad8d7f85d19e860a089639289ddd7492e67dc1ac7bd0f129f8f19b8ae6"
+    },
+    "zai.svg": {
+      "name": "Z.ai (GLM)",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/zai.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "sha256": "e748cb5108ce37b116d7a5ba97d37e0ae97eadf6849b0de11afb248e244a01e1"
+    },
+    "../brand/vllm-sr-mark.svg": {
+      "name": "vLLM Semantic Router",
+      "source": "website/static/img/vllm-sr-mark.svg, copied at build time by scripts/prepare.mjs",
+      "license": "the project's own mark (Apache-2.0 repository)"
+    }
+  }
+}

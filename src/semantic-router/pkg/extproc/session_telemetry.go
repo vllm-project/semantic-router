@@ -151,7 +151,9 @@ func promptCacheKeyStateKey(ctx *RequestContext) string {
 }
 
 // promptCacheKeyModel returns the model that last served this request's
-// prompt_cache_key. A preview reads its snapshot and leaves the live store alone.
+// prompt_cache_key, on whichever Router: the shared state store's, which every
+// response writes, before this Router's own, which only its own responses
+// write. A preview reads its snapshot and leaves the live store alone.
 func promptCacheKeyModel(ctx *RequestContext) string {
 	key := promptCacheKeyStateKey(ctx)
 	if key == "" {
@@ -160,11 +162,11 @@ func promptCacheKeyModel(ctx *RequestContext) string {
 	if ctx.learningPreview != nil {
 		return ctx.learningPreview.lastModel(key).Model
 	}
-	if model, _ := sessiontelemetry.GetLastModel(key); model != "" {
-		return model
+	if entry, ok := routerPromptCacheModels.getStored(sessionMemoKey{id: key}, promptCacheModelTTL, time.Now()); ok && entry.value != "" {
+		return entry.value
 	}
-	entry, _ := routerPromptCacheModels.get(sessionMemoKey{id: key}, promptCacheModelTTL, time.Now())
-	return entry.value
+	model, _ := sessiontelemetry.GetLastModel(key)
+	return model
 }
 
 // warmModels returns every model that served the request's session or its

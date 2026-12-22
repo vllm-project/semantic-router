@@ -25,8 +25,13 @@ from recipe_lab.actions.semantic_depth import (
 )
 from recipe_lab.core.loop_evidence import digest
 from test_planning_probe import sample
-from test_speed_draft import compiled
-from tests.fixtures import DEPTH_FAST, DEPTH_PUBLIC, DEPTH_STRONG, depth_doc
+from tests.fixtures import (
+    DEPTH_FAST,
+    DEPTH_PUBLIC,
+    DEPTH_STRONG,
+    depth_doc,
+    mom_speed_recipe,
+)
 
 
 @pytest.fixture
@@ -141,7 +146,7 @@ def test_site_mismatch_is_refused(doc, site):
 def lab():
     env = test_planner.PlannerTest()
     env.setUp()
-    recipe = compiled()["recipes"][1]
+    recipe = mom_speed_recipe()
     recipe["name"] = "main"
     for lane in recipe["decisions"]:
         lane["algorithm"] = {"type": "static"}
