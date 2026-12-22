@@ -1,3 +1,8 @@
+---
+title: Contributing
+description: How to contribute to vLLM Semantic Router, from where to start to the checks a pull request needs and the contributor guides.
+---
+
 # Contributing
 
 Contributions are welcome across the Router, CLI, Dashboard, deployment assets,

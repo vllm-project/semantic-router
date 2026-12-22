@@ -131,8 +131,8 @@ func TestChoicesKeepEachBranchFinishReason(t *testing.T) {
 	}
 }
 
-// Each choice's finish reason comes from the choice its text does: the first
-// choice of a branch's answer, or choice 0 of its event stream.
+// Each choice's finish reason comes from the choice its text does: choice
+// index 0 of a branch's answer or of its event stream.
 func TestChoicesFinishReasonEdgeCases(t *testing.T) {
 	failed := &HopResponse{Status: 502, Body: []byte("bad gateway")}
 	for _, tc := range []struct {
@@ -210,6 +210,16 @@ func TestChoicesFinishReasonEdgeCases(t *testing.T) {
 				rawAnswer(`{"object":"chat.completion","choices":[` +
 					`{"index":0,"message":{"role":"assistant","content":"One two"},"finish_reason":"length"},` +
 					`{"index":1,"message":{"role":"assistant","content":"All done."},"finish_reason":"stop"}]}`),
+				finishedCompletion("branch-1", "All done.", "stop", 1),
+			},
+			want: []answerChoice{{0, "assistant", "One two", "length"}, {1, "assistant", "All done.", "stop"}},
+		},
+		{
+			name: "choice index 0 of an answer in reverse order",
+			answers: []*HopResponse{
+				rawAnswer(`{"object":"chat.completion","choices":[` +
+					`{"index":1,"message":{"role":"assistant","content":"All done."},"finish_reason":"stop"},` +
+					`{"index":0,"message":{"role":"assistant","content":"One two"},"finish_reason":"length"}]}`),
 				finishedCompletion("branch-1", "All done.", "stop", 1),
 			},
 			want: []answerChoice{{0, "assistant", "One two", "length"}, {1, "assistant", "All done.", "stop"}},

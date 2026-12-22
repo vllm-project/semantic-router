@@ -1,5 +1,6 @@
 ---
 title: Connect the shared worker
+description: sr-bench runs evaluations through one durable service that the CLI and the Dashboard's Observe → Evaluations page share.
 ---
 
 # Connect the shared worker

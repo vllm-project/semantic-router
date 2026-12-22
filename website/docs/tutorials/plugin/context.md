@@ -1,3 +1,8 @@
+---
+title: Context
+description: context assembles a request's context from retrieval sources and memory, and compresses it to a budget.
+---
+
 # Context
 
 ## Overview
@@ -118,6 +123,10 @@ A written block replaces the default whole:
   block with only a `judge` judges it whole: the judge reads its newest
   chunks, at most `max_candidates` (64 by default).
 - **A source over an external vector database** recalls by embedding.
+
+For in-memory vector stores, embedding and BM25 recall both break score ties
+before applying `top_k`. The most recently inserted chunk comes first among
+ties. Updating a chunk with the same ID preserves its original insertion order.
 
 External API documents carry the score the service returns (Pinecone `score`,
 Weaviate `1 - distance`, Elasticsearch `_score`, a custom `score`); a document

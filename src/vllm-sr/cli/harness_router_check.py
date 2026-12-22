@@ -980,13 +980,25 @@ def _chat_reply(chunks: list[dict]) -> tuple[dict | None, str]:
 
 
 def _events(response: requests.Response) -> list[dict]:
-    """The JSON data of each server-sent event in the body."""
+    """The JSON data of each server-sent event in the body.
+
+    An event may carry its data on several ``data:`` lines: they are joined with
+    a newline and decoded once, at the blank line that ends the event.
+    """
     response.encoding = "utf-8"  # what server-sent events always are
     events = []
-    for line in response.iter_lines(decode_unicode=True):
-        if line and line.startswith("data:") and line[5:].strip() != "[DONE]":
+    data: list[str] = []
+    # the end of the body also ends an event that has no blank line after it
+    for line in [*re.split(r"\r\n|\r|\n", response.text), ""]:
+        if line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+        elif not line and data:
+            payload = "\n".join(data)
+            data = []
+            if payload.strip() == "[DONE]":
+                continue
             try:
-                events.append(json.loads(line[5:]))
+                events.append(json.loads(payload))
             except ValueError:
                 continue
     return [event for event in events if isinstance(event, dict)]

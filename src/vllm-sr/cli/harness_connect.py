@@ -149,7 +149,7 @@ class Change:
             body = line[1:].rstrip("\r\n")
             if line[0] in "+-":
                 shown = body if body in mine or not body.strip() else NOT_SHOWN
-                diff[index] = line[0] + hide_secrets(shown + "\n")
+                diff[index] = line[0] + hide_secrets(shown + "\n", cut=False)
         return "".join(diff)
 
     def _masked(self, text: str, key_label: str) -> str:
@@ -248,9 +248,10 @@ def _hidden(value: Any, ours: Any, name: str) -> Any:
     return value
 
 
-def hide_secrets(text: str) -> str:
+def hide_secrets(text: str, cut: bool = True) -> str:
     """A whole file as shown: a line that sets a credential, or a bearer header,
-    keeps its name and loses its value, and a long line is cut short."""
+    keeps its name and loses its value, and a long line is cut short unless cut
+    is False."""
     lines = []
     for line in text.splitlines(keepends=True):
         found = SETTING_LINE.match(line)
@@ -266,7 +267,7 @@ def hide_secrets(text: str) -> str:
             ) and not shown_as_is:
                 shown = f'{found.group(1)}"<hidden>"{found.group(4)}'
         body = shown.rstrip("\n")
-        if len(body) > SHOWN_LINE:
+        if cut and len(body) > SHOWN_LINE:
             cut = len(body) - SHOWN_LINE
             shown = f"{body[:SHOWN_LINE]}... ({cut:,} more characters)\n"
         lines.append(shown)
