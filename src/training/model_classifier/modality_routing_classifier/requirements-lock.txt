@@ -30,7 +30,7 @@ cuda-pathfinder==1.8.1
 cuda-toolkit==13.0.3.0
 datasets==5.0.1
 dill==0.4.1
-filelock==4.6.1
+filelock==4.7.0
 frozenlist==1.8.0
 fsspec==2026.6.0
 h11==0.16.0
