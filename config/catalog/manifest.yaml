@@ -16,13 +16,12 @@ compatibility:
     - decision_algorithms
     - effective_model_registry
 defaults:
-  model: vllm-sr/mom-v1-blend
+  model: vllm-sr/software-engineering
   enabled:
-    - vllm-sr/mom-v1-blend
+    - vllm-sr/software-engineering
   intelligence_index: vllm-sr/intelligence@1.0.0
-assets:
-  - id: mom-v1
-    bundle: ../recipes/built-in/latest/mom-v1
+# The routing recipes are the catalog's virtual models, and each one's bundle is composed from this tree.
+recipe_tree: ../../recipes
 inventory:
   physical:
     strategy: curated_creator_companies

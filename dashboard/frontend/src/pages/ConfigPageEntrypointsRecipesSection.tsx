@@ -51,7 +51,6 @@ import {
   publicModelCards,
   recipeRows,
   type EntrypointSheetView,
-  type BuiltInRecipeRow,
   type ConfigRecipeRow,
   type PackageRecipeRow,
   type PublicModelCard,
@@ -374,9 +373,9 @@ export default function ConfigPageEntrypointsRecipesSection({
     })
   }
 
-  const handleNewPublicModel = (row: ConfigRecipeRow | BuiltInRecipeRow) => {
+  const handleNewPublicModel = (row: ConfigRecipeRow) => {
     update({ recipe: null, view: null })
-    startCreate(row.kind === 'builtin' ? { bundle: row.bundle, name: row.name } : { name: row.id })
+    startCreate({ name: row.id })
   }
 
   const pendingNames = rows
@@ -610,7 +609,6 @@ export default function ConfigPageEntrypointsRecipesSection({
         <ConfigPageMixtureDialog
           config={config}
           models={models}
-          builtInRecipes={builtInRecipes.data}
           initialRecipe={mixture.recipe}
           entrypoint={mixture.entrypoint}
           entrypointIndex={mixture.index}

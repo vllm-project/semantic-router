@@ -1,4 +1,6 @@
 ---
+title: 提示词缓存
+description: prompt_cache 是路由本地的插件，在匹配的路由上插入 Anthropic 提示词缓存断点。
 is_mtpe: false
 translation:
   source_commit: "9649d02f2582471642196bde2e086c34ccb9c88c"

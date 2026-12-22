@@ -21,6 +21,7 @@ from .provider_boundary import RequestStore
 from .settings import Settings
 from .shadow_control import ShadowControl
 from .shadow_control import router as shadow_router
+from .unserved_route import UnservedRoute
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -48,6 +49,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         instance.include_router(shadow_router)
     if settings.scenario == "looper":
         instance.include_router(looper.router)
+    if settings.unserved_route:
+        instance.add_middleware(
+            UnservedRoute,
+            listed=settings.listed_models,
+            route_to=settings.unserved_route,
+            answered_by=settings.routed_answered_by or settings.unserved_route,
+        )
 
     @instance.post("/debug/fault-schedule")
     async def set_debug_fault_schedule(request: Request):
@@ -74,6 +82,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @instance.middleware("http")
     async def authorize_canary(request: Request, call_next):
+        # A real OpenAI-compatible server wants its key to list models too, so
+        # a wrong key shows when a client connects, not at its first chat.
+        expected = settings.expected_authorization
+        if (
+            expected is not None
+            and request.method == "GET"
+            and request.url.path == "/v1/models"
+            and request.headers.get("Authorization", "") != f"Bearer {expected}"
+        ):
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "error": {
+                        "type": "authentication_error",
+                        "message": "invalid authorization",
+                    }
+                },
+            )
         if request.method == "POST" and (
             request.url.path.startswith("/v1/") or settings.scenario == "cli"
         ):
@@ -93,7 +119,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         }
                     },
                 )
-            expected = settings.expected_authorization
             if expected is not None:
                 if request.headers.get("Authorization", "") != f"Bearer {expected}":
                     return JSONResponse(

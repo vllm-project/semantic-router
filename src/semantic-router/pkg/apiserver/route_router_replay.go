@@ -29,7 +29,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[routerreplay.ListResponse](http.StatusOK, "Successful replay response"),
-			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 		managedRoute(
 			EndpointMetadata{
@@ -42,7 +42,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[routerreplay.AggregateResponse](http.StatusOK, "Successful replay response"),
-			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 		managedRoute(
 			EndpointMetadata{
@@ -58,7 +58,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[routerreplay.TrajectoryResponse](http.StatusOK, "Successful replay response"),
-			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 		managedRoute(
 			EndpointMetadata{
@@ -71,7 +71,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[routerreplay.RunListResponse](http.StatusOK, "Successful replay response"),
-			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 		managedRoute(
 			EndpointMetadata{
@@ -86,7 +86,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[routerreplay.RunResponse](http.StatusOK, "Successful replay response"),
-			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 		managedRoute(
 			EndpointMetadata{
@@ -98,7 +98,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[routerreplay.ModelListResponse](http.StatusOK, "Successful replay response"),
-			errorResponses(http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 		managedRoute(
 			EndpointMetadata{
@@ -111,7 +111,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[shadowdataset.Manifest](http.StatusOK, "Shadow comparison dataset manifest"),
-			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 		// Judge tasks carry captured prompt and answer text, so the route asks
 		// for replay.detail up front rather than serving a redacted task a
@@ -128,7 +128,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[shadowdataset.JudgeTaskSet](http.StatusOK, "Blinded judge tasks"),
-			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 		managedRoute(
 			EndpointMetadata{Path: apiObservabilityReplaysPath + "/{id}", Method: "GET", Description: "Read one Router Replay record"},
@@ -136,7 +136,7 @@ func apiRouterReplayRoutes() []apiRoute {
 			(*ClassificationAPIServer).handleRouterReplay,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "read"),
 			jsonResponse[routerreplay.RoutingRecord](http.StatusOK, "Successful replay response"),
-			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			errorResponses(http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 	}
 }
@@ -204,7 +204,7 @@ func (s *ClassificationAPIServer) handleRouterReplay(w http.ResponseWriter, r *h
 	runtime, release := s.currentReplayRuntime()
 	defer release()
 	if runtime == nil {
-		s.writeErrorResponse(w, http.StatusNotFound, "REPLAY_UNAVAILABLE", "router replay is disabled or unavailable")
+		s.writeReplayUnavailableResponse(w)
 		return
 	}
 
@@ -258,6 +258,25 @@ func (s *ClassificationAPIServer) currentReplayRuntime() (routerruntime.ReplayRu
 		return nil, func() {}
 	}
 	return s.runtimeRegistry.AcquireReplayRuntime()
+}
+
+// writeReplayUnavailableResponse distinguishes the startup window, where the
+// serving configuration opens a Replay recorder but no router generation has
+// published a runtime yet, from Replay being disabled. A client can retry a
+// 503 but a 404 means the feature is off and no retry will help. The stores
+// are the ones the Router opens recorders for, so a config that turns Replay
+// off in the default recipe alone is not left waiting for a runtime.
+func (s *ClassificationAPIServer) writeReplayUnavailableResponse(w http.ResponseWriter) {
+	cfg := s.servingConfig()
+	if cfg == nil {
+		cfg = s.currentConfig()
+	}
+	if cfg != nil && len(cfg.RouterReplayMemoryStores()) > 0 {
+		w.Header().Set("Retry-After", "1")
+		s.writeErrorResponse(w, http.StatusServiceUnavailable, "REPLAY_STARTING", "router replay is starting; retry shortly")
+		return
+	}
+	s.writeErrorResponse(w, http.StatusNotFound, "REPLAY_UNAVAILABLE", "router replay is disabled or unavailable")
 }
 
 func (s *ClassificationAPIServer) canViewReplayDetails(r *http.Request) bool {
