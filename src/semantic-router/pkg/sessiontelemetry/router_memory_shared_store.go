@@ -31,7 +31,7 @@ type RedisRouterSessionStoreConfig struct {
 }
 
 type redisRouterSessionStore struct {
-	client    *redis.Client
+	client    redis.UniversalClient
 	timeout   time.Duration
 	ttl       time.Duration
 	keyPrefix string
@@ -93,6 +93,28 @@ func NewRedisRouterSessionStateStore(
 		ttl:       config.TTL,
 		keyPrefix: prefix,
 	}, nil
+}
+
+// NewRedisRouterSessionStateStoreWithClient creates the state store on a
+// client the caller built, such as one of global.stores.redis, which may
+// follow a Sentinel primary. config's connection fields are not used; the
+// store owns client and closes it.
+func NewRedisRouterSessionStateStoreWithClient(
+	client redis.UniversalClient,
+	config RedisRouterSessionStoreConfig,
+) (RouterSessionStateStore, error) {
+	if client == nil {
+		return nil, fmt.Errorf("redis router session store client is required")
+	}
+	timeout := config.Timeout
+	if timeout <= 0 {
+		timeout = 50 * time.Millisecond
+	}
+	prefix := config.KeyPrefix
+	if prefix == "" {
+		prefix = "vsr:router-session:v1:"
+	}
+	return &redisRouterSessionStore{client: client, timeout: timeout, ttl: config.TTL, keyPrefix: prefix}, nil
 }
 
 // NewRouterSessionStateStoreSlot creates an unpublished, generation-owned
@@ -270,9 +292,8 @@ func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time
 	if mutate {
 		s := globalRouterSessionMemory
 		s.mu.Lock()
-		delete(s.sessions, shared.SessionID)
+		s.replaceSessionLocked(shared)
 		s.mu.Unlock()
-		hydrateRouterSessionSnapshot(shared)
 	}
 	return shared, true
 }
@@ -281,13 +302,20 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if st := s.sessions[snapshot.SessionID]; st != nil &&
+		(st.outcomeWindowSize > 0 || snapshot.OutcomeWindowSize > 0) {
+		return
+	}
+	s.replaceSessionLocked(snapshot)
+}
+
+// replaceSessionLocked sets the session's entry to the snapshot. Open
+// reservations are local only, so no snapshot carries them: the entry's are
+// kept. Callers must hold s.mu.
+func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSnapshot) {
 	var reservations map[uint64]int64
 	var reservedTokens int64
 	if st := s.sessions[snapshot.SessionID]; st != nil {
-		if st.outcomeWindowSize > 0 || snapshot.OutcomeWindowSize > 0 {
-			return
-		}
-		// Open reservations are local only, so no snapshot carries them.
 		reservations, reservedTokens = st.reservations, st.reservedTokens
 	}
 	modelTurns := cloneIntMap(snapshot.ModelTurns)

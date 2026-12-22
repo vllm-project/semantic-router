@@ -1,16 +1,16 @@
 ---
-title: 选择部署
+title: 选择 System One 部署方式
 sidebar_label: 选择部署
 sidebar_position: 1
 description: 在本地运行决策模型、附加你自己运行的运行时，或询问远程 System One API，以及 Router 在加载时检查什么。
 is_mtpe: false
 translation:
-  source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
+  source_commit: "43d360faad176311c796538822ffd9fcafa90ce7"
   source_file: "docs/system-one/deploy/deployments.md"
   outdated: false
 ---
 
-# 选择部署 {#choose-a-deployment}
+# 选择 System One 部署方式 {#choose-a-deployment}
 
 每个 System One 问题都由一个**部署**回答：`global.model_catalog.deployments` 中的一个命名条目，说明由哪个模型回答以及它在哪里运行。部署只需声明一次，然后在使用它的地方引用其名称。
 
@@ -108,10 +108,44 @@ global:
 d3 家族不回答 span，所以这个示例把 `pii` 和 `hallucination` 留在本地 `primary` 部署上。没有这两个绑定，`pii` 规则会以 `span_required` 加载失败。
 :::
 
+### API 缓慢或失败时 {#when-the-api-is-slow-or-failing}
+
+位于共享网关之后的远程 API 往往有较长的延迟尾部：大多数调用在一秒内返回，少数需要数秒。以下三个设置让这段尾部不进入请求延迟，并防止单个 Router 压垮 API。每个 Router 进程按部署分别应用：
+
+```yaml title="config.yaml"
+global:
+  model_catalog:
+    signal_timeout_ms: 3000
+    deployments:
+      d3-remote:
+        provider: systemone
+        endpoint: https://systemone.example.com/v1/systemone
+        model: vllm-sr/d3-ultra
+        schema: vllm-sr/5.0
+        auth: {api_key_env: SYSTEMONE_API_KEY}
+        timeout_ms: 2500
+        hedge_after_ms: 1200
+        max_in_flight: 16
+        breaker: {failures: 3, open_ms: 5000}
+    system:
+      decision_model: {deployment: d3-remote}
+    bindings:
+      pii: primary
+      hallucination: primary
+```
+
+- `hedge_after_ms`：调用在此时长后仍未返回时，再发送一次尝试，取先返回的结果。将其设在 API 的 p95 延迟附近；它必须小于 `timeout_ms`。只有在 `max_in_flight` 尚有余量时才会发送对冲请求。
+- `max_in_flight`：限制单个 Router 对该部署同时进行的调用数（含对冲请求）。超出的调用不会发送：其问题为未知，原因是 `overloaded`，请求随之回退。可用它防止与生产共享该 API 的测试环境挤占生产。
+- `max_in_flight_per_key`：限制单个 Router 对同一凭据同时进行的调用数（含对冲请求），超出的调用同样不发送。对于委托凭据的部署，它是每个调用方自己的密钥（以哈希标识），因此某个调用方的突发请求会立即回退，而不会在 API 端排在自己的密钥后面并挤占其他调用方。对于使用自身单一密钥的部署，它相当于第二个部署级上限。
+- `breaker`：停止调用持续失败的 API。连续 `failures` 次调用失败（超时、传输错误、5xx 或 429；4xx 不算 API 失败）后，在 `open_ms`（默认 5000）再加上最多其一半的随机时长内，调用立即以原因 `breaker_open` 失败，这样同时打开断路器的多个 Router 不会同时探测。之后放行一次探测调用：成功则关闭断路器，失败则再次打开。
+- 用 `global.model_catalog.signal_timeout_ms` 限定整个请求：一个请求的各问题阶段依次执行，每个阶段最长为其 `timeout_ms`，因此将请求预算设在 API 的 p99 附近，以限制请求的等待。
+
+每次回退都会记录：Router Replay 的 `signal_errors` 写明规则及原因（`systemone_timeout`、`systemone_overloaded`、`systemone_breaker_open`），`llm_remote_connector_hedges_total` 统计对冲次数。
+
 ### 认证 {#authentication}
 
 - 密钥来自 `auth.api_key_env` 或 `auth.api_key_file`，绝不来自配置本身，并以 `Authorization: Bearer <key>` 发送。在自己的头中接收密钥的网关设置 `auth.header`，并用 `auth.prefix: ""` 发送不带前缀的密钥。
-- 按用户授权的 API 用 `auth: {credential: delegated}` 代替密钥：每次调用都携带认证器为发起请求的用户签发的凭证（`global.services.authz.delegated_credential`），使用相同的头和前缀。没有凭证的请求在调用前就以 `401` 回答，Router 自己读取列表的请求会被拒绝（此时使用 `capabilities`），并且不会为其他请求保留任何答案。参见[安全加固](../../installation/security-hardening.md#delegate-the-users-credential-to-an-upstream)。
+- 按用户授权的 API 用 `auth: {credential: delegated}` 代替密钥：每次调用都携带认证器为发起请求的用户签发的凭证（`global.services.authz.delegated_credential`），使用相同的头和前缀。没有凭证的请求在调用前就以 `401` 回答，Router 自己读取列表的请求会被拒绝（此时使用 `capabilities`），并且不会为其他请求保留任何答案。参见[安全加固](../../installation/security-hardening#delegate-the-users-credential-to-an-upstream)。
 
 ## Router 在加载时检查什么 {#what-the-router-checks-at-load}
 

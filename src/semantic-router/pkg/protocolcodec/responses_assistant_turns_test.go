@@ -64,8 +64,10 @@ func TestResponsesStepBecomesOneMessagesAssistantTurn(t *testing.T) {
 	for _, block := range wire.Messages[1].Content {
 		blocks = append(blocks, block.Type)
 	}
+	// The step's reasoning carries no Anthropic signature, so Messages does
+	// not get it back.
 	if len(wire.Messages) < 3 || wire.Messages[1].Role != "assistant" || wire.Messages[2].Role != "user" ||
-		len(blocks) != 4 || blocks[0] != "thinking" || blocks[1] != "text" || blocks[2] != "tool_use" || blocks[3] != "tool_use" {
+		len(blocks) != 3 || blocks[0] != "text" || blocks[1] != "tool_use" || blocks[2] != "tool_use" {
 		t.Fatalf("the step was not one assistant turn: roles %v, assistant blocks %v", roles, blocks)
 	}
 }

@@ -53,7 +53,7 @@ func (s *ClassificationAPIServer) handleConfigPlan(
 		return
 	}
 	paths := resolveConfigPersistencePaths(s.configPath)
-	candidate, current, ok := s.prepareRouterConfigMutationPayload(w, doc, paths.sourcePath, req.Mode)
+	candidate, current, _, ok := s.prepareRouterConfigMutationPayload(w, doc, paths.sourcePath, req.Mode)
 	if !ok {
 		return
 	}

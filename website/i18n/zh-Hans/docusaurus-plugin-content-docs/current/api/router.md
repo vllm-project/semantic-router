@@ -1,4 +1,6 @@
 ---
+title: 路由器接口
+description: Router 的推理 API：它在 listener 上提供的 OpenAI 与 Anthropic 端点、各自接受和返回的内容，以及错误。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
@@ -33,11 +35,13 @@ translation:
 | `POST` | `/v1/systemone`、`/v1/decisions` | 原生 System One | 独立监听器上的直接决策模型或显式发布的原生配方 |
 | `GET` | `/v1/systemone/models` | 原生模型发现 | 列出该监听器发布的 System One 模型 |
 
+模型发现返回调用者可见的模型。没有可见模型时，OpenAI 格式的响应返回 `200` 和 `data: []`。目录响应带有 `Cache-Control: no-store`。
+
 `GET /v1/responses/{id}/input_items` 会把非空的存储 `instructions` 作为一个 system 消息条目，放在存储的输入条目之前。对于未改变的存储响应，重复读取时条目 ID、`first_id` 和 `last_id` 保持稳定。
 
 Engine 模式在关闭配方路由的情况下提供原生 System One 路径。在 `apis` 中列出 `systemone` 的监听器（`listeners[].apis.systemone`，可选择带上 `models`）提供原生 API；LLM API 的 `models` 不授予原生访问权限。所有 API 都使用监听器的 API 密钥，`apis.systemone.schema` 设置监听器使用的 System One schema（默认为 `vllm-sr/5.0`，或 `vllm-sr/4.0`）；参见 [System One schema](../system-one/use/schemas.md)。请求示例参见[模型运行时快速开始](../model-runtime/get-started/quickstart.md)。
 
-System One 路径可以读取经过一层 gzip 或 zstd 压缩的请求体（其他任何编码返回 `415` 和 `unsupported_media_type`），以及图像部分作为请求 `assets` 的 `multipart/form-data` 请求体。Router 在读取请求之前先解码它们，并把 JSON 请求（每个部分的图像以 `data_base64` 形式）转发给模型。在 `/v1/systemone` 上，含有失败问题的请求会整体以 `question_failed` 作答，带有该问题的 `question_error`、固定的 `reason` 和 ID（在批量请求中还带有其条目作为 `state`），而 `/v1/decisions` 会就地回答每个问题。监听器未发布的模型返回 `403` `model_not_allowed`，并列出它发布的模型。关于 assets、Box、track 和长上下文，参见 [System One 兼容性](../model-runtime/reference/http-api.md#system-one-compatibility)。
+System One 路径可以读取经过一层 gzip 或 zstd 压缩的请求体（其他任何编码返回 `415` 和 `unsupported_media_type`），以及图像部分作为请求 `assets` 的 `multipart/form-data` 请求体。Router 在读取请求之前先解码它们，并把 JSON 请求（每个部分的图像以 `data_base64` 形式）转发给模型。在 `/v1/systemone` 上，含有失败问题的请求会整体以 `question_failed` 作答，带有该问题的 `question_error`、固定的 `reason` 和 ID（在批量请求中还带有其条目作为 `state`），而 `/v1/decisions` 会就地回答每个问题。请求的模型超出监听器的授权范围时，返回 `403` `model_not_allowed`，并列出调用者可见的模型名称（如有）。关于 assets、Box、track 和长上下文，参见 [System One 兼容性](../model-runtime/reference/http-api.md#system-one-compatibility)。
 
 ### 路由 System One 请求 {#route-a-system-one-request}
 
@@ -97,7 +101,7 @@ Auto 执行按配置的算法、阶段和模型导出 `sr_systemone_stage_total`
 - 在一个发布线内，它只通过新增来变化：新的可选请求字段、新的响应字段和新的错误码，每一项都会连同其 HTTP 状态一起记录在文档中。
 - 删除或改变含义会在生效前至少提前一个版本在发布说明中公布。
 
-Router 在模型读取请求的 `options` 之前，会按这个 API 检查它们。选项包括 `deadline_ms`（大于 0 的数字）、`long_context`（`true` 或 `false`）、`max_tokens`（至少为 1 的整数）和 `return_meta`（`true` 或 `false`）；`null` 表示不设置。其他任何选项，或其他类型的值，都会返回 `400` 和 `invalid_request`，消息中会指出它。Router 直接发给其模型的请求会等待回答 30 秒，或者在其 `deadline_ms` 更长时等待 `deadline_ms`，最长为监听器的 `apis.systemone.max_deadline_ms`（默认 600000，即 10 分钟）；不带 `deadline_ms` 的 `long_context` 请求会等待整个上限。`options.profile` 已在 [#5071](https://github.com/vllm-project/semantic-router/pull/5071) 中移除：请求按其部署的[引擎参数](../model-runtime/deploy/engine-args.md)运行，`meta` 报告 `dtype` 和 `numerics`，而不是 `profile`。
+Router 在模型读取请求的 `options` 之前，会按这个 API 检查它们。选项包括 `deadline_ms`（大于 0 的数字）、`long_context`（`true` 或 `false`）、`max_tokens`（至少为 1 的整数）和 `return_meta`（`true` 或 `false`）；`null` 表示不设置。其他任何选项，或其他类型的值，都会返回 `400` 和 `invalid_request`，消息中会指出它。Router 直接发给其模型的请求会等待回答 30 秒，或者在其 `deadline_ms` 更长时等待 `deadline_ms`，最长为监听器的 `apis.systemone.max_deadline_ms`（默认 600000，即 10 分钟）；不带 `deadline_ms` 的 `long_context` 请求会等待整个上限。Router 不再接受 `options.profile`：请求按其部署的[引擎参数](../model-runtime/deploy/engine-args.md)运行，`meta` 报告 `dtype` 和 `numerics`，而不是 `profile`。
 
 Router 调用的模型运行时 HTTP API 只属于一个版本，不做这样的承诺。Router 只接受恰好提供其契约版本的运行时；参见[连接你自己运行的运行时](../model-runtime/deploy/connect-the-router.md#attach-to-a-runtime-you-run)。
 
@@ -355,7 +359,7 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 | `GET` | `/api/v1/observability/replays/run?session_id=...` | 以其 agent 和调用构成的树读取一次 agent 运行 |
 | `GET` | `/api/v1/observability/replays/models` | 列出配置的模型，以及 Dashboard **Requests** 页面为每个模型显示的标签，任意两个都不相同 |
 
-运行列表接受列表的过滤条件、`limit` 和 `offset`；一次运行会读取其会话的每个配方。两种响应参见 [Agent 运行](../tutorials/plugin/router-replay)，标签参见[模型标签](../tutorials/plugin/router-replay)。
+运行列表接受列表的过滤条件、`limit` 和 `offset`，并读取一个时间窗口：`since` 是从现在往回的窗口（`24h`、`90m`、`7d`，最长到保留期限），或一个 RFC 3339 时间，按分钟读作回溯到该时间的窗口；默认为 `24h`。每次响应都来自该窗口最近一次完成的扫描，扫描超过 30 秒后 Router 会在后台刷新，因此只有在还没有人读过该窗口时，读取才需要等待；`refreshed_at` 表示该次扫描完成的时间，`since` 表示其窗口的起点。一次运行会读取其会话的每个配方，并来自 Router 对该会话最近一次的读取，以同样方式刷新，带有自己的 `refreshed_at`。对每次调用的工具轨迹，运行只读取该调用为对话新增的部分，因此长会话的运行也能很快读取。两种响应参见 [Agent 运行](../tutorials/plugin/router-replay)，标签参见[模型标签](../tutorials/plugin/router-replay)。
 
 列表和聚合请求接受 `recipe`、`decision`、`model`、`session_id`、`turn_id`、`cache_status` 和 `search` 等过滤条件，对于 agent 审批评审，还接受 `request_kind=codex_approval_review`、`review_status`、`review_outcome` 和 `review_risk`。`turn_id` 匹配记录的 `turn_id` 或 `parent_turn_id`：即一个 Codex 轮次发出的调用，以及它启动的审批评审和子代理调用。`has_session=true` 保留属于某个会话的记录，即运行列表合并为 agent 运行的那些记录，因此合计值可以恰好涵盖会话视图列出的内容。`since` 保留时间等于或晚于某个 RFC 3339 时间戳（例如 `2026-11-15T15:00:00Z`，偏移量中的 `+` 请写作 `%2B`）的记录，因此列表和聚合覆盖同一个时间窗口；[`vllm-sr usage`](../tutorials/plugin/router-replay) 就是这样读取两者的。分页使用 `limit` 和 `offset`；`limit` 上限为 100。`showDetails=true` 会请求较大的正文字段，因此只在需要这些字段时使用。评审记录和聚合中的 `reviews` 摘要，参见 [Agent 审批评审](../tutorials/plugin/router-replay)。
 

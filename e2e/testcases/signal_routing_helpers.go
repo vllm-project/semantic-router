@@ -19,12 +19,14 @@ import (
 // either matches a configured rule on that request or it doesn't. A case
 // carries either Query (a single user prompt) or Messages (a full message
 // array, for signals that read message-envelope facts like role counts,
-// e.g. conversation) - never both.
+// e.g. conversation) - never both. Headers, when set, go with the request, for
+// signals that read caller headers (e.g. agent).
 type SignalRoutingCase struct {
 	Name                  string              `json:"name"`
 	Description           string              `json:"description"`
 	Query                 string              `json:"query,omitempty"`
 	Messages              []map[string]string `json:"messages,omitempty"`
+	Headers               map[string]string   `json:"headers,omitempty"`
 	ExpectedDecision      string              `json:"expected_decision"`
 	ExpectedMatchedSignal string              `json:"expected_matched_signal"`
 	ShouldMatch           bool                `json:"should_match"`
@@ -149,11 +151,11 @@ func testSingleSignalRouting(ctx context.Context, testCase SignalRoutingCase, lo
 	}
 	var response *localChatCompletionResponse
 	var err error
-	if len(testCase.Messages) > 0 {
-		response, err = sendLocalChatConversation(ctx, localPort, entrypoint, testCase.Messages, 30*time.Second)
-	} else {
-		response, err = sendLocalChatCompletion(ctx, localPort, entrypoint, testCase.Query, 30*time.Second)
+	messages := testCase.Messages
+	if len(messages) == 0 {
+		messages = []map[string]string{{"role": "user", "content": testCase.Query}}
 	}
+	response, err = sendLocalChatConversationWithHeaders(ctx, localPort, entrypoint, messages, testCase.Headers, 30*time.Second)
 	if err != nil {
 		result.Error = err.Error()
 		return result

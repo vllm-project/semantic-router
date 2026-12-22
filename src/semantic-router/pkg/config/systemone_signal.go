@@ -125,11 +125,12 @@ type SystemOneInput struct {
 	Context bool `yaml:"context,omitempty"`
 	// ToolResults adds the request's tool results.
 	ToolResults bool `yaml:"tool_results,omitempty"`
-	// MaxStateBytes caps, tail-first, each conversation-sized part the rule
-	// reads - tool results, previous turns, the current turn - so the state
-	// stays within the answering deployment's question budget. 0, the
-	// default, keeps every part whole; a rule that must scan a part in full,
-	// such as a safety span scan, should not set it.
+	// MaxStateBytes caps each conversation-sized part the rule reads, so the
+	// state stays within the answering deployment's question budget: tool
+	// results and previous turns keep their tail, and the current turn its
+	// head and its tail, where a long turn's instruction and question sit. 0,
+	// the default, keeps every part whole; a rule that must scan a part in
+	// full, such as a safety span scan, should not set it.
 	MaxStateBytes int `yaml:"max_state_bytes,omitempty"`
 	// Request false leaves the current user turn out, so a request-stage rule
 	// reads only the earlier user turns or the tool results it names, and is
@@ -152,6 +153,23 @@ type SystemOneInput struct {
 	// deployments that take only text states. A text state never carries
 	// tool results; a state of the current turn alone is that turn's text.
 	Render string `yaml:"render,omitempty" jsonschema:"enum=parts,enum=text"`
+	// SessionMemory adds what the Router remembers of the session's tasks
+	// (segment): a line for the open task and for up to three earlier ones,
+	// each with its labels and, while the conversation still holds it, the
+	// first sentence of its opening instruction. It needs
+	// global.router.learning.protection.session_policy; a session the Router
+	// remembers nothing of yet adds nothing.
+	SessionMemory string `yaml:"session_memory,omitempty" jsonschema:"enum=segment"`
+}
+
+// SystemOneSessionMemorySegment is the session_memory input that reads the
+// session's tasks.
+const SystemOneSessionMemorySegment = "segment"
+
+// ReadsSessionMemory reports whether a rule reads the session's routing
+// memory.
+func (i SystemOneInput) ReadsSessionMemory() bool {
+	return i.SessionMemory == SystemOneSessionMemorySegment
 }
 
 // ReadsRequest reports whether a rule reads the current user turn.

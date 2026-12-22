@@ -193,8 +193,9 @@ func providerDuration(modelName, field, value string, zeroOK bool) (time.Duratio
 
 // reliabilityDuration parses the optional reliability duration at path.
 // Empty is zero; zeroOK admits an explicit 0 that disables the timeout.
+// A whitespace-only value is refused, as the CLI refuses it.
 func reliabilityDuration(path, value string, zeroOK bool) (time.Duration, error) {
-	if strings.TrimSpace(value) == "" {
+	if value == "" {
 		return 0, nil
 	}
 	d, err := time.ParseDuration(strings.TrimSpace(value))
@@ -220,16 +221,8 @@ func validateProviderOutlierDetection(
 			modelName,
 		)
 	}
-	if reliability.BaseEjectionTime != "" {
-		if _, err := time.ParseDuration(reliability.BaseEjectionTime); err != nil {
-			return fmt.Errorf(
-				"providers.models[%s].reliability.base_ejection_time is invalid: %w",
-				modelName,
-				err,
-			)
-		}
-	}
-	return nil
+	_, err := providerDuration(modelName, "base_ejection_time", reliability.BaseEjectionTime, false)
+	return err
 }
 
 func validateProviderHealthCheck(
@@ -243,20 +236,12 @@ func validateProviderHealthCheck(
 			modelName,
 		)
 	}
-	for field, value := range map[string]string{
-		"health_check_interval": reliability.HealthCheckInterval,
-		"health_check_timeout":  reliability.HealthCheckTimeout,
+	for _, field := range []struct{ name, value string }{
+		{"health_check_interval", reliability.HealthCheckInterval},
+		{"health_check_timeout", reliability.HealthCheckTimeout},
 	} {
-		if value == "" {
-			continue
-		}
-		if _, err := time.ParseDuration(value); err != nil {
-			return fmt.Errorf(
-				"providers.models[%s].reliability.%s is invalid: %w",
-				modelName,
-				field,
-				err,
-			)
+		if _, err := providerDuration(modelName, field.name, field.value, false); err != nil {
+			return err
 		}
 	}
 	return nil

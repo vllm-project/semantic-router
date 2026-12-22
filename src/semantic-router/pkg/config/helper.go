@@ -188,6 +188,17 @@ func (c *RouterConfig) GetModelAPIFormat(modelName string) string {
 	return APIFormatChatCompletions
 }
 
+// ModelPublisher is the publisher of the model card named modelName, such as
+// Anthropic or OpenAI; empty when the card names none or there is no such
+// card. An adapter's publisher is its base model's, read by the base's name:
+// adapter names are not unique across model cards.
+func (c *RouterConfig) ModelPublisher(modelName string) string {
+	if c == nil || c.ModelConfig == nil {
+		return ""
+	}
+	return c.ModelConfig[modelName].Publisher
+}
+
 // GetModelAccessKey returns the access key for the given model.
 func (c *RouterConfig) GetModelAccessKey(modelName string) string {
 	return c.GetModelAccessKeyForProvider(modelName, "")

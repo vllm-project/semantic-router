@@ -191,3 +191,13 @@ func TestSettingsHandlerReportsResolvedSetupModeNotTheLegacyFlag(t *testing.T) {
 		}
 	})
 }
+
+// The pages word their copy after the gateway: a standalone Router has no Envoy.
+func TestSettingsHandlerReportsTheGateway(t *testing.T) {
+	for gateway, want := range map[string]string{"standalone": "standalone", "extproc": "envoy", "": "envoy"} {
+		t.Setenv("VLLM_SR_GATEWAY", gateway)
+		if got := requestSettings(t, &config.Config{}, adminSettingsAuthContext("settings-admin")).Gateway; got != want {
+			t.Errorf("VLLM_SR_GATEWAY=%q: gateway = %q, want %q", gateway, got, want)
+		}
+	}
+}

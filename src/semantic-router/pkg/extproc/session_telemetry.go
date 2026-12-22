@@ -40,9 +40,36 @@ func (r *OpenAIRouter) sessionTurnPricing(model string) sessiontelemetry.TurnPri
 	}
 }
 
+// routerPromptCacheModels keeps the model that last served each
+// prompt_cache_key, so cache affinity holds on whichever Router serves the
+// key's next request.
+var routerPromptCacheModels = newSessionMemo("prompt-cache-models", sessionMemoLimit, sessionMemoBytes)
+
+// promptCacheModelTTL outlives the longest provider prompt cache.
+const promptCacheModelTTL = time.Hour
+
 func recordSessionLastModel(ctx *RequestContext) {
+	if ctx.hostedToolExecution != nil {
+		return // A hosted tool executor serves one call, not the session.
+	}
+	// An empty path is the primary upstream reply. Even blocked fallbacks
+	// can report usage, so only recordServedFallback can switch models.
+	if thread := ctx.responseThread; thread != nil && ctx.ResponsePath == "" {
+		thread.served(ctx.backendModelForCandidate(ctx.RequestModel), time.Now())
+	}
 	sessiontelemetry.RecordLastModel(routingSessionStateKey(ctx), ctx.RequestModel)
-	sessiontelemetry.RecordLastModel(promptCacheKeyStateKey(ctx), ctx.RequestModel)
+	// A response-cache hit makes no provider call, so it must not refresh
+	// provider cache affinity. Leave the prompt_cache_key's last model and the
+	// warm set as the last real call left them, otherwise the next selection is
+	// biased toward a model that only answered from cache.
+	if ctx.VSRCacheHit {
+		return
+	}
+	key := promptCacheKeyStateKey(ctx)
+	sessiontelemetry.RecordLastModel(key, ctx.RequestModel)
+	if key != "" && ctx.RequestModel != "" {
+		routerPromptCacheModels.put(sessionMemoKey{id: key}, ctx.RequestModel, "", promptCacheModelTTL, time.Now())
+	}
 }
 
 func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) {
@@ -64,6 +91,7 @@ func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing 
 	// Routing ownership follows the dispatch identity; protocol telemetry keeps
 	// its own Chat fingerprint or Responses lineage without creating an owner.
 	recordRouterSessionUsageFromContext(ctx, usage, pricing, accounting)
+	recordRoutingMemoryUsage(ctx, usage, sessionTurnCost(usage, pricing))
 
 	domain := consts.UnknownLabel
 	if ctx.VSRSelectedCategory != "" {
@@ -119,11 +147,13 @@ func promptCacheKeyStateKey(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil || requestBypassesRouting(ctx) {
 		return ""
 	}
-	return sessiontelemetry.RoutingSessionKey(ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
+	return sessionKey(ctx, ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
 }
 
 // promptCacheKeyModel returns the model that last served this request's
-// prompt_cache_key. A preview reads its snapshot and leaves the live store alone.
+// prompt_cache_key, on whichever Router: the shared state store's, which every
+// response writes, before this Router's own, which only its own responses
+// write. A preview reads its snapshot and leaves the live store alone.
 func promptCacheKeyModel(ctx *RequestContext) string {
 	key := promptCacheKeyStateKey(ctx)
 	if key == "" {
@@ -132,8 +162,41 @@ func promptCacheKeyModel(ctx *RequestContext) string {
 	if ctx.learningPreview != nil {
 		return ctx.learningPreview.lastModel(key).Model
 	}
+	if entry, ok := routerPromptCacheModels.getStored(sessionMemoKey{id: key}, promptCacheModelTTL, time.Now()); ok && entry.value != "" {
+		return entry.value
+	}
 	model, _ := sessiontelemetry.GetLastModel(key)
 	return model
+}
+
+// warmModels returns every model that served the request's session or its
+// prompt_cache_key within the cache TTL, with the shorter idle age where both
+// know a model.
+func warmModels(ctx *RequestContext) map[string]time.Duration {
+	if ctx == nil {
+		return nil
+	}
+	var out map[string]time.Duration
+	for _, key := range []string{routingSessionStateKey(ctx), promptCacheKeyStateKey(ctx)} {
+		if key == "" {
+			continue
+		}
+		var warm map[string]time.Duration
+		if ctx.learningPreview != nil {
+			warm = ctx.learningPreview.warmModels(key)
+		} else {
+			warm = sessiontelemetry.GetWarmModels(key, time.Time{})
+		}
+		for model, idle := range warm {
+			if out == nil {
+				out = make(map[string]time.Duration, len(warm))
+			}
+			if prev, ok := out[model]; !ok || idle < prev {
+				out[model] = idle
+			}
+		}
+	}
+	return out
 }
 
 func recordRouterSessionUsageFromContext(

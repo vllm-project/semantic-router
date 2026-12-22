@@ -44,6 +44,8 @@ const (
 	PermFeedbackSubmit    = "feedback.submit"
 	PermReplayRead        = "replay.read"
 	PermInferenceRun      = "inference.run"
+	// PermPlaygroundProtected lets an admin use server-held client keys for chat.
+	PermPlaygroundProtected = "playground.protected.run"
 	// PermRequestContentRead lets a principal see what requests carried:
 	// prompts, responses, tool arguments and results, and log or trace lines
 	// that may quote them. Without it every API answers with that text removed
@@ -56,7 +58,7 @@ const (
 )
 
 var DefaultRolePermissions = map[string][]string{
-	RoleAdmin:  {PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview},
+	RoleAdmin:  {PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermPlaygroundProtected, PermRequestContentRead, PermRoutingPreview},
 	RoleWrite:  {PermSessionRead, PermConfigRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview},
 	RoleRead:   {PermSessionRead, PermConfigRead, PermEvalRead, PermTopologyRead, PermMcpRead, PermToolsUse, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRoutingPreview},
 	RoleViewer: {PermSessionRead, PermConfigRead, PermTopologyRead, PermReplayRead, PermRoutingPreview},
@@ -75,7 +77,7 @@ var AllPermissions = []string{
 	PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy,
 	PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead,
 	PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline,
-	PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview,
+	PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermPlaygroundProtected, PermRequestContentRead, PermRoutingPreview,
 }
 
 // ErrInvalidRole is returned by normalizeRole when the supplied role string is
