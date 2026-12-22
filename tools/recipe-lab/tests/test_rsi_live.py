@@ -559,6 +559,71 @@ def test_a_validate_pass_alone_is_not_feasible():
         ),
     ]
     assert feasible_best([c], vs, goal) is None
+    # a shadow tier that could not tell still measured 30 % of 5xx
+    clean = {"quality": 0.9, "cost": 0.1, "error_rate": 0.0, "improvement": 1.0}
+
+    def with_shadow(error_rate):
+        return [
+            Verdict(
+                id="v5",
+                candidate_id="c1",
+                tier="replay",
+                result=VerdictResult.PASS,
+                metrics=clean,
+            ),
+            Verdict(
+                id="v6",
+                candidate_id="c1",
+                tier="shadow",
+                result=VerdictResult.INCONCLUSIVE,
+                metrics={**clean, "error_rate": error_rate},
+            ),
+        ]
+
+    assert feasible_best([c], with_shadow(0.30), goal) is None
+    assert feasible_best([c], with_shadow(0.01), goal) is not None
+
+
+def test_a_costless_5xx_counts_as_a_failed_case():
+    """The Router prices no 5xx (it has no usage), so a 502 record carries no
+    actual_cost and no outcome; it is still a failed case of the served model."""
+    from recipe_lab.rsi.evolve.objective import summarize
+    from recipe_lab.rsi.realdata.backend import RouterBenchBackend
+
+    recs = []
+    for i in range(400):
+        rec = {
+            "id": f"r{i}",
+            "decision": "default",
+            "selected_model": "cheap",
+            "duration_ms": 1200,
+            "signals": {"domain": ["math"]},
+        }
+        if i % 5 == 0:
+            rec["response_status"] = 502
+        else:
+            rec |= {
+                "response_status": 200,
+                "actual_cost": 0.001,
+                "outcomes": [
+                    {"target": "model", "target_ref": "cheap", "verdict": "good_fit"}
+                ],
+            }
+        recs.append(rec)
+    items = [it for r in recs for it in record_items(r)]
+    assert len(items) == 400
+    assert sum(it["error"] for it in items) == 80
+    uni = build_records_universe(items, ["cheap"])
+    backend = RouterBenchBackend(uni, n_calib=60, n_dev=60, n_live=60)
+    doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "default", "modelRefs": [{"model": "cheap"}]}],
+            }
+        ]
+    }
+    assert 0.1 < summarize(backend.run(doc, "dev"))["error_rate"] < 0.3
 
 
 def test_replay_carries_the_served_models_latency_and_errors():

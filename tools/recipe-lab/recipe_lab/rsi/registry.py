@@ -277,10 +277,11 @@ def feasible_best(
         if measured is None:
             continue
         metrics = dict(measured.metrics)
-        # the worst error rate any tier measured, since a later tier (a live
-        # canary) may not measure one at all
+        # the worst error rate any tier measured, an INCONCLUSIVE one too,
+        # since a later tier (a live canary) may not measure one at all
         worst = max(
-            float(v.metrics.get("error_rate", 0.0)) for v in passed if v.metrics
+            (float(v.metrics.get("error_rate", 0.0)) for v in vs if v.metrics),
+            default=0.0,
         )
         if worst > goal.max_error_rate:
             continue
