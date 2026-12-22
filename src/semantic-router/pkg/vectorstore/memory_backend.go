@@ -250,10 +250,8 @@ func (m *MemoryBackend) HybridSearch(
 		return nil, fmt.Errorf("collection not found: %s", vectorStoreID)
 	}
 
-	if config == nil {
-		config = &HybridSearchConfig{}
-	}
-	config.applyDefaults()
+	resolved := resolvedHybridSearchConfig(config)
+	config = &resolved
 
 	fileIDs := filterFileIDs(filter)
 
