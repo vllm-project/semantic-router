@@ -17,14 +17,18 @@ from cli.estimate.predictor import (
 )
 
 
-def load_jsonl(path: Path) -> list[dict]:
+def load_jsonl_raw(path: Path) -> list[dict]:
     rows = []
     with path.open(encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
             if line:
                 rows.append(json.loads(line))
-    return prepare_llm(rows)
+    return rows
+
+
+def load_jsonl(path: Path) -> list[dict]:
+    return prepare_llm(load_jsonl_raw(path))
 
 
 def prepare_llm(rows: list[dict]) -> list[dict]:
@@ -168,6 +172,49 @@ def evaluate_tool_time(rows: list[dict]) -> dict:
             "global_median": _score(actual, [global_med] * len(test)),
             "histgbm_log": _score(actual, pred),
         },
+    }
+
+
+def _llm_ok(row: dict) -> bool:
+    return row.get("completion_tokens") is not None and row.get("session_id")
+
+
+def evaluate_plugin_harness(llm_rows: list[dict], tool_rows: list[dict] | None = None) -> dict:
+    """Holdout check that the same estimator can use one plugin-backed harness."""
+    llm_rows = prepare_llm([row for row in llm_rows if _llm_ok(row)])
+    tool_rows = [
+        row
+        for row in (tool_rows or [])
+        if row.get("exec_ms") is not None and row.get("session_id")
+    ]
+    length = evaluate_length(llm_rows)
+    timed = [row for row in llm_rows if row.get("duration_ms") is not None]
+    time_report = None
+    if timed:
+        train, test = session_split(timed)
+        estimator = ObserveEstimator().fit(train, [])
+        actual = [float(row["duration_ms"]) for row in test]
+        pred = [float(estimator.predict(row)["llm_ms"] or 0.0) for row in test]
+        global_med = float(median(float(row["duration_ms"]) for row in train)) if train else 0.0
+        time_report = {
+            "n_train": len(train),
+            "n_test": len(test),
+            "methods": {
+                "global_median": _score(actual, [global_med] * len(test)),
+                "histgbm_log": _score(actual, pred),
+            },
+        }
+    tools = evaluate_tool_time(tool_rows) if tool_rows else None
+    harnesses = sorted({str(row.get("harness") or "") for row in llm_rows})
+    return {
+        "mode": "observe",
+        "harnesses": harnesses,
+        "n_llm": len(llm_rows),
+        "n_tool": len(tool_rows),
+        "length": length,
+        "llm_time": time_report,
+        "tool_time": tools,
+        "enough_for_apply": False,
     }
 
 

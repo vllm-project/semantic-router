@@ -97,8 +97,17 @@ def tool_label_from_plugin_event(batch: dict, event: dict) -> dict:
     }
 
 
+def plugin_batch(record: dict) -> dict:
+    """Accept a plugin POST body, or a collector line that wraps that body."""
+    body = record.get("body")
+    if isinstance(body, dict) and ("events" in body or "session_id" in body):
+        return body
+    return record
+
+
 def labels_from_plugin_batch(batch: dict) -> list[dict]:
     """Tool labels from one plugin POST body. Empty when the batch has no events."""
+    batch = plugin_batch(batch)
     _reject_private_fields(batch)
     events = batch.get("events") or []
     labels = []

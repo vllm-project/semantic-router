@@ -7,7 +7,7 @@ from pathlib import Path
 
 import click
 
-from cli.estimate.eval_open import evaluate_open_data
+from cli.estimate.eval_open import evaluate_open_data, evaluate_plugin_harness, load_jsonl_raw
 from cli.estimate.labels import acquire_labels
 
 
@@ -25,7 +25,11 @@ def estimate() -> None:
 
 
 @estimate.command("labels")
-@click.option("--replay", type=click.Path(path_type=Path, exists=True), help="Replay records JSON or JSONL.")
+@click.option(
+    "--replay",
+    type=click.Path(path_type=Path, exists=True),
+    help="Replay records JSON or JSONL.",
+)
 @click.option(
     "--plugin-events",
     type=click.Path(path_type=Path, exists=True),
@@ -63,6 +67,49 @@ def labels(replay: Path | None, plugin_events: Path | None, as_json: bool) -> No
 def eval_open(lmcache: Path, tracelab: Path, tracelab_tools: Path | None, out: Path | None) -> None:
     """Evaluate observe estimates on the two open agent traces."""
     report = evaluate_open_data(lmcache, tracelab, tracelab_tools)
+    text = json.dumps(report, ensure_ascii=False, indent=2)
+    if out is not None:
+        out.write_text(text + "\n", encoding="utf-8")
+    click.echo(text)
+
+
+@estimate.command("eval-plugin")
+@click.option(
+    "--llm",
+    "llm_paths",
+    multiple=True,
+    type=click.Path(path_type=Path, exists=True),
+    required=True,
+)
+@click.option(
+    "--tools",
+    "tool_paths",
+    multiple=True,
+    type=click.Path(path_type=Path, exists=True),
+)
+@click.option("--plugin-events", type=click.Path(path_type=Path, exists=True))
+@click.option("--out", type=click.Path(path_type=Path), help="Write the report JSON here.")
+def eval_plugin(
+    llm_paths: tuple[Path, ...],
+    tool_paths: tuple[Path, ...],
+    plugin_events: Path | None,
+    out: Path | None,
+) -> None:
+    """Check the estimator on plugin-backed Codex or Claude Code traces."""
+    llm_rows = []
+    tool_rows = []
+    for path in llm_paths:
+        llm_rows.extend(load_jsonl_raw(path))
+    for path in tool_paths:
+        tool_rows.extend(load_jsonl_raw(path))
+    report = evaluate_plugin_harness(llm_rows, tool_rows)
+    if plugin_events is not None:
+        labels = acquire_labels([], _load_json(plugin_events))
+        report["plugin_labels"] = {
+            "plugin_tool_labels": labels["plugin_tool_labels"],
+            "plugin_timed_tool_labels": labels["plugin_timed_tool_labels"],
+            "harnesses": sorted({row.get("harness") for row in labels["tool"] if row.get("harness")}),
+        }
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if out is not None:
         out.write_text(text + "\n", encoding="utf-8")

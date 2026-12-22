@@ -65,13 +65,27 @@ def _llm_rows(n: int = 40) -> list[dict]:
 
 
 def test_plugin_batches_yield_tool_labels_without_private_fields():
-    labels = labels_from_plugin_batch(CODEX_BATCH) + labels_from_plugin_batch(CLAUDE_BATCH)
+    labels = labels_from_plugin_batch(CODEX_BATCH) + labels_from_plugin_batch(
+        CLAUDE_BATCH
+    )
     assert [row["exec_ms"] for row in labels] == [1250.0, 80.0]
     assert labels[0]["harness"] == "codex"
     assert labels[1]["harness"] == "claude"
     dumped = json.dumps(labels)
     assert "command" not in dumped
     assert "tool_input" not in dumped
+
+
+def test_collector_wrapped_plugin_events_are_accepted():
+    wrapped = {
+        "received_at": "2026-12-22T12:00:02.000Z",
+        "path": "/api/v1/observability/tool-events",
+        "body": CODEX_BATCH,
+    }
+    labels = labels_from_plugin_batch(wrapped)
+    assert len(labels) == 1
+    assert labels[0]["exec_ms"] == 1250.0
+    assert labels[0]["harness"] == "codex"
 
 
 def test_plugin_labels_reject_tool_input_or_output():
