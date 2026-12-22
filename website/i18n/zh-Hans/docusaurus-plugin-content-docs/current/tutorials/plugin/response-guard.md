@@ -113,4 +113,4 @@ Router Replay 用 `stream: buffered` 或 `stream: unbuffered` 记录流式回答
 
 只有工具调用的回答没有可写入说明的文本块。配置 `annotate` 和 `details: true` 时，路由器通过 `x-vsr-warnings` 返回警告，并跳过缓存写入。
 
-修改守卫配置或升级守卫的评估逻辑会为该决策启用新的缓存分区，包括工具调用参数检查、每个选项的助手输出覆盖策略和依据上下文的覆盖策略。修改守卫读取的信号（例如越狱规则的 `predicate`）时，请在该决策的 `response_cache` 配置中为 `revision.policy_revision` 设置新值。见[配合响应守卫](./response-cache.md#with-a-response-guard)。
+修改守卫配置或升级守卫的评估逻辑会为该决策启用新的缓存分区，包括工具调用参数检查、读取每个选项，以及助手输出和依据上下文的覆盖策略。修改守卫读取的信号（例如越狱规则的 `predicate`）时，请在该决策的 `response_cache` 配置中为 `revision.policy_revision` 设置新值。见[配合响应守卫](./response-cache.md#with-a-response-guard)。

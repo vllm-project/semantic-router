@@ -229,8 +229,8 @@ and `details: true`, the router delivers the warning in `x-vsr-warnings` and
 skips the cache write.
 
 Changing the guard or upgrading its evaluation starts the decision's cache fresh.
-This applies to changes in tool-call argument inspection, per-choice assistant
-output coverage, and grounding coverage. After changing a signal the guard reads, such
+This applies to changes in tool-call argument inspection, reading every
+choice, and coverage of assistant output and grounding. After changing a signal the guard reads, such
 as a jailbreak rule's `predicate`, set a new `revision.policy_revision` in the
 decision's `response_cache` configuration.
 See [With a response guard](./response-cache.md#with-a-response-guard).

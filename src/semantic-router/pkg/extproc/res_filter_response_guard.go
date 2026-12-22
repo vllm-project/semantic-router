@@ -93,7 +93,7 @@ func (r *OpenAIRouter) readResponseGuard(ctx *RequestContext, guard *config.Resp
 	run := &responseGuardRun{}
 	classifier := r.classifierForRequest(ctx)
 	if classifier != nil {
-		input := ctx.responseInput(answer.AssistantText(nil), answer.AssistantTextIncomplete())
+		input := ctx.responseInput(semanticAssistantContent(answer), answer.AssistantTextIncomplete())
 		run.conditions = classifier.NewResponseConditions(selectionRequestContext(ctx), ctx.RoutedSignals, input)
 	}
 	cfg := classifierConfig(classifier)
