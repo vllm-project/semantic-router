@@ -20,6 +20,7 @@ importing the other's internals.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -61,12 +62,40 @@ class Vela3Item:
     sequence: EncoderSequence
     call: Call
     ids: list[int] = field(init=False)
+    cache_key: str | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.ids = self.sequence.ids
 
 
 Output = tuple[list["NDArray[np.float32]"], "NDArray[np.float32] | None"]
+
+
+def key_calls(items: list[Vela3Item]) -> None:
+    """Set each item's ``cache_key``: its call's network and limits, and every input of its call.
+
+    A call's inputs pad together in its forwards, so an item's result depends
+    on all of them; the key also holds the readout positions each input's heads read.
+    """
+    calls: dict[int, list[Vela3Item]] = {}
+    for item in items:
+        calls.setdefault(id(item.call), []).append(item)
+    for members in calls.values():
+        call = members[0].call
+        digest = hashlib.sha256(
+            f"vela3\0{call.network}\0{call.budget}\0{call.rows}".encode()
+        )
+        for member in members:
+            sequence = member.sequence
+            digest.update(b"\0" + ",".join(map(str, sequence.ids)).encode())
+            for entry in sequence.questions:
+                digest.update(f";{entry.query}:{entry.pool}:{entry.options}".encode())
+            digest.update(
+                f";{np.asarray(sequence.words).tolist()};{sequence.labels}".encode()
+            )
+        base = digest.hexdigest()
+        for position, member in enumerate(members):
+            member.cache_key = f"{base}:{position}"
 
 
 def batches(items: list[Vela3Item], merged: bool = False) -> list[list[int]]:

@@ -1113,7 +1113,11 @@ different requests together instead, rows of one length class per forward,
 while a request's own calls stay apart, so a request alone still runs the
 released forwards. A CPU keeps the calls apart here too: it gains no
 throughput, and two long rows in one forward need their dense masks together
-in host memory. The padded
+in host memory. Each input's `cache_key` hashes its call's network and limits
+and every input of the call (their token IDs and readout positions), since a
+call's rows pad together: a request repeated whole, such as a guard state an
+agent's tool loop sends again at each step, is answered from the result
+cache. The padded
 layout passes the modeling code's additive float masks, so the forwards are
 bit-identical to the package's on a CPU ([record](records/vela3-parity.md)).
 The CPU never holds those masks at `[rows, 1, width, width]`: global layers
