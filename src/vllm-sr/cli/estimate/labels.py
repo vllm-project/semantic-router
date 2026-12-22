@@ -52,19 +52,43 @@ def _reject_private_fields(payload: dict) -> None:
         raise ValueError("tool labels cannot carry " + ", ".join(leaked))
 
 
+def _text(value) -> str:
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    return str(value)
+
+
+def _replay_agent(record: dict) -> dict:
+    agent = record.get("agent")
+    return agent if isinstance(agent, dict) else {}
+
+
 def labels_from_replay_record(record: dict) -> dict | None:
     """LLM labels from one Router Replay call. Missing usage is not a label."""
     completion = record.get("completion_tokens")
     if completion is None:
         return None
     duration = record.get("duration_ms")
+    agent = _replay_agent(record)
+    harness = (
+        _text(record.get("harness"))
+        or _text(record.get("agent_type"))
+        or _text(agent.get("harness"))
+        or _text(agent.get("type"))
+        or _text(agent.get("kind"))
+        or _text(record.get("agent"))
+    )
     return {
         "kind": "llm",
         "source": "replay",
         "session_id": record.get("session_id") or record.get("run_id"),
-        "harness": record.get("harness") or record.get("agent_type") or record.get("agent"),
-        "model": record.get("model") or "",
-        "request_class": record.get("request_class") or "",
+        "harness": harness,
+        "model": _text(record.get("model")) or _text(record.get("selected_model")),
+        "request_class": (
+            _text(record.get("request_class"))
+            or _text(agent.get("request_class"))
+            or _text(record.get("request_kind"))
+        ),
         "prompt_tokens": record.get("prompt_tokens"),
         "cached_prompt_tokens": record.get("cached_prompt_tokens"),
         "completion_tokens": int(completion),

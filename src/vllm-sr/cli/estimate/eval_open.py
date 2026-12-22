@@ -165,12 +165,13 @@ def evaluate_tool_time(rows: list[dict]) -> dict:
         for row in test
     ]
     global_med = float(median(float(row["exec_ms"]) for row in train)) if train else 0.0
+    method = "histgbm_log" if estimator.tool_model is not None else "harness_tool_median"
     return {
         "n_train": len(train),
         "n_test": len(test),
         "methods": {
             "global_median": _score(actual, [global_med] * len(test)),
-            "histgbm_log": _score(actual, pred),
+            method: _score(actual, pred),
         },
     }
 

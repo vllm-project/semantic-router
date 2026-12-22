@@ -117,6 +117,12 @@ class ObserveEstimator:
         tool_rows = [row for row in (tool_rows or []) if row.get("exec_ms") is not None]
         if not llm_rows:
             raise ValueError("length labels are required")
+        self.length_model = None
+        self.length_p90_model = None
+        self.llm_time_model = None
+        self.tool_model = None
+        self.tool_maps = {}
+        self.tool_table, self.tool_default = {}, 0.0
         self.maps = encode_maps(llm_rows)
         lengths = [float(row["completion_tokens"]) for row in llm_rows]
         self.length_edges = quantile_edges(lengths, N_BUCKETS)

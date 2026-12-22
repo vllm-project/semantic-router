@@ -81,6 +81,10 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr connect sessions`](#vllm-sr-connect-sessions) | List the sessions --launch started and what is left of their worktrees. |
 | [`vllm-sr connect status`](#vllm-sr-connect-status) | Show what connect manages for each harness now, and whether it still holds. |
 | [`vllm-sr dashboard`](#vllm-sr-dashboard) | Open the dashboard in your default web browser. |
+| [`vllm-sr estimate`](#vllm-sr-estimate) | Estimate next-call length and time. Results stay in observe mode. |
+| [`vllm-sr estimate eval`](#vllm-sr-estimate-eval) | Evaluate observe estimates on the two open agent traces. |
+| [`vllm-sr estimate eval-plugin`](#vllm-sr-estimate-eval-plugin) | Check the estimator on plugin-backed Codex or Claude Code traces. |
+| [`vllm-sr estimate labels`](#vllm-sr-estimate-labels) | Collect LLM labels from replay and tool labels from harness plugins. |
 | [`vllm-sr instance`](#vllm-sr-instance) | Inspect the serving state of an existing local instance. |
 | [`vllm-sr instance models`](#vllm-sr-instance-models) | Print actual native model cards for readiness checks, without inference. |
 | [`vllm-sr instance status`](#vllm-sr-instance-status) | Print desired/observed mode and durable operation state. |
@@ -1261,6 +1265,65 @@ vllm-sr dashboard --no-open
 | `--namespace TEXT` | Kubernetes namespace (kubernetes target only) |
 | `--context TEXT` | kubectl / Helm context (kubernetes target only) |
 | `--container-runtime CHOICE` | Container runtime: docker, podman. Equivalent to setting CONTAINER_RUNTIME=&lt;runtime&gt;. Choices: docker, podman. |
+| `--help` | Show this message and exit. Default: false. |
+
+## `vllm-sr estimate` {#vllm-sr-estimate}
+
+```text
+Usage: vllm-sr estimate [OPTIONS] COMMAND [ARGS]...
+```
+
+Estimate next-call length and time. Results stay in observe mode.
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate eval` {#vllm-sr-estimate-eval}
+
+```text
+Usage: vllm-sr estimate eval [OPTIONS]
+```
+
+Evaluate observe estimates on the two open agent traces.
+
+| Parameter | Description |
+| --- | --- |
+| `--lmcache PATH` | [required] |
+| `--tracelab PATH` | [required] |
+| `--tracelab-tools PATH` | — |
+| `--out PATH` | Write the report JSON here. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate eval-plugin` {#vllm-sr-estimate-eval-plugin}
+
+```text
+Usage: vllm-sr estimate eval-plugin [OPTIONS]
+```
+
+Check the estimator on plugin-backed Codex or Claude Code traces.
+
+| Parameter | Description |
+| --- | --- |
+| `--llm PATH` | [required] May be repeated. |
+| `--tools PATH` | May be repeated. |
+| `--plugin-events PATH` | — |
+| `--out PATH` | Write the report JSON here. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate labels` {#vllm-sr-estimate-labels}
+
+```text
+Usage: vllm-sr estimate labels [OPTIONS]
+```
+
+Collect LLM labels from replay and tool labels from harness plugins.
+
+| Parameter | Description |
+| --- | --- |
+| `--replay PATH` | Replay records JSON or JSONL. |
+| `--plugin-events PATH` | Codex or Claude Code plugin tool-event batches, JSON or JSONL. |
+| `--json` | Print the labels as JSON. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
 ## `vllm-sr instance` {#vllm-sr-instance}

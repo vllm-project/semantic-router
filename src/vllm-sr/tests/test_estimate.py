@@ -7,7 +7,11 @@ from pathlib import Path
 
 import pytest
 from cli.estimate.export import export_observe
-from cli.estimate.labels import acquire_labels, labels_from_plugin_batch
+from cli.estimate.labels import (
+    acquire_labels,
+    labels_from_plugin_batch,
+    labels_from_replay_record,
+)
 from cli.estimate.predictor import ObserveEstimator
 from cli.main import main
 from click.testing import CliRunner
@@ -96,6 +100,53 @@ def test_plugin_labels_reject_tool_input_or_output():
     }
     with pytest.raises(ValueError, match="tool_input"):
         labels_from_plugin_batch(leaked)
+
+
+def test_replay_record_reads_nested_agent_and_selected_model():
+    label = labels_from_replay_record(
+        {
+            "id": "rec-1",
+            "session_id": "sess-codex",
+            "agent": {
+                "harness": "codex",
+                "request_class": "agent",
+            },
+            "selected_model": "backend-a",
+            "prompt_tokens": 10,
+            "completion_tokens": 32,
+            "duration_ms": 400,
+        }
+    )
+    assert label is not None
+    assert label["harness"] == "codex"
+    assert label["model"] == "backend-a"
+    assert label["request_class"] == "agent"
+    estimator = ObserveEstimator().fit(
+        [
+            {
+                **label,
+                "prompt_chars": 40,
+                "n_messages": 2,
+                "n_tool_results": 0,
+                "turn_index": 0,
+            }
+        ]
+        * 4
+    )
+    estimate = estimator.predict(label)
+    assert estimate["mode"] == "observe"
+    assert estimate["expected_output_length"] is None
+
+
+def test_refit_clears_previous_regressors():
+    estimator = ObserveEstimator().fit(_llm_rows())
+    assert estimator.length_model is not None or estimator.length_table
+    estimator.fit(_llm_rows(4))
+    assert estimator.length_model is None
+    assert estimator.length_p90_model is None
+    assert estimator.llm_time_model is None
+    estimate = estimator.predict(_llm_rows(4)[0])
+    assert estimate["output_length"] >= 0
 
 
 def test_replay_and_plugin_labels_join_on_session():
