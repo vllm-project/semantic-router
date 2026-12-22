@@ -1,8 +1,9 @@
-# Balance recipe improvement walkthrough
+# Software Engineering recipe improvement walkthrough
 
-Use the maintained [Balance recipe card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/README.md),
-its [canonical config](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)
-and [probe manifest](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/probes.yaml).
+Use the maintained [Software Engineering recipe card](https://github.com/vllm-project/semantic-router/blob/main/recipes/routing/software-engineering/README.md),
+its [recipe](https://github.com/vllm-project/semantic-router/blob/main/recipes/routing/software-engineering/recipe.yaml)
+(`vllm-sr recipe export software-engineering` writes its canonical config)
+and [probe manifest](https://github.com/vllm-project/semantic-router/blob/main/recipes/routing/software-engineering/probes.yaml).
 The example is a workflow, not a claim that the current recipe misroutes or
 that a proposed threshold improves it.
 
@@ -12,7 +13,7 @@ that a proposed threshold improves it.
    config hash, signal answers/unknowns, selected decision/model and delivery
    receipt. If the answer-model backend failed after correct selection, stop
    recipe tuning and diagnose delivery.
-2. **Choose the responsible field.** Read the Balance `recipe.dsl` or
+2. **Choose the responsible field.** Read the recipe's `recipe.dsl` or
    canonical config for that signal, predicate, decision priority and
    algorithm. Compare an intended match with a counterexample. If the signal
    is unknown, check its model deployment and timeout first. If the signal

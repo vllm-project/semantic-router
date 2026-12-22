@@ -31,6 +31,14 @@ class Install(unittest.TestCase):
             )
             self.assertIn(f"@{local.COMMIT}#", steps[-1][-1])
 
+    def test_without_the_lock_tokenizers_stays_below_1(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            local, "_at_least", return_value=False
+        ):
+            steps = local.install_steps(Path(tmp) / "venv", "cpu", sys.executable)
+        self.assertNotIn("-c", steps[-1])
+        self.assertEqual(steps[-1][-2:], ["tokenizers<1", local.PACKAGE])
+
 
 class Dtype(unittest.TestCase):
     def test_a_cpu_without_bf16_serves_in_float32(self):

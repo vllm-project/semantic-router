@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: Agent 路由保护基线
+description: 一个可独立运行的基线，用版本化的单请求和多轮 fixture 测试会话保护和 progress gate 的行为。
 sidebar_position: 8
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"

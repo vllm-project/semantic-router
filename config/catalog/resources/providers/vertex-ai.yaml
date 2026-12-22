@@ -16,7 +16,7 @@ auth:
   prefix: Bearer
   injected_header: x-user-vertex-ai-key
 presentation:
-  logo: package:gemini
+  logo: package:vertexai
   monogram: V
   monochrome: false
   featured: true
