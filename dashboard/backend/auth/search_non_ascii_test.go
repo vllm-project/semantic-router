@@ -7,11 +7,28 @@ import (
 	"time"
 )
 
-// SQLite's built-in LOWER() folds ASCII letters only, while strings.ToLower
-// folds the query over all Unicode. A query typed as the value is stored
-// therefore missed whenever the value has a non-ASCII capital, and folding
-// only ASCII would lose the strings.ToLower matches (JOSÉ -> José) the
-// searches had before.
+// The auth store's SQLite driver exposes strings.ToLower as unicode_lower();
+// SQLite's built-in LOWER() folds ASCII A-Z only. These tests cover a query
+// typed in lowercase against a stored non-ASCII capital, and the mixed-case
+// queries (JOSÉ -> José) the searches have to keep matching.
+
+func TestAuthStoreUnicodeLowerSQLFunction(t *testing.T) {
+	t.Parallel()
+
+	store, err := NewStore(filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	var got string
+	if err := store.db.QueryRow(`SELECT unicode_lower('ÉMILE Zola')`).Scan(&got); err != nil {
+		t.Fatalf("unicode_lower() error = %v", err)
+	}
+	if got != "émile zola" {
+		t.Fatalf("unicode_lower('ÉMILE Zola') = %q, want émile zola", got)
+	}
+}
 
 func TestUserListSearchFindsNonASCIITextAsStored(t *testing.T) {
 	t.Parallel()
@@ -42,6 +59,9 @@ func TestUserListSearchFindsNonASCIITextAsStored(t *testing.T) {
 		// find the mixed-case stored value.
 		{"JOSÉ", "jose@example.com"},
 		{"josé", "jose@example.com"},
+		{"émile", "emile@example.com"},
+		{"émile zola", "emile@example.com"},
+		{"garcía", "jose@example.com"},
 	} {
 		users, listErr := store.ListUsers(ctx, UserListOptions{Query: tc.query, Limit: 20})
 		if listErr != nil {
@@ -95,6 +115,12 @@ func TestAuditLogSearchFindsNonASCIITextAsStored(t *testing.T) {
 	if queryErr != nil || total != 1 || len(logs) != 1 || logs[0].Resource != "recipe/José" {
 		t.Fatalf("QueryAuditLogs(JOSÉ) = %#v, total %d, %v; want recipe/José", logs, total, queryErr)
 	}
+	for _, query := range []string{"überblick", "josé"} {
+		logs, total, queryErr = store.QueryAuditLogs(ctx, AuditLogListOptions{Query: query, Limit: 20})
+		if queryErr != nil || total != 1 || len(logs) != 1 {
+			t.Fatalf("QueryAuditLogs(%q) = %#v, total %d, %v; want 1", query, logs, total, queryErr)
+		}
+	}
 }
 
 func TestListSignupsSearchFindsNonASCIITextAsStored(t *testing.T) {
@@ -132,6 +158,8 @@ func TestListSignupsSearchFindsNonASCIITextAsStored(t *testing.T) {
 		{"zola", "signup@example.com"},
 		{"JOSÉ", "jose.signup@example.com"},
 		{"josé", "jose.signup@example.com"},
+		{"émile", "signup@example.com"},
+		{"garcía", "jose.signup@example.com"},
 	} {
 		list, listErr := store.ListSignups(ctx, tc.search, 1, 10)
 		if listErr != nil {

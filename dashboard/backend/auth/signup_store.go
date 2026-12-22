@@ -136,13 +136,9 @@ func (s *Store) ListSignups(ctx context.Context, search string, page, limit int)
 	args := []any{}
 	search = strings.TrimSpace(search)
 	if search != "" {
-		terms := make([]string, 0, 6)
-		for _, folding := range searchFoldings(search) {
-			pattern := auditLogLikePattern(folding)
-			terms = append(terms, `lower(u.email) LIKE ? ESCAPE '\'`, `lower(u.name) LIKE ? ESCAPE '\'`, `s.network_hash LIKE ? ESCAPE '\'`)
-			args = append(args, pattern, pattern, pattern)
-		}
-		where += " WHERE " + strings.Join(terms, " OR ")
+		pattern := auditLogLikePattern(strings.ToLower(search))
+		where += ` WHERE unicode_lower(u.email) LIKE ? ESCAPE '\' OR unicode_lower(u.name) LIKE ? ESCAPE '\' OR s.network_hash LIKE ? ESCAPE '\'`
+		args = append(args, pattern, pattern, pattern)
 	}
 	list := SignupList{Signups: []Signup{}, Page: page, Limit: limit}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+where, args...).Scan(&list.Total); err != nil {

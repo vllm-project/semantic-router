@@ -67,13 +67,9 @@ func userListPredicate(options UserListOptions) (string, []interface{}) {
 		args = append(args, roleArgs...)
 	}
 	if options.Query != "" {
-		terms := make([]string, 0, 6)
-		for _, folding := range searchFoldings(options.Query) {
-			pattern := auditLogLikePattern(folding)
-			terms = append(terms, `LOWER(email) LIKE ? ESCAPE '\'`, `LOWER(name) LIKE ? ESCAPE '\'`, `LOWER(role) LIKE ? ESCAPE '\'`)
-			args = append(args, pattern, pattern, pattern)
-		}
-		predicates = append(predicates, "("+strings.Join(terms, " OR ")+")")
+		pattern := auditLogLikePattern(strings.ToLower(options.Query))
+		predicates = append(predicates, `(unicode_lower(email) LIKE ? ESCAPE '\' OR unicode_lower(name) LIKE ? ESCAPE '\' OR unicode_lower(role) LIKE ? ESCAPE '\')`)
+		args = append(args, pattern, pattern, pattern)
 	}
 	if len(predicates) == 0 {
 		return "", args

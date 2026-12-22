@@ -71,23 +71,21 @@ func auditLogListPredicate(options AuditLogListOptions) (string, []interface{}, 
 	args := make([]interface{}, 0, 16)
 	if options.Query != "" {
 		columns := []string{
-			"LOWER(COALESCE(user_id, ''))",
-			"LOWER(action)",
-			"LOWER(resource)",
-			"LOWER(method)",
-			"LOWER(path)",
-			"LOWER(ip)",
-			"LOWER(user_agent)",
-			"LOWER(extra_json)",
+			"unicode_lower(COALESCE(user_id, ''))",
+			"unicode_lower(action)",
+			"unicode_lower(resource)",
+			"unicode_lower(method)",
+			"unicode_lower(path)",
+			"unicode_lower(ip)",
+			"unicode_lower(user_agent)",
+			"unicode_lower(extra_json)",
 			"CAST(status_code AS TEXT)",
 		}
-		terms := make([]string, 0, len(columns)*2)
-		for _, folding := range searchFoldings(options.Query) {
-			pattern := auditLogLikePattern(folding)
-			for _, column := range columns {
-				terms = append(terms, column+` LIKE ? ESCAPE '\'`)
-				args = append(args, pattern)
-			}
+		pattern := auditLogLikePattern(strings.ToLower(options.Query))
+		terms := make([]string, 0, len(columns))
+		for _, column := range columns {
+			terms = append(terms, column+` LIKE ? ESCAPE '\'`)
+			args = append(args, pattern)
 		}
 		predicates = append(predicates, "("+strings.Join(terms, " OR ")+")")
 	}
