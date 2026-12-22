@@ -54,7 +54,6 @@ jobs:
         run: |
           python tools/calibration/recipe/recipe_conformance.py \
             plan-all \
-            --shards 3 \
             --github-output "$GITHUB_OUTPUT"
 
       - name: Publish static coverage summary
@@ -98,6 +97,17 @@ jobs:
         uses: ./.github/actions/free-disk-space
         with:
           min-free-gb: "40"
+
+      - name: Add swap for the decision model
+        # d3-mini, the probes' reader, runs in FP32 on CPU and holds about 19 GiB, more than a hosted runner's
+        # 16 GB; without swap the kernel kills it while it loads or answers.
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo fallocate -l 16G /mnt/recipe-conformance.swap
+          sudo chmod 600 /mnt/recipe-conformance.swap
+          sudo mkswap /mnt/recipe-conformance.swap
+          sudo swapon /mnt/recipe-conformance.swap
+          free -m
 
       - uses: actions/setup-python@v5
         with:
