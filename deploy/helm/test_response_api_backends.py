@@ -117,6 +117,26 @@ class ResponseApiBackendTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Response API supports memory or redis", result.stderr)
 
+    def test_reused_legacy_disabled_milvus_defaults_are_allowed(self):
+        result = helm(
+            {
+                "dependencies": {
+                    "responseApi": {
+                        "milvus": {
+                            "enabled": False,
+                            "host": "",
+                            "port": 19530,
+                            "database": "semantic_router_cache",
+                            "responseCollection": "semantic_router_responses",
+                            "conversationCollection": "semantic_router_conversations",
+                        }
+                    }
+                }
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("milvus", response_api_config(result))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,7 +27,9 @@
 {{- $responseCacheBackend := (get $responseCache "backend_type") | default "" -}}
 {{- $responseBackend := (get $responseAPI "store_backend") | default "" -}}
 {{- $responseAPIValues := (.Values.dependencies | default (dict)).responseApi | default (dict) -}}
-{{- if hasKey $responseAPIValues "milvus" -}}
+{{- /* `helm upgrade --reuse-values` keeps the old chart's disabled Milvus defaults; accept only that exact block. */ -}}
+{{- $legacyMilvusDefaults := dict "enabled" false "host" "" "port" 19530 "database" "semantic_router_cache" "responseCollection" "semantic_router_responses" "conversationCollection" "semantic_router_conversations" -}}
+{{- if and (hasKey $responseAPIValues "milvus") (ne (toJson (get $responseAPIValues "milvus")) (toJson $legacyMilvusDefaults)) -}}
 {{- fail "dependencies.responseApi.milvus is not supported: Response API supports memory or redis" -}}
 {{- end -}}
 {{- if and $responseBackend (not (has $responseBackend (list "memory" "redis"))) -}}
