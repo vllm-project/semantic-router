@@ -65,10 +65,15 @@ def opted_in() -> bool:
     return os.environ.get(_OPT_IN, "").strip().lower() in _TRUTHY
 
 
+def _aclnn_op() -> Any:
+    """``torch_npu.npu_chunk_gated_delta_rule`` when shipped by this install, else ``None``."""
+    module = _torch_npu()
+    return getattr(module, "npu_chunk_gated_delta_rule", None)
+
+
 def available() -> bool:
     """Whether this install ships ``torch_npu.npu_chunk_gated_delta_rule``."""
-    module = _torch_npu()
-    return module is not None and hasattr(module, "npu_chunk_gated_delta_rule")
+    return _aclnn_op() is not None
 
 
 def _uniform_seq_lengths(
@@ -388,17 +393,12 @@ def chunk_gated_delta_rule(
     cu_seqlens_cpu: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Native ``torch_npu.npu_chunk_gated_delta_rule`` wrapper for ``[B, T, H, D]`` and packed varlen inputs."""
-    module = _torch_npu()
+    op = _aclnn_op()
     if (
-        module is None
-        or not hasattr(module, "npu_chunk_gated_delta_rule")
-        or chunk_size != _DEFAULT_CHUNK_SIZE
+        op is None
         or query.dtype != torch.bfloat16
-        or key.dtype != torch.bfloat16
-        or value.dtype != torch.bfloat16
         or query.shape[0] == 0
         or query.shape[1] == 0
-        or key.shape[-1] != value.shape[-1]
     ):
         return _fallback(
             query,
@@ -463,7 +463,7 @@ def chunk_gated_delta_rule(
     else:
         state_in = initial_state.transpose(-1, -2).to(torch.bfloat16).contiguous()
 
-    out_flat, final_state = module.npu_chunk_gated_delta_rule(
+    out_flat, final_state = op(
         q_flat,
         k_flat,
         v_flat,

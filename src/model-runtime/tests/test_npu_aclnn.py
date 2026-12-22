@@ -251,6 +251,19 @@ def test_aclnn_wrapper_falls_back_for_non_bf16(fake_torch_npu, monkeypatch):
     assert calls == []
     assert torch.allclose(got, ref, atol=1e-4, rtol=1e-4)
 
+    # Distinct k_dim / v_dim in BF16 should stay on the ACLNN op rather than falling back.
+    q_kv = torch.randn(1, 16, 4, 16, dtype=torch.bfloat16)
+    k_kv = torch.randn(1, 16, 4, 16, dtype=torch.bfloat16)
+    v_kv = torch.randn(1, 16, 4, 32, dtype=torch.bfloat16)
+    g_kv = -torch.rand(1, 16, 4, dtype=torch.float32) * 0.5
+    b_kv = torch.rand(1, 16, 4, dtype=torch.bfloat16) * 0.5
+    got_kv, st_kv = npu_aclnn.chunk_gated_delta_rule(
+        q_kv, k_kv, v_kv, g_kv, b_kv, output_final_state=True
+    )
+    assert len(calls) == 1
+    assert got_kv.shape == (1, 16, 4, 32)
+    assert st_kv is not None and st_kv.shape == (1, 4, 16, 32)
+
 
 @pytest.mark.parametrize("chunk_size", [2, 4, 8, 6])
 def test_exact_block_fp32_small_and_non_power_of_two_chunk_sizes(chunk_size):
