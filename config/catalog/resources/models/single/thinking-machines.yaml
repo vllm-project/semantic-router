@@ -131,3 +131,46 @@
   - open_weights
   - multimodal
   - moe
+- id: thinking-machines/inkling-2-mini
+  display_name: Inkling 2 Mini
+  description: Instruction-tuned multimodal mixture-of-experts model that runs its middle 12 layers three times per token.
+  kind: physical
+  publisher: Thinking Machines Lab
+  presentation:
+    logo: monogram
+    monogram: TM
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/thinkingmachines/Inkling-2-Mini
+    license: Apache-2.0
+  family: inkling
+  generation: 2
+  parameter_size: 26.4B (5.4B active)
+  released_at: '2026-11-20'
+  reasoning_family: inkling-2-mini
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - text
+  verification:
+    authority: Thinking Machines Lab
+    status: claimed
+    verified_at: 2026-12-15
+    source: https://thinkingmachines.ai/model-card/inkling-2-mini/
+  tags:
+  - open_weights
+  - multimodal
+  - moe
