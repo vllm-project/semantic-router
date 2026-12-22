@@ -67,9 +67,19 @@ func (c *InMemoryCache) FindExact(ctx context.Context, partition string, fingerp
 	}
 	if !entry.expiresAt.IsZero() && time.Now().After(entry.expiresAt) {
 		c.mu.Lock()
-		c.deleteExactLocked(key)
+		current, exists := c.exactEntries[key]
+		if !exists {
+			c.mu.Unlock()
+			return LookupResult{}, nil
+		}
+		if !current.expiresAt.IsZero() && time.Now().After(current.expiresAt) {
+			c.deleteExactLocked(key)
+			c.mu.Unlock()
+			return LookupResult{}, nil
+		}
+		result := lookupResultFromTimestamps(append([]byte(nil), current.responseBody...), 1, current.storedAt, current.expiresAt)
 		c.mu.Unlock()
-		return LookupResult{}, nil
+		return result, nil
 	}
 	return lookupResultFromTimestamps(append([]byte(nil), entry.responseBody...), 1, entry.storedAt, entry.expiresAt), nil
 }
