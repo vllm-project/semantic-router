@@ -152,3 +152,40 @@ func TestDecisionFailuresCountPerDeployment(t *testing.T) {
 		t.Errorf("decider-b %+v", b)
 	}
 }
+
+// Real Router Replay records store signal errors and deployments under
+// route_diagnostics, report bundled runtime calls as kind decision_model,
+// and record learned answers across complexity, domain, and decision rules.
+func TestDecisionObservationsReadRouteDiagnosticsAndLearnedSignals(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{"timestamp":"2026-11-30T10:00:00Z",
+		 "signals":{"complexity":["difficulty:hard"],"domain":["sciences"],"decision":["task_type:structured_output"]},
+		 "cost_accounting":{"router_calls":[{"model":"vela3-1-pico-380m","kind":"decision_model","calls":1}]}},
+		{"timestamp":"2026-11-30T10:01:00Z",
+		 "route_diagnostics":{
+			"signal_errors":{"complexity:difficulty":"systemone_timeout","systemone:task_type":"systemone_unavailable"},
+			"signal_deployments":{"complexity:difficulty":"vela3-1-pico-380m","systemone:task_type":"vela3-1-pico-380m"}
+		 }}]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Records != 2 || observed.Requests != 2 || observed.Failed != 1 || observed.TimedOut != 1 {
+		t.Fatalf("counts %+v", observed)
+	}
+	if len(observed.Models) != 1 || observed.Models[0] != (decisionModelCalls{
+		Model: "vela3-1-pico-380m", Calls: 2, Requests: 2, Failed: 1, TimedOut: 1,
+	}) {
+		t.Fatalf("models %+v", observed.Models)
+	}
+	if len(observed.Questions) != 2 {
+		t.Fatalf("questions %+v", observed.Questions)
+	}
+	answers := map[string]int{}
+	for _, answer := range observed.Answers {
+		answers[answer.Question+"="+answer.Answer] = answer.Count
+	}
+	if fmt.Sprint(answers) != "map[complexity=difficulty:hard:1 domain=sciences:1 task_type=structured_output:1]" {
+		t.Fatalf("answers %v", answers)
+	}
+}
