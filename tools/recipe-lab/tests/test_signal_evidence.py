@@ -28,6 +28,26 @@ def record(**overrides):
     return base
 
 
+def test_generation_evidence_keeps_zero_but_not_content_or_partial_outcomes():
+    limits = {"reasoning_budget_tokens": 128, "output_limit": 512}
+    flags = {"no_answer": False, "reasoning_budget_reached": False, "truncated": True}
+    accounting = {
+        "generation": {**limits, **flags, "text": "private"},
+        "reasoning_tokens": 0,
+    }
+    row = record(cost_accounting=accounting, completion_tokens=512)
+    assert signal_evidence.normalize([row])["requests"][0]["generation"] == {
+        **limits,
+        **flags,
+        "reasoning_tokens": 0,
+        "completion_tokens": 512,
+    }
+    accounting["partial_usage"] = True
+    assert signal_evidence.normalize([row])["requests"][0]["generation"] == limits
+    accounting["generation"] = {"output_limit": True, "no_answer": "false"}
+    assert "generation" not in signal_evidence.normalize([row])["requests"][0]
+
+
 def test_completion_log_and_store_join_the_same_request():
     stored = record(signals={"decision": ["task:code"]})
     logged = dict(stored, event="router_replay_complete")

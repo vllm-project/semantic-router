@@ -20817,6 +20817,31 @@
                               "cost_source": {
                                 "type": "string"
                               },
+                              "generation": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "no_answer": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "output_limit": {
+                                    "type": "integer"
+                                  },
+                                  "reasoning_budget_reached": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "reasoning_budget_tokens": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  },
+                                  "truncated": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  }
+                                }
+                              },
                               "partial_usage": {
                                 "type": "boolean"
                               },
@@ -29296,6 +29321,31 @@
                         },
                         "cost_source": {
                           "type": "string"
+                        },
+                        "generation": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "no_answer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "output_limit": {
+                              "type": "integer"
+                            },
+                            "reasoning_budget_reached": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "reasoning_budget_tokens": {
+                              "nullable": true,
+                              "type": "integer"
+                            },
+                            "truncated": {
+                              "nullable": true,
+                              "type": "boolean"
+                            }
+                          }
                         },
                         "partial_usage": {
                           "type": "boolean"
@@ -39312,6 +39362,10 @@
                         "type": "integer"
                       },
                       "max_tokens_limit": {
+                        "nullable": true,
+                        "type": "integer"
+                      },
+                      "reasoning_budget_tokens": {
                         "nullable": true,
                         "type": "integer"
                       }

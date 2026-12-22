@@ -423,11 +423,10 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	if err := selectionRequestContext(ctx).Err(); err != nil {
 		return nil, err
 	}
-	if ctx != nil {
-		ctx.preparedDispatchReceipt = nil
-		ctx.finalAdmission = nil
-		ctx.admissionProposalModel = ""
-	}
+	ctx.preparedDispatchReceipt = nil
+	ctx.dispatchLimits = replayGenerationLimits{}
+	ctx.finalAdmission = nil
+	ctx.admissionProposalModel = ""
 	if response.GetImmediateResponse() != nil {
 		return response, nil
 	}
@@ -560,6 +559,7 @@ func bindPreparedDispatchArtifact(
 	if !shouldStartRouterReplay(ctx) {
 		return
 	}
+	ctx.dispatchLimits = generationLimits(prepared.body, prepared.metadata.wireFormat)
 	ctx.preparedDispatchReceipt = &routerreplay.PreparedDispatchReceipt{
 		Version: preparedDispatchReceiptVersion, WireFormat: string(prepared.metadata.wireFormat),
 		SHA256: prepared.payloadSHA256(), ByteLength: prepared.byteLength(),

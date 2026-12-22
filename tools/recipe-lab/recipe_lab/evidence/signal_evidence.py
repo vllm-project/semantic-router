@@ -221,12 +221,42 @@ def tool_window(value):
     return trace
 
 
+def _generation(record):
+    """Carry only observed scalar limits and terminal evidence from the served call."""
+    accounting = record.get("cost_accounting")
+    if not isinstance(accounting, dict):
+        return {}
+    raw = accounting.get("generation")
+    if not isinstance(raw, dict):
+        return {}
+    observed = {}
+    for field in ("reasoning_budget_tokens", "output_limit"):
+        value = raw.get(field)
+        if type(value) is int and value >= (1 if field == "output_limit" else 0):
+            observed[field] = value
+    if not observed:
+        return {}
+    if accounting.get("partial_usage") is not True:
+        for field in ("reasoning_budget_reached", "truncated", "no_answer"):
+            if type(raw.get(field)) is bool:
+                observed[field] = raw[field]
+        for source, field in (
+            (accounting, "reasoning_tokens"),
+            (record, "completion_tokens"),
+        ):
+            value = source.get(field)
+            if type(value) is int and value >= 0:
+                observed[field] = value
+    return {"generation": observed}
+
+
 def _diagnostic_fields(record):
     """Keep trace references and observed input stage without copying prompt text."""
     diagnostics = record.get("route_diagnostics") or {}
     if not isinstance(diagnostics, dict):
         raise ValueError("route_diagnostics must be an object")
     extra = _provider_bound_demand(diagnostics)
+    extra.update(_generation(record))
     trace = tool_window(diagnostics.get("tool_window", record.get("tool_window")))
     if trace is not None:
         extra["tool_window"] = trace

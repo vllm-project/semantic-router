@@ -30,8 +30,10 @@ func TestDecisionReasoningBudget(t *testing.T) {
 		{"unsupported", "openai", `{}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dispatch := &providerDispatch{logicalModel: "local", targetFormat: llmprotocol.OpenAIChatV1,
-				useReasoning: true, profile: &config.ProviderProfile{Type: tc.provider}}
+			dispatch := &providerDispatch{
+				logicalModel: "local", targetFormat: llmprotocol.OpenAIChatV1,
+				useReasoning: true, profile: &config.ProviderProfile{Type: tc.provider},
+			}
 			body, err := router.adaptProviderRequest([]byte(tc.body), dispatch, ctx)
 			require.NoError(t, err)
 			request := unmarshalReasoningRequest(t, body)

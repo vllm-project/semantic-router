@@ -42,6 +42,7 @@ func (r *OpenAIRouter) buildReplayUsageCost(ctx *RequestContext, usage responseU
 	if usage.reasoningTokens > 0 {
 		accounting.ReasoningTokens = replayIntPtr(usage.reasoningTokens)
 	}
+	recordGenerationAccounting(ctx, accounting, usage)
 	providerCache := buildProviderCacheAccounting(ctx, selectedPricing)
 	totalTokens := usage.promptTokens + usage.completionTokens
 	if totalTokens == 0 && !responseUsageHasPricableBreakdown(usage) && usage.billedCost == nil {

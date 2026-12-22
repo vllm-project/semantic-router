@@ -436,6 +436,7 @@ type RequestContext struct {
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
 	dispatchReasoningEffort string
+	dispatchLimits          replayGenerationLimits
 	// clientReasoningEffort is the effort the client's own request set, read
 	// before the Router changed it; "" when it set none. keptClientEffort
 	// records that the request went with it instead of its decision's.
