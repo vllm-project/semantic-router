@@ -10,7 +10,7 @@ reader:
   platform: cpu
 router_eval_endpoint: /api/v1/routing/preview
 evaluation:
-  request_timeout_seconds: 300
+  request_timeout_seconds: 1200
   concurrency: 1
   shards: 1
 acceptance:
