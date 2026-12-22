@@ -121,6 +121,7 @@ def test_agent_rule_refuses_what_the_router_refuses(rule, message):
         "openclaw",
         "antigravity",
         "pi",
+        "copilot_cli",
     ],
 )
 def test_agent_rule_accepts_every_harness_the_router_names(harness):

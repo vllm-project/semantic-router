@@ -430,6 +430,19 @@ Resolve Response API Milvus address for dependency-based deployments.
 {{- end }}
 
 {{/*
+Resolve an alert threshold. A threshold set to 0 is kept: Sprig's `default`
+treats 0 as empty and would replace it with the chart default.
+*/}}
+{{- define "semantic-router.alertThreshold" -}}
+{{- $value := get .thresholds .key -}}
+{{- if or (not (hasKey .thresholds .key)) (kindIs "invalid" $value) -}}
+{{- .default -}}
+{{- else -}}
+{{- $value -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Resolve the bundled Prometheus server URL from the Service port the
 prometheus subchart renders (prometheus.server.service.servicePort).
 */}}
