@@ -344,7 +344,11 @@ the last user message item.
 
 - **No routing question.** The turn's routing signals and the decision's
   algorithm do not run. The decision's plugins and its response-stage guards
-  run as on any request.
+  run as on any request, so a request signal that a condition of its
+  [`response_guard`](../plugin/response-guard) reads, such as `fact_check`,
+  runs on the held turn too. A projection, a partitioned domain or an `authz`
+  role there takes the recipe's other signals, which then run as well; the
+  turn keeps the hold either way.
 - **Fallback on the held model's rung.** On a
   [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
   turn fails over to the other models of the held model's rung, as a `keep`
@@ -444,11 +448,12 @@ before:
 | The held model can serve the request: its context window, its capabilities and the recipe's candidate requirements | a loop that outgrows its model is evaluated again, and can move to a decision that fits it |
 | No request-stage rule the recipe's decisions use routes by tool results: a `systemone` rule with `input.tool_results`, or a guard rule with it that a condition reads by `predicate` or `label`, or a projection reads | a route that depends on tool output is decided again on every tool turn |
 
-A held turn runs only its tool-result guards. Its matched-signal headers and
-Replay's signal fields show what that pass read: the guards' answers, and
-every keyword rule's match when a keyword guard runs. They stay empty on a
-recipe without guards. Its answer is not written to the response cache, whose
-PII check did not run. The recipe's `authz` bindings still run.
+A held turn runs only its tool-result guards and the signals its
+`response_guard` reads. Its matched-signal headers and Replay's signal fields
+show what that pass read: those signals' answers, and every keyword rule's
+match when a keyword rule runs. They stay empty on a turn with neither. Its
+answer is not written to the response cache, whose PII check did not run. The
+recipe's `authz` bindings still run.
 
 ### Agent-session routing
 

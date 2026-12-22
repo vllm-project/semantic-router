@@ -420,8 +420,9 @@ type RequestContext struct {
 	// stages times the request's stages for Replay.
 	stages stageClock
 	// routingSignalsRead is whether the request read its signals to route,
-	// not only a held tool turn's guards.
+	// not only toolTurnSignals, those of a held tool turn's guards.
 	routingSignalsRead bool
+	toolTurnSignals    map[string]bool
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string

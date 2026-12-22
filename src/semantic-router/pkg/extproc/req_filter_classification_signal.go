@@ -26,9 +26,10 @@ type signalEvaluationInput struct {
 	conversationFacts        classification.ConversationFacts
 	requestFacts             classification.RequestFacts
 	compression              promptCompressionRun
-	// toolResultGuards, when set, are the only rules evaluated: the recipe's
-	// tool-result guards on a tool turn that holds its decision.
-	toolResultGuards map[string]bool
+	// toolTurnSignals, when set, are the only signals evaluated: the recipe's
+	// tool-result guards and the request-stage conditions of the decision's
+	// response_guard, on a tool turn that holds its decision.
+	toolTurnSignals map[string]bool
 }
 
 // promptCompressionRun reports what prompt compression did to the evaluation

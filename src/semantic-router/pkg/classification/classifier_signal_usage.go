@@ -128,6 +128,22 @@ func (c *Classifier) toolResultGuards(used map[string]bool) map[string]bool {
 	return guards
 }
 
+// ResponseGuardSignals are the request-stage signals the response guard among
+// plugins reads once the model has answered, by "type:name". alone is false
+// when one of them takes the profile's other signals or the request's identity
+// to read: a projection, a member of a partition or an authz role.
+func (c *Classifier) ResponseGuardSignals(plugins []config.DecisionPlugin) (signals map[string]bool, alone bool) {
+	signals = make(map[string]bool)
+	for _, condition := range c.Config.ResponseGuardRequestConditions(plugins) {
+		c.analyzeRuleCombination(condition, signals)
+	}
+	read := len(signals)
+	c.expandTransitiveSignalDependencies(signals)
+	alone = len(signals) == read &&
+		!isSignalTypeUsed(signals, config.SignalTypeProjection) && !isSignalTypeUsed(signals, config.SignalTypeAuthz)
+	return signals, alone
+}
+
 // signalsReadByValue are the signals, by "type:name", that a condition reads
 // by a predicate or a label, or under NOT, or that a projection score reads.
 // A rule under NOT routes when it does not match, so a clean scan of it is no

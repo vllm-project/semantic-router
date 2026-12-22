@@ -47,7 +47,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	r.restoreHeldModel(ctx, signalInput.conversationFacts)
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
 	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
-		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx)
+		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx, hold.decision)
 		if err != nil {
 			return "", 0, entropy.ReasoningDecision{}, "", err
 		}

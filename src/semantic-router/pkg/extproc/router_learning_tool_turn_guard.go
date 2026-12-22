@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
@@ -8,25 +9,33 @@ import (
 )
 
 // toolTurnGuardPasses runs the recipe's tool-result guards on a tool turn
-// that holds its decision and reports whether the turn keeps the hold: no
-// guard matched, by its answer or by policy, and none failed. A turn that
-// does not pass is evaluated in full, as any request is.
+// that holds held and reports whether the turn keeps the hold: no guard
+// matched, by its answer or by policy, and none failed. A turn that does not
+// pass is evaluated in full, as any request is. The request signals held's
+// response_guard reads once the model has answered are evaluated with them,
+// alone where they can be, and have no say in the hold.
 func (r *OpenAIRouter) toolTurnGuardPasses(
 	originalModel string,
 	signalInput signalEvaluationInput,
 	nonUserMessages []string,
 	ctx *RequestContext,
+	held *config.Decision,
 ) (bool, error) {
-	guards := r.classifierForRequest(ctx).ToolResultGuards()
-	if len(guards) == 0 {
+	classifier := r.classifierForRequest(ctx)
+	guards := classifier.ToolResultGuards()
+	signals, alone := classifier.ResponseGuardSignals(held.Plugins)
+	if len(guards) == 0 && len(signals) == 0 {
 		return true, nil
 	}
-	signalInput.toolResultGuards = guards
-	signals, err := r.evaluateSignalsForDecision(originalModel, signalInput, nonUserMessages, ctx, nil)
+	if alone {
+		maps.Copy(signals, guards)
+		signalInput.toolTurnSignals = signals
+	}
+	results, err := r.evaluateSignalsForDecision(originalModel, signalInput, nonUserMessages, ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	return toolResultGuardsClean(signals, guards), nil
+	return toolResultGuardsClean(results, guards), nil
 }
 
 // toolResultGuardsClean reports that no guard of guards matched or failed.
