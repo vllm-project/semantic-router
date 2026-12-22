@@ -35,12 +35,12 @@ translation:
 | 家族 | 规格 | 回答 | 针对内置问题训练过 | 运行于 |
 | --- | --- | --- | --- | --- |
 | [Vela 3.0](../supported-models/vela-3/overview.md) | vela3-fast（每个问题 0.4B）、lite 0.8B、mini 4B、flash 9B、turbo 27B | choice、noul、span；较大的规格还回答 score 并读取图像 | 是 | CPU（vela3-fast）或 GPU |
-| [Decision 3.0](../supported-models/decision-3/overview.md) | edge 0.6B 到 d3 27B，d3-turbo 和 d3-ultra 27B | 关于文本、图像和视频的 choice、noul、score | 否（零样本） | GPU |
+| [Decision 3.0](../supported-models/decision-3/overview.md) | edge 0.6B 到 d3 27B，d3-turbo 和 d3-ultra 27B | 关于文本、图像和视频的 choice、noul、score | 否（零样本） | CPU（CPU 镜像）或 GPU |
 | [Vela 2.0](../supported-models/vela-2/overview.md) | 0.3B、0.8B、4B、9B | choice、noul、score、set、span | 是 | CPU（0.3B）或 GPU |
 | [Decision 2.0](../supported-models/decision-2/overview.md) | Kai 0.6B 到 Vega 27B | choice、noul、score | 否（零样本） | CPU（Kai）或 GPU |
 | [Decision 1.0](../supported-models/decision-1/overview.md) | Kai、Lex、Route 0.6B 到 Lux 9B | choice、noul、score | 否（零样本） | CPU（0.6B）或 GPU |
 
-在预算有限时回答你自己的问题，Decision 2.0 Kai-0.6B 在 16 个 CPU 核上回答两个问题大约需要 0.2 秒。关于图像和视频的问题，在 GPU 上使用 Decision 3.0 的某个规格。[支持的模型](../supported-models/overview.md)为每个模型提供一页，列出其显存、问题类型和部署片段。
+在预算有限时回答你自己的问题，Decision 2.0 Kai-0.6B 在 16 个 CPU 核上回答两个问题大约需要 0.2 秒。关于图像和视频的问题，可以使用 Decision 3.0。若在 CPU 上运行，请使用 `--platform cpu`，并在启动前查看所选模型的内存要求。[支持的模型](../supported-models/overview.md)为每个模型提供一页，列出其显存、问题类型和部署片段。
 
 :::warning
 Decision 1.0、2.0 和 3.0 不回答 span 问题。当其中一个作为默认判断部署时，把 `pii` 和 `hallucination` 绑定到支持 span 的部署；参见 [Span 能力](../../system-one/get-started/concepts.md#span-capability)。
