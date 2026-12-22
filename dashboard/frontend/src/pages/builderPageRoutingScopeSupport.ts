@@ -129,6 +129,8 @@ function dslStringContinuationMask(lines: string[]): boolean[] {
         } else if (character === '"') {
           inString = false
         }
+      } else if (character === '#') {
+        break // a # comment runs to the end of the line
       } else if (character === '"') {
         inString = true
       }

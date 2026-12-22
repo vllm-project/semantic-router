@@ -44,3 +44,22 @@ describe('mutateBuilderRecipeSource: multi-line strings in a recipe body', () =>
     expect(mutated).toContain('keywords: ["b"]')
   })
 })
+
+describe('mutateBuilderRecipeSource: a # comment in a recipe body', () => {
+  it('does not let a quote inside a comment open a string', () => {
+    const source = [
+      'RECIPE balanced {',
+      '# note "quoted',
+      'SIGNAL keyword k1 { keywords: ["a"] }',
+      '}',
+    ].join('\n')
+
+    const mutated = mutateBuilderRecipeSource(source, 'balanced', (program) =>
+      program.replace('keywords: ["a"]', 'keywords: ["b"]'),
+    )
+
+    expect(mutated).toContain('# note "quoted')
+    expect(mutated).toContain('\n  SIGNAL keyword k1 { keywords: ["b"] }')
+  })
+})
+
