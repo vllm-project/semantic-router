@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -778,12 +777,28 @@ func TestModelVerificationServiceMasksConfigLoaderFailures(t *testing.T) {
 func TestModelVerificationSpeaksAnthropicToMessagesModelsAsLoaded(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile("../../../src/semantic-router/pkg/config/testdata/migrate_releases/v0.4.0-config/after.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	const raw = `version: v0.5
+listeners:
+  - name: http-8899
+    address: 0.0.0.0
+    port: 8899
+providers:
+  defaults:
+    model: qwen3-32b
+  models:
+    - name: qwen3-32b
+      provider_model_id: qwen3-32b-instruct
+      api_format: anthropic
+      backend_refs:
+        - name: large-primary
+          provider: anthropic-compatible
+          endpoint: 127.0.0.1:8001
+          protocol: http
+recipes:
+  - name: default
+`
 	for _, apiFormat := range []string{"anthropic", "messages"} {
-		document := strings.Replace(string(raw), "api_format: anthropic", "api_format: "+apiFormat, 1)
+		document := strings.Replace(raw, "api_format: anthropic", "api_format: "+apiFormat, 1)
 		config, err := routerconfig.ParseYAMLBytes([]byte(document))
 		if err != nil {
 			t.Fatalf("%s: %v", apiFormat, err)

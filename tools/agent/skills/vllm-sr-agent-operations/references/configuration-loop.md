@@ -390,13 +390,12 @@ and discard Dashboard edits: `vllm-sr serve --config config.yaml
 
 ## Packaged recipes
 
-Use `vllm-sr recipe builtin list`, then inspect `vllm-sr recipe builtin export
-BUNDLE --output-dir DIR` or bind one to your models with
-`vllm-sr recipe builtin init NAME --bundle BUNDLE --config config.yaml
---bindings bindings.yaml --model-name acme/auto --output recipe-config.yaml`.
-Export preserves bundle bytes; init binds a recipe to actual providers and
-refuses a decision without its declared `minimum_candidates`.
-`--exclude-decision` creates a derivative with reduced coverage. A bundle, a
-recipe name and a public entrypoint are different identities: `vllm-sr/auto`
-cannot be rebound to a named recipe. Verify both
+The packaged recipes are the routing recipes. Use `vllm-sr recipe builtin
+list`, then inspect one with `vllm-sr recipe builtin export BUNDLE
+--output-dir DIR`; export preserves bundle bytes. To run one with your models,
+start it with `vllm-sr serve --recipe ID` and bind each of its levels in the
+Dashboard's recipe setup, or write its config with `vllm-sr recipe export ID
+--output recipe-config.yaml` for configuration as code. A bundle, a recipe
+name and a public entrypoint are different identities: `vllm-sr/auto` cannot
+be rebound to a named recipe. Verify both
 [routing and delivery](https://vllm-sr.ai/install/agent/vllm-sr/references/route-verification.md) afterwards.

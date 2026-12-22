@@ -1,3 +1,8 @@
+---
+title: Router API
+description: "The Router's inference API: the OpenAI and Anthropic endpoints it serves on its listeners, what each accepts and returns, and its errors."
+---
+
 # Router API
 
 The router data plane accepts model requests on the configured listeners. The
@@ -190,8 +195,7 @@ them. The options are `deadline_ms` (a number greater than 0),
 its model directly waits 30 seconds for the answer, or its `deadline_ms` when
 that is longer, up to the listener's `apis.systemone.max_deadline_ms` (600000, 10
 minutes, by default); a `long_context` request without `deadline_ms` waits
-that whole limit. `options.profile` was removed in
-[#5071](https://github.com/vllm-project/semantic-router/pull/5071): a request
+that whole limit. The Router no longer accepts `options.profile`: a request
 runs with its deployment's [engine arguments](../model-runtime/deploy/engine-args.md),
 and `meta` reports `dtype` and `numerics` instead of `profile`.
 
@@ -536,6 +540,7 @@ decision, or request content:
 | `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance#when-the-decision-model-is-overloaded). |
 | `decision_unresolved` | 503 | `server_error` | A decision could not be evaluated because a signal it needs was unavailable, and its `rules.on_unknown` is `fail_request`. The `on_unknown` member of `x-vsr-trace` names the decision. |
 | `no_eligible_model` | 503 | `server_error` | The selection policy rejected every candidate model of the matched decision. |
+| `model_not_ready` | 503 | `server_error` | The request reaches a model with no backend yet: its `providers.models` entry has no `backend_refs`, as every model of a recipe started with `vllm-sr serve --recipe` has until the Dashboard's setup binds it. A request that names such a model gets this too, not `model_not_found`. The message is `the model has no backend yet; finish setup in the Dashboard, then try again`. Anthropic Messages clients get `api_error`. |
 | `image_route_required` | 400 | `invalid_request_error` | An [Images API](#images-api) request reached no decision whose output is an image. |
 | `image_generation_forbidden` | 400 | `invalid_request_error` | The matched decision answers with a generated image, and the request's `tool_choice` is `none`. |
 | `tool_selection_failed` | 503 | `server_error` | The matched decision's [tool selection](../tutorials/plugin/tools.md#selection) failed or timed out, and its `select.on_error` is `fail`. |
@@ -655,8 +660,17 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 | `GET` | `/api/v1/observability/replays/run?session_id=...` | Read one agent run as a tree of its agents and calls |
 | `GET` | `/api/v1/observability/replays/models` | List the configured models with the label the Dashboard's **Requests** page shows for each, no two alike |
 
-The runs list takes the list's filters, `limit` and `offset`; a run reads every
-recipe of its session. See
+The runs list takes the list's filters, `limit` and `offset`, and reads a
+window: `since` is a window back from now (`24h`, `90m`, `7d`, up to the
+retention) or an RFC 3339 time, read as the window back to it to the minute,
+and defaults to `24h`. Each answer comes from the window's last finished scan,
+which the Router refreshes in the background once it is 30 seconds old, so a
+read waits only when nobody has read that window yet; `refreshed_at` says when
+that scan finished and `since` where its window started. A run reads every
+recipe of its session, and comes from the Router's last read of that session,
+refreshed the same way, with its own `refreshed_at`. Of each call's tool trace
+the run reads only what the call adds to the conversation, so a long session's
+run stays quick to read. See
 [Agent runs](../tutorials/plugin/router-replay#agent-runs) for both responses
 and [Model labels](../tutorials/plugin/router-replay#model-labels) for the
 labels.
@@ -678,7 +692,7 @@ fields, so use it only when those fields are needed. See
 for the review record and the aggregate's `reviews` summary.
 
 `harness` keeps the records sent by the harnesses it lists, comma-separated:
-`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, and `api_client` for
+`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity`, `copilot_cli`, and `api_client` for
 the requests no harness sent, such as a script calling the API directly; a
 record's harness is its `agent.harness`, described in
 [Agent runs](../tutorials/plugin/router-replay#agent-runs). The list response

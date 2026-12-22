@@ -46,6 +46,10 @@ type Request struct {
 	// event stream carry the start of the answer; the first-byte timeout runs
 	// until they do. Without it the first byte counts.
 	Started func(head []byte) bool
+	// Refusal, when set, reads the first bytes of a successful event stream
+	// until it is settled, and reports a stream the provider refused before
+	// any of its answer (routing.Call.Refusal), which Response.Refused marks.
+	Refusal func(head []byte) (settled, refused bool)
 	// Set by Execute only on the primary hop.
 	primaryFallback routing.PrimaryStatusFallback
 }

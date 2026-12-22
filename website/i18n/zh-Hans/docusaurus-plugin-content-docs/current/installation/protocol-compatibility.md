@@ -21,7 +21,7 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 - URL、权重、请求头、发现以及 producer 保留，请参阅[后端目标兼容性](backend-target-compatibility)；
 - 项目维护的技术栈、集成和硬件配置，请参阅[部署支持](support-matrix)。
 
-客户端连接设置、虚拟模型限制以及工具循环检查，请从[连接 agent harness](agent-harness) 开始。
+客户端连接设置、虚拟模型限制以及工具循环检查，请从[接入你的 agent](agent-harness) 开始。
 
 ## 面向客户端的协议 {#client-facing-protocols}
 
@@ -199,6 +199,8 @@ Messages 没有图像详细程度，也没有文档文件名。发往 `anthropic
 
 模型可以在无话可说时结束轮次，Anthropic 对此回复 `end_turn` 且没有内容块。Router 会把它作为空补全传递，无论非流式还是流式：Messages 客户端收到带 `end_turn` 的 `content: []`，Chat Completions 客户端收到 `content: ""` 且 `finish_reason: stop` 的助手消息，Responses 客户端收到一个没有输出的 `completed` 响应。Router Replay 把它记录为 `completed`，包含其用量和成本。在其他任何停止原因下没有输出的回复（例如没有指明任何调用的工具调用），以及缺少停止原因或 `message_stop` 的流，仍然是无效的上游回答。
 
+Chat Completions 后端也可能在任何回答之前就以 `finish_reason: content_filter` 结束流，而同一请求不走流式时却能完整回答，某个网关目前对整个模型系列都是这样，其中一些模型会先流式输出推理内容。Router 会先扣住这种流要发给客户端的内容（包括推理内容），直到模型给出第一段回答：文本、工具调用或图像。扣住期间，客户端每 15 秒收到一条 SSE 注释（`: keep-alive`），这样会放弃无响应连接的客户端或代理在模型推理时也会保持连接。在任何回答之前就被过滤结束的流，会以非流式方式再次发给同一模型，客户端（无论使用哪种 API）把这个回答作为自己的流收到，用量包含两次调用，且不含被扣住的推理内容。回答已经到达客户端的流永远不会再次发送，因此会像后端那样以 `content_filter` 结束。
+
 ### Router 拒绝的 Chat 请求字段 {#chat-request-fields-the-router-refuses}
 
 对于无法带到每种后端的 Chat Completions 字段，Router 会失败关闭：请求收到 `400` 和下表中的错误码，不会到达任何后端。如果某个值所要求的，后端在没有该字段时也会照做，则该值会被接受。后端收到不含该字段的请求，`x-vsr-warnings` 为它报告一条 `dropped` 诊断。`null` 值视为没有该字段，`logprobs: false` 要求的是默认行为，因此两者都不会被报告。
@@ -298,6 +300,23 @@ global:
 - **会被报告。** `x-vsr-warnings` 为 `content.file` 报告一条 `dropped` 诊断。
 - **有能力的模型不受影响。** 声明了 `file_input` 或没有声明任何能力的模型，仍会收到文件。
 
+### 请求最多可以声明多少个工具 {#how-many-tools-a-request-may-declare}
+
+默认情况下，一个请求最多可以声明 512 个工具。声明更多工具的请求会在路由之前被拒绝，返回 HTTP 400、代码 `tools_limit`，消息中写明工具数量和上限，例如 `tool limit exceeded: the request declares 600 tools, and the Router accepts at most 512`。
+
+- **Router 的上限。** 由 `global.router.max_tools_per_request` 设置，最大为 4096。默认值取主要提供商中接受工具最少的数量：Vertex AI 上的 Gemini 最多接受 512 个函数声明，而 OpenAI 和 Anthropic 的 API 接受得更多。
+- **模型的上限。** `providers.models[].max_tools` 声明该模型的后端最多接受的工具数，例如当 Router 允许更多工具时，为 Gemini 模型设置 `512`。自动路由会为声明更多工具的请求跳过该模型，选择决策中能接受这些工具的候选模型。没有候选模型能接受，或者请求指定了该模型时，客户端会收到同样的 400，消息中写明该模型的上限，例如 `tool limit exceeded: the request declares 600 tools, and model "gemini-flash" accepts at most 512`。
+
+```yaml
+global:
+  router:
+    max_tools_per_request: 1024
+providers:
+  models:
+    - name: gemini-flash
+      max_tools: 512
+```
+
 ### 延迟工具加载 {#deferred-tool-loading}
 
 `tools[].defer_loading` 要求提供方的工具搜索按需加载工具。Messages 格式可以携带它，但 Router 的协议中性请求没有对应字段，因此无论后端是什么格式（包括 Messages），Router 都会在入口处以 `unsupported_tools_defer_loading` 拒绝它。Claude Code 在第一次调用时设置它，失败后不带它重试，然后在每次调用中发送每个工具的定义。
@@ -319,12 +338,45 @@ global:
 带有 `type` 的 Messages 工具（例如 `web_search_20250305`、`web_fetch_20250910` 或 `code_execution_20250825`）是由 Anthropic 定义的工具，其中的服务端工具在 Anthropic 一侧运行。Claude Code 的 WebSearch 会在单独的请求中发送 `web_search_20250305`。Router 没有这些工具的中性形式，因此它按原样携带每个带类型的工具，包括由客户端运行的工具（例如 `bash_20250124`），这些工具的调用以普通的 `tool_use` 块返回：
 
 - **发往 Anthropic。** `provider` 为 `anthropic` 或 `anthropic-compatible` 的 Messages 后端会原样收到工具定义，以及客户端在之后轮次中发回的 `server_tool_use` 和 `*_tool_result` 块和文本上的引用。它的回复（非流式或流式）带着每个块和引用到达 Messages 客户端，Router 原样透传的回复会保留 Anthropic 的 `usage.server_tool_use` 计数。
-- **发往其他任何后端。** Chat Completions 或 Responses 后端，或者使用其他提供方（例如 `vllm`）的 Messages 后端，都无法运行该工具。声明了此类工具的请求会在发送之前被拒绝，返回 HTTP 400 和错误码 `unsupported_server_tool`，例如 `Anthropic tool "web_search" (web_search_20250305) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1`。当决策有能运行该工具的模型时，选择和回退会跳过此类模型；没有这样的模型的决策返回该拒绝。Router Replay 把它记录为 `request_rejected`，带有客户端收到的状态。
+- **发往其他任何后端。** Chat Completions 或 Responses 后端，或者使用其他提供方（例如 `vllm`）的 Messages 后端，都无法运行该工具。网页搜索是例外：能运行 OpenAI 网页搜索的 Responses 后端会以 OpenAI 的工具收到它（见[跨厂商的网页搜索](#web-search-across-vendors)）。声明了其他服务端工具的请求会在发送之前被拒绝，返回 HTTP 400 和错误码 `unsupported_server_tool`，例如 `Anthropic tool "web_fetch" (web_fetch_20250910) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1`。当决策有能运行该工具的模型时，选择和回退会跳过此类模型；没有这样的模型的决策返回该拒绝。Router Replay 把它记录为 `request_rejected`，带有客户端收到的状态。
 - **其他后端上的历史。** 之后的轮次如果没有声明服务端工具，但携带了之前轮次留下的块，仍然可以发往任何后端。Router 会省略这些调用和结果（Anthropic 会加密其中的搜索结果），保留引用它们的文本但去掉引用，`x-vsr-warnings` 为 `content.server_tool` 报告一条 `dropped` 诊断。
 - **脱敏。** 在带有 `masking` 插件的决策上，这些块和引用的字符串值会像结构化工具结果一样被脱敏。
 - **成本。** Router 为 Anthropic 报告的 token 计价，其中包括一个轮次读取的搜索结果。它不为 Anthropic 按次收取的搜索费用（2026-11-17 时 Claude API 上每 1,000 次网页搜索 $10）或代码执行时间计价：`pricing` 没有按请求计的费率，因此两者都不会进入 Router Replay 中调用的成本或支出预算。
 
 用于再次取用代码执行容器的请求字段 `container` 仍不受支持，因此每个请求都在一个新容器中开始。
+
+### OpenAI 托管网页搜索 {#openai-hosted-web-search}
+
+除非 Codex 的 `web_search` 设置为 `disabled`，它会在每个 Responses 调用中声明 OpenAI 的托管工具 `web_search`（较旧的客户端为 `web_search_preview`）。这个工具在 OpenAI 一侧运行：
+
+- **发往能运行它的后端。** 即 `provider` 为 `openai` 的 Responses 后端，或其模型在 `capabilities` 中列出 `server_tools` 的 Responses 后端（OpenAI 模型前面的网关可以这样声明）。后端按客户端发送的原样收到该工具。它的 `web_search_call` 条目（含每次搜索的查询）按后端写出的原样到达客户端，无论缓冲还是流式：条目的 added 和 done 事件，以及 `response.web_search_call.in_progress`、`searching` 和 `completed` 进度，顺序与 OpenAI 相同。回答中的 `url_citation` 注释一并到达。客户端在后续轮次中发回的 `web_search_call` 条目也会到达这类后端，为 `previous_response_id` 保存的响应也会保留它们。
+- **发往 Anthropic 提供方的 Messages 后端。** 后端以 Anthropic 的网页搜索收到该工具（见[跨厂商的网页搜索](#web-search-across-vendors)）。
+- **发往其他后端。** 请求在发送前被拒绝，返回 HTTP 400 和错误码 `unsupported_tool`，并指出下面的设置。如果决策中有能运行该工具的后端，选择和回退会跳过不能运行它的后端。
+
+在 `global.router.allow_lossy_translation` 中列出 `tools.web_search`，可以让客户端在两家的网页搜索都不能运行的后端上继续工作，例如走 Chat Completions 的 Gemini 模型。该设置同样适用于 Anthropic 的网页搜索：
+
+- **决策的顺序不变。** 选择不会因为一个轮次只是携带的工具而跳过某个模型（Codex 的每次调用都携带网页搜索）：这个轮次是否搜索，由模型在回答过程中决定。决策选中的模型来回答，按它能运行的形式带上该工具，或者不带。
+- **不带该工具。** 请求发往该后端时不带网页搜索工具，也不带之前轮次的搜索，因此模型不经搜索直接回答。请求的其他工具保持不变。
+- **会报告。** `x-vsr-warnings` 会为 `tools.web_search` 报告一条 `dropped` 诊断。
+- **搜索调用除外。** 为搜索而发的请求永远不会在不带搜索的情况下发送（见[搜索调用发往能运行它的模型](#a-search-call-goes-to-a-model-that-runs-it)）。
+
+### 搜索调用发往能运行它的模型 {#a-search-call-goes-to-a-model-that-runs-it}
+
+为托管工具而发的请求会发往其决策中能运行该工具的模型，按原样或以另一家的网页搜索运行，并且永远不会由不带该工具的模型回答，因为那样的回答是编造的。这类请求只带托管工具（例如 Claude Code 的 WebSearch 调用），或者其 `tool_choice` 强制使用某个托管工具：
+
+- **能运行的优先。** 选择和回退只考虑决策中能运行该工具的候选模型，并保持决策中的顺序。
+- **会报告。** `x-vsr-warnings` 会列出每个被跳过的候选模型，例如 `passed_over;model="gemma-4-31b";field="tools.web_search";reason="runs no web search (web_search_20250305), which claude-haiku-5-5 runs"`，Replay 记录在 `route_diagnostics.passed_over` 中列出它们。被跳过的候选模型不会被调用，因此不会计为其后端熔断器或会话故障转移的失败。
+- **没有模型能运行时回答为不可用。** Router 不调用任何模型，而是以客户端自己的协议返回一个成功的响应，就像一次运行了但失败的搜索：对 Messages 客户端，是一个 `server_tool_use` 块和一个内容为 `web_search_tool_result_error`（`error_code` 为 `unavailable`）的 `web_search_tool_result`；对 Responses 客户端，是一个 `status` 为 `failed` 的 `web_search_call`；随后是一段说明网页搜索不可用的简短文本，非流式和流式都一样。`x-vsr-response-path` 为 `search_unavailable`，`x-vsr-warnings` 在 `search_unavailable` 成员中写明原因，并列出每个 `passed_over` 候选模型。Claude Code 2.1.341 会把这样的结果作为 `Web search error: unavailable` 告诉它的模型，然后继续。为其他服务端工具（例如 `web_fetch`）而发的请求仍会被拒绝，返回 HTTP 400。
+
+### 跨厂商的网页搜索 {#web-search-across-vendors}
+
+客户端的网页搜索发往能运行另一家网页搜索的后端时，会以那一家的工具送达，因此 Codex 和 Claude Code 在 GPT 和 Claude 模型上都能搜索。`x-vsr-warnings` 会为 `tools.web_search` 报告一条 `approximated` 诊断：
+
+- **Codex 用 Claude。** `provider` 为 `anthropic` 或 `anthropic-compatible` 的 Messages 后端以 Anthropic 的 `web_search_20250305` 收到 OpenAI 的 `web_search`，保留 `filters.allowed_domains` 和 `user_location`。Anthropic 的工具没有 `search_context_size` 和 `external_web_access`，因此这两项会被省略。Claude 的 `server_tool_use` 和 `web_search_tool_result` 块以一个 `web_search_call` 条目到达客户端，其中带有查询，并把每个结果的 URL 列为 `sources`；非流式时一次到达，流式时带有 OpenAI 的每个事件。Claude 的引用变为 `url_citation` 注释，覆盖其引用的文本。
+- **Claude Code 用 GPT。** 能运行 OpenAI 托管网页搜索的 Responses 后端以 OpenAI 的 `web_search` 收到 `web_search_20250305`，保留 `allowed_domains` 和 `user_location`，并被要求返回每次搜索的来源。OpenAI 的工具没有 `max_uses` 和 `blocked_domains`，因此这两项会被省略。每个 `web_search_call` 以一个带有查询的 `server_tool_use` 块和一个列出每个来源的 `web_search_tool_result` 到达客户端。非流式回复以引用该来源的引用为来源命名；流式回复在写出结果时还没有引用，因此以 URL 命名来源。回答的 `url_citation` 注释变为 `web_search_result_location` 引用，引述其覆盖的文本，`encrypted_index` 为空：只有 Anthropic 能为自己的结果编制索引。
+- **历史。** 每家的后端只能接收自己的搜索：OpenAI 不认识另一家的调用，Anthropic 需要它自己加密的结果。因此之后的轮次只把后端自己运行的搜索发给它。客户端发回的经过转换的搜索不会到达任何后端，Messages 后端收到的之前轮次文本不带 URL 引用。`x-vsr-warnings` 会为每一项报告一条 `dropped` 诊断。
+
+失败的搜索在另一家的形式中同样是失败的。Anthropic 的其他服务端工具（例如 `web_fetch`）在 OpenAI 一侧没有对应工具，在 Responses 后端上仍会被拒绝。
 
 ### 可选的采样控制 {#optional-sampling-controls}
 
@@ -555,7 +607,7 @@ providers:
       allow_lossy_translation: [tool_result.is_error]
   ```
 
-  这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）和 `reasoning_budget_tokens`（见上文的 Chat 推理预算）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
+  这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）、`reasoning_budget_tokens`（见上文的 Chat 推理预算）和 `tools.web_search`（OpenAI 的托管网页搜索工具，见上文的 OpenAI 托管网页搜索）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
 - 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。不是可读错误的提供方错误体（例如空响应体）会带着提供方的 HTTP 状态码到达客户端，消息写明该状态码以及收到的内容；错误体的文本不会被转发，因为提供方可能在其中回显提示词，开启响应捕获时 Router Replay 会保留它。
 - 对于 Anthropic 兼容的提供方，缺失的可空 `stop_sequence` 会被解释为 null，并附带一条有界的兼容性诊断。这适用于非流式 Messages、`message_start.message` 和 `message_delta.delta`。显式的 null 不需要诊断；`stop_sequence` 停止原因仍然要求非空的匹配序列，终止增量仍然要求 `stop_reason`。
 - 当 OpenAI 兼容的 Chat 提供方在 `choices[].stop_reason` 中给出匹配到的停止字符串时（vLLM 就是这样），Anthropic Messages 客户端会收到带有该序列的 `stop_sequence` 停止原因。Chat 和 Responses 客户端不受影响。
@@ -567,6 +619,7 @@ providers:
 - Chat 或 Responses 客户端可以在下一个请求的历史中把这样被截断的调用发回，agent 会保留它。参数在其 JSON 对象闭合之前就停止的函数调用，如果是其助手轮次的最后一个调用，则会被接受：即助手消息 `tool_calls` 中的最后一个，或者位于工具结果、用户消息或输入结尾之前的最后一个 `function_call` 条目。每种后端都会收到模型在截断前完成的成员，与上文的 Messages 客户端相同，`x-vsr-warnings` 为 `tool_call.arguments` 报告一条 `approximated` 诊断。其轮次中之后还有其他调用或文本的被截断调用，以及不以 JSON 对象开头或在截断前就破坏了 JSON 的参数，仍会以 `invalid_tool_call` 失败。Messages 客户端的历史以对象形式携带 `tool_use.input`，因此其中永远不会有被截断的调用。
 - Chat 流块可以携带多个 `index` 相同的 `tool_calls` 条目，vLLM 的工具解析器刷新调用的剩余部分时，其最后一个块就是这样。它们按顺序延续同一个调用，与 OpenAI 的 SDK 拼接它们的方式相同。索引相同但指向不同调用的条目会以 `duplicate_stream_tool_index` 失败。
 - 当请求设置了 `stream_options.include_usage` 时，Chat Completions 流在其最终用量块之前的每个块上都带有 `"usage": null`，与 OpenAI 相同，无论后端是什么格式。最终块携带合计值和 `choices: []`。Chat 后端的块保留其他字节。没有 `include_usage` 时，任何块都不带 `usage`。
+- Chat 流在 `finish_reason` 之后正常结束而没有 `data: [DONE]` 时，流视为完成，Bedrock Mantle 等部分 OpenAI 兼容提供商就会这样结束流。Responses 和 Anthropic Messages 客户端得到通常的完成事件，后端发送了用量块时也带有用量。Chat 后端的 Chat 客户端收到后端的块，设置 `include_usage` 时每个块按上文带有 `"usage": null`。后端两者都没有发送时，客户端收不到 `[DONE]`，也收不到用量块。在 `finish_reason` 之前结束的流仍以 `stream_incomplete` 失败。在帧中间结束或出现传输错误的流同样仍然失败。
 - Anthropic 的 `model_context_window_exceeded` 停止以 `finish_reason: "length"` 到达 Chat 客户端，以原因 `max_output_tokens` 的不完整响应到达 Responses 客户端，与 vLLM 报告输出达到 `max_model_len` 的方式相同。Router 为 `response.stop_reason` 报告一条 `approximated` 诊断。对这些客户端，`pause_turn` 停止仍然失败。
 - 当 OpenAI 兼容的 Chat 提供方在成功的流中报告错误、并以整数 HTTP 状态作为其 `code` 时（vLLM 就是这样），流式客户端会收到提供方的消息：
   - **Responses 和 Anthropic Messages 客户端**收到 Router 的错误帧，Responses 中状态以字符串 `code` 给出，Messages 中为映射后的错误类型。
@@ -616,7 +669,7 @@ web_search = "disabled"
 
 - **原因。** 内置的 `openai` 提供方会先打开 Responses WebSocket，而 Router 不提供它。Codex CLI 0.163.0 会在每次运行开始时重试约六秒，然后才通过 HTTP 发送第一个轮次，并在之后的轮次之前再次尝试。在 `config.toml` 中定义的提供方从一开始就使用 HTTP，因为 `supports_websockets` 默认为 `false`。
 - **模型。** 同时把 `model` 设为一个 Router 入口，例如 `vllm-sr/auto`；不匹配任何入口的名称会被发往同名的后端模型。
-- **模型目录。** 使用 ChatGPT 登录时（`requires_openai_auth = true`，参见 [Agent Harness](agent-harness)），Codex 还会用 `GET /v1/models?client_version=…` 请求它自己的模型目录。Router 对该请求在模型列表旁回答一个空的 `models` 目录，因此 Codex 会保留其默认的模型元数据，而不会记录无法读取列表的日志。
+- **模型目录。** 使用 ChatGPT 登录时（`requires_openai_auth = true`，参见 [Agent harness 的 Router 设置](agent-harness-router#codex-on-its-own-chatgpt-login)），Codex 还会用 `GET /v1/models?client_version=…` 请求它自己的模型目录。Router 对该请求在模型列表旁回答一个空的 `models` 目录，因此 Codex 会保留其默认的模型元数据，而不会记录无法读取列表的日志。
 
 ```toml
 model = "vllm-sr/auto"
@@ -630,7 +683,7 @@ wire_api = "responses"
 
 ### Namespace 工具：多 agent 和 MCP {#namespace-tools-multi-agent-and-mcp}
 
-Codex 把工具分组为 Responses 的 `namespace` 工具：启用 `multi_agent` 时，`multi_agent_v1` 包含 `spawn_agent` 和其他多 agent 工具；每个 MCP 服务器的工具默认放在名为 `mcp__<server>` 的 namespace 中。Router 接受它们，因此不再需要关闭 `multi_agent`。这已在 Chat、Responses 和 Messages 后端上用 Codex CLI 0.166.0 验证。
+Codex 把工具分组为 Responses 的 `namespace` 工具：启用 `multi_agent` 时，`multi_agent_v1` 包含 `spawn_agent` 和其他多 agent 工具；每个 MCP 服务器的工具默认放在名为 `mcp__<server>` 的 namespace 中。Router 接受它们，因此可以保持启用 `multi_agent`。
 
 - 每种后端（包括兼容的 Responses 后端）都会把每个 namespace 中的工具作为一个名为 `<namespace>__<name>` 的工具收到，例如 `mcp__echo__echo` 或 `multi_agent_v1__spawn_agent`。namespace 的描述位于工具自身的描述之前。
 - OpenAI 托管的 Responses 后端（位于 `api.openai.com`、`chatgpt.com` 或 Azure OpenAI 主机的提供方 `openai`）能读取 namespace，并按 Codex 声明的原样收到它们，与不经网关时相同。它的模型是在这种形式上训练的：通过扁平名称时，使用 ChatGPT 登录的 `gpt-6-luna` 没有使用 `vllm-sr connect codex --delegate claude-code` 注册的 `Agent` 工具，并表示该工具不可用。

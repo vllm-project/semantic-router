@@ -412,7 +412,8 @@ func (accumulator *responseAccumulator) completeItem(event llmprotocol.Event) er
 		item.call = &call
 	}
 	if event.Content != nil && event.Content.Kind != "" &&
-		(event.Content.Text != "" || event.Content.Kind == llmprotocol.ContentGeneratedImage) {
+		(event.Content.Text != "" || event.Content.Kind == llmprotocol.ContentGeneratedImage ||
+			event.Content.Kind == llmprotocol.ContentServerTool && len(event.Content.Raw) > 0) {
 		content := *event.Content
 		item.contents[event.ContentIndex] = &content
 	}

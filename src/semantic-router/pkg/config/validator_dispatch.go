@@ -16,6 +16,7 @@ const (
 // state belong in the routing groups; each family still owns its own rules.
 var (
 	globalConfigContractValidators = []configContractValidator{
+		validateConfigSourceContract,
 		validateListenerContracts,
 		validateRoutingPreviewConfig,
 		validateModelPricingContracts,
@@ -27,6 +28,7 @@ var (
 		validateLossyTranslationContracts,
 		validateRoutingInputContracts,
 		validateContextWindowContracts,
+		validateMaxToolsPerRequest,
 		validateRouterHeadersContracts,
 		validateDrainTimeoutContract,
 		validateBudgetsContract,

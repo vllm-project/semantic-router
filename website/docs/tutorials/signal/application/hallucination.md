@@ -1,3 +1,8 @@
+---
+title: Hallucination Signal
+description: hallucination finds the claims in the model's answer that its grounding context does not support.
+---
+
 # Hallucination Signal
 
 ## Overview

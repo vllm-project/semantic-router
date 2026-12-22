@@ -1,3 +1,8 @@
+---
+title: Documentation Guide
+description: Where docs pages belong, how to write them for the reader's task, and how to preview, lint, generate and translate them.
+---
+
 # Documentation Guide
 
 Public documentation lives under `website/`. Write for a reader trying to
@@ -52,15 +57,45 @@ npm test
 npm run build:en
 ```
 
-From the repository root, run the same changed-file path as CI:
+From the repository root, run the docs lint and the same changed-file path as
+CI:
 
 ```bash
+make docs-content-lint
 make check BASE_REF=origin/main
 ```
 
-The build treats broken internal links as errors. Check external links that are
-important to a procedure, especially downloads, charts, and upstream versioned
-guides.
+The build treats broken internal links and anchors as errors. Check external
+links that are important to a procedure, especially downloads, charts, and
+upstream versioned guides.
+
+## Docs lint
+
+`make docs-content-lint` checks every page under `website/docs`, and CI runs it
+on every pull request. Each finding names the page, the line and the rule:
+
+| Rule | What it finds | How to fix it |
+| --- | --- | --- |
+| `length` | A page over 2,000 words or 350 lines warns; over 4,000 words or 700 lines fails. Words count prose, not code blocks. | Split the page by task, or move reference material, such as long option lists and complete examples, to a reference page and link to it. |
+| `smell:process-talk` | Notes on how a change was coordinated, such as `READY FOR main`. | Delete them, and describe the product. |
+| `smell:first-person-work` | Narration such as `we verified` or `I tested`. | State the behavior or the requirement. |
+| `smell:timestamped` | A work log such as `checked at 14:27`. | Describe the current behavior; dates belong in release notes. |
+| `smell:version-notes` | Notes such as `This was checked with Codex CLI 0.166.0`. | List supported versions once, in a support table, or leave them to the release notes. |
+| `smell:pr-history` | Links to pull requests, and references such as `(#1234)`. | Describe the current behavior. Link an issue only when the reader needs its status. |
+| `smell:test-names` | Internal test names, such as Go test functions, in user docs. | Describe what the test guarantees. Contributor steps belong under Contributing. |
+| `smell:source-commit` | Receipts of one run, such as the source commit and digests of a smoke test. | Keep evidence with the test or fixture that produced it. |
+| `frontmatter:title`, `frontmatter:description` | A page without a `title` or a `description` in its frontmatter. | Add both: the title the page shows, and one sentence for search results and link previews. |
+| `headings` | More than one H1, or a heading that skips a level, such as H2 to H4. | Keep one H1, the title, and step down one level at a time. |
+| `orphan` | A page no sidebar lists. | Add it to `website/sidebars.ts`, or remove it and add a redirect. |
+| `link` | A link to a page or an anchor that doesn't exist, from a docs page or from code that links `https://vllm-sr.ai/docs/`. | Fix the link. When you move or remove a page, add its old path to `movedDocs` in `website/docusaurus.config.ts`. When you rename a heading other pages link to, keep its old anchor with `{#old-anchor}`. |
+| `duplicate-title` | A warning: two pages with the same title. | Make each title say what its page is for. |
+
+`tools/docs/docs_lint.yaml` holds the thresholds and patterns, and the pages a
+rule doesn't apply to, such as release notes, design proposals and generated
+references. `tools/docs/docs_lint_allowlist.yaml` lists findings left for a
+follow-up, each with its reason and the issue that fixes it. Fix the page rather
+than adding an entry: CI rejects an entry that main's list lacks, and an entry
+that no longer matches a finding fails until you remove it.
 
 ## Generated references
 

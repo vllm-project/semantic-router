@@ -26,6 +26,7 @@ type routerLearningPreviewSnapshot struct {
 	Experience      map[routerLearningExperienceKey]routerLearningModelExperience
 	Sessions        map[string]previewSession
 	LastModels      map[string]previewLastModel
+	WarmModels      map[string]map[string]time.Duration
 	Warmth          map[string]previewWarmth
 	ProgressWindows map[string][]sessiontelemetry.TurnOutcome
 	LookupEntries   map[string]lookuptable.Entry
@@ -116,6 +117,20 @@ func (p *routerLearningPreviewSnapshot) lastModel(key string) previewLastModel {
 	if !ok {
 		value.Model, value.Idle, value.Found = sessiontelemetry.PeekLastModelInfo(key, p.CapturedAt)
 		p.LastModels[key] = value
+	}
+	return value
+}
+
+// warmModels returns the models warm for key as the store held them at capture,
+// without touching the store.
+func (p *routerLearningPreviewSnapshot) warmModels(key string) map[string]time.Duration {
+	if p.WarmModels == nil {
+		p.WarmModels = make(map[string]map[string]time.Duration)
+	}
+	value, ok := p.WarmModels[key]
+	if !ok {
+		value = sessiontelemetry.PeekWarmModels(key, p.CapturedAt)
+		p.WarmModels[key] = value
 	}
 	return value
 }

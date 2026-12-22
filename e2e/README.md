@@ -70,6 +70,31 @@ make e2e-test-specific \
 Names must be registered under `e2e/testcases`. A test can be runnable by name
 without being part of every profile's default contract.
 
+## Run the standalone model PVC rollback case
+
+Run this opt-in profile on a Kind cluster with two schedulable workers. Provide
+three **disposable**, writable NFSv4.1 exports, each on its own capacity-limited
+filesystem. The directories under the NFS root are `control` (5 GiB),
+`manual` (3 GiB), and `atomic` (3 GiB). Export them to both workers and make
+them writable to the Router's UID and GID (65532). A PV's requested size alone
+does not enforce a filesystem limit. Start with empty exports for each run.
+
+```bash
+export E2E_MODEL_PVC_NFS_SERVER=nfs-server.example
+export E2E_MODEL_PVC_NFS_ROOT=/
+make e2e-test-specific E2E_PROFILE=standalone-model-pvc-rollback \
+  E2E_TESTS=standalone-helm-model-pvc-rollback E2E_USE_EXISTING_CLUSTER=true
+```
+
+The case uses pinned Vela and Qwen model weights from Hugging Face. Set
+`E2E_MODEL_PVC_OLD_HF_ENDPOINT` and `E2E_MODEL_PVC_NEW_HF_ENDPOINT` to route
+the downloads through compatible mirrors. It creates and removes its own Helm
+releases, namespaces, PVs, and PVCs. The exports retain the model caches for
+inspection. The constrained scenarios reserve space after the old model loads,
+leaving 2 MiB for the new model download to exhaust. It records separate
+evidence for a successful upgrade, manual
+rollback, and Helm's automatic rollback.
+
 ## Keep an environment for debugging
 
 ```bash
@@ -123,6 +148,7 @@ until the selected cases are known to be isolated.
 - **external-gateway-responses**: ExtProc-only Responses create, get, and conversation chaining with external gateway-owned dispatch.
 - **dashboard**: dashboard API, validation, and routing-authoring contracts.
 - **routing-strategies**: keyword, entropy, and fallback routing.
+- **selector-algorithms**: deterministic selector algorithm contracts.
 - **signal-routing**: rule matching of the structure, context, conversation, complexity, preference, user_feedback, fact_check, safety and agent signals, one recipe per signal behind its own `vllm-sr/<signal>` entrypoint, so no signal's decisions compete with another's.
 - **dynamic-config**: CRD-driven routing and embedding signals.
 - **remote-embedding**: OpenAI-compatible remote embedding providers, and all four Router error probes through Envoy with no provider default, so `no_route` is a real refusal. The baseline keeps its three unknown-model probes and its default-provider fallback checks; `standalone` also runs all four error probes.

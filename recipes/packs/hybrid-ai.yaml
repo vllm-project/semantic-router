@@ -1,0 +1,35 @@
+# The Hybrid AI recommendation style: local models for the free, fast and general levels, the cloud above them.
+# See recipes/SCHEMA.md.
+schema: vllm-sr/model-pack/v1
+id: hybrid-ai
+title: Hybrid AI
+summary: Local models for everyday work, Claude and GPT in the cloud for hard work.
+description: >-
+  The free, fast and general levels run on open models on your own machine or servers, served by vLLM; the strong and
+  max levels go to Anthropic and OpenAI. With the Private Assistant routing recipe, private work never leaves the
+  local levels. A recommendation, not a requirement: any model can take a level's place.
+deployment: hybrid
+providers:
+  vllm: {}
+  anthropic: {api_key_env: ANTHROPIC_API_KEY}
+  openai: {api_key_env: OPENAI_API_KEY}
+# Local models are served by vLLM on the port the composed config expects; recipes.vllm.ai has the serve command for
+# each model and GPU.
+models:
+  google/gemma-4-e4b-it: {provider: vllm, protocol: chat, hf_id: google/gemma-4-E4B-it, port: 8001, local: true}
+  google/gemma-4-26b-a4b-it: {provider: vllm, protocol: chat, hf_id: google/gemma-4-26B-A4B-it, port: 8003, local: true}
+  qwen/qwen3.8-27b: {provider: vllm, protocol: chat, hf_id: Qwen/Qwen3.8-27B, port: 8005, local: true}
+  anthropic/claude-sonnet-5.5: {provider: anthropic, protocol: messages}
+  anthropic/claude-opus-5.5: {provider: anthropic, protocol: messages}
+  openai/gpt-6.2-sol: {provider: openai, protocol: responses}
+  openai/gpt-6.2-astra: {provider: openai, protocol: responses}
+# The local levels fall over to each other's models, so a failed call stays on your machine without a fourth model.
+levels:
+  free: [google/gemma-4-e4b-it, google/gemma-4-26b-a4b-it]
+  fast: [google/gemma-4-26b-a4b-it, google/gemma-4-e4b-it]
+  general: [qwen/qwen3.8-27b, google/gemma-4-26b-a4b-it]
+  strong: [anthropic/claude-sonnet-5.5, openai/gpt-6.2-sol]
+  max: [anthropic/claude-opus-5.5, openai/gpt-6.2-astra]
+pools:
+  free-tier: [google/gemma-4-e4b-it, google/gemma-4-26b-a4b-it]
+  vision: [qwen/qwen3.8-27b, google/gemma-4-26b-a4b-it]
