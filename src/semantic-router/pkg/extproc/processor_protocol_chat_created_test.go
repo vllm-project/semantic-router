@@ -56,8 +56,8 @@ func TestChatClientMessagesBackendCreated(t *testing.T) {
 				Object  string `json:"object"`
 				Created *int64 `json:"created"`
 			}
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-				t.Fatalf("frame is not JSON: %v\n%s", err, data)
+			if unmarshalErr := json.Unmarshal([]byte(data), &chunk); unmarshalErr != nil {
+				t.Fatalf("frame is not JSON: %v\n%s", unmarshalErr, data)
 			}
 			if chunk.Object != "chat.completion.chunk" {
 				continue
