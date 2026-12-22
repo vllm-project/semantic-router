@@ -216,8 +216,11 @@ func (ctx *RequestContext) harnessTurn() bool {
 // of the user messages after the model's last answer. They are the user's
 // instruction when any of them carries the user's words or anything but
 // text, and the harness's turn otherwise. In a subagent's conversation the
-// main agent's messages are its user's words. Empty when there is no input.
+// main agent's messages are its user's words. A message of the user's own that
+// came with tool results counts as one after them (ownUserMessages). Empty when
+// there is no input.
 func requestTurnKind(messages []llmprotocol.Message, authors turnAuthors) string {
+	messages = ownUserMessages(messages)
 	kind, users := "", 0
 	for index := len(messages) - 1; index >= 0; index-- {
 		message := messages[index]

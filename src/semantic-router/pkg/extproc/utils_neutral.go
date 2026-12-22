@@ -62,11 +62,14 @@ func extractSemanticRequestSignals(request *llmprotocol.Request) *requestSignalS
 // request accepted at ingress. Wire-specific JSON walkers are confined to
 // codecs. The selector applies routing_input: user text and conversation facts
 // describe the routing view, while the jailbreak input and the context
-// estimate keep the request as sent.
+// estimate keep the request as sent. What the user wrote is the user's in all
+// but the estimate, also when it came with a tool's results (ownUserMessages).
 func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *routinginput.Selector) *requestSignalSnapshot {
+	routed := *request
+	routed.Messages = ownUserMessages(request.Messages)
 	result := &requestSignalSnapshot{
 		Model: request.Model, Stream: request.Stream,
-		JailbreakInput: extractJailbreakInput(request),
+		JailbreakInput: extractJailbreakInput(&routed),
 		sourceFormat:   request.Trusted.SourceFormat,
 		toolCalls:      map[string]*llmprotocol.ToolCall{},
 	}
@@ -91,8 +94,8 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 		}
 		recordNonUserSignalMessage(result, string(instruction.Role), text)
 	}
-	routing := selector.Walk(routingUserTexts(selector, request.Messages)...)
-	for index, message := range request.Messages {
+	routing := selector.Walk(routingUserTexts(selector, routed.Messages)...)
+	for index, message := range routed.Messages {
 		if message.Role == llmprotocol.RoleUser && selector != nil {
 			var skipped bool
 			if message, skipped = routedUserMessage(routing, index, message); skipped {

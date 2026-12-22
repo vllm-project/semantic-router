@@ -233,7 +233,8 @@ func (r *OpenAIRouter) resolveReplayRecorder(ctx *RequestContext, decisionName s
 // started them. Protocol normalization represents tool results as RoleTool,
 // including Anthropic tool_result blocks and retained Responses history. Text
 // a client sent in the same message as tool results, such as a system reminder
-// next to an Anthropic tool_result, continues the loop as well.
+// next to an Anthropic tool_result, continues the loop as well, but a message
+// of the user's own there opens a turn (ownUserMessages).
 // Prefer the original snapshot so context trimming or Memory cannot renumber
 // turns. This history contains only messages actually available to the router.
 // Keep the invocation index as a fallback when no user history is visible.
@@ -245,7 +246,7 @@ func replayUserTurnIndex(ctx *RequestContext) int {
 		messages = ctx.SemanticRequest.Messages
 	}
 	userMessages := 0
-	for _, message := range messages {
+	for _, message := range ownUserMessages(messages) {
 		if message.Role == llmprotocol.RoleUser && !message.WithToolResults {
 			userMessages++
 		}

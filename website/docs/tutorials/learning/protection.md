@@ -369,7 +369,15 @@ the last user message item.
   over tool results are the one change on held turns: a held turn used to
   skip them.
 - **A new instruction is a new decision.** A request whose user message is new
-  is evaluated as usual, and its decision can differ from the last one.
+  is evaluated as usual, and its decision can differ from the last one. Claude
+  Code sends some of the user's messages with a tool result: one written while
+  the agent works comes at the end of the result, or beside it when it has a
+  picture, and one written after interrupting a tool call comes beside that
+  call's result. Signals, guards and protection read them as user messages
+  sent after the tool results. As for any user message there, the tool loop is
+  still active, so a
+  [`retention.move`](../decision/retention#move-along-a-ladder) of `up`,
+  `down` or `next_model` does not apply to them.
 - **A compaction's continuation is held too.** The first request of an
   OpenCode, OpenClaw, Pi or DeepSeek Harness conversation that a compaction
   rewrote, when it carries the instruction in flight again or goes on with it,

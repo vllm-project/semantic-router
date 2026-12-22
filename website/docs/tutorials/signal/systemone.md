@@ -248,8 +248,9 @@ recipes:
 - `history`: the earlier user turns.
 - `history_turns` (0 to 32): only the last N earlier user instructions, not
   all of them. Text a client sends beside tool results, such as a harness
-  reminder, continues a tool loop and is not an instruction. It reads the
-  history without `history`.
+  reminder, continues a tool loop and is not an instruction, unless the user
+  wrote it while the agent worked or after interrupting a tool call. It reads
+  the history without `history`.
 - `previous_turns` (0 to 32): the last turns of the conversation, user and
   assistant, as a transcript.
 - `render`: how a state that reads more than the current turn goes to the
