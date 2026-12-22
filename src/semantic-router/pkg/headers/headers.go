@@ -297,6 +297,7 @@ const (
 	WarningPassedOver         = "passed_over"
 	WarningSearchUnavailable  = "search_unavailable"
 	WarningHostedToolExecutor = "hosted_tool_executor"
+	WarningSignalFailed       = "signal_failed"
 	WarningFallback           = "fallback"
 	WarningProtocol           = "protocol"
 	WarningTruncated          = "truncated"
@@ -324,6 +325,7 @@ var warningCodes = []WarningCode{
 	{WarningPassedOver, "A candidate of the decision was passed over for one that runs the hosted tool the request is made for, such as Claude Code's web search, with its `model`, the `field` it could not carry and the `reason`."},
 	{WarningSearchUnavailable, "No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`."},
 	{WarningHostedToolExecutor, "No candidate of the decision runs the hosted tool the request is made for, so a model of its `hosted_tool_executors` answered it, with the `model` and the `reason`."},
+	{WarningSignalFailed, "One or more routing signals failed or timed out at runtime during request classification; per-signal details stay in the replay record."},
 	{WarningFallback, "A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open."},
 	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},
