@@ -20,6 +20,7 @@ func (r *OpenAIRouter) recordInterruptedStreamUsage(ctx *RequestContext) bool {
 	if replayUsage.ActualCost != nil && replayUsage.Currency != nil {
 		// The spend budget settles the reservation at this price.
 		ctx.RequestCost, ctx.RequestCostCurrency, ctx.RequestCostPriced = *replayUsage.ActualCost, *replayUsage.Currency, true
+		ctx.RequestCostSource = replayUsage.CostAccounting.CostSource
 	}
 	r.writeRouterReplayUsageCost(ctx, replayUsage)
 	return true

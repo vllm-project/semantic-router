@@ -71,7 +71,7 @@ func (r *OpenAIRouter) newRoutingSession(ctx context.Context, release func()) *r
 		// Request bodies arrive whole, as Envoy delivers them in BUFFERED mode.
 		ctx: &RequestContext{
 			Headers: make(map[string]string), TraceContext: ctx, BufferedRequestBody: true,
-			ConfigVersion: r.configVersion.Load(),
+			ConfigVersion: r.configVersion.Load(), ConfigTag: r.loadConfigTag(),
 		},
 	}
 	if hop, ok := routing.HopFrom(ctx); ok {

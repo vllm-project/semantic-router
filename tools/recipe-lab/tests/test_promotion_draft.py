@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 from recipe_lab.cli import main
-from recipe_lab.ledger import Ledger
-from recipe_lab.provenance import write_run_manifest
-from recipe_lab.report import render_promotion_draft, render_run_report
+from recipe_lab.core.provenance import write_run_manifest
+from recipe_lab.evidence.ledger import Ledger
+from recipe_lab.report.report import render_promotion_draft, render_run_report
 from tests.test_contract import _write_splits_dataset
 from tests.test_ledger import base_record, live_record
 
@@ -63,6 +65,7 @@ def test_record_draft_matches_a_final_fail_that_stored_a_portable_ref(
     from recipe_lab import cli
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(cli, "SrbenchCli", lambda **kwargs: object())
     monkeypatch.setattr(
         cli,
@@ -74,6 +77,7 @@ def test_record_draft_matches_a_final_fail_that_stored_a_portable_ref(
             "gates": {},
             "constraints": [],
             "bench_refs": ["run-b", "run-c"],
+            "config_sha256": "sha256:" + "a" * 64,
         },
     )
     spec = str(_write_splits_dataset(tmp_path))
@@ -92,7 +96,7 @@ def test_record_draft_matches_a_final_fail_that_stored_a_portable_ref(
     assert main([*verify, "--split", "dev"]) == 0
     assert main([*verify, "--split", "frozen_test", "--final", "--round", "2"]) == 1
     refs = [r["candidate"]["ref"] for r in Ledger(ledger).read()]
-    assert refs == [str(tmp_path / "cand.yaml"), "~/cand.yaml"]
+    assert refs == [str(tmp_path / "cand.yaml"), "~" + os.sep + "cand.yaml"]
     output = tmp_path / "draft.md"
     with pytest.raises(SystemExit):
         main(["record-draft", "--ledger", str(ledger), "--output", str(output)])

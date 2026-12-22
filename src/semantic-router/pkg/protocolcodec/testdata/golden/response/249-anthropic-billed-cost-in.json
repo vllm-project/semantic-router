@@ -1,0 +1,20 @@
+{
+  "id": "response_1",
+  "type": "message",
+  "role": "assistant",
+  "model": "provider-model",
+  "content": [
+    {
+      "type": "text",
+      "text": "hello"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 2,
+    "output_tokens": 1,
+    "cache_read_input_tokens": 8,
+    "total_cost": 3e-05
+  }
+}

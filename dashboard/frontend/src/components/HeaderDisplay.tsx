@@ -121,6 +121,7 @@ const HEADER_INFO: Record<string, { label: string; type: HeaderType }> = {
     type: 'info',
   },
   [traceKey(`${TRACE_RETENTION}.prefer_prefix`)]: { label: 'Prefer Prefix', type: 'info' },
+  [traceKey(`${TRACE_RETENTION}.move`)]: { label: 'Retention: Move', type: 'info' },
   [traceKey(TRACE_TRUNCATED)]: { label: 'Trace Truncated', type: 'warning' },
 }
 

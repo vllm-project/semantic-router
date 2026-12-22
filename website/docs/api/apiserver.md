@@ -1,3 +1,8 @@
+---
+title: Router management API
+description: The router management API provides configuration, routing previews, plugin inspection, model diagnostics, storage, and observability.
+---
+
 # Router management API
 
 The router management API provides configuration, routing previews, plugin
@@ -69,10 +74,11 @@ and token sources in the management API configuration. Then send:
 Authorization: Bearer <token>
 ```
 
-`GET /health` remains public. Other routes enforce their assigned permission
-when bearer authentication is enabled. Configuration and replay responses can
-also redact sensitive fields unless the principal has the corresponding detail
-permission.
+`GET /health` remains public. When bearer authentication is enabled, other
+routes enforce their assigned permission. On the management port,
+`GET /v1/models` requires `config.read` and returns a catalog with
+`Cache-Control: no-store`. Configuration and replay responses can redact
+sensitive fields according to the principal's detail permission.
 
 ## Health and discovery
 
@@ -337,6 +343,13 @@ Recipe operations use the same canonical document:
 | `PUT` | `/api/v1/config/recipes/{name}` | Create or replace one recipe |
 | `DELETE` | `/api/v1/config/recipes/{name}` | Delete an unreferenced named recipe |
 
+A recipe `PUT` with `entrypoints` changes only the public names of the recipe's
+entrypoint. The mapping keeps its other fields: `api`, `client_auth`,
+`review_model`, `memory_model`, `allow_lossy_translation` and
+`reasoning_effort_policy`. Sending the names the recipe already has changes no
+mapping. A recipe with several mappings whose fields differ cannot be renamed
+this way (`400 INVALID_RECIPE`); change those mappings through `/api/v1/config`.
+
 Every config mutation, including rollback and Recipe `PUT`/`DELETE`, requires
 the exact current `ETag` in `If-Match`. The Router does not accept unguarded
 writes. A mutation response and `GET /api/v1/config/hash` use the same explicit
@@ -346,6 +359,10 @@ keep the replaced document in the configuration history, write the config
 file with the mode, owner and group it had, and trigger reload;
 an active config still does not prove that upstream model backends are
 healthy. Check `/ready` and send a representative request after a change.
+One mutation runs at a time; another meanwhile answers `409
+DEPLOY_IN_PROGRESS`. A `PUT` or `PATCH` of `/api/v1/config` whose client
+disconnects before the new document is validated, such as a process restarted
+mid-request, changes nothing and releases the lock at once.
 
 For file-backed configuration, the Router uses filesystem notifications when
 available for paths with no symbolic links. If the config file or a parent
@@ -582,6 +599,38 @@ not the optional `source` body field, determines provenance. Use a stable
 Router Learning runtime and the `learning.ingest` permission when bearer auth
 is enabled.
 
+A harness plugin reports the tool calls it ran, so Router Replay's run view can
+show each call's own time instead of the gateway's window:
+
+```bash
+curl -sS http://localhost:8080/api/v1/observability/tool-events \
+  -H "Authorization: Bearer ${VSR_MGMT_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "harness": "claude-code",
+    "session_id": "0b6f8c2e-3d1a-4f6b-9a57-2c8e4d1f7a90",
+    "events": [{
+      "tool_call_id": "toolu_01A",
+      "tool": "Bash",
+      "status": "succeeded",
+      "approval_requested_at": "2026-11-17T01:00:00.000Z",
+      "started_at": "2026-11-17T01:00:04.500Z",
+      "ended_at": "2026-11-17T01:00:05.250Z"
+    }]
+  }'
+```
+
+`session_id` is the session Replay files the run under, and each event needs
+`tool_call_id`, `tool` and `status` (`succeeded`, `failed`, or `denied` for a
+call refused before it ran). A batch holds at most 64 calls, a body at most
+64 KiB, and a field the request does not define, such as a tool's arguments,
+refuses the batch. The answer is `{"accepted": n}`. Replay keeps at most 5,000
+reported calls, none older than its records' TTL (seven days without one),
+beside the records: in `.vllm-sr/router-tool-events.jsonl` with the file store,
+and in memory, across configuration reloads but not restarts, with the others.
+The `learning.ingest` permission is required when bearer auth is enabled, and a
+Router without Router Replay answers 404.
+
 ## API boundaries
 
 - The management API is an operational surface, not the public inference
@@ -648,7 +697,7 @@ Preview routing behavior without generating an answer.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `POST` | `/api/v1/routing/preview` | Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound. |
+| `POST` | `/api/v1/routing/preview` | Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity, the agent a harness would name (harness, role, type, request class), and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound. |
 
 ### inventory
 
@@ -660,7 +709,7 @@ Inspect configured and loaded model and classifier resources.
 | `GET` | `/api/v1/inventory/classifier` | Get classifier information and status (secrets redacted without secret_view) |
 | `GET` | `/api/v1/inventory/embedding-models` | Get information about loaded embedding models |
 | `GET` | `/api/v1/inventory/model-runtime` | Get the model_runtime deployments: process, readiness, restarts and served model cards |
-| `GET` | `/v1/models` | OpenAI-compatible public model and Entrypoint listing |
+| `GET` | `/v1/models` | List OpenAI-compatible models visible to the caller |
 
 ### observability
 
@@ -670,15 +719,20 @@ Inspect routing replays, metrics, and management audit; submit outcome evidence.
 | --- | --- | --- |
 | `GET` | `/api/v1/observability/classification-metrics` | Get classification metrics and statistics |
 | `POST` | `/api/v1/observability/outcomes` | Submit Router Learning outcome feedback linked to a replay record |
+| `POST` | `/api/v1/observability/tool-events` | Report a harness session's tool calls for Router Replay's run view: each call's tool name, call id, start and end, outcome, and when it was put to approval, never its input or output. Router Replay joins them to the run's tool calls by session and call id. |
 | `GET` | `/api/v1/observability/replays` | List Router Replay records |
 | `GET` | `/api/v1/observability/replays/aggregate` | Aggregate Router Replay routing and cost metadata |
 | `GET` | `/api/v1/observability/replays/trajectory` | Build a recipe-scoped session trajectory with each recorded routing result |
 | `GET` | `/api/v1/observability/replays/runs` | List agent runs, one summary per session over the filtered records, latest activity first |
 | `GET` | `/api/v1/observability/replays/run` | Read one agent run as a tree: its agents and their calls in time order, with each call's route, cost and outcome |
-| `GET` | `/api/v1/observability/replays/models` | List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id |
+| `GET` | `/api/v1/observability/replays/models` | List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id, else its configured name where two models would read alike |
 | `GET` | `/api/v1/observability/replays/dataset` | Export a shadow comparison dataset manifest built from the selected Router Replay records |
 | `GET` | `/api/v1/observability/replays/dataset/judge-tasks` | Build blinded pairwise judge tasks over the shadow comparison dataset |
 | `GET` | `/api/v1/observability/replays/{id}` | Read one Router Replay record |
+| `GET` | `/api/v1/observability/routing-memory/sessions` | List agent sessions with their routing memory summaries, latest activity first |
+| `GET` | `/api/v1/observability/routing-memory/sessions/{ref}` | Read one session's turns, tasks and moves as the session policy saw them |
+| `GET` | `/api/v1/observability/routing-memory/fleet` | Aggregate the window's sessions: stickiness, switching and answer calibration |
+| `GET` | `/api/v1/observability/routing-memory/mock` | A deterministic synthetic session list, session and fleet view, for building and testing clients |
 | `GET` | `/api/v1/observability/audit` | Page through this Router process's bounded management mutation audit, configuration lifecycle outcomes included; filter by action and resume after a sequence |
 | `GET` | `/api/v1/observability/plugins/context/compression/stats` | Get redacted context-compression statistics |
 
@@ -756,6 +810,7 @@ Inspect and invoke recipe-scoped prepared models, classifiers, embeddings, and r
 | `POST` | `/api/v1/diagnostics/routes/systemone` | Run a native recipe using operator classify.invoke permission; signals and the selected algorithm share one deadline and physical call ledger, with per-decision limits tightening the request ceiling; independent of public listener grants |
 | `GET` | `/api/v1/diagnostics/models` | List prepared model bindings in an explicitly selected recipe |
 | `POST` | `/api/v1/diagnostics/models/embeddings` | Run the explicitly selected prepared embedding binding at its published representation |
+| `POST` | `/api/v1/diagnostics/model-pools` | Explain declared pool roles and evidence gaps without changing routing |
 <!-- END-GENERATED-ENDPOINT-INDEX -->
 
 ### Testing the Decision Model

@@ -4,23 +4,28 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 // toolResultTextExtraction describes the portion of tool-result content that
-// the text-only PII detector could inspect. Texts deliberately preserve
-// duplicates; request-scoped deduplication belongs to the PII collector, where
-// content from all configured sources can share the same detector cache.
+// the text-only readers (the pii, systemone and keyword rules with
+// input.tool_results) could inspect. Each text is one tool result, so a rule
+// evaluates a tool result as a unit regardless of how many text blocks carry
+// it. Texts deliberately preserve duplicates; request-scoped deduplication
+// belongs to the PII collector, where content from all configured sources can
+// share the same detector cache.
 type toolResultTextExtraction struct {
 	texts         []string
 	incomplete    bool
 	skippedBlocks int
 }
 
-// extractToolResultTexts returns textual blocks from tool results in request
-// order and reports whether any tool-result block was not inspectable by the
-// text-only detector. A request with no tool results is complete; a tool result
+// extractToolResultTexts returns the text of each tool result in request
+// order, joining a tool result's text blocks with a newline, and reports
+// whether any tool-result block was not inspectable by the text-only
+// readers. A request with no tool results is complete; a tool result
 // containing only unsupported content is incomplete even when no text exists.
 func extractToolResultTexts(req *llmprotocol.Request) toolResultTextExtraction {
 	if req == nil {
@@ -43,17 +48,19 @@ func extractToolResultTexts(req *llmprotocol.Request) toolResultTextExtraction {
 				continue
 			}
 
+			var blocks []string
 			for _, resultContent := range content.ToolResult.Content {
 				switch resultContent.Kind {
 				case llmprotocol.ContentText, llmprotocol.ContentRefusal, llmprotocol.ContentReasoning:
 					if resultContent.Text != "" {
-						extraction.texts = append(extraction.texts, resultContent.Text)
+						blocks = append(blocks, resultContent.Text)
 					}
 				default:
 					extraction.incomplete = true
 					extraction.skippedBlocks++
 				}
 			}
+			extraction.addResult(blocks)
 		}
 	}
 
@@ -68,11 +75,19 @@ var serverToolResultMetadata = map[string]bool{
 	"media_type": true, "retrieved_at": true, "file_id": true,
 }
 
+// addResult adds one tool result as one text: its text blocks, or the fields
+// an Anthropic server tool returned, joined with a newline.
+func (e *toolResultTextExtraction) addResult(texts []string) {
+	if len(texts) > 0 {
+		e.texts = append(e.texts, strings.Join(texts, "\n"))
+	}
+}
+
 // addServerToolResult adds the text an Anthropic server tool returned, as
 // serverToolResultTexts reads it.
 func (e *toolResultTextExtraction) addServerToolResult(raw json.RawMessage) {
 	texts, complete := serverToolResultTexts(raw)
-	e.texts = append(e.texts, texts...)
+	e.addResult(texts)
 	if !complete {
 		e.incomplete = true
 		e.skippedBlocks++

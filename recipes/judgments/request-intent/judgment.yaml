@@ -1,0 +1,36 @@
+# The Request intent judgment set: a System One request for Engine mode (POST /v1/systemone). The site lists the
+# models whose question types and modalities cover `requires`. See recipes/SCHEMA.md.
+schema: vllm-sr/judgment-set/v1
+id: request-intent
+title: Request intent
+summary: The kind of work a request asks for and how much reasoning it needs, for routing chat traffic.
+description: A task-kind choice and a difficulty score, the questions a chat router needs to pick a model.
+requires:
+  question_types:
+  - choice
+  - score
+  modalities:
+  - text
+  spans: false
+request:
+  state: Compare leasing versus buying 200 laptops over 3 years at a 7% cost of capital.
+  questions:
+    task:
+      type: choice
+      instructions: What kind of work does this request ask for?
+      criteria:
+        chat: greetings, small talk or everyday advice
+        facts: a short factual question with a direct, well-known answer
+        writing: writing, rewriting, translating or summarizing text
+        code: writing, explaining, reviewing or testing code
+        analysis: comparing options, weighing trade-offs, or reasoning about business, data or a decision
+        stem: a mathematics, science or engineering problem that needs multi-step reasoning
+    difficulty:
+      type: score
+      instructions: How much reasoning does a strong expert need to answer this request well?
+      criteria:
+      - none
+      - a little thought
+      - multi-step reasoning or a careful check
+      - deep expert reasoning
+      - research-level work

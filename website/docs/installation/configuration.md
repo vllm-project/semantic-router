@@ -61,7 +61,7 @@ decision, algorithm, plugin and global block.
 | `apis` | The APIs the listener serves, by API name: `chat_completions`, `responses`, `messages`, `images` and `systemone` (`openai` and `anthropic` are accepted as aliases of `chat_completions` and `messages`). Any other API path answers `404` with a `detail` naming the listener. Standalone mode serves `systemone`; `--gateway extproc` refuses a listener that serves it. | the four LLM APIs, no `systemone` |
 | `apis.<api>.prefix` | A path root the API is also served under, as an AI Gateway registers a provider's endpoints: `prefix: /anthropic` on `messages` serves `/anthropic/v1/messages` and `/anthropic/v1/messages/count_tokens` as `/v1/messages`. The API's own paths keep working, and the upstream request never carries the prefix. Segments only, with a leading slash and no trailing slash. | none |
 | `apis.<api>.models` | The only request models an API accepts. | every model of its kind |
-| `apis.<api>.unserved_models` | What `chat_completions`, `responses` and `messages` do with a request whose model they do not accept or the Router does not serve: `{policy: reject}` answers `403 model_not_allowed` or `404 model_not_found`; `{policy: route, route_to: <model>}` routes it as if it named `route_to`, one of the API's models that names an entrypoint. The Replay record keeps the name the client gave in `requested_model`, and `x-vsr-trace` in `requested_model`. Standalone mode applies it; `--gateway extproc` refuses it. See [Model names the harness picks itself](agent-harness.md#model-names-the-harness-picks-itself). | `reject` |
+| `apis.<api>.unserved_models` | What `chat_completions`, `responses` and `messages` do with a request whose model they do not accept or the Router does not serve: `{policy: reject}` answers `403 model_not_allowed` or `404 model_not_found`; `{policy: route, route_to: <model>}` routes it as if it named `route_to`, one of the API's models that names an entrypoint. The Replay record keeps the name the client gave in `requested_model`, and `x-vsr-trace` in `requested_model`. Standalone mode applies it; `--gateway extproc` refuses it. See [Model names the harness picks itself](agent-harness-router.md#model-names-the-harness-picks-itself). | `reject` |
 | `apis.systemone.schema` | The System One schema the listener speaks to its clients: `vllm-sr/5.0`, or `vllm-sr/4.0`, which also accepts every request form of the earlier contract. See [System One schemas](../system-one/use/schemas.md). | `vllm-sr/5.0` |
 | `apis.systemone.max_deadline_ms` | The longest a System One request waits for a model. | 10 minutes |
 | `apis.systemone.vsr` | What the vSR agent plugins pointed at the listener do: `redact`, `shield`, `guard`, `check`, `escalate`, `router` and `router_turns` on or off, and `router_goal` (`quality`, `balanced` or `save`). The listing (`GET /v1/systemone/models`) hands it to the plugins, and each field set here wins over the plugin's own option. The Dashboard edits each field as Default (left out), On or Off under Settings › Router settings › vSR agent plugins. See [Agent harnesses](agent-harness.md). | the plugins' own options |
@@ -137,7 +137,7 @@ build regenerates this block and fails if the checked-in catalog has drifted.
 | `domain` — application signal | `domains` routes on the request's subject area, one of 14 that the decision model chooses. | [`config/fragments/signal/domain/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/domain/) | [Guide](../tutorials/signal/application/domain) |
 | `fact-check` — application signal | `fact_check` detects requests whose answer relies on factual claims that should be verified. | [`config/fragments/signal/fact-check/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/fact-check/) | [Guide](../tutorials/signal/application/fact-check) |
 | `hallucination` — application signal | `hallucination` finds the claims in the model's answer that its grounding context does not support. | [`config/fragments/signal/hallucination/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/hallucination/) | [Guide](../tutorials/signal/application/hallucination) |
-| `input-modality` — heuristic signal | `input_modality` deterministically matches which kinds of input — `text`, `image`, `audio`, or `video` — are present in the parsed request. | [`config/fragments/signal/input-modality/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/input-modality/) | [Guide](../tutorials/signal/heuristic/input-modality) |
+| `input-modality` — heuristic signal | `input_modality` deterministically matches which kinds of input — `text`, `image`, `audio`, `video`, or `file` — are present in the parsed request. | [`config/fragments/signal/input-modality/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/input-modality/) | [Guide](../tutorials/signal/heuristic/input-modality) |
 | `jailbreak` — application signal | `jailbreak` detects prompt-injection and jailbreak attempts, in the request before routing or in the model's answer. | [`config/fragments/signal/jailbreak/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/jailbreak/) | [Guide](../tutorials/signal/application/jailbreak) |
 | `keyword` — heuristic signal | `keyword` matches explicit words and phrases in the request. | [`config/fragments/signal/keyword/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/keyword/) | [Guide](../tutorials/signal/heuristic/keyword) |
 | `language` — heuristic signal | `language` detects the request language and exposes it as a routing signal. | [`config/fragments/signal/language/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/language/) | [Guide](../tutorials/signal/heuristic/language) |
@@ -342,9 +342,9 @@ entrypoints:
 | `entrypoints[].model_names` | The public model aliases. |
 | `entrypoints[].recipe` | The recipe those aliases enter. |
 | `entrypoints[].default` | Marks the default chat entrypoint. |
-| `entrypoints[].review_model` | Optional model name of another entrypoint in the same API namespace for agent approval reviews. The target cannot have its own `review_model` or `memory_model`. See [Approve for me](agent-harness#approve-for-me-reviews). |
-| `entrypoints[].memory_model` | Optional model name of another entrypoint in the same API namespace for agent memory extraction and consolidation. The target cannot have its own `review_model` or `memory_model`. See [Codex memories](agent-harness#codex-memories). |
-| `entrypoints[].allow_lossy_translation` | Optional losses accepted for requests to this chat entrypoint, replacing `global.router.allow_lossy_translation`; `[]` accepts none. See [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex). |
+| `entrypoints[].review_model` | Optional model name of another entrypoint in the same API namespace for agent approval reviews. The target cannot have its own `review_model` or `memory_model`. See [Approve for me](agent-harness-features#approve-for-me-reviews). |
+| `entrypoints[].memory_model` | Optional model name of another entrypoint in the same API namespace for agent memory extraction and consolidation. The target cannot have its own `review_model` or `memory_model`. See [Codex memories](agent-harness-features#codex-memories). |
+| `entrypoints[].allow_lossy_translation` | Optional losses accepted for requests to this chat entrypoint, replacing `global.router.allow_lossy_translation`; `[]` accepts none. See [One gateway for Claude Code and Codex](agent-harness-router#one-gateway-for-claude-code-and-codex). |
 | `recipes[]` | One recipe's policy: its signals, projections, decisions, algorithms, plugins, cache, learning and routing state. |
 
 Providers, stores and the model catalog's deployments can be shared without
@@ -479,7 +479,7 @@ every recipe.
 | Where | What it sets |
 | --- | --- |
 | `global.services.router_replay` | Shared storage and retention. |
-| No `router_replay` plugin on any layer | A record of each request's routing data, with no request or response text. |
+| No `router_replay` plugin on any layer | A record of each request's routing data, with no request or response text but the run's name and its tool names. |
 | A `router_replay` plugin in `global.plugins` | Whether capture is on, and the capture defaults. |
 | A recipe's or decision's `router_replay` plugin | Only the fields it sets. `enabled: false` turns capture off there; `enabled: true` opts in when the default is off. |
 
@@ -493,6 +493,14 @@ every recipe.
   and `true` as `raw`, with a warning.
 - **Tool results** stay redacted unless `capture_tool_results: true`, which
   stores them under `prompt_capture: raw` only.
+- **Session names.** A run's name, the harness's title or `/rename`, is kept
+  whatever `prompt_capture` says. A headless run's first prompt cut to 120
+  characters names it only where the record keeps that prompt.
+  `capture_session_name: false` keeps none.
+- **Tool history.** Each tool call's name and result status, the names of
+  the tools each request offered, and each subagent's kind, are kept without
+  arguments, results, schemas or descriptions whatever `prompt_capture` says;
+  `capture_tool_names: false` keeps none.
 - **Rejected requests** without a selected decision use their recipe's
   capture defaults.
 

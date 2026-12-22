@@ -2526,5 +2526,106 @@
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
    "cpu@bfloat16": "2.14.1+cpu"
   }
+ },
+ "vllm-sr/d3.1-nano": {
+  "answers": {
+   "cpu": {
+    "difficulty": {
+     "confidence": 0.48450743318860845,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6660617764180519,
+      "1": 0.32421473595630185,
+      "2": 0.009723487625646256
+     },
+     "score": 0.34366171120759437,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9819313097092466,
+     "probabilities": {
+      "code": 0.987954206472831,
+      "math": 0.0067424039502469585,
+      "other": 0.005303389576921979
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6191109816233317,
+     "probabilities": {
+      "blue": 0.019801238551735878,
+      "green": 0.23607991635799408,
+      "other": 0.7143332362174988,
+      "red": 0.029785608872771263
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.008124055809985344,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14316395351779324,
+     "type": "noul"
+    }
+   },
+   "rocm:gfx942": {
+    "difficulty": {
+     "confidence": 0.4748461132298185,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6598814774961662,
+      "1": 0.3301344538275465,
+      "2": 0.009984068676287204
+     },
+     "score": 0.35010259118012094,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9818957201296992,
+     "probabilities": {
+      "code": 0.9879304800864662,
+      "math": 0.006686625497447184,
+      "other": 0.005382894416086625
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6552008124927134,
+     "probabilities": {
+      "blue": 0.021311333836600152,
+      "green": 0.2021344168543089,
+      "other": 0.7414006093695351,
+      "red": 0.03515363993955583
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.006781890424788648,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14598798751831055,
+     "type": "noul"
+    }
+   }
+  },
+  "revision": "2235850e24a41221d669e87578e87f845dd3388b",
+  "torch": {
+   "cpu": "2.14.1+cpu",
+   "rocm:gfx942": "2.14.0+rocm10.1.0"
+  }
  }
 }

@@ -527,8 +527,14 @@ func anthropicRequestDiagnostics(request llmprotocol.Request, policy llmprotocol
 	if request.PromptCacheKey != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "prompt_cache_key", "Messages does not use client cache-affinity keys")
 	}
+	if request.PromptCacheRetention != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "prompt_cache_retention", "Messages has no prompt-cache retention setting")
+	}
 	if request.ReasoningSummary != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.summary", "Messages cannot request a reasoning summary")
+	}
+	if request.ReasoningContext != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Messages cannot choose which turns' reasoning a model reads")
 	}
 	if hasParticipantNames(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Messages has no participant names")
@@ -651,8 +657,13 @@ func encodeAnthropicBaseRequest(request llmprotocol.Request) (anthropicRequestWi
 		}
 		wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens), Display: request.ReasoningDisplay}
 	default:
-		if request.ReasoningBudgetTokens != nil {
-			wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens)}
+		switch {
+		case request.ReasoningBudgetTokens != nil:
+			wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens), Display: request.ReasoningDisplay}
+		case request.ReasoningDisplay != "":
+			// A display from a protocol without a reasoning switch leaves how
+			// much to think to the model.
+			wire.Thinking = &anthropicThinkingWire{Type: "adaptive", Display: request.ReasoningDisplay}
 		}
 	}
 	if userID := request.EndUserID; userID != "" {
@@ -833,6 +844,9 @@ func encodeAnthropicContentBlock(content llmprotocol.Content) (anthropicContentW
 	case llmprotocol.ContentText:
 		return anthropicContentWire{Type: "text", Text: content.Text, Citations: content.Raw, CacheControl: encodeAnthropicCacheControl(content.Cache)}, nil
 	case llmprotocol.ContentServerTool:
+		if content.ServerToolFormat() != llmprotocol.AnthropicMessagesV1 {
+			return anthropicContentWire{}, errForeignServerToolBlock
+		}
 		return anthropicContentWire{raw: content.Raw}, nil
 	case llmprotocol.ContentReasoning:
 		if err := requireReasoningRepresentation(llmprotocol.AnthropicMessagesV1, []llmprotocol.Content{content}); err != nil {

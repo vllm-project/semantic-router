@@ -43,18 +43,65 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return projected, nil, err
 	}
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, target)
+	projected, samplingDiagnostics := r.projectSamplingForFormat(projected, target)
 	projected, toolChoiceDiagnostics := llmprotocol.ProjectToolChoiceNone(projected, target)
 	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
 	projected, storeDiagnostics := r.projectUnstoredRequest(ctx, projected, target)
 	projected, capabilityDiagnostics := r.projectUnsupportedCapabilities(projected, model, target)
-	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(projected, model, target)
+	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(ctx, projected, model, target)
+	if err != nil {
+		return projected, nil, err
+	}
+	projected, customToolDiagnostics, err := r.projectCustomToolsForBackend(ctx, projected, target)
 	if err != nil {
 		return projected, nil, err
 	}
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
+	projected = projectReasoningDisplay(projected, target)
 	projected = r.projectControlTokens(projected, model)
+	projected = r.projectToolCallIDs(ctx, projected, model)
+	projected = r.projectReasoningSigners(ctx, projected, model)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
-		toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics, otherDiagnostics), err
+		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
+		customToolDiagnostics, otherDiagnostics), err
+}
+
+// projectCustomToolsForBackend sends a Messages backend each custom tool as a
+// function with one string input (llmprotocol.ProjectCustomToolsAsFunctions),
+// and the calls it makes back to the client as custom calls
+// (requestCustomTools). A grammar, which Messages cannot enforce, goes only
+// where the operator accepts tools.custom.format; elsewhere the request is
+// refused, naming that setting.
+func (r *OpenAIRouter) projectCustomToolsForBackend(
+	ctx *RequestContext,
+	request llmprotocol.Request,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
+	if target != llmprotocol.AnthropicMessagesV1 {
+		return request, nil, nil
+	}
+	field := llmprotocol.LossyFieldCustomToolFormat
+	if llmprotocol.CustomToolGrammars(request.Tools) > 0 && !slices.Contains(r.acceptedLosses(ctx), field) {
+		return request, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "lossy_translation",
+			"translation would lose "+field+llmprotocol.OptInHint(field), nil)
+	}
+	projected, diagnostics := llmprotocol.ProjectCustomToolsAsFunctions(request, target)
+	return projected, diagnostics, nil
+}
+
+// projectSamplingForFormat sends a backend the request without the optional
+// sampling controls its API cannot carry, such as seed toward Messages, so
+// that candidate qualification never passes a model over for one; dispatch
+// reports each in x-vsr-warnings. Controls the API carries still reach it.
+func (r *OpenAIRouter) projectSamplingForFormat(
+	request llmprotocol.Request,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	available, ok := r.codecCapabilitiesForFormat(target)
+	if !ok {
+		return request, nil
+	}
+	return llmprotocol.ProjectSamplingForFormat(request, available, target)
 }
 
 // projectUnsupportedReasoningBudget follows the same projection path during
@@ -87,6 +134,18 @@ func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
 	}
 	projected, diagnostics := llmprotocol.ProjectUnsupportedReasoningBudget(request, target)
 	return projected, diagnostics, nil
+}
+
+// projectReasoningDisplay leaves out a reasoning display the backend's
+// protocol cannot carry: a display is a preference, applied where a model can
+// show its reasoning and never a reason to pass a model over.
+func projectReasoningDisplay(request llmprotocol.Request, target llmprotocol.WireFormat) llmprotocol.Request {
+	if request.ReasoningDisplay == "" || target == llmprotocol.AnthropicMessagesV1 {
+		return request
+	}
+	request.ReasoningDisplay = ""
+	request.Generation++
+	return request
 }
 
 // providerTypeForModel resolves the provider selected by the same primary

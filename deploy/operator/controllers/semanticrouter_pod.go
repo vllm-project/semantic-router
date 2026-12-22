@@ -144,7 +144,27 @@ func (r *SemanticRouterReconciler) getContainerSecurityContext(sr *vllmv1alpha1.
 func (r *SemanticRouterReconciler) generateContainers(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) []corev1.Container {
 	container := r.buildSemanticRouterContainer(sr, gatewayMode)
 	r.applySemanticRouterProbes(&container, sr, gatewayMode)
+	applyModelReadyTimeout(&container)
 	return []corev1.Container{container}
+}
+
+const modelReadyTimeoutEnv = "VLLM_SRUN_READY_TIMEOUT"
+
+func applyModelReadyTimeout(container *corev1.Container) {
+	probe := container.StartupProbe
+	if probe == nil {
+		return
+	}
+	for _, env := range container.Env {
+		if env.Name == modelReadyTimeoutEnv {
+			return
+		}
+	}
+	budget := int64(probe.PeriodSeconds) * int64(probe.FailureThreshold)
+	container.Env = append([]corev1.EnvVar{{
+		Name:  modelReadyTimeoutEnv,
+		Value: strconv.FormatInt(budget, 10) + "s",
+	}}, container.Env...)
 }
 
 func (r *SemanticRouterReconciler) buildSemanticRouterContainer(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) corev1.Container {
@@ -187,7 +207,9 @@ func semanticRouterImage(sr *vllmv1alpha1.SemanticRouter) string {
 	image := DefaultImage
 	if sr.Spec.Image.Repository != "" {
 		image = sr.Spec.Image.Repository
-		if sr.Spec.Image.Tag != "" {
+		// A digest (including tag@digest) already identifies the image;
+		// appending the CRD's default tag would make the reference invalid.
+		if sr.Spec.Image.Tag != "" && !strings.Contains(image, "@") {
 			image = image + ":" + sr.Spec.Image.Tag
 		}
 	}

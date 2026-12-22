@@ -36,7 +36,8 @@ func ReadPersistedRouterConfig(configPath string) (*routerconfig.RouterConfig, e
 	if err != nil {
 		return nil, err
 	}
-	return routerconfig.ParseYAMLBytes(data)
+	readable, _ := readableRouterConfig(data)
+	return routerconfig.ParseYAMLBytes(readable)
 }
 
 // ReadToolSelection reads the tools catalog the saved Router config selects.
@@ -46,6 +47,15 @@ func ReadToolSelection(configPath string) (routercontract.ToolSelection, error) 
 		return routercontract.ToolSelection{}, err
 	}
 	return routercontract.ToolSelectionFromConfig(cfg), nil
+}
+
+// resetPersistedRouterConfigCache drops the last ConfigMap read, so the next
+// view reads the ConfigMap again.
+func resetPersistedRouterConfigCache() {
+	cache := &persistedRouterConfigCache
+	cache.Lock()
+	defer cache.Unlock()
+	cache.target, cache.readAt, cache.data, cache.err = configwriter.ConfigMapTarget{}, time.Time{}, nil, nil
 }
 
 func readPersistedRouterConfigBytes(configPath string) ([]byte, error) {

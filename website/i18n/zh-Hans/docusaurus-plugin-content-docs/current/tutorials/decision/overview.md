@@ -1,9 +1,11 @@
 ---
+title: 决策
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/tutorials/decision/overview.md"
   outdated: false
+description: 决策把匹配到的信号变成一条路由：请求可以使用哪些模型、按什么顺序、搭配哪些插件。
 ---
 
 # 决策 {#decisions}

@@ -1,9 +1,11 @@
 package protocolcodec
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -95,6 +97,29 @@ func TestCodexToolLoopDispatchDropsPromptCacheKeyOnlyForMessages(t *testing.T) {
 			t.Fatalf("turn %d leaked prompt_cache_key to Messages: %s", turn+1, encoded.Body)
 		}
 		assertDroppedFields(t, encoded.Diagnostics, "prompt_cache_key")
+	}
+}
+
+func TestResponsesClientMetadataReportedDroppedIsNotReplayed(t *testing.T) {
+	engine := NewBuiltinEngine()
+	item := `{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}],"` +
+		codexItemMetadataField + `":{"turn_id":"t1"}}`
+	for field, body := range map[string]string{
+		"client_metadata":                   `{"model":"m","input":"hi","client_metadata":{"session_id":"abc"}}`,
+		"input[]." + codexItemMetadataField: `{"model":"m","input":[` + item + `]}`,
+	} {
+		request, envelope, diagnostics, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIResponsesV1, []byte(body))
+		if err != nil {
+			t.Fatalf("%s: %v", field, err)
+		}
+		assertDroppedFields(t, diagnostics, field)
+		encoded, err := engine.EncodeRequest(llmprotocol.OpenAIResponsesV1, request, envelope)
+		if err != nil {
+			t.Fatalf("%s: %v", field, err)
+		}
+		if bytes.Contains(encoded.Body, []byte(strings.TrimPrefix(field, "input[]."))) {
+			t.Fatalf("%s is reported dropped but reached the backend: %s", field, encoded.Body)
+		}
 	}
 }
 

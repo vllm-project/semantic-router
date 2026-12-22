@@ -143,6 +143,15 @@ def test_serve_reads_the_models_file_and_keeps_a_value_the_caller_set(
     assert served_spin_count(["--models", str(models)], {**env, SPIN: "300"}) == "300"
 
 
+def test_serve_counts_the_engine_flag_for_models_file_entries_without_one(
+    tmp_path,
+) -> None:
+    models = tmp_path / "models.yaml"
+    models.write_text("models:\n  - {model: ./omni, name: omni}\n")
+    flags = ["--models", str(models), "--engine", "onnxruntime", "--device", "cpu"]
+    assert served_spin_count(flags, clean_environment()) == "10000"
+
+
 def test_auto_plans_no_built_in_model_on_onnx_runtime_on_the_cpu() -> None:
     """``spin_count`` counts ``engine: auto`` as native; the runtime's own plan agrees for every built-in."""
     for model in builtin.all_models():

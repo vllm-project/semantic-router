@@ -36,7 +36,8 @@ import {
   cn,
 } from '../ui'
 import type { Observation } from '../utils/dashboardObservation'
-import type { DecisionDeploymentRow } from './decisionDeploymentRows'
+import { groupTaskBindings, type DecisionDeploymentRow } from './decisionDeploymentRows'
+import DecisionExternalStats from './DecisionExternalStats'
 import {
   decisionActivationLabel,
   type DecisionModelActivation,
@@ -109,6 +110,7 @@ export default function DecisionDefaultDeployment({
       </Card>
     )
   const status = decisionStageStatus(row.progress)
+  const taskGroups = groupTaskBindings(row.taskBindings)
   const questions = row.consumers.filter((consumer) => consumer.kind === 'question')
   const selectors = row.consumers.filter((consumer) => consumer.kind === 'selector')
   const playground = `/models/decision?tab=playground&target=${encodeURIComponent(`deployment:${row.name}`)}`
@@ -132,8 +134,8 @@ export default function DecisionDefaultDeployment({
               </div>
               <CardDescription className="text-xs">
                 Deployment <span className="font-mono">{row.name}</span> ·{' '}
-                {row.kind === 'systemone' ? 'System One API' : 'model runtime'}
-                {row.device ? ` · ${row.device}` : ''}
+                {row.kind === 'systemone' ? 'external System One API' : 'model runtime'}
+                {row.device && row.kind !== 'systemone' ? ` · ${row.device}` : ''}
               </CardDescription>
             </div>
           </div>
@@ -196,36 +198,15 @@ export default function DecisionDefaultDeployment({
             </div>
           ) : null}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <MiniStat
-              label="Readiness"
-              value={
-                row.replicas.ready === null ? (
-                  <span className="text-muted-foreground">{loading ? '…' : 'unknown'}</span>
-                ) : (
-                  `${row.replicas.ready}/${row.replicas.desired}`
-                )
-              }
-              hint="replicas ready"
-            />
-            <MiniStat
-              label="Device"
-              value={
-                <span className="font-mono text-base">
-                  {row.observed?.device || row.device || '—'}
-                </span>
-              }
-              hint={row.observed ? 'observed' : 'as configured'}
-            />
-            <MiniStat
-              label="Engine"
-              value={<span className="font-mono text-base">{row.observed?.engine || '—'}</span>}
-              hint={row.observed?.profile ? `profile ${row.observed.profile}` : 'not reported'}
-            />
-            <MiniStat
-              label="Restarts"
-              value={row.observed?.restarts ?? '—'}
-              hint={row.observed?.managed === false ? 'external worker' : 'managed worker'}
-            />
+            {row.external ? (
+              <DecisionExternalStats
+                endpoint={row.external.endpoint}
+                health={row.external.health}
+                loading={loading}
+              />
+            ) : (
+              <RuntimeStats row={row} loading={loading} />
+            )}
             <MiniStat
               label="Serving mode"
               value={<span className="text-base">{mode}</span>}
@@ -266,19 +247,24 @@ export default function DecisionDefaultDeployment({
                   ))}
                 </div>
               ) : null}
-              {row.taskBindings.length ? (
+              {taskGroups.length ? (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs text-subtle-foreground">Tasks</span>
-                  {row.taskBindings.slice(0, 8).map((binding) => (
-                    <Chip key={`${binding.recipe}:${binding.consumer}:${binding.task_id}`}>
-                      {binding.consumer}
+                  {taskGroups.slice(0, 8).map((group) => (
+                    <Chip key={group.name}>
+                      {group.name}
+                      {group.count > 1 ? (
+                        <span className="ml-1.5 font-sans text-[11px] text-subtle-foreground tabular">
+                          ×{group.count}
+                        </span>
+                      ) : null}
                     </Chip>
                   ))}
-                  {row.taskBindings.length > 8 ? (
+                  {taskGroups.length > 8 ? (
                     <Tooltip
-                      content={row.taskBindings
+                      content={taskGroups
                         .slice(8)
-                        .map((binding) => binding.consumer)
+                        .map((group) => `${group.name} ×${group.count}`)
                         .join(', ')}
                     >
                       <button
@@ -286,10 +272,13 @@ export default function DecisionDefaultDeployment({
                         onClick={onDetails}
                         className="h-6 rounded-md px-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
                       >
-                        +{row.taskBindings.length - 8} more
+                        +{taskGroups.length - 8} more
                       </button>
                     </Tooltip>
                   ) : null}
+                  <span className="text-xs text-subtle-foreground tabular">
+                    {row.taskBindings.length.toLocaleString()} bindings
+                  </span>
                 </div>
               ) : null}
             </div>
@@ -363,5 +352,41 @@ export default function DecisionDefaultDeployment({
         </CardContent>
       </Card>
     </section>
+  )
+}
+
+/** A model runtime deployment's replicas, device, engine and restarts. */
+function RuntimeStats({ row, loading }: { row: DecisionDeploymentRow; loading: boolean }) {
+  return (
+    <>
+      <MiniStat
+        label="Readiness"
+        value={
+          row.replicas.ready === null ? (
+            <span className="text-muted-foreground">{loading ? '…' : 'unknown'}</span>
+          ) : (
+            `${row.replicas.ready}/${row.replicas.desired}`
+          )
+        }
+        hint="replicas ready"
+      />
+      <MiniStat
+        label="Device"
+        value={
+          <span className="font-mono text-base">{row.observed?.device || row.device || '—'}</span>
+        }
+        hint={row.observed ? 'observed' : 'as configured'}
+      />
+      <MiniStat
+        label="Engine"
+        value={<span className="font-mono text-base">{row.observed?.engine || '—'}</span>}
+        hint={row.observed?.profile ? `profile ${row.observed.profile}` : 'not reported'}
+      />
+      <MiniStat
+        label="Restarts"
+        value={row.observed?.restarts ?? '—'}
+        hint={row.observed?.managed === false ? 'external worker' : 'managed worker'}
+      />
+    </>
   )
 }

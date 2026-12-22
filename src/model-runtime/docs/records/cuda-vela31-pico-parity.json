@@ -1,0 +1,156 @@
+{
+  "date": "2026-12-11",
+  "hardware": "NVIDIA H200 sm_90 143771 MiB",
+  "driver": "580.196.11",
+  "head": "71f256b25940b647a2044d4b9f7b74eb8134fa3f",
+  "device": "cuda:0",
+  "command": "python3 tools/vela3_pico_parity.py --package DIR --device cuda:0 RUN_ARGS --output OUT.json",
+  "bar": 0.02,
+  "stack": {
+    "python": "3.12.16",
+    "torch": "2.10.0+cu128",
+    "triton": "3.6.0",
+    "fla": "0.5.2",
+    "transformers_for_package_runtime": "5.17.0"
+  },
+  "models": [
+    {
+      "id": "vela3.1-pico-380m",
+      "repo": "vllm-sr/vela3.1-pico-380m",
+      "revision": "a79cbf66ee09245ef8f40f66afa9bcbd57ccf5a5",
+      "golden": {
+        "cuda:sm_90": {
+          "checked": 41,
+          "matched": 41
+        },
+        "cpu_within_gpu_tolerance": {
+          "checked": 41,
+          "matched": 41
+        },
+        "max_abs_diff_from_cpu": 2.1e-07
+      },
+      "runs": [
+        {
+          "run": "generated",
+          "args": "--generate 64 --seed 2",
+          "requests": 64,
+          "questions": 320,
+          "one_pass": 24,
+          "question_by_question": 40,
+          "passing": 64,
+          "package_errors": 0,
+          "decisions_identical": 212,
+          "decisions": 212,
+          "max_abs_diff": 0.015058,
+          "span_sets_identical": 89,
+          "span_sets": 89,
+          "runtime_s": 41.55,
+          "package_s": 32.87
+        },
+        {
+          "run": "boundary",
+          "args": "--long --generate 12 --seed 1",
+          "requests": 12,
+          "questions": 48,
+          "one_pass": 1,
+          "question_by_question": 11,
+          "passing": 7,
+          "package_errors": 0,
+          "decisions_identical": 24,
+          "decisions": 24,
+          "max_abs_diff": 0.002535,
+          "span_sets_identical": 18,
+          "span_sets": 24,
+          "runtime_s": 14.12,
+          "package_s": 11.91
+        },
+        {
+          "run": "profile",
+          "args": "--requests docs/records/vela3-parity-profile.jsonl",
+          "requests": 5,
+          "questions": 20,
+          "one_pass": 5,
+          "question_by_question": 0,
+          "passing": 5,
+          "package_errors": 0,
+          "decisions_identical": 10,
+          "decisions": 10,
+          "max_abs_diff": 0.0,
+          "span_sets_identical": 10,
+          "span_sets": 10,
+          "runtime_s": 0.27,
+          "package_s": 0.07
+        }
+      ]
+    },
+    {
+      "id": "vela3.1-pico-150m",
+      "repo": "vllm-sr/vela3.1-pico-150m",
+      "revision": "dad77ad7a83c884b3e608a58c13cf25beba00803",
+      "golden": {
+        "cuda:sm_90": {
+          "checked": 41,
+          "matched": 41
+        },
+        "cpu_within_gpu_tolerance": {
+          "checked": 41,
+          "matched": 41
+        },
+        "max_abs_diff_from_cpu": 4e-07
+      },
+      "runs": [
+        {
+          "run": "generated",
+          "args": "--generate 64 --seed 2",
+          "requests": 64,
+          "questions": 320,
+          "one_pass": 24,
+          "question_by_question": 40,
+          "passing": 61,
+          "package_errors": 0,
+          "decisions_identical": 212,
+          "decisions": 212,
+          "max_abs_diff": 0.007515,
+          "span_sets_identical": 86,
+          "span_sets": 89,
+          "runtime_s": 27.36,
+          "package_s": 22.92
+        },
+        {
+          "run": "boundary",
+          "args": "--long --generate 12 --seed 1",
+          "requests": 12,
+          "questions": 48,
+          "one_pass": 1,
+          "question_by_question": 11,
+          "passing": 10,
+          "package_errors": 0,
+          "decisions_identical": 24,
+          "decisions": 24,
+          "max_abs_diff": 0.000744,
+          "span_sets_identical": 22,
+          "span_sets": 24,
+          "runtime_s": 9.03,
+          "package_s": 7.82
+        },
+        {
+          "run": "profile",
+          "args": "--requests docs/records/vela3-parity-profile.jsonl",
+          "requests": 5,
+          "questions": 20,
+          "one_pass": 5,
+          "question_by_question": 0,
+          "passing": 5,
+          "package_errors": 0,
+          "decisions_identical": 10,
+          "decisions": 10,
+          "max_abs_diff": 0.0,
+          "span_sets_identical": 10,
+          "span_sets": 10,
+          "runtime_s": 0.26,
+          "package_s": 0.07
+        }
+      ]
+    }
+  ]
+}
