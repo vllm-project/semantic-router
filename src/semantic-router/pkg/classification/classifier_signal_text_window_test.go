@@ -71,6 +71,7 @@ func TestRepresentativeSignalTextKeepsTheMiddleWindowOrdered(t *testing.T) {
 	for _, text := range []string{
 		strings.Repeat(" ", 1000) + strings.Repeat("1", 400),
 		strings.Repeat(" ", 2000) + strings.Repeat("請說", 500),
+		strings.Repeat("1", 400) + strings.Repeat(" ", 1000),
 		strings.Repeat("a", 900) + strings.Repeat(" ", 1500) + strings.Repeat("1", 900),
 	} {
 		got := representativeSignalText(text, semanticSignalUnitLimit)
