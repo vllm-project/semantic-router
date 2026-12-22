@@ -61,8 +61,24 @@ class SpanReader:
         """The target words' offsets and their label logits, over every window that reads a word."""
         return self.logits_batch([item])[0]
 
+    def _allows_batching(self) -> bool:
+        """Batch span windows on accelerators unless ``batch_invariant`` pins single-window runs.
+
+        On CPU, BLAS/oneDNN FP32 GEMM kernels are not always row-symmetric across
+        ``batch > 1`` (for example AVX-512), so keeping ``batch = 1`` per window
+        preserves bit-identical scores for duplicate questions and avoids padding work.
+        """
+        device = getattr(self.engine_model, "device", None)
+        if getattr(device, "type", "cpu") == "cpu":
+            return False
+        options = getattr(self.engine_model, "options", None)
+        return not bool(getattr(options, "batch_invariant", False))
+
     def logits_batch(
-        self, items: list[SpanItem]
+        self,
+        items: list[SpanItem],
+        *,
+        batch_windows: bool | None = None,
     ) -> list[tuple[np.ndarray, np.ndarray]]:
         """Batch non-empty span windows across items/routes with right-padding (preserves 0..L-1 positions)."""
         entries: list[tuple[int, Window, Route, list[int], list[int]]] = []
@@ -84,28 +100,34 @@ class SpanReader:
                 for i, item in enumerate(items)
             ]
 
-        # Group length-sorted windows into compact right-padded batches.
-        order = sorted(range(len(entries)), key=lambda i: len(entries[i][1].ids))
-        groups: list[list[int]] = []
-        current: list[int] = []
-        cur_sum = 0
-        for idx in order:
-            w_len = len(entries[idx][1].ids)
+        should_batch = (
+            self._allows_batching() if batch_windows is None else batch_windows
+        )
+        if not should_batch:
+            groups = [[idx] for idx in range(len(entries))]
+        else:
+            # Group length-sorted windows into compact right-padded batches.
+            order = sorted(range(len(entries)), key=lambda i: len(entries[i][1].ids))
+            groups = []
+            current: list[int] = []
+            cur_sum = 0
+            for idx in order:
+                w_len = len(entries[idx][1].ids)
+                if current:
+                    next_count = len(current) + 1
+                    padded_tokens = w_len * next_count
+                    if (
+                        next_count > SPAN_BATCH_SIZE
+                        or padded_tokens > SPAN_BATCH_MAX_TOKENS
+                        or padded_tokens > SPAN_BATCH_MAX_PAD_RATIO * (cur_sum + w_len)
+                    ):
+                        groups.append(current)
+                        current = []
+                        cur_sum = 0
+                current.append(idx)
+                cur_sum += w_len
             if current:
-                next_count = len(current) + 1
-                padded_tokens = w_len * next_count
-                if (
-                    next_count > SPAN_BATCH_SIZE
-                    or padded_tokens > SPAN_BATCH_MAX_TOKENS
-                    or padded_tokens > SPAN_BATCH_MAX_PAD_RATIO * (cur_sum + w_len)
-                ):
-                    groups.append(current)
-                    current = []
-                    cur_sum = 0
-            current.append(idx)
-            cur_sum += w_len
-        if current:
-            groups.append(current)
+                groups.append(current)
 
         results: dict[int, np.ndarray] = {}
         for group in groups:

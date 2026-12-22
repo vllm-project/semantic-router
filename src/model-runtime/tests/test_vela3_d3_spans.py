@@ -352,11 +352,11 @@ def test_each_route_runs_its_adapter_under_the_noncausal_mask(
     plan = model.plan(STATE, questions)
     assert [item.route for item in plan.items] == ["span", "ner", "relation"]
     model.run(list(plan.items))
-    assert len(seen) == 1
-    gate, flag = seen[0]
-    assert flag is True
-    assert gate is not None
-    assert sorted(gate.per_row or ()) == ["ner", "relation", "span"]
+    assert [(gate.name, flag) for gate, flag in seen] == [
+        ("span", True),
+        ("ner", True),
+        ("relation", True),
+    ]
 
 
 def test_the_head_reads_word_first_tokens_and_option_line_means(model) -> None:
@@ -545,7 +545,15 @@ def test_invalid_span_questions_fail_alone(runtime) -> None:
     assert "ok" in body["spans"]
 
 
-def test_batched_span_windows_match_single_window_logits(model) -> None:
+def test_batched_span_windows_match_single_window_logits(model, monkeypatch) -> None:
+    seen: list[tuple[AdapterGate | None, bool]] = []
+    forward = model.engine_model.forward
+
+    def spy(batch):
+        seen.append((batch.adapter, batch.noncausal))
+        return forward(batch)
+
+    monkeypatch.setattr(model.engine_model, "forward", spy)
     questions = {
         "pii": {"type": "span", "criteria": ["EMAIL", "PERSON"], "over": "user"},
         "ner": {"type": "span", "criteria": {"drug": "a medicine"}},
@@ -560,7 +568,12 @@ def test_batched_span_windows_match_single_window_logits(model) -> None:
     # Verify different prompt lengths are right-padded together without shifting logits.
     lengths = [len(item.windows[0].ids) for item in items]
     assert len(set(lengths)) > 1
-    batched = model.spans.reader.logits_batch(items)
+    batched = model.spans.reader.logits_batch(items, batch_windows=True)
+    assert len(seen) == 1
+    gate, flag = seen[0]
+    assert flag is True
+    assert gate is not None
+    assert sorted(gate.per_row or ()) == ["ner", "relation", "span"]
     for item, (got_offsets, got_logits) in zip(items, batched, strict=True):
         want_offsets, want_logits = model.spans.reader.logits(item)
         assert np.array_equal(got_offsets, want_offsets)
