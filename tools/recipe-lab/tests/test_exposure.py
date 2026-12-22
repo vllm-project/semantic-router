@@ -119,6 +119,48 @@ def by_family(result, family):
     return [entry for entry in result["entries"] if entry["family"] == family]
 
 
+def test_generation_uses_recorded_caps_even_when_the_selected_model_is_unchanged(
+    tmp_path,
+):
+    from recipe_lab.actions import generation
+
+    doc = fixture()
+    lane = next(d for d in doc["recipes"][0]["decisions"] if d["name"] == "recovery")
+    lane["plugins"] = [
+        {"type": "request_params", "configuration": {"max_tokens_limit": 512}}
+    ]
+    path = packet(tmp_path)
+    current = json.loads(path.read_text(encoding="utf-8"))
+    current["requests"][0]["generation"] = {
+        "output_limit": 512,
+        "completion_tokens": 300,
+        "truncated": False,
+    }
+    path.write_text(json.dumps(current), encoding="utf-8")
+    args = {"public": "public", "strong": "a", "fast": "b", "base_sha": SHA}
+    result = annotate(doc, build_space(doc, **ARGS), path, **args)
+    changes = {x["class"]: x for x in by_family(result, generation.ACTION)}
+    assert changes[256]["changed_requests"] == 1
+    assert changes[256]["delivery"]["same_model_policy_changes"] == 1
+    assert changes[1024]["changed_requests"] == 0
+    space = next(
+        p["space"]
+        for p in generation.proposals(doc, "public", SHA)
+        if p["space"]["decision"] == "recovery"
+    )
+    observed = changed_requests(
+        doc,
+        generation.ACTION,
+        json.dumps(space).encode(),
+        256,
+        path,
+        scope={"r1": "case"},
+        **args,
+    )
+    assert observed["changed_requests"] == 1
+    assert observed["by_task"]["case"]["added"] == 0
+
+
 def test_exposure_counts_only_replayable_classes(tmp_path):
     doc = fixture()
     result = annotate(

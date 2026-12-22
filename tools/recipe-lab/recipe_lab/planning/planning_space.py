@@ -6,6 +6,7 @@ import yaml
 
 from recipe_lab.actions import (
     condition_action,
+    generation,
     rule_branch_action,
     semantic_space,
     tool_policy,
@@ -571,7 +572,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
                     {
                         k: v
                         for k, v in p.get("configuration", {}).items()
-                        if k in {"default_max_tokens", "max_tokens_limit"}
+                        if k in {"default_max_tokens", *generation.FIELDS}
                         and type(v) is int
                     }
                     for p in plugins
@@ -793,6 +794,8 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
             "generation": {
                 "review_when": "effective generation settings explain a measured difference",
                 "source": "decision.plugins.request_params and the recorded dispatch body",
+                "editable_fields": list(generation.FIELDS),
+                "search_evidence": "cost_accounting.generation on served development requests",
                 "status": "attributed_from_receipts",
                 "requires": "a recorded receipt whose dispatch body carries max_tokens, max_completion_tokens, max_output_tokens or reasoning_effort",
                 "evidence": [
@@ -1082,6 +1085,18 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             )
             candidate["predicate_scope"] = "conversation_condition"
             candidates.append((state, changed, edit, candidate))
+    elif space.get("action") == generation.ACTION:
+        for proposal in generation.proposals(doc, public_model, base_sha):
+            if proposal["space"] == space:
+                value = proposal["value"]
+                changed, edit = generation.apply(doc, space, value, **args)
+                candidate = _descriptor(
+                    "requires_probe",
+                    "verify effective limits on measured development deliveries",
+                )
+                candidate["predicate_scope"] = generation.ACTION
+                candidates.append((value, changed, edit, candidate))
+        check(candidates, "invalid or stale parent-bound generation edit")
     elif space.get("action") in (tool_policy.LIMIT, tool_policy.POLICY):
         for proposal in tool_policy.proposals(
             doc, public_model, strong, fast, base_sha, search=space.get("tool_search")

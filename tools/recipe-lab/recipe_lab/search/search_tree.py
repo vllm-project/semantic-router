@@ -13,7 +13,7 @@ from pathlib import Path
 import yaml
 
 from recipe_lab.actions import edit_spaces as space_inputs
-from recipe_lab.actions import projection_action, semantic_space
+from recipe_lab.actions import generation, projection_action, semantic_space
 from recipe_lab.actions.window_action import space_mapping, window_bounds
 from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.evidence import decision_summary
@@ -520,6 +520,32 @@ def _edit_space_classes(
                 classes.append(node)
                 by_id[class_id] = node
                 trigger["classes"].append(class_id)
+            elif family == generation.ACTION:
+                group = next((f for f in families if f["family"] == family), None)
+                if group is None:
+                    group = {
+                        "family": family,
+                        "classes": [],
+                        "editable": True,
+                        "ordered": control_map.row(controls, family)["ordered"],
+                        "reason": None,
+                    }
+                    families.append(group)
+                node = _class(
+                    {
+                        "class_id": class_id,
+                        "family": family,
+                        "ordered": group["ordered"],
+                        "representative": edit["after"],
+                        "editable": True,
+                        "direction": "ambiguous",
+                        "source": "declared_edit_space",
+                        "config_sha256": config_sha256,
+                    }
+                )
+                classes.append(node)
+                by_id[class_id] = node
+                group["classes"].append(class_id)
             elif edit.get("action") == "toggle_conversation_condition":
                 node = _class(
                     {
@@ -566,7 +592,12 @@ def _edit_space_classes(
                 and class_id not in explicit
             ):
                 by_id[class_id]["source"] = "discovered_edit_space"
-    return proposals
+    # Generation changes need measured usage. Do not combine them with route edits.
+    return {
+        key: item
+        for key, item in proposals.items()
+        if item[1]["space"]["action"] != generation.ACTION
+    }
 
 
 def _inventory_classes(inventory, strong, fast, controls):
@@ -1155,6 +1186,10 @@ def _branch_class(payload):
 
 def _exposure_class(entry, boundaries=(), windows=()):
     name = entry["family"]
+    if name == generation.ACTION:
+        return parameter_space.edit_class(
+            name, {**entry, "action": name, "after": entry["class"]}
+        )
     if name == "decision_priority":
         return f"priority:{entry['decision']}:{_number(entry['class'])}"
     if name == "choice_label":
@@ -1495,7 +1530,9 @@ def build(
             continue
         study["reward"] = _reward(summary, parent)
         node = by_id.get(class_id)
-        if node is None and (native_tools or family in ("tool_limit", "tool_policy")):
+        if node is None and (
+            native_tools or family in ("tool_limit", "tool_policy", generation.ACTION)
+        ):
             study["unmatched_reason"] = "outside replayed tool-policy space"
             unmatched.append(study)
             continue

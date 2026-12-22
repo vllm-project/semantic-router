@@ -4,7 +4,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from recipe_lab.actions import tool_policy
+from recipe_lab.actions import generation, tool_policy
 from recipe_lab.core.loop_evidence import (
     check,
     digest,
@@ -52,7 +52,20 @@ def _verify(packet, candidates, rows, base, public, strong, fast):
         "tool-policy replay needs unfiltered development requests",
     )
     routes = proof["routes"]
-    for state in routes.values():
+    for sha, state in routes.items():
+        if sha != base and candidates[sha]["family"] == generation.ACTION:
+            check(
+                state["strong_mask"] == routes[base]["strong_mask"],
+                "a generation limit cannot change model selection",
+            )
+        if "policy_mask" in state:
+            check(
+                isinstance(state["policy_mask"], str)
+                and len(state["policy_mask"]) == len(rows)
+                and not set(state["policy_mask"]) - {"0", "1"},
+                "invalid delivery policy vector",
+            )
+            checked_sha(state["policy_digest"])
         mask = state["strong_mask"]
         check(
             isinstance(mask, str)
@@ -70,7 +83,7 @@ def _verify(packet, candidates, rows, base, public, strong, fast):
 
 
 def _summary(state):
-    return {k: v for k, v in state.items() if k != "strong_mask"}
+    return {k: v for k, v in state.items() if k not in ("strong_mask", "policy_mask")}
 
 
 def _verified(doc, raw, rows, base, public, strong, fast, scope):
@@ -89,9 +102,16 @@ def _verified(doc, raw, rows, base, public, strong, fast, scope):
     return candidates, routes, packet["tool_policy_replay"]
 
 
-def _deliveries(rows, mask, strong, fast):
-    for bit, row in zip(mask, rows, strict=True):
-        yield row, row["selected_model"], strong if bit == "1" else fast
+def _deliveries(rows, state, candidate, strong, fast):
+    policy = state.get("policy_mask", "0" * len(rows))
+    for bit, change, row in zip(state["strong_mask"], policy, rows, strict=True):
+        before = row["selected_model"]
+        after = strong if bit == "1" else fast
+        if candidate["family"] == generation.ACTION:
+            changed = generation.exposed(row, candidate["proposal"])
+        else:
+            changed = change == "1" and before == after
+        yield row, before, after, changed
 
 
 def changed_requests(
@@ -107,10 +127,12 @@ def changed_requests(
         (key for key, c in candidates.items() if c["proposal"] == proposal), None
     )
     check(selected in candidates, "edit outside verified tool-policy inventory")
-    mask = routes[selected]["strong_mask"]
+    state = routes[selected]
     by_task = {}
     changes = []
-    for row, before, after in _deliveries(rows, mask, strong, fast):
+    for row, before, after, policy in _deliveries(
+        rows, state, candidates[selected], strong, fast
+    ):
         key = request_key(row)
         task = scope[key]
         stats = by_task.setdefault(task, Counter(added=0, removed=0))
@@ -118,10 +140,11 @@ def changed_requests(
         stats["observed"] += 1
         stats["before_hits"] += int(before == strong)
         stats["after_hits"] += int(after == strong)
-        if before == after:
+        if before == after and not policy:
             continue
         stats["changed"] += 1
-        stats["added" if after == strong else "removed"] += 1
+        if before != after:
+            stats["added" if after == strong else "removed"] += 1
         stats["exposure_seconds"] += (row.get("duration_ms") or 0) / 1000
         changes.append(
             {
@@ -129,6 +152,7 @@ def changed_requests(
                 "task": task,
                 "before_model": before,
                 "after_model": after,
+                **({"policy_changed": True} if policy else {}),
                 "duration_ms": row.get("duration_ms"),
             }
         )
@@ -156,8 +180,13 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
     changes = []
     suppressed = Counter()
     counts = {"toward_fast": 0, "toward_strong": 0, "other": 0}
-    for row, before, after in _deliveries(rows, mask, strong, fast):
-        if before != after:
+    for row, before, after, policy in _deliveries(
+        rows, routes[sha], candidate, strong, fast
+    ):
+        if policy:
+            counts["other"] += 1
+            changes.append((row, (row["decision"], before), (row["decision"], after)))
+        elif before != after:
             if after == strong:
                 suppressed.update(
                     set((row.get("tool_window") or {}).get("suppressed", {}).values())
@@ -167,7 +196,11 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
     directions = [k for k, v in counts.items() if v]
     seconds = round(sum(row.get("duration_ms") or 0 for row, _, _ in changes) / 1000, 3)
     proposal = candidate["proposal"]
-    route_digest = digest(mask.encode())
+    # Identical model vectors can still carry different generation policies.
+    policy_key = routes[sha].get("policy_digest", "")
+    if candidate["family"] == generation.ACTION:
+        policy_key = candidate["class_id"]
+    route_digest = digest((mask + policy_key).encode())
     if interventions is not None:
         interventions.record(route_digest, rows, changes)
     return {
@@ -179,7 +212,11 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
         "source": "native_tool_replay",
         "proposal": proposal,
         "editable": True,
-        "direction": directions[0] if len(directions) == 1 else "ambiguous",
+        "direction": (
+            directions[0]
+            if len(directions) == 1 and not counts["other"]
+            else "ambiguous"
+        ),
         "signature": sorted(request_key(row) for row, _, _ in changes),
         "route_digest": route_digest,
         "partial": False,
@@ -188,8 +225,8 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
         "magnitude": seconds,
         "exposure_seconds": seconds,
         "delivery": {
-            "model_changes": len(changes),
-            "same_model_policy_changes": 0,
+            "model_changes": len(changes) - counts["other"],
+            "same_model_policy_changes": counts["other"],
             "decision_only": 0,
             "exposure_seconds": seconds,
             "prefix_prior": prefix_prior.summarize(changes, limits, base, sha),
@@ -270,7 +307,11 @@ def project(
         candidates = {key: c for key, c in candidates.items() if spaces[key] in allowed}
     limits = prefix_prior.model_limits(doc)
     classes, families = [], []
-    for name in (tool_policy.LIMIT, tool_policy.POLICY, "joint"):
+    for name in (tool_policy.LIMIT, tool_policy.POLICY, generation.ACTION, "joint"):
+        if name == generation.ACTION and not any(
+            c["family"] == name for c in candidates.values()
+        ):
+            continue
         ordered = control_map.row(controls, name)["ordered"]
         ids = []
         for sha, candidate in candidates.items():

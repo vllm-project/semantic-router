@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions import tool_policy
+from recipe_lab.actions import generation, tool_policy
 from recipe_lab.core.loop_evidence import check, digest, sha
 from recipe_lab.planning.headroom import unique_fields
 
@@ -187,7 +187,7 @@ def prefix_receipts(prefixes):
 
 def _declared_value(space, raw):
     action = space["action"]
-    if action in ("decision_priority", tool_policy.LIMIT):
+    if action in ("decision_priority", tool_policy.LIMIT, generation.ACTION):
         return int(raw)
     if action in ("projection_boundary", "semantic_cutoff"):
         return float(raw)
@@ -202,12 +202,12 @@ def _declared_value(space, raw):
 
 def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
     """Measure one structural edit on the fixed prefixes of one development arm."""
+    from recipe_lab.actions import native_action  # noqa: PLC0415
     from recipe_lab.loop import (  # noqa: PLC0415
         baseline_config,
         released_assignments,
     )
     from recipe_lab.planning.planner import independent_dev_row  # noqa: PLC0415
-    from recipe_lab.actions import native_action  # noqa: PLC0415
     from recipe_lab.search import exposure  # noqa: PLC0415
 
     check(args.value is not None, "a structural signature requires --value")

@@ -2,9 +2,10 @@
 
 from urllib.parse import quote
 
-from recipe_lab.actions import projection_action, tool_policy
+from recipe_lab.actions import generation, projection_action, tool_policy
 
 ACTION_FAMILY = {
+    generation.ACTION: generation.ACTION,
     "tool_limit": "tool_limit",
     "tool_policy": "tool_policy",
     "tool_result_window_upper": "trigger",
@@ -55,6 +56,8 @@ def window_class(target, lower, upper, sites):
 
 
 def edit_class(family, edit, boundaries=(), windows=()):
+    if family == generation.ACTION:
+        return ":".join(quote(str(edit[k]), safe="") for k in generation.CLASS_FIELDS)
     if family in (tool_policy.LIMIT, tool_policy.POLICY):
         return tool_policy.class_id(edit)
     if family == "joint":
@@ -94,6 +97,8 @@ def parameter_key(class_id, inventory=None):
     parts = class_id.split(":")
     head = parts[0]
     prefix = class_id.rpartition(":")[0]
+    if head == generation.ACTION:
+        return prefix if len(parts) == len(generation.CLASS_FIELDS) else None
     if head in (tool_policy.LIMIT, tool_policy.POLICY):
         return prefix if len(parts) == len(tool_policy.CLASS_FIELDS) else None
     if head == "window":

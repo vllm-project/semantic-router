@@ -5,11 +5,12 @@ import json
 import subprocess
 import tempfile
 from collections import Counter
+from itertools import chain
 from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions import native_action, tool_policy, tool_search
+from recipe_lab.actions import generation, native_action, tool_policy, tool_search
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
 from recipe_lab.evidence.signal_evidence import load_packet, request_key, tool_window
 from recipe_lab.search import parameter_space, rule_replay
@@ -49,8 +50,9 @@ def inventory(doc, public, strong, fast, base, *, search=None):
     )
     _ingress(doc)
     result = {}
-    for proposal in tool_policy.proposals(
-        doc, public, strong, fast, base, search=search
+    for proposal in chain(
+        tool_policy.proposals(doc, public, strong, fast, base, search=search),
+        generation.proposals(doc, public, base),
     ):
         child, edit = native_action.apply(
             doc,
@@ -204,6 +206,14 @@ def _read(path, ordered, configs, strong, fast, *, behavior=False):
         }
         for _ in configs
     ]
+    budgets = [
+        {d["name"]: generation.settings(d) for d in recipe["decisions"]}
+        for recipe in configs.values()
+    ]
+    if any(any(lanes.values()) for lanes in budgets):
+        for state, lanes in zip(states, budgets, strict=True):
+            state["budgets"] = lanes
+            state["changes"] = {}
     if behavior:
         for recipe, state in zip(configs.values(), states, strict=True):
             state["policies"] = {
@@ -219,6 +229,10 @@ def _read(path, ordered, configs, strong, fast, *, behavior=False):
                 model = route["model"]
                 check(model in (strong, fast), "unknown native backend")
                 state["models"][request_key(row)] = "1" if model == strong else "0"
+                if "budgets" in state:
+                    sent = state["budgets"].get(route["decision"])
+                    if sent != budgets[0].get(row["decision"]):
+                        state["changes"][request_key(row)] = sent
                 if behavior:
                     # Include window transitions and effective execution settings.
                     # A match in the model bitmap alone is only a shortlist.
@@ -338,6 +352,13 @@ def route_vectors(
         state.pop("last")
         state.pop("returned")
         models = state.pop("models")
+        if state.pop("budgets", None):
+            changes = state.pop("changes")
+            if changes:
+                state["policy_mask"] = "".join(
+                    "1" if request_key(row) in changes else "0" for row in rows
+                )
+                state["policy_digest"] = fingerprint(changes)
         if behavior:
             state.pop("policies")
             state["behavior"] = state["behavior"].hexdigest()

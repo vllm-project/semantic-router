@@ -4,7 +4,12 @@ import json
 
 import yaml
 
-from recipe_lab.actions import condition_action, rule_branch_action, tool_policy
+from recipe_lab.actions import (
+    condition_action,
+    generation,
+    rule_branch_action,
+    tool_policy,
+)
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.actions.priority_action import apply_priority
@@ -17,6 +22,7 @@ from recipe_lab.core.loop_evidence import check, digest, require_isolated
 def parameter(space):
     """Identify the concrete configuration field addressed by a native action."""
     members = {
+        generation.ACTION: ("decision", "field"),
         "tool_limit": ("decision", "field", "signal"),
         "tool_policy": ("decision", "field", "signal"),
         "decision_priority": ("decision",),
@@ -40,6 +46,8 @@ def apply(doc, raw, value, *, public_model, config_sha256):
     space = space_mapping(raw)
     action = space["action"]
     args = {"public_model": public_model, "config_sha256": config_sha256}
+    if action == generation.ACTION:
+        return generation.apply(doc, space, value, **args)
     if action in (tool_policy.LIMIT, tool_policy.POLICY):
         return tool_policy.apply(doc, space, value, **args)
     if action == "joint_edit":

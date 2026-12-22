@@ -20,6 +20,7 @@ from pathlib import Path
 
 from recipe_lab.actions import (
     condition_action,
+    generation,
     native_action,
     rule_branch_action,
     tool_policy,
@@ -215,6 +216,24 @@ def _materialize(doc, action, raw, value, *, base_sha, public):
         doc, raw, value, public_model=public, config_sha256=base_sha
     )
     return changed
+
+
+def _generation_entries(doc, public, base_sha, spaces, frozen):
+    allowed = [space_mapping(raw) for raw in spaces] if frozen else None
+    for item in generation.proposals(doc, public, base_sha):
+        space, value = item["space"], item["value"]
+        if allowed is None or space in allowed:
+            yield (
+                {
+                    "family": generation.ACTION,
+                    "decision": space["decision"],
+                    "field": space["field"],
+                    "class": value,
+                },
+                generation.ACTION,
+                json.dumps(space).encode(),
+                value,
+            )
 
 
 def _window_entries(doc, recipe_name, base_sha, public, spaces):
@@ -594,6 +613,9 @@ def automatic_spaces(inventory, base_sha, public):
         )
         if action
     ]
+    raws.extend(
+        json.dumps(item).encode() for item in inventory.get("generation_spaces", [])
+    )
     return list(dict.fromkeys([*raws, *structural_spaces(inventory, base_sha, public)]))
 
 
@@ -747,6 +769,7 @@ def annotate(
         spaces = [*spaces, *structural_spaces(inventory, base_sha, public)]
     candidates = itertools.chain(
         _entries(inventory, inventory["recipe"], base_sha, public),
+        _generation_entries(doc, public, base_sha, spaces, frozen),
         _window_entries(doc, inventory["recipe"], base_sha, public, spaces),
         _condition_entries(doc, inventory["recipe"], base_sha, public, spaces),
         _branch_entries(doc, inventory["recipe"], base_sha, public, spaces),
@@ -776,6 +799,12 @@ def annotate(
             {entry["upper_signal"]} if action == "tool_result_window_upper" else ()
         )
         changed_rows, scored, undecidable = [], 0, stateful
+        budget = None
+        if action == generation.ACTION:
+            space_config = space_mapping(raw)
+            if space_config not in inventory.setdefault("generation_spaces", []):
+                inventory["generation_spaces"].append(space_config)
+            budget = {"space": space_config, "value": value}
         for row, before in parent_routes:
             probe = row
             if action == "projection_boundary":
@@ -795,7 +824,9 @@ def annotate(
             except rule_replay.UndecidableRouteError:
                 undecidable += 1
                 continue
-            if rule_replay.route(after) != before:
+            if rule_replay.route(after) != before or (
+                budget and generation.exposed(row, budget)
+            ):
                 changed_rows.append((row, before, rule_replay.route(after)))
         summary = {
             **entry,
@@ -817,7 +848,11 @@ def annotate(
             ),
             "route_digest": digest(
                 json.dumps(
-                    sorted((_row_key(row), after) for row, _, after in changed_rows)
+                    [budget, sorted(_row_key(row) for row, _, _ in changed_rows)]
+                    if budget
+                    else sorted(
+                        (_row_key(row), after) for row, _, after in changed_rows
+                    )
                 ).encode()
             ),
             "unknown_conditions": dict(sorted(child_unknown.items())),
@@ -945,7 +980,9 @@ def changed_requests(
     declaration = (
         space_mapping(raw_space) if isinstance(raw_space, (str, bytes)) else raw_space
     )
-    if tool_policy.is_tool_edit(declaration):
+    if tool_policy.is_tool_edit(declaration) or (
+        action == generation.ACTION and tool_policy_search.present(path)
+    ):
         check(
             action == declaration["action"], "edit action differs from its declaration"
         )
@@ -1066,8 +1103,13 @@ def changed_requests(
             after_hits += 1
             if task is not None:
                 by_task[task]["after_hits"] += 1
-        if after != before:
+        if after != before or (
+            action == generation.ACTION
+            and generation.exposed(row, {"space": space, "value": value})
+        ):
             changed_rows.append((row, before, after))
+            if task is not None and action == generation.ACTION:
+                by_task[task].update(added=0, removed=0)
             if task is not None:
                 by_task[task]["changed"] += 1
                 by_task[task]["exposure_seconds"] += (

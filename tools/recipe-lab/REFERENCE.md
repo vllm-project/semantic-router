@@ -723,9 +723,45 @@ Tool edits preserve higher-priority branches bound to a single agent signal
 matching `compaction`, `auxiliary` or `recovery`. They may bind either static
 model and optionally disable tool definitions while preserving tool history.
 Replay includes these calls in model usage and excludes them from main-task
-handoffs. Other plugins, model-backed signals, dynamic selectors and nested
-guards remain unsupported. Replay measures routing changes only. A different
+handoffs. Main decisions can opt into generation limits as described below.
+Other plugins, model-backed signals, dynamic selectors and nested guards
+remain unsupported. Replay measures possible delivery changes. A different
 dispatch cannot establish whether a correction or summary would succeed.
+
+**Tune a generation limit.** Place a single `request_params` plugin on each
+static decision whose budget the search may change. For example, a main
+decision served by a vLLM Chat backend with thinking budget support can use
+
+```yaml
+plugins:
+  - type: request_params
+    configuration:
+      reasoning_budget_tokens: 4096
+      max_tokens_limit: 8192
+      default_max_tokens: 8192
+```
+
+Use a separately measured development parent with the limits in place.
+The optional positive integer default fills an omitted output limit and stays
+fixed. Only the two explicitly set caps are editable. A step halves or doubles
+one cap, using the midpoint when the other cap would be crossed. No edits
+are added to unconfigured lanes. A decision and field form one ordered
+parameter. Joint routing and budget edits are excluded.
+
+Replay records the served limits in `cost_accounting.generation` as
+`reasoning_budget_tokens` and `output_limit`. Compare provider-reported
+`cost_accounting.reasoning_tokens` and `completion_tokens` with
+`reasoning_budget_reached`, `truncated` and `no_answer`. A tool call counts
+as output. Missing terminal flags are unknown. The flags record separate
+observations, so hitting a thinking budget need not truncate the answer.
+
+Both ordinary and tool-window replay use those observations for exposure.
+A tighter cap counts only where it would lower the served limit and the
+recorded usage has not already finished below it. A looser cap needs a
+recorded hit or truncation at the parent cap. Missing limits give no
+evidence of a change. A same-model budget edit counts as a policy change
+without adding or removing strong calls. Exposure seconds measure the
+original calls. Only independent task grades and timings can establish gains.
 
 To try a source that the measured parent did not declare, pass
 `--tool-search search.yaml` to `replay-tool-policies`. This optional file

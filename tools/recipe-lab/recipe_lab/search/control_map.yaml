@@ -43,6 +43,10 @@ families:
     ordered: false
     direction: "fixed:toward_fast"
     check: target_binding
+  - name: generation_limit
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
   - name: tool_limit
     ordered: true
     direction: "fixed:ambiguous"

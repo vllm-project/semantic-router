@@ -28,6 +28,7 @@ FAMILIES = (
     "projection",
     "condition",
     "branch",
+    "generation_limit",
     "tool_limit",
     "tool_policy",
     "joint",

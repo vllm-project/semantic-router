@@ -4,7 +4,7 @@ from copy import deepcopy
 from itertools import islice
 from urllib.parse import quote
 
-from recipe_lab.actions import tool_search
+from recipe_lab.actions import generation, tool_search
 from recipe_lab.core.loop_evidence import check, require_isolated
 
 LIMIT = "tool_limit"
@@ -179,7 +179,10 @@ def validate(recipe, strong, fast):
         if _fixed_side_rule(decision, side):
             fixed.append(decision["priority"])
             continue
-        check("plugins" not in decision, "unsupported tool decision plugin")
+        check(
+            "plugins" not in decision or generation.settings(decision) is not None,
+            "unsupported tool decision plugin",
+        )
         editable.append(decision)
         steps, _ = _hold(decision)
         leaves = _leaves(decision)

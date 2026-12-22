@@ -106,6 +106,120 @@ class PolicyTest(unittest.TestCase):
             config_sha256=self.base,
         )
 
+    def test_generation_limits_change_policy_not_model_and_keep_independent_signatures(
+        self,
+    ):
+        from recipe_lab.planning.planning_space import native_edits
+
+        lane = self.doc["recipes"][0]["decisions"][1]
+        params = {"reasoning_budget_tokens": 100, "max_tokens_limit": 200}
+        lane["plugins"] = [{"type": "request_params", "configuration": params}]
+        self.config.write_text(
+            yaml.safe_dump(self.doc, sort_keys=False), encoding="utf-8"
+        )
+        self.base = digest(self.config.read_bytes())
+        self.candidates = replay.inventory(
+            self.doc, "chat", "large", "small", self.base
+        )
+        options = {
+            k: c
+            for k, c in self.candidates.items()
+            if c["family"] == "generation_limit"
+        }
+        self.assertEqual(len(options), 4)
+        self.assertEqual(
+            len(
+                {parameter_space.parameter_key(c["class_id"]) for c in options.values()}
+            ),
+            2,
+        )
+        p = self.fixture()
+        scope = {row["request_id"]: "task" for row in p["requests"]}
+        # No historical observation, no claim of exposure.
+        preview = search_tree.tool_preview(
+            self.config, self.packet, public="chat", strong="large", fast="small"
+        )
+        self.assertTrue(
+            {c["class_id"] for c in options.values()} <= set(preview["unchanged"])
+        )
+        p["requests"][0]["generation"] = {
+            "output_limit": 200,
+            "completion_tokens": 200,
+            "reasoning_budget_tokens": 100,
+            "reasoning_tokens": 100,
+            "reasoning_budget_reached": True,
+            "truncated": True,
+        }
+        p["requests"][1]["generation"] = {
+            "output_limit": 30,
+            "reasoning_budget_tokens": 20,
+            "reasoning_tokens": 20,
+            "reasoning_budget_reached": True,
+            "truncated": True,
+        }
+        p["requests"][2]["generation"] = {
+            "output_limit": 200,
+            "completion_tokens": 30,
+            "reasoning_budget_tokens": 100,
+            "reasoning_tokens": 20,
+        }
+        proof = p["tool_policy_replay"]
+        proof.pop("sha256")
+        proof["requests_sha256"] = replay.fingerprint(p["requests"])
+        proof["sha256"] = replay.fingerprint(proof)
+        self.packet.write_text(json.dumps(p), encoding="utf-8")
+        preview = search_tree.tool_preview(
+            self.config, self.packet, public="chat", strong="large", fast="small"
+        )
+        edits = [
+            item for item in preview["candidates"] if item["config_sha256"] in options
+        ]
+        self.assertEqual(len({item["route_digest"] for item in edits}), 4)
+        self.assertTrue(
+            {item["class_id"] for item in edits} <= set(preview["behaviors"])
+        )
+        for sha, item in options.items():
+            proposal = item["proposal"]
+            raw = json.dumps(proposal["space"]).encode()
+            child, edit = self.apply(proposal)
+            self.assertEqual(native_action.config_hash(child), sha)
+            self.assertEqual(
+                parameter_space.edit_class(item["family"], edit), item["class_id"]
+            )
+            new = child["recipes"][0]["decisions"][1]["plugins"][0]["configuration"]
+            self.assertLess(new["reasoning_budget_tokens"], new["max_tokens_limit"])
+            self.assertEqual(sum(new[k] != params[k] for k in params), 1)
+            planned = native_edits(
+                self.doc,
+                raw,
+                public_model="chat",
+                base_sha=self.base,
+                strong="large",
+                fast="small",
+            )
+            self.assertIn(sha, {native_action.config_hash(doc) for _, doc in planned})
+            changed = exposure.changed_requests(
+                self.doc,
+                "generation_limit",
+                raw,
+                proposal["value"],
+                self.packet,
+                public="chat",
+                strong="large",
+                fast="small",
+                base_sha=self.base,
+                scope=scope,
+            )
+            self.assertEqual(changed["changed_requests"], 1)
+            self.assertTrue(changed["changed_rows"][0]["policy_changed"])
+            self.assertEqual(changed["by_task"]["task"]["added"], 0)
+            self.assertEqual(changed["by_task"]["task"]["removed"], 0)
+            with self.assertRaises(ValueError):
+                self.apply(proposal, value=0)
+        self.assertEqual(
+            params, {"reasoning_budget_tokens": 100, "max_tokens_limit": 200}
+        )
+
     def test_fields_are_bound_and_independent(self):
         keys = {}
         for sha, item in self.candidates.items():
@@ -581,6 +695,8 @@ class PolicyTest(unittest.TestCase):
             s = c["proposal"]["space"]
             if c["family"] == "joint":
                 routes[sha] = state(1 if s["steps"][1]["value"] == "repair" else 2)
+            elif s["action"] == "generation_limit":
+                routes[sha] = state()
             elif s["field"] == "gte" or s["signal"] == "again":
                 routes[sha] = state(0)
             else:
@@ -936,6 +1052,15 @@ class PolicyTest(unittest.TestCase):
     )
     def test_native_helper_without_parent_hold(self):
         self.doc["recipes"][0]["decisions"][0].pop("tool_turn_hold")
+        self.doc["recipes"][0]["decisions"][1]["plugins"] = [
+            {
+                "type": "request_params",
+                "configuration": {
+                    "reasoning_budget_tokens": 128,
+                    "max_tokens_limit": 512,
+                },
+            }
+        ]
         self.config.write_text(yaml.safe_dump(self.doc), encoding="utf-8")
         p = packet(2)
         self.packet.write_text(json.dumps(p), encoding="utf-8")
@@ -961,6 +1086,8 @@ class PolicyTest(unittest.TestCase):
             "small",
         )
         self.assertNotIn("private payload", json.dumps(result))
+        vectors = result["tool_policy_replay"]["routes"].values()
+        self.assertEqual(sum(v.get("policy_mask") == "11" for v in vectors), 4)
         self.assertTrue(
             all(
                 r["strong_calls"] == 0
