@@ -375,6 +375,7 @@ class PolicyTest(unittest.TestCase):
             "tool_argument_sweep",
             "tool_feedback_plateau",
             "tool_result_cycle",
+            "tool_revisit_run",
         ):
             with self.subTest(source=source):
                 self._check_standby_thresholds(source)

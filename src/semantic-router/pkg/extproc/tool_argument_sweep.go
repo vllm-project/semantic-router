@@ -10,7 +10,8 @@ import (
 )
 
 func isToolPattern(source string) bool {
-	return source == "tool_argument_sweep" || source == "tool_feedback_plateau" || source == "tool_result_cycle"
+	return source == "tool_argument_sweep" || source == "tool_feedback_plateau" ||
+		source == "tool_result_cycle" || source == "tool_revisit_run"
 }
 
 // A sliding prefix can reach the same count again without any new feedback.

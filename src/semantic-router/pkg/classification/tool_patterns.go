@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"crypto/sha256"
 	"reflect"
 	"strings"
 	"unicode"
@@ -22,12 +23,43 @@ func (p *ToolProgress) projectPatterns(calls []*completedCall) {
 		}
 	}
 	p.ToolResultCycle = resultCycle(calls)
+	p.ToolRevisitRun = toolRevisitRun(calls)
 	for i := len(calls) - 1; i > 0; i-- {
 		if !plateauPair(calls[i-1], calls[i]) {
 			break
 		}
 		p.ToolFeedbackPlateau++
 	}
+}
+
+// Count consecutive switches back to known operations with unchanged
+// results, even if their order varies. Compare only the last result per
+// operation. A change of state invalidates older observations. New work
+// breaks the streak, and adjacent duplicates have their own source.
+func toolRevisitRun(calls []*completedCall) int {
+	if len(calls) < 3 {
+		return 0
+	}
+	last := make(map[[sha256.Size]byte][sha256.Size]byte)
+	run := 0
+	for i, item := range calls {
+		if item.recovered || item.view.Outcome == "verified" || item.view.Outcome == "partial_verification" {
+			clear(last)
+			run = 0
+			continue
+		}
+		previous, known := last[item.operation]
+		if known && previous != item.resultKey {
+			clear(last)
+		}
+		if known && previous == item.resultKey && item.operation != calls[i-1].operation {
+			run++
+		} else {
+			run = 0
+		}
+		last[item.operation] = item.resultKey
+	}
+	return run
 }
 
 // Count one at the second complete copy of a non-constant sequence, then

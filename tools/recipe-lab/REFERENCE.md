@@ -915,6 +915,14 @@ match either source. Both inspect at most 64 recent calls. They never
 establish that a repair worked. Keep a negative control of useful
 exploration and check where each proposed policy actually changes delivery.
 
+For non-periodic returns to earlier operations, add `tool_revisit_run`
+to the same standby list. With stable full results, A B C B A C produces
+counts 0, 0, 0, 1, 2, 3. A new operation or adjacent duplicate resets the
+count. A changed result for a known operation, recovery or verification
+also clears the remembered operations. The same 64-call limit, threshold
+edits and hold controls apply. Distinct new operations with identical
+acknowledgments do not count. Repeated monitoring can still match.
+
 Use `tool_failure_candidate` in `tool_search.standby` to test excluding
 explicit access and availability errors. A lane with a single unqualified
 `exists` test for `tool_failure_event` gets a replacement candidate when the

@@ -85,6 +85,10 @@ func (e *ToolEvidence) PatternLink(history []llmprotocol.Message, turn int, sour
 		if e.progress.ToolResultCycle > 0 {
 			return toolPatternLink(history, turn, false)
 		}
+	case "tool_revisit_run":
+		if e.progress.ToolRevisitRun > 0 {
+			return toolPatternLink(history, turn, false)
+		}
 	}
 	return "", ""
 }

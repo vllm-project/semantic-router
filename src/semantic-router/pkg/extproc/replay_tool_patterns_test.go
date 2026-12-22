@@ -40,6 +40,43 @@ func patternReplay(t *testing.T, source string, reserve int) func(string, string
 	}
 }
 
+func TestReplayToolRevisitRunConsumesOnlyOneEpisode(t *testing.T) {
+	for _, distinct := range []bool{false, true} {
+		checkRevisitExit(t, distinct)
+	}
+}
+
+func checkRevisitExit(t *testing.T, distinct bool) {
+	t.Helper()
+	step := patternReplay(t, "tool_revisit_run", 0)
+	for i, key := range []string{"a", "b", "c", "b", "a", "c", "a", "b", "a", "b"} {
+		output := "pending"
+		if distinct {
+			output = key
+		}
+		if i == 7 || i == 9 {
+			output = "new"
+		}
+		d := step(key, output)
+		want := "evaluate"
+		switch i {
+		case 3, 9:
+			want = "open"
+		case 4:
+			// The existing progress exit compares adjacent visible output.
+			// Leaving early must not cause another opening in the same run.
+			if !distinct {
+				want = "hold"
+			} else if d.Exit != "changed_feedback" {
+				t.Fatalf("expected progress exit: %+v", d)
+			}
+		}
+		if d.Action != want {
+			t.Fatalf("step %d: want %s, got %+v", i, want, d)
+		}
+	}
+}
+
 func TestReplayToolPatternsConsumeOnlyCurrentRun(t *testing.T) {
 	for _, source := range []string{"tool_feedback_plateau", "tool_result_cycle"} {
 		step := patternReplay(t, source, 0)

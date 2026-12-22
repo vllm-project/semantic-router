@@ -5,13 +5,17 @@ from itertools import combinations
 
 from recipe_lab.core.loop_evidence import check
 
+PATTERNS = (
+    "tool_argument_sweep",
+    "tool_feedback_plateau",
+    "tool_result_cycle",
+    "tool_revisit_run",
+)
 REPEATS = (
     "repeated_tool_result",
     "resumed_tool_repeat",
     "repeated_assistant_reply",
-    "tool_argument_sweep",
-    "tool_feedback_plateau",
-    "tool_result_cycle",
+    *PATTERNS,
 )
 TRIGGERS = (
     *REPEATS,
@@ -162,7 +166,7 @@ def declare(recipe, source):
             return signal["name"]
     key = f"lab_{source}"
     signal = {"name": key, "feature": {"type": "exists", "source": {"type": source}}}
-    if source in ("tool_argument_sweep", "tool_feedback_plateau", "tool_result_cycle"):
+    if source in PATTERNS:
         # Seed a single crossing even for a branch with no hold. A declared
         # signal keeps the user's own starting point instead.
         signal["feature"]["type"] = "count"

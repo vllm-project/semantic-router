@@ -291,6 +291,8 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.ToolFeedbackPlateau
 	case "tool_result_cycle":
 		return facts.ToolResultCycle
+	case "tool_revisit_run":
+		return facts.ToolRevisitRun
 	case "tool_failure_event":
 		return facts.NewFailures
 	case "tool_failure_candidate":

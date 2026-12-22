@@ -95,6 +95,7 @@ recipes:
 | `repeated_assistant_reply` | — | 本条用户指令内，最近两次助手回复相同。涉及工具时还须有相同的配对结果。 |
 | `identical_request_repeat` | — | 有显式会话标识时，相同解码请求连续重发的次数。网络重试也可能触发。 |
 | `completed_tool_call` | — | 当前用户回合中能明确配对的已完成调用数。 |
+| `tool_revisit_run` | — | 连续切回已执行过的操作且完整结果和状态不变的次数。若反馈不变，A B C B A C 依次计 0、0、0、1、2、3。新操作或相邻重复使计数归零。已知操作的反馈改变、确认恢复或完成验证时还会清空历史。只看同一指令下最近 64 次完整串行调用。正常轮询也可能命中。 |
 | `tool_failure_event` | — | 最新一批工具调用报告的失败数。 |
 | `tool_failure_candidate` | — | 从最新一批失败中扣除有明确结构化证据的访问或可用性错误。仅在已确认失败的完整 JSON 错误对象中读取 `error.status`（`UNAUTHENTICATED`、`PERMISSION_DENIED`、`RESOURCE_EXHAUSTED`、`UNAVAILABLE`）或 HTTP `error.status_code`（401、403、429、503）。参数错误、原因不明、超时和测试失败仍然计入。排除某次失败不代表问题已经恢复。 |
 | `tool_repair_failure` | — | 相同操作在上次失败返回后重试，在最新一批中仍失败的次数。 |

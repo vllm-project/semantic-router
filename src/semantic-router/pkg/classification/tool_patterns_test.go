@@ -37,6 +37,57 @@ func TestToolPatternsRespectProgressAndStrictIdentity(t *testing.T) {
 	}
 }
 
+func TestToolRevisitRunUsesLatestFeedbackNotJustOperationCount(t *testing.T) {
+	var req llmprotocol.Request
+	for i, tc := range []struct {
+		op, output string
+		want       int
+	}{
+		{"a", "ok", 0},
+		{"b", "ok", 0},
+		{"c", "ok", 0},
+		{"b", "ok", 1},
+		{"a", "ok", 2},
+		{"c", "ok", 3},
+		{"new", "ok", 0},
+		{"a", "ok", 1},
+		{"a", "ok", 0},
+		{"b", "changed", 0},
+		{"a", "ok", 0},
+		{"b", "ok", 0},
+		{"c", "ok", 0},
+		{"b", "ok", 1},
+		{"check", "1 passed in 0.2s", 0},
+		{"c", "ok", 0},
+		{"b", "ok", 0},
+		{"c", "ok", 1},
+		{"probe", "Error: failed", 0},
+		{"b", "ok", 1},
+		{"probe", "recovered", 0},
+		{"c", "ok", 0},
+	} {
+		p := progressRun(&req, strconv.Itoa(i), tc.op, tc.output).Progress()
+		if p.ToolRevisitRun != tc.want {
+			t.Fatalf("step %d: %+v", i, p)
+		}
+		if i == 5 && (p.ToolResultCycle != 0 || p.RepeatedToolResults != 0) {
+			t.Fatalf("non-periodic revisits changed existing counts: %+v", p)
+		}
+	}
+}
+
+func TestToolRevisitRunBoundedHistory(t *testing.T) {
+	var req llmprotocol.Request
+	for i := range maxPatternCalls {
+		id := strconv.Itoa(i)
+		req.Messages = append(req.Messages, evidenceCall(id, "inspect", id), evidenceResult(id, "ok"))
+	}
+	req.Messages = append(req.Messages, evidenceCall("outside", "inspect", "0"), evidenceResult("outside", "ok"))
+	if p := RequestToolEvidence(&req)().Progress(); p.ToolRevisitRun != 0 {
+		t.Fatalf("unbounded history: %+v", p)
+	}
+}
+
 func TestToolResultCycleNeedsTwoCompleteCopies(t *testing.T) {
 	var req llmprotocol.Request
 	for i, op := range []string{"a", "b", "c", "a", "b", "c", "a", "b", "d"} {
@@ -70,7 +121,7 @@ func TestToolResultCycleNeedsTwoCompleteCopies(t *testing.T) {
 		case "changed feedback":
 			m[7] = evidenceResult("3", "ready")
 		}
-		if p := RequestToolEvidence(&req)().Progress(); p.ToolResultCycle != 0 {
+		if p := RequestToolEvidence(&req)().Progress(); p.ToolResultCycle != 0 || p.ToolRevisitRun != 0 {
 			t.Fatalf("%s: %+v", mode, p)
 		}
 	}
