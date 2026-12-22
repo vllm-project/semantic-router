@@ -152,3 +152,70 @@ func TestDecisionFailuresCountPerDeployment(t *testing.T) {
 		t.Errorf("decider-b %+v", b)
 	}
 }
+
+func TestDecisionObservationsReadRouteDiagnosticsDecisionModelAndAllSignals(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-22T10:00:00Z",
+			"signals": {
+				"domain": ["math"],
+				"complexity": ["hard"],
+				"safety": ["safe"],
+				"decision": ["needs_tools:yes", "fallback_label"]
+			},
+			"cost_accounting": {
+				"router_calls": [
+					{"model": "vela3-1-pico-380m", "kind": "decision_model", "calls": 2}
+				]
+			}
+		},
+		{
+			"timestamp": "2026-12-22T10:01:00Z",
+			"signals": {"modality": ["text"]},
+			"route_diagnostics": {
+				"signal_errors": {"complexity:hard": "systemone_timeout", "keyword:urgent": "keyword_failed"},
+				"signal_deployments": {"complexity:hard": "vela-2.0-0.8b"}
+			}
+		},
+		{
+			"timestamp": "2026-12-22T10:02:00Z",
+			"signals": {"domain": ["unasked"]}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+
+	observed := summarizeDecisionCalls(records)
+	if observed.Records != 3 || observed.Requests != 2 || observed.Failed != 1 || observed.TimedOut != 1 {
+		t.Fatalf("unexpected summary counts: %+v", observed)
+	}
+
+	byModel := map[string]decisionModelCalls{}
+	for _, entry := range observed.Models {
+		byModel[entry.Model] = entry
+	}
+	if got := byModel["vela3-1-pico-380m"]; got != (decisionModelCalls{Model: "vela3-1-pico-380m", Calls: 2, Requests: 1, Failed: 0, TimedOut: 0}) {
+		t.Errorf("decision_model call mismatch: %+v", got)
+	}
+	if got := byModel["vela-2.0-0.8b"]; got != (decisionModelCalls{Model: "vela-2.0-0.8b", Calls: 1, Requests: 1, Failed: 1, TimedOut: 1}) {
+		t.Errorf("signal_deployments fallback mismatch: %+v", got)
+	}
+
+	if len(observed.Questions) != 1 || observed.Questions[0].Question != "complexity:hard" || observed.Questions[0].Timeouts != 1 || observed.Questions[0].Reasons["timeout"] != 1 {
+		t.Errorf("unexpected questions: %+v", observed.Questions)
+	}
+
+	answers := map[string]int{}
+	for _, a := range observed.Answers {
+		answers[a.Question+"="+a.Answer] = a.Count
+	}
+	for _, want := range []string{"domain=math", "complexity=hard", "safety=safe", "needs_tools=yes", "decision=fallback_label", "modality=text"} {
+		if answers[want] != 1 {
+			t.Errorf("missing expected answer %q in %v", want, answers)
+		}
+	}
+	if _, exists := answers["domain=unasked"]; exists {
+		t.Errorf("unasked record should not contribute answers: %v", answers)
+	}
+}

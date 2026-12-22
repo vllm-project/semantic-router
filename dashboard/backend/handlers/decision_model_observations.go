@@ -26,6 +26,7 @@ const (
 	decisionObservationDeadline = 15 * time.Second
 	systemOneErrorPrefix        = "systemone_"
 	systemOneCallKind           = "systemone"
+	decisionModelCallKind       = "decision_model"
 	routerReplayListPath        = "/api/v1/observability/replays"
 	runtimeRequestsMetric       = "vsr_model_runtime_requests_total"
 	runtimeDurationBucketMetric = "vsr_model_runtime_request_duration_seconds_bucket"
@@ -90,10 +91,22 @@ type decisionLatency struct {
 type observedReplayRecord struct {
 	Timestamp time.Time `json:"timestamp"`
 	Signals   struct {
+		Domain       []string `json:"domain"`
+		FactCheck    []string `json:"fact_check"`
 		UserFeedback []string `json:"user_feedback"`
 		TurnRelation []string `json:"turn_relation"`
+		Complexity   []string `json:"complexity"`
+		Modality     []string `json:"modality"`
+		Jailbreak    []string `json:"jailbreak"`
+		Safety       []string `json:"safety"`
+		PII          []string `json:"pii"`
+		Decision     []string `json:"decision"`
 	} `json:"signals"`
-	SignalErrors   map[string]string `json:"signal_errors"`
+	SignalErrors     map[string]string `json:"signal_errors"`
+	RouteDiagnostics *struct {
+		SignalErrors      map[string]string `json:"signal_errors"`
+		SignalDeployments map[string]string `json:"signal_deployments"`
+	} `json:"route_diagnostics"`
 	CostAccounting *struct {
 		RouterCalls []struct {
 			Model         string `json:"model"`
@@ -102,6 +115,27 @@ type observedReplayRecord struct {
 			UnpricedCalls int    `json:"unpriced_calls"`
 		} `json:"router_calls"`
 	} `json:"cost_accounting"`
+}
+
+func isDecisionCallKind(kind string) bool {
+	return kind == systemOneCallKind || kind == decisionModelCallKind
+}
+
+func (r observedReplayRecord) effectiveSignalErrors() map[string]string {
+	if r.RouteDiagnostics != nil && len(r.RouteDiagnostics.SignalErrors) > 0 {
+		if len(r.SignalErrors) == 0 {
+			return r.RouteDiagnostics.SignalErrors
+		}
+		merged := make(map[string]string, len(r.SignalErrors)+len(r.RouteDiagnostics.SignalErrors))
+		for k, v := range r.SignalErrors {
+			merged[k] = v
+		}
+		for k, v := range r.RouteDiagnostics.SignalErrors {
+			merged[k] = v
+		}
+		return merged
+	}
+	return r.SignalErrors
 }
 
 type decisionObservationSource struct {
@@ -221,7 +255,7 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 		counted := map[string]bool{}
 		if record.CostAccounting != nil {
 			for _, call := range record.CostAccounting.RouterCalls {
-				if call.Kind != systemOneCallKind {
+				if !isDecisionCallKind(call.Kind) {
 					continue
 				}
 				asked = true
@@ -237,8 +271,27 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 				}
 			}
 		}
+		if len(counted) == 0 && record.RouteDiagnostics != nil && len(record.RouteDiagnostics.SignalDeployments) > 0 {
+			for _, deployment := range record.RouteDiagnostics.SignalDeployments {
+				deployment = strings.TrimSpace(deployment)
+				if deployment == "" {
+					continue
+				}
+				asked = true
+				entry := models[deployment]
+				if entry == nil {
+					entry = &decisionModelCalls{Model: deployment}
+					models[deployment] = entry
+				}
+				entry.Calls++
+				if !counted[deployment] {
+					entry.Requests++
+					counted[deployment] = true
+				}
+			}
+		}
 		failed, timedOut := false, false
-		for key, value := range record.SignalErrors {
+		for key, value := range record.effectiveSignalErrors() {
 			if !strings.HasPrefix(value, systemOneErrorPrefix) {
 				continue
 			}
@@ -256,11 +309,32 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 				timedOut = true
 			}
 		}
-		for _, label := range record.Signals.UserFeedback {
-			answers[[2]string{"user_feedback", label}]++
-		}
-		for _, label := range record.Signals.TurnRelation {
-			answers[[2]string{"turn_relation", label}]++
+		if asked {
+			for _, group := range []struct {
+				question string
+				labels   []string
+			}{
+				{"domain", record.Signals.Domain},
+				{"fact_check", record.Signals.FactCheck},
+				{"user_feedback", record.Signals.UserFeedback},
+				{"turn_relation", record.Signals.TurnRelation},
+				{"complexity", record.Signals.Complexity},
+				{"modality", record.Signals.Modality},
+				{"jailbreak", record.Signals.Jailbreak},
+				{"safety", record.Signals.Safety},
+				{"pii", record.Signals.PII},
+			} {
+				for _, label := range group.labels {
+					answers[[2]string{group.question, label}]++
+				}
+			}
+			for _, label := range record.Signals.Decision {
+				if q, a, ok := strings.Cut(label, ":"); ok && q != "" && a != "" {
+					answers[[2]string{q, a}]++
+				} else {
+					answers[[2]string{"decision", label}]++
+				}
+			}
 		}
 		if asked {
 			observed.Requests++
