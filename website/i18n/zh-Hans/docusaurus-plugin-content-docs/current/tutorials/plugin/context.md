@@ -1,4 +1,6 @@
 ---
+title: Context
+description: context 从检索来源和记忆组装请求的上下文，并按预算压缩。
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"

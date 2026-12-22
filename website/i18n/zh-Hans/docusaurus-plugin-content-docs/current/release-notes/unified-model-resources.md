@@ -1,4 +1,6 @@
 ---
+title: 发布说明：Router 询问的模型统一在一个目录中
+description: 一份较早版本的发布说明，关于统一模型资源；自 v0.5 起，由决策模型回答每个信号，嵌入只用于召回。
 is_mtpe: false
 translation:
   source_commit: "3e9e4262e5c4e286ede3fb75cdac83edb985b6aa"
