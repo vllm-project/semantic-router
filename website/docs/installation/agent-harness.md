@@ -48,13 +48,11 @@ harnesses](agent-harness-router.md) lists them.
 | [DeepSeek Harness](#deepseek-harness) | `vllm-sr connect deepseek-harness` | `dsh web` |
 | [Antigravity](#antigravity) | `vllm-sr connect antigravity` | `agy` |
 | [Copilot CLI](#copilot-cli) | `vllm-sr connect copilot-cli` | `copilot --model vllm-sr/auto` |
-| [Cursor CLI](#cursor-cli) | `vllm-sr connect cursor` | `cursor-agent-local --model vllm-sr/auto` |
 
 Each is **Supported**: it passes the twelve checks of [agent harness
 support](agent-harness-support), from connecting to a recorded real session
-replayed in CI. Copilot CLI and Cursor CLI are in **Preview**: they connect and
-the Router knows them, with no recorded session yet. [VS Code](#vs-code)
-connects by hand.
+replayed in CI. Copilot CLI is in **Preview**: it connects and the Router knows
+it, with no recorded session yet. [VS Code](#vs-code) connects by hand.
 
 ## What `vllm-sr connect` does
 
@@ -197,44 +195,6 @@ so connect writes the variables to `vllm-sr.env` in the Copilot home
 (`$COPILOT_HOME`, by default `~/.copilot`); load it in the shell that starts
 `copilot`, or add the `.` line to your shell's startup file. With the provider
 set, Copilot CLI needs no GitHub sign-in.
-
-## Cursor CLI
-
-```bash
-vllm-sr connect cursor --check
-. ~/.cursor/vllm-sr.env
-cursor-agent-local --model vllm-sr/auto
-```
-
-Cursor's terminal agent calls the Router itself only as its local build,
-`cursor-agent-local`, in its authless mode: no Cursor sign-in and nothing sent
-to Cursor's servers. The `agent` that `curl https://cursor.com/install | bash`
-installs sends every call through Cursor's servers instead. Install the local
-build beside it, with the version that installer names in its `DOWNLOAD_URL`:
-
-```bash
-V=2026.12.15-99da7c2
-OS=$(uname -s | tr A-Z a-z); ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
-URL=https://downloads.cursor.com/lab/$V/$OS/$ARCH/agent-cli-local-package.tar.gz
-DIR=~/.local/share/cursor-agent-local/$V
-mkdir -p "$DIR" ~/.local/bin
-cd "$(mktemp -d)"
-curl -fsSL "$URL" -o pkg.tar.gz
-curl -fsSL "$URL.sha256" | sed 's/ .*/  pkg.tar.gz/' | sha256sum -c -
-tar -xzf pkg.tar.gz --strip-components=1 -C "$DIR"
-ln -sf "$DIR/cursor-agent-local" ~/.local/bin/cursor-agent-local
-```
-
-On macOS use `shasum -a 256 -c -` in place of `sha256sum -c -`. Connect writes
-its variables to `~/.cursor/vllm-sr.env`, to load as for Copilot CLI.
-
-The Cursor desktop app takes the Router in its own settings, which connect does
-not write, and calls it from Cursor's servers, so the Router needs a public
-HTTPS URL and the listener should require `api_keys`. It needs a paid plan. In
-**Settings > Models**, under **API Keys > OpenAI API Key**, turn on **Override
-OpenAI Base URL** with the Router's URL and `/v1`, set the key and turn on **Use
-OpenAI API Key**, then add `vllm-sr/auto` with **Add Custom Model** and pick it
-in the chat.
 
 ## VS Code
 

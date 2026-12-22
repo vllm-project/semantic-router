@@ -1,5 +1,5 @@
-"""`vllm-sr connect copilot-cli` and `vllm-sr connect cursor`: route Copilot CLI
-and Cursor's local CLI through a Router gateway, from a shell file each loads."""
+"""`vllm-sr connect copilot-cli`: route Copilot CLI through a Router gateway,
+from a shell file it loads."""
 
 from __future__ import annotations
 
@@ -26,21 +26,6 @@ def copilot_cli(**options):
     """Route Copilot CLI's model calls through the gateway, as its
     bring-your-own-key provider, from a shell file in its home."""
     _connect(he.COPILOT, **options)
-
-
-# Cursor CLI has no setting for a model's context window, so it takes none
-@click.command("cursor")
-@functools.partial(
-    base._options,
-    launch_and_vsr=False,
-    launch=True,
-    key_command=False,
-    context_window=False,
-)
-def cursor(**options):
-    """Route Cursor CLI's local agent (cursor-agent-local) through the gateway,
-    in its authless mode, from a shell file in ~/.cursor."""
-    _connect(he.CURSOR, context_window=None, **options)
 
 
 def _connect(
@@ -76,11 +61,7 @@ def _connect(
     base._require_key(doc, base_url, from_env, api_key_env, False)
     live = base._from_running_router(router_config, base_url)
     base._require_ready(gateway, doc, model, token, live)
-    window, notes = (
-        (None, [])
-        if spec is he.CURSOR
-        else base._context_window(doc, model, context_window)
-    )
+    window, notes = base._context_window(doc, model, context_window)
     values = he.settings(spec, gateway, model, window, rc.output_limit(doc, model))
     # what the harness holds once the file is loaded; only that key reaches it
     loaded = {**values, **({spec.key: token} if from_env else {})}
@@ -136,11 +117,11 @@ def _connect(
 
 def _check(spec, model, env, loaded, secrets, written=True) -> None:
     """Run the harness once with the variables the file sets, and the check's
-    own mark on its requests, in a home of the check's own, so the session
-    joins none of yours: Copilot CLI's $COPILOT_HOME, Cursor CLI's $HOME."""
-    argv = hk.copilot_argv if spec is he.COPILOT else hk.cursor_argv
-    place = "COPILOT_HOME" if spec is he.COPILOT else "HOME"
+    own mark on its requests, in a $COPILOT_HOME of the check's own, so the
+    session joins none of yours."""
     mark = spec.header_value({rc.PROBE_HEADER: rc.PROBE_VALUE})
     with tempfile.TemporaryDirectory(prefix="vllm-sr-check-") as private_home:
-        child = {**env, **loaded, spec.headers: mark, place: private_home}
-        base._check(spec.harness, lambda _p, _w: argv(model), child, secrets, written)
+        child = {**env, **loaded, spec.headers: mark, "COPILOT_HOME": private_home}
+        base._check(
+            spec.harness, lambda _p, _w: hk.copilot_argv(model), child, secrets, written
+        )

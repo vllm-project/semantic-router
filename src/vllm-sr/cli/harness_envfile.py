@@ -1,11 +1,8 @@
-"""Point Copilot CLI and Cursor CLI at a Router gateway, as `vllm-sr connect
-copilot-cli` and `vllm-sr connect cursor` do.
+"""Point Copilot CLI at a Router gateway, as `vllm-sr connect copilot-cli` does.
 
-Both read their gateway only from the environment they start in: Copilot CLI's
-bring-your-own-key provider from COPILOT_PROVIDER_* (with it set, Copilot CLI
-needs no GitHub sign-in), and Cursor's local CLI, cursor-agent-local, in its
-authless mode from CURSOR_LOCAL_AGENT_* (no Cursor sign-in or Cursor service).
-The command owns one shell file in the harness's home, vllm-sr.env, which sets
+Copilot CLI reads its bring-your-own-key provider only from the environment it
+starts in, COPILOT_PROVIDER_* (with it set, Copilot CLI needs no GitHub
+sign-in). The command owns one shell file in its home, vllm-sr.env, which sets
 them when it is loaded. The file holds no key: its key line reads
 $VLLM_SR_API_KEY when it is loaded. It first unsets the key variable, so a key an
 earlier file left in the shell never reaches this gateway.
@@ -64,44 +61,25 @@ COPILOT = Spec(
         "COPILOT_PROVIDER_MAX_PROMPT_TOKENS",
     ),
 )
-CURSOR = Spec(
-    harness="cursor",
-    binary="cursor-agent-local",
-    url="CURSOR_LOCAL_AGENT_BASE_URL",
-    model="CURSOR_MODEL",
-    key="CURSOR_LOCAL_AGENT_API_KEY",
-    headers="CURSOR_LOCAL_AGENT_HEADERS",
-    clears=(
-        "CURSOR_LOCAL_AGENT_API_KEY_HELPER",
-        "CURSOR_LOCAL_AGENT_API_KEY_HELPER_TTL_MS",
-        "CURSOR_LOCAL_AGENT_HEADERS",
-    ),
-)
-SPECS = {spec.harness: spec for spec in (COPILOT, CURSOR)}
+SPECS = {spec.harness: spec for spec in (COPILOT,)}
 
 
 def home(spec: Spec, env: dict[str, str]) -> Path:
-    """Copilot CLI's home, $COPILOT_HOME or ~/.copilot, or Cursor CLI's, ~/.cursor."""
+    """Copilot CLI's home, $COPILOT_HOME or ~/.copilot."""
     user = Path(env.get("HOME") or Path.home())
-    if spec is COPILOT:
-        return Path(env.get("COPILOT_HOME") or user / ".copilot")
-    return user / ".cursor"
+    return Path(env.get("COPILOT_HOME") or user / ".copilot")
 
 
 def settings(
     spec: Spec, gateway: str, model: str, context_window: int | None, max_output: int
 ) -> dict[str, str]:
-    """The harness's variables other than the key. Both take the gateway's /v1.
+    """The harness's variables other than the key; it takes the gateway's /v1.
     Copilot CLI speaks Chat Completions to an OpenAI-compatible provider and
     assumes 128,000 prompt tokens for a model it does not know, so it gets the
     model's limits: output at most a quarter of the window and the prompt the
     rest, since its opening request alone took 14,266 tokens (1.0.129,
-    Qwen3-32B) and it sends nothing when its system prompt and tools do not fit.
-    Cursor CLI has no setting for a model's window; the authless mode has it
-    sign in to no Cursor account and call no Cursor service."""
+    Qwen3-32B) and it sends nothing when its system prompt and tools do not fit."""
     found = {spec.url: gateway.rstrip("/") + "/v1", spec.model: model}
-    if spec is CURSOR:
-        return {**found, "CURSOR_ENABLE_AUTHLESS": "1"}
     if context_window:
         max_output = min(max_output, context_window // 4)
     found = {

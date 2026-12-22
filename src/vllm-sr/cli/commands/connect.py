@@ -57,15 +57,13 @@ def _options(
     launch_and_vsr: bool = True,
     launch: bool | None = None,
     key_command: bool = True,
-    context_window: bool = True,
 ):
     """The options every harness takes; without launch_and_vsr, those only Claude
     Code and Codex take are left out: Pi has no vSR plugin, and no command-line
     setting that adds a provider for one session. launch (by default
     launch_and_vsr) adds --launch and the harness's own arguments, without
     --worktree and --home for a harness that takes neither; without key_command,
-    --key-command is left out for a harness with no key helper, and without
-    context_window, --context-window for one with no setting for it."""
+    --key-command is left out for a harness with no key helper."""
     launch = launch_and_vsr if launch is None else launch
 
     def theirs(option):
@@ -76,9 +74,6 @@ def _options(
 
     def keyed(option):
         return option if key_command else None
-
-    def windowed(option):
-        return option if context_window else None
 
     for option in reversed(
         [
@@ -124,15 +119,13 @@ def _options(
                 is_flag=True,
                 help="Take back what earlier runs set; keys changed since are left as they are.",
             ),
-            windowed(
-                click.option(
-                    "--context-window",
-                    type=click.IntRange(min=1),
-                    default=None,
-                    help="The smallest context window, in tokens, of the models the gateway"
-                    " can pick; by default read from the configuration's model cards. Claude"
-                    " Code, Codex and Pi then budget with it instead of a window of their own.",
-                ),
+            click.option(
+                "--context-window",
+                type=click.IntRange(min=1),
+                default=None,
+                help="The smallest context window, in tokens, of the models the gateway"
+                " can pick; by default read from the configuration's model cards. Claude"
+                " Code, Codex and Pi then budget with it instead of a window of their own.",
             ),
             theirs(
                 click.option(
@@ -813,8 +806,7 @@ def status(as_json):
     Read from the undo records beside Claude Code's settings (user and project),
     in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
     configuration, each DeepSeek Harness profile, Antigravity's configuration
-    and Copilot CLI's and Cursor CLI's homes; the gateway gets one short request
-    per connection.
+    and Copilot CLI's home; the gateway gets one short request per connection.
     """
     env = dict(os.environ)
     cwd = Path.cwd()
@@ -832,7 +824,6 @@ def status(as_json):
         or [hd.profile_dir(env, hd.DEFAULT_PROFILE)],
         "antigravity": [ha.config_path(env).parent],
         "copilot-cli": [he.home(he.COPILOT, env)],
-        "cursor": [he.home(he.CURSOR, env)],
     }
     found = []
     for harness, listed in places.items():
@@ -944,7 +935,6 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
         "deepseek-harness": hd.FILE,
         "antigravity": ha.FILE,
         "copilot-cli": he.FILE,
-        "cursor": he.FILE,
     }.get(harness)
     moved = [
         item["path"]
@@ -1028,7 +1018,6 @@ def _show_status(entry: dict) -> None:
         "deepseek-harness": f"profile {entry.get('profile')}",
         "antigravity": "gateway mode",
         "copilot-cli": f"shell file {he.FILE}",
-        "cursor": f"shell file {he.FILE}",
     }[harness]
     heading(f"{harness} ({where})")
     window = entry["context_window"]

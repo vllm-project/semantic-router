@@ -52,7 +52,6 @@ keeps each file's mode, and changes only the keys it owns.
 | DeepSeek Harness | The profile's `~/.dsh/profiles/<profile>/cordis.patch.yml` | `apiKeyEnv: VLLM_SR_API_KEY` | `contextWindow`, `maxTokens` |
 | Antigravity | `gateway` and `models` in `~/.gemini/config/config.json`, and a hook in `hooks.json` | In the file, readable by you only | `maxTokens`, `maxOutputTokens` |
 | Copilot CLI | `COPILOT_PROVIDER_*` in `~/.copilot/vllm-sr.env` (`$COPILOT_HOME`), a shell file to load | `"${VLLM_SR_API_KEY}"` when it is loaded | `COPILOT_PROVIDER_MAX_PROMPT_TOKENS`, `COPILOT_PROVIDER_MAX_OUTPUT_TOKENS` |
-| Cursor CLI | `CURSOR_LOCAL_AGENT_*` in `~/.cursor/vllm-sr.env`, a shell file to load | `"${VLLM_SR_API_KEY}"` when it is loaded | none: Cursor CLI has no setting for them |
 
 - **Context window:** the smallest `context_window_size` of the models the
   entrypoint can reach; a catalog model without one takes its card's limit.
@@ -63,13 +62,13 @@ keeps each file's mode, and changes only the keys it owns.
 - **Claude Code's WebSearch:** when no model the entrypoint reaches can run a
   web search, connect adds `WebSearch` to `permissions.deny`, and takes the
   rule out again once one can.
-- **Shell files:** Copilot CLI and Cursor CLI read their gateway only from the
-  environment. Their file holds no key, and first unsets what a shell may
-  still hold for another provider and the harness would use over it: the key,
-  Copilot CLI's key command, bearer token, providers file, headers and wire
-  model, or Cursor CLI's key helper and headers. `--launch` leaves them out the
-  same way. Copilot CLI's output limit is at most a quarter of the window, and
-  its prompt limit the rest, since it assumes 128,000 prompt tokens otherwise.
+- **Copilot CLI's shell file:** Copilot CLI reads its gateway only from the
+  environment. The file holds no key, and first unsets what a shell may still
+  hold for another provider and Copilot CLI would use over it: the key, the key
+  command, bearer token, providers file, headers and wire model. `--launch`
+  leaves them out the same way. Its output limit is at most a quarter of the
+  window, and its prompt limit the rest, since it assumes 128,000 prompt
+  tokens otherwise.
 - **Comments:** a file whose comments connect can't keep, such as Pi's
   `models.json` or an OpenClaw file with comments, is refused, not rewritten.
 - **Settings that win:** Claude Code's project settings in the directory it
@@ -114,9 +113,8 @@ vllm-sr connect status
 
 `--check` runs the harness itself, headless, in an empty temporary directory:
 `claude -p`, `codex exec --profile vllm-sr`, `pi --mode json`, `opencode run`,
-`openclaw agent --local`, `dsh --profile headless`, `agy -p`, `copilot -p` (in
-a Copilot home of its own, allowed only the check's command), or
-`cursor-agent-local -p` (in a home of its own). It asks the
+`openclaw agent --local`, `dsh --profile headless`, `agy -p`, or `copilot -p`
+(in a Copilot home of its own, allowed only the check's command). It asks the
 harness to run `cat` on a file holding a new token and answer with its output,
 which the model can't know without running the tool, and stops it after 120
 seconds. It spends a few short model calls on your key or login. Each step gets
@@ -129,7 +127,7 @@ a line:
   entrypoint.
 - `Exit`: the harness finished in time with status 0.
 
-Pi, OpenCode, Antigravity and Cursor CLI have no allowlist for a single command, so they
+Pi, OpenCode and Antigravity have no allowlist for a single command, so they
 run whatever the model asks for, in that empty directory.
 
 `vllm-sr connect status` lists each connection: the files written and whether

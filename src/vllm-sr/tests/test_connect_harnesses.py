@@ -300,13 +300,11 @@ def test_copilot_gets_the_window_as_prompt_and_output():
     assert "COPILOT_PROVIDER_MAX_PROMPT_TOKENS" not in dropped
 
 
-@pytest.mark.parametrize("spec", [he.COPILOT, he.CURSOR], ids=["copilot", "cursor"])
-def test_the_shell_file_drops_another_providers_settings_and_keeps_the_key(
-    tmp_path, spec
-):
+def test_the_shell_file_drops_another_providers_settings_and_keeps_the_key(tmp_path):
     """Loaded in a shell that holds another provider's credential, the file
     leaves only the gateway's key, also when it reads it from the key's own
     variable."""
+    spec = he.COPILOT
     values = he.settings(spec, "http://gw:8899", "vllm-sr/auto", None, 32000)
     stale = dict.fromkeys(spec.clears, "other")
     for key_env in ("VLLM_SR_API_KEY", spec.key):
@@ -325,22 +323,6 @@ def test_the_key_variable_has_to_be_a_shell_name(homes, gateway):
     args = ["connect", "copilot-cli", "--config", str(config), "--dry-run"]
     bad = CliRunner().invoke(main, [*args, "--api-key-env", "MY-KEY"])
     assert bad.exit_code == 2 and "--api-key-env" in bad.output
-
-
-def test_cursor_runs_authless_and_takes_no_window(homes, gateway):
-    _, config = homes
-    values = he.settings(he.CURSOR, "http://gw:8899", "vllm-sr/auto", 40960, 32000)
-    assert values == {
-        "CURSOR_LOCAL_AGENT_BASE_URL": "http://gw:8899/v1",
-        "CURSOR_MODEL": "vllm-sr/auto",
-        "CURSOR_ENABLE_AUTHLESS": "1",
-    }
-    args = ["connect", "cursor", "--config", str(config), "--base-url", gateway[0]]
-    wide = CliRunner().invoke(main, [*args, "--context-window", "9"])
-    assert wide.exit_code == 2 and "No such option '--context-window'" in wide.output
-    # and no hint to pass one when the configuration states no window
-    dry = CliRunner().invoke(main, [*args, "--dry-run"])
-    assert dry.exit_code == 0 and "--context-window" not in dry.output
 
 
 # --- reading each harness's run for --check ------------------------------------
@@ -463,33 +445,6 @@ def test_copilot_events_give_each_row_and_a_session_error_fails_the_exit():
     assert exit_row.state == "failed" and "HTTP 401" in exit_row.detail
 
 
-def test_cursor_events_give_each_row_and_a_missing_cli_says_where_to_get_it():
-    """cursor-agent-local -p --output-format stream-json (2026.12.15), trimmed."""
-    shell = {"args": {"command": "cat vsr-check.txt"}}
-    ran = {**shell, "result": {"success": {"exitCode": 0, "stdout": TOKEN + "\n"}}}
-    events = [
-        {"type": "system", "subtype": "init", "model": "vllm-sr/auto"},
-        {
-            "type": "tool_call",
-            "subtype": "started",
-            "tool_call": {"shellToolCall": shell},
-        },
-        {
-            "type": "tool_call",
-            "subtype": "completed",
-            "tool_call": {"shellToolCall": ran},
-        },
-        {
-            "type": "assistant",
-            "message": {"content": [{"type": "text", "text": TOKEN}]},
-        },
-        {"type": "result", "subtype": "success", "is_error": False, "result": TOKEN},
-    ]
-    login, tool = hk._cursor_rows(events, TOKEN)
-    assert (login.state, tool.state) == ("ok", "ok")
-    assert "agent-harness#cursor-cli" in hk.missing("cursor-agent-local")
-
-
 # --- the commands, against a stub gateway --------------------------------------
 
 
@@ -588,7 +543,6 @@ def _sha(path: Path) -> str:
             '{"caCertPath": "/ca.pem"}\n',
         ),
         ("copilot-cli", "home/.copilot/vllm-sr.env", "# mine\n"),
-        ("cursor", "home/.cursor/vllm-sr.env", "# mine\n"),
     ],
     ids=[
         "opencode",
@@ -596,7 +550,6 @@ def _sha(path: Path) -> str:
         "deepseek-harness",
         "antigravity",
         "copilot-cli",
-        "cursor",
     ],
 )
 def test_connect_writes_probes_reports_and_undoes(
@@ -666,8 +619,8 @@ def launch_bin(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     record = tmp_path / "ran.json"
-    handed = (ho.CONTENT_VARIABLE, ha.VARIABLES, hs.SESSION_ENV, "COPILOT_", "CURSOR_")
-    for name in ("opencode", "dsh", "agy", "copilot", "cursor-agent-local"):
+    handed = (ho.CONTENT_VARIABLE, ha.VARIABLES, hs.SESSION_ENV, "COPILOT_")
+    for name in ("opencode", "dsh", "agy", "copilot"):
         script = bin_dir / name
         script.write_text(
             f"#!{sys.executable}\n"
@@ -696,9 +649,8 @@ def launch_bin(tmp_path, monkeypatch):
         ("deepseek-harness", ["--json", "hi"], "dsh/profiles/web/cordis.patch.yml"),
         ("antigravity", ["-p", "hi"], "home/.gemini/config/config.json"),
         ("copilot-cli", ["-p", "hi"], "home/.copilot/vllm-sr.env"),
-        ("cursor", ["-p", "hi"], "home/.cursor/vllm-sr.env"),
     ],
-    ids=["opencode", "deepseek-harness", "antigravity", "copilot-cli", "cursor"],
+    ids=["opencode", "deepseek-harness", "antigravity", "copilot-cli"],
 )
 def test_launch_runs_the_harness_through_the_gateway_and_writes_nothing(
     homes, gateway, launch_bin, harness, args, written
@@ -732,7 +684,7 @@ def test_launch_runs_the_harness_through_the_gateway_and_writes_nothing(
     assert not (tmp_path / written).exists()
 
 
-@pytest.mark.parametrize("harness", ["copilot-cli", "cursor"])
+@pytest.mark.parametrize("harness", ["copilot-cli"])
 def test_launch_without_a_key_leaves_out_one_this_shell_holds(
     homes, gateway, launch_bin, monkeypatch, harness
 ):
