@@ -1,0 +1,138 @@
+"""Independent observe estimator, plugin labels, and export boundary."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from cli.estimate.export import export_observe
+from cli.estimate.labels import acquire_labels, labels_from_plugin_batch
+from cli.estimate.predictor import ObserveEstimator
+from cli.main import main
+from click.testing import CliRunner
+
+CODEX_BATCH = {
+    "harness": "codex",
+    "session_id": "sess-codex",
+    "events": [
+        {
+            "tool_call_id": "call_1",
+            "tool": "Bash",
+            "status": "succeeded",
+            "started_at": "2026-12-22T12:00:00.000Z",
+            "ended_at": "2026-12-22T12:00:01.250Z",
+        }
+    ],
+}
+CLAUDE_BATCH = {
+    "harness": "claude-code",
+    "session_id": "sess-claude",
+    "events": [
+        {
+            "tool_call_id": "toolu_1",
+            "tool": "Read",
+            "status": "succeeded",
+            "started_at": "2026-12-22T12:00:00.000Z",
+            "ended_at": "2026-12-22T12:00:00.080Z",
+        }
+    ],
+}
+
+
+def _llm_rows(n: int = 40) -> list[dict]:
+    rows = []
+    for index in range(n):
+        long = index >= n // 2
+        rows.append(
+            {
+                "session_id": f"s{index}",
+                "harness": "codex" if index % 2 == 0 else "claude",
+                "model": "m",
+                "request_class": "agent",
+                "completion_tokens": 200 if long else 20,
+                "duration_ms": 800 if long else 120,
+                "prompt_tokens": 1000 if long else 200,
+                "prompt_chars": 4000 if long else 800,
+                "n_messages": 8 if long else 2,
+                "n_tool_results": 3 if long else 0,
+                "turn_index": 1 if long else 0,
+                "in_tool_loop": long,
+                "prev_completion": 180 if long else None,
+            }
+        )
+    return rows
+
+
+def test_plugin_batches_yield_tool_labels_without_private_fields():
+    labels = labels_from_plugin_batch(CODEX_BATCH) + labels_from_plugin_batch(CLAUDE_BATCH)
+    assert [row["exec_ms"] for row in labels] == [1250.0, 80.0]
+    assert labels[0]["harness"] == "codex"
+    assert labels[1]["harness"] == "claude"
+    dumped = json.dumps(labels)
+    assert "command" not in dumped
+    assert "tool_input" not in dumped
+
+
+def test_plugin_labels_reject_tool_input_or_output():
+    leaked = {
+        "harness": "codex",
+        "session_id": "sess",
+        "events": [{**CODEX_BATCH["events"][0], "tool_input": {"command": "secret"}}],
+    }
+    with pytest.raises(ValueError, match="tool_input"):
+        labels_from_plugin_batch(leaked)
+
+
+def test_replay_and_plugin_labels_join_on_session():
+    payload = acquire_labels(
+        [
+            {
+                "session_id": "sess-codex",
+                "model": "m",
+                "prompt_tokens": 10,
+                "completion_tokens": 32,
+                "duration_ms": 400,
+            }
+        ],
+        [CODEX_BATCH],
+    )
+    assert payload["plugin_timed_tool_labels"] == 1
+    assert payload["joined"][0]["completion_tokens"] == 32
+    assert payload["joined"][0]["plugin_tool_ms"] == 1250.0
+
+
+def test_observe_export_does_not_write_live_expected_length():
+    estimator = ObserveEstimator().fit(_llm_rows())
+    estimate = estimator.predict(_llm_rows()[0])
+    exported = export_observe(estimate)
+    assert estimate["mode"] == "observe"
+    assert exported["mode"] == "observe"
+    assert exported["expected_output_length"] is None
+    assert exported["output_length"] == estimate["output_length"]
+
+
+def test_estimate_labels_command_reads_plugin_events(tmp_path: Path):
+    replay = tmp_path / "replay.json"
+    plugin = tmp_path / "plugin.json"
+    replay.write_text(
+        json.dumps(
+            [
+                {
+                    "session_id": "sess-codex",
+                    "completion_tokens": 16,
+                    "duration_ms": 90,
+                    "model": "m",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    plugin.write_text(json.dumps(CODEX_BATCH), encoding="utf-8")
+    result = CliRunner().invoke(
+        main,
+        ["estimate", "labels", "--replay", str(replay), "--plugin-events", str(plugin)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "llm=1" in result.output
+    assert "timed_tool=1" in result.output
