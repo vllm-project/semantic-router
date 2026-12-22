@@ -21,7 +21,7 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 - URL、权重、请求头、发现以及 producer 保留，请参阅[后端目标兼容性](backend-target-compatibility)；
 - 项目维护的技术栈、集成和硬件配置，请参阅[部署支持](support-matrix)。
 
-客户端连接设置、虚拟模型限制以及工具循环检查，请从[连接 agent harness](agent-harness) 开始。
+客户端连接设置、虚拟模型限制以及工具循环检查，请从[接入你的 agent](agent-harness) 开始。
 
 ## 面向客户端的协议 {#client-facing-protocols}
 
@@ -669,7 +669,7 @@ web_search = "disabled"
 
 - **原因。** 内置的 `openai` 提供方会先打开 Responses WebSocket，而 Router 不提供它。Codex CLI 0.163.0 会在每次运行开始时重试约六秒，然后才通过 HTTP 发送第一个轮次，并在之后的轮次之前再次尝试。在 `config.toml` 中定义的提供方从一开始就使用 HTTP，因为 `supports_websockets` 默认为 `false`。
 - **模型。** 同时把 `model` 设为一个 Router 入口，例如 `vllm-sr/auto`；不匹配任何入口的名称会被发往同名的后端模型。
-- **模型目录。** 使用 ChatGPT 登录时（`requires_openai_auth = true`，参见 [Agent Harness](agent-harness)），Codex 还会用 `GET /v1/models?client_version=…` 请求它自己的模型目录。Router 对该请求在模型列表旁回答一个空的 `models` 目录，因此 Codex 会保留其默认的模型元数据，而不会记录无法读取列表的日志。
+- **模型目录。** 使用 ChatGPT 登录时（`requires_openai_auth = true`，参见 [Agent harness 的 Router 设置](agent-harness-router#codex-on-its-own-chatgpt-login)），Codex 还会用 `GET /v1/models?client_version=…` 请求它自己的模型目录。Router 对该请求在模型列表旁回答一个空的 `models` 目录，因此 Codex 会保留其默认的模型元数据，而不会记录无法读取列表的日志。
 
 ```toml
 model = "vllm-sr/auto"
@@ -683,7 +683,7 @@ wire_api = "responses"
 
 ### Namespace 工具：多 agent 和 MCP {#namespace-tools-multi-agent-and-mcp}
 
-Codex 把工具分组为 Responses 的 `namespace` 工具：启用 `multi_agent` 时，`multi_agent_v1` 包含 `spawn_agent` 和其他多 agent 工具；每个 MCP 服务器的工具默认放在名为 `mcp__<server>` 的 namespace 中。Router 接受它们，因此不再需要关闭 `multi_agent`。这已在 Chat、Responses 和 Messages 后端上用 Codex CLI 0.166.0 验证。
+Codex 把工具分组为 Responses 的 `namespace` 工具：启用 `multi_agent` 时，`multi_agent_v1` 包含 `spawn_agent` 和其他多 agent 工具；每个 MCP 服务器的工具默认放在名为 `mcp__<server>` 的 namespace 中。Router 接受它们，因此可以保持启用 `multi_agent`。
 
 - 每种后端（包括兼容的 Responses 后端）都会把每个 namespace 中的工具作为一个名为 `<namespace>__<name>` 的工具收到，例如 `mcp__echo__echo` 或 `multi_agent_v1__spawn_agent`。namespace 的描述位于工具自身的描述之前。
 - OpenAI 托管的 Responses 后端（位于 `api.openai.com`、`chatgpt.com` 或 Azure OpenAI 主机的提供方 `openai`）能读取 namespace，并按 Codex 声明的原样收到它们，与不经网关时相同。它的模型是在这种形式上训练的：通过扁平名称时，使用 ChatGPT 登录的 `gpt-6-luna` 没有使用 `vllm-sr connect codex --delegate claude-code` 注册的 `Agent` 工具，并表示该工具不可用。

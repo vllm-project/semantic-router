@@ -1,4 +1,6 @@
 ---
+title: Partitions
+description: recipes[].projections.partitions coordinates competing domain signals and keeps one winner.
 sidebar_position: 2
 ---
 
