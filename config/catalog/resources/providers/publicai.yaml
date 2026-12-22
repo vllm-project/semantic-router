@@ -59,3 +59,21 @@ price_list:
     status: claimed
     verified_at: 2026-12-16
     source: https://platform.publicai.co/models
+- id: swiss-ai/apertus-8b-instruct
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.10
+    completion_per_1m: 0.20
+  verification:
+    status: claimed
+    verified_at: 2026-12-22
+    source: https://platform.publicai.co/models
+- id: swiss-ai/apertus-70b-instruct
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.82
+    completion_per_1m: 2.92
+  verification:
+    status: claimed
+    verified_at: 2026-12-22
+    source: https://platform.publicai.co/models

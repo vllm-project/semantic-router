@@ -199250,6 +199250,32 @@ const builtInCatalogJSON = `{
             "status": "claimed",
             "verified_at": "2026-12-16"
           }
+        },
+        {
+          "id": "swiss-ai/apertus-8b-instruct",
+          "pricing": {
+            "completion_per_1m": 0.2,
+            "currency": "USD",
+            "prompt_per_1m": 0.1
+          },
+          "verification": {
+            "source": "https://platform.publicai.co/models",
+            "status": "claimed",
+            "verified_at": "2026-12-22"
+          }
+        },
+        {
+          "id": "swiss-ai/apertus-70b-instruct",
+          "pricing": {
+            "completion_per_1m": 2.92,
+            "currency": "USD",
+            "prompt_per_1m": 0.82
+          },
+          "verification": {
+            "source": "https://platform.publicai.co/models",
+            "status": "claimed",
+            "verified_at": "2026-12-22"
+          }
         }
       ],
       "protocols": [

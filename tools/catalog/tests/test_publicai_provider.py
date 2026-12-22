@@ -10,10 +10,12 @@ PROVIDER_PATH = (
     / "config/catalog/resources/providers/publicai.yaml"
 )
 PRICE_LIST = {
-    "swiss-ai/apertus-v1.5-8b": (0.10, 0.20),
-    "swiss-ai/apertus-v1.5-8b-thinking": (0.10, 0.20),
-    "swiss-ai/apertus-v1.5-70b": (0.82, 2.92),
-    "swiss-ai/apertus-v1.5-70b-thinking": (0.82, 2.92),
+    "swiss-ai/apertus-v1.5-8b": (0.10, 0.20, "2026-12-16"),
+    "swiss-ai/apertus-v1.5-8b-thinking": (0.10, 0.20, "2026-12-16"),
+    "swiss-ai/apertus-v1.5-70b": (0.82, 2.92, "2026-12-16"),
+    "swiss-ai/apertus-v1.5-70b-thinking": (0.82, 2.92, "2026-12-16"),
+    "swiss-ai/apertus-8b-instruct": (0.10, 0.20, "2026-12-22"),
+    "swiss-ai/apertus-70b-instruct": (0.82, 2.92, "2026-12-22"),
 }
 
 
@@ -50,7 +52,7 @@ class PublicAIProviderTests(unittest.TestCase):
         entries = {entry["id"]: entry for entry in provider["price_list"]}
 
         self.assertEqual(set(entries), set(PRICE_LIST))
-        for model_id, (prompt, completion) in PRICE_LIST.items():
+        for model_id, (prompt, completion, verified_at) in PRICE_LIST.items():
             with self.subTest(model=model_id):
                 entry = entries[model_id]
                 self.assertEqual(
@@ -63,7 +65,7 @@ class PublicAIProviderTests(unittest.TestCase):
                 )
                 self.assertEqual(entry["verification"]["status"], "claimed")
                 self.assertEqual(
-                    str(entry["verification"]["verified_at"]), "2026-12-16"
+                    str(entry["verification"]["verified_at"]), verified_at
                 )
                 self.assertEqual(
                     entry["verification"]["source"],
