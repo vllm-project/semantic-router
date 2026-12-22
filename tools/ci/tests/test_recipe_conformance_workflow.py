@@ -35,7 +35,7 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
             {"inventory", "live-cpu", "report"},
         )
         self.assertIn("plan-all", self.text)
-        self.assertIn("--shards 3", self.text)
+        self.assertNotIn("--shards", self.text)
         self.assertIn("matrix.recipes_root", self.text)
         self.assertIn("matrix.report_dir", self.text)
         self.assertNotIn("live-cpu-built-in", self.text)
@@ -48,14 +48,23 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         self.assertIn('--recipe "${recipe}"', self.runner)
         self.assertIn("VSR_MGMT_TOKEN", self.runner)
 
-    def test_plan_and_evidence_share_the_bounded_source_matrix(self) -> None:
+    def test_plan_and_evidence_share_one_job_per_recipe(self) -> None:
         plan = next(
             step
             for step in self.workflow.jobs["inventory"]["steps"]
             if step.get("id") == "plan"
         )
-        self.assertIn(f"--shards {CI_SHARDS_PER_SOURCE}", plan["run"])
+        self.assertIsNone(CI_SHARDS_PER_SOURCE)
+        self.assertNotIn("--shards", plan["run"])
         self.assertIn("image-$SHARD.json", self.text)
+
+    def test_live_jobs_add_swap_before_the_probes(self) -> None:
+        steps = self.workflow.jobs["live-cpu"]["steps"]
+        names = [step.get("name") for step in steps]
+        swap = names.index("Add swap for the decision model")
+        self.assertLess(swap, names.index("Run maintained recipe probes"))
+        self.assertIn("swapon", steps[swap]["run"])
+        self.assertEqual(steps[swap]["if"], "runner.environment == 'github-hosted'")
 
     def test_report_fails_closed_on_the_source_aware_live_matrix(self) -> None:
         report_needs = needs(self.workflow.jobs["report"])
