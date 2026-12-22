@@ -130,5 +130,5 @@ under **Config > Projections**.
   families. Evaluate weights and mapping bands together on labeled traffic.
 - Cycles between derived scores are rejected during validation.
 - See the
-  [`balance` recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)
+  [`balance` recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/balance/config.yaml)
   for an end-to-end example.

@@ -1,0 +1,30 @@
+- id: videollama/videollama2-7b
+  display_name: VideoLLaMA2 7B
+  description: Open-weight VideoLLaMA2 7B omni-modal video-audio understanding model.
+  kind: physical
+  publisher: VideoLLaMA Team
+  presentation:
+    logo: package:qwen
+    monogram: V
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://github.com/DAMO-NLP-SG/VideoLLaMA2
+    license: Apache-2.0
+  family: videollama2
+  parameter_size: 7B
+  lifecycle: active
+  limits:
+    context_window_size: 32768
+    max_output_tokens: 8192
+  capabilities: [chat, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: VideoLLaMA Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://github.com/DAMO-NLP-SG/VideoLLaMA2
+  tags: [open_weights, multimodal, omni-chat]
+  released_at: '2024-06-01'

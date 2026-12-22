@@ -15,16 +15,18 @@ import (
 )
 
 // SignalRoutingCase is a single request/expectation pair for a signal that is
-// evaluated from one standalone request (e.g. event, language): the signal
+// evaluated from one standalone request (e.g. keyword, language): the signal
 // either matches a configured rule on that request or it doesn't. A case
 // carries either Query (a single user prompt) or Messages (a full message
 // array, for signals that read message-envelope facts like role counts,
-// e.g. conversation) - never both.
+// e.g. conversation) - never both. Headers, when set, go with the request, for
+// signals that read caller headers (e.g. agent).
 type SignalRoutingCase struct {
 	Name                  string              `json:"name"`
 	Description           string              `json:"description"`
 	Query                 string              `json:"query,omitempty"`
 	Messages              []map[string]string `json:"messages,omitempty"`
+	Headers               map[string]string   `json:"headers,omitempty"`
 	ExpectedDecision      string              `json:"expected_decision"`
 	ExpectedMatchedSignal string              `json:"expected_matched_signal"`
 	ShouldMatch           bool                `json:"should_match"`
@@ -48,9 +50,9 @@ type SignalRoutingResult struct {
 type signalRoutingConfig struct {
 	// TestDataPath is the JSON file of SignalRoutingCase entries.
 	TestDataPath string
-	// MatchedHeader is the response header carrying the matched rule name
-	// (e.g. "x-vsr-matched-event", "x-vsr-matched-language").
-	MatchedHeader string
+	// SignalType is the type whose matched rules the trace lists, such as
+	// "keyword" or "language".
+	SignalType string
 	// TargetDecision is the decision this signal's rule routes to; used to
 	// check negative cases without pinning the exact fallback decision.
 	TargetDecision string
@@ -58,6 +60,9 @@ type signalRoutingConfig struct {
 	ResultsTitle string
 	// LogLabel names the signal in progress/summary log lines (e.g. "Event").
 	LogLabel string
+	// Entrypoint is the model name the requests carry, which selects the
+	// signal's recipe; empty means vllm-sr/auto.
+	Entrypoint string
 }
 
 func runSignalRoutingTest(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions, cfg signalRoutingConfig) error {
@@ -140,13 +145,17 @@ func testSingleSignalRouting(ctx context.Context, testCase SignalRoutingCase, lo
 		ShouldMatch:           testCase.ShouldMatch,
 	}
 
+	entrypoint := cfg.Entrypoint
+	if entrypoint == "" {
+		entrypoint = "vllm-sr/auto"
+	}
 	var response *localChatCompletionResponse
 	var err error
-	if len(testCase.Messages) > 0 {
-		response, err = sendLocalChatConversation(ctx, localPort, "vllm-sr/auto", testCase.Messages, 30*time.Second)
-	} else {
-		response, err = sendLocalChatCompletion(ctx, localPort, "vllm-sr/auto", testCase.Query, 30*time.Second)
+	messages := testCase.Messages
+	if len(messages) == 0 {
+		messages = []map[string]string{{"role": "user", "content": testCase.Query}}
 	}
+	response, err = sendLocalChatConversationWithHeaders(ctx, localPort, entrypoint, messages, testCase.Headers, 30*time.Second)
 	if err != nil {
 		result.Error = err.Error()
 		return result
@@ -162,7 +171,7 @@ func testSingleSignalRouting(ctx context.Context, testCase SignalRoutingCase, lo
 
 	decision := response.Headers.Get("x-vsr-selected-decision")
 	result.ActualDecision = decision
-	result.ActualMatchedSignal = response.Headers.Get(cfg.MatchedHeader)
+	result.ActualMatchedSignal = matchedSignals(response.Headers, cfg.SignalType)
 
 	if testCase.ShouldMatch {
 		result.DecisionCorrect = result.ActualDecision == testCase.ExpectedDecision

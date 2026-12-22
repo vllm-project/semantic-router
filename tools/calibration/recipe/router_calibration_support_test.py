@@ -20,7 +20,7 @@ class LocalValidationTest(unittest.TestCase):
     def test_validation_runs_relocated_dsl_from_router_module(self) -> None:
         with tempfile.TemporaryDirectory(prefix="calibration inputs ") as tempdir:
             yaml_path = Path(tempdir) / "router config.yaml"
-            yaml_path.write_text("version: v0.3\n", encoding="utf-8")
+            yaml_path.write_text("version: v0.5\n", encoding="utf-8")
             with mock.patch.object(
                 router_calibration_support.subprocess,
                 "run",
@@ -92,7 +92,7 @@ class DeployConfigTest(unittest.TestCase):
     def test_deploy_config_plans_then_uses_cas_replace_semantics(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             yaml_path = Path(tempdir) / "router.yaml"
-            yaml_path.write_text("version: v0.3\n", encoding="utf-8")
+            yaml_path.write_text("version: v0.5\n", encoding="utf-8")
 
             with mock.patch.object(
                 router_calibration_support,
@@ -114,12 +114,12 @@ class DeployConfigTest(unittest.TestCase):
                     mock.call(
                         "POST",
                         "http://router.example:8080/api/v1/config/plan",
-                        {"yaml": "version: v0.3\n", "mode": "replace"},
+                        {"yaml": "version: v0.5\n", "mode": "replace"},
                     ),
                     mock.call(
                         "PUT",
                         "http://router.example:8080/api/v1/config",
-                        {"yaml": "version: v0.3\n"},
+                        {"yaml": "version: v0.5\n"},
                         if_match='"source-etag"',
                     ),
                 ],
@@ -246,6 +246,71 @@ decisions:
         self.assertEqual(probes[0].repeat, 3)
         self.assertEqual(probes[0].tools[0]["function"]["name"], "search")
         self.assertEqual(probes[0].tool_choice, "required")
+
+    def test_manifest_loads_a_group_agent_and_a_variant_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            manifest_path = Path(tempdir) / "probes.yaml"
+            manifest_path.write_text(
+                """
+schema_version: v1
+name: test
+routing_assets:
+  yaml: test.yaml
+  dsl: test.dsl
+coverage:
+  min_signal_assertion_percent: 0
+  min_projection_assertion_percent: 0
+  min_algorithm_assertion_percent: 0
+  min_plugin_assertion_percent: 0
+  required_request_shapes: []
+  min_tag_counts: {}
+  min_tag_pass_rate: {}
+decisions:
+  - id: titles
+    expected_decision: titles
+    agent: {harness: opencode, request_class: auxiliary}
+    variants:
+      - id: opencode
+        query: Name this session.
+      - id: claude-code
+        agent: {harness: claude_code, role: main, request_class: auxiliary}
+        query: Name this session.
+""".lstrip(),
+                encoding="utf-8",
+            )
+
+            _, probes = router_calibration_manifest.load_probe_manifest(manifest_path)
+
+        self.assertEqual(
+            probes[0].agent, {"harness": "opencode", "request_class": "auxiliary"}
+        )
+        self.assertEqual(
+            probes[1].agent,
+            {"harness": "claude_code", "role": "main", "request_class": "auxiliary"},
+        )
+
+    def test_evaluate_probe_sends_the_agent_as_preview_context(self) -> None:
+        probe = router_calibration_manifest.Probe(
+            decision_id="titles",
+            variant_id="opencode",
+            probe_id="titles:opencode",
+            expected_decision="titles",
+            query="Name this session.",
+            agent={"harness": "opencode", "request_class": "auxiliary"},
+        )
+        with (
+            mock.patch.object(
+                router_calibration_support, "http_json", return_value=(500, {})
+            ) as http_json,
+            self.assertRaises(RuntimeError),
+        ):
+            router_calibration_support.evaluate_probe(
+                "http://router.example:8080", probe
+            )
+        self.assertEqual(
+            http_json.call_args.args[2]["preview_context"],
+            {"agent": {"harness": "opencode", "request_class": "auxiliary"}},
+        )
 
     def test_manifest_padding_places_one_trigger_in_long_input(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -529,7 +594,7 @@ decisions:
                     ],
                     "decision_result": {
                         "plugins": [],
-                        "matched_signals": {"kb": ["privacy_policy"]},
+                        "matched_signals": {"keywords": ["privacy_policy"]},
                     },
                 },
             ),
@@ -559,7 +624,7 @@ decisions:
                 {
                     "recipe": "default",
                     "routing_decision": "direct",
-                    "signal_errors": {"embedding": "backend unavailable"},
+                    "signal_errors": {"domain:direct": "systemone_unavailable"},
                     "eval_trace": [
                         {"decision_name": "direct", "matched": True},
                     ],
@@ -573,7 +638,9 @@ decisions:
 
         self.assertFalse(result["matched"])
         self.assertFalse(result["signal_errors_matched"])
-        self.assertEqual(result["signal_errors"], {"embedding": "backend unavailable"})
+        self.assertEqual(
+            result["signal_errors"], {"domain:direct": "systemone_unavailable"}
+        )
 
     def test_eval_selection_contract_rejects_fabricated_or_missing_final_model(
         self,
@@ -953,20 +1020,20 @@ class FailedProbeDiagnosticsTest(unittest.TestCase):
             "selection_method": "static",
             "selection_reason": "Selection completed before a later failure",
             "recommended_models": ["backend-example"],
-            "signal_errors": {"classifier:example": "classifier_evaluation_failed"},
-            "signal_error_matches": {"classifier:example": True},
+            "signal_errors": {"safety:example": "systemone_unavailable"},
+            "signal_error_matches": {"safety:example": True},
             "signal_confidences": {"keyword:example": 1.0},
-            "signal_values": {"structure:items": 2},
+            "signal_values": {"keyword:items": 2},
             "applied_unknown_policies": {"sample": "fail_closed"},
             "decision_error": "classification was unavailable",
-            "metrics": {"classifier": {"execution_time_ms": 12.5}},
+            "metrics": {"safety": {"execution_time_ms": 12.5}},
             "decision_result": {
                 "decision_name": "sample",
                 "algorithm": "static",
                 "plugins": ["header_mutation"],
-                "used_signals": {"classifier": ["example"]},
+                "used_signals": {"safety": ["example"]},
                 "matched_signals": {"keyword": ["example"]},
-                "unmatched_signals": {"classifier": ["example"]},
+                "unmatched_signals": {"safety": ["example"]},
             },
             "eval_trace": [{"decision_name": "sample", "matched": False}],
             # A failed response cannot override report status or expectations.

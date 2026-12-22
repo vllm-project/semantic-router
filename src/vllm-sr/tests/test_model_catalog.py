@@ -19,15 +19,22 @@ from cli.model_catalog import (
 )
 from cli.model_catalog_export import packaged_model_catalog_document
 
-DEFAULT_MODEL = "vllm-sr/mom-v1-blend"
-LITE_MODEL = "vllm-sr/mom-v1-lite"
-FLASH_MODEL = "vllm-sr/mom-v1-flash"
+DEFAULT_MODEL = "vllm-sr/software-engineering"
+LITE_MODEL = "vllm-sr/private-assistant"
+FLASH_MODEL = "vllm-sr/research"
 CATALOG_MODELS = {
-    DEFAULT_MODEL,
-    LITE_MODEL,
-    FLASH_MODEL,
-    "vllm-sr/mom-v1-ultra",
-    "vllm-sr/mom-v1-vault",
+    f"vllm-sr/{recipe}"
+    for recipe in (
+        "business",
+        "hardware-engineering",
+        "information-technology",
+        "operations",
+        "private-assistant",
+        "research",
+        "sales-marketing",
+        "software-engineering",
+        "solutions",
+    )
 }
 CATALOG_PROTOCOLS = (
     "openai/chat-completions@1",
@@ -160,6 +167,28 @@ def test_packaged_latest_catalog_is_verified() -> None:
     assert all(model.verified for model in catalog.models)
 
 
+def test_virtual_models_do_not_advertise_non_chat_protocols() -> None:
+    protocols = [
+        {"id": "openai/chat-completions@1", "capabilities": ["chat", "streaming"]},
+        {"id": "openai/audio-speech@1", "capabilities": ["speech_generation"]},
+    ]
+
+    assert model_catalog._parse_catalog_protocols(protocols) == (
+        "openai/chat-completions@1",
+    )
+
+
+def test_packaged_catalog_loader_reads_the_catalog_as_safe_load_does() -> None:
+    text = (
+        model_catalog._model_assets_root()
+        .joinpath("latest", "catalog.yaml")
+        .read_text(encoding="utf-8")
+    )
+    expected = yaml.safe_load(text)
+
+    assert yaml.load(text, Loader=model_catalog._CATALOG_LOADER) == expected
+
+
 def test_native_protocol_does_not_expand_chat_recipe_interfaces() -> None:
     shared = packaged_model_catalog_document()
     assert any(
@@ -186,6 +215,55 @@ def test_model_assets_root_supports_shallow_installed_package(
         Path(str(model_catalog._model_assets_root())).resolve()
         == packaged_root.resolve()
     )
+
+
+def _source_checkout(tmp_path: Path, stage_body: str) -> Path:
+    """A repository whose CLI package has no staged catalog, and its stager."""
+    package = tmp_path / "src" / "vllm-sr" / "cli"
+    assets = package / "model_assets"
+    assets.mkdir(parents=True)
+    stager = tmp_path / "tools" / "release" / "stage_model_catalog_package.py"
+    stager.parent.mkdir(parents=True)
+    stager.write_text(
+        f"from pathlib import Path\n\nASSETS = Path({str(assets)!r})\n\n\n"
+        f"def stage():\n{stage_body}",
+        encoding="utf-8",
+    )
+    return package
+
+
+def test_a_source_checkout_stages_its_catalog_on_first_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _source_checkout(
+        tmp_path,
+        "    (ASSETS / 'latest').mkdir()\n"
+        "    (ASSETS / 'latest' / 'catalog.yaml').write_text('schema_version: test')\n"
+        "    return 0\n",
+    )
+    assets = package / "model_assets"
+    monkeypatch.setattr(model_catalog, "__file__", str(package / "model_catalog.py"))
+    monkeypatch.setattr(model_catalog.resources, "files", lambda package: assets)
+
+    assert Path(str(model_catalog._model_assets_root())).resolve() == assets.resolve()
+    assert (assets / "latest" / "catalog.yaml").is_file()
+
+
+def test_a_source_checkout_that_cannot_stage_its_catalog_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _source_checkout(
+        tmp_path, "    raise RuntimeError('recipes/ is missing')\n"
+    )
+    monkeypatch.setattr(model_catalog, "__file__", str(package / "model_catalog.py"))
+    monkeypatch.setattr(
+        model_catalog.resources, "files", lambda package_name: package / "model_assets"
+    )
+
+    with pytest.raises(
+        ModelCatalogError, match="from recipes/ failed: recipes/ is missing"
+    ):
+        model_catalog._model_assets_root()
 
 
 def test_catalog_virtual_projection_is_independent_of_model_order(
@@ -225,17 +303,18 @@ def test_packaged_catalog_export_is_complete_and_config_independent(
     assert all(model["verification"]["status"] == "claimed" for model in virtual_models)
 
 
-def test_packaged_mom_recipes_do_not_inject_system_prompts() -> None:
+def test_packaged_recipes_do_not_inject_system_prompts() -> None:
     packaged_root = model_catalog._model_assets_root()
-    document = yaml.safe_load(
-        packaged_root.joinpath("latest", "mom-v1", "config.yaml").read_text(
-            encoding="utf-8"
+    for asset in load_model_catalog("latest").assets.values():
+        document = yaml.safe_load(
+            packaged_root.joinpath("latest", asset["bundle"], "config.yaml").read_text(
+                encoding="utf-8"
+            )
         )
-    )
-    for recipe in document["recipes"]:
-        assert (
-            _system_prompts(recipe) == []
-        ), f"{recipe['name']} must not change the model's system prompt"
+        for recipe in document["recipes"]:
+            assert (
+                _system_prompts(recipe) == []
+            ), f"{recipe['name']} must not change the model's system prompt"
 
 
 @pytest.mark.parametrize(
@@ -326,16 +405,15 @@ def test_find_catalog_model_returns_public_binding_metadata() -> None:
     assert catalog.channel == "latest"
     assert model.id == FLASH_MODEL
     assert model.entrypoint == FLASH_MODEL
-    assert model.recipe == "speed"
+    assert model.recipe == "research"
     assert model.catalog_version == "latest"
     assert model.verification["authority"]
 
 
 def test_packaged_catalog_roles_cover_each_recipe_provider_reference() -> None:
-    for installed_version in available_catalog_versions():
-        catalog = load_model_catalog(installed_version)
+    catalog = load_model_catalog("latest")
 
-        assert {model.id for model in catalog.models} == CATALOG_MODELS
+    assert {model.id for model in catalog.models} == CATALOG_MODELS
 
 
 def test_missing_catalog_version_fails_closed() -> None:

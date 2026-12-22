@@ -80,6 +80,16 @@ func (o *Orchestrator) EvaluateAttempt(
 	}
 
 	classification := o.classifier.Classify(attempt.Error, attempt.StatusCode)
+	if attempt.ContextLengthExceeded {
+		classification = ClassificationResult{
+			Retryable: true, TriggerClass: TriggerClassContextLength, Reason: "context_length_exceeded",
+		}
+	}
+	if attempt.EscalationFailure && !classification.Retryable && classification.Reason != "client_canceled" {
+		classification = ClassificationResult{
+			Retryable: true, TriggerClass: TriggerClass5xx, Reason: "escalation_" + statusCodeReason(attempt.StatusCode),
+		}
+	}
 	attempt.TriggerClass = classification.TriggerClass
 	attempt.Retryable = classification.Retryable
 	if attempt.ErrorMessage == "" && attempt.Error != nil {
@@ -88,13 +98,17 @@ func (o *Orchestrator) EvaluateAttempt(
 
 	exec.TotalDuration = o.nowFunc().Sub(exec.StartTime)
 
+	// The admission token belongs to this attempt regardless of its outcome; a
+	// client error or cancellation must not leave a half-open probe claimable.
+	token := exec.takeCircuitToken(attempt.Backend)
+
 	// 1. Success case
 	if classification.Reason == "success" && attempt.Error == nil {
 		attempt.Discarded = false
 		exec.Attempts = append(exec.Attempts, attempt)
 		exec.SelectedModel = attempt.Model
 		exec.FinalStatus = "succeeded"
-		o.circuitBreaker.RecordSuccess(attempt.Backend)
+		o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionID, token)
 		CorrelateExecution(exec)
 		return EvaluationResult{
 			CanFallback:  false,
@@ -112,8 +126,10 @@ func (o *Orchestrator) EvaluateAttempt(
 	// (e.g. retryable failures, connection drops, timeouts, 5xx), NOT on client errors (4xx) or client cancellation.
 	isClientCancellation := (ctx != nil && ctx.Err() != nil) || errors.Is(attempt.Error, context.Canceled)
 	isClientError := attempt.StatusCode >= 400 && attempt.StatusCode < 500 && !slices.Contains(o.policy.RetryableStatusCodes, attempt.StatusCode)
-	if !isClientCancellation && !isClientError {
-		o.circuitBreaker.RecordFailure(attempt.Backend)
+	isPerUserRefusal := o.policy.perUserCredentials &&
+		(attempt.StatusCode == 401 || attempt.StatusCode == 403 || attempt.StatusCode == 429)
+	if !isClientCancellation && !isClientError && !isPerUserRefusal {
+		o.circuitBreaker.RecordSessionFailure(attempt.Backend, exec.SessionID)
 	}
 	CorrelateExecution(exec)
 
@@ -189,8 +205,9 @@ func (o *Orchestrator) EvaluateAttempt(
 		}
 	}
 
-	// Safety Gate F: Attempt budget
-	if len(exec.Attempts) >= o.policy.MaxAttempts {
+	// Safety Gate F: Attempt budget. It counts the candidates' calls, so the
+	// routed model's same-model retry leaves a failed chain its fallback.
+	if exec.candidateAttempts() >= o.policy.MaxAttempts {
 		exec.FinalStatus = "max_attempts_exceeded"
 		return EvaluationResult{
 			CanFallback:  false,
@@ -269,9 +286,14 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 				// Candidate backend cannot be resolved; skip this candidate
 				continue
 			}
-			if backend != "" && !o.circuitBreaker.Allow(backend) {
-				sawCircuitOpen = true
-				continue
+			if backend != "" {
+				allowed, token := o.circuitBreaker.AllowSessionToken(backend, exec.SessionID)
+				if !allowed {
+					sawCircuitOpen = true
+					exec.noteSkipped(model, circuitOpen)
+					continue
+				}
+				exec.setCircuitToken(backend, token)
 			}
 		}
 
@@ -281,7 +303,7 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 	}
 
 	if sawCircuitOpen {
-		exec.FinalStatus = "circuit_open"
+		exec.FinalStatus = circuitOpen
 		return -1, ErrCircuitOpen
 	}
 

@@ -184,6 +184,7 @@ type routingAssets struct {
 type evaluationSettings struct {
 	RequestTimeoutSeconds *float64 `yaml:"request_timeout_seconds"`
 	Concurrency           *int     `yaml:"concurrency"`
+	Shards                *int     `yaml:"shards"`
 }
 
 type acceptancePolicy struct {
@@ -226,6 +227,7 @@ type probeDecision struct {
 	Robustness              robustnessPolicy    `yaml:"robustness"`
 	Objective               string              `yaml:"objective"`
 	Notes                   string              `yaml:"notes"`
+	Agent                   *ProbeAgent         `yaml:"agent"`
 	Variants                []probeVariant      `yaml:"variants"`
 }
 
@@ -248,6 +250,7 @@ type probeVariant struct {
 	Tags                    []string               `yaml:"tags"`
 	Notes                   string                 `yaml:"notes"`
 	ExpectedSignals         map[string][]string    `yaml:"expected_signals"`
+	Agent                   *ProbeAgent            `yaml:"agent"`
 }
 
 type probePlaygroundPolicy struct {
@@ -323,6 +326,9 @@ func validateProbeEvaluationSettings(evaluation evaluationSettings, issues *[]st
 	}
 	if concurrency := evaluation.Concurrency; concurrency != nil && (*concurrency < 1 || *concurrency > 64) {
 		*issues = append(*issues, "evaluation.concurrency must be between 1 and 64")
+	}
+	if shards := evaluation.Shards; shards != nil && (*shards < 1 || *shards > 16) {
+		*issues = append(*issues, "evaluation.shards must be between 1 and 16")
 	}
 }
 
@@ -633,6 +639,10 @@ func flattenProbe(
 		expected.SignalErrors = cloneSignalErrors(variant.signalErrors)
 	}
 	shapes, preview := probePresentation(variant)
+	agent := decision.Agent
+	if variant.Agent != nil {
+		agent = variant.Agent
+	}
 	return ProbeDetail{
 		ProbeSummary: ProbeSummary{
 			ID:            decision.ID + ":" + variant.ID,
@@ -656,6 +666,7 @@ func flattenProbe(
 		GeneratedText: normalizedGeneratedText(variant.GeneratedText),
 		ImageFixtures: referencedImageFixtureMetadata(variant.Messages, imageFixtures),
 		Notes:         probeNotes(decision, variant),
+		Agent:         agent,
 		imageFixtures: imageFixtures,
 	}
 }

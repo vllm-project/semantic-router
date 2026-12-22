@@ -1,12 +1,13 @@
 ---
+title: What is vLLM Semantic Router?
+sidebar_label: What is vLLM-SR?
 sidebar_position: 1
-sidebar_label: Introduction
-description: An open, programmable decision layer for models and compute.
+description: vLLM Semantic Router is an open, programmable decision layer that puts one stable model API in front of many models and routes each call by policy.
 ---
 
 import ThemedImage from '@theme/ThemedImage';
 
-# Intelligence beyond any one model.
+# What is vLLM Semantic Router?
 
 <div className="docs-intro-brand">
   <ThemedImage
@@ -20,54 +21,51 @@ import ThemedImage from '@theme/ThemedImage';
   <p className="docs-intro-brand__tagline">An open, programmable <strong>decision layer</strong> for models and compute.</p>
 </div>
 
-Give your agent harness a stable model API. vLLM Semantic Router selects or
-combines models through explicit policy, behind an OpenAI- or Anthropic-compatible
-endpoint. Change the models and policy without rewriting the harness integration.
+vLLM Semantic Router (vLLM-SR) gives your agents and applications one stable
+model API, OpenAI- or Anthropic-compatible, and decides which model answers
+each call. You change models and routing policy in one place, without
+rewriting each harness or app.
 
-Applications can also call [System One](model-runtime/quickstart) directly for
-typed judgments. Router and Engine modes share a frontend and model runtime;
-recipes add the optional routing layer. See the [component architecture](overview/component-architecture)
-for the module boundaries and replica pools.
+- **Route each call:** a fast local model for one call, a specialist, a longer
+  context or a stronger model for the next.
+- **Decide with a model:** a small decision model answers the policy's
+  questions about each request, such as how hard it is or what it is about.
+- **Serve decisions directly:** applications can ask the decision model
+  themselves, through the [System One](./system-one/get-started/overview.md) API.
 
-## Why route?
+## Two ways to run it
 
-One call needs a fast local model; another needs a specialist, longer context,
-or verification across models. Capability, latency, cost, and trust vary with the
-request, user, session, and available infrastructure. Shared routing policy keeps
-these choices out of each harness's code.
+| Mode | What it does | Start with |
+| --- | --- | --- |
+| **Router mode** | Serves the model API, routes every request to the models you connect, and runs the Dashboard. | `vllm-sr serve --recipe <recipe>` |
+| **Engine mode** | Serves a decision model on its own, for applications that ask it typed questions. | `vllm-sr serve <model> --engine` |
 
-## What you can program
+## How a request is routed
 
-An entrypoint selects an isolated recipe. Its signals capture intent, difficulty,
-context, modality, identity, risk, preference, and configured runtime observations.
-Use those signals to:
+An **entrypoint**, such as `vllm-sr/auto`, selects a **recipe**. The recipe's
+**signals** read the request: its intent, difficulty, context, modality,
+identity and risk. A **decision** matches those signals and picks the models;
+an **algorithm** chooses among them or runs a bounded multi-model workflow;
+**plugins** add prompts, retrieval, caching or safety checks to the route.
+[Concepts](./overview/semantic-router-overview.md) explains each part.
 
-- **Select or combine models:** choose a local model or specialist, escalate
-  through a cascade, or run a bounded multi-model workflow.
-- **Add route behavior:** prompts, retrieval, memory, tool filtering, caching,
-  safety checks, and verification.
-- **Choose an execution path:** configured cloud, data-center, or edge backends
-  across heterogeneous hardware.
-- **Inspect and improve decisions:** routing metadata, feedback, replay, and
-  evaluation.
+| Part | Owns |
+| --- | --- |
+| **Agent harness** | The agent loop, tool execution and task state |
+| **Semantic Router** | Per-call policy and bounded model collaboration |
+| **Model runtime** | The Router's own decision and embedding models |
+| **Inference platforms** | Chat backends, with their placement, batching and capacity |
 
-The harness owns the agent loop, tool execution, and task state. The Router owns
-per-call policy and bounded model collaboration. The standalone frontend carries
-requests by default; Envoy is an optional transport integration. The model runtime
-executes judgment and feature-extraction tasks, while external inference platforms
-run the Chat backends and manage their placement, batching, and capacity.
+## Get started
 
-## Start here
-
-- [Run the Quickstart](/docs/installation).
-- [Connect an agent harness](installation/agent-harness).
-- Explore [use cases](overview/use-cases).
-- Read the [System Overview](overview/semantic-router-overview) and
-  [Routing Pipeline](overview/signal-driven-decisions).
-- Build virtual models with [entrypoints and recipes](tutorials/global/entrypoints-and-recipes).
-- Compare [deployment options](installation/deployment-options).
-
-## Project
+1. [Install](./installation/installation.md) the `vllm-sr` CLI.
+2. [Quickstart: Router mode](./installation/quickstart.md): start from a
+   routing recipe and send a routed request.
+3. [Connect your agent](./installation/agent-harness.md): Claude Code, Codex
+   and five more harnesses, one command each.
+4. [Quickstart: Engine mode](./model-runtime/get-started/quickstart.md): serve
+   a decision model and ask it a question.
+5. [Next steps](./installation/next-steps.md): configure, deploy and operate.
 
 vLLM Semantic Router is open source under the Apache 2.0 license. See the
 [contributing guide](https://github.com/vllm-project/semantic-router/blob/main/CONTRIBUTING.md)

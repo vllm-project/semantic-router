@@ -32,6 +32,14 @@ import (
 
 const deploymentConfigChecksumAnnotation = "vllm.ai/config-checksum"
 
+// standaloneRequestedAnnotation marks a Deployment that a current image
+// switched to standalone on purpose, by removing gateway.existingRef. Its value
+// is the image that made the switch: while spec.image still matches, the ready
+// legacy ReplicaSet from before the switch is never mistaken for a failed
+// upgrade and restored. Once the image changes, even back to a legacy one, the
+// marker no longer applies.
+const standaloneRequestedAnnotation = "vllm.ai/standalone-requested"
+
 // Roll the Pod when its mounted configuration changes, so backend discovery
 // reaches the Router's model selection as one configuration revision.
 func (r *SemanticRouterReconciler) annotateDeploymentConfig(

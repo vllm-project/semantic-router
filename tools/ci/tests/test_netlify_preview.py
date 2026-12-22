@@ -64,6 +64,9 @@ class PreviewTests(unittest.TestCase):
         self.permission = "write"
         self.pages = {1: []}
         self.run_state = "in_progress"
+        self.comment_pages = {1: []}
+        self.file_pages = {1: [{"filename": "website/docs/intro.md"}]}
+        self.patches = []
         self.posts = []
         self.github = Mock()
         self.github.request.side_effect = self.github_request
@@ -76,8 +79,17 @@ class PreviewTests(unittest.TestCase):
         if method == "POST":
             self.posts.append((endpoint, payload))
             return payload
+        if method == "PATCH":
+            self.patches.append((endpoint, payload))
+            return payload
+        if "/issues/42/comments?" in endpoint:
+            page = int(parse_qs(urlparse(endpoint).query)["page"][0])
+            return self.comment_pages.get(page, [])
         if "/collaborators/" in endpoint:
             return {"permission": self.permission}
+        if "/pulls/42/files?" in endpoint:
+            page = int(parse_qs(urlparse(endpoint).query)["page"][0])
+            return self.file_pages.get(page, [])
         if endpoint.endswith("/pulls/42"):
             return self.pull
         if "/statuses?" in endpoint:
@@ -223,6 +235,44 @@ class PreviewTests(unittest.TestCase):
         self.pages[1] = [entry]
         self.assertEqual(self.authorize(), {"build": "false"})
 
+    def test_paths_build_only_prs_that_change_them(self):
+        self.assertEqual(
+            preview.authorize(self.github, self.event, ("recipes/",)),
+            {"build": "false"},
+        )
+        self.assertEqual(self.posts, [])
+        self.file_pages = {
+            1: [{"filename": f"website/page-{i}.md"} for i in range(100)],
+            2: [{"filename": "recipes/site/x.js", "previous_filename": "old.js"}],
+        }
+        self.assertEqual(
+            preview.authorize(self.github, self.event, ("recipes/",))["build"], "true"
+        )
+        self.file_pages = {
+            1: [{"filename": "a.md", "previous_filename": "recipes/b.md"}]
+        }
+        self.assertEqual(
+            preview.authorize(self.github, self.event, ("recipes/",))["build"], "true"
+        )
+
+    def test_a_named_preview_keeps_its_own_status_and_comment(self):
+        with patch.dict(
+            os.environ,
+            {
+                "NETLIFY_PREVIEW_NAME": "recipes-site-preview",
+                "NETLIFY_PREVIEW_TITLE": "Recipes site preview",
+            },
+        ):
+            self.pages[1] = [self.entry("success")]
+            self.assertEqual(self.authorize()["build"], "true")
+            self.assertEqual(self.posts[-1][1]["context"], "recipes-site-preview/PR-42")
+            preview.preview_comment(
+                self.github, REPO, 42, SHA, "https://draft.netlify.app"
+            )
+            body = self.posts[-1][1]["body"]
+            self.assertTrue(body.startswith("<!-- recipes-site-preview -->"))
+            self.assertIn("**Recipes site preview**", body)
+
     def test_new_sha_and_other_pr_status_do_not_suppress_build(self):
         new_sha = "b" * 40
         self.pull["head"]["sha"] = new_sha
@@ -365,6 +415,74 @@ class PreviewTests(unittest.TestCase):
         self.assertIn(
             "https://preview.netlify.app", (self.root / "summary").read_text()
         )
+
+    def ready_netlify(self):
+        netlify = Mock()
+        netlify.request.return_value = {
+            "id": "deploy-id",
+            "state": "ready",
+            "required": [],
+            "deploy_ssl_url": "https://preview.netlify.app",
+        }
+        return netlify
+
+    def comment_posts(self):
+        return [p for p in self.posts if p[0] == f"repos/{REPO}/issues/42/comments"]
+
+    def test_publish_comments_the_preview_link_on_the_pr(self):
+        preview.publish(self.github, self.directory, self.ready_netlify())
+        [(_, payload)] = self.comment_posts()
+        self.assertTrue(payload["body"].startswith(preview.COMMENT_MARKER))
+        self.assertIn("https://preview.netlify.app", payload["body"])
+        self.assertIn(SHA[:12], payload["body"])
+        self.assertEqual(self.patches, [])
+
+    def test_publish_updates_its_own_comment_instead_of_adding_one(self):
+        self.comment_pages = {
+            1: [
+                {"id": i, "user": {"login": "someone"}, "body": "hi"}
+                for i in range(100)
+            ],
+            2: [
+                {
+                    "id": 7,
+                    "user": {"login": preview.COMMENT_AUTHOR},
+                    "body": f"{preview.COMMENT_MARKER}\nold link",
+                }
+            ],
+        }
+        preview.publish(self.github, self.directory, self.ready_netlify())
+        self.assertEqual(self.comment_posts(), [])
+        [(endpoint, payload)] = self.patches
+        self.assertEqual(endpoint, f"repos/{REPO}/issues/comments/7")
+        self.assertIn("https://preview.netlify.app", payload["body"])
+
+    def test_publish_never_edits_a_human_comment_with_the_marker(self):
+        self.comment_pages = {
+            1: [
+                {
+                    "id": 9,
+                    "user": {"login": "maintainer"},
+                    "body": preview.COMMENT_MARKER,
+                }
+            ]
+        }
+        preview.publish(self.github, self.directory, self.ready_netlify())
+        self.assertEqual(self.patches, [])
+        self.assertEqual(len(self.comment_posts()), 1)
+
+    def test_comment_failure_still_reports_the_ready_status(self):
+        original = self.github.request.side_effect
+
+        def failing_comments(endpoint, *, method="GET", payload=None):
+            if "/issues/42/comments" in endpoint:
+                raise preview.PreviewError("GitHub API request failed")
+            return original(endpoint, method=method, payload=payload)
+
+        self.github.request.side_effect = failing_comments
+        preview.publish(self.github, self.directory, self.ready_netlify())
+        self.assertEqual(self.posts[-1][1]["state"], "success")
+        self.assertEqual(self.posts[-1][1]["target_url"], "https://preview.netlify.app")
 
 
 class ClientTests(unittest.TestCase):

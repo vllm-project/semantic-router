@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -88,7 +87,7 @@ func TestStatusConditionsReportReconciledGeneration(t *testing.T) {
 						response = &appsv1.Deployment{
 							TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
 							ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default"},
-							Status:     appsv1.DeploymentStatus{Replicas: 2, ReadyReplicas: test.ready},
+							Status:     appsv1.DeploymentStatus{Replicas: 2, ReadyReplicas: test.ready, UpdatedReplicas: 2, AvailableReplicas: test.ready},
 						}
 					}
 				case (r.Method == http.MethodPatch || r.Method == http.MethodPut) && r.URL.Path == "/apis/vllm.ai/v1alpha1/namespaces/default/semanticrouters/router/status":
@@ -130,7 +129,7 @@ func TestStatusConditionsReportReconciledGeneration(t *testing.T) {
 			wantStatusGeneration := sr.Generation
 			if test.initial {
 				requeue, initialErr := reconciler.ensureInitialProgressingStatus(
-					t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sr)}, sr, logr.Discard(),
+					t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sr)}, sr,
 				)
 				if initialErr != nil || !requeue {
 					t.Fatalf("initial status: requeue=%t error=%v", requeue, initialErr)

@@ -28,8 +28,17 @@ from .fixtures import qwen3_5_config, save
 # ``validated`` variant reads images and declares a validated length below its maximum, so a question longer than
 # it needs long context. ``turbo`` has d3-turbo's card: ``prefix_bidir``, the validated length, and the
 # ``systemone`` block of its decision_config (Box and track, question and criteria images, the video forms' clip
-# limit and a Box-confidence map).
-VARIANTS = ("vision", "text", "pruned", "validated", "turbo", *pkg.STATE_ONCE_MODES)
+# limit and a Box-confidence map). ``ultra`` has d3-ultra's card: turbo's, with the ``header-v1`` prompt layout
+# and d3-ultra's temperature per request size.
+VARIANTS = (
+    "vision",
+    "text",
+    "pruned",
+    "validated",
+    "turbo",
+    "ultra",
+    *pkg.STATE_ONCE_MODES,
+)
 VALIDATED_LENGTH = 512
 # Long enough for the System One SDK suites' requests without the long-context header, as d3-turbo's 32,768 is.
 TURBO_VALIDATED_LENGTH, TURBO_MAX_LENGTH = 4096, 32768
@@ -39,6 +48,11 @@ TURBO_SYSTEMONE = {
     "track_rates": [1, 2],
     "box_video_max_seconds": 60,
     "box_calibration": [[0.0, 0.0], [0.5, 0.4], [1.0, 1.0]],
+}
+ULTRA_TEMPERATURE = 1.0
+ULTRA_TEMPERATURES = {
+    "max_questions": [1, 4, 16],
+    "temperature": [1.046, 1.0, 1.0, 1.0],
 }
 # A pruned backbone keeps an irregular subset of its layers, as d3-edge does; full_attention_interval no
 # longer describes them, so the layers must follow layer_types.
@@ -249,18 +263,24 @@ def sha256(path: Path) -> str:
 
 
 def write_fixture(
-    output: str | Path, variant: str | None, seed: int, validated: bool = False
+    output: str | Path,
+    variant: str | None,
+    seed: int,
+    validated: bool = False,
+    overrides: dict[str, Any] | None = None,
 ) -> Path:
     """The fixture command's writer: a package that reads images (``vision``), text only (``text``), images
     with a pruned backbone (``pruned``), images with a validated length below its maximum (``validated``),
-    images under a state-once layout (``prefix_bidir``, ``prefix_causal``, ``causal``), or d3-turbo's card on
-    ``prefix_bidir`` (``turbo``). ``validated`` gives any variant the validated length.
+    images under a state-once layout (``prefix_bidir``, ``prefix_causal``, ``causal``), d3-turbo's card on
+    ``prefix_bidir`` (``turbo``) or d3-ultra's (``ultra``). ``validated`` gives any variant the validated length;
+    ``overrides`` sets fields of its decision_config (None removes one).
     """
     from ..engines.native import models
 
     variant = variant or VARIANTS[0]
     vision = variant != "text"
-    turbo = variant == "turbo"
+    ultra = variant == "ultra"
+    turbo = variant == "turbo" or ultra
     attention = (
         "prefix_bidir"
         if turbo
@@ -270,7 +290,8 @@ def write_fixture(
     root.mkdir(parents=True, exist_ok=False)
     ids, codes = write_tokenizer(root)
     vocab = max(ids.values()) + 1
-    text = qwen3_5_config(vocab)
+    # A Qwen3.5 text config names its end token, as the published checkpoints do.
+    text = qwen3_5_config(vocab) | {"eos_token_id": ids["<|endoftext|>"]}
     if variant == "pruned":
         text |= {
             "layer_types": list(PRUNED_LAYERS),
@@ -345,6 +366,15 @@ def write_fixture(
     if turbo:
         decision["validated_length"] = TURBO_VALIDATED_LENGTH
         decision["systemone"] = TURBO_SYSTEMONE
+    if ultra:
+        decision["temperature"] = ULTRA_TEMPERATURE
+        decision["temperature_by_questions"] = ULTRA_TEMPERATURES
+        decision["prompt_layout"] = pkg.HEADER_V1
+    for key, value in (overrides or {}).items():
+        if value is None:
+            decision.pop(key, None)
+        else:
+            decision[key] = value
     (root / "decision_config.json").write_text(
         json.dumps(decision, indent=2) + "\n", encoding="utf-8"
     )
@@ -381,7 +411,9 @@ def write_manifest(root: Path, counts: dict[str, int]) -> None:
         "identity": {
             "model_sha256": pkg.model_identity(identity_files, decision),
             "files_sha256": identity_files,
-            "decision": {key: decision[key] for key in pkg.INFERENCE_FIELDS},
+            "decision": {
+                key: decision[key] for key in pkg.INFERENCE_FIELDS if key in decision
+            },
         },
         "parameters": {
             **counts,
@@ -454,11 +486,14 @@ def write_quantized_fixture(
     group: int = 32,
     symmetric: bool = True,
     dequantized: bool = False,
+    share_sibling_scales: bool = False,
 ) -> Path:
     """``source`` with its projections in compressed-tensors int4 (W4A16), FP8 (``scheme="float8"``,
     FP8_DYNAMIC) or NVFP4 (``scheme="nvfp4"``), or (``dequantized``) a BF16 package holding exactly the
     weights the quantized one holds. NVFP4 activations get a calibrated global scale of
-    ``NVFP4_INPUT_GLOBAL`` (blocks up to 32 in magnitude quantize without saturating).
+    ``NVFP4_INPUT_GLOBAL`` (blocks up to 32 in magnitude quantize without saturating). With
+    ``share_sibling_scales``, NVFP4 sibling projections (``q/k/v`` and ``gate/up``) share one
+    ``weight_global_scale``, as compressed-tensors checkpoints do so ``quantized.merge_siblings`` merges them.
     """
     import shutil
 
@@ -472,9 +507,28 @@ def write_quantized_fixture(
         if path.is_file() and path.name not in ("model.safetensors", pkg.MANIFEST_NAME):
             shutil.copy(path, root / path.name)
     holds = QuantizedWeights(INT4, targets=INT4_TARGETS, ignore=()).holds
+    raw = load_file(str(source / "model.safetensors"))
+    sibling_globals: dict[str, torch.Tensor] = {}
+    if scheme == "nvfp4" and share_sibling_scales:
+        from ..accel import nvfp4
+        from ..engines.native.quantized import SIBLINGS
+
+        for name in raw:
+            if not name.endswith(".weight"):
+                continue
+            layer = name.removesuffix(".weight")
+            prefix, _, leaf = layer.rpartition(".")
+            for names in SIBLINGS:
+                if leaf != names[0]:
+                    continue
+                keys = [f"{prefix}.{part}.weight" for part in names]
+                if all(k in raw and holds(k.removesuffix(".weight")) for k in keys):
+                    shared = nvfp4.global_scale(torch.cat([raw[k] for k in keys]))
+                    for k in keys:
+                        sibling_globals[k] = shared.clone()
     tensors: dict[str, torch.Tensor] = {}
     counts = {"text": 0, "vision": 0}
-    for name, tensor in load_file(str(source / "model.safetensors")).items():
+    for name, tensor in raw.items():
         counts["vision" if name.startswith("visual.") else "text"] += tensor.numel()
         layer = name.removesuffix(".weight")
         if not (name.endswith(".weight") and holds(layer)):
@@ -483,7 +537,9 @@ def write_quantized_fixture(
         if scheme == "nvfp4":
             from ..accel import nvfp4
 
-            global_ = nvfp4.global_scale(tensor)
+            global_ = sibling_globals.get(name)
+            if global_ is None:
+                global_ = nvfp4.global_scale(tensor)
             packed, scale = nvfp4.quantize(tensor, global_)
             if dequantized:
                 weight = nvfp4.dequantize(packed, scale, global_)

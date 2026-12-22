@@ -770,3 +770,56 @@ func TestModelVerificationServiceMasksConfigLoaderFailures(t *testing.T) {
 		t.Fatalf("config loader error leaked: %v", err)
 	}
 }
+
+// A Messages model is verified in the Anthropic dialect whether its
+// configuration spells api_format anthropic or messages: the loader keeps the
+// canonical name.
+func TestModelVerificationSpeaksAnthropicToMessagesModelsAsLoaded(t *testing.T) {
+	t.Parallel()
+
+	const raw = `version: v0.5
+listeners:
+  - name: http-8899
+    address: 0.0.0.0
+    port: 8899
+providers:
+  defaults:
+    model: qwen3-32b
+  models:
+    - name: qwen3-32b
+      provider_model_id: qwen3-32b-instruct
+      api_format: anthropic
+      backend_refs:
+        - name: large-primary
+          provider: anthropic-compatible
+          endpoint: 127.0.0.1:8001
+          protocol: http
+recipes:
+  - name: default
+`
+	for _, apiFormat := range []string{"anthropic", "messages"} {
+		document := strings.Replace(raw, "api_format: anthropic", "api_format: "+apiFormat, 1)
+		config, err := routerconfig.ParseYAMLBytes([]byte(document))
+		if err != nil {
+			t.Fatalf("%s: %v", apiFormat, err)
+		}
+		target, err := resolveModelVerificationTarget(config, "qwen3-32b")
+		if err != nil {
+			t.Fatalf("%s: %v", apiFormat, err)
+		}
+		if target.dialect != "anthropic" {
+			t.Fatalf("%s: dialect %q", apiFormat, target.dialect)
+		}
+		payload, err := buildModelVerificationPayload(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var request map[string]any
+		if err := json.Unmarshal(payload, &request); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := request["max_tokens"]; !ok || request["messages"] == nil {
+			t.Fatalf("%s: payload %s is not an Anthropic Messages request", apiFormat, payload)
+		}
+	}
+}

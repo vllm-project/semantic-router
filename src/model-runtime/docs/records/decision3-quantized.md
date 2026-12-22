@@ -220,3 +220,136 @@ alternating runs of each:
 | --- | --- | --- | --- |
 | Separate projections | 23.3 / 23.4 ms | 37.5 / 37.9 ms | 17.2 GB |
 | Merged projections | 21.5 / 21.5 ms | 36.5 / 36.5 ms | 17.2 GB |
+
+### FlashInfer's FP4 GEMM in graphs
+
+For the few hundred rows of a d3 request, cuBLASLt's block-scaled FP4 product
+reads the NVFP4 weights below the GPU's memory bandwidth. With approximate
+kernels on compute capability 12.x, graph captures of up to 512 rows multiply
+in FlashInfer's CUTLASS FP4 GEMM instead (`accel/flashinfer_nvfp4.py`, #5290),
+its tile tuned per weight shape and power of two of rows at load. A FlashInfer
+call takes 46 us of host time against 17 for `scaled_mm`, so eager forwards keep
+cuBLAS. Of the NVFP4 products of 200 train requests (each answered twice),
+16.6% have up to 128 rows, 58.1% up to 256, 80.4% up to 512 and 95.1% up to
+1,024.
+
+The forward's 400 products (merged as above, a distinct weight per product,
+13.7 GB) captured in one graph per kernel and replayed alternately, PyTorch
+2.13.0+cu130, FlashInfer 0.7.0.post1:
+
+| Rows | cuBLAS | FlashInfer | Ratio |
+| --- | --- | --- | --- |
+| 16 | 13.64 ms | 10.49 ms | 0.77 |
+| 64 | 12.65 ms | 10.92 ms | 0.86 |
+| 128 | 12.91 ms | 10.76 ms | 0.83 |
+| 192 | 14.49 ms | 12.87 ms | 0.89 |
+| 256 | 14.99 ms | 14.49 ms | 0.97 |
+| 320 | 19.47 ms | 19.45 ms | 1.00 |
+| 384 | 20.16 ms | 20.01 ms | 0.99 |
+| 512 | 25.83 ms | 23.90 ms | 0.93 |
+
+Each of FlashInfer's 32 tiles writes the bytes CUDA 12.8's cuBLAS writes for
+d3's widths at the row counts tried with random inputs (1 to 512), but not for
+every row count of real activations: tiles round some sums differently. FlashInfer's tuner
+times each tile after a delay kernel that FlashInfer 0.7 compiles ahead of
+time for other GPUs only, so on 12.x it compiles it at first use and needs a
+CUDA toolkit of 12.9 or later with Ninja; without one, every product would take
+FlashInfer's default tile, which is no faster than cuBLAS and fails in a graph
+after a few captures, so the runtime keeps cuBLAS and the receipt's
+`nvfp4_product` says why. The CUDA image (PyTorch 2.10.0+cu128, no compiler)
+keeps cuBLAS.
+
+`vllm-sr/d3-NVFP4` at `--dtype auto`, as the latency tables above (the first
+500 of the 1,000 train rows answered a third time with graphs, two alternating
+runs of each), and the first 1,000 test requests of the agreement table
+answered a second time (the graphs the first pass captured replaying), on two
+stacks: PyTorch 2.11.0+cu128 (cuBLAS 12.8) with a CUDA 12.9 compiler for
+FlashInfer, and the `vllm/vllm-openai:v0.32.0` image (PyTorch 2.13.0+cu130):
+
+| Stack | Product | Median latency | Mean | Load | Device memory after loading | Train answers changed | Test answers changed | Test accuracy |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CUDA 12.8 | cuBLAS | 21.3 / 21.5 ms | 30.9 / 31.4 ms | 12 s (26 s cold) | 16.04 GB | | | 0.805 |
+| CUDA 12.8 | FlashInfer | 20.5 / 20.6 ms | 29.7 / 30.1 ms | 23 s (28 s cold) | 16.08 GB | 8 and 16 of 500; 0 and 1 decisions | 5 of 1,000; no decision | 0.805 |
+| CUDA 13 | cuBLAS | 21.3 / 21.4 ms | 31.1 / 31.2 ms | 14 to 17 s | 16.04 GB | | | 0.799 |
+| CUDA 13 | FlashInfer | 20.3 / 20.5 ms | 29.9 / 30.1 ms | 22 to 24 s | 16.11 GB | 2 and 2 of 500; no decision | 2 of 1,000; no decision | 0.799 |
+
+The median falls 3.8% (CUDA 12.8) and 4.5% (CUDA 13), short of the 5% #5290
+asked for. Loading takes about 10 s longer for the tuning and the delay
+kernel's first build. The changed decision is a `corr2cause` choice whose top
+two options stood 0.495 and 0.447; the largest probability change is 0.061.
+A request's answer can differ between its first forward (eager, cuBLAS) and
+later ones (graphs, FlashInfer): 3 and 5 of 150 train requests did. Processes
+that time their own tiles answered 144 of 150 alike; with an autotune cache
+(`--autotune-cache`) the first process records each shape's tiles there and
+later ones load them untimed, and three processes answered all 150 alike.
+
+## Long rows without the key mask
+
+With approximate kernels on CUDA, a noncausal forward whose rows are unpadded
+and hold more than `MAX_GRAPH_TOKENS` (4,096) tokens each passes no key mask
+to the full-attention layers (`ALL_KEYS`, #5900): SDPA then takes flash
+attention with GQA in the kernel, where the mask kept the memory-efficient
+kernel on keys and values repeated to every head. Graph-captured shapes,
+padded batches, exact kernels only and BF16 packages keep the mask.
+
+One NVIDIA GB10 (compute capability 12.1; PyTorch 2.10.0+cu130), each package
+loaded once at `--dtype auto` and every request answered with the mask and
+without it in the same process. The weights are those of the revisions above.
+The requests are one question each, so one unpadded row: the 34 test requests
+of more than about 4,000 tokens, and test requests of under 2,000 tokens with
+the states of other test requests put before their own until they reach 8K,
+16K, 32K and 64K tokens (40, 30, 15 and 6 of them). Two of these were refused
+as malformed (an empty option name) and are left out.
+
+| Rows | Requests | Tokens | NVFP4 largest probability change | NVFP4 changes over 0.05 | AWQ int4 largest probability change |
+| --- | --- | --- | --- | --- | --- |
+| Test requests | 34 | 4,057 to 23,572 | 0.201 | 3 | 0.015 |
+| 8K | 40 | 8,248 to 15,115 | 0.114 | 4 | 0.007 |
+| 16K | 28 | 16,416 to 28,561 | 0.307 | 9 | 0.027 |
+| 32K | 15 | 32,709 to 38,675 | 0.260 | 3 | 0.007 |
+| 64K | 6 | 65,417 to 68,403 | 0.054 | 1 | 0.002 |
+
+No answer's top choice (or Noul side) changed in either package. Each of the
+20 NVFP4 requests over 0.05, answered twice more with the mask and twice
+without, gave the same probabilities every time within a setting, so on one
+autotune cache the changes come from the kernel and not from run-to-run
+variation. NVFP4 quantizes the activations of every projection to FP4, which
+carries the attention's rounding difference into the layers after it; the AWQ
+package keeps its activations in BF16.
+
+The NVFP4 package has no recorded kernel choices (`kernel_choices.json`), so
+FLA's gated-delta kernels run the configurations its autotune cache holds, and
+two caches can round differently. The table above ran on one cache (A). A later
+cache (B) moved a probability by at most 0.201 over the same requests, and
+cache A again reproduced every NVFP4 number above. With the mask, as every row
+ran before, the two caches alone moved a probability by up to 0.227 (19
+answers over 0.05) and changed no top choice.
+
+Against the BF16 package the NVFP4 package was made from (`vllm-sr/d3` at
+`093cffba`, exact kernels, the mask), the same 123 requests on both caches:
+
+| NVFP4 against BF16 | Cache | Top choice changed | Largest probability change | Mean largest change |
+| --- | --- | --- | --- | --- |
+| With the mask | A | 3 of 123 | 0.267 | 0.032 |
+| Without the mask | A | the same 3 | 0.309 | 0.035 |
+| With the mask | B | the same 3 | 0.269 | 0.029 |
+| Without the mask | B | the same 3 | 0.301 | 0.033 |
+
+Without the mask, 63 answers moved closer to BF16 and 59 further on cache A,
+and 47 closer and 75 further on cache B (one unchanged on each). The mask's
+change is of the size of the package's spread between autotune caches, and
+changes no top choice.
+
+Median of six answers of one request, three per setting in two alternating
+runs:
+
+| Tokens | NVFP4 with the mask | NVFP4 without | AWQ int4 with the mask | AWQ int4 without |
+| --- | --- | --- | --- | --- |
+| 4,908 | 2.16 s | 1.89 s | 4.03 s | 3.76 s |
+| 8,964 | 5.08 s | 4.23 s | 7.76 s | 6.93 s |
+| 17,088 | 12.05 s | 8.83 s | 16.58 s | 13.43 s |
+| 33,671 | 33.81 s | 20.08 s | 42.24 s | 28.85 s |
+| 65,745 | 100.82 s | 49.07 s | 116.88 s | 65.34 s |
+
+Device memory peaked at 31.7 GB (NVFP4) and 31.0 GB (AWQ) over these
+requests.

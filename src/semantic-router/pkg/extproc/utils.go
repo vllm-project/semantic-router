@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
-	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/openai/openai-go"
+	"github.com/tidwall/gjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/imageurl"
@@ -55,6 +55,11 @@ func parseOpenAIRequest(data []byte) (*openai.ChatCompletionNewParams, error) {
 	// payloads (issue #3024).
 	if err := restoreResponseFormat(data, &req); err != nil {
 		return nil, err
+	}
+	// The SDK has no reasoning budget field. Keep it on the body so a Looper
+	// hop or a follow-up call projects or refuses it like the client request.
+	if budget := gjson.GetBytes(data, "reasoning_budget_tokens"); budget.Exists() {
+		req.SetExtraFields(map[string]any{"reasoning_budget_tokens": json.RawMessage(budget.Raw)})
 	}
 	return &req, nil
 }
@@ -167,28 +172,6 @@ func joinAssistantContentParts(
 		}
 	}
 	return strings.Join(textParts, " ")
-}
-
-var httpStatusToEnvoyCode = map[int]typev3.StatusCode{
-	200: typev3.StatusCode_OK,
-	400: typev3.StatusCode_BadRequest,
-	401: typev3.StatusCode_Unauthorized,
-	403: typev3.StatusCode_Forbidden,
-	404: typev3.StatusCode_NotFound,
-	405: typev3.StatusCode_MethodNotAllowed,
-	413: typev3.StatusCode_PayloadTooLarge,
-	422: typev3.StatusCode_UnprocessableEntity,
-	429: typev3.StatusCode_TooManyRequests,
-	500: typev3.StatusCode_InternalServerError,
-	502: typev3.StatusCode_BadGateway,
-	503: typev3.StatusCode_ServiceUnavailable,
-}
-
-func statusCodeToEnum(statusCode int) typev3.StatusCode {
-	if code, ok := httpStatusToEnvoyCode[statusCode]; ok {
-		return code
-	}
-	return typev3.StatusCode_OK
 }
 
 // isSafeImageDataURL returns true only for inline base64-encoded image data URIs

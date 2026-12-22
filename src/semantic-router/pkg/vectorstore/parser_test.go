@@ -19,9 +19,18 @@ package vectorstore
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 var _ = Describe("ExtractText", func() {
+	It("should extract every format the config validator accepts", func() {
+		for _, ext := range config.VectorStoreTextFormats {
+			_, err := ExtractText([]byte("{}"), "doc"+ext)
+			Expect(err).NotTo(HaveOccurred(), ext)
+		}
+	})
+
 	Context("with .txt files", func() {
 		It("should return text content as-is", func() {
 			content := []byte("Hello, world!\nSecond line.")
@@ -106,6 +115,32 @@ var _ = Describe("ExtractText", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(Equal(""))
+		})
+
+		It("should keep rows whose field count differs from the header", func() {
+			content := []byte("Name,City\nAlice,NYC,extra\nBob\nCarol,LA\n")
+			result, err := ExtractText(content, "ragged.csv")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal("Row 1:\n  Name: Alice\n  City: NYC\n  Column3: extra\n" +
+				"Row 2:\n  Name: Bob\n" +
+				"Row 3:\n  Name: Carol\n  City: LA\n"))
+		})
+
+		It("should drop a leading UTF-8 byte order mark from the first header", func() {
+			content := []byte("\xef\xbb\xbfName,City\nAlice,NYC\n")
+			result, err := ExtractText(content, "bom.csv")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal("Row 1:\n  Name: Alice\n  City: NYC\n"))
+		})
+
+		It("should parse a quoted first header after a byte order mark", func() {
+			content := []byte("\xef\xbb\xbf\"Last, First\",City\r\n\"Doe, Jane\",NYC\r\n")
+			result, err := ExtractText(content, "bom-quoted.csv")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal("Row 1:\n  Last, First: Doe, Jane\n  City: NYC\n"))
 		})
 	})
 

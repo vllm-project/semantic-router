@@ -484,6 +484,7 @@ func authoredCatalogInventory(t *testing.T, repositoryRoot string) map[string]in
 	}
 	var manifest struct {
 		Resources map[string]string `yaml:"resources"`
+		Recipes   string            `yaml:"recipe_tree"`
 	}
 	if unmarshalErr := yaml.Unmarshal(manifestPayload, &manifest); unmarshalErr != nil {
 		t.Fatalf("decode catalog manifest: %v", unmarshalErr)
@@ -521,6 +522,12 @@ func authoredCatalogInventory(t *testing.T, repositoryRoot string) map[string]in
 			t.Fatalf("no authored %s found under %s", kind, relative)
 		}
 	}
+	// Each routing recipe is a virtual model of the catalog.
+	recipes, err := filepath.Glob(filepath.Join(sourceRoot, manifest.Recipes, "routing", "*", "recipe.yaml"))
+	if err != nil || len(recipes) == 0 {
+		t.Fatalf("no routing recipes under %s: %v", manifest.Recipes, err)
+	}
+	counts["models"] += len(recipes)
 	return counts
 }
 
@@ -584,7 +591,7 @@ func TestModelCatalogHandlerEnforcesCanonicalReadOnlyRoute(t *testing.T) {
 
 	methodResponse := httptest.NewRecorder()
 	handler.ServeHTTP(methodResponse, httptest.NewRequest(http.MethodPost, "/api/models/catalog", nil))
-	if methodResponse.Code != http.StatusMethodNotAllowed || methodResponse.Header().Get("Allow") != http.MethodGet {
+	if methodResponse.Code != http.StatusMethodNotAllowed || methodResponse.Header().Get("Allow") != "GET, HEAD" {
 		t.Fatalf("POST status=%d allow=%q", methodResponse.Code, methodResponse.Header().Get("Allow"))
 	}
 

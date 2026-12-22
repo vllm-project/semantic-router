@@ -38,8 +38,12 @@ type SystemStatus struct {
 	DeploymentType string `json:"deployment_type"`
 	// ServingMode identifies the configured upstream, independently of its
 	// deployment topology or the engines used by its model runtimes.
-	ServingMode   string               `json:"serving_mode"`
-	Services      []ServiceStatus      `json:"services"`
+	ServingMode string          `json:"serving_mode"`
+	Services    []ServiceStatus `json:"services"`
+	// NotConfigured lists checks the deployment does not configure, such as
+	// routing access without an Envoy or routing URL. They are neither healthy
+	// nor unhealthy, so they count toward no headline and record no history.
+	NotConfigured []ServiceStatus      `json:"not_configured,omitempty"`
 	RouterRuntime *RouterRuntimeStatus `json:"router_runtime,omitempty"`
 	Models        *RouterModelsInfo    `json:"models,omitempty"`
 	Endpoints     []string             `json:"endpoints,omitempty"`
@@ -60,7 +64,7 @@ func StatusHandler(routerAPIURL, envoyURL, configDir string, stack StackState, c
 // Handler serves the live snapshot together with server-observed hourly history.
 func (m *StatusMonitor) Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
 			return
 		}

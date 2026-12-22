@@ -1,0 +1,24 @@
+# Minimal intent: say what you care about; the router improves itself.
+# Models are taken from the router's base config if you omit inventory.
+apiVersion: rsi/v1alpha1
+kind: IntentSpec
+metadata:
+  name: rsi-live
+spec:
+  profile: balanced
+  autonomy:
+    mode: auto
+  long_loop:
+    proposers: [d3_stage_bo]
+  runtime_bindings:
+    evidence: replay_api
+    router_mgmt_url: http://127.0.0.1:8080
+    base_config: .vllm-sr/config.yaml
+    config_path: .vllm-sr/config.yaml
+    decision_backend: auto  # auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
+    # RSI's own LLM calls go through vllm-sr/rsi-internal; agent is on by default
+    internal_llm: true
+    agent_plugins: 1
+    prune: true
+    live_canary: true
+    explore_rate: 0.3
