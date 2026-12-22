@@ -38,6 +38,7 @@ import numpy.typing as npt
 import torch
 import torch.nn.functional as F
 
+from ....accel import npu_attention
 from ..quantized import project
 from .tree import varlen
 
@@ -775,18 +776,25 @@ def _sdpa_attention(
     scale: float,
     groups: int,
 ) -> torch.Tensor:
-    """Each segment alone through ``F.scaled_dot_product_attention``; ``[Tq, H, D]`` outputs.
+    """Each segment alone through the NPU's device attention; ``[Tq, H, D]`` outputs.
 
-    The NPU's SDPA is its fused attention kernel (the one the dense rows run), so a
-    branched forward on the NPU keeps it instead of ``reference_attention``'s
-    materialized FP32 scores. Same contract as ``reference_attention``: segment ``i``
-    of the queries attends to segment ``i`` of the keys (``[Tk, H / groups, D]``), a
-    ``causal`` mask is aligned at the end of the key segment, and the output keeps the
-    query dtype. A square segment runs mask-free (``is_causal``, GQA in-kernel); a
-    block segment (fewer queries than keys) builds its small aligned mask.
+    On the NPU the segment runs ``torch_npu.npu_fused_infer_attention_score`` in
+    its packed ``[T, H, D]`` (TND) layout when the op is available -- the vendor
+    kernel vLLM-Ascend's prefill runs, 1.5-1.6x the SDPA path at 16k-64k and
+    without the transposes around the call -- else
+    ``F.scaled_dot_product_attention``. Same contract as ``reference_attention``:
+    segment ``i`` of the queries attends to segment ``i`` of the keys
+    (``[Tk, H / groups, D]``), a ``causal`` mask is aligned at the end of the key
+    segment, and the output keeps the query dtype.
     """
     outputs = []
     for (qs, qe), (ks, ke) in zip(_segments(cu_q), _segments(cu_k), strict=True):
+        fused = npu_attention.attention(
+            query[qs:qe], key[ks:ke], value[ks:ke], causal=causal, scale=scale
+        )
+        if fused is not None:
+            outputs.append(fused)
+            continue
         q = query[qs:qe].transpose(0, 1)[None]
         k = key[ks:ke].transpose(0, 1)[None]
         v = value[ks:ke].transpose(0, 1)[None]
