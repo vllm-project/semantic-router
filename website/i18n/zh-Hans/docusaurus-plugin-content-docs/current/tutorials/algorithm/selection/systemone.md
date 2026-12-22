@@ -1,4 +1,6 @@
 ---
+title: System One 选模算法
+description: systemone 向 System One 模型询问：当前路由决策的 modelRefs 中，哪个模型最适合回答请求？你用一句话描述每个候选模型；模型读取请求，为每个候选给出概率，再由概率最高的模型回答。
 is_mtpe: false
 translation:
   source_commit: "085b44d375765d4935a1e152a2d14d59c1e64b75"

@@ -449,10 +449,13 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	observations := ctx.projectionObservations
 	ctx.projectionObservations = nil
 	if err == nil || isDispatchBudgetError(err) || prepared != nil {
-		captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
+		r.captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
 	}
 	if err != nil {
 		if isDispatchBudgetError(err) || errors.Is(err, selection.ErrNoEligibleCandidates) && admission.ExcludedCandidates > 0 {
+			if isFinalContextOverflow(err) {
+				ctx.releaseModelQuota()
+			}
 			return r.respondSelectionRejected(ctx, firstNonEmpty(dispatch.entrypoint, primary), err), nil
 		}
 		return nil, err
