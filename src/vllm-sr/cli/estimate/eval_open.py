@@ -55,7 +55,9 @@ def session_split(rows: list[dict]) -> tuple[list[dict], list[dict]]:
 
 
 def _mae(pairs: list[tuple[float, float]]) -> float:
-    return sum(abs(actual - pred) for actual, pred in pairs) / len(pairs) if pairs else 0.0
+    return (
+        sum(abs(actual - pred) for actual, pred in pairs) / len(pairs) if pairs else 0.0
+    )
 
 
 def _medae(pairs: list[tuple[float, float]]) -> float:
@@ -98,7 +100,9 @@ def evaluate_length(rows: list[dict]) -> dict:
         log_target=True,
     )
     hist_pred = [_predict_one(model, feature_row(row, maps)) for row in test]
-    edges = quantile_edges([float(row["completion_tokens"]) for row in train], N_BUCKETS)
+    edges = quantile_edges(
+        [float(row["completion_tokens"]) for row in train], N_BUCKETS
+    )
     exact = adjacent = 0
     for row, pred in zip(test, hist_pred):
         truth = bucket_id(float(row["completion_tokens"]), edges)
@@ -119,7 +123,9 @@ def evaluate_length(rows: list[dict]) -> dict:
             "harness_model_median": _score(
                 actual,
                 [
-                    model_table.get((row.get("harness"), row.get("model")), model_default)
+                    model_table.get(
+                        (row.get("harness"), row.get("model")), model_default
+                    )
                     for row in test
                 ],
             ),
@@ -165,7 +171,9 @@ def evaluate_tool_time(rows: list[dict]) -> dict:
         for row in test
     ]
     global_med = float(median(float(row["exec_ms"]) for row in train)) if train else 0.0
-    method = "histgbm_log" if estimator.tool_model is not None else "harness_tool_median"
+    method = (
+        "histgbm_log" if estimator.tool_model is not None else "harness_tool_median"
+    )
     return {
         "n_train": len(train),
         "n_test": len(test),
@@ -180,7 +188,9 @@ def _llm_ok(row: dict) -> bool:
     return row.get("completion_tokens") is not None and row.get("session_id")
 
 
-def evaluate_plugin_harness(llm_rows: list[dict], tool_rows: list[dict] | None = None) -> dict:
+def evaluate_plugin_harness(
+    llm_rows: list[dict], tool_rows: list[dict] | None = None
+) -> dict:
     """Holdout check that the same estimator can use one plugin-backed harness."""
     llm_rows = prepare_llm([row for row in llm_rows if _llm_ok(row)])
     tool_rows = [
@@ -196,7 +206,9 @@ def evaluate_plugin_harness(llm_rows: list[dict], tool_rows: list[dict] | None =
         estimator = ObserveEstimator().fit(train, [])
         actual = [float(row["duration_ms"]) for row in test]
         pred = [float(estimator.predict(row)["llm_ms"] or 0.0) for row in test]
-        global_med = float(median(float(row["duration_ms"]) for row in train)) if train else 0.0
+        global_med = (
+            float(median(float(row["duration_ms"]) for row in train)) if train else 0.0
+        )
         time_report = {
             "n_train": len(train),
             "n_test": len(test),
@@ -219,7 +231,9 @@ def evaluate_plugin_harness(llm_rows: list[dict], tool_rows: list[dict] | None =
     }
 
 
-def evaluate_open_data(lmcache_llm: Path, tracelab_llm: Path, tracelab_tools: Path | None = None) -> dict:
+def evaluate_open_data(
+    lmcache_llm: Path, tracelab_llm: Path, tracelab_tools: Path | None = None
+) -> dict:
     report = {
         "mode": "observe",
         "lmcache": evaluate_length(load_jsonl(lmcache_llm)),

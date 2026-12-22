@@ -28,6 +28,10 @@ def export_observe(estimate: dict) -> dict:
         "predicted_llm_ms": _float(estimate.get("llm_ms")),
         "predicted_tool_ms": _float(estimate.get("tool_ms")),
         "predicted_return_gap_ms": _float(estimate.get("return_gap_ms")),
-        "p_tool": None if estimate.get("p_tool") is None else round(float(estimate["p_tool"]), 4),
+        "p_tool": (
+            None
+            if estimate.get("p_tool") is None
+            else round(float(estimate["p_tool"]), 4)
+        ),
         "confidence": estimate.get("confidence"),
     }

@@ -160,7 +160,9 @@ def join_session_labels(llm_labels: list[dict], tool_labels: list[dict]) -> list
             {
                 **llm,
                 "plugin_tool_labels": len(tools),
-                "plugin_tool_ms": sum(float(row["exec_ms"]) for row in timed) if timed else None,
+                "plugin_tool_ms": (
+                    sum(float(row["exec_ms"]) for row in timed) if timed else None
+                ),
                 "plugin_tools": [row.get("tool_name") for row in tools],
             }
         )
@@ -189,5 +191,7 @@ def acquire_labels(
         "tool": tools,
         "joined": join_session_labels(llm, tools),
         "plugin_tool_labels": len(tools),
-        "plugin_timed_tool_labels": sum(1 for row in tools if row.get("exec_ms") is not None),
+        "plugin_timed_tool_labels": sum(
+            1 for row in tools if row.get("exec_ms") is not None
+        ),
     }

@@ -26,7 +26,9 @@ def quantile_edges(values: list[float], n_buckets: int = N_BUCKETS) -> list[floa
     ordered = sorted(values)
     edges = []
     for index in range(1, n_buckets):
-        edges.append(ordered[min(len(ordered) - 1, int(len(ordered) * index / n_buckets))])
+        edges.append(
+            ordered[min(len(ordered) - 1, int(len(ordered) * index / n_buckets))]
+        )
     return edges
 
 
@@ -54,8 +56,14 @@ def _hist_model(log_target: bool, quantile: float | None = None):
         random_state=19,
     )
     if quantile is None:
-        return HistGradientBoostingRegressor(loss="absolute_error", **kwargs), log_target
-    return HistGradientBoostingRegressor(loss="quantile", quantile=quantile, **kwargs), False
+        return (
+            HistGradientBoostingRegressor(loss="absolute_error", **kwargs),
+            log_target,
+        )
+    return (
+        HistGradientBoostingRegressor(loss="quantile", quantile=quantile, **kwargs),
+        False,
+    )
 
 
 def _fit_regressor(features, targets, log_target: bool, quantile: float | None = None):
@@ -79,7 +87,9 @@ def _predict_one(model, features: list[float]) -> float:
     return max(0.0, pred)
 
 
-def _group_median(rows: list[dict], key: str, fields: tuple[str, ...]) -> tuple[dict, float]:
+def _group_median(
+    rows: list[dict], key: str, fields: tuple[str, ...]
+) -> tuple[dict, float]:
     buckets: dict[tuple, list[float]] = {}
     values = []
     for row in rows:
@@ -130,7 +140,9 @@ class ObserveEstimator:
             llm_rows, "completion_tokens", ("harness", "model")
         )
         timed = [row for row in llm_rows if row.get("duration_ms") is not None]
-        self.time_table, self.time_default = _group_median(timed, "duration_ms", ("harness", "model"))
+        self.time_table, self.time_default = _group_median(
+            timed, "duration_ms", ("harness", "model")
+        )
         tpots = []
         ttfts = []
         for row in timed:
@@ -146,7 +158,9 @@ class ObserveEstimator:
         try:
             if len(llm_rows) >= MIN_GBM_ROWS:
                 self.length_model = _fit_regressor(features, lengths, log_target=True)
-                self.length_p90_model = _fit_regressor(features, lengths, log_target=False, quantile=0.9)
+                self.length_p90_model = _fit_regressor(
+                    features, lengths, log_target=False, quantile=0.9
+                )
                 if len(timed) >= MIN_GBM_ROWS:
                     self.llm_time_model = _fit_regressor(
                         [feature_row(row, self.maps) for row in timed],
@@ -197,14 +211,26 @@ class ObserveEstimator:
         if tool_row is not None:
             tool_key = (tool_row.get("harness"), tool_row.get("tool_name"))
             if self.tool_model is not None:
-                tool_ms = _predict_one(self.tool_model, tool_feature_row(tool_row, self.tool_maps))
+                tool_ms = _predict_one(
+                    self.tool_model, tool_feature_row(tool_row, self.tool_maps)
+                )
             else:
                 tool_ms = self.tool_table.get(tool_key, self.tool_default)
         bucket = bucket_id(length, self.length_edges) if self.length_edges else None
         lo = None if bucket in (None, 0) else self.length_edges[bucket - 1]
-        hi = None if bucket is None or bucket >= len(self.length_edges) else self.length_edges[bucket]
-        p_tool = 1.0 if tool_row is not None else (1.0 if llm_row.get("had_tool_call") else 0.0)
-        gap = float(llm_ms) + (float(tool_ms) if tool_ms is not None and p_tool >= 0.5 else 0.0)
+        hi = (
+            None
+            if bucket is None or bucket >= len(self.length_edges)
+            else self.length_edges[bucket]
+        )
+        p_tool = (
+            1.0
+            if tool_row is not None
+            else (1.0 if llm_row.get("had_tool_call") else 0.0)
+        )
+        gap = float(llm_ms) + (
+            float(tool_ms) if tool_ms is not None and p_tool >= 0.5 else 0.0
+        )
         return {
             "mode": "observe",
             "source": "vllm-sr",

@@ -7,7 +7,11 @@ from pathlib import Path
 
 import click
 
-from cli.estimate.eval_open import evaluate_open_data, evaluate_plugin_harness, load_jsonl_raw
+from cli.estimate.eval_open import (
+    evaluate_open_data,
+    evaluate_plugin_harness,
+    load_jsonl_raw,
+)
 from cli.estimate.labels import acquire_labels
 
 
@@ -63,8 +67,12 @@ def labels(replay: Path | None, plugin_events: Path | None, as_json: bool) -> No
 @click.option("--lmcache", type=click.Path(path_type=Path, exists=True), required=True)
 @click.option("--tracelab", type=click.Path(path_type=Path, exists=True), required=True)
 @click.option("--tracelab-tools", type=click.Path(path_type=Path, exists=True))
-@click.option("--out", type=click.Path(path_type=Path), help="Write the report JSON here.")
-def eval_open(lmcache: Path, tracelab: Path, tracelab_tools: Path | None, out: Path | None) -> None:
+@click.option(
+    "--out", type=click.Path(path_type=Path), help="Write the report JSON here."
+)
+def eval_open(
+    lmcache: Path, tracelab: Path, tracelab_tools: Path | None, out: Path | None
+) -> None:
     """Evaluate observe estimates on the two open agent traces."""
     report = evaluate_open_data(lmcache, tracelab, tracelab_tools)
     text = json.dumps(report, ensure_ascii=False, indent=2)
@@ -88,7 +96,9 @@ def eval_open(lmcache: Path, tracelab: Path, tracelab_tools: Path | None, out: P
     type=click.Path(path_type=Path, exists=True),
 )
 @click.option("--plugin-events", type=click.Path(path_type=Path, exists=True))
-@click.option("--out", type=click.Path(path_type=Path), help="Write the report JSON here.")
+@click.option(
+    "--out", type=click.Path(path_type=Path), help="Write the report JSON here."
+)
 def eval_plugin(
     llm_paths: tuple[Path, ...],
     tool_paths: tuple[Path, ...],
@@ -108,7 +118,9 @@ def eval_plugin(
         report["plugin_labels"] = {
             "plugin_tool_labels": labels["plugin_tool_labels"],
             "plugin_timed_tool_labels": labels["plugin_timed_tool_labels"],
-            "harnesses": sorted({row.get("harness") for row in labels["tool"] if row.get("harness")}),
+            "harnesses": sorted(
+                {row.get("harness") for row in labels["tool"] if row.get("harness")}
+            ),
         }
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if out is not None:
