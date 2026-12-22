@@ -16,6 +16,7 @@ from cli.rsi.contract import (
     inconclusive,
     receipt,
 )
+from cli.rsi.factory import build_runtime
 from cli.rsi.identity import collect_identity
 from cli.rsi.measure import load_manifest, run_bench
 from cli.rsi.model.load import load_binding
@@ -25,7 +26,7 @@ from cli.rsi.model.overlay import (
     overlay_root,
 )
 from cli.rsi.quality import score_benchmark_report
-from cli.rsi.runtime import ServiceHandle, StartSpec, TargetRuntime, build_runtime
+from cli.rsi.runtime import ServiceHandle, StartSpec, TargetRuntime
 from cli.rsi.scope import declare_scope, enforce_scope, normalize_layer
 from cli.rsi.store import SessionStore
 from cli.validator import validate_user_config

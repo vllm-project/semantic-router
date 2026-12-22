@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -114,10 +115,8 @@ def _restore_tree(snapshot: Path, destination: Path) -> None:
         if path.is_file() or path.is_symlink():
             path.unlink()
         elif path.is_dir():
-            try:
+            with suppress(OSError):
                 path.rmdir()
-            except OSError:
-                pass
     for path in snapshot.rglob("*"):
         target = destination / path.relative_to(snapshot)
         if path.is_dir():

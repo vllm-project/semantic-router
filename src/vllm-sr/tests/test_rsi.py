@@ -10,14 +10,13 @@ import time
 from pathlib import Path
 
 import yaml
-from click.testing import CliRunner
-
 from cli.commands.rsi import rsi
 from cli.main import main
 from cli.rsi.agent_entry import RSI_AGENT_MODEL
 from cli.rsi.engine import EvaluationSession
 from cli.rsi.model.overlay import bind_runtime_config
 from cli.rsi.session import RsiSession
+from click.testing import CliRunner
 
 TEMPLATE = (
     Path(__file__).resolve().parents[1] / "cli" / "templates" / "config.template.yaml"

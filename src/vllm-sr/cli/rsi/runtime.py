@@ -53,19 +53,3 @@ def runtime_env() -> dict[str, str]:
         package_root if not current else package_root + os.pathsep + current
     )
     return env
-
-
-def build_runtime(name: str) -> TargetRuntime:
-    if name == "fixture":
-        from cli.rsi.fixture_runtime import FixtureRuntime
-
-        return FixtureRuntime()
-    if name == "local":
-        from cli.rsi.local_runtime import LocalStackRuntime
-
-        return LocalStackRuntime()
-    if name == "native":
-        from cli.rsi.native_runtime import NativeRuntime
-
-        return NativeRuntime()
-    raise ValueError(f"unknown RSI backend: {name}")
