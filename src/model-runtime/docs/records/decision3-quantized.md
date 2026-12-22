@@ -353,3 +353,58 @@ runs:
 
 Device memory peaked at 31.7 GB (NVFP4) and 31.0 GB (AWQ) over these
 requests.
+
+## d3-turbo: Box and Track next to the typed decisions
+
+The packages above were made from `d3`. The `d3-turbo` packages are scored
+here on the typed decisions and on Box and Track, since Box and Track are the
+readouts quantization moves first.
+
+- **Baseline:** `vllm-sr/d3-turbo` v1.1 at revision `17a01e22` (BF16, 52.2 GB).
+- **Device:** one AMD Instinct MI300X, ROCm 7.2, PyTorch 2.12; each package
+  against BF16 on the same card.
+- **Typed decisions:** the test split of `tasksource/tasksource-jev-typed-decisions`
+  at revision `28c39125`, 14,031 requests.
+- **Box and Track set:** TODO pin the source and revision. The cards report
+  these numbers on `vllm-sr/d3-perf-bench`, which is private to the project.
+
+| Package | Repository | Recipe | Weights file |
+| --- | --- | --- | --- |
+| FP8 | `vllm-sr/d3-turbo-FP8` | W8A8 E4M3, per output channel, no calibration | 31.9 GB |
+| INT4 | `vllm-sr/d3-turbo-INT4` | W4A16, AWQ smoothing then GPTQ, asymmetric, group 64 | 16.6 GB |
+| NVFP4 | none published | | |
+
+### Typed decisions
+
+| Package | Choice accuracy | Yes / No accuracy | Score accuracy | Agreement |
+| --- | --- | --- | --- | --- |
+| BF16 | 82.35% | 88.53% | 73.01% | |
+| FP8 | 82.37% | 88.62% | 73.01% | 98.83% (164 changed) |
+| INT4 | 82.29% | 88.48% | 73.75% | Choice 97.36%, Yes / No 98.10%, Score 95.96% |
+
+### Box
+
+| Package | Accuracy at IoU 0.5 | Accuracy at IoU 0.75 | Mean IoU | Confidence AUROC |
+| --- | --- | --- | --- | --- |
+| BF16 | 0.8962 | 0.7939 | 0.8152 | 0.9610 |
+| FP8 | 0.8948 | 0.7887 | 0.8113 | 0.9621 |
+| INT4 | 0.8852 | 0.7546 | | 0.9628 |
+
+### Track
+
+Success AUC / accuracy at IoU 0.5 at the time asked / presence F1.
+
+| Package | 1 update per second | 2 updates per second |
+| --- | --- | --- |
+| BF16 | 0.796 / 0.893 / 0.969 | 0.807 / 0.902 / 0.966 |
+| FP8 | 0.792 / 0.894 / 0.969 | 0.804 / 0.901 / 0.965 |
+| INT4 | 0.778 / | 0.782 / |
+
+### Open rows
+
+- NVFP4: no `d3-turbo` package exists, and NVFP4 needs a Blackwell GPU, so its
+  BF16 baseline must run on that card.
+- INT4 mean IoU and its Track at-time accuracy and presence F1.
+- The October INT4 package at group 128 (0.436 Box accuracy at IoU 0.5 against
+  0.896 for BF16) is not the group-64 package above; name its revision or
+  retire the number.
