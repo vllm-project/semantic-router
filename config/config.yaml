@@ -333,7 +333,7 @@ providers:
       tags: [multimodal, image]
     # Catalog-backed models do not need a handwritten routing.modelCards entry.
     - name: built-in-catalog-example
-      catalog: vllm-sr/mom-v1-lite
+      catalog: vllm-sr/private-assistant
 
     # A native alias names a deployment instead of a second endpoint and key:
     # a model_runtime deployment, or a systemone deployment whose remote API
@@ -2579,8 +2579,12 @@ global:
     # Responses backend of the openai provider or of a model whose capabilities
     # list server_tools, and a Messages backend of an Anthropic provider, run
     # either. A request whose only tool is the search goes to a model that runs
-    # it and is never sent without it. Empty keeps every lossy translation
-    # failing closed.
+    # it and is never sent without it. tools.custom.format sends a Messages
+    # backend a custom tool with a grammar, such as Codex's apply_patch, as a
+    # function with one string input, the grammar in that input's description,
+    # which the model reads but Messages cannot enforce; a custom tool without
+    # a grammar needs no entry. Empty keeps every lossy translation failing
+    # closed.
     allow_lossy_translation: []
     allow_request_extension_fields: []
     # The models, in order of preference, that answer a request made for a

@@ -1,5 +1,6 @@
 ---
 title: Restricted Network Environments
+description: "Run the Router where network access is restricted: find which layer fails, then set mirrors or proxies for images, model downloads and providers."
 sidebar_label: Restricted Networks
 ---
 

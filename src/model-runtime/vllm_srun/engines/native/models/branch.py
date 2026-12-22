@@ -37,6 +37,7 @@ import numpy.typing as npt
 import torch
 import torch.nn.functional as F
 
+from ..quantized import project
 from .tree import varlen
 
 if TYPE_CHECKING:
@@ -953,10 +954,10 @@ def branch_gated_delta(
     """
     _, length, _ = hidden_states.shape
     window = m.conv_kernel_size
-    mixed = m.in_proj_qkv(hidden_states)
-    z = m.in_proj_z(hidden_states).reshape(1, length, -1, m.head_v_dim)
-    b = m.in_proj_b(hidden_states)
-    a = m.in_proj_a(hidden_states)
+    mixed, z, b, a = project(
+        hidden_states, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
+    )
+    z = z.reshape(1, length, -1, m.head_v_dim)
     capture = None
     tails: list[torch.Tensor] = []
     if not is_static(branches) and branches.capture is not None:

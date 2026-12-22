@@ -820,13 +820,12 @@ recipes:
 }
 
 func TestMergeDeployPayload_RoundTripsMaintainedAMDConfig(t *testing.T) {
-	// website/docs/installation/amd-rocm.md documents the AMD reference profile as config/recipes/balance/config.yaml
-	// Platform documentation does not own a second copy of the config.
+	// The retired balance recipe, frozen as a fixture: a maintained AMD reference profile.
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
 	}
-	assetPath := filepath.Join(repoRoot, "config", "recipes", "balance", "config.yaml")
+	assetPath := filepath.Join(repoRoot, "src", "semantic-router", "pkg", "config", "testdata", "recipes", "balance", "config.yaml")
 	originalYAML, err := os.ReadFile(assetPath)
 	if err != nil {
 		t.Fatalf("failed to read AMD reference recipe config: %v", err)
