@@ -1,3 +1,8 @@
+---
+title: Plugins
+description: "Plugins add behavior to a matched route: rewrite the request, retrieve context, answer early, check the response, or control what is kept."
+---
+
 # Plugins
 
 ## Overview

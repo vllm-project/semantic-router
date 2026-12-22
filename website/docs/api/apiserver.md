@@ -1,3 +1,8 @@
+---
+title: Router management API
+description: The router management API provides configuration, routing previews, plugin inspection, model diagnostics, storage, and observability.
+---
+
 # Router management API
 
 The router management API provides configuration, routing previews, plugin

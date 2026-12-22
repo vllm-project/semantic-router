@@ -13,8 +13,15 @@ import (
 // Cursor sends the calls of a custom OpenAI base URL from its servers with
 // User-Agent Cursor/<version>. Its desktop's built-in browser carries
 // Cursor/<version> inside a browser agent, which is not the harness, so only
-// an agent that starts with it counts.
-const cursorUserAgentPrefix = "cursor/"
+// an agent that starts with it counts. Cursor's CLI, run as agent-cli-local
+// against a provider of your own, calls it itself with User-Agent
+// Cursor-CLI/<version> and names its chat in x-agent-id on every call, a
+// subagent's calls included (checked with Cursor CLI 2026.12.15).
+const (
+	cursorUserAgentPrefix    = "cursor/"
+	cursorCLIUserAgentPrefix = "cursor-cli/"
+	cursorCLISessionHeader   = headers.XAgentID
+)
 
 // OpenClaw sends the generic agent of the OpenAI SDK it calls through and
 // opens its system prompt with an HTML comment that names it, such as
@@ -47,7 +54,22 @@ func openClawRuntimeContext(text string) bool {
 }
 
 func isCursor(ctx *RequestContext) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent))), cursorUserAgentPrefix)
+	agent := strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent)))
+	return strings.HasPrefix(agent, cursorUserAgentPrefix) || strings.HasPrefix(agent, cursorCLIUserAgentPrefix)
+}
+
+// cursorCLISession is the chat a Cursor CLI call names in x-agent-id, empty
+// for any other client, Cursor's servers included, or a value too long to be one.
+func cursorCLISession(ctx *RequestContext) string {
+	agent := strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent)))
+	if !strings.HasPrefix(agent, cursorCLIUserAgentPrefix) {
+		return ""
+	}
+	session := strings.TrimSpace(headerValueCI(ctx, cursorCLISessionHeader))
+	if len(session) > maxHeaderSessionBytes {
+		return ""
+	}
+	return session
 }
 
 func isOpenClaw(ctx *RequestContext) bool {

@@ -59,10 +59,17 @@ const LossyFieldStore = "store"
 // the model answers without searching.
 const LossyFieldWebSearchTool = "tools.web_search"
 
+// LossyFieldCustomToolFormat names the grammar of a free-form custom tool,
+// such as Codex's apply_patch and code mode's exec. A Messages backend takes a
+// custom tool as a function with one string input and cannot hold that input
+// to the grammar. Accepting the loss sends the grammar in the input's
+// description instead.
+const LossyFieldCustomToolFormat = "tools.custom.format"
+
 // OptInLossyFields lists the losses an operator may accept while every other
 // lossy translation keeps failing closed.
 func OptInLossyFields() []string {
-	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore, LossyFieldWebSearchTool}
+	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore, LossyFieldWebSearchTool, LossyFieldCustomToolFormat}
 }
 
 // OptInHint is what a refusal of field adds when an operator may accept that
