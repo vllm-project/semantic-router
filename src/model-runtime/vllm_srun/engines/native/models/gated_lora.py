@@ -177,6 +177,24 @@ class GatedLinear(nn.Module):
         groups = self.gate.active_groups(y.shape[0], y.device)
         if not groups:
             return y
+        if x.device.type == "cpu":
+            # Preserve exact full-batch matmul shape and scaling order on CPU so
+            # single-row and multi-row gates remain bit-for-bit identical under
+            # BLAS/oneDNN tile selection while still sharing one backbone pass.
+            x_f = x.float()
+            for name, idx in groups:
+                factor = self.factors.get(name)
+                if factor is None:
+                    continue
+                a, b, scaling = factor
+                delta = ((x_f @ a.T) @ b.T * scaling).to(y.dtype)
+                if idx is None:
+                    y = y + delta
+                elif isinstance(idx, slice):
+                    y[idx] = y[idx] + delta[idx]
+                else:
+                    y.index_add_(0, idx, delta.index_select(0, idx))
+            return y
         for name, idx in groups:
             prepared = self._prepared.get(name)
             if prepared is None:
