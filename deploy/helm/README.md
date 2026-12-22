@@ -77,9 +77,9 @@ resources, Secret references, storage classes, and ingress. Avoid editing
 
 `global.namespace` selects the Router and Dashboard namespace. Bundled
 observability Services default to the Helm release namespace. The chart uses
-`service.namespace` for callers in another namespace and keeps short Service
-names for callers in the same namespace. The Prometheus datasource ConfigMap
-is placed in Grafana's namespace.
+the DNS name `<service>.<namespace>` for callers in another namespace and the
+short Service name for callers in the same namespace. The Prometheus datasource
+ConfigMap is placed in Grafana's namespace.
 
 Upgrades preserve the live Router configuration. If an existing split-namespace
 release still has a short Jaeger exporter address, update that endpoint in the
