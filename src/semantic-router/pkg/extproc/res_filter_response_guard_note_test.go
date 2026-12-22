@@ -412,3 +412,202 @@ func TestANotedAnswerKeepsItsCitationOnTheCitedText(t *testing.T) {
 		}
 	}
 }
+
+// replyText is one text of a reply as its client reads it, a Chat choice's
+// content or a Responses output_text, with the url_citations on it. A text
+// that has no annotations field has nil Citations.
+type replyText struct {
+	Text      string
+	Citations []replySpan
+}
+
+// replySpan is one url_citation; Start and End count code points of the text.
+type replySpan struct {
+	URL, Title string
+	Start, End int
+}
+
+// wireCitation holds a url_citation's fields, which Chat nests under
+// url_citation and Responses writes beside the annotation's type.
+type wireCitation struct {
+	URL        string
+	Title      string
+	StartIndex *int `json:"start_index"`
+	EndIndex   *int `json:"end_index"`
+}
+
+// citedSpans reads one text's annotations field: nil when the reply has no
+// such field, else its url_citations.
+func citedSpans(t *testing.T, field json.RawMessage, nested bool) []replySpan {
+	t.Helper()
+	if field == nil {
+		return nil
+	}
+	var annotations []struct {
+		Type string
+		wireCitation
+		Nested *wireCitation `json:"url_citation"`
+	}
+	if err := json.Unmarshal(field, &annotations); err != nil {
+		t.Fatalf("annotations %s: %v", field, err)
+	}
+	spans := make([]replySpan, len(annotations))
+	for index, annotation := range annotations {
+		citation := annotation.wireCitation
+		if nested && annotation.Nested != nil {
+			citation = *annotation.Nested
+		}
+		if annotation.Type != "url_citation" || nested != (annotation.Nested != nil) || citation.StartIndex == nil || citation.EndIndex == nil {
+			t.Fatalf("annotations %s, want url_citations with both indexes (nested: %t)", field, nested)
+		}
+		spans[index] = replySpan{citation.URL, citation.Title, *citation.StartIndex, *citation.EndIndex}
+	}
+	return spans
+}
+
+// chatReplyTexts decodes a buffered Chat reply into one text per choice.
+func chatReplyTexts(t *testing.T, body string) []replyText {
+	t.Helper()
+	var reply struct {
+		Choices []struct {
+			Index        *int
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Role        string
+				Content     *string
+				Annotations json.RawMessage
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &reply); err != nil {
+		t.Fatalf("reply %s: %v", body, err)
+	}
+	texts := make([]replyText, len(reply.Choices))
+	for position, choice := range reply.Choices {
+		message := choice.Message
+		if choice.Index == nil || *choice.Index != position || choice.FinishReason != "stop" || message.Role != "assistant" || message.Content == nil {
+			t.Fatalf("choice %d of %s, want the assistant's stopped answer at that index", position, body)
+		}
+		texts[position] = replyText{*message.Content, citedSpans(t, message.Annotations, true)}
+	}
+	return texts
+}
+
+// responsesReplyTexts decodes a buffered Responses reply of one assistant
+// message into one text per output_text part.
+func responsesReplyTexts(t *testing.T, body string) []replyText {
+	t.Helper()
+	var reply struct {
+		Output []struct {
+			Type, Role, Status string
+			Content            []struct {
+				Type        string
+				Text        *string
+				Annotations json.RawMessage
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &reply); err != nil || len(reply.Output) != 1 ||
+		reply.Output[0].Type != "message" || reply.Output[0].Role != "assistant" || reply.Output[0].Status != "completed" {
+		t.Fatalf("reply %s (%v), want one completed assistant message", body, err)
+	}
+	parts := reply.Output[0].Content
+	texts := make([]replyText, len(parts))
+	for position, part := range parts {
+		if part.Type != "output_text" || part.Text == nil {
+			t.Fatalf("part %d of %s, want an output_text", position, body)
+		}
+		texts[position] = replyText{*part.Text, citedSpans(t, part.Annotations, false)}
+	}
+	return texts
+}
+
+// assertReplyTexts fails unless got is want and every citation in it covers
+// the word its title names.
+func assertReplyTexts(t *testing.T, got, want []replyText) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("texts = %s, want %s", asJSON(t, got), asJSON(t, want))
+	}
+	for _, text := range got {
+		runes := []rune(text.Text)
+		for _, citation := range text.Citations {
+			if citation.Start < 0 || citation.End > len(runes) || citation.Start > citation.End ||
+				string(runes[citation.Start:citation.End]) != citation.Title {
+				t.Errorf("the citation %d..%d of %q is not on %q", citation.Start, citation.End, text.Text, citation.Title)
+			}
+		}
+	}
+}
+
+// checkGuardedCacheReplies sends one buffered request to the guarded decision
+// through each gateway mode, without and with a note, then sends the same
+// request again for the response cache to answer. check gets each of the two
+// bodies with the text a note puts in front of an answer, "" without a note.
+func checkGuardedCacheReplies(
+	t *testing.T, format llmprotocol.WireFormat, document, answer string, check func(t *testing.T, body, head string),
+) {
+	t.Helper()
+	cfg, err := config.ParseYAMLBytes([]byte(document))
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	for mode, engineFor := range looperAdapters {
+		for _, test := range []struct{ name, prompt, head string }{
+			{"no note", "__guarded__ French cities?", ""},
+			{"a note", "__guarded__ __note__ French cities?", guardNoteHead},
+		} {
+			t.Run(mode+"/"+test.name, func(t *testing.T) {
+				engine := engineFor(newParityRouter(t, cfg))
+				miss := answerGuardedReply(t, engine, format, test.prompt, false, answer)
+				t.Run("miss", func(t *testing.T) { check(t, miss, test.head) })
+
+				hit := answerGuardedRequest(t, engine, guardCacheRequest(format, test.prompt, false), false, true)
+				replay := drainResponse(t, hit)
+				if hit.Status != 200 {
+					t.Fatalf("replay = %d %s, want the cached answer", hit.Status, replay)
+				}
+				t.Run("replay", func(t *testing.T) { check(t, replay, test.head) })
+			})
+		}
+	}
+}
+
+// A Chat answer in three choices, the middle one empty, reads the same on the
+// cache miss and on the replay. Without a note it is as the backend sent it.
+// With one, the note and its blank line head each choice once and are all of
+// the empty choice, and each citation is still on its city.
+func TestResponseCacheKeepsCitedChatChoices(t *testing.T) {
+	const answer = `{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"guarded-model-instruct","choices":[` +
+		`{"index":0,"message":{"role":"assistant","content":"Paris.","annotations":[{"type":"url_citation","url_citation":{"url":"https://example.org/paris","title":"Paris","start_index":0,"end_index":5}}]},"finish_reason":"stop"},` +
+		`{"index":1,"message":{"role":"assistant","content":""},"finish_reason":"stop"},` +
+		`{"index":2,"message":{"role":"assistant","content":"Café à Lyon.","annotations":[{"type":"url_citation","url_citation":{"url":"https://example.org/lyon","title":"Lyon","start_index":7,"end_index":11}}]},"finish_reason":"stop"}]}`
+	checkGuardedCacheReplies(t, llmprotocol.OpenAIChatV1, guardCacheConfig, answer, func(t *testing.T, body, head string) {
+		shift := utf8.RuneCountInString(head)
+		assertReplyTexts(t, chatReplyTexts(t, body), []replyText{
+			{head + "Paris.", []replySpan{{"https://example.org/paris", "Paris", shift, shift + 5}}},
+			{head, nil},
+			{head + "Café à Lyon.", []replySpan{{"https://example.org/lyon", "Lyon", shift + 7, shift + 11}}},
+		})
+	})
+}
+
+// A Responses answer of two cited texts likewise, on the miss and on the
+// replay: the note heads the first text only and that text's citation moves
+// with it; the second text and its citation are as the backend sent them.
+func TestResponseCacheKeepsCitedResponsesTexts(t *testing.T) {
+	document := strings.Replace(guardCacheConfig, "api_format: openai", "api_format: responses", 1)
+	if document == guardCacheConfig {
+		t.Fatal("guardCacheConfig has no OpenAI backend to switch to Responses")
+	}
+	const answer = `{"id":"resp_1","object":"response","model":"guarded-model-instruct","status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[` +
+		`{"type":"output_text","text":"À Paris.","annotations":[{"type":"url_citation","url":"https://example.org/paris","title":"Paris","start_index":2,"end_index":7}]},` +
+		`{"type":"output_text","text":"Lyon.","annotations":[{"type":"url_citation","url":"https://example.org/lyon","title":"Lyon","start_index":0,"end_index":4}]}]}]}`
+	checkGuardedCacheReplies(t, llmprotocol.OpenAIResponsesV1, document, answer, func(t *testing.T, body, head string) {
+		shift := utf8.RuneCountInString(head)
+		assertReplyTexts(t, responsesReplyTexts(t, body), []replyText{
+			{head + "À Paris.", []replySpan{{"https://example.org/paris", "Paris", shift + 2, shift + 7}}},
+			{"Lyon.", []replySpan{{"https://example.org/lyon", "Lyon", 0, 4}}},
+		})
+	})
+}
