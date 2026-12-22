@@ -201,9 +201,13 @@ class NativeEngineModel(EngineModel):
         # Consent is per device class: a record on one says nothing about the
         # other, and a frozenset consents to some slots only. The accelerator
         # scope narrows consent further when a record covers only some of the
-        # device class's accelerators.
+        # device class's accelerators (or only some targets of one: an NPU SoC).
         self.kernels.consent(
-            spec.dtype.consents_on(accelerator.name, self.device.type == "cpu"),
+            spec.dtype.consents_on(
+                accelerator.name,
+                self.device.type == "cpu",
+                accelerator.kernel_target(device_info),
+            ),
             options.exact_kernels_only,
         )
         self.kernels.use_variants(spec.kernel_variants)

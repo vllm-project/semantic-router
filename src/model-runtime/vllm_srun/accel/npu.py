@@ -71,6 +71,10 @@ class NPUAccelerator(Accelerator):
     def torch_device(self, device: DeviceInfo) -> torch.device:
         return torch.device("npu", device.index or 0)
 
+    def kernel_target(self, device: DeviceInfo) -> str | None:
+        """The CANN soc_version the kernel gates key on (``accel/npu_soc.py``)."""
+        return npu_soc.of(device.name)
+
     def kernels(self, device: DeviceInfo) -> KernelSet:
         kernels = reference_kernels(device.label)
         # The gates below key on the CANN soc_version: that, not the device
@@ -82,12 +86,13 @@ class NPUAccelerator(Accelerator):
             for name, fn in npu_fused.available_wrappers().items():
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=True))
         # The fla-npu Ascend C chunk: approximate (a bounded rounding path of
-        # the reference; per-call divergence at the BF16 GDN floor). Off by
-        # default everywhere: the released BF16 decision packages keep exact
-        # kernels, and the quantized d3 accuracy record for this combination is
-        # pending -- registration needs the FLA_NPU_APPROXIMATE opt-in on top
-        # of the measured SoC and the family's approximate consent scoped to
-        # the npu (the record's consent verdict).
+        # the reference; per-call divergence at the BF16 GDN floor). It
+        # registers only on the explicit FLA_NPU_APPROXIMATE opt-in (off by
+        # default everywhere); whether the slot is selected is the family's
+        # approximate consent -- the BF16 decision3 packages consent on
+        # ascend910_93 alone (docs/records/npu-fla-chunk-ascend910_93.md), the
+        # 950DT verdict keeps them exact there, and vela3_d3 consents on every
+        # measured npu SoC.
         if soc is not None and npu_fla.measured(soc) and npu_fla.opted_in():
             problem = (
                 "no fla-npu wrapper"
