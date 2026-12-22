@@ -47,7 +47,7 @@ func parseResults(page string, maxResults int, logf func(string, ...any)) []Resu
 			logf("Skipping invalid search-result URL (url_bytes=%d)", len(actualURL))
 			continue
 		}
-		if strings.Contains(actualURL, "duckduckgo.com") {
+		if isDuckDuckGoURL(actualURL) {
 			continue
 		}
 
@@ -89,7 +89,7 @@ func parseSimpleResults(page string, maxResults int) []Result {
 			continue
 		}
 		actualURL, _ := url.QueryUnescape(urlMatch[1])
-		if actualURL == "" || strings.Contains(actualURL, "duckduckgo") || !isValidURL(actualURL) {
+		if actualURL == "" || isDuckDuckGoURL(actualURL) || !isValidURL(actualURL) {
 			continue
 		}
 
@@ -149,6 +149,18 @@ func isValidURL(raw string) bool {
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	return (scheme == "http" || scheme == "https") && parsed.Host != ""
+}
+
+// isDuckDuckGoURL reports whether raw points at duckduckgo.com or one of its
+// subdomains. Only the host counts: a path or query that mentions DuckDuckGo
+// does not make an external result internal.
+func isDuckDuckGoURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	return host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com")
 }
 
 func extractDomain(raw string) string {
