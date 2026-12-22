@@ -68,3 +68,19 @@ func TestClassifyToolCallChars_ArgumentsScalarValues(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyToolCallChars_EmptyArgumentsArrayEndsTheValue(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`{"arguments":[]}{"name":"move","arguments":{"y":1}}`, "1"},
+		{`{"arguments":[],"name":"move"}`, ""},
+		{`{"arguments":[]}`, ""},
+		{`{"arguments":[[]],"name":"move"}`, ""},
+		{`{"arguments":[[]]}{"name":"move","arguments":{"y":2}}`, "2"},
+		{`{"arguments":[],"name":"move","arguments":{"y":3}}`, "3"},
+	} {
+		got := semanticChars(tc.input, classifyToolCallChars(tc.input))
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}

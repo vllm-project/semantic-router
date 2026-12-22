@@ -665,6 +665,9 @@ func classifyToolCallChars(text string) []bool {
 			if inArgValue {
 				inArgValue = false
 			}
+			// An array value is over, including an empty one: no other token
+			// at this level is a value until a comma asks for the next one.
+			expectingValue = false
 			if argsScalar {
 				argsDepth = -1
 				argsScalar = false
