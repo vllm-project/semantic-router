@@ -44,7 +44,7 @@ import {
   type TurnReadings,
   type UnscoredReason,
 } from './routingMemoryScoring'
-import { HarnessLabel, ModelLabel } from '../components/marks/BrandMarks'
+import { HarnessLabel, ModelLabel } from '../components/marks/BrandMarks.tsx'
 import { ChartFrame, HoverTip, TipRow } from './RoutingMemoryChart'
 import { CounterfactualCard, Fact } from './RoutingMemoryCounterfactual'
 import { EASE_OUT } from '../components/marks/MotionNumber'

@@ -33,7 +33,7 @@ func dashboardActiveRecipeDirectory(cfg *config.Config) string {
 	// The Dashboard image ships the latest built-in probe catalog with the CLI.
 	// Probes are offline fixtures and remain useful when no mutable Recipe
 	// package has been activated, so prefer that catalog over the config root.
-	embedded := filepath.Join("/app", "cli", "model_assets", "latest", "mom-v1")
+	embedded := filepath.Join("/app", "cli", "model_assets", "latest", "software-engineering")
 	if info, err := os.Stat(embedded); err == nil && info.IsDir() {
 		return embedded
 	}

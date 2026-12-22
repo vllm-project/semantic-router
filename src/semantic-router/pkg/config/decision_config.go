@@ -60,6 +60,9 @@ type Decision struct {
 	// hosted_tool_executors for the decision. Unset, those apply; an empty
 	// list names no executor.
 	HostedToolExecutors *[]string `yaml:"hosted_tool_executors,omitempty" json:"hosted_tool_executors,omitempty"`
+	// OnRefusal replaces its recipe's on_refusal for the decision: pass or
+	// switch_vendor (OnRefusalOf).
+	OnRefusal string `yaml:"on_refusal,omitempty" json:"on_refusal,omitempty" jsonschema:"enum=pass,enum=switch_vendor"`
 	// Plugins are the decision's effective plugins: its own layered over its
 	// recipe's and global.plugins (DeclaredPlugins are its own).
 	Plugins             []DecisionPlugin           `yaml:"plugins,omitempty"`

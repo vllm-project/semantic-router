@@ -279,17 +279,17 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 		dispatchRequest.OutputFormat = llmprotocol.OutputFormat{}
 		dispatchRequest.Generation++
 	}
-	if policyErr := r.applyPromptCachePolicy(&dispatchRequest, ctx, format); policyErr != nil {
+	model := ctx.backendModelForCandidate(ctx.RequestModel)
+	if policyErr := r.applyPromptCachePolicy(&dispatchRequest, ctx, format, model); policyErr != nil {
 		return nil, policyErr
 	}
-	dispatchRequest, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(
-		ctx, dispatchRequest, ctx.backendModelForCandidate(ctx.RequestModel), format,
-	)
+	dispatchRequest, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, model, format)
 	if err != nil {
 		return nil, err
 	}
 	requestBackendStreamUsage(format, &dispatchRequest)
 	r.requestClientStore(ctx, format, &dispatchRequest)
+	r.applyAutomaticPromptCache(&dispatchRequest, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
@@ -466,6 +466,9 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 }
 
 func requestWirePath(format llmprotocol.WireFormat) string {
+	if format == llmprotocol.OpenAIImageEditsV1 {
+		return imagesEditsPath
+	}
 	registry, err := modelcatalog.BuiltIn()
 	if err != nil {
 		return "/v1/chat/completions"
@@ -485,6 +488,8 @@ func requestWireProtocol(format llmprotocol.WireFormat) string {
 		return "anthropic/messages@1"
 	case llmprotocol.OpenAIImagesV1:
 		return "openai/images@1"
+	case llmprotocol.OpenAIImageEditsV1:
+		return "openai/image-edits@1"
 	case llmprotocol.OpenAISpeechV1:
 		return "openai/audio-speech@1"
 	default:

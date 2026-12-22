@@ -165,8 +165,13 @@ func assertProviderCacheCosts(record providerCacheReplayRecord, tiers bool) erro
 		if accounting.Write5m.Tokens == nil || *accounting.Write5m.Tokens != 30 || accounting.Write1h.Tokens == nil || *accounting.Write1h.Tokens != 50 {
 			return fmt.Errorf("tier identity lost")
 		}
-	} else if accounting.Write5m.Tokens != nil || accounting.Write1h.Tokens != nil {
-		return fmt.Errorf("aggregate-only writes invented tier counts")
+		if accounting.Write5m.Cost == nil || math.Abs(*accounting.Write5m.Cost-.00012) > 1e-12 ||
+			accounting.Write1h.Cost == nil || math.Abs(*accounting.Write1h.Cost-.0004) > 1e-12 {
+			return fmt.Errorf("incorrect retention-tier write costs")
+		}
+	} else if accounting.Write5m.Tokens != nil || accounting.Write1h.Tokens != nil ||
+		accounting.Write5m.Cost != nil || accounting.Write1h.Cost != nil {
+		return fmt.Errorf("aggregate-only writes invented tier counts or costs")
 	}
 	return nil
 }
