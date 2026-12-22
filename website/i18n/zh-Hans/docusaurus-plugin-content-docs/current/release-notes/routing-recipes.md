@@ -1,4 +1,6 @@
 ---
+title: 发布说明：内置模型现在是路由配方
+description: recipes/ 中的路由配方取代了 MoM V1 模型和 config/recipes/ 下的独立配方。
 is_mtpe: false
 translation:
   source_commit: "ef9be1449de9b3fa87413beebb022b37920f213b"

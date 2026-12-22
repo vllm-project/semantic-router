@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,6 +93,38 @@ func TestVectorStoreSearchEmbedsTheWholeQueryOnce(t *testing.T) {
 		}
 		if names := searchFilenames(t, response.Body.Bytes()); len(names) == 0 || names[0] != "refund.txt" {
 			t.Fatalf("search ranked %v, want refund.txt first", names)
+		}
+	}
+}
+
+func TestVectorStoreSearchKeepsTiedHitsInOrderAcrossLimits(t *testing.T) {
+	server, storeID := vectorStoreSearchFixture(t, &recordingSearchEmbedder{})
+	// The fixture inserted refund before outage. Give them identical vectors
+	// and update refund last to check that updates preserve insertion order.
+	chunks := []vectorstore.EmbeddedChunk{
+		{ID: "chunk_outage", FileID: "file_outage", Filename: "outage.txt", Embedding: []float32{1, 0, 0}},
+		{ID: "chunk_refund", FileID: "file_refund", Filename: "refund.txt", Embedding: []float32{1, 0, 0}},
+	}
+	if err := server.currentVectorStoreManager().InsertChunks(t.Context(), storeID, chunks); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"outage.txt", "refund.txt"}
+	for _, limit := range []int{1, 2} {
+		body, err := json.Marshal(SearchRequest{Query: "refund", MaxNumResults: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 16 {
+			request := httptest.NewRequest(http.MethodPost, apiStorageVectorStoresPath+"/"+storeID+"/search", strings.NewReader(string(body)))
+			response := httptest.NewRecorder()
+			server.handleSearchVectorStore(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("search failed: %d %s", response.Code, response.Body.String())
+			}
+			if got := searchFilenames(t, response.Body.Bytes()); !slices.Equal(got, want[:limit]) {
+				t.Fatalf("limit %d returned %v, want %v", limit, got, want[:limit])
+			}
 		}
 	}
 }
