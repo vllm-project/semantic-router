@@ -1,3 +1,8 @@
+---
+title: Decisions
+description: "Decisions turn matched signals into a route: which models a request may use, in what order, and with which plugins."
+---
+
 # Decisions
 
 ## Overview
