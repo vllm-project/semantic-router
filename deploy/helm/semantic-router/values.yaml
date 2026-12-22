@@ -830,6 +830,13 @@ prometheus:
   server:
     image:
       tag: "v2.53.0"
+  scrapeConfigs:
+    kubernetes-service-endpoints:
+      post_relabel_configs: |
+        - source_labels: [__meta_kubernetes_service_label_app, __meta_kubernetes_service_label_service]
+          regex: semantic-router;metrics
+          target_label: job
+          replacement: semantic-router
 grafana:
   image:
     tag: "11.5.1"
