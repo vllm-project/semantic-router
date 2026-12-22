@@ -17,6 +17,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_1",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -34,6 +35,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_1",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -51,6 +53,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_1",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -79,6 +82,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_1",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -94,6 +98,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_1",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -139,6 +144,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_2",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -156,6 +162,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_2",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -173,6 +180,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_2",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -217,6 +225,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_3",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -234,6 +243,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_3",
                 "model": "public-model",
                 "object": "chat.completion.chunk"
@@ -251,6 +261,7 @@
                     "index": 0
                   }
                 ],
+                "created": 100,
                 "id": "resp_3",
                 "model": "public-model",
                 "object": "chat.completion.chunk"

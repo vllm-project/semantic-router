@@ -12,6 +12,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_tool_cut",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -38,6 +39,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_tool_cut",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -53,6 +55,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_tool_cut",
         "model": "public-model",
         "object": "chat.completion.chunk"

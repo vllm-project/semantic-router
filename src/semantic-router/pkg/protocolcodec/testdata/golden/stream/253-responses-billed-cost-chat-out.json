@@ -12,6 +12,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "object": "chat.completion.chunk",
@@ -30,6 +31,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "object": "chat.completion.chunk",
@@ -48,6 +50,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "object": "chat.completion.chunk",
@@ -64,6 +67,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "object": "chat.completion.chunk",
@@ -74,6 +78,7 @@
       "event": "",
       "data": {
         "choices": [],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "object": "chat.completion.chunk",

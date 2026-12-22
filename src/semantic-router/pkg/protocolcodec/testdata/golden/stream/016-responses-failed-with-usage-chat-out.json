@@ -12,6 +12,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "resp_failed",
         "model": "public-model",
         "object": "chat.completion.chunk"

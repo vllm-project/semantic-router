@@ -38,6 +38,11 @@ type chatStreamEncoder struct {
 	streamState
 	itemStarted bool
 	toolCalls   map[string]*chatStreamToolCall
+	// created is the response creation time every chunk carries, recorded
+	// from the first event that reports one. It stays 0 when no event does;
+	// supplying a fallback time is the caller's job, as with the Responses
+	// encoder.
+	created int64
 }
 
 // chatStreamToolCall is what a Chat client already holds of one call. Clients
@@ -1154,13 +1159,16 @@ func (encoder *chatStreamEncoder) Push(event llmprotocol.Event) ([][]byte, llmpr
 		return nil, nil, err
 	}
 	event = normalized
+	if encoder.created == 0 && !event.CreatedAt.IsZero() {
+		encoder.created = event.CreatedAt.Unix()
+	}
 	if directChatStreamEvent(event.Type) {
 		return encoder.encodeDirectEvent(event)
 	}
 	if event.Type == llmprotocol.EventOutputItemCompleted {
 		return encoder.encodeUnsentToolArguments(event)
 	}
-	chunk := chatChunkWire{ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model}
+	chunk := chatChunkWire{ID: event.ResponseID, Object: "chat.completion.chunk", Created: encoder.created, Model: event.Model}
 	choice := chatChunkChoiceWire{Index: 0}
 	diagnostics, emitChunk, err := encoder.applyChunkEvent(event, &chunk, &choice)
 	if err != nil || !emitChunk {
@@ -1315,7 +1323,7 @@ func (encoder *chatStreamEncoder) encodeUnsentToolArguments(event llmprotocol.Ev
 	if err := encoder.applyToolCallDelta(event, &choice); err != nil {
 		return nil, nil, err
 	}
-	chunk := chatChunkWire{ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model, Choices: []chatChunkChoiceWire{choice}}
+	chunk := chatChunkWire{ID: event.ResponseID, Object: "chat.completion.chunk", Created: encoder.created, Model: event.Model, Choices: []chatChunkChoiceWire{choice}}
 	frame, err := encodeChatStreamFrame(encoder.context, chunk)
 	return [][]byte{frame}, nil, err
 }
@@ -1355,7 +1363,7 @@ func (encoder *chatStreamEncoder) encodeCompletion(
 		return nil, diagnostics, err
 	}
 	finishFrame, err := encodeChatStreamFrame(encoder.context, chatChunkWire{
-		ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model,
+		ID: event.ResponseID, Object: "chat.completion.chunk", Created: encoder.created, Model: event.Model,
 		Choices: []chatChunkChoiceWire{{Index: 0, Delta: chatChunkDeltaWire{}, FinishReason: &reason}},
 	})
 	if err != nil {
@@ -1363,7 +1371,7 @@ func (encoder *chatStreamEncoder) encodeCompletion(
 	}
 	if streamUsageRequested(encoder.context) && event.Usage != nil && event.Usage.State == llmprotocol.UsageAvailable {
 		usageFrame, err := encodeChatUsageFrame(encoder.context, chatChunkWire{
-			ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model,
+			ID: event.ResponseID, Object: "chat.completion.chunk", Created: encoder.created, Model: event.Model,
 			Usage: encodeChatUsage(*event.Usage),
 		})
 		if err != nil {
