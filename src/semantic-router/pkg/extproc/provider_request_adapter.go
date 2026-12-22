@@ -175,9 +175,12 @@ func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerD
 	nativeBudget := gjson.GetBytes(body, "thinking_token_budget")
 	if limit > 0 && !chatThinkingDisabled(body) {
 		for _, caller := range []gjson.Result{neutralBudget, nativeBudget} {
-			if caller.Type == gjson.Number {
+			if caller.Type == gjson.Number && caller.Int() >= 0 {
 				limit = min(limit, caller.Int())
 			}
+		}
+		if total := providerOutputLimit(body); total > 0 {
+			limit = min(limit, total-1)
 		}
 		return sjson.SetBytes(body, "thinking_token_budget", limit)
 	}

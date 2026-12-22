@@ -62,6 +62,9 @@ func (r *OpenAIRouter) admitProviderBody(body []byte, request *llmprotocol.Reque
 			return nil, result, renderErr
 		}
 		body, err = sjson.SetBytes(body, limitField, *request.Sampling.MaxOutputTokens)
+		if err == nil {
+			body, err = fitProviderReasoningBudget(body, *request.Sampling.MaxOutputTokens)
+		}
 		result.Verdict = "fits"
 		result.PromptTokens = int(*request.Sampling.AutomaticInputTokens)
 		reserve, _ := requestOutputReserve(request)
@@ -76,7 +79,16 @@ func (r *OpenAIRouter) admitProviderBody(body []byte, request *llmprotocol.Reque
 	if err != nil {
 		return nil, result, err
 	}
-	projected, _, _, err := engine.DecodeRequest(dispatch.targetFormat, body)
+	// The public Chat decoder rejects provider-only fields. Count the same prompt
+	// without the vLLM control, keeping it on the actual dispatch body.
+	countBody := body
+	if dispatch.targetFormat == llmprotocol.OpenAIChatV1 && gjson.GetBytes(body, "thinking_token_budget").Exists() {
+		countBody, err = sjson.DeleteBytes(body, "thinking_token_budget")
+		if err != nil {
+			return nil, result, err
+		}
+	}
+	projected, _, _, err := engine.DecodeRequest(dispatch.targetFormat, countBody)
 	if err != nil {
 		return body, result, nil
 	}

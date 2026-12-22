@@ -63,4 +63,23 @@ func TestServedDecisionReasoningBudget(t *testing.T) {
 	require.Equal(t, int64(2000), sentOutputLimit(t, body))
 	require.Equal(t, 1900.0, body["thinking_token_budget"])
 	require.NotContains(t, body, "reasoning_budget_tokens")
+
+	for _, tc := range []struct {
+		fields           string
+		total, reasoning int64
+	}{
+		{`"max_tokens":8192,`, 2000, 1900},
+		{`"max_completion_tokens":512,`, 512, 511},
+		{`"max_tokens":512,"reasoning_budget_tokens":128,`, 512, 128},
+		{`"max_tokens":1,`, 1, 0},
+	} {
+		body = send(tc.fields, 3)
+		require.Equal(t, tc.total, sentOutputLimit(t, body))
+		require.Equal(t, float64(tc.reasoning), body["thinking_token_budget"])
+	}
+
+	body = send(`"max_tokens":2000,`, 2200)
+	total := sentOutputLimit(t, body)
+	require.Less(t, total, int64(1800))
+	require.Equal(t, float64(total-1), body["thinking_token_budget"])
 }
