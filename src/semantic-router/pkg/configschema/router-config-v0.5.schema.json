@@ -6087,6 +6087,9 @@
         "max_tokens_limit": {
           "type": "integer"
         },
+        "reasoning_budget_tokens": {
+          "type": "integer"
+        },
         "max_n": {
           "type": "integer"
         }

@@ -5,4 +5,5 @@ plugin:
       - logprobs
       - top_logprobs
     max_tokens_limit: 500
+    reasoning_budget_tokens: 256
     max_n: 1

@@ -32,6 +32,7 @@ plugins:
         - logprobs
         - top_logprobs
       max_tokens_limit: 500
+      reasoning_budget_tokens: 256
       max_n: 1
 ```
 
@@ -41,6 +42,7 @@ In DSL, the same plugin can appear as:
 PLUGIN request_params {
   blocked_params: ["logprobs", "top_logprobs"]
   max_tokens_limit: 500
+  reasoning_budget_tokens: 256
   max_n: 1
 }
 ```
@@ -49,6 +51,19 @@ PLUGIN request_params {
 `max_tokens` to or below an Anthropic `thinking.budget_tokens`, the budget drops
 to one token below the cap. Anthropic needs a budget of at least 1024, so an
 Anthropic route capped at 1024 or less still refuses a thinking budget.
+
+On a vLLM Chat backend that supports thinking budgets, set
+`reasoning_budget_tokens` to limit reasoning separately. The Router forwards
+the smaller of this budget and the caller's as `thinking_token_budget`.
+Use a positive integer below `max_tokens_limit` and omit it from
+`blocked_params`. A smaller effective output limit leaves at least one token
+for an answer. The budget does not guarantee that the answer will finish.
+
+Omit this field to keep the existing request behavior. The Router adds no
+budget to other providers or wire formats, or when thinking is disabled.
+Caller-supplied budgets still follow the usual protocol translation policy.
+To bound requests that omit an output limit, also set `default_max_tokens`.
+Use separate decisions for workloads with different output needs.
 
 `blocked_params` cannot include `stream`. The Router streams the answer exactly
 when the client asks for a stream, so a configuration that lists it fails at

@@ -241,6 +241,16 @@ func (c *Compiler) compileRequestParamsPluginConfig(fields map[string]Value) con
 	if v, ok := getIntField(fields, "max_tokens_limit"); ok {
 		cfg.MaxTokensLimit = &v
 	}
+	if value, exists := fields["reasoning_budget_tokens"]; exists {
+		if integer, ok := value.(IntValue); ok {
+			cfg.ReasoningBudgetTokens = &integer.V
+			if err := config.ValidateRequestParamsPluginConfig(&cfg); err != nil {
+				c.addError(Position{}, "%s", err)
+			}
+		} else {
+			c.addError(Position{}, "request_params.reasoning_budget_tokens must be a positive integer")
+		}
+	}
 	if v, ok := getIntField(fields, "max_n"); ok {
 		cfg.MaxN = &v
 	}

@@ -100,6 +100,9 @@ func pluginFieldsRequestParams(p *config.DecisionPlugin) map[string]Value {
 	if cfg.MaxTokensLimit != nil {
 		fields["max_tokens_limit"] = IntValue{V: *cfg.MaxTokensLimit}
 	}
+	if cfg.ReasoningBudgetTokens != nil {
+		fields["reasoning_budget_tokens"] = IntValue{V: *cfg.ReasoningBudgetTokens}
+	}
 	if cfg.MaxN != nil {
 		fields["max_n"] = IntValue{V: *cfg.MaxN}
 	}

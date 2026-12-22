@@ -3,12 +3,37 @@ package extproc
 import (
 	"encoding/json"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 // reasoningOffForOutputBudget is the trace reason of reasoning the Router
 // turned off because the request's output limit was too small for it.
 const reasoningOffForOutputBudget = "output_budget"
+
+// Resolve the decision policy without changing the caller's neutral request.
+// Fallback and shadow backends qualify independently and may use another wire.
+func (r *OpenAIRouter) dispatchReasoningBudget(ctx *RequestContext) int64 {
+	if ctx == nil || r == nil || r.Config == nil {
+		return 0
+	}
+	params := r.dispatchRequestParams(ctx)
+	if params == nil || params.ReasoningBudgetTokens == nil || r.passesReasoningThrough(ctx) || r.keepsClientThinkingOff(ctx) {
+		return 0
+	}
+	return int64(*params.ReasoningBudgetTokens)
+}
+
+func chatThinkingDisabled(body []byte) bool {
+	for _, path := range []string{"reasoning_effort", "thinking.type", "chat_template_kwargs.enable_thinking", "chat_template_kwargs.thinking", "chat_template_kwargs.reasoning_effort"} {
+		switch gjson.GetBytes(body, path).String() {
+		case "false", "off", "none", "disabled":
+			return true
+		}
+	}
+	return false
+}
 
 // chatTemplateReasoningSwitches are the chat_template_kwargs members that
 // open-model chat templates read to turn thinking on or off or set its effort.

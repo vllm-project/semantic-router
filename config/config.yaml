@@ -1751,6 +1751,7 @@ recipes:
                 - top_logprobs
               default_max_tokens: 4096
               max_tokens_limit: 8192
+              reasoning_budget_tokens: 2048
               max_n: 4
 
       - name: support_selection_route

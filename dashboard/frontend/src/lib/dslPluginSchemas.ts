@@ -311,6 +311,13 @@ function getRequestParamsPluginFieldSchema(): FieldSchema[] {
       description: 'Maximum allowed value for max_tokens',
     },
     {
+      key: 'reasoning_budget_tokens',
+      label: 'Reasoning Budget Tokens',
+      type: 'number',
+      placeholder: '2048',
+      description: 'Reasoning ceiling for vLLM Chat, below the total output limit',
+    },
+    {
       key: 'max_n',
       label: 'Max N',
       type: 'number',
