@@ -45,9 +45,6 @@ NEXT_STEP = {
         "Update the branch so PR Gate reruns, or post Local evidence for the "
         "pull request merged onto current `main`, before merging it."
     ),
-    stale_base.PENDING: (
-        "Run Stale Base again once a passing PR Gate exists for the head commit."
-    ),
 }
 FRESH_CONFIRMED = "A Merger can merge it manually once the other merge conditions hold."
 FRESH_UNCONFIRMED = "Read Mergify's reason before choosing how to merge it."
@@ -134,6 +131,8 @@ def build_comment(
             lines.append(f"- and {len(verdict.overlaps) - MAX_LISTED_COMMITS} more")
         if verdict.state == stale_base.FRESH:
             step = FRESH_CONFIRMED if gate_missing else FRESH_UNCONFIRMED
+        elif verdict.state == stale_base.PENDING:
+            step = stale_base.pending_step(verdict.reason)
         else:
             step = NEXT_STEP[verdict.state]
         lines += ["", step]
@@ -217,17 +216,32 @@ def main(argv: list[str] | None = None) -> int:
         print("already reported for this left_at; nothing written")
         return 0
     verdict = None
+    # An error that is not a failed read, raised again once the comment is
+    # posted so the run shows red.
+    stopped: Exception | None = None
     try:
-        head, verdict = stale_base.collect(args.repo, number)
+        head, pull = stale_base.read_pull(args.repo, number)
     except API_ERRORS as error:
         print(f"Stale Base unavailable: {type(error).__name__}", file=sys.stderr)
-    if verdict is not None:
+    else:
+        # The same pending-at-start status the dispatch run posts. A status
+        # GitHub refuses must not stop the comment.
+        _post_status(stale_base.publish_checking, args.repo, head, "checking")
         try:
-            stale_base.publish_status(args.repo, head, verdict)
-        except API_ERRORS as error:
-            print(
-                f"Stale Base status not posted: {type(error).__name__}", file=sys.stderr
-            )
+            head, verdict = stale_base.check(args.repo, number, head, pull)
+        except Exception as error:
+            print(f"Stale Base unavailable: {type(error).__name__}", file=sys.stderr)
+            # Replace "checking" so the head is not left looking in progress.
+            _post_status(stale_base.publish_stopped, args.repo, head, "stopped")
+            if not isinstance(error, API_ERRORS):
+                stopped = error
+    if verdict is not None:
+        _post_status(
+            lambda repo, sha: stale_base.publish_status(repo, sha, verdict),
+            args.repo,
+            head,
+            "result",
+        )
     post_comment(
         args.repo,
         number,
@@ -240,7 +254,24 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     print("comment posted")
+    if stopped is not None:
+        raise stopped
     return 0
+
+
+def _post_status(publish, repo: str, head: str, what: str) -> None:
+    """Post a Stale Base status with publish(repo, head), logging a refusal.
+
+    The status is secondary to the comment: a token without statuses: write,
+    a server error or a timeout is logged and the report goes on.
+    """
+    try:
+        publish(repo, head)
+    except API_ERRORS as error:
+        print(
+            f"Stale Base {what} status not posted: {type(error).__name__}",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":

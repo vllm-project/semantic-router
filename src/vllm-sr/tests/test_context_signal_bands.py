@@ -457,6 +457,84 @@ def test_parse_user_config_reads_yaml_typed_token_count_like_router(tmp_path):
     assert raw["recipes"][0]["signals"]["context"][0]["min_tokens"] == "83"
 
 
+@pytest.mark.parametrize("anchor_on_decision", [False, True])
+@pytest.mark.parametrize("count_key", ["min_tokens", "max_tokens"])
+@pytest.mark.parametrize("merge_decision", [False, True])
+@pytest.mark.parametrize("field", ["priority", "tier"])
+def test_context_anchor_preserves_integer_decision_fields(
+    tmp_path, anchor_on_decision, count_key, merge_decision, field
+):
+    anchor, alias = "&count 8001", "*count"
+    count, number = (alias, anchor) if anchor_on_decision else (anchor, alias)
+    entry = (
+        f"<<: &defaults {{{field}: {number}}}"
+        if merge_decision
+        else f"{field}: {number}"
+    )
+    signals = (
+        "    signals:\n"
+        "      context:\n"
+        "        - name: probe\n"
+        f"          {count_key}: {count}\n"
+    )
+    decisions = (
+        "    decisions:\n"
+        "      - name: default-route\n"
+        f"        {entry}\n"
+        "        description: *count\n"
+        "        rules: {operator: AND, conditions: []}\n"
+        "        modelRefs: [{model: demo-model}]\n"
+    )
+    header = _minimal_config_with_context_band("0", "64K").split("    signals:\n")[0]
+    sections = (decisions, signals) if anchor_on_decision else (signals, decisions)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(header + "".join(sections), encoding="utf-8")
+
+    recipe = parse_user_config(str(config_path), log_summary=False).default_recipe
+    assert getattr(recipe.decisions[0], field) == 8001
+    assert recipe.decisions[0].description == "8001"
+    assert getattr(recipe.signals.context[0], count_key) == "8001"
+
+
+@pytest.mark.parametrize("port", ["8899", "0X22C3", "8.899e3"])
+def test_context_anchor_preserves_listener_port_and_plugin_integer(tmp_path, port):
+    source = (
+        _minimal_config_with_context_band("*port", "&limit 10000")
+        .replace("port: 8899", f"port: &port {port}")
+        .replace("description: fallback", "description: *port")
+        + "        plugins:\n"
+        "          - type: request_params\n"
+        "            configuration: {default_max_tokens: *limit, max_tokens_limit: *limit}\n"
+    )
+    path = tmp_path / "config.yaml"
+    path.write_text(source, encoding="utf-8")
+    data = load_config_file(str(path))
+    recipe = data["recipes"][0]
+    decision = recipe["decisions"][0]
+
+    assert data["listeners"][0]["port"] == 8899
+    assert recipe["signals"]["context"][0]["min_tokens"] == "8899"
+    assert decision["description"] == "8899"
+    assert decision["plugins"][0]["configuration"] == {
+        "default_max_tokens": 10000,
+        "max_tokens_limit": 10000,
+    }
+    parse_user_config(str(path), log_summary=False)
+
+
+def test_context_anchor_preserves_quoted_priority_validation(tmp_path):
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        _minimal_config_with_context_band('&count "8001"', "64K").replace(
+            "priority: 100", "priority: *count"
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigParseError, match=r"priority.*is not of type 'integer'"):
+        parse_user_config(str(config_path), log_summary=False)
+
+
 # ---------------------------------------------------------------------------
 # Environment references: the Router expands ${NAME} and $NAME in every config
 # string before it parses a token count, so the CLI defers such a limit.
