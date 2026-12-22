@@ -1,22 +1,17 @@
-"""Native CANN / ``torch_npu`` GDN kernels for Ascend 910B.
+"""Native CANN / ``torch_npu`` GDN kernel for Ascend 910B.
 
-Provides two measured approximate ``chunk_gated_delta_rule`` implementations on
-Ascend 910B (both registered ``exact=False`` and gated behind the explicit
+Provides a measured approximate ``chunk_gated_delta_rule`` implementation on
+Ascend 910B (``torch-npu-aclnn``, ``exact=False``, gated behind the explicit
 ``NPU_ACLNN_APPROXIMATE`` opt-in so exact callers and unmeasured quantized
-``decision3`` packages stay on ``chunk_gated_delta_rule_ref`` by default):
+``decision3`` packages stay on ``chunk_gated_delta_rule_ref`` by default).
 
-1. ``chunk_gated_delta_rule_exact`` (``torch-npu-block-fp32``, ``exact=False``):
-   FP32 chunked recurrence that replaces NPU-slow ``torch.linalg.solve_triangular``
-   with block-recursive doubling inversion of unit lower-triangular ``(I + L)``
-   (every intermediate is an actual principal subblock of ``(I + L)^{-1}``,
-   avoiding high-power overflow). Measured on Ascend 910B2: 8.1x-61.9x faster
-   than ``chunk_gated_delta_rule_ref`` with ``<= 4.1e-7`` relative error even on
-   ill-conditioned 64x64 systems (``6.1e-5`` max abs diff on served BF16 shapes).
-2. ``chunk_gated_delta_rule`` (``torch-npu-aclnn``, ``exact=False``): Native
-   CANN 9.1.0 ACLNN ``torch_npu.npu_chunk_gated_delta_rule`` in BF16 (with FP32
-   Q/K L2 norm and transposed ``[B, H, V, K]`` state layout). Measured on Ascend
-   910B2: 36.6x-134.1x faster than ``chunk_gated_delta_rule_ref``
-   (``0.74x-1.12x`` vs ``fla-npu 26.9.1``).
+Wraps stock CANN 9.1.0 ACLNN ``torch_npu.npu_chunk_gated_delta_rule`` in BF16
+(with FP32 Q/K L2 norm, ``int32`` ``actual_seq_lengths`` for both uniform
+batches and packed varlen ``cu_seqlens``, and transposed ``[B, H, V, K]`` state
+layout). Measured on Ascend 910B2: 36.6x-134.1x faster than
+``chunk_gated_delta_rule_ref`` (``0.74x-1.12x`` vs ``fla-npu 26.9.1``).
+Non-BF16 inputs, empty inputs, and installs without the ACLNN op fall back to
+``chunk_gated_delta_rule_ref``.
 """
 
 from __future__ import annotations
@@ -27,7 +22,6 @@ import sys
 from typing import Any
 
 import torch
-import torch.nn.functional as F
 
 from .kernels import chunk_gated_delta_rule_ref, l2norm
 
@@ -37,11 +31,7 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 _CACHE: dict[str, Any] = {}
 _SEQ_LEN_CACHE: dict[tuple[str, int | None, int, int], torch.Tensor] = {}
-_BLOCK_CACHE: dict[
-    tuple[int, str, int | None], tuple[torch.Tensor, torch.Tensor, torch.Tensor]
-] = {}
 _MAX_SEQ_LEN_CACHE = 256
-_MIN_BLOCK_CHUNK = 2
 _DEFAULT_CHUNK_SIZE = 64
 _PROBE = (1, 64, 32, 16, 128)
 
@@ -56,12 +46,12 @@ def _torch_npu() -> Any:
 
 
 def measured(soc: str) -> bool:
-    """Whether the native Ascend GDN slots were measured on ``soc``."""
+    """Whether the native Ascend ACLNN GDN slot was measured on ``soc``."""
     return soc in MEASURED
 
 
 def opted_in() -> bool:
-    """Whether the caller enabled the approximate CANN/block-FP32 GDN slots."""
+    """Whether the caller enabled the approximate CANN ACLNN GDN slot."""
     return os.environ.get(_OPT_IN, "").strip().lower() in _TRUTHY
 
 
@@ -87,180 +77,6 @@ def _uniform_seq_lengths(
         cached = torch.full((batch_size,), seq_len, dtype=torch.int32, device=device)
         _SEQ_LEN_CACHE[key] = cached
     return cached
-
-
-def _block_masks(
-    chunk_size: int, device: torch.device
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    key = (chunk_size, device.type, device.index)
-    cached = _BLOCK_CACHE.get(key)
-    if cached is None:
-        mask_upper = torch.ones(
-            chunk_size, chunk_size, dtype=torch.bool, device=device
-        ).triu(1)
-        mask_upper_diag = torch.ones(
-            chunk_size, chunk_size, dtype=torch.bool, device=device
-        ).triu(0)
-        eye2 = torch.eye(2, dtype=torch.float32, device=device)
-        cached = (mask_upper, mask_upper_diag, eye2)
-        _BLOCK_CACHE[key] = cached
-    return cached
-
-
-def _inv_unit_lower_block(l_strict: torch.Tensor, eye2: torch.Tensor) -> torch.Tensor:
-    """Exact block-doubling inverse ``(I + L)^{-1}`` for strictly lower-triangular ``[..., N, N]`` ``L`` (power-of-two ``N``)."""
-    shape = l_strict.shape[:-2]
-    n = l_strict.shape[-1]
-    l_flat = l_strict.reshape(-1, n, n)
-    m = l_flat.shape[0]
-    l2 = l_flat.view(m, n // 2, 2, n // 2, 2)
-    diag2 = l2.diagonal(dim1=1, dim2=3).permute(0, 3, 1, 2)
-    inv = eye2 - diag2
-    s = 2
-    while s < n:
-        k = n // (2 * s)
-        ls = l_flat.view(m, k, 2, s, k, 2, s)
-        c_blocks = ls[:, :, 1, :, :, 0, :].diagonal(dim1=1, dim2=3).permute(0, 3, 1, 2)
-        ai = inv[:, 0::2]
-        bi = inv[:, 1::2]
-        off = -(bi @ c_blocks @ ai)
-        zero = torch.zeros_like(ai)
-        inv = torch.cat(
-            [torch.cat([ai, zero], dim=-1), torch.cat([off, bi], dim=-1)], dim=-2
-        )
-        s *= 2
-    return inv.reshape(*shape, n, n)
-
-
-def chunk_gated_delta_rule_exact(
-    query: torch.Tensor,
-    key: torch.Tensor,
-    value: torch.Tensor,
-    g: torch.Tensor,
-    beta: torch.Tensor,
-    chunk_size: int = 64,
-    initial_state: torch.Tensor | None = None,
-    output_final_state: bool = False,
-    use_qk_l2norm_in_kernel: bool = False,
-) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Exact FP32 chunked gated-delta rule using block-recursive doubling inversion (no ``solve_triangular``)."""
-    if (
-        chunk_size < _MIN_BLOCK_CHUNK
-        or (chunk_size & (chunk_size - 1)) != 0
-        or query.shape[0] == 0
-        or query.shape[1] == 0
-    ):
-        return chunk_gated_delta_rule_ref(
-            query,
-            key,
-            value,
-            g,
-            beta,
-            chunk_size=chunk_size,
-            initial_state=initial_state,
-            output_final_state=output_final_state,
-            use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel,
-        )
-
-    initial_dtype = query.dtype
-    batch_size, sequence_length, _, k_head_dim = key.shape
-    num_v_heads, v_head_dim = value.shape[-2:]
-    mask_upper, mask_upper_diag, eye2 = _block_masks(chunk_size, query.device)
-
-    query_f, key_f, value_f, beta_f, decay_f = [
-        x.transpose(1, 2).to(torch.float32, memory_format=torch.contiguous_format)
-        for x in (query, key, value, beta, g)
-    ]
-    if use_qk_l2norm_in_kernel:
-        query_f = l2norm(query_f, dim=-1, eps=1e-6)
-        key_f = l2norm(key_f, dim=-1, eps=1e-6)
-    query_f = query_f * (k_head_dim**-0.5)
-
-    pad_size = (chunk_size - sequence_length % chunk_size) % chunk_size
-    if pad_size:
-        query_f, key_f, value_f = (
-            F.pad(x, (0, 0, 0, pad_size)) for x in (query_f, key_f, value_f)
-        )
-        beta_f, decay_f = (F.pad(x, (0, pad_size)) for x in (beta_f, decay_f))
-    num_chunks = (sequence_length + pad_size) // chunk_size
-
-    v_beta = value_f * beta_f.unsqueeze(-1)
-    k_beta = key_f * beta_f.unsqueeze(-1)
-    query_c, key_c, k_beta_c, v_beta_c = [
-        x.reshape(batch_size, num_v_heads, num_chunks, chunk_size, x.shape[-1])
-        for x in (query_f, key_f, k_beta, v_beta)
-    ]
-    decay_c = decay_f.reshape(batch_size, num_v_heads, num_chunks, chunk_size)
-    cum_decay = decay_c.cumsum(dim=3)
-    pairwise_decay = (
-        (cum_decay.unsqueeze(4) - cum_decay.unsqueeze(3))
-        .masked_fill(mask_upper, float("-inf"))
-        .exp()
-    )
-    key_c_t = key_c.transpose(-1, -2)
-    ut_strict = ((k_beta_c @ key_c_t) * pairwise_decay).masked_fill(
-        mask_upper_diag, 0.0
-    )
-    intra_chunk_attn = (query_c @ key_c_t) * pairwise_decay
-    inv = _inv_unit_lower_block(ut_strict, eye2)
-
-    if num_chunks == 1 and initial_state is None and not output_final_state:
-        new_values = inv @ v_beta_c
-        core_out = intra_chunk_attn @ new_values
-        core_out = core_out.reshape(batch_size, num_v_heads, -1, v_head_dim)[
-            :, :, :sequence_length
-        ]
-        return (
-            core_out.transpose(1, 2).to(
-                initial_dtype, memory_format=torch.contiguous_format
-            ),
-            None,
-        )
-
-    cum_decay_exp = cum_decay.exp().unsqueeze(-1)
-    decayed_k_beta = k_beta_c * cum_decay_exp
-    if v_head_dim == k_head_dim:
-        solved = inv @ torch.cat([v_beta_c, decayed_k_beta], dim=-1)
-        new_values, k_cumdecay = solved.chunk(2, dim=-1)
-    else:
-        new_values = inv @ v_beta_c
-        k_cumdecay = inv @ decayed_k_beta
-
-    query_scaled = query_c * cum_decay_exp
-    key_scaled_t = (
-        key_c * (cum_decay[..., -1:] - cum_decay).exp().unsqueeze(-1)
-    ).transpose(-1, -2)
-    chunk_decay = cum_decay[..., -1].exp()[..., None, None]
-
-    outs: list[torch.Tensor] = []
-    if initial_state is None:
-        v_new0 = new_values[:, :, 0]
-        outs.append(intra_chunk_attn[:, :, 0] @ v_new0)
-        last_recurrent_state = key_scaled_t[:, :, 0] @ v_new0
-        start_chunk = 1
-    else:
-        last_recurrent_state = initial_state.to(
-            dtype=torch.float32, device=query.device
-        )
-        start_chunk = 0
-
-    for i in range(start_chunk, num_chunks):
-        v_new = new_values[:, :, i] - k_cumdecay[:, :, i] @ last_recurrent_state
-        inter_chunk_attn = query_scaled[:, :, i] @ last_recurrent_state
-        outs.append(inter_chunk_attn + intra_chunk_attn[:, :, i] @ v_new)
-        if i + 1 < num_chunks or output_final_state:
-            last_recurrent_state = (
-                last_recurrent_state * chunk_decay[:, :, i]
-                + key_scaled_t[:, :, i] @ v_new
-            )
-
-    core_attn_out = torch.stack(outs, dim=2).reshape(
-        batch_size, num_v_heads, -1, v_head_dim
-    )[:, :, :sequence_length]
-    core_attn_out = core_attn_out.transpose(1, 2).to(
-        initial_dtype, memory_format=torch.contiguous_format
-    )
-    return core_attn_out, last_recurrent_state if output_final_state else None
 
 
 def self_test(device: int | None) -> str | None:
@@ -323,7 +139,7 @@ def _fallback(
     chunk_size: int = _DEFAULT_CHUNK_SIZE,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     if cu_seqlens is None:
-        return chunk_gated_delta_rule_exact(
+        return chunk_gated_delta_rule_ref(
             query,
             key,
             value,
@@ -356,7 +172,7 @@ def _fallback(
                         )
                     )
             continue
-        out_i, state_i = chunk_gated_delta_rule_exact(
+        out_i, state_i = chunk_gated_delta_rule_ref(
             query[:, start:end],
             key[:, start:end],
             value[:, start:end],
