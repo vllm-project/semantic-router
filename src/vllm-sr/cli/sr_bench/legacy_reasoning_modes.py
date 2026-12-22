@@ -439,7 +439,7 @@ def _validate_member(
             or case["metadata"].get("source_question_id") != member["native_id"]
         ):
             raise ValueError("Native MMLU question identity changed")
-        return
+        question = case["metadata"].get("native_question")
     if (
         not isinstance(question, dict)
         or question.get("question_id") != member["native_id"]
@@ -452,6 +452,19 @@ def _validate_member(
         != member["has_cot"]
     ):
         raise ValueError("Native question or CoT eligibility changed")
+    if name == "mmlu-pro" and not explicit:
+        from .legacy_reasoning_explicit_cot import (  # noqa: PLC0415 - registry cycle
+            mmlu_plain_case,
+        )
+
+        try:
+            rebuilt = mmlu_plain_case(question, occurrence)
+        except (KeyError, ValueError) as exc:
+            raise ValueError(
+                "Native MMLU case differs from its native question"
+            ) from exc
+        if rebuilt != case:
+            raise ValueError("Native MMLU case differs from its native question")
 
 
 def export_manifest(

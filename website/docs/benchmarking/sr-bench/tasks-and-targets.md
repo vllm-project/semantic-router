@@ -493,6 +493,10 @@ plain and explicit-CoT cases, including MMLU-Pro. The first plain MMLU-Pro ID
 keeps its `legacy-mmlu-pro/<id>` form; a repeat gets a separate case ID without
 changing the source question ID. Frozen member validation checks that order;
 repeats remain separate planned rows and keep their own results.
+A plain MMLU-Pro case keeps its native question in private case metadata, which
+is never sent to the endpoint. Validation checks that question against the
+frozen selection and rebuilds the case from it, so an edited prompt or reference
+answer fails before dispatch.
 `execution_cells` prevents a target from receiving another condition's prompt.
 The [condition report](./results.md#reasoning-condition-measurements) reads the
 same saved request and result evidence.

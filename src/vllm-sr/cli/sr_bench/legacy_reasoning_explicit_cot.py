@@ -43,6 +43,7 @@ def mmlu_plain_case(question: dict[str, Any], occurrence: int) -> dict[str, Any]
         "answer": question["correct_answer"],
     }
     (case,) = normalize_records([row])
+    case["metadata"]["native_question"] = question
     if occurrence:
         case["id"] = mmlu_plain_id(case["metadata"]["source_question_id"], occurrence)
         case["metadata"]["native_question_occurrence"] = occurrence

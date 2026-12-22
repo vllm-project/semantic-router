@@ -1065,6 +1065,52 @@ def test_frozen_condition_changes_fail_before_dispatch(
     assert not target.requests
 
 
+@pytest.mark.parametrize("change", ["prompt", "reference", "native-question"])
+def test_plain_only_mmlu_edits_with_refreshed_hashes_fail_before_dispatch(
+    change: str, bundle: Path, target: Any
+) -> None:
+    compiled = export_manifest(
+        manifest=template(target, ("NR", "NR_REASONING")),
+        dataset="mmlu-pro",
+        source_bundle=bundle,
+        samples_per_category=1,
+    )
+    altered = copy.deepcopy(compiled)
+    case = altered["cases"][0]
+    if change == "prompt":
+        case["messages"][0]["content"] += "\nA sentence the dataset never had."
+    elif change == "reference":
+        case["answer"] = "B" if case["answer"] == "A" else "A"
+    else:
+        case["metadata"].setdefault("native_question", {})["question"] = "Other?"
+    member = next(
+        item for item in altered[FIELD]["members"] if item["plain_id"] == case["id"]
+    )
+    member["plain_sha256"] = digest(case)
+    with pytest.raises(ValueError, match=r"native question|CoT eligibility"):
+        plan(altered)
+    assert not target.requests
+
+
+def test_plain_mmlu_requests_never_carry_the_stored_native_question(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    compiled = export_manifest(
+        manifest=template(target, ("NR", "NR_REASONING")),
+        dataset="mmlu-pro",
+        source_bundle=bundle,
+    )
+    assert any(
+        "REFERENCE-EXPLANATION" in json.dumps(case["metadata"])
+        for case in compiled["cases"]
+    )
+    store = Store(tmp_path)
+    run = _run(compiled, store)
+    assert run["status"] == "completed", store.results(run["id"])
+    assert target.requests
+    assert "REFERENCE-EXPLANATION" not in json.dumps(target.requests)
+
+
 def test_native_grader_failure_keeps_unattempted_conditions_in_denominators(
     bundle: Path, target: Any, tmp_path: Path
 ) -> None:

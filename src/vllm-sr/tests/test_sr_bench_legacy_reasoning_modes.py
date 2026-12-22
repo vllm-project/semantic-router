@@ -14,6 +14,7 @@ from cli.sr_bench.canonical import digest
 from cli.sr_bench.contracts import BENCHMARK_WEIGHTS, catalog
 from cli.sr_bench.legacy_reasoning import CONFIGURATIONS
 from cli.sr_bench.legacy_reasoning_explicit_cot import PROTOCOL as XC_PROTOCOL
+from cli.sr_bench.legacy_reasoning_explicit_cot import mmlu_plain_case
 from cli.sr_bench.legacy_reasoning_mode_report import make_condition_report
 from cli.sr_bench.legacy_reasoning_modes import (
     FIELD,
@@ -152,6 +153,85 @@ def test_invalid_paired_occurrence_metadata_is_rejected(metadata: Any) -> None:
             options={benchmark: section},
             explicit=True,
         )
+
+
+NATIVE_QUESTION: dict[str, Any] = {
+    "question_id": "7",
+    "category": "science",
+    "question": "Which option is first?",
+    "options": ["first", "second", "N/A"],
+    "correct_answer": "A",
+    "cot_content": "Count from the top.",
+    "metadata": None,
+}
+
+
+def mmlu_plain(occurrence: int = 0) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A plain MMLU-Pro case and its member, as the compiler freezes them."""
+    case = mmlu_plain_case(copy.deepcopy(NATIVE_QUESTION), occurrence)
+    member: dict[str, Any] = {
+        "native_id": "7",
+        "native_sha256": digest(NATIVE_QUESTION),
+        "has_cot": True,
+    }
+    if occurrence:
+        member["native_question_occurrence"] = occurrence
+    return case, member
+
+
+def validate_mmlu_plain(case: dict[str, Any], member: dict[str, Any]) -> None:
+    section = {
+        "selection": {"dataset": "mmlu-pro"},
+        "source": {},
+        "source_revision": "a" * 40,
+        "requirements_sha256": "b" * 64,
+    }
+    _validate_member(
+        case=case,
+        member=member,
+        section=section,
+        options={case["benchmark"]: section},
+        explicit=False,
+    )
+
+
+@pytest.mark.parametrize("occurrence", [0, 1])
+def test_a_plain_mmlu_case_matches_its_native_question(occurrence: int) -> None:
+    validate_mmlu_plain(*mmlu_plain(occurrence))
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda case, member: case["messages"][0].update(content="Question: Other?"),
+        lambda case, member: case.update(answer="B"),
+        lambda case, member: case["metadata"].update(stratum="history"),
+        lambda case, member: case["metadata"].update(choice_count=2),
+        lambda case, member: (
+            case["metadata"]
+            .setdefault("native_question", dict(NATIVE_QUESTION))
+            .update(question="Other?")
+        ),
+        lambda case, member: case["metadata"].pop("native_question", None),
+        lambda case, member: member.update(has_cot=False),
+    ],
+    ids=[
+        "prompt",
+        "reference",
+        "category",
+        "choice-count",
+        "native-question",
+        "no-native-question",
+        "cot-eligibility",
+    ],
+)
+def test_a_plain_mmlu_case_that_differs_from_its_native_question_is_rejected(
+    edit: Any,
+) -> None:
+    case, member = mmlu_plain()
+    edit(case, member)
+    with pytest.raises(ValueError, match=r"native question|CoT eligibility"):
+        validate_mmlu_plain(case, member)
 
 
 @pytest.mark.parametrize(
