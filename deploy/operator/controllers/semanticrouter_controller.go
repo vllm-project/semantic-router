@@ -93,6 +93,7 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	if err := r.updateStatus(ctx, semanticrouter, baseSR); err != nil {
 		logger.Error(err, "Failed to update SemanticRouter status, will retry on next reconcile")
+		return ctrl.Result{}, fmt.Errorf("update SemanticRouter status: %w", err)
 	}
 
 	return ctrl.Result{RequeueAfter: retryAfter}, nil

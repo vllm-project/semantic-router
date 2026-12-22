@@ -94,6 +94,9 @@ test-agent-kv-tier-bench: $(HARNESS_VENV_DEPS) ## Test the agent KV tier placeme
 test-coding-agent-live: $(HARNESS_VENV_DEPS) ## Test the Claude Code lane's command, alias mapping and report without Harbor
 	@"$(AGENT_PYTHON)" -m pytest -q bench/coding_agent_live
 
-test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-coding-agent-live test-agent-task-bench test-cache-probe-bench ## Test every registered bench/ research tool
+test-agent-run-replay-bench: $(HARNESS_VENV_DEPS) ## Test the agent run replay against a stand-in Router
+	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_run_replay
 
-.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench router-flow-evalscope-deps test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-coding-agent-live test-agent-task-bench test-cache-probe-bench test-bench-tools
+test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-coding-agent-live test-agent-task-bench test-cache-probe-bench test-agent-run-replay-bench ## Test every registered bench/ research tool
+
+.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench router-flow-evalscope-deps test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-coding-agent-live test-agent-task-bench test-cache-probe-bench test-agent-run-replay-bench test-bench-tools

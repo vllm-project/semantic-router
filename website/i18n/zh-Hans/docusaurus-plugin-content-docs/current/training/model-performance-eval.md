@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 模型性能评测
+description: 在将候选生成模型分配给路由决策前先评测它们。
 sidebar_label: 模型评测
 translation:
   source_commit: "e56591a9cb24f073bf159927e87116ba6d278741"

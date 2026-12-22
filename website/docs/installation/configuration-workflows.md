@@ -47,7 +47,22 @@ complete config; the waiting `vllm-sr serve` then starts the Router from it.
 instead. The Router already serves the recipe with placeholder models. There
 you connect your providers, bind and test a model for each level, preview
 routing, and activate with a hot reload. See
-[Start from a recipe](installation.md#start-from-a-recipe).
+[Quickstart: Router mode](quickstart.md).
+
+For configuration as code, such as on Kubernetes, write a recipe's
+configuration to a file instead:
+
+```bash
+vllm-sr recipe export 'https://recipes.vllm-sr.ai/r/software-engineering?style=closed-models&hardware=mi300x' --output config.yaml
+```
+
+The file binds each decision to the style's models, which read their
+credentials from the variables it names, such as `ANTHROPIC_API_KEY`; no key
+is written. The command validates the file before writing it, and replaces
+an existing file only with `--force`; `--output -` prints it. `--style`,
+`--decision-model` and `--platform` (`cpu`, `rocm` or `cuda`) override the
+link's choices. Start it with `vllm-sr serve --config config.yaml`, or on
+Kubernetes with `vllm-sr serve --target kubernetes --config config.yaml`.
 
 After activation, open **Models → Backend models** to connect physical Chat
 backends. **Routing → Recipes** has three tabs:

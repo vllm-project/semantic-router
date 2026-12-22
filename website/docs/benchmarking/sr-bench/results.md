@@ -1,5 +1,6 @@
 ---
 title: Read the results
+description: Read sr-bench reports, scores and paired comparisons, use the Dashboard's evaluation pages, and recover unfinished work.
 ---
 
 # Read the results
