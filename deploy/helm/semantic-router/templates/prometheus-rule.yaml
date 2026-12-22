@@ -22,7 +22,7 @@ spec:
               sum(rate(llm_request_outcomes_total{traffic_kind="inference",outcome!="success"}[5m]))
               /
               sum(rate(llm_request_outcomes_total{traffic_kind="inference"}[5m]))
-            ) > {{ get $thresholds "requestErrorRate" | default 0.05 }}
+            ) > {{ include "semantic-router.alertThreshold" (dict "thresholds" $thresholds "key" "requestErrorRate" "default" 0.05) }}
           for: 10m
           labels:
             severity: warning
@@ -32,7 +32,7 @@ spec:
 
         - alert: HighCompletionLatencyP95
           expr: |
-            histogram_quantile(0.95, sum(rate(llm_model_completion_latency_seconds_bucket[5m])) by (le)) > {{ get $thresholds "completionLatencyP95Seconds" | default 30 }}
+            histogram_quantile(0.95, sum(rate(llm_model_completion_latency_seconds_bucket[5m])) by (le)) > {{ include "semantic-router.alertThreshold" (dict "thresholds" $thresholds "key" "completionLatencyP95Seconds" "default" 30) }}
           for: 10m
           labels:
             severity: warning
@@ -43,7 +43,7 @@ spec:
 
         - alert: HighFirstResponseObservationP95
           expr: |
-            histogram_quantile(0.95, sum(rate(llm_model_first_response_observation_seconds_bucket[5m])) by (le)) > {{ get $thresholds "firstResponseObservationP95Seconds" | default 5 }}
+            histogram_quantile(0.95, sum(rate(llm_model_first_response_observation_seconds_bucket[5m])) by (le)) > {{ include "semantic-router.alertThreshold" (dict "thresholds" $thresholds "key" "firstResponseObservationP95Seconds" "default" 5) }}
           for: 10m
           labels:
             severity: warning
@@ -53,7 +53,7 @@ spec:
 
         - alert: HighResponseDurationPerOutputTokenP95
           expr: |
-            histogram_quantile(0.95, sum(rate(llm_model_response_duration_per_output_token_seconds_bucket[5m])) by (le)) > {{ get $thresholds "responseDurationPerOutputTokenP95Seconds" | default 0.25 }}
+            histogram_quantile(0.95, sum(rate(llm_model_response_duration_per_output_token_seconds_bucket[5m])) by (le)) > {{ include "semantic-router.alertThreshold" (dict "thresholds" $thresholds "key" "responseDurationPerOutputTokenP95Seconds" "default" 0.25) }}
           for: 10m
           labels:
             severity: warning
@@ -63,7 +63,7 @@ spec:
 
         - alert: HighRoutingLatencyP95
           expr: |
-            histogram_quantile(0.95, sum(rate(llm_model_routing_latency_seconds_bucket[5m])) by (le)) > {{ get $thresholds "routingLatencyP95Seconds" | default 0.1 }}
+            histogram_quantile(0.95, sum(rate(llm_model_routing_latency_seconds_bucket[5m])) by (le)) > {{ include "semantic-router.alertThreshold" (dict "thresholds" $thresholds "key" "routingLatencyP95Seconds" "default" 0.1) }}
           for: 10m
           labels:
             severity: warning
@@ -73,7 +73,7 @@ spec:
 
         - alert: HighInflightRequests
           expr: |
-            sum(llm_model_inflight_requests) by (model) > {{ get $thresholds "inflightRequests" | default 50 }}
+            sum(llm_model_inflight_requests) by (model) > {{ include "semantic-router.alertThreshold" (dict "thresholds" $thresholds "key" "inflightRequests" "default" 50) }}
           for: 5m
           labels:
             severity: warning
@@ -87,7 +87,7 @@ spec:
               (sum(rate(llm_cache_plugin_hits_total[15m])) or 0 * sum(rate(llm_cache_plugin_misses_total[15m])))
               /
               ((sum(rate(llm_cache_plugin_hits_total[15m])) or 0 * sum(rate(llm_cache_plugin_misses_total[15m]))) + (sum(rate(llm_cache_plugin_misses_total[15m])) or 0 * sum(rate(llm_cache_plugin_hits_total[15m]))))
-            ) < {{ get $thresholds "cacheHitRate" | default 0.2 }}
+            ) < {{ include "semantic-router.alertThreshold" (dict "thresholds" $thresholds "key" "cacheHitRate" "default" 0.2) }}
             and
             ((sum(rate(llm_cache_plugin_hits_total[15m])) or 0 * sum(rate(llm_cache_plugin_misses_total[15m]))) + (sum(rate(llm_cache_plugin_misses_total[15m])) or 0 * sum(rate(llm_cache_plugin_hits_total[15m])))) > 0
           for: 15m

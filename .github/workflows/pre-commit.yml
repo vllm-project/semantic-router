@@ -100,6 +100,8 @@ jobs:
       # Verify committed references before website builds consume them.
       - name: Check Generated References
         run: make docs-generated-check docs-cli-test docs-community-test docs-i18n-shell-test docs-check-translation-coverage
+      - name: Lint Docs Content
+        run: make docs-content-lint DOCS_LINT_BASE_REF="$SOURCE_BASE_REF"
       - name: Check Changed Source
         run: BASE_REF="$SOURCE_BASE_REF" make check CI_STATIC_ONLY=true
       - name: Build Website
@@ -122,7 +124,7 @@ jobs:
           CHECK_WEBSITE: ${{ inputs.website }}
         run: |
           python3 -m pip install PyYAML==6.0.3
-          checks=(--check changed-source-format-lint --check generated-reference-contracts)
+          checks=(--check changed-source-format-lint --check generated-reference-contracts --check docs-content-lint)
           if [ "$CHECK_WEBSITE" = true ]; then checks+=(--check website-build); fi
           python3 tools/ci/workflow_evidence.py --verifications "$VERIFICATIONS" --id quality \
             "${checks[@]}" --output .agent-harness/quality-result.json

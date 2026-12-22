@@ -319,7 +319,7 @@ func (r *OpenAIRouter) performCacheLookup(
 		// The cache partition includes the selected backend, independently of
 		// the public entrypoint and any provider alias in the cached body.
 		r.startRouterReplay(ctx, ctx.CacheRequestModel, ctx.CacheSelectedModel, categoryName)
-		r.reportCacheHitTelemetry(ctx, cachedResponse, lookupDuration)
+		r.reportCacheHitTelemetry(ctx, cachedResponse)
 		logging.LogEvent("cache_hit", map[string]interface{}{
 			"request_id":     ctx.RequestID,
 			"model":          requestModel,
