@@ -1,3 +1,8 @@
+---
+title: Session identification
+description: How the Router identifies sessions, conversations and agents from request headers, and which identity session protection needs.
+---
+
 # Session identification
 
 Router Learning protection requires a stable, explicit session identity for
