@@ -185,6 +185,25 @@ def agy_argv(model: str) -> list[str]:
     ]
 
 
+def copilot_argv(model: str) -> list[str]:
+    """copilot in prompt mode with its JSON events, allowed to run only the
+    command, with no custom instructions, update check or question to you."""
+    return [
+        "copilot",
+        "-p",
+        PROMPT.format(tool="bash"),
+        "--model",
+        model,
+        "--allow-tool",
+        f"shell({COMMAND})",
+        "--output-format",
+        "json",
+        "--no-auto-update",
+        "--no-custom-instructions",
+        "--no-ask-user",
+    ]
+
+
 def run(
     harness: str,
     argv: list[str],
@@ -227,6 +246,7 @@ def run(
         "openclaw": _openclaw_rows,
         "deepseek-harness": _dsh_rows,
         "antigravity": _agy_rows,
+        "copilot-cli": _copilot_rows,
     }.get(harness, _codex_rows)
     login, tool = rows_of(events, token)
     if login.state == "failed" and not login.detail:
@@ -425,6 +445,12 @@ def _exit_row(name: str, events: list[dict], err: str, code: int, timed_out) -> 
         if e.get("event") == "result"
         and isinstance(e.get("result"), dict)
         and e["result"].get("status") != "SUCCESS"
+    ]
+    # Copilot CLI reports a failed model call as a session error
+    failures += [
+        (e.get("data") or {}).get("message") or "error"
+        for e in events
+        if e.get("type") == "session.error"
     ]
     # Pi ends a failed turn with an assistant message and exits 0
     ended = [
@@ -625,6 +651,46 @@ def _agy_rows(events: list[dict], token: str) -> tuple[Row, Row]:
     final = result.get("status") == "SUCCESS" and token in str(result.get("response"))
     output = (done[0].get("tool_info") or {}).get("output") if done else None
     return login, _tool_row(bool(runs), ran, final, output)
+
+
+def _copilot_rows(events: list[dict], token: str) -> tuple[Row, Row]:
+    """From copilot -p --output-format json: an assistant message, and the bash
+    call, its output and the message after it."""
+    data = [(e.get("type"), e.get("data") or {}) for e in events]
+    if not any(kind == "assistant.message" for kind, _ in data):
+        why = next(
+            (d.get("message") for kind, d in reversed(data) if kind == "session.error"),
+            "",
+        )
+        return Row("Login", "failed", why or ""), Row("Tool round trip", "not run")
+    login = Row("Login", "ok", "the gateway answered")
+    calls = {
+        d.get("toolCallId")
+        for kind, d in data
+        if kind == "tool.execution_start"
+        and d.get("toolName") == "bash"
+        and WORD in json.dumps(d.get("arguments"))
+    }
+    called = bool(calls)
+    done = [
+        (index, d)
+        for index, (kind, d) in enumerate(data)
+        if kind == "tool.execution_complete" and d.get("toolCallId") in calls
+    ]
+    ran = next(
+        (
+            i
+            for i, d in done
+            if d.get("success") and token in json.dumps(d.get("result"))
+        ),
+        None,
+    )
+    final = ran is not None and any(
+        index > ran and kind == "assistant.message" and token in str(d.get("content"))
+        for index, (kind, d) in enumerate(data)
+    )
+    output = (done[0][1].get("result") or {}).get("content") if done else None
+    return login, _tool_row(called, ran is not None, final, output)
 
 
 def _tool_row(called: bool, ran: bool, final: bool, output) -> Row:

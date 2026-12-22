@@ -21,6 +21,7 @@ from cli import harness_agy as ha
 from cli import harness_check as hk
 from cli import harness_connect as hc
 from cli import harness_dsh as hd
+from cli import harness_envfile as he
 from cli import harness_openclaw as hw
 from cli import harness_opencode as ho
 from cli import harness_pi as hp
@@ -804,8 +805,8 @@ def status(as_json):
 
     Read from the undo records beside Claude Code's settings (user and project),
     in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
-    configuration, each DeepSeek Harness profile and Antigravity's
-    configuration; the gateway gets one short request per connection.
+    configuration, each DeepSeek Harness profile, Antigravity's configuration
+    and Copilot CLI's home; the gateway gets one short request per connection.
     """
     env = dict(os.environ)
     cwd = Path.cwd()
@@ -822,6 +823,7 @@ def status(as_json):
         "deepseek-harness": sorted((hd.home(env) / "profiles").glob("*/"))
         or [hd.profile_dir(env, hd.DEFAULT_PROFILE)],
         "antigravity": [ha.config_path(env).parent],
+        "copilot-cli": [he.home(he.COPILOT, env)],
     }
     found = []
     for harness, listed in places.items():
@@ -902,6 +904,7 @@ def _connections(folder: Path, cwd: Path) -> list[dict]:
             + hw.connections(folder)
             + hd.connections(folder)
             + ha.connections(folder)
+            + he.connections(folder)
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise click.ClickException(
@@ -931,6 +934,7 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
         "openclaw": hw.FILE,
         "deepseek-harness": hd.FILE,
         "antigravity": ha.FILE,
+        "copilot-cli": he.FILE,
     }.get(harness)
     moved = [
         item["path"]
@@ -1013,6 +1017,7 @@ def _show_status(entry: dict) -> None:
         "openclaw": f"provider {hc.PROVIDER}",
         "deepseek-harness": f"profile {entry.get('profile')}",
         "antigravity": "gateway mode",
+        "copilot-cli": f"shell file {he.FILE}",
     }[harness]
     heading(f"{harness} ({where})")
     window = entry["context_window"]
