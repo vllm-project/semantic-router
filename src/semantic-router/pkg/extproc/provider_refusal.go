@@ -17,8 +17,9 @@ import (
 )
 
 // A provider can refuse to answer: Anthropic ends such a reply with
-// stop_reason refusal, OpenAI with finish_reason content_filter or a refusal
-// in place of the answer, and the codecs read both as StopContentFilter. The
+// stop_reason refusal and OpenAI with finish_reason content_filter, which the
+// codecs read as StopContentFilter, or OpenAI writes a refusal in place of the
+// answer, which they read as ContentRefusal, whatever the finish_reason. The
 // Router records each refusal, and under on_refusal: switch_vendor asks the
 // decision's next candidate from another vendor once in place of a refusal
 // the client has received nothing of: a buffered reply here, a stream that
@@ -283,7 +284,7 @@ func (r *OpenAIRouter) retryRefusedCandidate(
 // vendor (handOverAfterRefusal).
 func (r *OpenAIRouter) noteStreamedRefusal(ctx *RequestContext) {
 	state := ctx.SemanticStreamState
-	if state == nil || state.stop != llmprotocol.StopContentFilter || ctx.LooperRequest || ctx.Hop != nil {
+	if state == nil || ctx.LooperRequest || ctx.Hop != nil || !state.refused() {
 		return
 	}
 	if refusal := ctx.providerRefusal; refusal != nil && refusal.outcome != "" {
