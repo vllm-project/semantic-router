@@ -62,6 +62,7 @@ import celeris from '../assets/provider-logos/celeris.png'
 import compactifai from '../assets/provider-logos/compactifai.svg'
 import docker from '../assets/provider-logos/docker.png'
 import lemonade from '../assets/provider-logos/lemonade.png'
+import publicai from '../assets/provider-logos/publicai.png'
 import reflection from '../assets/provider-logos/reflection.svg'
 import reka from '../assets/provider-logos/reka.jpg'
 import sakana from '../assets/provider-logos/sakana.png'
@@ -117,6 +118,7 @@ export const modelProviderIconAssets: Record<string, string> = {
   openai,
   openrouter,
   perplexity,
+  publicai,
   qwen,
   reflection,
   reka,

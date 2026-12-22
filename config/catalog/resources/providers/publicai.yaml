@@ -15,7 +15,7 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:publicai
   monogram: PA
   monochrome: true
   featured: false

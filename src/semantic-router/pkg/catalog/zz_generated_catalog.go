@@ -199194,7 +199194,7 @@ const builtInCatalogJSON = `{
       "models": [],
       "presentation": {
         "featured": false,
-        "logo": "monogram",
+        "logo": "package:publicai",
         "monochrome": true,
         "monogram": "PA"
       },

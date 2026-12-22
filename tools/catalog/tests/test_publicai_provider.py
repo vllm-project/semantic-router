@@ -39,7 +39,7 @@ class PublicAIProviderTests(unittest.TestCase):
             provider["auth"],
             {"strategy": "bearer", "header": "Authorization", "prefix": "Bearer"},
         )
-        self.assertEqual(provider["presentation"]["logo"], "monogram")
+        self.assertEqual(provider["presentation"]["logo"], "package:publicai")
         self.assertFalse(provider["presentation"]["featured"])
         self.assertEqual(provider["conformance"]["status"], "unverified")
         self.assertEqual(provider["models"], [])
