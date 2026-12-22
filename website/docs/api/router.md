@@ -887,6 +887,13 @@ and costs stay absent; an explicitly reported or priced zero remains zero.
 Estimated usage is not used to calculate cache savings. Missing prices do not
 erase token evidence, and historical records are not repriced.
 
+Two Prometheus counters follow the same accounting, once per settled response.
+`llm_provider_cache_read_tokens_total{model}` adds `cache_read.tokens` when its
+provenance is `authoritative` or `derived`. `llm_provider_cache_responses_total{model,state}`
+counts each response under its `state`, so a response without usage counts as
+`unavailable` or `invalid` rather than as zero reads. A Router response-cache hit
+has no `provider_cache` and is counted by neither.
+
 With complete usage and configured prices:
 
 - `no_cache_cost` prices all input at the **selected model's standard input

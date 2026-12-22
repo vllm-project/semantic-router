@@ -272,6 +272,7 @@ func (r *OpenAIRouter) recordResponseCost(
 	replayUsage := r.buildReplayUsageCost(ctx, usage)
 	recordProviderCacheWriteMetrics(ctx.RequestModel, replayUsage)
 	ctx.reasoningTokens = usage.reasoningTokens
+	recordProviderCacheUsageMetrics(ctx, replayUsage)
 	eventFields := map[string]interface{}{
 		"request_id":            ctx.RequestID,
 		"model":                 ctx.RequestModel,
