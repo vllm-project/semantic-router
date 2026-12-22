@@ -175,6 +175,7 @@ FactCHD_dataset/
 *.safetensors
 
 .vllm-sr/
+.rsi/
 .vllm-sr-evaluation-staging/
 .codex-go-cache/
 .copilot-tmp/

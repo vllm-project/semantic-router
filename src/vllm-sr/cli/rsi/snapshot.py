@@ -1,0 +1,132 @@
+"""Snapshot and restore the incumbent RSI workspace."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+from cli.rsi.digest import SKIP_NAMES
+from cli.rsi.model.load import BINDING_NAME
+from cli.rsi.model.overlay import OVERLAY_DIR
+
+META_NAME = "snapshot.json"
+
+
+def snapshot_incumbent(
+    workdir: Path,
+    name: str,
+    intent: dict[str, Any],
+) -> str:
+    destination = workdir.expanduser().resolve() / "snapshots" / name
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    paths = intent.get("paths") or {}
+    config = Path(str(paths.get("config") or "config.yaml")).expanduser()
+    source = Path(str(paths.get("source_root") or ".")).expanduser()
+    _copy_file(config, destination / "config.yaml")
+    if source.is_dir():
+        _copy_tree(source, destination / "source")
+    binding = workdir / BINDING_NAME
+    if binding.is_file():
+        _copy_file(binding, destination / BINDING_NAME)
+    overlay = workdir / OVERLAY_DIR
+    if overlay.is_dir():
+        _copy_tree(overlay, destination / OVERLAY_DIR, follow_symlinks=True)
+    (destination / META_NAME).write_text(
+        json.dumps(
+            {
+                "config": str(config.resolve()),
+                "source_root": str(source.resolve()),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return str(destination)
+
+
+def restore_incumbent(workdir: Path, snapshot: str | Path) -> None:
+    root = Path(snapshot).expanduser().resolve()
+    meta_path = root / META_NAME
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"incumbent snapshot is missing: {root}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    config = Path(str(meta["config"]))
+    source = Path(str(meta["source_root"]))
+    saved_config = root / "config.yaml"
+    if saved_config.is_file():
+        _copy_file(saved_config, config)
+    saved_source = root / "source"
+    if saved_source.is_dir() and source.is_dir():
+        _restore_tree(saved_source, source)
+        if saved_config.is_file():
+            _copy_file(saved_config, config)
+    binding = workdir / BINDING_NAME
+    saved_binding = root / BINDING_NAME
+    if saved_binding.is_file():
+        _copy_file(saved_binding, binding)
+    elif binding.exists():
+        binding.unlink()
+    overlay = workdir / OVERLAY_DIR
+    saved_overlay = root / OVERLAY_DIR
+    if overlay.exists():
+        shutil.rmtree(overlay)
+    if saved_overlay.is_dir():
+        _copy_tree(saved_overlay, overlay, follow_symlinks=True)
+
+
+def _copy_file(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+
+
+def _copy_tree(
+    source: Path, destination: Path, *, follow_symlinks: bool = False
+) -> None:
+    if destination.exists():
+        shutil.rmtree(destination)
+    shutil.copytree(
+        source,
+        destination,
+        ignore=shutil.ignore_patterns(*SKIP_NAMES),
+        symlinks=not follow_symlinks,
+        dirs_exist_ok=False,
+    )
+
+
+def _restore_tree(snapshot: Path, destination: Path) -> None:
+    expected = {
+        path.relative_to(snapshot).as_posix()
+        for path in snapshot.rglob("*")
+        if path.is_file() or path.is_symlink()
+    }
+    for path in sorted(destination.rglob("*"), reverse=True):
+        if any(part in SKIP_NAMES for part in path.parts):
+            continue
+        relative = path.relative_to(destination).as_posix()
+        if relative in expected:
+            continue
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+        elif path.is_dir():
+            try:
+                path.rmdir()
+            except OSError:
+                pass
+    for path in snapshot.rglob("*"):
+        target = destination / path.relative_to(snapshot)
+        if path.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() or target.is_symlink():
+            target.unlink()
+        if path.is_symlink():
+            target.symlink_to(path.readlink())
+        else:
+            shutil.copy2(path, target)
