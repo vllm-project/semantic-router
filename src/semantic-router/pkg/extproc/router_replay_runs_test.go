@@ -140,19 +140,22 @@ func TestReplayRunReturnsTheAgentTree(t *testing.T) {
 	require.Equal(t, 400, replayAPIJSON(t, router, "/api/v1/observability/replays/run", &missing))
 }
 
+// replayRunsEver lists the runs of fixtures older than the default window.
+const replayRunsEver = routerReplayRunsPath + "?since=3650d"
+
 // The runs list holds one summary per session, latest activity first, and
 // pages them.
 func TestReplayRunsListsOneSummaryPerSession(t *testing.T) {
 	router, _ := newReplayRunRouter(t)
 	var runs routerreplay.RunListResponse
-	require.Equal(t, 200, replayAPIJSON(t, router, "/api/v1/observability/replays/runs", &runs))
+	require.Equal(t, 200, replayAPIJSON(t, router, replayRunsEver, &runs))
 	require.Equal(t, 2, runs.Total)
 	require.Equal(t, []string{"run-1", "run-2"}, []string{runs.Data[0].SessionID, runs.Data[1].SessionID})
 	require.Equal(t, 4, runs.Data[0].Calls)
 	require.Equal(t, "fix the build", runs.Data[0].Prompt)
 	require.Equal(t, routerreplay.RunStatusAnswered, runs.Data[0].Outcome.Status)
 
-	require.Equal(t, 200, replayAPIJSON(t, router, "/api/v1/observability/replays/runs?limit=1&offset=1", &runs))
+	require.Equal(t, 200, replayAPIJSON(t, router, replayRunsEver+"&limit=1&offset=1", &runs))
 	require.Equal(t, 1, runs.Count)
 	require.False(t, runs.HasMore)
 	require.Equal(t, "run-2", runs.Data[0].SessionID)
@@ -163,7 +166,7 @@ func TestReplayRunsListsOneSummaryPerSession(t *testing.T) {
 // protection reason and the reported outcome's text.
 func TestReplayRunRedactsWhatItsRecordsWould(t *testing.T) {
 	router, ids := newReplayRunRouter(t)
-	for _, path := range []string{"/api/v1/observability/replays/run?session_id=run-1", "/api/v1/observability/replays/runs"} {
+	for _, path := range []string{"/api/v1/observability/replays/run?session_id=run-1", replayRunsEver} {
 		response := router.handleRouterReplayAPI(context.Background(), "GET", path).GetImmediateResponse()
 		redacted, changed, err := redaction.RedactResponseBody(response.Body)
 		require.NoError(t, err)
@@ -234,13 +237,13 @@ func TestReplayRunTakesTheSessionName(t *testing.T) {
 	require.Empty(t, run.Calls[1].Markers, "a side request's model is not the one the agent switched from")
 
 	var runs routerreplay.RunListResponse
-	require.Equal(t, 200, replayAPIJSON(t, router, "/api/v1/observability/replays/runs", &runs))
+	require.Equal(t, 200, replayAPIJSON(t, router, replayRunsEver, &runs))
 	require.Equal(t, 1, runs.Total)
 	require.Equal(t, "cc-run", runs.Data[0].SessionID)
 	require.Equal(t, "Renamed by the user", runs.Data[0].Name)
 	require.Equal(t, "fix average", runs.Data[0].Prompt)
 
-	for _, path := range []string{"/api/v1/observability/replays/run?session_id=cc-run", "/api/v1/observability/replays/runs"} {
+	for _, path := range []string{"/api/v1/observability/replays/run?session_id=cc-run", replayRunsEver} {
 		response := router.handleRouterReplayAPI(context.Background(), "GET", path).GetImmediateResponse()
 		redacted, _, err := redaction.RedactResponseBody(response.Body)
 		require.NoError(t, err)

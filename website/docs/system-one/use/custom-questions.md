@@ -98,6 +98,15 @@ adds little latency to a request that already asks the built-in signals.
   does not when options are close: "Exporting data, reports or CSV files".
 - **Cover the space.** Give a `choice` an `other` option for everything else,
   so an unrelated request does not have to pick one of yours.
+- **Let the model say the state is not enough.** A `choice` picks one of its
+  options even when what it reads (`input.history`, `input.tool_results`,
+  `input.context`) does not hold the answer. Add an option for that case
+  beside `other`, such as `insufficient_evidence` described as "The provided
+  evidence is not sufficient to determine the answer.", and leave it out of
+  `labels`. A "none of the above" option is not a reliable substitute. The
+  new option also lowers the chosen option's probability on answerable
+  inputs, and the model picks it for some of them, so tune the `predicate`
+  with it in place.
 - **Say what the model reads.** A question about the conversation names it
   ("Has the user asked for the same fix more than once?") and reads it
   (`input.history` or `input.previous_turns`).

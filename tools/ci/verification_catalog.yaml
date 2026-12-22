@@ -327,6 +327,18 @@ verifications:
     workflow: .github/workflows/test-tools.yml
     target: test-bench-tools
     inventory: bench-research-tools-framework-discovery
+  recipes-site:
+    layer: product
+    execution: automatic
+    display_name: Recipes Site
+    activity: test
+    boundary: [unit, integration]
+    executor: tools
+    category: components
+    worker: router
+    workflow: .github/workflows/test-tools.yml
+    target: recipes-site-test
+    inventory: recipes-site-composed-config-matrix
 
   harness-tools:
     layer: source

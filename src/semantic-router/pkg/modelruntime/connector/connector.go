@@ -52,6 +52,13 @@ type Options struct {
 	// MaxInFlight, when positive, bounds this client's calls in flight; a call
 	// beyond it fails at once with ErrOverloaded.
 	MaxInFlight int
+	// MaxInFlightPerKey, when positive, bounds this client's calls in flight
+	// for one CallKey, hedges included; a call beyond it fails at once with
+	// ErrOverloaded.
+	MaxInFlightPerKey int
+	// CallKey names the credential a call is made with; calls with an empty
+	// key are not bounded per key.
+	CallKey func(context.Context) string
 	// Breaker refuses calls with ErrBreakerOpen after consecutive failures.
 	Breaker BreakerOptions
 }
@@ -80,6 +87,7 @@ type Client struct {
 	options   Options
 	http      *http.Client
 	inFlight  slots
+	perKey    *keyedSlots
 	breaker   *breaker
 }
 
@@ -118,6 +126,7 @@ func New(
 			CheckRedirect: rejectRedirect,
 		},
 		inFlight: newSlots(options.MaxInFlight),
+		perKey:   newKeyedSlots(options.MaxInFlightPerKey),
 		breaker:  newBreaker(options.Breaker),
 	}, nil
 }
@@ -256,11 +265,12 @@ func (c *Client) doRequest(ctx context.Context, operation Operation, request Req
 	if err != nil {
 		return Result{}, &Error{Kind: KindBreakerOpen, Operation: operation.Name, Cause: err}
 	}
-	if !c.inFlight.tryAcquire() {
+	key := c.callKey(ctx)
+	if !c.acquire(key) {
 		c.breaker.abandonProbe(probe)
 		return Result{}, &Error{Kind: KindOverloaded, Operation: operation.Name, Cause: ErrOverloaded}
 	}
-	defer c.inFlight.release()
+	defer c.release(key)
 	result, err := c.attempts(ctx, operation, request)
 	c.breaker.record(probe, countsAgainstBreaker(err))
 	return result, err

@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"sync"
 	"time"
@@ -11,7 +12,7 @@ import (
 )
 
 // ErrOverloaded marks a call refused because its deployment already has
-// Options.MaxInFlight calls in flight.
+// Options.MaxInFlight calls in flight, or its key Options.MaxInFlightPerKey.
 var ErrOverloaded = errors.New("deployment has its most calls in flight")
 
 // ErrBreakerOpen marks a call refused while its deployment's breaker is open.
@@ -29,7 +30,9 @@ const (
 )
 
 // BreakerOptions opens a deployment's breaker after Failures consecutive
-// failed calls; it refuses calls for Open, then lets one probe call through,
+// failed calls; it refuses calls for Open plus a random extra of up to half
+// of it, so replicas that opened together don't probe together, then lets one
+// probe call through,
 // closing on its success and opening again on its failure. Zero Failures turns
 // the breaker off.
 type BreakerOptions struct {
@@ -42,6 +45,7 @@ type breaker struct {
 	failures int
 	open     time.Duration
 	now      func() time.Time
+	jitter   func(max time.Duration) time.Duration
 
 	mu          sync.Mutex
 	consecutive int
@@ -57,7 +61,14 @@ func newBreaker(options BreakerOptions) *breaker {
 	if open <= 0 {
 		open = DefaultBreakerOpen
 	}
-	return &breaker{failures: options.Failures, open: open, now: time.Now}
+	return &breaker{failures: options.Failures, open: open, now: time.Now, jitter: randomUpTo}
+}
+
+func randomUpTo(max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	return rand.N(max + 1)
 }
 
 // admit reports whether a call may go out, and whether it is the probe of a
@@ -93,7 +104,7 @@ func (b *breaker) record(probe, failed bool) {
 	}
 	b.consecutive++
 	if b.consecutive >= b.failures {
-		b.openUntil = b.now().Add(b.open)
+		b.openUntil = b.now().Add(b.open + b.jitter(b.open/2))
 	}
 }
 
@@ -158,6 +169,70 @@ func (s slots) release() {
 	}
 }
 
+// keyedSlots bounds one client's calls in flight per key; nil is unbounded.
+type keyedSlots struct {
+	limit int
+	mu    sync.Mutex
+	held  map[string]int
+}
+
+func newKeyedSlots(n int) *keyedSlots {
+	if n <= 0 {
+		return nil
+	}
+	return &keyedSlots{limit: n, held: map[string]int{}}
+}
+
+func (k *keyedSlots) tryAcquire(key string) bool {
+	if k == nil || key == "" {
+		return true
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.held[key] >= k.limit {
+		return false
+	}
+	k.held[key]++
+	return true
+}
+
+func (k *keyedSlots) release(key string) {
+	if k == nil || key == "" {
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.held[key] <= 1 {
+		delete(k.held, key)
+		return
+	}
+	k.held[key]--
+}
+
+func (c *Client) callKey(ctx context.Context) string {
+	if c.perKey == nil || c.options.CallKey == nil {
+		return ""
+	}
+	return c.options.CallKey(ctx)
+}
+
+// acquire takes a slot of the deployment and one of the call's key.
+func (c *Client) acquire(key string) bool {
+	if !c.inFlight.tryAcquire() {
+		return false
+	}
+	if !c.perKey.tryAcquire(key) {
+		c.inFlight.release()
+		return false
+	}
+	return true
+}
+
+func (c *Client) release(key string) {
+	c.perKey.release(key)
+	c.inFlight.release()
+}
+
 // hedgedAttempt sends one attempt and, when it hasn't answered after
 // Options.HedgeAfter and a slot is free, a second one; the first success wins
 // and the other is cancelled. An attempt that fails before the hedge is sent
@@ -188,11 +263,11 @@ func (c *Client) hedgedAttempt(ctx context.Context, operation Operation, request
 	for {
 		select {
 		case <-timer.C:
-			if !hedged && c.inFlight.tryAcquire() {
+			if key := c.callKey(ctx); !hedged && c.acquire(key) {
 				hedged = true
 				pending++
 				metrics.RecordRemoteConnectorHedge(operation.Name)
-				send(c.inFlight.release)
+				send(func() { c.release(key) })
 			}
 		case o := <-outcomes:
 			pending--

@@ -174,7 +174,13 @@ def test_cluster_discovery_uses_ready_schedulable_nodes(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "devices,count", [(["rocm:0"] * 4, 1), (["rocm:0", "rocm:3"], 4)]
+    "devices,count",
+    [
+        (["rocm:0"] * 4, 1),
+        (["rocm:0", "rocm:3"], 4),
+        (["rocm:0,rocm:1"], 2),
+        (["rocm:2,rocm:3", "rocm:0,rocm:1"], 4),
+    ],
 )
 def test_kubernetes_allocates_devices_not_process_count(devices, count):
     document = {

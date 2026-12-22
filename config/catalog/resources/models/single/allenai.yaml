@@ -1,0 +1,90 @@
+- id: allenai/unified-io-2-l
+  display_name: Unified-IO 2 L
+  description: AllenAI Unified-IO 2 L omni-modal model covering vision, language, audio, and action.
+  kind: physical
+  publisher: Allen Institute for AI
+  presentation:
+    logo: package:qwen
+    monogram: U
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://arxiv.org/abs/2312.17172
+    license: Apache-2.0
+  family: unified-io-2
+  parameter_size: 1.1B
+  lifecycle: active
+  limits:
+    context_window_size: 8192
+    max_output_tokens: 2048
+  capabilities: [chat, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: Allen Institute for AI
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://arxiv.org/abs/2312.17172
+  tags: [open_weights, multimodal, omni-chat]
+  released_at: '2023-12-28'
+- id: allenai/unified-io-2-xl
+  display_name: Unified-IO 2 XL
+  description: AllenAI Unified-IO 2 XL omni-modal model covering vision, language, audio, and action.
+  kind: physical
+  publisher: Allen Institute for AI
+  presentation:
+    logo: package:qwen
+    monogram: U
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://arxiv.org/abs/2312.17172
+    license: Apache-2.0
+  family: unified-io-2
+  parameter_size: 3.2B
+  lifecycle: active
+  limits:
+    context_window_size: 8192
+    max_output_tokens: 2048
+  capabilities: [chat, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: Allen Institute for AI
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://arxiv.org/abs/2312.17172
+  tags: [open_weights, multimodal, omni-chat]
+  released_at: '2023-12-28'
+- id: allenai/unified-io-2-xxl
+  display_name: Unified-IO 2 XXL
+  description: AllenAI Unified-IO 2 XXL omni-modal model covering vision, language, audio, and action.
+  kind: physical
+  publisher: Allen Institute for AI
+  presentation:
+    logo: package:qwen
+    monogram: U
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://arxiv.org/abs/2312.17172
+    license: Apache-2.0
+  family: unified-io-2
+  parameter_size: 6.8B
+  lifecycle: active
+  limits:
+    context_window_size: 8192
+    max_output_tokens: 2048
+  capabilities: [chat, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: Allen Institute for AI
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://arxiv.org/abs/2312.17172
+  tags: [open_weights, multimodal, omni-chat]
+  released_at: '2023-12-28'

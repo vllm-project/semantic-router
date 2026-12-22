@@ -1,3 +1,8 @@
+---
+title: Domain Signal
+description: domains routes on the request's subject area, one of 14 that the decision model chooses.
+---
+
 # Domain Signal
 
 ## Overview

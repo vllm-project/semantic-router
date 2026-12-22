@@ -42,6 +42,10 @@ type failoverMove struct {
 	To     string `json:"to"`
 }
 
+// failoverNow is the failover's clock: when a vendor failed, and whether its
+// cool-down has ended.
+var failoverNow = time.Now
+
 func (r *OpenAIRouter) failoverPolicy() (config.SessionPolicy, bool) {
 	policy := r.Config.RouterLearning.Protection.EffectiveSessionPolicy()
 	return policy, policy.Enabled && policy.Failover
@@ -56,6 +60,16 @@ func (request *routingMemoryRequest) failoverTrace() *sessionFailoverTrace {
 		request.failover = &sessionFailoverTrace{}
 	}
 	return request.failover
+}
+
+// avoidedInRequest reports whether the request already started keeping the
+// session off vendor, which a second error of the same request does not
+// escalate.
+func (request *routingMemoryRequest) avoidedInRequest(vendor string) bool {
+	if request.failover == nil {
+		return false
+	}
+	return slices.ContainsFunc(request.failover.Avoided, func(avoid sessionpolicy.Avoid) bool { return avoid.Vendor == vendor })
 }
 
 // candidateVendor is a candidate's vendor for the failover: the publisher of
@@ -132,7 +146,7 @@ func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.Execu
 			break
 		}
 	}
-	now := time.Now()
+	now := failoverNow()
 	elsewhere, distance := make([]bool, len(refs)), make([]int, len(refs))
 	for index, ref := range refs {
 		vendor := r.candidateVendor(ctx, ref)
@@ -171,25 +185,27 @@ func (r *OpenAIRouter) nextFallbackCandidate(
 }
 
 // noteFailedVendor keeps the session off the vendor of each attempt of the
-// chain that answered a server error the fallback policy retries, for the
-// failover's cool-down. Each attempt is noted once.
+// chain that answered a server error the fallback policy retries. A vendor is
+// noted once a request: for the short cool-down after its first error, and
+// for the configured one when it already failed the session within the
+// failure window (sessionpolicy.Cooldown).
 func (r *OpenAIRouter) noteFailedVendor(ctx *RequestContext, record *fallback.ExecutionRecord) {
 	policy, on := r.failoverPolicy()
 	if !on || ctx.routingMemory == nil || policy.FailoverCooldown <= 0 || record == nil {
 		return
 	}
 	request := ctx.routingMemory
-	now := time.Now()
+	now := failoverNow()
 	noted := false
 	for _, attempt := range record.Attempts[min(request.failoverNoted, len(record.Attempts)):] {
 		vendor := attemptVendor(attempt)
-		if !serverError(attempt.StatusCode) || !attempt.Retryable || vendor == "" {
+		if !serverError(attempt.StatusCode) || !attempt.Retryable || vendor == "" || request.avoidedInRequest(vendor) {
 			continue
 		}
-		until := now.Add(policy.FailoverCooldown)
+		until := now.Add(sessionpolicy.Cooldown(policy.FailoverCooldown, request.memory.FailedWithin(vendor, now)))
 		request.memory.AvoidVendor(vendor, attempt.StatusCode, now, until)
 		trace := request.failoverTrace()
-		trace.Avoided = append(trace.Avoided, sessionpolicy.Avoid{Vendor: vendor, Until: until.Unix(), Status: attempt.StatusCode})
+		trace.Avoided = append(trace.Avoided, sessionpolicy.Avoid{Vendor: vendor, Until: until.Unix(), Status: attempt.StatusCode, At: now.Unix()})
 		noted = true
 	}
 	request.failoverNoted = len(record.Attempts)
@@ -208,7 +224,7 @@ func (r *OpenAIRouter) avoidFailedVendor(ctx *RequestContext, selected *config.M
 	if _, on := r.failoverPolicy(); !on {
 		return selected
 	}
-	now := time.Now()
+	now := failoverNow()
 	vendor := r.candidateVendor(ctx, *selected)
 	if !sessionAvoids(ctx, vendor, now) {
 		return selected
@@ -263,7 +279,7 @@ func (r *OpenAIRouter) heldModelCoolsDown(ctx *RequestContext, held config.Model
 	if _, on := r.failoverPolicy(); !on {
 		return false
 	}
-	return sessionAvoids(ctx, r.candidateVendor(ctx, held), time.Now())
+	return sessionAvoids(ctx, r.candidateVendor(ctx, held), failoverNow())
 }
 
 func abs(value int) int {

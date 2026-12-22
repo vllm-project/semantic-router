@@ -153,7 +153,7 @@ latency before rollout.
 
 Policy version 3.0 keeps the decision names above and sends content risks to the sensitive pool. Validate new assignments before
 publishing an upgrade; existing published versions remain unchanged. See the
-[MoM V1 Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/built-in/latest/mom-v1/README.md)
+[MoM V1 Model Card](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/built-in/latest/mom-v1/README.md)
 for the complete requirements and data-handling policy.
 
 ## When MoM is the wrong abstraction

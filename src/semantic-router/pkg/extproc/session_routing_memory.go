@@ -7,6 +7,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -43,6 +44,8 @@ type routingMemoryRequest struct {
 	signals *classification.SignalResults
 	facts   classification.ConversationFacts
 	decided bool
+	// unscored is why the policy last scored no action for the instruction.
+	unscored string
 	// failedOver is whether a fallback served the request, failover what the
 	// session's failover did in it, and failoverNoted how many of the
 	// fallback chain's attempts it has read.
@@ -53,8 +56,9 @@ type routingMemoryRequest struct {
 
 // openRoutingMemory reads the routing memory of the request's session, when
 // the session policy is on and the request has a protection key. A request
-// that continues a tool loop counts its turn's tool results; one that starts
-// an instruction gets the summary its systemone rules read.
+// that continues a tool loop counts its turn's tool results, as one that ends
+// with a turn the agent's harness wrote after an instruction does; one that
+// starts an instruction gets the summary its systemone rules read.
 func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConversationHistory, facts *classification.RequestFacts) {
 	if r == nil || r.Config == nil || ctx == nil || !r.Config.RouterLearning.Enabled {
 		return
@@ -72,17 +76,23 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 		return
 	}
 	request := &routingMemoryRequest{key: sessionMemoKey{id: identity.memoryKey}, policy: policy, memory: &sessionpolicy.Memory{}}
-	if entry, found := routerRoutingMemories.get(request.key, policy.TTL, time.Now()); found {
+	started := time.Now()
+	loaded := routerreplay.MemoryLoadMiss
+	if entry, found := routerRoutingMemories.getLatest(request.key, policy.TTL, started, laterRoutingMemory); found {
 		memory, err := sessionpolicy.Decode([]byte(entry.value))
+		loaded = routerreplay.MemoryLoadHit
 		if err != nil {
 			logging.Warnf("session routing memory: unreadable entry, starting anew: %v", err)
+			loaded = routerreplay.MemoryOutcomeError
 		}
 		request.memory = memory
 	}
+	ctx.timeStage(stageMemoryLoad, started, loaded)
+	request.memory.Bound(sessionpolicy.Limits{Records: policy.MaxInstructions, Segments: policy.MaxSegments, Warm: policy.MaxWarmModels})
 	secret, _ := stickyToolIdentitySecret()
 	request.hasher = sessionpolicy.NewOpenerHasher(secret, identity.memoryKey)
 	ctx.routingMemory = request
-	if !history.startsInstruction {
+	if !history.startsInstruction || (ctx.harnessTurn() && request.memory.Instructions > 0) {
 		request.memory.Observe(history.turn)
 		return
 	}
@@ -118,6 +128,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
 			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, FallbackCause: answers.fallbackCause,
 		})
+		trace.UnscoredReason = request.unscored
 		request.trace = &trace
 	}
 	if request.gate != nil && request.gate.Mode != "" {
@@ -144,32 +155,50 @@ func recordRoutingMemoryUsage(ctx *RequestContext, usage responseUsageMetrics, c
 		return
 	}
 	request := ctx.routingMemory
+	started := time.Now()
 	request.memory.Served(sessionpolicy.Usage{
-		At: time.Now(), Model: ctx.RequestModel, Effort: ctx.dispatchReasoningEffort,
+		At: started, Model: ctx.RequestModel, Effort: ctx.dispatchReasoningEffort,
 		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, OutputTokens: usage.completionTokens,
 		CostMicroUSD: int64(cost * 1e6), FailedOver: request.failedOver,
 	})
-	request.store()
+	ctx.timeStage(stageMemoryUpdate, started, request.store())
 }
 
-// store writes the memory back, unless another Router already stored one of
-// a later instruction: the last writer wins, and a late response of an
-// earlier instruction does not roll the session back.
-func (request *routingMemoryRequest) store() {
+// store writes the memory back, unless another Router already stored a later
+// one: the last writer wins, and a late write, such as a slow response's usage
+// after another Router served the next request, does not roll the session
+// back. This Router then keeps the later memory, so the session's next request
+// it serves reads that one. It returns how it went: stored, newer_kept or
+// error.
+func (request *routingMemoryRequest) store() string {
 	if shared, ok := sessiontelemetry.GetSessionMemo(routerRoutingMemories.name, request.key.shared(), request.policy.TTL); ok {
 		var entry sharedSessionMemo
 		if json.Unmarshal(shared, &entry) == nil {
-			if stored, err := sessionpolicy.Decode([]byte(entry.Value)); err == nil && stored.Instructions > request.memory.Instructions {
-				return
+			if stored, err := sessionpolicy.Decode([]byte(entry.Value)); err == nil && stored.Later(request.memory) {
+				routerRoutingMemories.putLocal(request.key, entry.Value, entry.Model, request.policy.TTL, time.Now())
+				return routerreplay.MemoryUpdateNewer
 			}
 		}
 	}
 	encoded, err := request.memory.Encode(request.policy.MaxBytes)
 	if err != nil {
 		logging.Warnf("session routing memory: not stored: %v", err)
-		return
+		return routerreplay.MemoryOutcomeError
 	}
 	routerRoutingMemories.put(request.key, string(encoded), "", request.policy.TTL, time.Now())
+	return routerreplay.MemoryUpdateStored
+}
+
+// laterRoutingMemory reports whether an encoded routing memory is a later
+// state of its session than another. One that does not decode is never the
+// later, and the other always is.
+func laterRoutingMemory(value, than string) bool {
+	memory, err := sessionpolicy.Decode([]byte(value))
+	if err != nil {
+		return false
+	}
+	other, err := sessionpolicy.Decode([]byte(than))
+	return err != nil || memory.Later(other)
 }
 
 // systemOneChoice is the answer of a choice rule: its most probable option,

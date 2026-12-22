@@ -3,7 +3,9 @@ package protocolcodec
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -248,10 +250,13 @@ func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, po
 		}
 		response.Alternatives = append(response.Alternatives, []llmprotocol.OutputItem{item})
 		var stop llmprotocol.StopReason
+		var sourceStop string
 		if choice.FinishReason != nil {
+			sourceStop = *choice.FinishReason
 			stop = decodeChatStop(*choice.FinishReason)
 		}
 		response.AlternativeStopReasons = append(response.AlternativeStopReasons, stop)
+		response.AlternativeSourceStopReasons = append(response.AlternativeSourceStopReasons, sourceStop)
 	}
 	return nil
 }
@@ -265,6 +270,13 @@ func decodeChatChoiceItem(choice chatChoiceWire, responseID string, policy llmpr
 		return llmprotocol.OutputItem{}, err
 	}
 	item := llmprotocol.OutputItem{ID: message.ID, Role: message.Role, Content: message.Content}
+	if len(item.Content) == 0 && choice.FinishReason != nil && isProviderChatFinishReason(*choice.FinishReason) {
+		// Provider stops such as abort, error, model_length, repetition, or
+		// insufficient_system_resource can terminate before any token is emitted
+		// with message.content set to null. Represent the empty assistant reply
+		// as an empty text block so buffered validation accepts it.
+		item.Content = []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: ""}}
+	}
 	if item.ID == "" && policy.MissingStableIDs == llmprotocol.MissingIDGenerateStable {
 		item.ID = llmprotocol.StableID("chat-response", responseID, fmt.Sprint(choice.Index))
 	}
@@ -367,7 +379,8 @@ func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope ll
 		return append([]byte(nil), envelope.Response...), nil, nil
 	}
 	var diagnostics llmprotocol.Diagnostics
-	if err := appendChatStopReasonDiagnostic(&diagnostics, response.StopReason, envelope.Format, policy); err != nil {
+	finishReason, err := resolveChatFinishReason(&diagnostics, response.StopReason, response.SourceStopReason, envelope.Format, policy)
+	if err != nil {
 		return nil, diagnostics, err
 	}
 	appendChatCacheCreationOmission(&diagnostics, policy, envelope.Format, response.Usage)
@@ -375,7 +388,7 @@ func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope ll
 	if !response.CreatedAt.IsZero() {
 		wire.Created = response.CreatedAt.Unix()
 	}
-	choices, err := encodeChatChoices(response)
+	choices, err := encodeChatChoices(response, finishReason, envelope.Format, policy, &diagnostics)
 	if err != nil {
 		return nil, diagnostics, err
 	}
@@ -383,6 +396,41 @@ func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope ll
 	wire.Usage = encodeChatUsage(response.Usage)
 	body, err := marshalWire(wire)
 	return body, diagnostics, err
+}
+
+func resolveChatFinishReason(
+	diagnostics *llmprotocol.Diagnostics,
+	stopReason llmprotocol.StopReason,
+	sourceStop string,
+	source llmprotocol.WireFormat,
+	policy llmprotocol.Policy,
+) (string, error) {
+	if preserved, ok := preservedChatSourceStop(source, stopReason, sourceStop); ok {
+		return preserved, nil
+	}
+	if err := appendChatStopReasonDiagnostic(diagnostics, stopReason, source, policy); err != nil {
+		return "", err
+	}
+	return encodeChatStop(stopReason), nil
+}
+
+// preservedChatSourceStop keeps a validated Chat provider finish_reason when
+// re-encoding a same-format Chat reply or stream so documented provider
+// extensions survive re-encoding (for example after stripping provider
+// decorations or rewriting the model) without failing as a lossy translation.
+// Cross-protocol translations keep strict neutral stop-reason handling.
+func preservedChatSourceStop(
+	source llmprotocol.WireFormat,
+	stopReason llmprotocol.StopReason,
+	sourceStop string,
+) (string, bool) {
+	if source != "" && source != llmprotocol.OpenAIChatV1 {
+		return "", false
+	}
+	if !isProviderChatFinishReason(sourceStop) || decodeChatStop(sourceStop) != stopReason {
+		return "", false
+	}
+	return sourceStop, true
 }
 
 func appendChatStopReasonDiagnostic(
@@ -405,27 +453,42 @@ func appendChatStopReasonDiagnostic(
 	}
 }
 
-func encodeChatChoices(response llmprotocol.Response) ([]chatChoiceWire, error) {
-	primary, err := encodeChatOutput(response.Output, 0, response.StopReason)
+func encodeChatChoices(
+	response llmprotocol.Response,
+	primaryFinishReason string,
+	source llmprotocol.WireFormat,
+	policy llmprotocol.Policy,
+	diagnostics *llmprotocol.Diagnostics,
+) ([]chatChoiceWire, error) {
+	primary, err := encodeChatOutput(response.Output, 0, primaryFinishReason)
 	if err != nil {
 		return nil, err
 	}
 	choices := []chatChoiceWire{primary}
 	for index, alternative := range response.Alternatives {
-		stop := response.StopReason
+		finishReason := primaryFinishReason
 		if index < len(response.AlternativeStopReasons) && response.AlternativeStopReasons[index] != "" {
-			stop = response.AlternativeStopReasons[index]
+			var altSourceStop string
+			if index < len(response.AlternativeSourceStopReasons) {
+				altSourceStop = response.AlternativeSourceStopReasons[index]
+			}
+			finishReason, err = resolveChatFinishReason(
+				diagnostics, response.AlternativeStopReasons[index], altSourceStop, source, policy,
+			)
+			if err != nil {
+				return nil, err
+			}
 		}
-		choice, err := encodeChatOutput(alternative, index+1, stop)
-		if err != nil {
-			return nil, err
+		choice, choiceErr := encodeChatOutput(alternative, index+1, finishReason)
+		if choiceErr != nil {
+			return nil, choiceErr
 		}
 		choices = append(choices, choice)
 	}
 	return choices, nil
 }
 
-func encodeChatOutput(items []llmprotocol.OutputItem, index int, stop llmprotocol.StopReason) (chatChoiceWire, error) {
+func encodeChatOutput(items []llmprotocol.OutputItem, index int, finishReason string) (chatChoiceWire, error) {
 	combined := llmprotocol.Message{Role: llmprotocol.RoleAssistant}
 	for _, item := range items {
 		if item.Role != "" {
@@ -433,6 +496,7 @@ func encodeChatOutput(items []llmprotocol.OutputItem, index int, stop llmprotoco
 		}
 		combined.Content = append(combined.Content, item.Content...)
 	}
+	combined.Content = joinChatResponseText(combined.Content)
 	message, err := encodeChatMessage(combined)
 	if err != nil {
 		return chatChoiceWire{}, err
@@ -442,8 +506,45 @@ func encodeChatOutput(items []llmprotocol.OutputItem, index int, stop llmprotoco
 		// to say, is an empty assistant message, as OpenAI sends one.
 		message.Content = json.RawMessage(`""`)
 	}
-	reason := encodeChatStop(stop)
+	reason := finishReason
 	return chatChoiceWire{Index: index, Message: message, FinishReason: &reason}, nil
+}
+
+// joinChatResponseText gives a reply in several text blocks, such as a
+// Messages answer in two text blocks or a Responses answer in two message
+// items, the one string a Chat Completions message carries: the text a
+// streamed reply's deltas add up to. A request message may hold an array of
+// text parts; a response message may not, and the Chat decoder refuses one.
+// Citations move with their text: their offsets count code points from the
+// start of the joined string.
+func joinChatResponseText(contents []llmprotocol.Content) []llmprotocol.Content {
+	joined := make([]llmprotocol.Content, 0, len(contents))
+	first := -1
+	var text strings.Builder
+	var length int64
+	var citations []llmprotocol.Citation
+	for _, content := range contents {
+		if content.Kind != llmprotocol.ContentText {
+			joined = append(joined, content)
+			continue
+		}
+		if first < 0 {
+			first = len(joined)
+			joined = append(joined, content)
+		}
+		for _, citation := range content.Citations {
+			citation.StartIndex += length
+			citation.EndIndex += length
+			citations = append(citations, citation)
+		}
+		text.WriteString(content.Text)
+		length += int64(utf8.RuneCountInString(content.Text))
+	}
+	if first >= 0 {
+		joined[first].Text = text.String()
+		joined[first].Citations = citations
+	}
+	return joined
 }
 
 func encodeChatUsage(usage llmprotocol.Usage) *chatUsageWire {
@@ -488,6 +589,10 @@ func decodeChatStop(reason string) llmprotocol.StopReason {
 		return llmprotocol.StopEndTurn
 	case "length":
 		return llmprotocol.StopMaxTokens
+	case "model_length":
+		return llmprotocol.StopContextWindow
+	case "abort":
+		return llmprotocol.StopCanceled
 	case "tool_calls", "function_call":
 		return llmprotocol.StopToolCall
 	case "content_filter":

@@ -3,6 +3,7 @@ package llmprotocol
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -393,6 +394,27 @@ func TestValidateRequestRejectsInvalidRoleToolAndBoundedFields(t *testing.T) {
 				t.Fatalf("invalid request was accepted: %+v", request)
 			}
 		})
+	}
+}
+
+func TestValidateRequestNamesTheToolCountAndLimit(t *testing.T) {
+	limits := DefaultPolicy().Limits
+	request := validSemanticRequest()
+	tool := request.Tools[0]
+	request.Tools = nil
+	for index := range limits.Tools + 1 {
+		tool.Name = fmt.Sprintf("tool_%d", index)
+		request.Tools = append(request.Tools, tool)
+	}
+	err := ValidateRequest(request, limits)
+	var protocolError *ProtocolError
+	if !errors.As(err, &protocolError) || protocolError.Code != "tools_limit" ||
+		protocolError.Message != fmt.Sprintf("tool limit exceeded: the request declares %d tools, and the Router accepts at most %d", MaxRequestTools+1, MaxRequestTools) {
+		t.Fatalf("refusal = %v", err)
+	}
+	request.Tools = request.Tools[:limits.Tools]
+	if err := ValidateRequest(request, limits); err != nil {
+		t.Fatalf("a request with %d tools was refused: %v", limits.Tools, err)
 	}
 }
 

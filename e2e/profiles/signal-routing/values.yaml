@@ -19,7 +19,7 @@ config:
             weight: 1
   # One recipe per signal, each behind its own entrypoint, so the signals'
   # decisions never compete for priority (#3178) and one deployment serves all
-  # nine cases.
+  # ten cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -42,6 +42,8 @@ config:
       recipe: safety
     - model_names: [vllm-sr/text-state]
       recipe: text_state
+    - model_names: [vllm-sr/agent]
+      recipe: agent
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -465,6 +467,67 @@ config:
               use_reasoning: false
         - name: default-route
           description: Fallback route for new tasks.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    # A heuristic signal: the agent rules read the harness headers a case
+    # sends, so no System One deployment answers them. No case matches more
+    # than one rule.
+    - name: agent
+      signals:
+        agent:
+          - name: explore_subagent
+            description: A Claude Code Explore subagent.
+            role: subagent
+            harness: claude_code
+            types: [Explore]
+          - name: codex_review
+            description: A Codex review child thread.
+            harness: codex
+            types: [review]
+          - name: housekeeping
+            description: A compaction or auxiliary side request.
+            request_classes: [compaction, auxiliary]
+      decisions:
+        - name: explore_subagent_routing
+          description: Route Claude Code Explore subagents.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: agent
+                name: explore_subagent
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: codex_review_routing
+          description: Route Codex review children.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: agent
+                name: codex_review
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: housekeeping_routing
+          description: Route compactions and auxiliary side requests.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: agent
+                name: housekeeping
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests matching no agent rule.
           priority: 10
           rules:
             operator: AND

@@ -12,7 +12,8 @@ import (
 
 // A fallback that answers names the model that failed and its status: in
 // x-vsr-warnings to every client and in x-vsr-trace to a caller allowed it,
-// beside the model that answered.
+// beside the model that answered. A chain whose models all failed names each
+// in x-vsr-warnings.
 func TestAFallbackNamesTheModelThatFailed(t *testing.T) {
 	h := newServedModelHarness(t, withDebugHeaders)
 	answer := h.send(t, "/v1/chat/completions", chatBody("FAILOVER question", ""), routing.HeaderField{Name: headers.VSRDebug, Value: "true"})
@@ -30,7 +31,7 @@ func TestAFallbackNamesTheModelThatFailed(t *testing.T) {
 	failed := h.send(t, "/v1/chat/completions", chatBody("ALLFAIL question", ""))
 	require.Equal(t, http.StatusServiceUnavailable, failed.status)
 	require.Equal(t, []string{"fail-model", "fail-model"}, failed.called)
-	require.Empty(t, failed.header.Get(headers.VSRWarnings), "no fallback answered a chain whose models all failed")
+	require.Equal(t, `fallback;model="fail-model";status=503, fallback;model="fail-msg";status=503`, failed.header.Get(headers.VSRWarnings))
 }
 
 // An upstream error whose body the client's protocol cannot carry, such as

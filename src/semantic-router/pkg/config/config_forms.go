@@ -38,6 +38,10 @@ const (
 	// CodeRetryOnWithoutCount warns of a provider model that names retry
 	// conditions and no retry count, which turns its default retries off.
 	CodeRetryOnWithoutCount = "retry_on_without_count"
+	// CodePromptCacheNotMessages warns of a provider model with automatic
+	// prompt-cache breakpoints that the Router reaches over an API other than
+	// Anthropic Messages, so none are ever added.
+	CodePromptCacheNotMessages = "prompt_cache_not_messages"
 )
 
 // LocatedError is a one-line load error that names its own place in the

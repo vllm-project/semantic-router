@@ -117,6 +117,7 @@ func TestNativeFallbackRecordsSuccessOnlyAfterAcceptingTheBody(t *testing.T) {
 func TestNativeFallbackSuccessLeavesThePrimaryBreakerOpen(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.CircuitBreaker.ConsecutiveFailures = 1
+	policy.CircuitBreaker.MinDistinctSessions = 1
 	session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
 	ctx := session.ctx
 	_, err := session.router.prepareProviderDispatch(ctx.SemanticRequest, "model-primary", "", false, ctx)

@@ -25,6 +25,48 @@ func TestPostgresReplayWhereParameters(t *testing.T) {
 	}
 }
 
+// The routing-memory scan filters its window on the indexed timestamp in SQL
+// and selects only the session policy's utility trace.
+func TestPostgresRoutingMemoryQueryWindow(t *testing.T) {
+	since := time.Date(2026, 12, 13, 2, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	query, args := postgresRoutingMemoryQuery("replay", QueryFilters{HasSession: true, Since: since})
+	for _, expression := range []string{"FROM replay WHERE", "COALESCE(session_id, '') <> ''", "timestamp >= $1", "session_policy->'utility'"} {
+		if !strings.Contains(query, expression) {
+			t.Fatalf("missing %s in %s", expression, query)
+		}
+	}
+	if strings.Contains(query, "currency, session_policy,") {
+		t.Fatalf("the scan selects the whole session policy: %s", query)
+	}
+	if !reflect.DeepEqual(args, []interface{}{since.UTC()}) {
+		t.Fatalf("args = %#v, want the window's start in UTC", args)
+	}
+}
+
+// The runs list's scan filters its window on the indexed timestamp in SQL and
+// reads neither the provider cache nor the session policy; the metadata scan
+// keeps both, in the same place, so one row decoder reads either.
+func TestPostgresRunListQueryWindow(t *testing.T) {
+	since := time.Date(2026, 12, 14, 2, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	filters := QueryFilters{HasSession: true, Since: since}
+	runs, args := postgresMetadataQuery("replay", filters, true)
+	for _, expression := range []string{"FROM replay WHERE", "COALESCE(session_id, '') <> ''", "timestamp >= $1", "baseline_model,\n\t\tNULL::jsonb, timestamp", "''),\n\t\tNULL::jsonb, cached_prompt_tokens"} {
+		if !strings.Contains(runs, expression) {
+			t.Fatalf("missing %q in %s", expression, runs)
+		}
+	}
+	if strings.Contains(runs, "provider_cache") || strings.Contains(runs, "session_policy") {
+		t.Fatalf("the runs scan reads the provider cache or the session policy: %s", runs)
+	}
+	if !reflect.DeepEqual(args, []interface{}{since.UTC()}) {
+		t.Fatalf("args = %#v, want the window's start in UTC", args)
+	}
+	metadata, _ := postgresMetadataQuery("replay", filters, false)
+	if strings.Count(metadata, ",") != strings.Count(runs, ",") || !strings.Contains(metadata, "provider_cache, timestamp") || !strings.Contains(metadata, "session_policy, cached_prompt_tokens") {
+		t.Fatalf("the metadata scan's columns moved: %s", metadata)
+	}
+}
+
 // has_session keeps the records with a session id, with no parameter.
 func TestPostgresReplayWhereHasSession(t *testing.T) {
 	where, args := postgresReplayWhere(QueryFilters{HasSession: true})
@@ -34,12 +76,33 @@ func TestPostgresReplayWhereHasSession(t *testing.T) {
 }
 
 // The run projection keeps every column of a full record, in order, but
-// reads the bodies, prompt and tool definitions as empty and each tool step
+// reads the bodies, prompt and tool definitions as empty, the documents the
+// run doesn't read as NULL, the route diagnostics narrowed, and each tool step
 // without its payload.
 func TestPostgresRunColumnsLeaveTheBodiesOut(t *testing.T) {
 	run := postgresRunSelectColumns()
-	if got := strings.Count(run, "''"); got != 4 {
-		t.Fatalf("run projection blanks %d text columns, want 4", got)
+	columns := postgresTopLevelColumns(run)
+	names := strings.Split(postgresRecordSelectColumns, ",")
+	if len(columns) != len(names) {
+		t.Fatalf("run projection has %d columns, want %d", len(columns), len(names))
+	}
+	for index, raw := range names {
+		name, column := strings.TrimSpace(raw), strings.TrimSpace(columns[index])
+		switch name {
+		case "request_body", "response_body", "prompt", "tool_definitions":
+			if column != "''" {
+				t.Fatalf("run projection reads %s as %s, want ''", name, column)
+			}
+		case "projection_trace", "projections", "projection_scores", "signal_confidences", "signal_values", "session_policy",
+			"learning", "hallucination_spans", "hallucination_span_details", "provider_cache":
+			if column != "NULL" {
+				t.Fatalf("run projection reads %s as %s, want NULL", name, column)
+			}
+		case "route_diagnostics":
+			if !strings.Contains(column, "'looper'") || !strings.Contains(column, "'session_action'") || strings.Contains(column, "'learning'") {
+				t.Fatalf("run projection reads the route diagnostics as %s", column)
+			}
+		}
 	}
 	for _, key := range []string{"'type'", "'source'", "'tool_name'", "'tool_call_id'", "'status'", "WITH ORDINALITY"} {
 		if !strings.Contains(run, key) {
@@ -54,6 +117,28 @@ func TestPostgresRunColumnsLeaveTheBodiesOut(t *testing.T) {
 	if strings.Contains(postgresSummarySelectColumns(), "tool_call_id") {
 		t.Fatal("the list projection changed: it keeps tool names only")
 	}
+}
+
+// postgresTopLevelColumns splits a projection at the commas outside
+// parentheses and quotes.
+func postgresTopLevelColumns(projection string) []string {
+	var columns []string
+	depth, quoted, start := 0, false, 0
+	for index, char := range projection {
+		switch {
+		case char == '\'':
+			quoted = !quoted
+		case quoted:
+		case char == '(':
+			depth++
+		case char == ')':
+			depth--
+		case char == ',' && depth == 0:
+			columns = append(columns, projection[start:index])
+			start = index + 1
+		}
+	}
+	return append(columns, projection[start:])
 }
 
 // A harness filter matches the harness in a record's routing metadata, each

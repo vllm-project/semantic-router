@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 阅读报告和 Dashboard
+description: 阅读 sr-bench 的报告、分数和配对比较，使用 Dashboard 的评测页面，并恢复未完成的工作。
 translation:
   source_commit: "31fa0fdab6787b3b149894db259af13c8ce42f5a"
   source_file: "docs/benchmarking/sr-bench/results.md"

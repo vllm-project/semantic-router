@@ -69,14 +69,17 @@ type SessionFreshGate struct {
 }
 
 // SessionFailoverConfig is a session's failover after a vendor's server
-// error: the request's fallback tries the candidates on other vendors first,
+// error: the routed model is retried once when it failed before any answer
+// byte, the request's fallback tries the candidates on other vendors first,
 // nearest in rung to the step that failed, and the session keeps off the
 // vendor for a cool-down. A model's vendor is its primary backend. Unlike
 // the policy's observe mode, it routes.
 type SessionFailoverConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty"`
-	// CooldownSeconds is how long the session keeps off the vendor (default
-	// 600); 0 orders the request's fallback and keeps the session on.
+	// CooldownSeconds is how long the session keeps off a vendor that failed
+	// it again within ten minutes (default 600); after a first error it keeps
+	// off for at most a minute. 0 orders the request's fallback and keeps
+	// the session on.
 	CooldownSeconds *int `yaml:"cooldown_seconds,omitempty" jsonschema:"minimum=0,maximum=86400"`
 }
 
@@ -114,6 +117,14 @@ type SessionMemoryConfig struct {
 	// OpenerExcerptBytes caps the part of a task's opening instruction a
 	// summary quotes for one call (default 120).
 	OpenerExcerptBytes *int `yaml:"opener_excerpt_bytes,omitempty" jsonschema:"minimum=16,maximum=400"`
+	// MaxInstructions is how many of the session's latest instructions the
+	// memory keeps a record of (default 16), MaxSegments how many tasks
+	// (default 8) and MaxWarmModels how many models it remembers a warm
+	// prompt cache on (default 8). MaxBytes must grow with them: 4096 bytes
+	// per 16 instructions, 8 tasks and 8 models.
+	MaxInstructions *int `yaml:"max_instructions,omitempty" jsonschema:"minimum=4,maximum=64"`
+	MaxSegments     *int `yaml:"max_segments,omitempty" jsonschema:"minimum=2,maximum=32"`
+	MaxWarmModels   *int `yaml:"max_warm_models,omitempty" jsonschema:"minimum=1,maximum=16"`
 }
 
 // SessionPolicyQuestions names the systemone rules the memory reads, by name.
@@ -175,6 +186,9 @@ type SessionPolicy struct {
 	TTL             time.Duration
 	MaxBytes        int
 	ExcerptBytes    int
+	MaxInstructions int
+	MaxSegments     int
+	MaxWarmModels   int
 	Continuity      string
 	Feedback        string
 	Role            string
@@ -207,6 +221,7 @@ type SessionPolicy struct {
 func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	policy := SessionPolicy{
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
+		MaxInstructions: 16, MaxSegments: 8, MaxWarmModels: 8,
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace", TaskType: "task_type",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
 		ReaskCue: "reask_cue", FasterCue: "faster_cue", DeeperCue: "deeper_cue",
@@ -228,6 +243,15 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	}
 	if cfg.Memory.OpenerExcerptBytes != nil {
 		policy.ExcerptBytes = *cfg.Memory.OpenerExcerptBytes
+	}
+	if cfg.Memory.MaxInstructions != nil {
+		policy.MaxInstructions = *cfg.Memory.MaxInstructions
+	}
+	if cfg.Memory.MaxSegments != nil {
+		policy.MaxSegments = *cfg.Memory.MaxSegments
+	}
+	if cfg.Memory.MaxWarmModels != nil {
+		policy.MaxWarmModels = *cfg.Memory.MaxWarmModels
 	}
 	policy.CalibrationID, policy.PriorsFile = strings.TrimSpace(cfg.CalibrationID), strings.TrimSpace(cfg.PriorsFile)
 	if cfg.Priors != nil {

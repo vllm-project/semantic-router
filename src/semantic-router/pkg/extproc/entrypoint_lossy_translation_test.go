@@ -125,6 +125,26 @@ func TestResponsesDeferredToolsFollowTheEntrypoint(t *testing.T) {
 	}
 }
 
+// Codex declares OpenAI's hosted web search on every call unless web search
+// is off. Through an entrypoint that accepts tools.web_search, the call
+// reaches the backend without it and with every function tool; through one
+// that does not, it is refused, naming the setting.
+func TestWebSearchToolFollowsTheEntrypoint(t *testing.T) {
+	router := twoHarnessRouter(t, "[]", "", "    allow_lossy_translation: [tools.web_search]")
+	body := `{"model":%q,"input":"What changed in the latest kernel?","tool_choice":"auto","tools":[` +
+		`{"type":"function","name":"exec_command","parameters":{"type":"object"}},{"type":"web_search","external_web_access":false}]}`
+	send := func(model string) *ext_proc.ProcessingResponse {
+		return sendRequest(t, router, "/v1/responses", fmt.Sprintf(body, model), &RequestContext{Headers: map[string]string{}})
+	}
+
+	reply := send("vllm-sr/codex")
+	require.Nil(t, reply.GetImmediateResponse(), "the entrypoint that accepts the loss refused it: %s", reply.GetImmediateResponse().GetBody())
+	sent := dispatchedBody(t, reply)
+	require.NotContains(t, sent, "web_search")
+	require.Contains(t, sent, "exec_command")
+	requireRefused(t, send("vllm-sr/claude-code"), "tools.web_search in global.router.allow_lossy_translation")
+}
+
 // Losses checked after routing follow the entrypoint too: signed thinking
 // reaches a Chat backend without its signature only through the entrypoint
 // that accepts reasoning.signature.

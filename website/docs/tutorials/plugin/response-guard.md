@@ -1,3 +1,8 @@
+---
+title: Response Guard
+description: response_guard is a route-local plugin that blocks or annotates the model's answer on the signals it is checked with.
+---
+
 # Response Guard
 
 ## Overview
@@ -21,13 +26,13 @@ decision's rules do, and applies its action when its condition holds.
 Routing picks a model before it answers, so a decision cannot act on what the
 model said. `response_guard` is the step after the answer: it reads the
 response-stage signals over the answer and the request-stage ones over the
-request, and refuses, flags or passes the answer accordingly. From the primary
-answer it reads assistant text, refusals, and the name and arguments of each
-function or custom tool call sent to the client. Reasoning and user-facing
+request, and refuses, flags or passes the answer accordingly. From each choice
+of the answer it reads assistant text, refusals, and the name and arguments of
+each function or custom tool call sent to the client. Reasoning and user-facing
 reasoning summaries stay outside that projection.
 
-Other client-visible output, such as generated images, audio, files, and
-provider server-tool blocks, counts as unread. A response-stage rule with
+Other client-visible output in a choice, such as generated images, audio,
+files, and provider server-tool blocks, counts as unread. A response-stage rule with
 `coverage: full` follows its `on_unscanned` policy when the readable text
 leaves the rule undecided. A detected jailbreak or unsupported claim in
 that text still matches. Jailbreak and safety rules with `best_effort`
@@ -92,8 +97,13 @@ recipes:
 
 Rules are read in order, and the first rule that blocks ends the read. A
 response-stage signal is evaluated only when a rule reaches it, and once per
-answer however many rules read it. A request for a concrete model bypasses the
-recipe's signals, so it runs no guard, not even one in `global.plugins`.
+answer however many rules read it. An answer with several choices (Chat `n`
+above 1, or a `ratings` decision) is read choice by choice, so the signals are
+evaluated once per choice: the first choice a rule blocks refuses them all,
+and every choice's warnings and notes apply to the whole answer. Router Replay
+marks an outcome on a later choice with its `choice` index. A request for a
+concrete model bypasses the recipe's signals, so it runs no guard, not even one
+in `global.plugins`.
 
 The warning codes a rule adds are `hallucination` (`unverified_factual` when
 the answer could not be checked), `response_jailbreak`, and `response_guard`
@@ -219,8 +229,8 @@ and `details: true`, the router delivers the warning in `x-vsr-warnings` and
 skips the cache write.
 
 Changing the guard or upgrading its evaluation starts the decision's cache fresh.
-This applies to changes in tool-call argument inspection and coverage of
-assistant output and grounding. After changing a signal the guard reads, such
+This applies to changes in tool-call argument inspection, per-choice assistant
+output coverage, and grounding coverage. After changing a signal the guard reads, such
 as a jailbreak rule's `predicate`, set a new `revision.policy_revision` in the
 decision's `response_cache` configuration.
 See [With a response guard](./response-cache.md#with-a-response-guard).

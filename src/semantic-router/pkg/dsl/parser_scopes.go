@@ -3,6 +3,8 @@ package dsl
 import (
 	"fmt"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 func applyRawRouting(prog *Program, raw *rawRoutingDecl) []error {
@@ -70,6 +72,25 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 		}
 	}
 	var errs []error
+	var authSeen bool
+	for _, field := range raw.Fields {
+		switch field.Key {
+		case "api", "model_names", "recipe", "default", "review_model", "memory_model", "allow_lossy_translation", "reasoning_effort_policy":
+		case "client_auth":
+			if authSeen {
+				errs = append(errs, fmt.Errorf("%s: ENTRYPOINT client_auth is declared more than once", decl.Pos))
+				continue
+			}
+			authSeen = true
+			policy, err := parseEntrypointClientAuth(field.Value)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: ENTRYPOINT %w", decl.Pos, err))
+			}
+			decl.ClientAuth = policy
+		default:
+			errs = append(errs, fmt.Errorf("%s: unknown ENTRYPOINT field %q", decl.Pos, field.Key))
+		}
+	}
 	if len(decl.ModelNames) == 0 {
 		errs = append(errs, fmt.Errorf("%s: ENTRYPOINT requires a non-empty model_names array", decl.Pos))
 	}
@@ -77,6 +98,27 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 		errs = append(errs, fmt.Errorf("%s: ENTRYPOINT requires recipe", decl.Pos))
 	}
 	return decl, errs
+}
+
+func parseEntrypointClientAuth(value *Val) (*config.EntrypointClientAuth, error) {
+	if value == nil || value.Object == nil || len(value.Object.Fields) != 2 {
+		return nil, fmt.Errorf("client_auth must contain type and api_key_envs")
+	}
+	fields := entriesToMap(value.Object.Fields)
+	policyType, typeOK := getStringField(fields, "type")
+	array, arrayOK := fields["api_key_envs"].(ArrayValue)
+	if !typeOK || !arrayOK {
+		return nil, fmt.Errorf("client_auth requires a type and an array of environment variable names")
+	}
+	names, _ := getStringArrayField(fields, "api_key_envs")
+	if len(names) != len(array.Items) {
+		return nil, fmt.Errorf("client_auth.api_key_envs entries must be strings")
+	}
+	policy := &config.EntrypointClientAuth{Type: config.ClientAuthType(policyType), APIKeyEnvs: names}
+	if err := policy.Validate("client_auth"); err != nil {
+		return nil, err
+	}
+	return policy, nil
 }
 
 func rawToRecipe(raw *rawRecipeDecl) (*RecipeDecl, []error) {

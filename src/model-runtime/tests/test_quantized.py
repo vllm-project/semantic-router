@@ -77,22 +77,25 @@ def test_packed_weights_unpack_to_the_values_they_hold(symmetric):
     assert torch.equal(layer.unpacked(torch.bfloat16), want)
 
 
+@pytest.mark.parametrize(
+    ("fixture", "expected_layers"),
+    [("d3_text_package", 4 * 3 + 3 * 3 + 4), ("d3_turbo_package", 8 * 3 + 6 * 3 + 8)],
+    ids=["d3", "turbo"],
+)
 @pytest.mark.parametrize("symmetric", [True, False])
 def test_an_int4_package_answers_as_its_dequantized_weights_do(
-    tmp_path, d3_text_package, symmetric
+    tmp_path, request, fixture, expected_layers, symmetric
 ):
-    packed = write_quantized_fixture(
-        d3_text_package, tmp_path / "int4", symmetric=symmetric
-    )
+    source = request.getfixturevalue(fixture)
+    packed = write_quantized_fixture(source, tmp_path / "int4", symmetric=symmetric)
     plain = write_quantized_fixture(
-        d3_text_package, tmp_path / "plain", symmetric=symmetric, dequantized=True
+        source, tmp_path / "plain", symmetric=symmetric, dequantized=True
     )
     # W4A16: the packed weights multiply BF16 activations, as the plain package's do at bfloat16.
     got, (layers, parameters, size) = answers(packed, "bfloat16")
     want, (plain_layers, plain_parameters, plain_size) = answers(plain, "bfloat16")
     assert got == want
-    # MLPs in all four layers, GDN projections in three, attention in one
-    assert (layers, plain_layers) == (4 * 3 + 3 * 3 + 4, 0)
+    assert (layers, plain_layers) == (expected_layers, 0)
     assert parameters == plain_parameters
     assert size < plain_size
 

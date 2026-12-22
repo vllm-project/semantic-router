@@ -17,7 +17,7 @@ const apiObservabilityRoutingMemoryPath = apiObservabilityPath + "/routing-memor
 func apiRouterRoutingMemoryRoutes() []apiRoute {
 	policy := routePolicy{Permission: PermReplayRead, Sensitivity: SensitivityReplay}
 	window := []OpenAPIParameter{
-		queryParameter("since", "Keep the records at or after this RFC 3339 time.", "string"),
+		queryParameter("since", "Keep the records of a window back from now (24h, 90m, 7d) or at or after an RFC 3339 time; the list and the fleet default to 24h.", "string"),
 		queryParameter("recipe", "Keep one recipe's sessions.", "string"),
 		queryParameter("harness", "Keep the sessions of the harnesses listed, comma-separated.", "string"),
 	}
@@ -39,15 +39,15 @@ func apiRouterRoutingMemoryRoutes() []apiRoute {
 				queryParameter("limit", "Sessions per page, at most 200.", "integer"),
 				queryParameter("cursor", "The next_cursor of the previous page.", "string")),
 			jsonResponse[routerreplay.RoutingMemorySessionList](http.StatusOK, "Routing memory sessions"),
-			http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		route(apiObservabilityRoutingMemoryPath+"/sessions/{ref}", "Read one session's turns, tasks and moves as the session policy saw them",
 			window, jsonResponse[routerreplay.RoutingMemorySessionView](http.StatusOK, "Routing memory session"),
-			http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		route(apiObservabilityRoutingMemoryPath+"/fleet", "Aggregate the window's sessions: stickiness, switching and answer calibration",
 			append(append([]OpenAPIParameter(nil), window...),
 				queryParameter("group_by", "Group switching by harness (the default) or recipe.", "string", "harness", "recipe")),
 			jsonResponse[routerreplay.RoutingMemoryFleetView](http.StatusOK, "Routing memory fleet view"),
-			http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError),
+			http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		route(apiObservabilityRoutingMemoryPath+"/mock", "A deterministic synthetic session list, session and fleet view, for building and testing clients",
 			nil, jsonResponse[routerreplay.RoutingMemoryMock](http.StatusOK, "Routing memory sample"),
 			http.StatusNotFound),

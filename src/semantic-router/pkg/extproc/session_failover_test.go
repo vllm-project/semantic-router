@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -234,7 +235,9 @@ func TestAnAttemptCountsTheCardThatServedIt(t *testing.T) {
 		session := &routingSession{router: router, ctx: ctx, clientHeader: routing.Header{
 			{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}, {Name: "content-type", Value: "application/json"},
 		}}
-		_, err := session.Fallback().Next(context.Background(), routing.Outcome{Route: "shared", Status: http.StatusServiceUnavailable, Duration: time.Millisecond})
+		_, err := session.Fallback().Next(context.Background(), routing.Outcome{
+			Route: "shared", Status: http.StatusServiceUnavailable, Body: []byte(`{"error":{"message":"overloaded"}}`), Duration: time.Millisecond,
+		})
 		require.NoError(t, err, "publishers %v", publishers)
 
 		failed, other := "Publisher of base-b", "Publisher of base-a"
@@ -249,5 +252,13 @@ func TestAnAttemptCountsTheCardThatServedIt(t *testing.T) {
 		require.Equal(t, "base-a", router.avoidFailedVendor(ctx, &selected, ctx.VSREligibleModelRefs).Model, "publishers %v", publishers)
 		require.True(t, router.heldModelCoolsDown(ctx, ctx.VSREligibleModelRefs[0]), "publishers %v", publishers)
 		require.False(t, router.heldModelCoolsDown(ctx, ctx.VSREligibleModelRefs[1]), "publishers %v", publishers)
+
+		attempt, err := json.Marshal(ctx.FallbackRecord.Attempts[0])
+		require.NoError(t, err)
+		if publishers {
+			require.Contains(t, string(attempt), `"publisher":"Publisher of base-b"`, "Replay's execution record names the attempt's publisher")
+		} else {
+			require.NotContains(t, string(attempt), `"publisher"`)
+		}
 	}
 }

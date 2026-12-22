@@ -1,5 +1,6 @@
 ---
 title: Prepare reusable tasks and targets
+description: Prepare frozen sr-bench tasks, and choose the targets an evaluation runs them against.
 ---
 
 # Prepare reusable tasks and targets

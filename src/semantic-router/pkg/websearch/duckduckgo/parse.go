@@ -33,7 +33,7 @@ func parseResults(page string, maxResults int, logf func(string, ...any)) []Resu
 		snippetMatches = snippetAltPattern.FindAllStringSubmatch(page, -1)
 	}
 
-	for i := 0; i < len(linkMatches) && i < maxResults; i++ {
+	for i := 0; i < len(linkMatches) && len(results) < maxResults; i++ {
 		if len(linkMatches[i]) < 3 {
 			continue
 		}
@@ -77,8 +77,11 @@ func parseSimpleResults(page string, maxResults int) []Result {
 
 	blocks := strings.Split(page, "result__body")
 	for i, block := range blocks {
-		if i == 0 || i > maxResults {
+		if i == 0 {
 			continue
+		}
+		if len(results) >= maxResults {
+			break
 		}
 
 		urlMatch := uddgPattern.FindStringSubmatch(block)

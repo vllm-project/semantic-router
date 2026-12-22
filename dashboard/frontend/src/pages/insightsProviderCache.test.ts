@@ -9,8 +9,8 @@ const accounting: ProviderCacheAccounting = {
   cache_read: { tokens: 10, provenance: 'authoritative', cost: 0.00001 },
   cache_write: { tokens: 80, provenance: 'authoritative', cost: 0.00052 },
   output: { tokens: 2, provenance: 'authoritative', cost: 0.00002 },
-  cache_write_5m: { tokens: 30, provenance: 'authoritative' },
-  cache_write_1h: { tokens: 50, provenance: 'authoritative' },
+  cache_write_5m: { tokens: 30, provenance: 'authoritative', cost: 0.00012 },
+  cache_write_1h: { tokens: 50, provenance: 'authoritative', cost: 0.0004 },
   no_cache_cost: 0.00022,
   cache_savings: -0.00035,
 }
@@ -33,12 +33,34 @@ describe('provider prompt-cache accounting', () => {
       expect.arrayContaining([
         { label: 'Uncached input tokens', value: '10 (derived)' },
         { label: 'Cache write cost', value: '$0.0005' },
+        { label: '5m cache write cost', value: '$0.0001' },
+        { label: '1h cache write cost', value: '$0.0004' },
         { label: '1h cache write tokens', value: '50 (authoritative)' },
         { label: 'Same-model no-cache cost', value: '$0.0002' },
         { label: 'Provider cache savings', value: '-$0.0004' },
         { label: 'Difference vs reference model', value: '$0.0020' },
       ]),
     )
+  })
+
+  it('keeps free, unpriced and unreported writes distinct', () => {
+    const fields = buildProviderCacheSection({
+      ...record,
+      provider_cache: {
+        ...accounting,
+        state: 'partial',
+        cache_write_5m: { tokens: 30, provenance: 'authoritative', cost: 0 },
+        cache_write_1h: { tokens: 50, provenance: 'authoritative' },
+      },
+    }).fields
+    expect(fields).toContainEqual({ label: '5m cache write cost', value: '$0.0000' })
+    expect(fields).toContainEqual({ label: '1h cache write cost', value: '—' })
+
+    const aggregate = buildProviderCacheSection({
+      ...record,
+      provider_cache: { ...accounting, cache_write_5m: unknown, cache_write_1h: unknown },
+    })
+    expect(aggregate.fields.some(({ label }) => /^(5m|1h) cache write/.test(label))).toBe(false)
   })
 
   it('distinguishes missing usage from authoritative zero', () => {

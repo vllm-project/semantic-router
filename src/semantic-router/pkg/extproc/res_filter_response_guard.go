@@ -30,6 +30,9 @@ type responseConditions interface {
 type responseGuardRun struct {
 	conditions responseConditions
 	rules      []responseGuardRuleRun
+	// alternatives are the runs over the answer's other choices, which a Chat
+	// client receives too, up to the first one the guard blocked.
+	alternatives []*responseGuardRun
 	// bodyNoteCodes are the warnings encoded in the response body available
 	// to the cache. A cache hit cannot replay header-only warnings.
 	bodyNoteCodes []string
@@ -52,11 +55,10 @@ type responseGuardRuleRun struct {
 
 // runResponseGuard reads the response_guard rules of the plugins the request
 // runs over answer, in order, until one blocks, and returns nil when it runs
-// no guard. answerIncomplete marks an answer that also carried output that is
-// not text, such as a generated image, which answer leaves out: a rule that
-// must read the whole answer resolves it as its on_unscanned says. Without
-// the recipe's classifier no rule can be read, so every rule is unknown.
-func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, answerIncomplete bool) *responseGuardRun {
+// no guard. It reads each choice's readable output and its coverage in order,
+// stopping at the first choice a rule blocks. Without the recipe's classifier
+// every rule is unknown.
+func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, response *llmprotocol.Response) *responseGuardRun {
 	if ctx == nil {
 		return nil
 	}
@@ -64,10 +66,35 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, answ
 	if guard == nil {
 		return nil
 	}
+	run := r.readResponseGuard(ctx, guard, response)
+	if response != nil {
+		for _, alternative := range response.Alternatives {
+			if run.blocking() != nil {
+				break
+			}
+			choice := &llmprotocol.Response{Output: alternative}
+			run.alternatives = append(run.alternatives, r.readResponseGuard(ctx, guard, choice))
+		}
+	}
+	metrics.RecordPluginExecution(config.DecisionPluginResponseGuard, requestDecisionStateKey(ctx), run.outcome(), 0)
+	if slices.ContainsFunc(run.choiceRules(), func(rule responseGuardRuleRun) bool { return rule.state == decision.RuleUnknown }) {
+		metrics.RecordPluginError(config.DecisionPluginResponseGuard, "signal_unavailable")
+	}
+	traceResponseGuard(ctx, run.outcome())
+	if observed := run.observed(); observed != nil {
+		observeSignalDeployments(ctx.RequestSpan, observed.Deployments)
+	}
+	return run
+}
+
+// readResponseGuard reads guard's rules over one answer, in order, until one
+// blocks.
+func (r *OpenAIRouter) readResponseGuard(ctx *RequestContext, guard *config.ResponseGuardPluginConfig, answer *llmprotocol.Response) *responseGuardRun {
 	run := &responseGuardRun{}
 	classifier := r.classifierForRequest(ctx)
 	if classifier != nil {
-		run.conditions = classifier.NewResponseConditions(selectionRequestContext(ctx), ctx.RoutedSignals, ctx.responseInput(answer, answerIncomplete))
+		input := ctx.responseInput(answer.AssistantText(nil), answer.AssistantTextIncomplete())
+		run.conditions = classifier.NewResponseConditions(selectionRequestContext(ctx), ctx.RoutedSignals, input)
 	}
 	cfg := classifierConfig(classifier)
 	if cfg == nil {
@@ -92,14 +119,6 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, answ
 		if ruleRun.action == config.ResponseGuardBlock {
 			break
 		}
-	}
-	metrics.RecordPluginExecution(config.DecisionPluginResponseGuard, requestDecisionStateKey(ctx), run.outcome(), 0)
-	if slices.ContainsFunc(run.rules, func(rule responseGuardRuleRun) bool { return rule.state == decision.RuleUnknown }) {
-		metrics.RecordPluginError(config.DecisionPluginResponseGuard, "signal_unavailable")
-	}
-	traceResponseGuard(ctx, run.outcome())
-	if observed := run.observed(); observed != nil {
-		observeSignalDeployments(ctx.RequestSpan, observed.Deployments)
 	}
 	return run
 }
@@ -215,14 +234,28 @@ func ruleOutcomeName(state decision.RuleState) string {
 	return "not_matched"
 }
 
+// choiceRules are the rule outcomes over every choice the guard read: the
+// answer's, then each alternative's.
+func (run *responseGuardRun) choiceRules() []responseGuardRuleRun {
+	if len(run.alternatives) == 0 {
+		return run.rules
+	}
+	rules := slices.Clone(run.rules)
+	for _, alternative := range run.alternatives {
+		rules = append(rules, alternative.rules...)
+	}
+	return rules
+}
+
 // blocking is the rule that blocks the answer, or nil.
 func (run *responseGuardRun) blocking() *responseGuardRuleRun {
 	if run == nil {
 		return nil
 	}
-	for i := range run.rules {
-		if run.rules[i].action == config.ResponseGuardBlock {
-			return &run.rules[i]
+	rules := run.choiceRules()
+	for i := range rules {
+		if rules[i].action == config.ResponseGuardBlock {
+			return &rules[i]
 		}
 	}
 	return nil
@@ -234,7 +267,7 @@ func (run *responseGuardRun) warnings() []string {
 	if run == nil {
 		return nil
 	}
-	for _, rule := range run.rules {
+	for _, rule := range run.choiceRules() {
 		if rule.action != config.ResponseGuardAnnotate {
 			continue
 		}
@@ -253,7 +286,7 @@ func (run *responseGuardRun) notedCodes() []string {
 	if run == nil {
 		return nil
 	}
-	for _, rule := range run.rules {
+	for _, rule := range run.choiceRules() {
 		if rule.action != config.ResponseGuardAnnotate || !rule.details {
 			continue
 		}
@@ -358,11 +391,7 @@ func (run *responseGuardRun) prependNotes(response *llmprotocol.Response) (chang
 	if len(codes) == 0 || response == nil {
 		return false, nil
 	}
-	notes := make([]string, len(codes))
-	for i, code := range codes {
-		notes[i] = run.responseGuardNote(code)
-	}
-	prefix := strings.Join(notes, "\n\n")
+	prefix := run.notePrefix()
 	changed = prependSemanticOutputText(response.Output, prefix)
 	if changed {
 		primaryCodes = codes
@@ -374,6 +403,16 @@ func (run *responseGuardRun) prependNotes(response *llmprotocol.Response) (chang
 		response.Generation++
 	}
 	return changed, primaryCodes
+}
+
+// notePrefix is the text the notes add at the head of each choice, or "".
+func (run *responseGuardRun) notePrefix() string {
+	codes := run.notedCodes()
+	notes := make([]string, len(codes))
+	for i, code := range codes {
+		notes[i] = run.responseGuardNote(code)
+	}
+	return strings.Join(notes, "\n\n")
 }
 
 // traceResponseGuard records on the request span what became of the answer

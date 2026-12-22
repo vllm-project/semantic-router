@@ -122,6 +122,10 @@ func (c *call) respond(r *run, resp *http.Response, head []byte) *Response {
 	r.served = true
 	body := newStream(r, resp.Body, head, c.policy.Timeouts.Idle)
 	c.served = body
+	refused := false
+	if c.req.Refusal != nil && streamsAnswer(resp) {
+		_, refused = c.req.Refusal(head)
+	}
 	return &Response{
 		StatusCode:   resp.StatusCode,
 		Header:       resp.Header,
@@ -131,6 +135,7 @@ func (c *call) respond(r *run, resp *http.Response, head []byte) *Response {
 		DefaultRoute: c.defaultRoute,
 		Endpoint:     r.ep.spec,
 		Attempts:     c.attempts,
+		Refused:      refused,
 	}
 }
 
@@ -201,6 +206,9 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 		if err == nil && c.req.Started != nil && streamsAnswer(resp) {
 			head, err = readUntilStarted(resp.Body, head, c.req.Started)
 		}
+	}
+	if err == nil && c.req.Refusal != nil && streamsAnswer(resp) {
+		head, err = readUntilSettled(resp.Body, head, c.req.Refusal)
 	}
 	r.timers.stop()
 	if err == nil && r.ctx.Err() != nil {
@@ -303,6 +311,27 @@ func streamsAnswer(resp *http.Response) bool {
 func readUntilStarted(body io.Reader, head []byte, started func([]byte) bool) ([]byte, error) {
 	buf := make([]byte, firstChunkSize)
 	for !started(head) && len(head) < startedHeadLimit {
+		n, err := body.Read(buf)
+		head = append(head, buf[:n]...)
+		if errors.Is(err, io.EOF) {
+			return head, nil
+		}
+		if err != nil {
+			return head, err
+		}
+	}
+	return head, nil
+}
+
+// readUntilSettled reads on from head until refusal reports it settled, the
+// body ends or head reaches startedHeadLimit, so a stream refused before any
+// of its answer is whole in head before the response commits.
+func readUntilSettled(body io.Reader, head []byte, refusal func([]byte) (bool, bool)) ([]byte, error) {
+	buf := make([]byte, firstChunkSize)
+	for len(head) < startedHeadLimit {
+		if settled, _ := refusal(head); settled {
+			return head, nil
+		}
 		n, err := body.Read(buf)
 		head = append(head, buf[:n]...)
 		if errors.Is(err, io.EOF) {

@@ -80,16 +80,25 @@ func (r *OpenAIRouter) admitProviderBody(body []byte, request *llmprotocol.Reque
 	if err != nil {
 		return body, result, nil
 	}
-	if result, err = r.admitFinalRequest(result, &projected, ctx); err != nil {
+	requested := projected.Sampling.MaxOutputTokens
+	if result, err = r.admitFinalRequest(result, &projected, dispatch.targetFormat, ctx); err != nil {
 		return nil, result, err
+	}
+	if fitted := projected.Sampling.MaxOutputTokens; fitted != requested {
+		if body, err = fitBodyOutputLimit(body, &projected); err != nil {
+			return nil, result, err
+		}
+		reportFittedOutputLimit(ctx, dispatch.targetFormat, model, *requested, *fitted)
 	}
 	return body, result, nil
 }
 
 // admitFinalRequest checks a request in its target format against
-// result.Model's window: its input must fit beside its output reserve.
-// Preview runs it on the decoded request (evalFinalAdmission).
-func (r *OpenAIRouter) admitFinalRequest(result dispatchAdmission, projected *llmprotocol.Request, ctx *RequestContext) (dispatchAdmission, error) {
+// result.Model's window: its input must fit beside its output reserve. On a
+// request it admits by its count, it lowers an output limit the window cannot
+// hold beside the input (fitCountedOutputLimit). Preview runs it on the
+// decoded request (evalFinalAdmission).
+func (r *OpenAIRouter) admitFinalRequest(result dispatchAdmission, projected *llmprotocol.Request, format llmprotocol.WireFormat, ctx *RequestContext) (dispatchAdmission, error) {
 	model, window := result.Model, result.ContextWindow
 	reserve, reserveSource := requestOutputReserve(projected)
 	available := window - reserve
@@ -137,6 +146,10 @@ func (r *OpenAIRouter) admitFinalRequest(result dispatchAdmission, projected *ll
 	result.Source, result.Verdict, result.PromptTokens = string(tokenizer.kind), verdict.String(), count
 	if verdict == contextExceeds {
 		return result, overflowBudgetError(fmt.Sprintf("The final request counts about %d input tokens with %d reserved for output in a %d-token context window", count, reserve, window))
+	}
+	if cfg == nil && r.fitCountedOutputLimit(projected, format, window, count) {
+		fitted := int(*projected.Sampling.MaxOutputTokens)
+		result.ReservedOutputTokens = &fitted
 	}
 	if result.ReservedOutputTokens == nil {
 		result.Verdict = "unknown"

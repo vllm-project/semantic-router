@@ -120,8 +120,8 @@ ingress or port-forwarded gateway. It is not the Router management API used by
 
 The CLI reads canonical v0.3 YAML with
 `version/listeners/providers/routing/global`. Author a file directly, start
-from a [maintained Recipe](../../config/recipes/README.md), or fork a bundled
-virtual model.
+from a [routing recipe](../../recipes/README.md) (`vllm-sr serve --recipe <id>`
+or `vllm-sr recipe export <id>`), or fork a bundled virtual model.
 
 ```bash
 vllm-sr config validate --config config.yaml

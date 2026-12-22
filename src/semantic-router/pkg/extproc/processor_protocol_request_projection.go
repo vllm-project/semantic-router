@@ -48,7 +48,11 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
 	projected, storeDiagnostics := r.projectUnstoredRequest(ctx, projected, target)
 	projected, capabilityDiagnostics := r.projectUnsupportedCapabilities(projected, model, target)
-	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(projected, model, target)
+	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(ctx, projected, model, target)
+	if err != nil {
+		return projected, nil, err
+	}
+	projected, customToolDiagnostics, err := r.projectCustomToolsForBackend(ctx, projected, target)
 	if err != nil {
 		return projected, nil, err
 	}
@@ -59,7 +63,30 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected = r.projectReasoningSigners(ctx, projected, model)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		otherDiagnostics), err
+		customToolDiagnostics, otherDiagnostics), err
+}
+
+// projectCustomToolsForBackend sends a Messages backend each custom tool as a
+// function with one string input (llmprotocol.ProjectCustomToolsAsFunctions),
+// and the calls it makes back to the client as custom calls
+// (requestCustomTools). A grammar, which Messages cannot enforce, goes only
+// where the operator accepts tools.custom.format; elsewhere the request is
+// refused, naming that setting.
+func (r *OpenAIRouter) projectCustomToolsForBackend(
+	ctx *RequestContext,
+	request llmprotocol.Request,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
+	if target != llmprotocol.AnthropicMessagesV1 {
+		return request, nil, nil
+	}
+	field := llmprotocol.LossyFieldCustomToolFormat
+	if llmprotocol.CustomToolGrammars(request.Tools) > 0 && !slices.Contains(r.acceptedLosses(ctx), field) {
+		return request, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "lossy_translation",
+			"translation would lose "+field+llmprotocol.OptInHint(field), nil)
+	}
+	projected, diagnostics := llmprotocol.ProjectCustomToolsAsFunctions(request, target)
+	return projected, diagnostics, nil
 }
 
 // projectSamplingForFormat sends a backend the request without the optional

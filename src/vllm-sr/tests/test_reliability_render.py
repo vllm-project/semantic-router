@@ -227,7 +227,7 @@ providers:
       reliability:
         retry_count: 2
         retry_on: 5xx,retriable-status-codes
-        connect_timeout: 3s
+        connect_timeout: "+3s"
         total_timeout: 2m
         idle_timeout: 45s
         per_try_timeout: 20s
@@ -324,6 +324,8 @@ def test_retry_on_takes_the_names_envoy_documents():
         ("30s", "30s"),
         ("25ms", "0.025s"),
         ("1m30s", "90s"),
+        ("+1m30s", "90s"),
+        ("+0", "0s"),
         ("1.5s", "1.5s"),
         ("2h", "7200s"),
         ("0s", "0s"),
@@ -333,7 +335,9 @@ def test_durations_render_in_envoys_seconds_form(go, envoy):
     assert envoy_duration(go) == envoy
 
 
-@pytest.mark.parametrize("value", ["30", "s", "1x", "1m 30s", ""])
+@pytest.mark.parametrize(
+    "value", ["30", "s", "1x", "1m 30s", "", "+", "++3s", "1m+30s", "+ 3s"]
+)
 def test_durations_reject_what_go_rejects(value):
     with pytest.raises(ValueError):
         parse_duration(value)

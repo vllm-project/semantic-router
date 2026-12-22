@@ -192,3 +192,23 @@ func TestARequestWithoutASessionKeepsNoMemory(t *testing.T) {
 	turn := routeAgentTurn(t, router, "", []map[string]any{agentUserText("Plan a TTL cache module.")})
 	require.Nil(t, turn.ctx.routingMemory)
 }
+
+// The memory keeps the instructions and tasks its config sets, not the
+// default capacities.
+func TestTheMemoryKeepsTheConfiguredLimits(t *testing.T) {
+	script := [][2]string{{"new", "neutral"}, {"continues", "neutral"}, {"new", "neutral"}, {"continues", "neutral"}, {"new", "neutral"}, {"continues", "neutral"}}
+	router, _ := sessionMemoryRouter(t, "{enabled: true, memory: {max_instructions: 4, max_segments: 2, max_warm_models: 2}}", script...)
+	session := t.Name()
+	var messages []map[string]any
+	var last agentTurn
+	for index := range script {
+		messages = append(messages, agentUserText(fmt.Sprintf("Step %d of the job.", index+1)))
+		last = answered(t, router, session, messages, 30000+index*1000, 29000)
+		messages = append(messages, agentAssistantText(fmt.Sprintf("Done with step %d.", index+1)))
+	}
+	memory := storedRoutingMemory(t, last)
+	require.Equal(t, len(script), memory.Instructions)
+	require.Len(t, memory.Records, 4, "the memory keeps the latest max_instructions records")
+	require.LessOrEqual(t, len(memory.Segments), 2, "and at most max_segments tasks")
+	require.Equal(t, len(script), memory.Records[3].I, "the latest instruction is kept")
+}

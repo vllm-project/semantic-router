@@ -26,10 +26,48 @@
         }
       }
     },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "observability": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "grafana": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Deploy the bundled Grafana. Set its login under the top-level grafana values."
+                },
+                "adminUser": {
+                  "type": "string",
+                  "description": "Removed and never used. Only the old default (admin) is accepted, so --reuse-values upgrades keep working. Use grafana.adminUser."
+                },
+                "adminPassword": {
+                  "type": "string",
+                  "description": "Removed and never used. Only the old default (admin) is accepted, so --reuse-values upgrades keep working. Use grafana.adminPassword."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "replicaCount": {
       "type": "integer",
       "minimum": 0,
       "description": "Number of Semantic Router pod replicas when autoscaling is disabled."
+    },
+    "strategy": {
+      "type": "object",
+      "description": "Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod claim, or a ReadWriteOnce one on a single replica, uses Recreate and anything else the default rolling update.",
+      "properties": {
+        "type": {"type": "string", "enum": ["Recreate", "RollingUpdate"]},
+        "rollingUpdate": {"type": ["object", "null"]}
+      }
     },
     "gateway": {
       "type": "object",
@@ -260,6 +298,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "liveReload": {
+          "type": "boolean",
+          "description": "Mount the config ConfigMap as a directory the kubelet refreshes in place, so a saved config activates without a rollout."
+        },
         "applyValuesRevision": {
           "type": "string",
           "description": "Change this revision to apply chart config values once on upgrade; the same revision preserves later runtime edits."

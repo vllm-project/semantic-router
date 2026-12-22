@@ -85,12 +85,12 @@ become knobs come back as handoffs).
 ## Cold start
 
 No recipe exists yet? Two paths start one. Without any dataset, `recipe-lab
-draft` derives a two-backend Speed recipe from declared provider cards
+draft` binds a routing recipe's model groups to declared provider cards
 (static validation only - gateway behavior and task quality stay unmeasured).
 With one labeled MCQ dataset, the measured chain generates candidates: the
-template path observes template lanes (`observe-lanes`), profiles them
-(`profile --lanes`) and compiles capability-aware bindings through the real
-`recipe builtin init` (`bindings`); the legacy 14-domain path stays behind
+template path observes a routing recipe's lanes (`observe-lanes`), profiles
+them (`profile --lanes`) and composes capability-aware group bindings with the
+recipes' composer (`bindings`); the legacy 14-domain path stays behind
 `bootstrap --legacy-domain-template` with the Y2 label-agreement gate. Rank
 with `run --proposer bindings` (or `bootstrap`), verify with the model_eval
 driver (`verify --tasks/--labels/--lanes` - the candidate's management

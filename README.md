@@ -6,6 +6,7 @@
 
 <p>
   <a href="https://vllm-sr.ai">Documentation</a> |
+  <a href="https://recipes.vllm-sr.ai/">Recipes</a> |
   <a href="https://app.vllm-sr.ai/">System Duo</a> |
   <a href="https://vllm-sr.ai/blog/">Blog</a> |
   <a href="https://vllm-sr.ai/publications/">Publications</a> |
@@ -69,11 +70,11 @@ Try [System Duo](https://app.vllm-sr.ai/#try): pick an example and it runs live 
 
 ## Latest News
 
+- [2026/12/21] [Introducing vLLM-SR Recipes — Ready-to-Run Routing for Your Agents, on Any Model and Any Hardware](https://vllm.ai/blog/2026-12-21-vllm-sr-recipes) ([Explore Recipes](https://recipes.vllm-sr.ai/))
 - [2026/12/02] [vLLM Semantic Router v0.5 Ariadne: Routing the World's Intelligence](https://vllm.ai/blog/2026-12-02-v0.5-vllm-sr-ariadne-release) ([GitHub Release](https://github.com/vllm-project/semantic-router/releases/tag/v0.5.0))
 - [2026/11/26] [Semantic Router Labs launches](https://vllm.ai/blog/2026-12-02-v0.5-vllm-sr-ariadne-release#semantic-router-labs)
 - [2026/11/10] [vSR: vLLM Semantic Router Inside Claude Code](https://vllm-sr.ai/blog/vsr-claude-code/)
 - [2026/10/26] [Vela 3.0: name it, Vela finds it](https://vllm-sr.ai/blog/vela-3-0-name-it-vela-finds-it/)
-- [2026/09/24] [vLLM Semantic Router v0.4 Hermes: Many Models, One Improving System](https://vllm-sr.ai/blog/v0.4-vllm-sr-hermes-release/)
 
 <details>
 <summary>Earlier announcements</summary>
@@ -81,6 +82,7 @@ Try [System Duo](https://app.vllm-sr.ai/#try): pick an example and it runs live 
 - [2026/10/14] [d3](https://huggingface.co/vllm-sr/d3) ranks #1 on text and vision in the [Jev Decision Index](https://huggingface.co/spaces/multimodalart/jev-decision-index), with smaller sizes on the Pareto frontier.
 - [2026/10/14] [Decision 3.0](https://huggingface.co/collections/vllm-sr/decision-30), [Decision 2.0](https://huggingface.co/collections/vllm-sr/decision-20), and [Vela 2.0](https://huggingface.co/collections/vllm-sr/vela-20) reached Hugging Face Trending Collections.
 - [2026/10/06] [Vela 2.0: Towards Open Foundation Routing Models](https://vllm-sr.ai/blog/vela-2-0-open-foundation-routing-models/)
+- [2026/09/24] [vLLM Semantic Router v0.4 Hermes: Many Models, One Improving System](https://vllm-sr.ai/blog/v0.4-vllm-sr-hermes-release/)
 - [2026/09/22] [Introducing Decision 1.0: Open Decision Foundation Models](https://vllm-sr.ai/blog/decision-models/)
 - [2026/09/18] [Introducing Vela 1.0](https://vllm-sr.ai/blog/vela-models/)
 - [2026/08/24] [Find Your Focus: How to Join and Work Together](https://vllm-sr.ai/blog/join-vllm-sr-workgroups/)

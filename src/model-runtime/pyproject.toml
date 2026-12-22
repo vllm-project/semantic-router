@@ -19,7 +19,9 @@ dependencies = [
   "torch>=2.4",
   "numpy>=1.26",
   "safetensors>=0.4",
-  "tokenizers>=0.20",
+  # tokenizers 1.0's encodings have no character offsets or word IDs
+  # (huggingface/tokenizers#2521), which the families' windows and spans read.
+  "tokenizers>=0.20,<1",
   "huggingface_hub>=0.25",
   "starlette>=0.37",
   "uvicorn>=0.30",

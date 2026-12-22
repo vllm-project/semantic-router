@@ -1,4 +1,6 @@
 ---
+title: System One 信号
+description: systemone 向决策模型提出一个你编写的类型化问题，再把答案变成一个路由事实。
 is_mtpe: false
 translation:
   source_commit: "588a18598de17d0ae446c10c65bc5ba283cf10ec"
@@ -257,7 +259,7 @@ Now write the tests.
 - 回答只发送其开头和结尾的字节，最多 2 KB，足以据此理解当前指令。
 - 文本状态从不携带工具结果：配置会拒绝把 `render: text` 与 `input.tool_results` 同用、用在响应阶段，或用在 `span` 问题上（其 span 是它所读文本中的位置）。
 - 只包含当前轮次的状态（例如会话的第一条指令）就是该轮次的文本，不带标签，与不设置 `render` 时相同。
-- `max_state_bytes` 限制每个段落的大小，过长的状态会逐段截断，因此较长的之前轮次绝不会把当前指令挤出去。
+- `max_state_bytes` 限制每个段落的大小：当前指令保留开头和结尾，之前的指令保留结尾；过长的状态会逐段截断，因此较长的之前轮次绝不会把当前指令挤出去。
 
 [`user_feedbacks`](application/user-feedback) 和 [`turn_relation`](application/turn-relation) 规则同样接受 `input.history_turns`、`input.render` 和 `input.max_state_bytes`。同一部署中读取相同输入的规则（无论是 `systemone` 规则还是它们）读取同一段文本：该阶段在一次调用中，就同一个状态提出它们的所有问题。
 

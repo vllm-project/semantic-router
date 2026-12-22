@@ -25,8 +25,13 @@ from recipe_lab.actions.semantic_depth import (
 )
 from recipe_lab.core.loop_evidence import digest
 from test_planning_probe import sample
-from test_speed_draft import compiled
-from tests.fixtures import DEPTH_FAST, DEPTH_PUBLIC, DEPTH_STRONG, depth_doc
+from tests.fixtures import (
+    DEPTH_FAST,
+    DEPTH_PUBLIC,
+    DEPTH_STRONG,
+    depth_doc,
+    mom_speed_recipe,
+)
 
 
 @pytest.fixture
@@ -87,7 +92,7 @@ def test_unsupported_shapes_fall_back_to_direct_predicate_sites():
         assert site["shape"] == "direct_predicate"
         assert site["decision"] == "reasoning" and site["signal"] == "depth"
         assert site["editable"] is False
-        assert "no editor" in site["reason"]
+        assert "observed confidence scores" in site["reason"]
     # A projection that never consumes the signal does not hide the ordered edit.
     changed = copy.deepcopy(recipe)
     changed["projections"] = [{"name": "x"}]
@@ -141,7 +146,7 @@ def test_site_mismatch_is_refused(doc, site):
 def lab():
     env = test_planner.PlannerTest()
     env.setUp()
-    recipe = compiled()["recipes"][1]
+    recipe = mom_speed_recipe()
     recipe["name"] = "main"
     for lane in recipe["decisions"]:
         lane["algorithm"] = {"type": "static"}

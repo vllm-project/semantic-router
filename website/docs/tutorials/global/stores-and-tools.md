@@ -1,3 +1,8 @@
+---
+title: Stores and Tools
+description: Router-wide storage and tool settings, which back route-local plugins and the Router's tool behavior.
+---
+
 # Stores and Tools
 
 ## Overview
@@ -192,8 +197,13 @@ decisions:
 | `hybrid_mode` | `weighted`, `rrf` (exact, lowercase) | `weighted` |
 | `reflection.algorithm` | `heuristic`, `noop` | `heuristic` |
 
-`hybrid_mode` takes effect only with `hybrid_search: true`. Older configs that
-use `hybrid_mode: rerank` or `algorithm: recency_semantic` fail at startup.
+`hybrid_mode` takes effect only with `hybrid_search: true`. In `rrf` mode,
+equal scores from one retriever share a rank. For example, if two memories
+tie for first, the next ranks third. The router breaks ties in the combined
+score by memory ID before applying the result limit.
+
+Older configs that use `hybrid_mode: rerank` or `algorithm: recency_semantic`
+fail at startup.
 Replace them with `weighted` and `heuristic`, which is how those values
 already ran.
 
@@ -361,11 +371,17 @@ global:
   promote a replica, typically a second after their down timeout. The
   learning state store fails open to the Router's own memory: give it a
   `timeout_ms` of a few hundred milliseconds so its retries ride over the
-  switch. The Response API store waits up to 10 s for the primary, or less if
-  the request has an earlier deadline. Time spent in a Redis command counts
-  toward that limit. The store retries a response create if Sentinel could not
-  locate the primary. If the primary may have applied the create but its reply
-  was lost, the store returns an error instead of sending the create again.
+  switch. The Response API store waits up to 10 s for a writable primary
+  (`redis.failover_budget`, seconds), or less if the request has an earlier
+  deadline; time spent in a Redis command counts toward that limit. It retries
+  what a failover causes: a dial or Sentinel lookup that failed or timed out,
+  `READONLY`, `LOADING`, `MASTERDOWN` and `NOREPLICAS` (a primary with
+  `min-replicas-to-write` waiting for a replica). A create whose reply was lost
+  is sent again, and finding its key then counts as success, since response ids
+  are never reused. Set the budget above your measured failover time. If a
+  buffered response's write still fails, the client gets `503`
+  `response_store_unavailable`, which it can retry, instead of a completed
+  response whose id no `previous_response_id` could find.
 - **Each store keeps its timeouts.** The learning state store's `timeout_ms`
   and the Response API's `redis.dial_timeout`, `read_timeout` and
   `write_timeout` (seconds), with its `pool_size` and `max_retries`, apply to

@@ -178,8 +178,9 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 }
 
 // Version guard behavior separately from its configuration. This revision
-// checks coverage of both assistant output and tool results used for grounding.
-const responseGuardCacheRevision = "assistant-output-and-grounding-coverage-v1"
+// checks coverage of assistant output in every choice as well as tool results
+// used for grounding.
+const responseGuardCacheRevision = "every-choice-output-coverage-v4"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))
@@ -318,7 +319,7 @@ func (r *OpenAIRouter) performCacheLookup(
 		// The cache partition includes the selected backend, independently of
 		// the public entrypoint and any provider alias in the cached body.
 		r.startRouterReplay(ctx, ctx.CacheRequestModel, ctx.CacheSelectedModel, categoryName)
-		r.reportCacheHitTelemetry(ctx, cachedResponse, lookupDuration)
+		r.reportCacheHitTelemetry(ctx, cachedResponse)
 		logging.LogEvent("cache_hit", map[string]interface{}{
 			"request_id":     ctx.RequestID,
 			"model":          requestModel,

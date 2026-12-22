@@ -1,0 +1,30 @@
+[
+  {
+    "question_id": "c1",
+    "category": "math",
+    "avg_logprob": -0.3,
+    "avg_margin": 0.4,
+    "correct": false
+  },
+  {
+    "question_id": "c2",
+    "category": "math",
+    "avg_logprob": -0.2,
+    "avg_margin": 0.8,
+    "correct": false
+  },
+  {
+    "question_id": "c3",
+    "category": "math",
+    "avg_logprob": -0.1,
+    "avg_margin": 6.0,
+    "correct": true
+  },
+  {
+    "question_id": "c4",
+    "category": "math",
+    "avg_logprob": -0.05,
+    "avg_margin": 9.0,
+    "correct": true
+  }
+]

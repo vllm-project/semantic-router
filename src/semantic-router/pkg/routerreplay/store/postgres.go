@@ -109,8 +109,9 @@ const postgresCreateTableQueryTemplate = `
 			cost_savings DOUBLE PRECISION,
 			currency VARCHAR(32),
 			baseline_model VARCHAR(255),
-			created_at TIMESTAMP DEFAULT NOW()
+			created_at TIMESTAMP DEFAULT (NOW() AT TIME ZONE 'UTC')
 		);
+		ALTER TABLE {{table}} ALTER COLUMN created_at SET DEFAULT (NOW() AT TIME ZONE 'UTC');
 		ALTER TABLE {{table}} ADD COLUMN IF NOT EXISTS recipe TEXT;
  ALTER TABLE {{table}} ADD COLUMN IF NOT EXISTS safety_evidence JSONB;
 		ALTER TABLE {{table}} ADD COLUMN IF NOT EXISTS routing_metadata JSONB;
@@ -406,7 +407,7 @@ func (p *PostgresStore) UpdateLifecycle(
 		  AND lifecycle_state = $6
 	`, p.tableName)
 	fn := func() error {
-		result, err := p.db.ExecContext(ctx, query, id, state, endedAt, durationMS, reason, LifecycleInProgress)
+		result, err := p.db.ExecContext(ctx, query, id, state, endedAt.UTC(), durationMS, reason, LifecycleInProgress)
 		if err != nil {
 			return fmt.Errorf("failed to update replay lifecycle: %w", err)
 		}
@@ -756,21 +757,24 @@ func (p *PostgresStore) UpdateToolTrace(ctx context.Context, id string, trace To
 	return fn()
 }
 
-// cleanupOldRecords removes records older than the TTL.
+// cleanupOldRecords removes records older than the TTL. It compares timestamp,
+// which holds UTC, with a UTC cutoff: created_at holds the session's local time
+// on rows written before it defaulted to UTC.
 func (p *PostgresStore) cleanupOldRecords(ctx context.Context) error {
 	if p.ttl == 0 {
 		return nil
 	}
 
-	//nolint:gosec // tableName is validated during store creation, ttl is duration
-	query := fmt.Sprintf(`
-		DELETE FROM %s
-		WHERE created_at < NOW() - INTERVAL '%d seconds'
-	`, p.tableName, int(p.ttl.Seconds()))
-
-	_, err := p.db.ExecContext(ctx, query)
+	//nolint:gosec // tableName is validated during store creation
+	query := fmt.Sprintf(postgresCleanupQueryTemplate, p.tableName)
+	_, err := p.db.ExecContext(ctx, query, time.Now().UTC().Add(-p.ttl))
 	return err
 }
+
+const postgresCleanupQueryTemplate = `
+		DELETE FROM %s
+		WHERE timestamp < $1
+	`
 
 // Close closes the PostgreSQL connection and stops async writer.
 func (p *PostgresStore) Close() error {

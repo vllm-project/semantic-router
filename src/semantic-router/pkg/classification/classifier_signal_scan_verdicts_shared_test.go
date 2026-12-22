@@ -39,6 +39,10 @@ func sharedVerdictTestServer(t *testing.T) (*miniredis.Miniredis, *config.GuardV
 // Model reads and public coverage/decision metrics cross the cache boundary.
 func TestSharedGuardWindowsAcrossReplicas(t *testing.T) {
 	server, storeConfig := sharedVerdictTestServer(t)
+	// A Redis call past the store's timeout is a miss and drops its refresh;
+	// a loaded runner can hold one past the 50 ms default.
+	timeout := 1000
+	storeConfig.TimeoutMs = &timeout
 	configure := func(cfg *config.RouterConfig) { cfg.GuardVerdicts = storeConfig }
 	first, firstModel := refusingGuardClassifier(t, 20*time.Second, "", time.Millisecond, configure)
 	second, secondModel := refusingGuardClassifier(t, 20*time.Second, "", time.Millisecond, configure)
@@ -63,6 +67,8 @@ func TestSharedGuardWindowsAcrossReplicas(t *testing.T) {
 	require.Equal(t, 3*windows, testutil.ToFloat64(kept)-beforeKept)
 
 	// Local hits renew Redis, and can repopulate entries lost to eviction.
+	// The worker records a renewal locally only after its Redis write, so the
+	// entries are aged again once every renewal is recorded, not just written.
 	server.FastForward(windowVerdictTTL - time.Minute)
 	agePublishedVerdicts(first, windowVerdictTTL-time.Minute)
 	evaluateTurn(first, text)
@@ -72,12 +78,12 @@ func TestSharedGuardWindowsAcrossReplicas(t *testing.T) {
 				return false
 			}
 		}
-		return true
-	}, 2*time.Second, time.Millisecond)
+		return publishedAfter(first, time.Now().Add(windowVerdictTTL-time.Minute))
+	}, 10*time.Second, time.Millisecond)
 	server.FlushAll()
 	agePublishedVerdicts(first, sharedVerdictRefreshInterval+time.Second)
 	evaluateTurn(first, text)
-	require.Eventually(t, func() bool { return len(server.Keys()) == int(windows) }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(server.Keys()) == int(windows) }, 10*time.Second, time.Millisecond)
 	// A new replica starts with empty local memory and still reuses the turn.
 	restarted, restartedModel := refusingGuardClassifier(t, 20*time.Second, "", time.Millisecond, configure)
 	require.Equal(t, baseline.ScanCoverage, evaluateTurn(restarted, text).ScanCoverage)
@@ -276,6 +282,19 @@ func TestSharedVerdictsKeepOnlyCompleteRequestAnswers(t *testing.T) {
 }
 
 // Age the local publication observation alongside the test Redis clock.
+// publishedAfter reports whether every window c keeps records a shared write
+// that expires after at.
+func publishedAfter(c *Classifier, at time.Time) bool {
+	c.windowVerdicts.mu.Lock()
+	defer c.windowVerdicts.mu.Unlock()
+	for _, element := range c.windowVerdicts.entries {
+		if !element.Value.(*keptWindowEntry).sharedUntil.After(at) {
+			return false
+		}
+	}
+	return true
+}
+
 func agePublishedVerdicts(c *Classifier, elapsed time.Duration) {
 	c.windowVerdicts.mu.Lock()
 	defer c.windowVerdicts.mu.Unlock()

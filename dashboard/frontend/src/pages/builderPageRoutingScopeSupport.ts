@@ -1,4 +1,4 @@
-import { dslHeaderPattern } from '@/lib/dslMutations'
+import { dslHeaderPattern, findBlockClose } from '@/lib/dslMutations'
 import type { ASTProgram, ASTProjectionMappingDecl, ASTSignalDecl, SymbolTable } from '@/types/dsl'
 import type { AvailableSignal } from './builderPageTypes'
 
@@ -123,18 +123,7 @@ export function mutateBuilderRecipeSource(
   if (!header) return source
 
   const openBrace = header.index + header[0].length - 1
-  let depth = 0
-  let closeBrace = -1
-  for (let index = openBrace; index < source.length; index += 1) {
-    if (source[index] === '{') depth += 1
-    if (source[index] === '}') {
-      depth -= 1
-      if (depth === 0) {
-        closeBrace = index
-        break
-      }
-    }
-  }
+  const closeBrace = findBlockClose(source, openBrace)
   if (closeBrace < 0) return source
 
   const rawBody = source.slice(openBrace + 1, closeBrace)

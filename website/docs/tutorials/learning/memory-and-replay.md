@@ -1,3 +1,8 @@
+---
+title: Memory And Replay
+description: Where Router Learning keeps its online state, and how Router Replay records routing data and keeps it across reloads and restarts.
+---
+
 # Memory And Replay
 
 ## Overview
@@ -67,6 +72,10 @@ describes, and the `memory` backend loses records on configuration reload or
 restart, even when a reload keeps the router process running. Use durable
 storage to keep session traces available in the API and Dashboard while tuning
 recipes.
+
+Postgres Replay writes its times in UTC and compares them only with UTC times,
+so its time windows and its `ttl_seconds` retention keep the same records on a
+database whose sessions default to another time zone.
 
 Learning diagnostics are written into replay records when replay is enabled:
 

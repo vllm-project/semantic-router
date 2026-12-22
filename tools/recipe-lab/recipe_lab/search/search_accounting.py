@@ -183,26 +183,6 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
                 )
             else:
                 api.publish_config(stage_path, canonical(stage) + "\n")
-        position = slots.index(study)
-        usage_path = folder / (method + "-usage.json")
-        if position:
-            check(
-                usage_path.is_file(),
-                "proposer usage manifest required before a later trial",
-            )
-        if usage_path.is_file():
-            _, by_trial = proposal_usage_by_trial(
-                folder,
-                {"file": usage_path.name, "sha256": digest(usage_path.read_bytes())},
-                set(),
-                enrollment,
-                method,
-            )
-            check(
-                sum(by_trial.get(slot, 0) for slot in slots[:position])
-                <= enrollment["budget"]["proposal_model_tokens"],
-                "proposer budget already exceeded before this trial",
-            )
         registered = folder / (study + ".started.json")
         identity = {
             "card_sha256": card_hash,

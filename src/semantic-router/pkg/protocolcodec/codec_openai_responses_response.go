@@ -308,7 +308,7 @@ func responsesItemMetadataFields(item responsesItemWire) map[string]bool {
 		"output.async":  len(item.Async) > 0,
 		"output.caller": len(item.Caller) > 0,
 		"output.phase":  len(item.Phase) > 0,
-		"output.status": item.Status != "" && item.Type != "image_generation_call",
+		"output.status": item.Status != "" && item.Type != "image_generation_call" && !isResponsesHostedToolItem(item.Type),
 	}
 }
 
@@ -337,6 +337,8 @@ func decodeResponsesOutputItem(item responsesItemWire, index int, policy llmprot
 			Kind:           llmprotocol.ContentGeneratedImage,
 			GeneratedImage: decodeResponsesGeneratedImage(item),
 		}}
+	case "web_search_call":
+		output.Content = []llmprotocol.Content{responsesHostedToolContent(item)}
 	default:
 		return llmprotocol.OutputItem{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_output_item", "Responses output item is unsupported", nil)
 	}
@@ -441,6 +443,7 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 }
 
 func (OpenAIResponsesCodec) EncodeResponse(response llmprotocol.Response, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+	response, _ = translateSearches(response, llmprotocol.OpenAIResponsesV1)
 	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
 		for _, item := range items {
 			if err := requireReasoningRepresentation(llmprotocol.OpenAIResponsesV1, item.Content); err != nil {

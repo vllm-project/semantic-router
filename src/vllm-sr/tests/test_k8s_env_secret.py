@@ -144,6 +144,49 @@ def test_profile_env_and_secret_refs_are_preserved_without_mutation(tmp_path):
     assert profile == original
 
 
+def test_helm_translation_keeps_entrypoint_refs_and_excludes_plaintext(tmp_path):
+    key_name = "FAST_CURRENT"
+    secret = "entrypoint-helm-secret-fixture"
+    config = tmp_path / "config.yaml"
+    config.write_text("version: v0.5\nlisteners: []\n", encoding="utf-8")
+    effective = {
+        "version": "v0.5",
+        "entrypoints": [
+            {
+                "model_names": ["fast"],
+                "recipe": "default",
+                "client_auth": {"type": "bearer_api_key", "api_key_envs": [key_name]},
+            }
+        ],
+    }
+    ref = {
+        "name": key_name,
+        "valueFrom": {"secretKeyRef": {"name": "entrypoint-keys", "key": "current"}},
+    }
+    values = translate_config_to_helm_values(
+        str(config),
+        config_document=effective,
+        profile_values={"extraEnv": [ref]},
+        env_vars={key_name: secret},
+    )
+    assert values["configOverride"] == effective
+    assert values["extraEnv"] == [ref]
+    assert secret not in yaml.safe_dump(values)
+
+    with pytest.raises(ValueError, match=r"FAST_CURRENT.*secretKeyRef") as error:
+        translate_config_to_helm_values(
+            str(config),
+            config_document=effective,
+            profile_values={"extraEnv": [{"name": key_name, "value": secret}]},
+        )
+    assert secret not in str(error.value)
+
+    effective["entrypoints"][0]["client_auth"]["api_key_envs"] = [secret]
+    with pytest.raises(ValueError, match=r"entrypoints.*client_auth") as error:
+        translate_config_to_helm_values(str(config), config_document=effective)
+    assert secret not in str(error.value)
+
+
 @pytest.mark.parametrize("env_field", ["env", "extraEnv"])
 def test_sensitive_profile_env_requires_external_value_from(tmp_path, env_field):
     config = tmp_path / "config.yaml"

@@ -29,6 +29,10 @@ const (
 	// to /v1/images/generations, and the generated image is decoded back into
 	// the protocol-neutral GeneratedImage output item.
 	OpenAIImagesV1 WireFormat = "openai.images.v1"
+	// OpenAIImageEditsV1 is the OpenAI image-edit multipart dialect
+	// (POST /v1/images/edits) served by diffusion edit backends such as
+	// vLLM-Omni Qwen-Image-Edit.
+	OpenAIImageEditsV1 WireFormat = "openai.image_edits.v1"
 	// OpenAISpeechV1 is the OpenAI Speech API dialect (POST /v1/audio/speech)
 	// served by TTS backends such as vLLM-Omni. It is a sink dialect: the
 	// router reads the input text and forwards the other request fields, and
@@ -48,6 +52,8 @@ func (format WireFormat) APIName() string {
 		return "Anthropic Messages"
 	case OpenAIImagesV1:
 		return "Images"
+	case OpenAIImageEditsV1:
+		return "Image Edits"
 	default:
 		return string(format)
 	}
@@ -126,6 +132,9 @@ type Content struct {
 	// citations a server tool attached to it, as a JSON array. Neither has a
 	// neutral form, so only the wire format they came from carries them.
 	Raw json.RawMessage `json:",omitempty"`
+	// RawFormat is the wire format a ContentServerTool block is written in.
+	// Empty is Anthropic Messages, whose server tools were the first carried.
+	RawFormat WireFormat `json:",omitempty"`
 }
 
 // CacheDirective marks a request block or tool definition as an explicit
@@ -222,7 +231,8 @@ type ToolKind string
 const ToolKindCustom ToolKind = "custom"
 
 // ToolKindServer is a tool its provider defines, such as Anthropic's
-// web_search_20250305. Raw holds the definition as the client sent it.
+// web_search_20250305 or OpenAI's hosted web_search. Raw holds the definition
+// as the client sent it, in RawFormat.
 const ToolKindServer ToolKind = "server"
 
 type Tool struct {
@@ -243,6 +253,16 @@ type Tool struct {
 	NamespaceDescription string
 	// Raw is a ToolKindServer definition as sent, in the source wire format.
 	Raw json.RawMessage `json:",omitempty"`
+	// RawFormat is the wire format Raw is written in. Empty is Anthropic
+	// Messages, whose server tools were the first carried.
+	RawFormat WireFormat `json:",omitempty"`
+	// InputItem is the 1-based index in Request.InputToolItems of the
+	// additional_tools item that declared the tool, 0 for a top-level tool.
+	InputItem int `json:",omitempty"`
+	// Replaced is the top-level definition of the same name that this later
+	// one takes the place of, which a backend that receives the items in place
+	// still receives among the top-level tools.
+	Replaced *Tool `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -357,8 +377,15 @@ type Request struct {
 	// ReasoningSummary asks a Responses provider for a reasoning summary: auto,
 	// concise or detailed. Chat Completions and Messages cannot carry it.
 	ReasoningSummary string
+	// ReasoningContext tells a Responses provider which turns' reasoning the
+	// model reads: auto, current_turn or all_turns. Chat Completions and
+	// Messages cannot carry it.
+	ReasoningContext string
 	// IncludeEncryptedReasoning requests Responses encrypted continuation state.
 	IncludeEncryptedReasoning bool
+	// IncludeWebSearchSources asks a Responses provider for the sources each
+	// hosted web search consulted.
+	IncludeWebSearchSources bool
 	// ReasoningDisplay controls whether a provider returns summarized reasoning
 	// content or only its signed continuation token. It is distinct from whether
 	// reasoning itself is enabled.
@@ -408,6 +435,22 @@ type Request struct {
 	// namespace under that namespace again, to a Responses backend that reads
 	// namespaces. A backend projection sets it; no wire carries it.
 	KeepToolNamespaces bool
+	// InputToolItems are the additional_tools items of a Responses input, as
+	// sent. Their tools are among Tools as well, marked with InputItem, so
+	// every backend and routing signal sees them. A Responses backend that
+	// keeps namespaces receives the items themselves, in place.
+	InputToolItems []InputToolItem
+}
+
+// InputToolItem is a Responses additional_tools input item as sent, and where
+// it stood: after Instructions instruction blocks when no message came before
+// it, else after Messages messages.
+type InputToolItem struct {
+	Raw          json.RawMessage
+	Instructions int
+	Messages     int
+	// Names are the flat names of the tools the item declares.
+	Names []string
 }
 
 type StopReason string
@@ -490,6 +533,9 @@ type Response struct {
 	// AlternativeStopReasons follows Alternatives in order. Chat encoding uses
 	// StopReason for any missing or empty entry.
 	AlternativeStopReasons []StopReason
+	// AlternativeSourceStopReasons follows Alternatives in order, preserving
+	// each alternative choice's validated provider finish_reason when present.
+	AlternativeSourceStopReasons []string
 
 	StopReason          StopReason
 	SourceStopReason    string

@@ -419,8 +419,12 @@ cancelled commits' changes. Replaying the 194 pushes of 27 Oct to 10 Nov (12.6
 a day) with that window, 60 publish and 134 are cancelled after spending part
 of their builds: about 27,600 runner-minutes instead of 46,900 if every merge
 published, 41% less. On the busiest day, 31 merges publish 7 times for about
-3,100 runner-minutes instead of 7,500 (59% less). One full qualification costs
-about 430. Hosted runners are free for this public repository; the bound is
+3,100 runner-minutes instead of 7,500 (59% less). Since 14 Dec 2026 a push's
+run that started qualifying is no longer cancelled: merges arriving faster than a
+run finishes kept main from publishing any image for hours. A newer push now
+replaces only a waiting run, so a burst publishes the run in progress and the
+newest. One push still qualifies at a time, and runner time rises by at most one
+finished run per burst. One full qualification costs about 430. Hosted runners are free for this public repository; the bound is
 the organization's concurrent-job limit.
 
 Batching exchanges less repeated preparation for less parallelism and coarser

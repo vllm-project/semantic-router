@@ -1,6 +1,6 @@
 """Rule-level threshold proposer tests (C), including the BUG-3 golden case.
 
-The golden fixture (agent_recipe_min.yaml) mirrors config/recipes/agent:
+The golden fixture (agent_recipe_min.yaml) mirrors the retired agent recipe:
 four `difficulty gte 2.5` rule sites across four decisions, two of them under
 NOT branches; PR #5568 calibrated exactly those four sites to 1.75.
 """

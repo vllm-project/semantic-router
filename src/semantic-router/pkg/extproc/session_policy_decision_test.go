@@ -74,6 +74,12 @@ func TestTheSessionPolicyConfigIsChecked(t *testing.T) {
 		"{enabled: true, calibration_id: bench@1, priors_file: priors.json, priors: " + inlinePriors + "}":                          "set one",
 		"{enabled: true, calibration_id: bench@1, priors: " + strings.Replace(inlinePriors, "0.984", "1", 1) + "}":                  "priors.top.hard must be within (0, 1)",
 		"{enabled: true, calibration_id: bench@1, priors: " + strings.Replace(inlinePriors, "hard: 0.984", "extreme: 0.5", 1) + "}": "session_policy.priors.top.extreme",
+		"{enabled: true, memory: {max_instructions: 32}}":                                                                           "max_bytes 4096 cannot hold max_instructions 32, max_segments 8 and max_warm_models 8; set it to at least 8192",
+		"{enabled: true, memory: {max_instructions: 32, max_segments: 16, max_bytes: 8192}}":                                        "",
+		"{enabled: true, memory: {max_warm_models: 16, max_bytes: 4096}}":                                                           "set it to at least 8192",
+		"{enabled: true, memory: {max_segments: 1}}":                                                                                "memory.max_segments must be within [2, 32]",
+		"{enabled: true, memory: {max_instructions: 65, max_bytes: 16384}}":                                                         "memory.max_instructions must be within [4, 64]",
+		"{enabled: true, memory: {max_bytes: 2048}}":                                                                                "",
 	} {
 		_, err := config.ParseYAMLBytes([]byte(sessionMemoryConfig(t, policy)))
 		if want == "" {
@@ -116,6 +122,61 @@ func TestTheObservingPolicyScoresAnInstructionWithoutRoutingIt(t *testing.T) {
 
 	memory := storedRoutingMemory(t, second)
 	require.Equal(t, sessionpolicy.ActionModelUp, memory.Records[1].Chosen)
+}
+
+// effortLadderPolicyRouter is observedPolicyRouter on a ladder that holds
+// Sonnet at low effort and then at high before Opus, with Sonnet reached
+// over apiFormat from provider.
+func effortLadderPolicyRouter(t *testing.T, apiFormat, provider string, script ...[2]string) *OpenAIRouter {
+	t.Helper()
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	yaml := strings.Replace(observedPolicyConfig(t), `    - name: sonnet
+      backend_refs: [{endpoint: 127.0.0.1:8001, provider: vllm}]
+`, `    - name: sonnet
+      api_format: `+apiFormat+`
+      reasoning: {family: claude-effort-adaptive}
+      backend_refs: [{endpoint: 127.0.0.1:8001, provider: `+provider+`}]
+`, 1)
+	yaml = strings.Replace(yaml, "modelRefs: [{model: fast, rung: 0}, {model: sonnet, rung: 1}, {model: opus, rung: 2}]",
+		"modelRefs: [{model: sonnet, use_reasoning: true, reasoning_effort: low, rung: 0}, "+
+			"{model: sonnet, use_reasoning: true, reasoning_effort: high, rung: 1}, {model: opus, rung: 2}]", 1)
+	// A new session starts on the ladder's first step.
+	yaml = strings.Replace(yaml, "modelRefs: [{model: fast}]", "modelRefs: [{model: sonnet, use_reasoning: true, reasoning_effort: low}]", 1)
+	cfg, err := config.ParseYAMLBytes([]byte(yaml))
+	require.NoError(t, err)
+	classifier, err := classification.NewClassifier(cfg)
+	require.NoError(t, err)
+	classifier.SetDecisionDecider(&scriptedSessionAnswers{script: script})
+	return &OpenAIRouter{Config: cfg, Classifier: classifier}
+}
+
+// On a model reached over Anthropic Messages, the policy prices raising the
+// held model's effort as writing the conversation again: Anthropic renders
+// the thinking configuration and effort into the prompt. Over Chat
+// Completions the same move reads the held model's cache.
+func TestAnEffortChangeOnAMessagesModelIsPricedCold(t *testing.T) {
+	traces := map[string]*sessionpolicy.Trace{}
+	for format, provider := range map[string]string{config.APIFormatMessages: "anthropic-compatible", config.APIFormatChatCompletions: "openai-compatible"} {
+		router := effortLadderPolicyRouter(t, format, provider, [2]string{"new", "neutral"}, [2]string{"continues", "negative-explicit"})
+		session := t.Name() + format
+		messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+		first := answered(t, router, session, messages, 30000, 27000)
+		require.Equal(t, "sonnet", first.model)
+		messages = append(messages, agentAssistantText("Here is the module."), agentUserText("That's wrong: the entry never expires."))
+		trace := answered(t, router, session, messages, 32000, 30000).ctx.routingMemory.trace
+		require.NotNil(t, trace)
+		require.Equal(t, "low", trace.Held.Effort, format)
+		up := trace.Steps[sessionpolicy.ActionEffortUp]
+		require.Equal(t, [2]string{"sonnet", "high"}, [2]string{up.Model, up.Effort}, "actions %+v", trace.Actions)
+		traces[format] = trace
+	}
+	cold, warm := traces[config.APIFormatMessages].Actions, traces[config.APIFormatChatCompletions].Actions
+	require.Greater(t, cold[sessionpolicy.ActionEffortUp].Cache, 0.0, "actions %+v", cold)
+	require.Zero(t, warm[sessionpolicy.ActionEffortUp].Cache, "actions %+v", warm)
+	require.Greater(t, cold[sessionpolicy.ActionEffortUp].Latency, warm[sessionpolicy.ActionEffortUp].Latency)
+	require.Equal(t, warm[sessionpolicy.ActionKeep], cold[sessionpolicy.ActionKeep])
+	require.Equal(t, warm[sessionpolicy.ActionModelUp].Cache, cold[sessionpolicy.ActionModelUp].Cache, "a move to Opus is priced as before")
 }
 
 // silentDecisionModel answers no question, as a decision model that gives no

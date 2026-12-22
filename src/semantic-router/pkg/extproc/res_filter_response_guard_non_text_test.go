@@ -81,6 +81,24 @@ func TestResponseGuardDoesNotPassOutputThatIsNotTextAsFullyRead(t *testing.T) {
 	}
 }
 
+// An unread block in a later choice affects that choice's rule evaluation.
+// The primary choice has already passed, and the later choice refuses them all.
+func TestResponseGuardKeepsIncompleteCoveragePerChoice(t *testing.T) {
+	decider, calls := newCountingJailbreakDecider(0.01)
+	router, ctx := newResponseStageRouter(t, decider, "", config.ResponseGuardBlock, strictResponseJailbreakRule())
+	response := hallucinationAssistantResponse(benignAnswer)
+	alternative := withContent(hallucinationAssistantResponse(benignAnswer), generatedImage())
+	response.Alternatives = [][]llmprotocol.OutputItem{alternative.Output}
+
+	plan := guardResponse(t, router, ctx, response)
+
+	assertBlockedWith(t, plan, "jailbreak content detected")
+	if calls.Load() != 2 || len(ctx.ResponseGuard.alternatives) != 1 ||
+		ctx.ResponseGuard.rules[0].action != "" || ctx.ResponseGuard.alternatives[0].blocking() == nil {
+		t.Fatalf("each choice must be read with its own coverage: reads=%d, guard=%+v", calls.Load(), ctx.ResponseGuard)
+	}
+}
+
 // A guard rule over a signal whose on_unscanned is unknown, such as a
 // hallucination rule, is undecided over an answer it read in part: the
 // guard's on_unknown flags it unverified rather than pass it as checked.

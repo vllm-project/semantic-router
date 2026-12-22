@@ -149,18 +149,30 @@ func postgresReplayWhere(filters QueryFilters) (string, []interface{}) {
 }
 
 // postgresSummaryToolTraceColumn keeps a trace's tool names discoverable
-// without returning arguments or results.
+// without returning arguments or results, and of its steps the tool calls the
+// response asked for, by type, source and name alone, as
+// routerreplay.ListSummaryRecord does.
 const postgresSummaryToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_trace = 'null'::jsonb THEN NULL ELSE
 			jsonb_build_object('flow', tool_trace->'flow', 'stage', tool_trace->'stage', 'tool_names',
 			(SELECT jsonb_agg(name ORDER BY name) FROM (
 			SELECT DISTINCT name FROM (
 			SELECT jsonb_array_elements_text(COALESCE(NULLIF(tool_trace->'tool_names', 'null'::jsonb), '[]'::jsonb)) AS name
 			UNION ALL SELECT step->>'tool_name' FROM jsonb_array_elements(COALESCE(NULLIF(tool_trace->'steps', 'null'::jsonb), '[]'::jsonb)) AS step
-			) names WHERE name IS NOT NULL AND name <> '') distinct_names)) END`
+			) names WHERE name IS NOT NULL AND name <> '') distinct_names), 'steps',
+			(SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('type', step->'type', 'source', step->'source',
+			'tool_name', step->'tool_name')) ORDER BY position)
+			FROM jsonb_array_elements(COALESCE(NULLIF(tool_trace->'steps', 'null'::jsonb), '[]'::jsonb))
+			WITH ORDINALITY AS steps(step, position)
+			WHERE COALESCE(step->>'source', '') <> 'request' AND step->>'type' = 'assistant_tool_call')) END`
 
 // postgresRunToolTraceColumn keeps of a trace what an agent run reads: each
 // step's type, source, tool, call id and status, in order, without the text,
-// arguments or output it carries.
+// arguments or output it carries, and of the history the request repeats only
+// what the call adds. A request repeats every earlier turn, so a session's
+// traces grow with the square of its calls; the run reads the response's
+// steps and, of the request's, those from its last group of assistant tool
+// calls on (the tools its results answer, then the results), else from its
+// last assistant turn on, else every one.
 const postgresRunToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_trace = 'null'::jsonb THEN NULL ELSE
 			jsonb_strip_nulls(jsonb_build_object('flow', tool_trace->'flow', 'stage', tool_trace->'stage',
 			'tool_names', tool_trace->'tool_names', 'steps_truncated', tool_trace->'steps_truncated',
@@ -168,17 +180,47 @@ const postgresRunToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_trace =
 			(SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('type', step->'type', 'source', step->'source',
 			'tool_name', step->'tool_name', 'tool_call_id', step->'tool_call_id', 'status', step->'status'))
 			ORDER BY position)
+			FROM (SELECT step, position, asked, max(position) FILTER (WHERE position < last_call AND NOT call) OVER () AS before_call,
+			last_call, last_turn
+			FROM (SELECT step, position, asked, call, max(position) FILTER (WHERE call) OVER () AS last_call,
+			max(position) FILTER (WHERE asked AND step->>'type' IN ('assistant_tool_call', 'assistant_final_response')) OVER () AS last_turn
+			FROM (SELECT step, position, COALESCE(step->>'source', '') = 'request' AS asked,
+			COALESCE(step->>'source', '') = 'request' AND step->>'type' = 'assistant_tool_call' AS call
 			FROM jsonb_array_elements(COALESCE(NULLIF(tool_trace->'steps', 'null'::jsonb), '[]'::jsonb))
-			WITH ORDINALITY AS steps(step, position)))) END`
+			WITH ORDINALITY AS steps(step, position)) marked) bounded) cut
+			WHERE NOT asked OR position >= CASE WHEN last_call IS NOT NULL THEN COALESCE(before_call, 0) + 1
+			ELSE COALESCE(last_turn, 1) END))) END`
+
+// postgresRunRouteDiagnosticsColumn keeps of the route diagnostics what an
+// agent run reads: the session's action and reasons and the Looper's attempts.
+const postgresRunRouteDiagnosticsColumn = `CASE WHEN route_diagnostics IS NULL OR route_diagnostics = 'null'::jsonb THEN NULL ELSE
+			jsonb_strip_nulls(jsonb_build_object('looper', route_diagnostics->'looper',
+			'session_action', route_diagnostics->'session_action', 'session_reason', route_diagnostics->'session_reason',
+			'hard_lock_reason', route_diagnostics->'hard_lock_reason', 'decision_reason', route_diagnostics->'decision_reason')) END`
 
 func postgresSummarySelectColumns() string {
 	return postgresLeanSelectColumns(postgresSummaryToolTraceColumn)
 }
 
 // postgresRunSelectColumns is the summary projection with each tool trace's
-// steps kept as an agent run reads them.
+// steps kept as an agent run reads them, the route diagnostics narrowed to
+// what it reads, and NULL for the documents it doesn't read: the session
+// policy, learning, projections, signal scores, hallucination spans and
+// provider cache, which are most of a record's metadata.
 func postgresRunSelectColumns() string {
-	return postgresLeanSelectColumns(postgresRunToolTraceColumn)
+	columns := strings.Split(postgresRecordSelectColumns, ",")
+	for i, raw := range columns {
+		switch strings.TrimSpace(raw) {
+		case "projections", "projection_scores", "signal_confidences", "signal_values", "session_policy", "learning",
+			"hallucination_spans", "hallucination_span_details", "provider_cache":
+			columns[i] = "NULL"
+		case "route_diagnostics":
+			columns[i] = postgresRunRouteDiagnosticsColumn
+		default:
+			columns[i] = postgresLeanColumn(raw, postgresRunToolTraceColumn)
+		}
+	}
+	return strings.Join(columns, ",")
 }
 
 // postgresLeanSelectColumns reads a record without its request, response,
@@ -187,18 +229,25 @@ func postgresRunSelectColumns() string {
 func postgresLeanSelectColumns(toolTrace string) string {
 	columns := strings.Split(postgresRecordSelectColumns, ",")
 	for i, raw := range columns {
-		switch strings.TrimSpace(raw) {
-		case "request_body", "response_body", "prompt", "tool_definitions":
-			columns[i] = "''"
-		case "projection_trace":
-			columns[i] = "NULL"
-		case "review":
-			columns[i] = postgresReviewSummaryColumn
-		case "tool_trace":
-			columns[i] = toolTrace
-		}
+		columns[i] = postgresLeanColumn(raw, toolTrace)
 	}
 	return strings.Join(columns, ",")
+}
+
+// postgresLeanColumn is how a lean projection reads one column of
+// postgresRecordSelectColumns, as written there.
+func postgresLeanColumn(raw, toolTrace string) string {
+	switch strings.TrimSpace(raw) {
+	case "request_body", "response_body", "prompt", "tool_definitions":
+		return "''"
+	case "projection_trace":
+		return "NULL"
+	case "review":
+		return postgresReviewSummaryColumn
+	case "tool_trace":
+		return toolTrace
+	}
+	return raw
 }
 
 // QueryRun reads the records the filters select, oldest first, as an agent
@@ -226,22 +275,45 @@ func (p *PostgresStore) QueryRun(ctx context.Context, filters QueryFilters) ([]R
 // select. Large request, response, tool, safety, and learning payloads never
 // cross the database wire. Its readers aggregate, so it asks for no order
 // and the database need not sort the history.
-func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, visit func(Record) error) (err error) {
+func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, visit func(Record) error) error {
+	query, args := postgresMetadataQuery(p.tableName, filters, false)
+	return p.scanMetadata(ctx, query, args, visit)
+}
+
+// ScanRunList streams what ScanMetadata does but the provider cache and the
+// session policy, which the agent runs list doesn't read and which for an
+// agent session's records are most of the metadata.
+func (p *PostgresStore) ScanRunList(ctx context.Context, filters QueryFilters, visit func(Record) error) error {
+	query, args := postgresMetadataQuery(p.tableName, filters, true)
+	return p.scanMetadata(ctx, query, args, visit)
+}
+
+// postgresMetadataQuery is ScanMetadata's query, or with runList
+// ScanRunList's, which reads the provider cache and session policy as NULL.
+// The filters, including Since on the indexed timestamp, are parameters.
+func postgresMetadataQuery(table string, filters QueryFilters, runList bool) (string, []interface{}) {
+	providerCache, sessionPolicy := "provider_cache", "session_policy"
+	if runList {
+		providerCache, sessionPolicy = "NULL::jsonb", "NULL::jsonb"
+	}
+	where, args := postgresReplayWhere(filters)
+	//nolint:gosec // table is validated during store creation; filters are parameters
+	return fmt.Sprintf(`SELECT id, COALESCE(request_id,''), COALESCE(recipe,''), COALESCE(decision,''),
+		COALESCE(original_model,''), COALESCE(selected_model,''), COALESCE(session_id,''), COALESCE(turn_index, 0),
+		from_cache, streaming, lifecycle_state, COALESCE(signals, '{}'::jsonb),
+		prompt_tokens, completion_tokens, total_tokens, actual_cost, baseline_cost, cost_savings, currency, baseline_model,
+		%s, timestamp, COALESCE(duration_ms, 0), request_kind, %s, COALESCE(turn_id, ''), COALESCE(parent_turn_id, ''), cost_accounting,
+		routing_metadata, COALESCE(response_status, 0), COALESCE(terminal_reason, ''),
+		%s, cached_prompt_tokens, cache_write_tokens
+		FROM %s%s`, providerCache, postgresReviewMetadataColumn, sessionPolicy, table, where), args
+}
+
+func (p *PostgresStore) scanMetadata(ctx context.Context, query string, args []interface{}, visit func(Record) error) (err error) {
 	release, err := p.lifecycle.beginMutation()
 	if err != nil {
 		return err
 	}
 	defer release()
-	where, args := postgresReplayWhere(filters)
-	//nolint:gosec // tableName is validated during store creation; filters are parameters
-	query := fmt.Sprintf(`SELECT id, COALESCE(request_id,''), COALESCE(recipe,''), COALESCE(decision,''),
-		COALESCE(original_model,''), COALESCE(selected_model,''), COALESCE(session_id,''), COALESCE(turn_index, 0),
-		from_cache, streaming, lifecycle_state, COALESCE(signals, '{}'::jsonb),
-		prompt_tokens, completion_tokens, total_tokens, actual_cost, baseline_cost, cost_savings, currency, baseline_model,
-		provider_cache, timestamp, COALESCE(duration_ms, 0), request_kind, %s, COALESCE(turn_id, ''), COALESCE(parent_turn_id, ''), cost_accounting,
-		routing_metadata, COALESCE(response_status, 0), COALESCE(terminal_reason, ''),
-		session_policy, cached_prompt_tokens, cache_write_tokens
-		FROM %s%s`, postgresReviewMetadataColumn, p.tableName, where)
 	rows, err := p.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -285,6 +357,39 @@ func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, 
 		}
 	}
 	return rows.Err()
+}
+
+// RecordPrompts reads only the prompt column of the records with these ids.
+func (p *PostgresStore) RecordPrompts(ctx context.Context, ids []string) (prompts map[string]string, err error) {
+	prompts = make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return prompts, nil
+	}
+	release, err := p.lifecycle.beginMutation()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	placeholders := make([]string, len(ids))
+	args := make([]interface{}, len(ids))
+	for index, id := range ids {
+		placeholders[index], args[index] = fmt.Sprintf("$%d", index+1), id
+	}
+	//nolint:gosec // tableName is validated during store creation; ids are parameters
+	query := fmt.Sprintf("SELECT id, COALESCE(prompt, '') FROM %s WHERE id IN (%s)", p.tableName, strings.Join(placeholders, ", "))
+	rows, err := p.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var id, prompt string
+		if err = rows.Scan(&id, &prompt); err != nil {
+			return nil, err
+		}
+		prompts[id] = prompt
+	}
+	return prompts, rows.Err()
 }
 
 // ScanFilterOptions reads the distinct filter values in one grouped query, so

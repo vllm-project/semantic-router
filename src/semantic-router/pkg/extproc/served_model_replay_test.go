@@ -219,6 +219,16 @@ global:
 type servedModelBackend struct {
 	mu    sync.Mutex
 	calls []map[string]any
+	// failedOnce holds the models that already answered a request bearing
+	// failingOnceMarker(model) with their one empty 500.
+	failedOnce map[string]bool
+}
+
+// failingOnceMarker in the last message makes model answer its first such
+// request with an empty 500 and every later one as usual, as a gateway's
+// transient error does.
+func failingOnceMarker(model string) string {
+	return "__fail_once_" + model + "__"
 }
 
 func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +247,12 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "empty-model":
 		writeEmptyAnthropicAnswer(w, body["stream"] == true)
 		return
+	case "refuse-model", "refuse-late-model":
+		writeAnthropicRefusal(w, body["stream"] == true, model == "refuse-late-model")
+		return
+	case "wrapped-error-model":
+		writeGatewayWrappedRefusal(w)
+		return
 	case "slow-model", "cut-model":
 		writeStalledAnthropicStream(w, r, model == "cut-model")
 		return
@@ -253,9 +269,32 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "late-model":
 		writeChatStream(w, r, model, chatStreamDelta{after: 700 * time.Millisecond, delta: `{"content":"ok from late-model"}`})
 		return
+	case "search-gpt", "plain-responses":
+		writeResponsesSearchAnswer(w, r, body, model)
+		return
+	case "image-gpt":
+		writeGatewayImageAnswer(w, body)
+		return
+	case "reason-gpt", "continuity-gpt":
+		writeReasoningSearchAnswer(w, r, body, model)
+		return
+	case "search-claude":
+		writeAnthropicSearchAnswer(w, r, body)
+		return
+	case "chat-only", "gemini-chat":
+		if body["stream"] == true {
+			writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from ` + model + `"}`})
+			return
+		}
+	case "filtered-model", "filtered-late-model", "filtered-thinking-model":
+		if body["stream"] == true {
+			writeFilteredChatStream(w, model, filteredOpenings[model])
+			return
+		}
 	case "flaky-model", "astra-model":
 		if messages, _ := body["messages"].([]any); len(messages) > 0 {
-			if last, _ := json.Marshal(messages[len(messages)-1]); strings.Contains(string(last), failingTurnMarker(model)) {
+			last, _ := json.Marshal(messages[len(messages)-1])
+			if strings.Contains(string(last), failingTurnMarker(model)) || b.failOnce(model, string(last)) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
@@ -293,6 +332,24 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": "ok from " + model}}},
 		"usage":   usage,
 	})
+}
+
+// failOnce reports whether model answers this request, whose last message
+// is last, with its one empty 500.
+func (b *servedModelBackend) failOnce(model, last string) bool {
+	if !strings.Contains(last, failingOnceMarker(model)) {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failedOnce[model] {
+		return false
+	}
+	if b.failedOnce == nil {
+		b.failedOnce = map[string]bool{}
+	}
+	b.failedOnce[model] = true
+	return true
 }
 
 // takeCalls returns the bodies the backend got since the last call.
