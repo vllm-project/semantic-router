@@ -388,6 +388,11 @@ func (r *OpenAIRouter) applyDecisionResultToContext(result *decision.DecisionRes
 	// every declared field via log + trace. Both helpers are no-ops when the
 	// decision declares no retention.
 	applyDecisionRetention(result.Decision, ctx)
+	if r != nil && len(r.RetentionAdapters) > 0 {
+		// The final backend is unknown until dispatch. Do not publish a premature
+		// unsupported result when a deployment has installed adapters.
+		ctx.RetentionOutcome = nil
+	}
 	observeDecisionRetention(ctx)
 
 	categoryName := extractDecisionCategory(result.MatchedRules)

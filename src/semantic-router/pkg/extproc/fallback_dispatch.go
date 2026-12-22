@@ -345,6 +345,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	origGroundingRequest := ctx.responseGroundingRequest
 	origRateLimitCtx := ctx.RateLimitCtx
 	origDiags := ctx.ProtocolDiagnostics
+	origRetention := ctx.RetentionOutcome
 	origTargetFormat := ctx.TargetFormat
 	var candidateSucceeded bool
 	defer func() {
@@ -355,6 +356,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			ctx.responseGroundingRequest = origGroundingRequest
 			ctx.RateLimitCtx = origRateLimitCtx
 			ctx.ProtocolDiagnostics = origDiags
+			ctx.RetentionOutcome = origRetention
 		}
 	}()
 	primaryModel := ctx.FallbackRecord.InitialModel
@@ -362,7 +364,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	origPath := ctx.ResponsePath
 	wasStreaming := ctx.IsStreamingResponse
 	// The response-phase fallback answers with a buffered immediate response.
-	candidate, prepared, err := r.prepareFallbackCandidate(callCtx, candidateRef, ctx, true)
+	candidate, prepared, err := r.prepareFallbackCandidate(attemptCtx, candidateRef, ctx, true)
 	if err != nil {
 		logSkippedFallbackCandidate(ctx, candidateRef, prepared, err)
 		return nil, prepared, err
@@ -846,6 +848,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		ctx.observeProjection(record)
 	}
 
+	requestBody = r.dispatchRetention(callCtx, ctx, dispatch, requestBody)
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
 		engine: engine, projectedRequest: projected,

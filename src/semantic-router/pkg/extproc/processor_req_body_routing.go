@@ -505,6 +505,10 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	if common.HeaderMutation == nil {
 		common.HeaderMutation = &ext_proc.HeaderMutation{}
 	}
+	if len(r.RetentionAdapters) != 0 {
+		body := r.dispatchRetention(selectionRequestContext(ctx), ctx, dispatch, prepared.body)
+		prepared = newPreparedProviderRequest(body, prepared.metadata)
+	}
 	appendContentLengthHeader(&common.HeaderMutation.SetHeaders, prepared.byteLength())
 	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = dispatch.reasoningMode, dispatch.reasoningEffort
 	if err := commitAgenticSessionDecision(ctx); err != nil {
