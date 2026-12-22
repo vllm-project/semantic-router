@@ -23,13 +23,17 @@ func signedThinkingHistory() []llmprotocol.Message {
 			{Kind: llmprotocol.ContentText, Text: "Call it Helix."},
 		}},
 		{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{
-			{Kind: llmprotocol.ContentReasoning, Reasoning: llmprotocol.ReasoningScopeText,
-				Text: "The user states a preference.", Signature: "sig-abc"},
+			{
+				Kind: llmprotocol.ContentReasoning, Reasoning: llmprotocol.ReasoningScopeText,
+				Text: "The user states a preference.", Signature: "sig-abc",
+			},
 			{Kind: llmprotocol.ContentText, Text: "Noted, Helix it is."},
 		}},
 		{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{
-			{Kind: llmprotocol.ContentReasoning, Reasoning: llmprotocol.ReasoningScopeRedacted,
-				Signature: "redacted-blob"},
+			{
+				Kind: llmprotocol.ContentReasoning, Reasoning: llmprotocol.ReasoningScopeRedacted,
+				Signature: "redacted-blob",
+			},
 		}},
 		{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{
 			{Kind: llmprotocol.ContentText, Text: "What did I name it?"},
