@@ -232,11 +232,12 @@ added together. A later event without cache fields does not erase the last
 cache-bearing snapshot. For a cache-bearing event with a prompt total but no
 completion count, the collector retains the validated prompt buckets, including
 cache writes.
-When the final prompt total matches, the report combines those buckets with
-the final completion count. An older receipt without retained prompt evidence
-cannot be completed this way.
-If the prompt totals differ, the aggregate ratio stays unknown and cache-dependent
-checks stay incomplete. Neither projection changes the stored receipt or billing.
+The report combines those buckets with the final completion count only when
+the prompt totals match and any explicit final cache-write count agrees.
+An omitted final write count leaves the retained count intact; an explicit
+zero must match. A disagreement leaves the ratio unknown and cache-dependent
+checks incomplete. Older receipts without retained prompt evidence remain
+incomplete. The stored receipt and billing are unchanged.
 
 The full-cohort `cached_prompt_ratio` is available only when every planned repeat
 completed and has qualified, complete usage. Its denominator includes fresh input,

@@ -219,24 +219,39 @@ def test_native_summary_turns_and_release_consumers_match_on_complete_evidence(
 
 
 @pytest.mark.parametrize(
-    ("initial_prompt", "expected"),
-    [(100, "qualified"), (120, "conflicting"), (None, "incomplete")],
+    ("initial_counts", "final_writes", "expected"),
+    [
+        ({"prompt_tokens": 100}, None, "qualified"),
+        ({"prompt_tokens": 120}, None, "conflicting"),
+        ({}, None, "incomplete"),
+        ({"prompt_tokens": 100, "completion_tokens": 3}, 80, "conflicting"),
+        ({"prompt_tokens": 100}, 0, "conflicting"),
+        ({"prompt_tokens": 100}, 10, "qualified"),
+    ],
+    ids=[
+        "omitted-writes",
+        "prompt-drift",
+        "missing-prompt",
+        "write-drift",
+        "zero-writes",
+        "matching-writes",
+    ],
 )
-def test_final_usage_completes_only_matching_partial_cache_snapshots(
+def test_final_usage_qualifies_only_matching_cache_snapshots(
     tmp_path: Path,
     provider: Provider,
     service: Server,
-    initial_prompt: int | None,
+    initial_counts: dict[str, int],
+    final_writes: int | None,
     expected: str,
 ) -> None:
-    first = usage(cached=40)
-    del first["completion_tokens"]
-    if initial_prompt is None:
-        del first["prompt_tokens"]
-    else:
-        first["prompt_tokens"] = initial_prompt
-    first["prompt_tokens_details"]["cache_write_tokens"] = 10
-    final = {"prompt_tokens": 100, "completion_tokens": 3}
+    first = {
+        **initial_counts,
+        "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
+    }
+    final = usage(cached=None)
+    if final_writes is not None:
+        final["prompt_tokens_details"] = {"cache_write_tokens": final_writes}
     provider.usage_events = [first, final]
     with running_provider() as backend:
         value = paired_document(root=tmp_path, router=provider, backend=backend)
@@ -276,8 +291,14 @@ def test_final_usage_completes_only_matching_partial_cache_snapshots(
     assert json.loads(reread.stdout)["cache_probe_compatibility"] == export
     stored = service.store.calls(report["run_id"])[0]
     assert stored["raw_usage"] == final
-    assert stored["provider_cache_observation"]["qualification"] == "incomplete"
-    assert stored["provider_cache_observation"]["usage"] is None
+    assert stored["response_usage"]["cache_write_tokens"] == (final_writes or 0)
+    retained = stored["provider_cache_observation"]
+    if "completion_tokens" in initial_counts:
+        assert retained["qualification"] == "qualified"
+        assert retained["usage"]["cache_write_tokens"] == 10
+    else:
+        assert retained["qualification"] == "incomplete"
+        assert retained["usage"] is None
 
 
 @pytest.mark.parametrize(

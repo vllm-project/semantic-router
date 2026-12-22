@@ -808,7 +808,7 @@ def _final_cache_observation(call: dict[str, Any]) -> dict[str, Any] | None:
         return observation
     final = call.get("raw_usage")
     prompt, output, count_issue = reported_token_counts(final)
-    _, write_issue = reported_cache_write_tokens(final)
+    final_writes, write_issue = reported_cache_write_tokens(final)
     if write_issue is not None:
         qualification = write_issue
         reason = (
@@ -822,6 +822,12 @@ def _final_cache_observation(call: dict[str, Any]) -> dict[str, Any] | None:
         and prompt != sum(usage[key] for key in BUCKETS if key != "output_tokens")
     ):
         qualification, reason = "conflicting", CACHE_SNAPSHOT_MISMATCH
+    elif (
+        final_writes is not None
+        and isinstance(usage, dict)
+        and final_writes != usage.get("cache_write_tokens")
+    ):
+        qualification, reason = "conflicting", CACHE_WRITE_CONFLICT
     elif prompt is None or output is None or not isinstance(usage, dict):
         if stored_qualification == "incomplete" and count_issue is None:
             return observation
