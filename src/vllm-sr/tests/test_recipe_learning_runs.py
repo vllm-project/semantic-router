@@ -282,3 +282,39 @@ def test_recipe_owned_decision_patch_lands_in_its_recipe():
     owned = candidate["recipe"]["recipes"][1]["decisions"][0]
     assert [r["model"] for r in owned["modelRefs"]] == ["native-kai", "native-vega"]
     assert candidate["recipe"]["recipes"][0]["decisions"][0] == default
+
+
+def _unpriced(row):
+    del row["actual_cost"]
+    row["cost_accounting"] = {"unpriced_reason": "pricing_not_configured"}
+
+
+def test_missing_price_cannot_establish_a_cheaper_default():
+    a = _runs("A", 20, 20, 0.0, turns=1)
+    b = _runs("B", 20, 20, 0.25, turns=1)
+    for row in a:
+        _unpriced(row)
+    result = build_run_model_choice(a + b, [1.0])["per_decision"]["code"]
+    assert result["models"]["A"]["labeled_runs"] == 20
+    assert result["models"]["A"]["unpriced_runs"] == 20
+    assert not result["recommendations"][0]["confident"]
+
+
+def test_explicit_zero_remains_a_known_price():
+    a = _runs("A", 20, 20, 0.0, turns=1)
+    b = _runs("B", 20, 20, 0.25, turns=1)
+    result = build_run_model_choice(a + b, [1.0])["per_decision"]["code"]
+    rec = result["recommendations"][0]
+    assert result["models"]["A"]["unpriced_runs"] == 0
+    assert rec["model"] == "A" and rec["confident"]
+
+
+def test_unpriced_second_turn_keeps_the_outcome_but_not_cost_confidence():
+    a = _runs("A", 20, 20, 0.01, turns=2)
+    b = _runs("B", 20, 20, 0.125, turns=2)
+    for row in a:
+        if row["turn_index"] == 1:
+            _unpriced(row)
+    result = build_run_model_choice(a + b, [1.0])["per_decision"]["code"]
+    assert result["models"]["A"]["labeled_runs"] == 20
+    assert not result["recommendations"][0]["confident"]

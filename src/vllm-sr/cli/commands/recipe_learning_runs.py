@@ -37,6 +37,7 @@ class _Run:
     model: str
     first_turn: tuple[int, float]
     cost: float = 0.0
+    unpriced: bool = False  # a call without a price, which Replay never counts as free
     models: set[str] = field(default_factory=set)
     outcome: tuple[float, bool] | None = None  # (time, success)
 
@@ -107,6 +108,7 @@ def group_runs(records: list[dict[str, Any]]) -> tuple[dict[str, _Run], int]:
                 turn,
             )
         run.cost += record_actual_cost(record)
+        run.unpriced |= record.get("actual_cost") is None
         if model:
             run.models.add(model)
         outcome = record_run_outcome(record)
@@ -153,6 +155,7 @@ def model_run_stats(model_runs: list[_Run]) -> dict[str, Any]:
         "runs": len(model_runs),
         "switched_runs": len(model_runs) - len(kept),
         "labeled_runs": len(labeled),
+        "unpriced_runs": sum(1 for r in labeled if r.unpriced),
         "success_rate": None,
         "success_interval": None,
         "cost_per_run": None,
@@ -244,15 +247,20 @@ def recommend_default(models: dict[str, Any], value: float) -> dict[str, Any]:
     best = eligible[0][1]
     others = [m for m in bounds if m != best]
     blocking = [m for m in others if bounds[best][1] <= bounds[m][2]]
+    # A missing charge can only raise a model's cost, so it can change the
+    # winner only when the winner has one.
+    unpriced = models[best]["unpriced_runs"]
     result = {
         "value_per_success": value,
         "model": best,
         "expected_utility": bounds[best][0],
-        "confident": bool(others) and not blocking,
+        "confident": bool(others) and not blocking and not unpriced,
         "compared": sorted(bounds),
     }
     if not others:
         result["reason"] = "no other model has labeled runs"
+    elif unpriced:
+        result["reason"] = f"{unpriced} of its labeled runs have unpriced calls"
     elif blocking:
         result["reason"] = "intervals overlap with " + ", ".join(sorted(blocking))
     return result

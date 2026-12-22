@@ -186,3 +186,8 @@ A run whose calls went to more than one model is counted under
 to several models. That covers a run the router moved, a harness falling back
 to another model, and a subagent that shares the run's session but runs on a
 different model.
+
+A call with no recorded price counts as unpriced, never as free. A run with
+one is still counted in the rates and under `unpriced_runs`, and a model with
+such runs is never named the confident default, since its real cost can only
+be higher.
