@@ -217,6 +217,13 @@ def _hidden(value: Any, ours: Any, name: str) -> Any:
     return value
 
 
+def hide_inline_pair(pair: re.Match[str]) -> str:
+    """A quoted pair inside an inline table, its value hidden when its name is
+    a credential's."""
+    value = "<hidden>" if SECRET_NAME.search(pair.group(2)) else pair.group(3)
+    return pair.group(1) + value + pair.group(4)
+
+
 def hide_secrets(text: str, *, truncate: bool = True) -> str:
     """A whole file as shown: a line that sets a credential, or a bearer header,
     keeps its name and loses its value, and a long line is cut short."""
@@ -229,12 +236,7 @@ def hide_secrets(text: str, *, truncate: bool = True) -> str:
             if SECRET_NAME.search(name) or "bearer " in value.lower():
                 shown = f'{found.group(1)}"<hidden>"{found.group(4)}'
             elif "{" in value:
-                shown = INLINE_PAIR.sub(
-                    lambda pair: pair.group(1)
-                    + ("<hidden>" if SECRET_NAME.search(pair.group(2)) else pair.group(3))
-                    + pair.group(4),
-                    line,
-                )
+                shown = INLINE_PAIR.sub(hide_inline_pair, line)
         body = shown.rstrip("\n")
         if truncate and len(body) > SHOWN_LINE:
             cut = len(body) - SHOWN_LINE
