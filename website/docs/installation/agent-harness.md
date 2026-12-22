@@ -164,7 +164,8 @@ dsh web
 Connect writes a `vllm-sr` provider into the `web` profile's patch,
 `~/.dsh/profiles/web/cordis.patch.yml`; `--profile headless` connects
 `dsh headless` instead. dsh needs a key, so with a listener that takes none,
-set `VLLM_SR_API_KEY` to any value.
+set `VLLM_SR_API_KEY` to any value; connect then prints the start line with
+one, `VLLM_SR_API_KEY=vllm-sr-no-key dsh web`.
 
 ## Antigravity
 
