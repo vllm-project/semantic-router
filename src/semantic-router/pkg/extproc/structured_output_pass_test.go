@@ -50,6 +50,9 @@ type umbrellaBackend struct {
 	format llmprotocol.WireFormat
 	// status, when set, answers the Router's own calls with an error.
 	status int
+	// billed reports a provider charge on every answer: 0.125 without an
+	// output format, 0.25 with one.
+	billed bool
 	mu     sync.Mutex
 	calls  []llmprotocol.Request
 }
@@ -102,6 +105,13 @@ func (b *umbrellaBackend) decode(body []byte) llmprotocol.Request {
 // the request asks for a stream.
 func (b *umbrellaBackend) reply(request llmprotocol.Request) ([]byte, string) {
 	answer := umbrellaAnswer(request)
+	if b.billed {
+		cost := 0.125
+		if request.OutputFormat.Kind == llmprotocol.OutputJSONSchema || request.OutputFormat.Kind == llmprotocol.OutputJSONObject {
+			cost = 0.25
+		}
+		answer.Usage.BilledCost = &cost
+	}
 	engine := protocolcodec.NewBuiltinEngine()
 	if request.Stream {
 		frames, _, err := engine.EncodeResponseStream(b.format, answer, llmprotocol.StreamContext{
@@ -419,6 +429,30 @@ func TestStructuredOutputPassLetsTheModelCallToolsAndHoldsTheFinalAnswerToTheSch
 	}
 }
 
+// The final answer of a two-call turn reports what both calls were charged,
+// as it reports both calls' tokens.
+func TestStructuredOutputPassReportsBothCallsCharges(t *testing.T) {
+	for _, client := range extProcMatrixFormats {
+		for _, backendFormat := range extProcMatrixFormats {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s_client_%s_backend_stream_%v", client, backendFormat, stream), func(t *testing.T) {
+					backend, server := newUmbrellaBackend(t, backendFormat)
+					backend.billed = true
+					router, model := umbrellaRouter(t, backendFormat, server)
+
+					_, answer, _, _ := umbrellaTurn(t, router, backend, client, umbrellaBody(t, umbrellaRequest(client, model, true, stream)), false)
+					require.Len(t, backend.ownCalls(), 1, "a final answer is asked for again with the schema")
+
+					got := clientAnswer(t, client, answer, stream)
+					requireTokens(t, got.Usage, 41, 12)
+					require.NotNil(t, got.Usage.BilledCost, "the charge is reported: %s", answer)
+					require.InDelta(t, 0.375, *got.Usage.BilledCost, 1e-12, answer)
+				})
+			}
+		}
+	}
+}
+
 // mintedResponseID is the ID a Responses stream of another backend format
 // mints for itself, a new one for every stream.
 var mintedResponseID = regexp.MustCompile(`resp_[0-9a-f]{24}`)
@@ -568,6 +602,10 @@ func TestPlanStructuredOutputPassNeedsABackendTheRouterCanCallForOneAnswer(t *te
 		"an external gateway's model": {&RequestContext{SemanticRequest: &request}, &providerDispatch{}, false},
 		"several candidates":          {&RequestContext{SemanticRequest: &candidates}, dispatch, false},
 		"no request":                  {&RequestContext{}, dispatch, false},
+		"OpenAI's Responses API": {&RequestContext{SemanticRequest: &request}, &providerDispatch{
+			backendAddress: "chatgpt.com", targetFormat: llmprotocol.OpenAIResponsesV1,
+			profile: &config.ProviderProfile{Type: "openai"},
+		}, false},
 	} {
 		if got := planStructuredOutputPass(test.dispatch, test.ctx) != nil; got != test.want {
 			t.Errorf("%s: planned = %v, want %v", name, got, test.want)

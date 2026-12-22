@@ -29,15 +29,15 @@ func TestDeepSeekHarnessIsNamedByItsUserAgent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := &RequestContext{Headers: test.headers}
-			require.Equal(t, test.harness, agentHarness(ctx))
+			require.Equal(t, test.harness, requestHarness(ctx))
 			require.Equal(t, test.harness, requestHarness(ctx))
 		})
 	}
 }
 
 // A DeepSeek Harness call is filed under its harness in Replay and named by
-// the agent signal; with no session header it keeps the derived session and
-// takes no main or subagent role.
+// the agent signal; without a prompt_cache_key it keeps the derived session,
+// takes no main or subagent role, and is a main call by class.
 func TestDeepSeekHarnessReplayAndAgentFacts(t *testing.T) {
 	cfg := &config.RouterConfig{}
 	cfg.RouterLearning.Protection.Scope = config.RouterLearningScopeSession
@@ -47,12 +47,12 @@ func TestDeepSeekHarnessReplayAndAgentFacts(t *testing.T) {
 	record := routerreplay.RoutingRecord{SessionID: "derived-session"}
 	r.populateReplayIdentity(&record, ctx)
 	require.Equal(t, "derived-session", record.SessionID)
-	require.Equal(t, &store.AgentIdentity{Harness: store.HarnessDeepSeekHarness}, record.Agent)
+	require.Equal(t, &store.AgentIdentity{Harness: store.HarnessDeepSeekHarness, RequestClass: config.AgentRequestClassMain}, record.Agent)
 
 	facts := agentFacts(ctx, cfg.RouterLearning.Protection)
 	require.Equal(t, config.AgentHarnessDeepSeekHarness, facts.Harness)
 	require.Empty(t, facts.Role)
-	require.Empty(t, facts.RequestClass)
+	require.Equal(t, config.AgentRequestClassMain, facts.RequestClass)
 }
 
 func TestAgentRuleAcceptsTheDeepSeekHarness(t *testing.T) {

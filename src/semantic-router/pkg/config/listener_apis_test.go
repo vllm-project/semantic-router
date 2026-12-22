@@ -75,7 +75,7 @@ func TestAnAPINamedTwiceIsRefused(t *testing.T) {
 
 func TestListenerAPIEntriesAreCheckedByTheRegistry(t *testing.T) {
 	for apis, want := range map[string]string{
-		"      realtime: {}":                                `api "realtime" is not supported; the apis are chat_completions, responses, messages, images, speech, systemone`,
+		"      realtime: {}":                                `api "realtime" is not supported; the apis are chat_completions, responses, messages, images, image_edits, speech, systemone`,
 		"      chat_completions: {schema: openai/v1}":       "apis.chat_completions.schema: invalid_value: api chat_completions has one schema, openai/v1, so a listener names none",
 		"      chat_completions: {max_deadline_ms: 5}":      "apis.chat_completions.max_deadline_ms: invalid_value: the chat_completions API takes no max_deadline_ms setting",
 		"      systemone: {schema: systemone/0.2}":          "a listener serves api systemone in vllm-sr/5.0 or vllm-sr/4.0",
@@ -122,7 +122,7 @@ func TestAVSRProfileSurvivesCanonicalExport(t *testing.T) {
 
 func TestAListenerWithoutAPIsServesTheLLMAPIs(t *testing.T) {
 	listener := Listener{Name: "plain"}
-	if got := strings.Join(listener.ServedAPIs(), ","); got != "chat_completions,responses,messages,images,speech" {
+	if got := strings.Join(listener.ServedAPIs(), ","); got != "chat_completions,responses,messages,images,image_edits,speech" {
 		t.Fatalf("served %s", got)
 	}
 	if models, restricted := listener.LLMModels(); models != nil || restricted {
@@ -185,10 +185,10 @@ recipes:
 		t.Fatalf("%v\n%s", err, migrated)
 	}
 	public := cfg.Listeners[0]
-	if got := strings.Join(public.ServedAPIs(), ","); got != "chat_completions,responses,messages,images,speech,systemone" {
+	if got := strings.Join(public.ServedAPIs(), ","); got != "chat_completions,responses,messages,images,image_edits,speech,systemone" {
 		t.Fatalf("public serves %s\n%s", got, migrated)
 	}
-	for _, name := range []string{"chat_completions", "responses", "messages", "images", "speech"} {
+	for _, name := range []string{"chat_completions", "responses", "messages", "images", "image_edits", "speech"} {
 		if api := public.APIs[name]; strings.Join(api.Models, ",") != "m" {
 			t.Fatalf("%s models %v", name, api.Models)
 		}
@@ -254,6 +254,25 @@ func TestABadAPIPrefixIsRefused(t *testing.T) {
 	}
 }
 
+// The model listing is the one path every listener always serves, so a
+// prefixed mount serves it under its prefix too.
+func TestPrefixedListenerServesTheModelListing(t *testing.T) {
+	cfg, err := loadListenerAPIs(t, "      messages: {prefix: /anthropic}", "openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/anthropic/v1/models", "/anthropic/v1/models?q=1"} {
+		if got := cfg.APIPath(path); got != apiregistry.ModelsPath {
+			t.Errorf("APIPath(%q) = %q, want %q", path, got, apiregistry.ModelsPath)
+		}
+	}
+	for _, path := range []string{"/anthropic/v1/modelsx", "/anthropicx/v1/models", "/v1/models"} {
+		if got := cfg.APIPath(path); got != path {
+			t.Errorf("APIPath(%q) = %q, want it unchanged", path, got)
+		}
+	}
+}
+
 // Every API of the registry mounts under its own prefix, in each of its path
 // forms, and nowhere else.
 func TestEveryAPIMountsUnderItsPrefix(t *testing.T) {
@@ -262,6 +281,7 @@ func TestEveryAPIMountsUnderItsPrefix(t *testing.T) {
 		"responses":        "/mr",
 		"messages":         "/mm",
 		"images":           "/mi",
+		"image_edits":      "/me",
 		"speech":           "/mp",
 		"systemone":        "/ms",
 	}

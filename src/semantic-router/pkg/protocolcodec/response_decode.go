@@ -39,6 +39,8 @@ func (engine *Engine) DecodeResponse(
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
 	diagnostics = appendDiagnostics(diagnostics, engine.stopAtRequestOutputLimit(format, &response, &envelope), engine.policy.Limits.Diagnostics)
+	trimDecodedAnswerSeparator(pair.buffered, false, &response, &envelope)
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return response, envelope, diagnostics, err
 	}
@@ -109,6 +111,7 @@ func (engine *Engine) DecodeResponseStream(
 	if err != nil {
 		return llmprotocol.Response{}, diagnostics, err
 	}
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return response, diagnostics, err
 	}
@@ -216,6 +219,7 @@ func (accumulator *responseAccumulator) applyItemEvent(event llmprotocol.Event) 
 
 func (accumulator *responseAccumulator) completeResponse(event llmprotocol.Event) error {
 	accumulator.result.StopReason = event.StopReason
+	accumulator.result.SourceStopReason = event.SourceStopReason
 	accumulator.result.MatchedStopSequence = event.MatchedStopSequence
 	accumulator.terminal = true
 	return nil
@@ -408,7 +412,8 @@ func (accumulator *responseAccumulator) completeItem(event llmprotocol.Event) er
 		item.call = &call
 	}
 	if event.Content != nil && event.Content.Kind != "" &&
-		(event.Content.Text != "" || event.Content.Kind == llmprotocol.ContentGeneratedImage) {
+		(event.Content.Text != "" || event.Content.Kind == llmprotocol.ContentGeneratedImage ||
+			event.Content.Kind == llmprotocol.ContentServerTool && len(event.Content.Raw) > 0) {
 		content := *event.Content
 		item.contents[event.ContentIndex] = &content
 	}

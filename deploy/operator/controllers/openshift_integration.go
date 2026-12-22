@@ -20,6 +20,7 @@ import (
 	"context"
 
 	routev1 "github.com/openshift/api/route/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,6 +63,25 @@ func reconcileRoute(ctx context.Context, c client.Client, scheme *runtime.Scheme
 	return createOrUpdateRoute(ctx, c, scheme, sr, gatewayMode)
 }
 
+// inferenceListenerTargetPort returns the Route target port for the
+// standalone Router's inference listener. reconcileService keeps the legacy
+// identity of the listener port when an older Service already owns
+// DefaultListenerPort (issues #7478, #7479 and #7483), so the Route targets
+// the name the Service actually exposes; fresh installs fall back to
+// DefaultListenerName.
+func inferenceListenerTargetPort(ctx context.Context, c client.Client, sr *vllmv1alpha1.SemanticRouter) intstr.IntOrString {
+	svc := &corev1.Service{}
+	if err := c.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, svc); err != nil {
+		return intstr.FromString(DefaultListenerName)
+	}
+	for _, port := range svc.Spec.Ports {
+		if port.Port == DefaultListenerPort {
+			return intstr.FromString(port.Name)
+		}
+	}
+	return intstr.FromString(DefaultListenerName)
+}
+
 // createOrUpdateRoute builds and applies Route
 func createOrUpdateRoute(ctx context.Context, c client.Client, scheme *runtime.Scheme, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
 	logger := log.FromContext(ctx)
@@ -70,7 +90,7 @@ func createOrUpdateRoute(ctx context.Context, c client.Client, scheme *runtime.S
 	// Router's inference listener, or the api port with spec.gateway.
 	targetPort := intstr.FromString("api")
 	if gatewayMode == GatewayModeStandalone {
-		targetPort = intstr.FromString(DefaultListenerName)
+		targetPort = inferenceListenerTargetPort(ctx, c, sr)
 	}
 
 	termination := routev1.TLSTerminationEdge

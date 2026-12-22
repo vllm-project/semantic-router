@@ -136,7 +136,15 @@ config:
         keywords:
           - {name: session_plan, operator: OR, keywords: ["e2e-session-plan"], case_sensitive: false}
           - {name: session_edit, operator: OR, keywords: ["e2e-session-edit"], case_sensitive: false}
+          - {name: session_up, operator: OR, keywords: ["e2e-session-up"], case_sensitive: false}
       decisions:
+        # Moves one rung up the ladder from the model the session holds; with
+        # nothing held it does not apply and the next matching decision routes.
+        - name: session_up
+          priority: 200
+          rules: {operator: AND, conditions: [{type: keyword, name: session_up}]}
+          modelRefs: [{model: openai/mock-model, rung: 0}, {model: openai/mock-model-b, rung: 1}]
+          retention: {move: up}
         - name: session_plan
           priority: 100
           rules: {operator: AND, conditions: [{type: keyword, name: session_plan}]}
@@ -149,13 +157,15 @@ config:
     router:
       strategy: priority
       # Session protection at its default tuning, keyed on a header only the
-      # session cases send, so the masking cases are never held.
+      # session cases send, so the masking cases are never held. A session's
+      # tool turns keep the decision of the instruction that started them.
       learning:
         enabled: true
         adaptation: {enabled: false}
         protection:
           enabled: true
           scope: session
+          hold_decision_on_tool_turns: true
           identity:
             headers: {session: x-e2e-agent-session, agent: x-e2e-agent-id}
           tuning:
@@ -178,7 +188,10 @@ config:
           endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1/systemone
           model: e2e/fake-systemone
           schema: vllm-sr/4.0
-          timeout_ms: 5000
+          # Above the cluster resolver's 5 s retry, so one lost DNS answer on
+          # the first scan of a case is not a masking outage. A fixture that
+          # is down still fails at once, and one that hangs at 10 s.
+          timeout_ms: 10000
           capabilities:
             question_types: [choice, noul, span]
       # The PII signal asks only the fixture, so a detection here is

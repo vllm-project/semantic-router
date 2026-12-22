@@ -444,7 +444,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 		}()
 	}
 
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(reqCtx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -636,13 +636,19 @@ func (r *OpenAIRouter) releaseLooperAnswer(
 		return response
 	}
 	if streaming {
-		if noted = r.encodeNotedStream(reqCtx); noted == nil {
+		// The stream encoder writes one choice; Ratings streams one per model.
+		if len(reqCtx.SemanticResponse.Alternatives) > 0 {
+			noted = prependChoiceStreamText(clientBody, reqCtx.ResponseGuard.notePrefix())
+		} else {
+			noted = r.encodeNotedStream(reqCtx)
+		}
+		if noted == nil {
 			return response
 		}
 	}
 	// The first render already reported each extension it dropped.
 	diagnostics := reqCtx.ProtocolDiagnostics
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(reqCtx)
 	if err == nil {
 		noted, err = finalizeLooperResponseExtensions(engine, noted, resp.RouterExtensions(), reqCtx, streaming)
 	}
@@ -713,7 +719,7 @@ func (r *OpenAIRouter) buildLooperRequest(
 			"Looper cannot represent the request semantics", "looper_reasoning_continuity_unsupported",
 		)
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(reqCtx)
 	if err == nil {
 		var encoded protocolcodec.RequestResult
 		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, *request, llmprotocol.Envelope{})

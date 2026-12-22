@@ -79,6 +79,7 @@ func (c *Compiler) appendModelRef(decision *config.Decision, m *ModelRef) {
 		Model:    m.Model,
 		LoRAName: m.LoRA,
 		Weight:   m.Weight,
+		Rung:     m.Rung,
 	}
 	if m.Reasoning != nil {
 		ref.UseReasoning = m.Reasoning
@@ -88,6 +89,9 @@ func (c *Compiler) appendModelRef(decision *config.Decision, m *ModelRef) {
 	}
 	if m.Mode != "" {
 		ref.ReasoningMode = m.Mode
+	}
+	if m.ReasoningDescription != "" {
+		ref.ReasoningDescription = m.ReasoningDescription
 	}
 	decision.ModelRefs = append(decision.ModelRefs, ref)
 
@@ -136,6 +140,9 @@ func (c *Compiler) compileCandidateIteration(iter *CandidateIterationDecl) confi
 		}
 		if model.Mode != "" {
 			ref.ReasoningMode = model.Mode
+		}
+		if model.ReasoningDescription != "" {
+			ref.ReasoningDescription = model.ReasoningDescription
 		}
 		compiled.Models = append(compiled.Models, ref)
 	}

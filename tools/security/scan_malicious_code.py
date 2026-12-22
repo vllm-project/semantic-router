@@ -82,7 +82,10 @@ def _is_self_path(fpath: Path) -> bool:
     return any(tuple(parts[-len(suffix) :]) == suffix for suffix in OWN_SOURCE_SUFFIXES)
 
 
-SKIP_DIR_PATTERNS = {
+# Weight, checkpoint and build-output directory names. A directory is skipped
+# only when its whole name matches (case-insensitively), so source trees such
+# as pkg/modelservice or src/training/model_classifier are still scanned.
+SKIP_DIR_NAMES = {
     "model",
     "models",
     "weights",
@@ -91,9 +94,6 @@ SKIP_DIR_PATTERNS = {
     "safetensors",
     "target",
     "site-packages",
-    "lora_",
-    "mmbert",
-    "pii_",
 }
 
 MAX_FILE_SIZE = 2 * 1024 * 1024
@@ -264,10 +264,7 @@ def load_signatures() -> tuple[
 
 
 def should_skip_dir(dirname: str) -> bool:
-    if dirname in SKIP_DIRS:
-        return True
-    dl = dirname.lower()
-    return any(p in dl for p in SKIP_DIR_PATTERNS)
+    return dirname in SKIP_DIRS or dirname.lower() in SKIP_DIR_NAMES
 
 
 def entropy(data: bytes) -> float:

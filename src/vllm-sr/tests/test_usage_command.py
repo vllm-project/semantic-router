@@ -173,6 +173,7 @@ def test_usage_summarizes_today_from_the_default_management_api(router, monkeypa
     ):
         assert expected in _lines(result), result.output
     assert "Prompt cache" not in result.output
+    assert "cache write" not in result.output
 
 
 def test_usage_rows_count_and_price_their_own_requests(router):
@@ -214,6 +215,77 @@ def test_usage_rows_count_and_price_their_own_requests(router):
     assert not [query for _, query, _ in router["seen"] if "model" in query]
 
 
+def test_usage_reports_recorded_cache_write_tiers(router):
+    def component(tokens, cost=None):
+        return {"tokens": tokens, "cost": cost, "provenance": "authoritative"}
+
+    def record(record_id, currency, accounting, **fields):
+        return _record(
+            record_id,
+            "s1",
+            "vllm-sr/auto",
+            "qwen-chat",
+            currency=currency,
+            cost=0.001 if currency else None,
+            provider_cache=accounting,
+            **{**DONE, **fields},
+        )
+
+    tiered = {
+        "state": "complete",
+        "cache_write": component(80, 0.00052),
+        "cache_write_5m": component(30, 0.00012),
+        "cache_write_1h": component(50, 0.0004),
+    }
+    usd = record("usd", "USD", tiered)
+    router["records"] = [
+        record(
+            "aggregate", "USD", {"state": "complete", "cache_write": component(100)}
+        ),
+        usd,
+        usd,
+        record(
+            "eur", " eur ", {"state": "complete", "cache_write_1h": component(20, 0.0)}
+        ),
+        record("unpriced", "", {"state": "partial", "cache_write_5m": component(8)}),
+        record(
+            "estimate",
+            "",
+            {
+                "state": "partial",
+                "cache_write_5m": {"tokens": 400, "provenance": "estimated"},
+            },
+        ),
+        record("cache-hit", "USD", tiered, from_cache=True),
+        record("in-progress", "USD", tiered, lifecycle_state="in_progress"),
+        record("invalid", "USD", {**tiered, "state": "invalid"}),
+        record(
+            "hop",
+            "USD",
+            tiered,
+            cost_accounting={"unpriced_reason": "counted_in_parent"},
+        ),
+    ]
+    router["aggregate"] = {**AGGREGATE, "record_count": len(router["records"])}
+
+    result = _usage(router)
+    assert result.exit_code == 0, result.output
+    lines = _lines(result)
+    assert "5m cache write 38 tokens, 0.000120 USD, 8 tokens without a price" in lines
+    assert "1h cache write 70 tokens, 0.000000 EUR, 0.000400 USD" in lines
+
+    result = _usage(router, "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["prompt_cache_write_tiers"] == {
+        "5m": {"tokens": 38, "spend": {"USD": 0.00012}, "unpriced_tokens": 8},
+        "1h": {
+            "tokens": 70,
+            "spend": {"EUR": 0, "USD": 0.0004},
+            "unpriced_tokens": 0,
+        },
+    }
+
+
 def test_usage_counts_a_looper_request_once_with_its_hops_in_it(router):
     # one request to a ratings decision of two models, as the Router records
     # it: the request, which carries the hops' calls, and a record per hop
@@ -244,9 +316,40 @@ def test_usage_counts_a_looper_request_once_with_its_hops_in_it(router):
     summary = json.loads(_usage(router, "--json").output)
     assert summary["requests"]["total"] == summary["requests"]["completed"] == 1
     # a row with no price has every request of it unpriced, as the text says
-    row = {"requests": 1, "spend": {}, "unpriced": 1}
+    row = {"requests": 1, "spend": {}, "unpriced": 1, "refused": 0, "unanswered": 0}
     assert summary["models"] == [{"name": "premium-ref", **row}]
     assert summary["entrypoints"] == [{"name": "vllm-sr/rate", **row}]
+
+
+def test_usage_does_not_count_a_refused_or_unanswered_request_as_unpriced(router):
+    # the Router serves each record with its disposition, the rule its own
+    # aggregate counts by: a request it refused before any model answered and
+    # one no provider answered cost nothing; one a provider answered with an
+    # error and no usage stays unpriced
+    refused = {**FAILED, "response_status": 400, "disposition": "refused"}
+    reset = {**FAILED, "response_status": 503, "disposition": "unanswered"}
+    answered = {**FAILED, "response_status": 400, "disposition": "answered"}
+    router["records"] = [
+        _record("r1", "s1", "vllm-sr/auto", "qwen-msg", 0.0002, **DONE),
+        _record("r2", "s1", "vllm-sr/auto", "qwen-msg", **refused),
+        _record("r6", "s1", "vllm-sr/auto", "", **refused),
+        _record("r3", "s1", "vllm-sr/auto", "", **refused),
+        # a response guard's refusal of a priced answer cost what it cost
+        _record("r4", "s1", "vllm-sr/auto", "qwen-msg", 0.0002, **answered),
+        _record("r5", "s1", "vllm-sr/auto", "qwen-msg", **FAILED, response_status=502),
+        _record("r7", "s1", "vllm-sr/auto", "qwen-msg", **reset),
+        _record("r8", "s1", "vllm-sr/auto", "qwen-msg", **answered),
+    ]
+    router["aggregate"] = {**AGGREGATE, "record_count": 8}
+
+    lines = _lines(_usage(router))
+    assert lines[lines.index("Top models") + 1 :] == [
+        "qwen-msg 6 requests, 0.000400 USD, 2 with no price,"
+        " 1 refused before any model answered, 1 no provider answered",
+        "Top entrypoints",
+        "vllm-sr/auto 8 requests, 0.000400 USD, 2 with no price,"
+        " 3 refused before any model answered, 1 no provider answered",
+    ]
 
 
 def test_usage_json_reads_a_duration_window(router):
@@ -267,10 +370,30 @@ def test_usage_json_reads_a_duration_window(router):
     }
     assert summary["sessions"] == 2
     assert summary["cost"] == AGGREGATE["summary"]["by_currency"]
+    # a session of only side requests, such as a title, is no run, as Runs counts
+    title = _record(
+        "t1", "s9", "vllm-sr/auto", "qwen-msg", request_kind="session_title"
+    )
+    router["records"] = [*RECORDS, title]
+    assert json.loads(_usage(router, "--json").output)["sessions"] == 2
     assert summary["reviews"] == AGGREGATE["reviews"]
     assert summary["models"] == [
-        {"name": "qwen-msg", "requests": 2, "spend": {"USD": 0.0003}, "unpriced": 0},
-        {"name": "qwen-chat", "requests": 1, "spend": {"USD": 0.00012}, "unpriced": 0},
+        {
+            "name": "qwen-msg",
+            "requests": 2,
+            "spend": {"USD": 0.0003},
+            "unpriced": 0,
+            "refused": 0,
+            "unanswered": 0,
+        },
+        {
+            "name": "qwen-chat",
+            "requests": 1,
+            "spend": {"USD": 0.00012},
+            "unpriced": 0,
+            "refused": 0,
+            "unanswered": 0,
+        },
     ]
     assert [row["name"] for row in summary["entrypoints"]] == [
         "vllm-sr/auto",

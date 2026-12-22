@@ -12,7 +12,7 @@ import { MIN_PASSWORD_LENGTH, formatServerMessage } from './loginSupport'
 interface InvitationInfo {
   email?: string
   name?: string
-  role: 'admin' | 'write' | 'read'
+  role: 'admin' | 'write' | 'read' | 'viewer'
   kind: 'personal' | 'shared'
   maxUses: number
   remainingUses: number
@@ -23,6 +23,7 @@ const ROLE_LABELS: Record<InvitationInfo['role'], string> = {
   admin: 'Admin',
   write: 'Builder',
   read: 'Read',
+  viewer: 'Viewer',
 }
 
 const responseError = async (response: Response) =>

@@ -12,7 +12,7 @@ embedding-similarity trick. v0.5 makes the decision model first-class:
 
 - **Signals have three layers:** the `systemone` primitive for questions you
   write; eleven application signals, each compiled into one `systemone`
-  question; and seven deterministic heuristics.
+  question; and eight deterministic heuristics.
 - **Zero-shot everywhere.** Every System One model answers every question it
   supports zero-shot; trained adapters and calibrated thresholds are
   per-family optimizations. Models differ in the question types they answer:
@@ -48,7 +48,9 @@ lists every removed form, its load error and its rewrite.
   `routing`: routing lives in flat `recipes`, model facts on
   `providers.models[]`, and default plugins in `global.plugins`.
 - **Removed forms fail at load with one line**, and migrate rewrites them.
-  The only alias is `decision`, which loads as `systemone` with a warning.
+  Two renames still load with a warning: `decision` loads as `systemone`, and
+  a `router_replay` plugin's `capture_personal_data` loads as its
+  `prompt_capture`.
 - **Removed signal types:** `classifiers`, `preferences`, `embeddings` and `kb`
   (`systemone` questions; migrate drops a `kb` rule, which never matches, and
   names its question), `reasks` and `topic_continuity` (`turn_relation`),
@@ -146,11 +148,11 @@ lists every removed form, its load error and its rewrite.
   [Keep records across restarts](../tutorials/plugin/router-replay#keep-records-across-restarts)
   for where the records go without a store.
 
-- **`jailbreak` and `pii` rules whose model gives no answer do not match.**
-  The default `on_unknown` is `no_match`, as it was: a guard whose decision
-  model is down lets traffic through. `on_unknown: match` is the explicit
-  opt-in to fail closed, and migrate writes it for the `on_error: block` of
-  earlier releases. Text the model could not read still counts as an attack
+- **Request-stage `jailbreak` and `pii` rules fail closed.** When the
+  decision model gives no answer, the rule matches unless it sets
+  `on_unknown: no_match`. Migrate writes `on_unknown: no_match` for the
+  `on_error: allow` of earlier releases and `on_unknown: match` for their
+  `on_error: block`. Text the model could not read still counts as an attack
   or as personal data.
 - **Thresholds were re-fitted** where the old value belonged to another
   model. A rule without a `predicate` takes the answering model's calibrated

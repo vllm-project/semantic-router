@@ -209,7 +209,7 @@ func TestReplayFallbackExecutionKeepsProviderRepliesOnlyWhenCaptured(t *testing.
 		ctx.RouterReplayID, ctx.RouterReplayRecorder = recordID, recorder
 		ctx.UpstreamStatusCode = http.StatusServiceUnavailable
 		router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-			return []byte(`{"error":"cannot answer ` + echo + `"}`), http.StatusServiceUnavailable, nil
+			return []byte(`{"detail":"cannot answer ` + echo + `"}`), http.StatusServiceUnavailable, nil
 		}
 		// The chain answers with its last attempt, a reply the Router cannot
 		// read as an error and so does not repeat to the client.
@@ -217,6 +217,7 @@ func TestReplayFallbackExecutionKeepsProviderRepliesOnlyWhenCaptured(t *testing.
 		require.NotNil(t, answer)
 		require.EqualValues(t, http.StatusServiceUnavailable, answer.GetStatus().GetCode())
 		require.NotContains(t, string(answer.GetBody()), echo)
+		require.Contains(t, string(answer.GetBody()), "with a reply that is not a readable error")
 
 		record, ok := recorder.GetRecord(recordID)
 		require.True(t, ok)

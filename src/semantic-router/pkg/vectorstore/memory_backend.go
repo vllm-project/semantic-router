@@ -189,8 +189,8 @@ func (m *MemoryBackend) Search(
 	fileIDs := filterFileIDs(filter)
 
 	type scored struct {
-		result SearchResult
-		score  float64
+		result   SearchResult
+		inserted uint64
 	}
 
 	var candidates []scored
@@ -209,14 +209,17 @@ func (m *MemoryBackend) Search(
 					Score:      sim,
 					ChunkIndex: chunk.ChunkIndex,
 				},
-				score: sim,
+				inserted: col.inserted[chunk.ID],
 			})
 		}
 	}
 
-	// Sort by score descending.
+	// Like LexicalSearch, prefer the most recently inserted chunk on ties.
 	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].score > candidates[j].score
+		if candidates[i].result.Score != candidates[j].result.Score {
+			return candidates[i].result.Score > candidates[j].result.Score
+		}
+		return candidates[i].inserted > candidates[j].inserted
 	})
 
 	if topK > 0 && len(candidates) > topK {

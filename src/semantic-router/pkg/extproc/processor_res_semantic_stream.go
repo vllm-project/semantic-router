@@ -35,8 +35,12 @@ type semanticResponseStreamState struct {
 	// sawContent marks the first model content, including a choice held by
 	// the decoder for ordering. It ignores keepalive and metadata frames.
 	sawContent bool
+	// sawAnswer marks the first content that answers: text, a refusal, a tool
+	// call or an image. Reasoning is content but no answer.
+	sawAnswer  bool
 	createdAt  time.Time
 	stop       llmprotocol.StopReason
+	sourceStop string
 	stopSeq    string
 	usage      llmprotocol.Usage
 	items      map[int]*semanticStreamItem
@@ -51,6 +55,7 @@ type semanticStreamItem struct {
 	id               string
 	role             llmprotocol.Role
 	text             string
+	hasText          bool
 	refusal          string
 	reasoning        string
 	reasoningSig     string
@@ -74,6 +79,7 @@ func (r *OpenAIRouter) handleSemanticStreamingResponseBody(
 		return r.handleHeldStreamBody(responseBody, endOfStream, ctx)
 	}
 	r.initializeSemanticResponseStream(ctx)
+	startContentHold(ctx)
 	buffers := semanticStreamBuffers{}
 	responseBody, endOfStream = r.bridgeBufferedBody(&buffers, responseBody, endOfStream, ctx)
 	buffers.push(responseBody, ctx)
@@ -88,9 +94,12 @@ func (r *OpenAIRouter) handleSemanticStreamingResponseBody(
 	recordStreamingTTFT(ctx)
 	if endOfStream {
 		buffers.finalize(ctx)
+		if replayed := r.replayFilteredEmptyStream(ctx, buffers.streamErr); replayed != nil {
+			return heldStreamPart(replayed)
+		}
 		r.finalizeSemanticStreamingResponse(ctx, buffers.streamErr)
 	}
-	return buffers.processingResponse(ctx)
+	return ctx.contentHold.pass(ctx, buffers.processingResponse(ctx), responseBody, endOfStream)
 }
 
 // bridgeBufferedBody replaces a buffered provider object with stream events.
@@ -149,7 +158,8 @@ func (buffers *semanticStreamBuffers) push(responseBody []byte, ctx *RequestCont
 		}
 		observeProtocolStream(ctx, events, diagnostics)
 		if state := ctx.SemanticStreamState; err == nil && state != nil && ctx.ProtocolResponseStream.HasPendingContent() {
-			state.sawContent = true
+			// A held opening choice carries answer text.
+			state.sawContent, state.sawAnswer = true, true
 		}
 		buffers.recordError(ctx, err, true)
 	}
@@ -425,7 +435,8 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	}
 	source, target := responseWireFormats(ctx)
 	streamContext := responseStreamContext(ctx, source, target)
-	mutation := clientStreamMutation(ctx, source)
+	shortenToolCallIDs := r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel })
+	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs)
 	stream, err := engine.NewStreamWithMutation(source, target, streamContext, mutation)
 	if err != nil {
 		return err
@@ -433,6 +444,7 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	ctx.ProtocolResponseStream = stream
 	if source == llmprotocol.OpenAIChatV1 && target == llmprotocol.OpenAIChatV1 {
 		ctx.PublicChatUsageFilter = engine.NewChatPublicStreamFilter(streamUsageRequestedByClient(ctx))
+		ctx.PublicChatUsageFilter.SetToolCallIDMapper(shortenToolCallIDs)
 		if ctx.LooperStreamingActive && ctx.RequestModel != "" {
 			ctx.PublicChatUsageFilter.SetPublicModel(ctx.RequestModel)
 		}
@@ -457,6 +469,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 	state.decoded = state.decoded || len(events) > 0
 	for _, event := range events {
 		state.sawContent = state.sawContent || streamEventCarriesContent(event)
+		state.sawAnswer = state.sawAnswer || streamEventCarriesAnswer(event)
 		if event.ResponseID != "" {
 			state.responseID = event.ResponseID
 		}
@@ -481,12 +494,24 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 				call := *event.ToolCall
 				item.toolCall = &call
 			}
-			if event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
-				item.reasoningSig = event.Content.Signature
-				item.reasoningScope = event.Content.Reasoning
-			}
-			if event.Content != nil && event.Content.Kind == llmprotocol.ContentServerTool {
-				item.serverTool = event.Content.Raw
+			if event.Content != nil {
+				switch event.Content.Kind {
+				case llmprotocol.ContentText:
+					item.hasText = true
+					item.text += event.Content.Text
+					if len(event.Content.Raw) > 0 {
+						if len(item.citations) == 0 {
+							item.citations = append(json.RawMessage(nil), event.Content.Raw...)
+						} else {
+							item.citations = llmprotocol.AppendCitations(item.citations, event.Content.Raw)
+						}
+					}
+				case llmprotocol.ContentReasoning:
+					item.reasoningSig = event.Content.Signature
+					item.reasoningScope = event.Content.Reasoning
+				case llmprotocol.ContentServerTool:
+					item.serverTool = event.Content.Raw
+				}
 			}
 		case llmprotocol.EventOutputTextDelta:
 			item := state.item(event.ItemIndex)
@@ -558,6 +583,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 			}
 		case llmprotocol.EventResponseCompleted:
 			state.terminal = true
+			state.sourceStop = event.SourceStopReason
 			state.stopSeq = event.MatchedStopSequence
 		case llmprotocol.EventResponseFailed:
 			state.terminal = true
@@ -579,6 +605,14 @@ func streamEventCarriesContent(event llmprotocol.Event) bool {
 	default:
 		return streamBlockCarriesContent(event.Content)
 	}
+}
+
+// streamEventCarriesAnswer reports content that answers: any but reasoning.
+func streamEventCarriesAnswer(event llmprotocol.Event) bool {
+	if event.Type == llmprotocol.EventReasoningDelta || event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
+		return false
+	}
+	return streamEventCarriesContent(event)
 }
 
 func streamBlockCarriesContent(block *llmprotocol.Content) bool {
@@ -637,12 +671,22 @@ func streamFailureSummary(err *llmprotocol.ProtocolError) string {
 	return summary
 }
 
+// streamFailure is a failed stream's error: its text is the summary, and it
+// unwraps to the protocol failure so a caller can read its category and code.
+type streamFailure struct{ failed *llmprotocol.ProtocolError }
+
+func (failure streamFailure) Error() string {
+	return "semantic stream did not complete successfully: " + streamFailureSummary(failure.failed)
+}
+
+func (failure streamFailure) Unwrap() error { return failure.failed }
+
 //nolint:cyclop // Response assembly validates every terminal stream invariant in one place.
 func (state *semanticResponseStreamState) response() (*llmprotocol.Response, error) {
+	if state != nil && state.failed != nil {
+		return nil, streamFailure{state.failed}
+	}
 	if !state.delivered() {
-		if state != nil && state.failed != nil {
-			return nil, fmt.Errorf("semantic stream did not complete successfully: %s", streamFailureSummary(state.failed))
-		}
 		return nil, fmt.Errorf("semantic stream did not complete successfully")
 	}
 	indices := append([]int(nil), state.order...)
@@ -672,7 +716,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 		if item.refusal != "" {
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: item.refusal})
 		}
-		if item.text != "" {
+		if item.text != "" || item.hasText {
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentText, Text: item.text, Raw: item.citations})
 		}
 		if item.serverTool != nil {
@@ -705,13 +749,26 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 	return &llmprotocol.Response{
 		Generation: 1, ID: state.responseID, CreatedAt: createdAt,
 		Model: state.model, Output: output, StopReason: state.stop,
+		SourceStopReason:    state.sourceStop,
 		MatchedStopSequence: state.stopSeq, Usage: state.usage,
 	}, nil
 }
 
 func (r *OpenAIRouter) finalizeSemanticStreamingResponse(ctx *RequestContext, streamErr error) {
+	r.finalizeSemanticStreamingResponseWith(ctx, streamErr, nil)
+}
+
+// finalizeSemanticStreamingResponseWith settles a stream as
+// finalizeSemanticStreamingResponse does, with the answer replace makes of the
+// stream's in its place, when replace is set.
+func (r *OpenAIRouter) finalizeSemanticStreamingResponseWith(
+	ctx *RequestContext, streamErr error, replace func(*llmprotocol.Response) *llmprotocol.Response,
+) {
 	clean := streamErr == nil && !ctx.StreamingAborted
-	if semanticResponse := r.completeSemanticStream(ctx, streamErr); semanticResponse != nil {
+	if replace == nil && !ctx.StreamingComplete {
+		r.noteStreamedRefusal(ctx)
+	}
+	if semanticResponse := r.completeSemanticStreamWith(ctx, streamErr, replace); semanticResponse != nil {
 		if !ctx.StreamingAborted {
 			r.finishNativeFallbackResponse(ctx, "")
 		}
@@ -748,6 +805,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 			*semanticResponse = protocolcodec.AnthropicReplyIdentifiers(source, *semanticResponse)
 		}
 		ctx.SemanticResponse = semanticResponse
+		r.recordReasoningSigners(ctx, semanticResponse, ctx.VSRSelectedModel)
 		if replace != nil && !ctx.StreamingAborted {
 			semanticResponse = replace(semanticResponse)
 		}
@@ -822,14 +880,36 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 
 	if responseErr != nil {
 		observeStreamedApprovalReviewFailure(ctx)
-		logging.ComponentWarnEvent("extproc", "neutral_stream_reconstruction_skipped", map[string]interface{}{
-			"request_id": ctx.RequestID,
-			"error":      responseErr.Error(),
-		})
+		fields := map[string]interface{}{"request_id": ctx.RequestID}
+		// The stream's own failure event carries the provider's code.
+		upstream := ctx.SemanticStreamState != nil && ctx.SemanticStreamState.failed != nil
+		addStreamFailureReason(fields, "error", responseErr, upstream)
+		if streamErr != nil {
+			addStreamFailureReason(fields, "cause", streamErr, false)
+		}
+		logging.ComponentWarnEvent("extproc", "neutral_stream_reconstruction_skipped", fields)
 		r.recordUnscheduledResponseMemoryStore(ctx, "skipped", "stream_incomplete", true)
 		return nil
 	}
 	return semanticResponse
+}
+
+// addStreamFailureReason logs a protocol failure by its category and code
+// only: the message can quote the upstream provider's own error text, and so
+// can an upstream code no provider documents, which logs as
+// upstream_stream_error.
+func addStreamFailureReason(fields map[string]interface{}, key string, err error, upstream bool) {
+	var protocolErr *llmprotocol.ProtocolError
+	if errors.As(err, &protocolErr) {
+		code := protocolErr.Code
+		if upstream && !protocolcodec.DocumentedProviderErrorCode(code) {
+			code = "upstream_stream_error"
+		}
+		fields[key+"_category"] = string(protocolErr.Category)
+		fields[key+"_code"] = code
+		return
+	}
+	fields[key] = err.Error()
 }
 
 // commitStreamedAnswer keeps an answer the client received as it streamed:

@@ -1,4 +1,5 @@
 ---
+title: Configure models with Ollama
 sidebar_position: 3
 description: Step-by-step guide to serve a local model with Ollama and connect it to vLLM Semantic Router through the setup dashboard or YAML config.
 ---

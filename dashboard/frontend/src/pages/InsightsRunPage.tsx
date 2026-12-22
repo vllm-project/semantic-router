@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -50,12 +50,13 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
+  copyTextWithFeedback,
 } from '../ui'
 import { formatDateTime } from '../utils/dateTime'
 
 import { callEvents, type AgentEvent } from './insightsAgentEvents'
 import { compactIdentifier, displaySessionId } from './insightsAgentIdentity'
+import { aggregateCostBasisHint } from './insightsCostAccounting'
 import { formatTokenCount } from './insightsDisplayFormat'
 import {
   InsightsLoadError,
@@ -64,9 +65,10 @@ import {
   SummaryStrip,
   SummaryTile,
 } from './InsightsDisplay'
-import { HarnessLogo, HarnessName } from './InsightsHarness'
+import { HarnessLogo, HarnessName } from './InsightsHarness.tsx'
 import { DEFAULT_PAGE_SIZE, pageHolding } from './insightsListData'
 import { InsightsDataProviders, modelLabel, useModelLabels } from './insightsModelLabelSupport'
+import { getInsightsRecordPath } from './insightsPageSupport'
 import { getReviewsPath, getSessionRequestsPath } from './insightsReviewSupport'
 import { loadRun } from './insightsRunCache'
 import {
@@ -80,9 +82,11 @@ import { RunDiagram, RunLegend, RunSegmentPanel } from './InsightsRunDiagram'
 import { RunAgentsPanel, RunCallsPanel, RunOutcomesPanel } from './InsightsRunPanels'
 import { RunEvents, RunStatus } from './InsightsRunsView'
 import {
+  callsHint,
   countText,
   filterRunCalls,
   formatRunDuration,
+  getRoutingMemoryPath,
   runCostView,
   runCurrency,
   runHeadline,
@@ -99,7 +103,8 @@ import type { RunCall } from './insightsRunTypes'
 import { SessionChoice } from './InsightsSessionChoice'
 import { useSessionScope } from './insightsSessionScope'
 
-const RUNS_TAB = '/observe/requests?tab=runs'
+const SESSIONS_TAB = '/observe/requests?tab=sessions'
+const InsightsSessionReplay = lazy(() => import('./InsightsSessionReplay'))
 
 function useRun(sessionId: string, pending = false) {
   const [state, setState] = useState<RunReadState>(() => initialRunReads(sessionId))
@@ -132,7 +137,7 @@ function useRun(sessionId: string, pending = false) {
   return { ...shownRunReads(state, sessionId), load }
 }
 
-// One agent run, its models read by their labels.
+// One session, its routing replay first, its models read by their labels.
 export default function InsightsRunPage() {
   return (
     <InsightsDataProviders>
@@ -144,11 +149,11 @@ export default function InsightsRunPage() {
 function BackLink() {
   return (
     <Link
-      to={RUNS_TAB}
+      to={SESSIONS_TAB}
       className="mb-4 inline-flex items-center gap-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
     >
       <ArrowLeft className="size-3.5" />
-      Agent runs
+      Sessions
     </Link>
   )
 }
@@ -209,15 +214,16 @@ function TaskSheet({
 
 const SIZE_ALL = 'all'
 
-// One agent run: a compact header, its figures, its calls as lanes on a time
-// axis that pages through long runs and folds idle time, and its calls,
-// agents and outcomes as tables a page at a time.
+// One session: a compact header, its figures, its routing replay, its calls
+// as lanes on a time axis that pages through long runs and folds idle time,
+// and its calls, agents and outcomes as tables a page at a time.
 function AgentRun() {
   const navigate = useNavigate()
   const labels = useModelLabels()
   const [searchParams] = useSearchParams()
   const sessionId = searchParams.get('session') ?? ''
   const step = searchParams.get('step') ?? undefined
+  const replay = searchParams.get('replay') === '1'
   // a link may name the id the harness sent; the run reads under the full id
   const sessionScope = useSessionScope(sessionId)
   const { response, error, unavailable, notFound, loading, load } = useRun(
@@ -319,13 +325,13 @@ function AgentRun() {
           <EmptyState
             icon={SearchX}
             tone="blue"
-            title={sessionId ? 'No run under this session' : 'Pick an agent run'}
+            title={sessionId ? 'No requests under this session' : 'Pick a session'}
             description={
               sessionId
                 ? `Replay holds no requests for session ${displaySessionId(sessionId)}. Its records may have expired, or Replay was off when it ran.`
-                : 'Open a run from the Agent runs list to see its agents, their calls and what they cost.'
+                : 'Open a session from the Sessions list to replay its routing and see its agents, their calls and what they cost.'
             }
-            actions={<Button onClick={() => navigate(RUNS_TAB)}>Back to agent runs</Button>}
+            actions={<Button onClick={() => navigate(SESSIONS_TAB)}>Back to sessions</Button>}
           />
         </Card>
       </PageContainer>
@@ -339,7 +345,7 @@ function AgentRun() {
         <Card className="border-dashed shadow-none">
           <InsightsUnavailable
             reason={unavailable}
-            noun="agent runs"
+            noun="sessions"
             onRetry={() => void load(true)}
           />
         </Card>
@@ -353,7 +359,7 @@ function AgentRun() {
         <BackLink />
         {error ? (
           <InsightsLoadError
-            title="The run could not load"
+            title="The session could not load"
             message={error}
             onRetry={() => void load(true)}
           />
@@ -442,8 +448,7 @@ function AgentRun() {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => {
-                    void navigator.clipboard?.writeText(window.location.href).catch(() => undefined)
-                    toast.success('Link copied')
+                    void copyTextWithFeedback(window.location.href, 'Link copied')
                   }}
                 >
                   <Link2 />
@@ -451,8 +456,7 @@ function AgentRun() {
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() => {
-                    void navigator.clipboard?.writeText(shownSession).catch(() => undefined)
-                    toast.success('Session ID copied', { description: shownSession })
+                    void copyTextWithFeedback(shownSession, 'Session ID copied', shownSession)
                   }}
                 >
                   <Copy />
@@ -468,7 +472,7 @@ function AgentRun() {
       ) : null}
       {error ? (
         <InsightsLoadError
-          title="The run could not refresh"
+          title="The session could not refresh"
           message={error}
           onRetry={() => void load(true)}
         />
@@ -485,7 +489,7 @@ function AgentRun() {
           label="Calls"
           icon={<Zap className="text-chart-2" />}
           value={run.calls.toLocaleString()}
-          hint={failures ? `${failures.toLocaleString()} failed or blocked` : 'None failed'}
+          hint={callsHint(run, calls)}
           tone={failures ? 'negative' : undefined}
         />
         <SummaryTile
@@ -514,7 +518,7 @@ function AgentRun() {
             unpricedText(cost) ??
             (run.cost.by_currency?.some((entry) => entry.router_call_spend > 0)
               ? 'Router calls included'
-              : 'Configured-rate estimate')
+              : aggregateCostBasisHint())
           }
         />
         <SummaryTile
@@ -524,6 +528,18 @@ function AgentRun() {
           hint="Input / output"
         />
       </SummaryStrip>
+
+      <Suspense fallback={<Skeleton className="mb-5 h-[420px] rounded-xl" />}>
+        <InsightsSessionReplay
+          key={run.session_id}
+          sessionId={run.session_id}
+          calls={calls}
+          autoplay={replay}
+          startAt={step}
+          memoryPath={getRoutingMemoryPath(run)}
+          onOpenRecord={(recordId) => navigate(getInsightsRecordPath(recordId))}
+        />
+      </Suspense>
 
       <Card id="run-timeline" className="mb-5 scroll-mt-6">
         <CardHeader>

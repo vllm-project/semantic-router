@@ -25,7 +25,7 @@ Router 服务健康，并不代表它的 provider 端点已安装、正在运行
 
 ## 启动服务 {#start-the-stack}
 
-完成[快速开始](installation.md)以安装 CLI 并创建配置，或从现有的 canonical YAML 文件开始：
+完成[快速开始](quickstart.md)以安装 CLI 并创建配置，或从现有的 canonical YAML 文件开始：
 
 ```bash
 vllm-sr config validate --config config.yaml
@@ -61,6 +61,8 @@ Dashboard 默认绑定 `127.0.0.1`，首次运行的管理员注册仍可在本�
 
 :::warning 在所有网络接口上发布 Dashboard
 设置 `VLLM_SR_DASHBOARD_HOST_BIND=0.0.0.0`，并且要么同时提供 `DASHBOARD_ADMIN_EMAIL` 和 `DASHBOARD_ADMIN_PASSWORD`，要么在确实打算允许该网络上注册首个管理员时设置 `DASHBOARD_ALLOW_OPEN_BOOTSTRAP=true`。两者都没有配置时，CLI 会拒绝通配地址绑定。
+
+如果浏览器的 origin 与 Dashboard 自身的 scheme 和 `Host` 不同，例如位于终止 TLS 或重写 `Host` 的反向代理之后，请将 `DASHBOARD_ALLOWED_ORIGINS` 设为这些 origin 的逗号分隔列表，例如 `https://dashboard.example.com`。`vllm-sr serve` 会把该值传给 Dashboard。
 :::
 
 容器启动后，CLI 最多等待 1800 秒让 Router 就绪；首次设置期间则等待 Dashboard 就绪。如果模型加载或 GPU 编译需要不同的时限，请设置 `--startup-timeout SECONDS`：

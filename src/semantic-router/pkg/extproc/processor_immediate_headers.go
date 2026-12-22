@@ -36,6 +36,9 @@ func appendConfigVersionToImmediateResponse(response *ext_proc.ProcessingRespons
 		return
 	}
 	appendImmediateResponseHeader(response, headers.VSRConfigVersion, strconv.FormatUint(ctx.ConfigVersion, 10))
+	if ctx.ConfigTag != "" {
+		appendImmediateResponseHeader(response, headers.VSRConfigTag, ctx.ConfigTag)
+	}
 }
 
 // appendRoutedResponseHeaders completes a routed response the Router answers

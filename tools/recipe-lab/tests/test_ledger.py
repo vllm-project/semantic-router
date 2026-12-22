@@ -6,8 +6,8 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from recipe_lab.contract import ContractError, ExperimentSpec
-from recipe_lab.ledger import Ledger, LedgerRecord
+from recipe_lab.core.contract import ContractError, ExperimentSpec
+from recipe_lab.evidence.ledger import Ledger, LedgerRecord
 from tests.fixtures import VALID_SPEC
 
 
@@ -75,6 +75,20 @@ def test_live_requires_gates_and_bench_refs(tmp_path):
     assert stored["verdict"] == "INCONCLUSIVE"
 
 
+@pytest.mark.parametrize("as_object", [False, True], ids=["dict", "object"])
+def test_live_inconclusive_record_roundtrip(tmp_path, as_object):
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    raw = live_record(verdict="INCONCLUSIVE", metrics={}, gates={}, bench_refs=[])
+    record = LedgerRecord.from_dict(raw) if as_object else raw
+
+    stored = ledger.append(record)
+
+    assert stored["verdict"] == "INCONCLUSIVE"
+    assert stored["gates"] == {}
+    assert stored["bench_refs"] == []
+    assert ledger.read() == [stored]
+
+
 def test_missing_required_field_rejected(tmp_path):
     ledger = Ledger(tmp_path / "ledger.jsonl")
     record = base_record()
@@ -87,6 +101,47 @@ def test_bool_round_rejected(tmp_path):
     ledger = Ledger(tmp_path / "ledger.jsonl")
     with pytest.raises(ContractError, match="round"):
         ledger.append(base_record(round=True))
+
+
+def test_final_flag_roundtrip_and_live_only(tmp_path):
+    # Y4: `final` marks the promotion record the bundle reads - absent by
+    # default, bool-validated, and a live-tier-only claim
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger(path)
+    stored = ledger.append(live_record(final=True))
+    assert stored["final"] is True
+    assert Ledger(path).read()[0]["final"] is True
+    # default: no final key on an ordinary record
+    assert "final" not in ledger.append(live_record())
+    # a replay record can never be the promotion record
+    with pytest.raises(ContractError, match="final is a live-tier promotion flag"):
+        ledger.append(base_record(final=True))
+    with pytest.raises(ContractError, match="final must be a boolean"):
+        ledger.append(live_record(final="yes"))
+
+
+def test_agentic_continuity_roundtrip_and_mapping_validation(tmp_path):
+    # AG1: agentic workloads record the candidate arm's continuity sections
+    # in the `agentic` field; absent by default, mapping-validated
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger(path)
+    agentic = {
+        "workload": "agentic",
+        "benchmark": "terminal-bench-2.1",
+        "continuity": [
+            {
+                "repetition": 0,
+                "target_id": "mom-router",
+                "continuity": {"session_mode": "session_aware", "model_switches": 0},
+            }
+        ],
+    }
+    stored = ledger.append(live_record(agentic=agentic))
+    assert stored["agentic"] == agentic
+    assert Ledger(path).read()[0]["agentic"] == agentic
+    assert "agentic" not in ledger.append(live_record())
+    with pytest.raises(ContractError, match="agentic must be a mapping"):
+        ledger.append(live_record(agentic=[1, 2]))
 
 
 def test_filter_and_top_replay(tmp_path):
@@ -206,6 +261,44 @@ def test_append_fails_when_the_writer_lock_cannot_be_taken(tmp_path):
     assert len(rows) == 1  # the failed append stored nothing
 
 
+# ---- route_replay: gate-violated routing evidence never ranks ----
+
+
+def route_replay_record(**overrides) -> dict:
+    record = base_record(
+        tier="route_replay",
+        metrics={},
+        gates={"agentic-tool-loop-coverage": "fail"},
+    )
+    record.update(overrides)
+    return record
+
+
+def test_gate_violated_route_replay_record_roundtrip_and_never_ranks(tmp_path):
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    stored = ledger.append(
+        route_replay_record(
+            reasons=[
+                "agentic stability gate exceeded "
+                "(agentic-tool-loop-coverage: 1 > bound 0)"
+            ],
+            coverage_warning=True,
+            status="gate-violated",
+        )
+    )
+    assert stored["status"] == "gate-violated"
+    ledger.append(base_record(metrics={"capability.score": 0.9}))
+    best = ledger.top_replay("capability.score")
+    assert best is not None and best["tier"] == "replay"
+    assert best["metrics"]["capability.score"] == 0.9
+
+
+def test_route_replay_rejects_unknown_status(tmp_path):
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    with pytest.raises(ContractError, match="status must be"):
+        ledger.append(route_replay_record(status="crashed"))
+
+
 # ---- B: split field on ledger records ----
 
 
@@ -221,7 +314,7 @@ def test_record_split_field_roundtrip_and_validation(tmp_path):
 
 
 def test_record_id_is_stable_content_identity(tmp_path):
-    from recipe_lab.ledger import compute_record_id
+    from recipe_lab.evidence.ledger import compute_record_id
 
     first = compute_record_id(base_record())
     assert first.startswith("rec-") and len(first) == len("rec-") + 12
@@ -330,7 +423,9 @@ def test_duplicate_append_stores_once_and_returns_the_stored_row(tmp_path):
 def test_record_id_collision_is_rejected(tmp_path, monkeypatch):
     path = tmp_path / "ledger.jsonl"
     ledger = Ledger(path)
-    monkeypatch.setattr("recipe_lab.ledger.compute_record_id", lambda raw: "rec-same")
+    monkeypatch.setattr(
+        "recipe_lab.evidence.ledger.compute_record_id", lambda raw: "rec-same"
+    )
     ledger.append(base_record())
     with pytest.raises(ContractError, match="collision"):
         ledger.append(base_record(round=4))
@@ -346,7 +441,7 @@ def test_failed_publication_leaves_the_ledger_intact(tmp_path, monkeypatch):
     def refuse(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr("recipe_lab.ledger.os.replace", refuse)
+    monkeypatch.setattr("recipe_lab.evidence.ledger.os.replace", refuse)
     with pytest.raises(OSError, match="disk full"):
         ledger.append(base_record(round=4))
     assert path.read_bytes() == before
