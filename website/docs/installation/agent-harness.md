@@ -51,8 +51,7 @@ harnesses](agent-harness-router.md) lists them.
 
 Each is **Supported**: it passes the twelve checks of [agent harness
 support](agent-harness-support), from connecting to a recorded real session
-replayed in CI. Copilot CLI is in **Preview**: it connects and the Router knows
-it, with no recorded session yet. [VS Code](#vs-code) connects by hand.
+replayed in CI. [VS Code](#vs-code) connects by hand.
 
 ## What `vllm-sr connect` does
 

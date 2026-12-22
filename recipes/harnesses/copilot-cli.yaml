@@ -71,17 +71,25 @@ support:
         docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
         versions: [Copilot CLI 1.0.129]
     housekeeping:
-      status: open
-      note: needs a recorded session, which this harness has none of yet.
+      status: done
+      note: "Its /compact and automatic compactions, by x-interaction-type: conversation-compaction; run with -p it titles no session."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/copilot-cli-1.0.129-session
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [Copilot CLI 1.0.129]
     harness-turns:
-      status: open
-      note: needs a recorded session, which this harness has none of yet.
+      status: done
+      note: Its system_reminder, a system_notification with the read_agent call it makes itself, and the summary a compacted conversation starts from.
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/copilot-cli-1.0.129-session
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns
+        versions: [Copilot CLI 1.0.129]
     compaction:
       status: done
-      note: "x-interaction-type: conversation-compaction is the compaction class."
+      note: "x-interaction-type: conversation-compaction is the compaction class; the summary of the user's messages, then the tool loop in flight, keeps the step."
       evidence:
-        test: src/semantic-router/pkg/extproc/router_copilot_identity_test.go::TestCopilotCLIIdentityWithoutConfig
-        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/copilot-cli-1.0.129-session
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
         versions: [Copilot CLI 1.0.129]
     api:
       status: done
@@ -98,5 +106,9 @@ support:
         docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
         versions: [Copilot CLI 1.0.129]
     recording:
-      status: open
-      note: a recording needs a compaction, a turn the harness writes itself and a subagent.
+      status: done
+      note: A real session from the official install, replayed in CI.
+      evidence:
+        test: e2e/testcases/agent_harness_recordings.go::agent-harness-recordings
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [Copilot CLI 1.0.129]
