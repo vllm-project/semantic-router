@@ -396,12 +396,7 @@ func (r *OpenAIRouter) applyDecisionResultToContext(result *decision.DecisionRes
 }
 
 func extractDecisionCategory(matchedRules []string) string {
-	for _, rule := range matchedRules {
-		if strings.HasPrefix(rule, "domain:") {
-			return strings.TrimPrefix(rule, "domain:")
-		}
-	}
-	return ""
+	return decision.DomainCategory(matchedRules)
 }
 
 func (r *OpenAIRouter) selectDecisionRuntimeModel(

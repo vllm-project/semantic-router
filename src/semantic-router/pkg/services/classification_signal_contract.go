@@ -176,12 +176,7 @@ func (s *ClassificationService) evalDefaultModelSnapshot() string {
 }
 
 func evalDecisionCategory(matchedRules []string) string {
-	for _, rule := range matchedRules {
-		if strings.HasPrefix(rule, "domain:") {
-			return strings.TrimPrefix(rule, "domain:")
-		}
-	}
-	return ""
+	return decision.DomainCategory(matchedRules)
 }
 
 func evaluateIntentDecision(

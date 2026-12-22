@@ -488,6 +488,26 @@ func formatMatchedRule(node config.RuleNode) string {
 	return rule
 }
 
+// DomainCategory returns the domain rule name from the first matched domain
+// condition, or "" when no domain condition matched. Matched rules are
+// formatted as type:name or type:name:label with the type kept as configured,
+// so the type is matched case-insensitively and only the name segment is
+// returned: a label is not part of the category, and domain rule names cannot
+// contain ":".
+func DomainCategory(matchedRules []string) string {
+	for _, rule := range matchedRules {
+		ruleType, rest, found := strings.Cut(rule, ":")
+		if !found || !strings.EqualFold(ruleType, "domain") {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, ":")
+		if name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
 func signalPredicateValue(
 	signals *SignalMatches,
 	signalType string,
