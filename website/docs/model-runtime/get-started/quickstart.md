@@ -1,13 +1,14 @@
 ---
-title: Quickstart
+title: "Quickstart: Engine mode"
+sidebar_label: "Quickstart: Engine mode"
 sidebar_position: 2
-description: Install the model runtime, serve a model, send it a request, and use it from the router.
+description: Serve a decision model on its own with vllm-sr serve --engine, ask it a question, then let the Router use the same model.
 ---
 
 import Tabs from '@theme/Tabs'
 import TabItem from '@theme/TabItem'
 
-# Quickstart
+# Quickstart: Engine mode
 
 In about ten minutes you install the `vllm-sr` CLI, serve a decision model,
 ask it a question, and then let the Router use the same model for routing.

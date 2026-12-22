@@ -50,7 +50,7 @@ func normalizeUserListOptions(options UserListOptions) UserListOptions {
 	}
 	options.Status = strings.TrimSpace(options.Status)
 	options.Role = strings.ToLower(strings.TrimSpace(options.Role))
-	options.Query = strings.ToLower(strings.TrimSpace(options.Query))
+	options.Query = strings.TrimSpace(options.Query)
 	return options
 }
 
@@ -67,9 +67,13 @@ func userListPredicate(options UserListOptions) (string, []interface{}) {
 		args = append(args, roleArgs...)
 	}
 	if options.Query != "" {
-		pattern := "%" + options.Query + "%"
-		predicates = append(predicates, "(LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR LOWER(role) LIKE ?)")
-		args = append(args, pattern, pattern, pattern)
+		terms := make([]string, 0, 6)
+		for _, folding := range searchFoldings(options.Query) {
+			pattern := auditLogLikePattern(folding)
+			terms = append(terms, `LOWER(email) LIKE ? ESCAPE '\'`, `LOWER(name) LIKE ? ESCAPE '\'`, `LOWER(role) LIKE ? ESCAPE '\'`)
+			args = append(args, pattern, pattern, pattern)
+		}
+		predicates = append(predicates, "("+strings.Join(terms, " OR ")+")")
 	}
 	if len(predicates) == 0 {
 		return "", args

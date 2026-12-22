@@ -1,3 +1,8 @@
+---
+title: Random
+description: random picks one model uniformly from a decision's eligible candidates.
+---
+
 # Random
 
 ## Overview

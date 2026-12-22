@@ -1,10 +1,12 @@
 ---
+title: 投影
 is_mtpe: false
 sidebar_position: 1
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"
   source_file: "docs/tutorials/projection/overview.md"
   outdated: false
+description: 投影位于信号与决策之间，解决信号之间的竞争，并把它们组合成分数和具名输出。
 ---
 
 # 投影
