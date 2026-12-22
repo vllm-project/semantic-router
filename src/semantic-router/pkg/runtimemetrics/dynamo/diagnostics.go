@@ -27,10 +27,10 @@ func (p *pool) diagnostics(workers rankMetrics) (observations, error) {
 			if r.decode == nil || r.prefill == nil {
 				obs.complete = false
 			} else {
-				if *r.prefill > math.MaxInt-obs.booked || *r.decode > math.MaxInt-obs.booked-*r.prefill {
+				count := *r.decode + *r.prefill
+				if count < 0 || count > math.MaxInt-obs.booked {
 					return observations{}, errInvalidMetrics
 				}
-				count := *r.decode + *r.prefill
 				obs.booked += count
 				obs.prefill += *r.prefill
 				booked := uint64(count)

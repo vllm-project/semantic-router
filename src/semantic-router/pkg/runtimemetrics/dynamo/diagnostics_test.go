@@ -55,11 +55,11 @@ dynamo_frontend_worker_active_decode_blocks{worker_id="b",worker_type="aggregate
 }
 
 func TestDynamoBlockAccounting(t *testing.T) {
-	for _, used := range []int{0, 1, 43, 127, 128, 129} {
+	for used, want := range map[int]uint64{0: 0, 1: 64, 43: 2752, 127: 8128, 128: 8192, 129: 8192} {
 		var r runtimemetrics.Rank
 		setBlockUsage(&r, used, 128, 64)
 		if r.CapacityTokens == nil || r.EstimatedUsedTokens == nil || r.HeadroomTokens == nil || r.KVUsageRatio == nil ||
-			*r.CapacityTokens != 8192 || *r.EstimatedUsedTokens != uint64(min(used, 128)*64) ||
+			*r.CapacityTokens != 8192 || *r.EstimatedUsedTokens != want ||
 			*r.EstimatedUsedTokens+*r.HeadroomTokens != *r.CapacityTokens ||
 			(1-*r.KVUsageRatio)*float64(*r.CapacityTokens) != float64(*r.HeadroomTokens) {
 			t.Fatalf("inconsistent token estimates for %d blocks", used)

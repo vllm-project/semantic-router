@@ -46,7 +46,10 @@ func (p *pool) queueDepth(obs observations) (*uint64, error) {
 	}
 	// The shared queue has no rank labels. Estimate the busiest worker's
 	// minimum backlog without assigning the same requests to every rank.
-	q := uint64(depth / p.available)
+	if depth < 0 || p.available <= 0 {
+		return nil, errInvalidMetrics
+	}
+	q := uint64(depth) / uint64(p.available)
 	if depth%p.available != 0 {
 		q++
 	}
