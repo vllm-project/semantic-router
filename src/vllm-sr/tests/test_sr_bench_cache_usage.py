@@ -20,21 +20,27 @@ from test_sr_bench import target as target  # noqa: PLC0414 - pytest fixture re-
 
 
 @pytest.mark.parametrize("cached", [0, 40])
+@pytest.mark.parametrize("write_in_primary", [False, True])
 def test_verified_aliases_are_one_observation_without_changing_accounting(
     cached: int,
+    write_in_primary: bool,
 ) -> None:
-    raw = {
+    raw: dict[str, Any] = {
         "prompt_tokens": 100,
         "input_tokens": 100,
         "completion_tokens": 5,
         "output_tokens": 5,
-        "prompt_tokens_details": {"cached_tokens": cached, "cache_write_tokens": 10},
-        "input_tokens_details": {"cached_tokens": cached},
+        "prompt_tokens_details": {"cached_tokens": cached},
+        "input_tokens_details": {"cached_tokens": cached, "created_cache_tokens": 10},
         "prompt_cache_hit_tokens": cached,
         "prompt_cache_miss_tokens": 100 - cached,
     }
+    if write_in_primary:
+        raw["prompt_tokens_details"]["cache_write_tokens"] = 10
+        raw["cache_creation_input_tokens"] = 10
     before = copy.deepcopy(raw)
     accounting = normalize_usage(raw)
+    assert accounting["cache_write_tokens"] == (10 if write_in_primary else 0)
     presence = usage_presence(raw)
     observation = observe_cache_usage(raw=raw)
     assert observation["version"] == CACHE_OBSERVATION_VERSION
@@ -63,6 +69,11 @@ def test_verified_aliases_are_one_observation_without_changing_accounting(
             "input_tokens_details": {"cached_tokens": 41},
         },
         {"prompt_tokens_details": {"cached_tokens": 40}, "cached_tokens": 41},
+        {
+            "prompt_tokens_details": {"cached_tokens": 40},
+            "input_tokens_details": {"cache_write_tokens": 10},
+            "cache_creation_input_tokens": 20,
+        },
         {"prompt_cache_hit_tokens": 40, "prompt_cache_miss_tokens": 61},
     ],
 )
@@ -95,6 +106,17 @@ def test_conflicting_cache_evidence_never_selects_a_convenient_alias(
         },
         {"prompt_tokens": "100", "prompt_cache_hit_tokens": 40},
         {"prompt_tokens": 20, "prompt_cache_hit_tokens": 40},
+        {
+            "prompt_tokens": 100,
+            "prompt_tokens_details": {"cached_tokens": 40},
+            "input_tokens_details": {"created_cache_tokens": 80},
+        },
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 3,
+            "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 1},
+            "input_tokens_details": {"created_cache_tokens": True},
+        },
         {"completion_tokens": -1, "prompt_cache_hit_tokens": 40},
         {
             "prompt_tokens": 100,

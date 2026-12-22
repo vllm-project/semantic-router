@@ -8,7 +8,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from http import HTTPStatus
 from typing import Any
@@ -186,29 +186,61 @@ def normalize_usage(raw):
     }
 
 
+def _agreed_count(values: Iterable[object]) -> tuple[int | None, str | None]:
+    count: int | None = None
+    conflict = False
+    for value in values:
+        if type(value) is not int or value < 0:
+            return None, "malformed"
+        if count is not None and value != count:
+            conflict = True
+        count = value
+    return (None, "conflicting") if conflict else (count, None)
+
+
 def reported_token_counts(raw: object) -> tuple[int | None, int | None, str | None]:
     """Read equivalent count fields without using billing's alias precedence."""
     if not isinstance(raw, dict):
         return None, None, None
-
-    def count(*keys: str) -> tuple[int | None, str | None]:
-        values = [raw[key] for key in keys if key in raw]
-        if not values:
-            return None, None
-        if any(type(value) is not int or value < 0 for value in values):
-            return None, "malformed"
-        if any(value != values[0] for value in values[1:]):
-            return None, "conflicting"
-        return values[0], None
-
-    prompt, prompt_issue = count("prompt_tokens", "input_tokens")
-    output, output_issue = count("completion_tokens", "output_tokens")
+    prompt, prompt_issue = _agreed_count(
+        raw[key] for key in ("prompt_tokens", "input_tokens") if key in raw
+    )
+    output, output_issue = _agreed_count(
+        raw[key] for key in ("completion_tokens", "output_tokens") if key in raw
+    )
     issue = (
         "malformed"
         if "malformed" in (prompt_issue, output_issue)
         else prompt_issue or output_issue
     )
     return prompt, output, issue
+
+
+def reported_cache_write_tokens(raw: object) -> tuple[int | None, str | None]:
+    """Require one count across both token-detail objects and the root write alias."""
+    if not isinstance(raw, dict):
+        return None, None
+    values = (
+        [raw["cache_creation_input_tokens"]]
+        if "cache_creation_input_tokens" in raw
+        else []
+    )
+    for name in ("prompt_tokens_details", "input_tokens_details"):
+        details = raw.get(name)
+        if details is None:
+            continue
+        if not isinstance(details, dict):
+            return None, "malformed"
+        values.extend(
+            details[key]
+            for key in (
+                "cache_write_tokens",
+                "cache_creation_tokens",
+                "created_cache_tokens",
+            )
+            if key in details
+        )
+    return _agreed_count(values)
 
 
 def observe_cache_usage(raw: object) -> dict[str, Any]:
@@ -254,7 +286,8 @@ def observe_cache_usage(raw: object) -> dict[str, Any]:
             for source, value in fields.items()
         },
     )
-    total, _, count_issue = reported_token_counts(raw)
+    total, output, count_issue = reported_token_counts(raw)
+    written, write_issue = reported_cache_write_tokens(raw)
     missed = raw.get("prompt_cache_miss_tokens")
     if count_issue == "malformed" or (
         missed is not None and (type(missed) is not int or missed < 0)
@@ -272,14 +305,23 @@ def observe_cache_usage(raw: object) -> dict[str, Any]:
             "state": None,
             "reasons": ["reported_token_aliases_disagree"],
         }
-    if malformed_details or any(
-        type(value) is not int or value < 0 for value in fields.values()
+    if (
+        malformed_details
+        or write_issue == "malformed"
+        or any(type(value) is not int or value < 0 for value in fields.values())
     ):
         return {
             **observation,
             "qualification": "malformed",
             "state": None,
             "reasons": ["invalid_cache_field"],
+        }
+    if write_issue == "conflicting":
+        return {
+            **observation,
+            "qualification": "conflicting",
+            "state": None,
+            "reasons": [CACHE_WRITE_CONFLICT],
         }
     if not fields:
         return {**observation, "reasons": ["cache_field_missing"]}
@@ -310,6 +352,8 @@ def observe_cache_usage(raw: object) -> dict[str, Any]:
             "state": None,
             "reasons": ["cache_read_exceeds_prompt"],
         }
+    # DeepSeek's hit field duplicates the nested count; this projection is not billing.
+    # https://api-docs.deepseek.com/api/create-chat-completion/
     if total is not None and missed is not None and cached + missed != total:
         return {
             **observation,
@@ -317,21 +361,25 @@ def observe_cache_usage(raw: object) -> dict[str, Any]:
             "state": None,
             "reasons": ["cache_hit_miss_total_disagree"],
         }
-    # DeepSeek's hit field duplicates the nested count; this projection is not billing.
-    # https://api-docs.deepseek.com/api/create-chat-completion/
-    details = raw.get("prompt_tokens_details") or raw.get("input_tokens_details") or {}
-    projection = {**raw, "prompt_tokens_details": {**details, "cached_tokens": cached}}
-    try:
-        normalized = normalize_usage(projection)
-    except CallFailure as exc:
+    written = written or 0
+    if total is not None and cached + written > total:
         return {
             **observation,
-            "qualification": (
-                "conflicting" if str(exc) == CACHE_WRITE_CONFLICT else "malformed"
-            ),
+            "qualification": "malformed",
             "state": None,
-            "reasons": [str(exc)],
+            "reasons": ["Invalid token usage buckets"],
         }
+    normalized = None
+    if total is not None:
+        prompt_usage = {
+            "input_tokens": total - cached - written,
+            "cached_input_tokens": cached,
+            "cache_write_tokens": written,
+        }
+        if output is None:
+            observation["prompt_usage"] = prompt_usage
+        else:
+            normalized = {**prompt_usage, "output_tokens": output}
     observation.update(
         source=source,
         qualification="qualified" if normalized is not None else "incomplete",

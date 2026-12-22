@@ -221,15 +221,20 @@ the two nested cached-token paths and the verified DeepSeek hit alias.
 [DeepSeek's schema](https://api-docs.deepseek.com/api/create-chat-completion/)
 defines that alias as the nested cached count and requires hit plus miss tokens
 to equal prompt tokens. Duplicate fields must agree, including aliases for prompt
-and output token counts. Each count is used once.
+and output token counts and cache writes across both token-detail objects.
+Each count is used once.
 The root `usage.cached_tokens` field remains unqualified legacy evidence.
 
 Malformed, conflicting, incomplete and unqualified observations carry distinct
 reasons. Earlier malformed/conflicting/unqualified events remain in `event_issues`
 even if a later event supplies valid values. Repeated SSE usage snapshots are not
 added together. A later event without cache fields does not erase the last
-cache-bearing snapshot. When its prompt total matches the final reported total,
-the report combines the retained cache counts with the final completion count.
+cache-bearing snapshot. For a cache-bearing event with a prompt total but no
+completion count, the collector retains the validated prompt buckets, including
+cache writes.
+When the final prompt total matches, the report combines those buckets with
+the final completion count. An older receipt without retained prompt evidence
+cannot be completed this way.
 If the prompt totals differ, the aggregate ratio stays unknown and cache-dependent
 checks stay incomplete. Neither projection changes the stored receipt or billing.
 

@@ -32,7 +32,9 @@ from .target_contracts import effective_auxiliary_targets, target_inventory
 from .transport import (
     CACHE_REPORTING_STATES,
     CACHE_SNAPSHOT_MISMATCH,
+    CACHE_WRITE_CONFLICT,
     TOOL_LOOP_PHASE,
+    reported_cache_write_tokens,
     reported_token_counts,
 )
 
@@ -795,17 +797,43 @@ def _final_cache_observation(call: dict[str, Any]) -> dict[str, Any] | None:
     observation = call.get("provider_cache_observation")
     if not isinstance(observation, dict):
         return None
-    if observation.get("qualification") != "qualified":
+    stored_qualification = observation.get("qualification")
+    if stored_qualification == "incomplete":
+        usage = observation.get("prompt_usage")
+        if not isinstance(usage, dict):
+            return observation
+    elif stored_qualification == "qualified":
+        usage = observation.get("usage")
+    else:
         return observation
-    prompt, output, count_issue = reported_token_counts(call.get("raw_usage"))
-    usage = observation.get("usage")
-    if prompt is None or output is None or not isinstance(usage, dict):
+    final = call.get("raw_usage")
+    prompt, output, count_issue = reported_token_counts(final)
+    _, write_issue = reported_cache_write_tokens(final)
+    if write_issue is not None:
+        qualification = write_issue
+        reason = (
+            CACHE_WRITE_CONFLICT
+            if write_issue == "conflicting"
+            else "invalid_cache_field"
+        )
+    elif (
+        prompt is not None
+        and isinstance(usage, dict)
+        and prompt != sum(usage[key] for key in BUCKETS if key != "output_tokens")
+    ):
+        qualification, reason = "conflicting", CACHE_SNAPSHOT_MISMATCH
+    elif prompt is None or output is None or not isinstance(usage, dict):
+        if stored_qualification == "incomplete" and count_issue is None:
+            return observation
         qualification = count_issue or "incomplete"
         reason = "final_usage_counts_" + qualification
-    elif prompt != sum(usage[key] for key in BUCKETS if key != "output_tokens"):
-        qualification, reason = "conflicting", CACHE_SNAPSHOT_MISMATCH
     else:
-        return {**observation, "usage": {**usage, "output_tokens": output}}
+        return {
+            **observation,
+            "qualification": "qualified",
+            "usage": {**usage, "output_tokens": output},
+            "reasons": [],
+        }
     return {
         **observation,
         "qualification": qualification,
