@@ -765,6 +765,9 @@ func (r *OpenAIRouter) finalizeSemanticStreamingResponseWith(
 	ctx *RequestContext, streamErr error, replace func(*llmprotocol.Response) *llmprotocol.Response,
 ) {
 	clean := streamErr == nil && !ctx.StreamingAborted
+	if replace == nil && !ctx.StreamingComplete {
+		r.noteStreamedRefusal(ctx)
+	}
 	if semanticResponse := r.completeSemanticStreamWith(ctx, streamErr, replace); semanticResponse != nil {
 		if !ctx.StreamingAborted {
 			r.finishNativeFallbackResponse(ctx, "")
@@ -981,6 +984,8 @@ func attachLooperTraceToReplaySnapshot(ctx *RequestContext, encoded []byte) []by
 		field = "fusion"
 	case config.DecisionAlgorithmWorkflows:
 		field = "flow"
+	case config.DecisionAlgorithmReMoM:
+		field = llmprotocol.RouterExtensionReMoM
 	}
 	return restoreLooperFieldJSON(encoded, traceJSON, field)
 }

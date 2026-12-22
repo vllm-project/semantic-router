@@ -23,6 +23,7 @@ SERIES: tuple[tuple[str, str], ...] = (("Ascend950DT", "ascend950dt"),)
 # at ``_`` would claim ``Ascend910`` and with it every other 910 variant.
 EXACT: dict[str, str] = {
     "Ascend910B1": "ascend910b",
+    "Ascend910B2": "ascend910b",
     "Ascend910_9362": "ascend910_93",
 }
 

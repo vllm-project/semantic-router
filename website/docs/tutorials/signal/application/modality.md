@@ -1,3 +1,8 @@
+---
+title: Modality Signal
+description: "modality reads which output the request asks for: text, an image, text with an image, speech, audio or video."
+---
+
 # Modality Signal
 
 ## Overview

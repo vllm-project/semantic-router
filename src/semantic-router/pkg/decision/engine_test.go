@@ -230,3 +230,22 @@ func TestDecisionEngine_UnsupportedConditionDoesNotMatch(t *testing.T) {
 	result, err := engine.EvaluateDecisionsWithSignals(&SignalMatches{})
 	assertDecisionResult(t, result, err, "")
 }
+
+func assertDecisionResult(t *testing.T, result *DecisionResult, err error, expected string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("EvaluateDecisionsWithSignals: %v", err)
+	}
+	if expected == "" {
+		if result != nil {
+			t.Errorf("expected no match, got %q", result.Decision.Name)
+		}
+		return
+	}
+	if result == nil {
+		t.Fatalf("expected match %q, got nil", expected)
+	}
+	if result.Decision.Name != expected {
+		t.Errorf("expected %q, got %q", expected, result.Decision.Name)
+	}
+}
