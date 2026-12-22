@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -299,6 +300,47 @@ func TestReplicaEjectionHoldsAtMaxEjectionPercent(t *testing.T) {
 				t.Fatalf("%d of 4 replicas ejected, want %d", ejected, test.ejected)
 			}
 		})
+	}
+}
+
+func TestReplicaEjectionConcurrentTimeouts(t *testing.T) {
+	_, pool, replicas := ejectionPool(t, &config.DeploymentOutlierDetection{
+		ConsecutiveTimeouts: intPtr(2),
+		MaxEjectionPercent:  25,
+	}, "healthy", "a", "b", "c")
+	replicas["healthy"].answer(pool)
+	slow := []string{"a", "b", "c"}
+	for _, name := range slow {
+		replicas[name].timeOut(pool)
+		if replicas[name].ejected() {
+			t.Fatalf("replica %s ejected below the timeout threshold", name)
+		}
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(len(slow))
+	for _, name := range slow {
+		go func() {
+			defer wg.Done()
+			<-start
+			replicas[name].timeOut(pool)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	ejected := 0
+	for _, name := range slow {
+		if replicas[name].ejected() {
+			ejected++
+		}
+	}
+	if ejected != 1 {
+		t.Fatalf("%d of 3 timing-out replicas ejected, want 1", ejected)
+	}
+	if replica := replicas["healthy"].state(pool); !replica.Ready {
+		t.Fatalf("healthy replica unavailable: %+v", replica)
 	}
 }
 
