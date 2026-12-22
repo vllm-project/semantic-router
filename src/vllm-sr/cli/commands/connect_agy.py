@@ -87,6 +87,8 @@ def antigravity(
     )
     label = f"<${api_key_env}>" if from_env else ""
     secrets = [token] if from_env else []
+    if not dry_run:
+        base._probe_or_say_why(gateway, "antigravity", model, token, doc)
     if not base._run(
         "antigravity", changes, path.parent, label, doc, dry_run, yes, notes, (), model
     ):
@@ -103,7 +105,6 @@ def antigravity(
             f"Your shell exports {', '.join(overriding)}, which agy takes over"
             f" {path}. Unset them to use what connect wrote."
         )
-    base._probe_or_say_why(gateway, "antigravity", model, token, doc)
     if check:
         _check(gateway, key, models, env, secrets)
     echo(f"Start Antigravity with: agy (or agy --model {model})")

@@ -104,6 +104,8 @@ def deepseek_harness(
         )
     secrets = [token] if from_env else []
     change = hd.change(directory, model, entry)
+    if not dry_run:
+        base._probe_or_say_why(gateway, "deepseek-harness", model, token, doc)
     if not base._run(
         "deepseek-harness", [change], directory, "", doc, dry_run, yes, notes, (), model
     ):
@@ -117,7 +119,6 @@ def deepseek_harness(
             f"dsh sends a key either way: set ${api_key_env} to any value, such as"
             f" {hc.NO_KEY}, where you start it, since this gateway checks none."
         )
-    base._probe_or_say_why(gateway, "deepseek-harness", model, token, doc)
     if check:
         _check(model, entry, {**env, **keyless}, secrets)
     echo(f"Start DeepSeek Harness with: dsh {profile}")

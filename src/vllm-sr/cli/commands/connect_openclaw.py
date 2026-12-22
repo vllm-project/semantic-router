@@ -61,6 +61,8 @@ def openclaw(
     )
     secrets = [token] if from_env else []
     change = hw.change(path, model, entry)
+    if not dry_run:
+        base._probe_or_say_why(gateway, "openclaw", model, token, doc)
     if not base._run(
         "openclaw", [change], path.parent, "", doc, dry_run, yes, notes, (), model
     ):
@@ -72,7 +74,6 @@ def openclaw(
             f"OpenClaw reads the key from ${api_key_env} when it loads its"
             " configuration; keep it set where its gateway runs."
         )
-    base._probe_or_say_why(gateway, "openclaw", model, token, doc)
     if check:
         _check(model, entry, env, secrets)
     echo(
