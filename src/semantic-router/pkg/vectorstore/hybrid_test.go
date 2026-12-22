@@ -2,6 +2,7 @@ package vectorstore
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"testing"
@@ -125,6 +126,75 @@ func TestBM25Index_BasicScoring(t *testing.T) {
 	}
 }
 
+func TestHybridSearchConfig_ExplicitZeroBM25Params(t *testing.T) {
+	tests := []struct {
+		name   string
+		body   string
+		wantK1 float64
+		wantB  float64
+	}{
+		{name: "omitted", body: `{}`, wantK1: DefaultBM25K1, wantB: DefaultBM25B},
+		{name: "explicit zero", body: `{"bm25_k1":0,"bm25_b":0}`, wantK1: 0, wantB: 0},
+		{name: "only b zero", body: `{"bm25_b":0}`, wantK1: DefaultBM25K1, wantB: 0},
+		{name: "explicit values", body: `{"bm25_k1":2,"bm25_b":0.5}`, wantK1: 2, wantB: 0.5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg HybridSearchConfig
+			if err := json.Unmarshal([]byte(tt.body), &cfg); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			cfg.applyDefaults()
+			if cfg.BM25K1 != tt.wantK1 || cfg.BM25B != tt.wantB {
+				t.Errorf("k1=%v b=%v, want k1=%v b=%v", cfg.BM25K1, cfg.BM25B, tt.wantK1, tt.wantB)
+			}
+		})
+	}
+}
+
+func TestHybridSearchConfig_UnmarshalKeepsOtherFields(t *testing.T) {
+	var cfg HybridSearchConfig
+	body := `{"mode":"rrf","vector_weight":0.5,"bm25_weight":0.3,"ngram_weight":0.2,"rrf_constant":10,"ngram_size":4}`
+	if err := json.Unmarshal([]byte(body), &cfg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if cfg.Mode != "rrf" || cfg.VectorWeight != 0.5 || cfg.BM25Weight != 0.3 ||
+		cfg.NgramWeight != 0.2 || cfg.RRFConstant != 10 || cfg.NgramSize != 4 {
+		t.Errorf("unexpected config after unmarshal: %+v", cfg)
+	}
+}
+
+func TestMemoryBackend_HybridSearchHonorsExplicitZeroK1(t *testing.T) {
+	var cfg HybridSearchConfig
+	if err := json.Unmarshal([]byte(`{"bm25_weight":1,"bm25_k1":0,"bm25_b":0}`), &cfg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	b := NewMemoryBackend(MemoryBackendConfig{})
+	ctx := context.Background()
+	if err := b.CreateCollection(ctx, "vs", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.InsertChunks(ctx, "vs", []EmbeddedChunk{
+		{ID: "short", FileID: "f1", Content: "refund policy", Embedding: []float32{1, 0}},
+		{ID: "long", FileID: "f2", Content: "refund policy refund policy for orders shipped outside the country", Embedding: []float32{1, 0}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := b.HybridSearch(ctx, "vs", "refund", []float32{1, 0}, 10, 0, nil, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 || res[0].BM25Score == nil || res[1].BM25Score == nil {
+		t.Fatalf("expected two results with BM25 scores, got %+v", res)
+	}
+	// With k1 = 0 a term counts once however often it repeats, and with
+	// b = 0 chunk length does not matter, so both chunks score the same.
+	if math.Abs(*res[0].BM25Score-*res[1].BM25Score) > 1e-12 {
+		t.Errorf("BM25 scores differ with k1=0, b=0: %v vs %v", *res[0].BM25Score, *res[1].BM25Score)
+	}
+}
+
 func TestBM25Index_NoMatch(t *testing.T) {
 	chunks := makeTestChunks()
 	idx := NewBM25Index(chunks)
@@ -241,6 +311,60 @@ func TestFuseScores_WeightedMissingBM25StaysAtZero(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("vector-only result was not returned")
+	}
+}
+
+func TestFuseScores_WeightedWeakestBM25MatchKeepsCredit(t *testing.T) {
+	results := FuseScores(
+		map[string]float64{"vector-only": 0.9},
+		map[string]float64{"lexical-low": 1.0, "lexical-high": 4.0},
+		nil,
+		&HybridSearchConfig{Mode: "weighted", BM25Weight: 1},
+	)
+
+	scores := make(map[string]float64, len(results))
+	for _, result := range results {
+		scores[result.ChunkID] = result.FinalScore
+	}
+	if got := scores["lexical-high"]; math.Abs(got-1) > 1e-12 {
+		t.Errorf("lexical-high = %f, want 1", got)
+	}
+	if got := scores["lexical-low"]; math.Abs(got-0.25) > 1e-12 {
+		t.Errorf("lexical-low = %f, want 0.25", got)
+	}
+	if got := scores["vector-only"]; got != 0 {
+		t.Errorf("vector-only = %f, want 0", got)
+	}
+}
+
+func TestMemoryBackend_HybridSearchRanksEveryLexicalMatchAboveNonMatches(t *testing.T) {
+	b := NewMemoryBackend(MemoryBackendConfig{})
+	ctx := context.Background()
+	if err := b.CreateCollection(ctx, "vs", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.InsertChunks(ctx, "vs", []EmbeddedChunk{
+		{ID: "a", FileID: "refund-short", Content: "refund policy", Embedding: []float32{1, 0}},
+		{ID: "b", FileID: "refund-long", Content: "our refund policy covers orders shipped outside the country after the holiday season", Embedding: []float32{1, 0}},
+		{ID: "c", FileID: "shipping", Content: "shipping times for domestic orders", Embedding: []float32{1, 0}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Map iteration order varies, so repeat the search to catch a tie with
+	// the chunk that has no lexical match.
+	for i := 0; i < 50; i++ {
+		res, err := b.HybridSearch(ctx, "vs", "refund", []float32{1, 0}, 2, 0, nil, &HybridSearchConfig{BM25Weight: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res) != 2 || res[0].FileID != "refund-short" || res[1].FileID != "refund-long" {
+			got := make([]string, len(res))
+			for j, r := range res {
+				got[j] = r.FileID
+			}
+			t.Fatalf("search %d returned %v, want [refund-short refund-long]", i, got)
+		}
 	}
 }
 

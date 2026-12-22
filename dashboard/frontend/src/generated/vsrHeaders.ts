@@ -22,6 +22,9 @@ export const SESSION_ID = 'session-id'
 /** Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`, and protection reads as the conversation under `scope: conversation` when the request carries no conversation header; providers receive it. Surface: control. */
 export const THREAD_ID = 'thread-id'
 
+/** Chat id Cursor CLI sends on every call, its subagents' included, which protection and Router Replay read as the session for Cursor CLI when `identity.headers.session` is unset and the request pins no session; providers receive it. Surface: control. */
+export const X_AGENT_ID = 'x-agent-id'
+
 /** Provider credential of Anthropic-style APIs. Surface: internal. */
 export const X_API_KEY = 'x-api-key'
 
@@ -48,6 +51,9 @@ export const X_CLAUDE_CODE_REQUEST_CLASS = 'x-claude-code-request-class'
 
 /** Conversation id Claude Code sends, which `session_id_headers` accepts by default after `x-session-id`; providers receive it. Surface: control. */
 export const X_CLAUDE_CODE_SESSION_ID = 'x-claude-code-session-id'
+
+/** Session id Copilot CLI sends on every call, which protection and Router Replay read for Copilot CLI when `identity.headers.session` is unset and the request pins no session; providers receive it. Surface: control. */
+export const X_CLIENT_SESSION_ID = 'x-client-session-id'
 
 /** Thread that spawned a Codex subagent's thread, which Router Replay records as the agent's parent in its run unless it is the root thread; providers receive it. Surface: control. */
 export const X_CODEX_PARENT_THREAD_ID = 'x-codex-parent-thread-id'
@@ -126,6 +132,9 @@ export const X_FORWARDED_PROTO = 'x-forwarded-proto'
 
 /** Provider credential of Google APIs. Surface: internal. */
 export const X_GOOG_API_KEY = 'x-goog-api-key'
+
+/** Kind of call Copilot CLI sends: `conversation-subagent` puts the call under the one agent its subagents share and `conversation-compaction` makes it the `compaction` request class; providers receive it. Surface: control. */
+export const X_INTERACTION_TYPE = 'x-interaction-type'
 
 /** Conversation id LiteLLM-compatible clients send, which `session_id_headers` accepts by default after `x-claude-code-session-id`; providers receive it. Surface: control. */
 export const X_LITELLM_SESSION_ID = 'x-litellm-session-id'

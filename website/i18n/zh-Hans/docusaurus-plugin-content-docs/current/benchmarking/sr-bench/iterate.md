@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 从 Smoke 到冻结验收
+description: 先在开发题目上调整路由，再在不重叠的保留集上评估选定的策略。
 translation:
   source_commit: "31fa0fdab6787b3b149894db259af13c8ce42f5a"
   source_file: "docs/benchmarking/sr-bench/iterate.md"

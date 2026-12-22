@@ -1,3 +1,8 @@
+---
+title: Router API
+description: "The Router's inference API: the OpenAI and Anthropic endpoints it serves on its listeners, what each accepts and returns, and its errors."
+---
+
 # Router API
 
 The router data plane accepts model requests on the configured listeners. The
@@ -190,8 +195,7 @@ them. The options are `deadline_ms` (a number greater than 0),
 its model directly waits 30 seconds for the answer, or its `deadline_ms` when
 that is longer, up to the listener's `apis.systemone.max_deadline_ms` (600000, 10
 minutes, by default); a `long_context` request without `deadline_ms` waits
-that whole limit. `options.profile` was removed in
-[#5071](https://github.com/vllm-project/semantic-router/pull/5071): a request
+that whole limit. The Router no longer accepts `options.profile`: a request
 runs with its deployment's [engine arguments](../model-runtime/deploy/engine-args.md),
 and `meta` reports `dtype` and `numerics` instead of `profile`.
 
@@ -688,7 +692,7 @@ fields, so use it only when those fields are needed. See
 for the review record and the aggregate's `reviews` summary.
 
 `harness` keeps the records sent by the harnesses it lists, comma-separated:
-`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, and `api_client` for
+`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity`, `copilot_cli`, and `api_client` for
 the requests no harness sent, such as a script calling the API directly; a
 record's harness is its `agent.harness`, described in
 [Agent runs](../tutorials/plugin/router-replay#agent-runs). The list response
