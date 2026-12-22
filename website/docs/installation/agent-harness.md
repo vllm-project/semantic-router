@@ -47,10 +47,11 @@ harnesses](agent-harness-router.md) lists them.
 | [OpenClaw](#openclaw) | `vllm-sr connect openclaw` | `openclaw gateway restart` |
 | [DeepSeek Harness](#deepseek-harness) | `vllm-sr connect deepseek-harness` | `dsh web` |
 | [Antigravity](#antigravity) | `vllm-sr connect antigravity` | `agy` |
+| [Copilot CLI](#copilot-cli) | `vllm-sr connect copilot-cli` | `copilot --model vllm-sr/auto` |
 
 Each is **Supported**: it passes the twelve checks of [agent harness
 support](agent-harness-support), from connecting to a recorded real session
-replayed in CI. [VS Code and Copilot CLI](#vs-code-and-copilot-cli) connect by hand.
+replayed in CI. [VS Code](#vs-code) connects by hand.
 
 ## What `vllm-sr connect` does
 
@@ -180,18 +181,29 @@ adds a hook that turns off `search_web`, which needs Google Search. Over plain
 `http://`, the Router must be on a loopback address; use HTTPS for a remote
 one.
 
-## VS Code and Copilot CLI
+## Copilot CLI
 
-<a id="vs-code"></a><a id="copilot-cli"></a>
+```bash
+vllm-sr connect copilot-cli --check
+. ~/.copilot/vllm-sr.env
+copilot --model vllm-sr/auto
+```
 
-These connect by hand, in **Preview**:
+Copilot CLI reads its bring-your-own-key provider only from the environment,
+so connect writes the variables to `vllm-sr.env` in the Copilot home
+(`$COPILOT_HOME`, by default `~/.copilot`); load it in the shell that starts
+`copilot`, or add the `.` line to your shell's startup file. It is written for a
+POSIX shell such as bash or zsh; fish cannot load it. With the provider set,
+Copilot CLI needs no GitHub sign-in.
 
-- **VS Code:** the [vLLM-SR extension](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/vscode)
-  puts the Router's entrypoints in the chat model picker. Set
-  `vllm-sr.gatewayUrl` to the Router's address.
-- **Copilot CLI:** add the Router as a bring-your-own-key provider in
-  `~/.copilot/providers.json`, then run `copilot --model vllm-sr/auto`. See
-  [Settings by hand](agent-harness-connect.md#settings-by-hand).
+## VS Code
+
+<a id="vs-code-and-copilot-cli"></a>
+
+VS Code connects by hand, in **Preview**: the [vLLM-SR extension](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/vscode)
+puts the Router's entrypoints in the chat model picker. Set
+`vllm-sr.gatewayUrl` to the Router's address. See
+[Settings by hand](agent-harness-connect.md#settings-by-hand).
 
 ## Troubleshooting
 
