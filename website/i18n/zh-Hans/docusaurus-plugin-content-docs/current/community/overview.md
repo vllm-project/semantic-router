@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 贡献
+description: 如何为 vLLM Semantic Router 做贡献：从哪里开始、pull request 需要通过哪些检查，以及各篇贡献者指南。
 translation:
   source_commit: "b45450dfed60bc09e45f595278fe1ab8e0e3ee97"
   source_file: "docs/community/overview.md"

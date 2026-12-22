@@ -1,3 +1,8 @@
+---
+title: Session Routing Memory
+description: "Protection's session policy keeps a routing memory of each agent session: the tasks the session has worked on, a record of each instruction and how its answer went, and the models whose prompt cache is still warm."
+---
+
 # Session Routing Memory
 
 ## Overview

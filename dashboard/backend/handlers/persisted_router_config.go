@@ -49,6 +49,15 @@ func ReadToolSelection(configPath string) (routercontract.ToolSelection, error) 
 	return routercontract.ToolSelectionFromConfig(cfg), nil
 }
 
+// resetPersistedRouterConfigCache drops the last ConfigMap read, so the next
+// view reads the ConfigMap again.
+func resetPersistedRouterConfigCache() {
+	cache := &persistedRouterConfigCache
+	cache.Lock()
+	defer cache.Unlock()
+	cache.target, cache.readAt, cache.data, cache.err = configwriter.ConfigMapTarget{}, time.Time{}, nil, nil
+}
+
 func readPersistedRouterConfigBytes(configPath string) ([]byte, error) {
 	target, ok := configwriter.ConfigMapTargetFromEnv()
 	if !ok {

@@ -176,6 +176,8 @@ FactCHD_dataset/
 
 .vllm-sr/
 .vllm-sr-evaluation-staging/
+# sr-bench runtime data that `vllm-sr serve` writes under the config or state directory (holds a service token)
+.sr-bench/
 .codex-go-cache/
 .copilot-tmp/
 

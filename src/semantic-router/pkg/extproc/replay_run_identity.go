@@ -158,6 +158,8 @@ func requestHarness(ctx *RequestContext) string {
 		return store.HarnessOpenCode
 	case isAntigravity(ctx):
 		return store.HarnessAntigravity
+	case isCopilotCLI(ctx):
+		return store.HarnessCopilotCLI
 	case isDeepSeekHarness(ctx):
 		return store.HarnessDeepSeekHarness
 	case isCursor(ctx):

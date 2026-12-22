@@ -160,7 +160,75 @@ config:
             keywords:
               - __LOOPER_OUTPUT_CONTRACT_PROBE__
             case_sensitive: true
+          - name: looper_remom_stream_probe_keywords
+            operator: OR
+            keywords:
+              - __LOOPER_REMOM_STREAM_PROBE__
+            case_sensitive: true
+          - name: looper_remom_output_contract_probe_keywords
+            operator: OR
+            keywords:
+              - __LOOPER_REMOM_OUTPUT_CONTRACT_PROBE__
+            case_sensitive: true
       decisions:
+        - name: looper_remom_output_contract_decision
+          description: Buffer ReMoM synthesis when output_contract_spec requires post-processing
+          priority: 128
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: looper_remom_output_contract_probe_keywords
+          modelRefs:
+            - model: fusion-panel-valid
+              use_reasoning: false
+            - model: fusion-judge
+              use_reasoning: false
+          output_contract_spec:
+            type: choice
+            choice_set:
+              values:
+                - A
+                - B
+                - C
+                - D
+            render:
+              mode: template
+              template: "The answer is {choice}."
+          algorithm:
+            type: remom
+            remom:
+              breadth_schedule: [1]
+              model_distribution: first_only
+              synthesis_model: fusion-judge
+              include_intermediate_responses: false
+        - name: looper_remom_streaming_decision
+          description: Stream the final ReMoM synthesis after buffered candidate rounds
+          priority: 127
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: looper_remom_stream_probe_keywords
+          modelRefs:
+            - model: fusion-panel-valid
+              use_reasoning: false
+            - model: fusion-judge
+              use_reasoning: false
+          algorithm:
+            type: remom
+            remom:
+              breadth_schedule: [1]
+              model_distribution: first_only
+              synthesis_model: fusion-judge
+              include_intermediate_responses: true
+          plugins:
+            - type: router_replay
+              configuration:
+                enabled: true
+                prompt_capture: raw
+                capture_response_body: true
+                max_body_bytes: 65536
         - name: looper_fusion_output_contract_decision
           description: Buffer Fusion synthesis when output_contract_spec requires post-processing
           priority: 126
