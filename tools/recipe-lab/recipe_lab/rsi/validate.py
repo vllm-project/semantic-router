@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from recipe_lab.rsi.docpath import get_path
 from recipe_lab.rsi.evolve import recipe as R
 from recipe_lab.rsi.models import Candidate, IntentSpec, path_matches_never_change
+
+_ABSENT = object()
 
 # Rule condition ``type`` → signals group key in the recipe.
 _RULE_TYPE_TO_SIGNAL = {
@@ -148,11 +151,23 @@ def ensure_decision_models(
     return doc, changed
 
 
+def _locked_value(doc: dict[str, Any], rule: str) -> Any:
+    try:
+        return get_path(doc, rule[:-2] if rule.endswith(".*") else rule)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return _ABSENT
+
+
 class CandidateValidator:
     def __init__(self, extra_checks: tuple = ()) -> None:
         self.extra_checks = tuple(extra_checks)
 
-    def validate(self, cand: Candidate, intent: IntentSpec) -> tuple[bool, str]:
+    def validate(
+        self,
+        cand: Candidate,
+        intent: IntentSpec,
+        parent: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
         errs = schema_errors(cand.document)
         for check in self.extra_checks:
             errs.extend(check(cand.document))
@@ -166,4 +181,12 @@ class CandidateValidator:
         for site in cand.sites:
             if path_matches_never_change(site.path, intent.redlines.never_change):
                 return False, f"never_change path touched: {site.path}"
+        # A site can sit above a locked path (diff_sites stops at a named list
+        # whose entries changed), so compare the locked content itself.
+        if parent is not None:
+            for rule in intent.redlines.never_change:
+                if rule and _locked_value(parent, rule) != _locked_value(
+                    cand.document, rule
+                ):
+                    return False, f"never_change path changed: {rule}"
         return True, ""

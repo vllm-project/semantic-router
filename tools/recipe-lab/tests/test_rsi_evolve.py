@@ -25,6 +25,7 @@ from recipe_lab.rsi.models import (
     Candidate,
     CandidateSite,
     CaseResult,
+    Finding,
     IntentSpec,
     InventorySnapshot,
     ResolvedGoal,
@@ -32,6 +33,7 @@ from recipe_lab.rsi.models import (
 )
 from recipe_lab.rsi.mutate import apply_sites
 from recipe_lab.rsi.orchestrator import CircuitBreaker
+from recipe_lab.rsi.registry import collect_candidates
 from recipe_lab.rsi.sim.backend import SimReplayBackend
 from recipe_lab.rsi.sim.experiment import ARMS, run_trial, static_doc, summarize_trials
 from recipe_lab.rsi.sim.world import SimWorld
@@ -229,6 +231,113 @@ def test_validator_enforces_redlines_and_schema():
     empty["recipes"][0]["decisions"][0]["modelRefs"] = []
     ok, why = v.validate(_cand(empty, base), intent)
     assert not ok and "empty modelRefs" in why
+
+
+_LOCK = "recipes[name=rsi].decisions[name=privacy_route]"
+
+
+def _locked_doc() -> dict:
+    return {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [
+                    {
+                        "name": "privacy_route",
+                        "priority": 200,
+                        "rules": {
+                            "operator": "AND",
+                            "conditions": [{"type": "domain", "name": "health"}],
+                        },
+                        "modelRefs": [{"model": "local-3b"}],
+                    },
+                    {"name": "default", "modelRefs": [{"model": "cheap"}]},
+                ],
+            }
+        ]
+    }
+
+
+def _redline_intent(*locks: str) -> IntentSpec:
+    return IntentSpec.from_mapping(
+        {"spec": {"redlines": {"never_change": list(locks or (_LOCK,))}}}
+    )
+
+
+def _decs(doc: dict) -> list:
+    return doc["recipes"][0]["decisions"]
+
+
+def test_never_change_rejects_changes_hidden_behind_a_list_site():
+    base = _locked_doc()
+    deleted = _locked_doc()
+    del _decs(deleted)[0]
+    renamed = _locked_doc()
+    _decs(renamed)[0]["name"] = "privacy_route_v2"
+    edited_and_added = _locked_doc()
+    _decs(edited_and_added)[0]["modelRefs"] = [{"model": "cloud-big"}]
+    _decs(edited_and_added).append({"name": "coding", "modelRefs": [{"model": "a"}]})
+    rules_dropped = _locked_doc()
+    del _decs(rules_dropped)[0]["rules"]
+    v = CandidateValidator()
+    cases = [
+        (deleted, _redline_intent()),
+        (renamed, _redline_intent()),
+        (edited_and_added, _redline_intent()),
+        (deleted, _redline_intent(_LOCK + ".*")),
+        (rules_dropped, _redline_intent(_LOCK + ".rules.conditions")),
+    ]
+    for doc, intent in cases:
+        cand = _cand(doc, base)
+        # The site-only check is what let these through.
+        assert v.validate(cand, intent) == (True, "")
+        ok, why = v.validate(cand, intent, parent=base)
+        assert not ok and "never_change path changed" in why
+
+
+def test_never_change_allows_changes_that_leave_the_locked_path_intact():
+    base = _locked_doc()
+    added = _locked_doc()
+    _decs(added).append({"name": "coding", "modelRefs": [{"model": "a"}]})
+    reordered = _locked_doc()
+    _decs(reordered).reverse()
+    for doc in (added, reordered):
+        assert CandidateValidator().validate(
+            _cand(doc, base), _redline_intent(), parent=base
+        ) == (True, "")
+
+
+def test_collect_candidates_validates_against_the_parent_document():
+    base = _locked_doc()
+    deleted = _locked_doc()
+    del _decs(deleted)[0]
+    added = _locked_doc()
+    _decs(added).append({"name": "coding", "modelRefs": [{"model": "a"}]})
+
+    class _Proposer:
+        ungated = True
+
+        def propose(self, findings, version, goal, inventory, intent):
+            return [_cand(deleted, version.document), _cand(added, version.document)]
+
+    intent = IntentSpec.from_mapping(
+        {
+            "spec": {
+                "redlines": {"never_change": [_LOCK]},
+                "long_loop": {"proposers": ["stub"]},
+            }
+        }
+    )
+    finding = Finding(id="fnd_t", class_name="optimize", severity="low")
+    out = collect_candidates(
+        [finding],
+        _version(base),
+        _goal(),
+        InventorySnapshot(models=["a", "cheap", "local-3b"]),
+        intent,
+        registry={"stub": _Proposer()},
+    )
+    assert [c.document for c in out] == [added]
 
 
 # ---------------------------------------------------------------- circuit breaker
