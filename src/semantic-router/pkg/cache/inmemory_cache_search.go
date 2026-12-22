@@ -145,7 +145,11 @@ func (c *InMemoryCache) scanHNSWCandidates(
 			result.expiredCount++
 		}
 		if !ok {
-			result.ineligible++
+			// A rejected entry below the threshold cannot have hidden a hit
+			// the rescan would find, so only count one that could.
+			if embeddingDotProduct(queryEmbedding, entry.Embedding) >= bounds.MinSimilarity {
+				result.ineligible++
+			}
 			continue
 		}
 		c.considerSearchCandidate(&result, queryTokens, bounds.MinSimilarity, entryIndex, entry, queryEmbedding)
