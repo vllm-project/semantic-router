@@ -14,6 +14,10 @@ func matchCount(signalType, signalName string) float64 {
 	return testutil.ToFloat64(metrics.SignalMatchTotal.WithLabelValues(signalType, signalName))
 }
 
+func errorCount(signalType, signalName, reason string) float64 {
+	return testutil.ToFloat64(metrics.SignalErrorsTotal.WithLabelValues(signalType, signalName, reason))
+}
+
 func newMetricScopeResults() *SignalResults {
 	return &SignalResults{
 		SignalConfidences: map[string]float64{},
@@ -59,5 +63,29 @@ func TestMetadataSignalMatchMetricUsesRecipeScope(t *testing.T) {
 	}
 	if got := matchCount(config.SignalTypeMetadata, ruleName) - beforeLocal; got != 0 {
 		t.Fatalf("unscoped match counter moved by %v, want 0", got)
+	}
+}
+
+func TestSignalErrorMetricRecordsScopedReason(t *testing.T) {
+	const (
+		ruleName = "metric_scope_complexity_rule"
+		reason   = "systemone_timeout"
+	)
+	classifier := &Classifier{Config: &config.RouterConfig{
+		RoutingScope: "metric-scope-recipe",
+	}}
+	scoped := config.RoutingNamespaceKey(classifier.Config.RoutingScope, ruleName)
+	beforeScoped := errorCount(config.SignalTypeComplexity, scoped, reason)
+	beforeLocal := errorCount(config.SignalTypeComplexity, ruleName, reason)
+
+	classifier.recordSignalErrors(map[string]string{
+		config.SignalTypeComplexity + ":" + ruleName: reason,
+	})
+
+	if got := errorCount(config.SignalTypeComplexity, scoped, reason) - beforeScoped; got != 1 {
+		t.Fatalf("scoped error counter moved by %v, want 1", got)
+	}
+	if got := errorCount(config.SignalTypeComplexity, ruleName, reason) - beforeLocal; got != 0 {
+		t.Fatalf("unscoped error counter moved by %v, want 0", got)
 	}
 }
