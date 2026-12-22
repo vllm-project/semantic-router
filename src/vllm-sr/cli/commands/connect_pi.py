@@ -76,6 +76,8 @@ def pi(
     )
     secrets = [token] if from_env else [key] if key else []
     change = hp.models_change(home, entry)
+    if not dry_run:
+        base._probe_or_say_why(gateway, "pi", model, key or token, doc)
     if not base._run("pi", [change], home, "", doc, dry_run, yes, notes, (), model):
         if check:
             _check_unwritten(entry, model, env, secrets, home if login else None)
@@ -98,7 +100,6 @@ def pi(
             f"Pi does not know {model}, so it assumes a window of 128,000 tokens;"
             " --context-window gives it the gateway's."
         )
-    base._probe_or_say_why(gateway, "pi", model, key or token, doc)
     if check:
         base._check("pi", lambda *_: hk.pi_argv(hp.PROVIDER, model), env, secrets)
     echo(f"Start Pi with: pi --provider {hp.PROVIDER} --model {model}")
