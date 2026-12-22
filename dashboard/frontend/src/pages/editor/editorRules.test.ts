@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { serializeBoolExpr } from '@/lib/dslMutations'
 import type { BoolExprNode } from '@/types/dsl'
 import { incompleteConditionCount, ruleTreeToWhen, whenToRuleTree } from './editorRules'
 
@@ -42,6 +43,23 @@ describe('route WHEN expressions in the shared rule tree', () => {
     const tree = whenToRuleTree(ref('complexity', 'difficulty', { label: 'hard' }))
     expect(tree).toEqual({ label: 'hard', type: 'complexity', name: 'difficulty' })
     expect(ruleTreeToWhen(tree)).toBe('complexity("difficulty", label: "hard")')
+  })
+
+  it.each([
+    [{ gt: -2.5e-7, lte: 1e-7 }, 'gt: -0.00000025, lte: 0.0000001'],
+    [{ gt: -1e20, lte: 1.234e21 }, 'gt: -100000000000000000000.0, lte: 1234000000000000000000.0'],
+    [{ lte: Number.MAX_SAFE_INTEGER }, 'lte: 9007199254740991'],
+  ] as const)('writes compilable predicate bounds in both WHEN writers: %s', (predicate, bounds) => {
+    const when = ref('systemone', 'safety-score', { label: 'unsafe', predicate, on_error: 'match' })
+    const expected = `systemone("safety-score", label: "unsafe", predicate: {${bounds}}, on_error: "match")`
+    expect(ruleTreeToWhen(whenToRuleTree(when))).toBe(expected)
+    expect(serializeBoolExpr(when)).toBe(expected)
+  })
+
+  it('does not turn the root unknown policy into a signal qualifier', () => {
+    expect(ruleTreeToWhen({ type: 'keyword', name: 'urgent', on_unknown: 'no_match' })).toBe(
+      'keyword("urgent")',
+    )
   })
 
   it('treats an empty tree as a decision that always matches', () => {

@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"net/http"
 	"strings"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -13,20 +14,16 @@ func (r *OpenAIRouter) handleModelsRequestHeaders(
 	method string,
 	path string,
 	ctx *RequestContext,
-) (*ext_proc.ProcessingResponse, error) {
-	if method != "GET" || normalizeRequestPath(path) != "/v1/models" {
-		return nil, nil
+) *ext_proc.ProcessingResponse {
+	if method != http.MethodGet || normalizeRequestPath(path) != "/v1/models" {
+		return nil
 	}
 
 	logging.ComponentDebugEvent("extproc", "models_request_intercepted", map[string]interface{}{
 		"method": method,
 		"path":   path,
 	})
-	response, err := r.handleModelsRequest(path, ctx.ListenerModels)
-	if err != nil {
-		return nil, err
-	}
-	return response, nil
+	return r.handleModelsRequest(path, ctx)
 }
 
 func (r *OpenAIRouter) handleResponseAPIRequestHeaders(
@@ -38,11 +35,12 @@ func (r *OpenAIRouter) handleResponseAPIRequestHeaders(
 	if !strings.HasPrefix(path, "/v1/responses") && !isAzureResponsesCollection(path) {
 		return nil, nil
 	}
-	if r.ResponseAPIFilter == nil && r.Config != nil && r.Config.ResponseAPI.Enabled {
-		// Enabled in config, but the store failed to start (see
-		// response_api_store_init_failed). A 404 would read as a missing route.
-		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_store_unavailable",
-			"the Responses API is enabled but its store failed to start, check global.services.response_api", nil)
+	if r.Config != nil && r.Config.ResponseAPI.Enabled && !r.ResponseAPIFilter.storeReady(ctx.TraceContext) {
+		message := "the Responses API is enabled but its store failed to start, check global.services.response_api"
+		if r.ResponseAPIFilter != nil {
+			message = "the Responses API store is still connecting, retry the request"
+		}
+		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_store_unavailable", message, nil)
 		return r.createErrorResponse(503, ctx.ImmediateProtocolError.Message), nil
 	}
 
@@ -158,6 +156,8 @@ func detectSourceFormat(path string, ctx *RequestContext) {
 		ctx.SourceFormat = llmprotocol.OpenAIResponsesV1
 	case normalizeRequestPath(path) == imagesGenerationsPath:
 		ctx.SourceFormat = llmprotocol.OpenAIImagesV1
+	case normalizeRequestPath(path) == imagesEditsPath:
+		ctx.SourceFormat = llmprotocol.OpenAIImageEditsV1
 	case normalizeRequestPath(path) == audioSpeechPath:
 		ctx.SourceFormat = llmprotocol.OpenAISpeechV1
 	default:

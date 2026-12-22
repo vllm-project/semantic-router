@@ -7,7 +7,7 @@ ENV HF_HOME=/tmp/vela-hf-cache PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /build/vela-omni
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY tools/models/vela_omni/requirements.txt ./
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.8.0 torchaudio==2.8.0 && \
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.13.0 torchaudio==2.11.1 && \
     pip install --no-cache-dir -r requirements.txt
 COPY tools/models/vela_omni/ ./
 RUN OMP_NUM_THREADS=4 python -m unittest discover -s . -p "test_*.py"

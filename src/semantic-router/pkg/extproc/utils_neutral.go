@@ -20,6 +20,20 @@ func semanticAssistantContent(response *llmprotocol.Response) string {
 	return response.AssistantText(nil)
 }
 
+// semanticAlternativeContents returns each alternative rendered like the
+// primary answer, in order: the choices after the first that a Chat client
+// receives.
+func semanticAlternativeContents(response *llmprotocol.Response) []string {
+	if response == nil {
+		return nil
+	}
+	contents := make([]string, 0, len(response.Alternatives))
+	for _, alternative := range response.Alternatives {
+		contents = append(contents, (&llmprotocol.Response{Output: alternative}).AssistantText(nil))
+	}
+	return contents
+}
+
 func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) bool {
 	changed := false
 	for itemIndex := range output {
@@ -91,6 +105,11 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 	result.Images, result.CurrentUserImages = requestImages(request)
 	result.UserVideos = requestVideos(request)
 	result.ToolDefinitionCount = len(request.Tools)
+	// The Responses codec decodes a hosted image_generation tool into
+	// ImageGeneration, not Tools, but the client still declared a tool.
+	if request.ImageGeneration != nil {
+		result.ToolDefinitionCount++
+	}
 	result.InvalidToolCalls = classification.InvalidRecentToolCalls(request)
 	estimate := llmprotocol.EstimateInput(request)
 	result.ContextTokenFloor = estimate.Tokens
@@ -115,25 +134,36 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		result.LastMessageFlowToolResult = false
 		result.LastAssistantToolCall = false
 		result.LastUserAfterToolResult = false
+		result.StartsInstruction = message.Role == llmprotocol.RoleUser && !message.WithToolResults && classification.IsInstruction(text)
 	}
 	switch message.Role {
 	case llmprotocol.RoleUser:
 		result.UserMessageCount++
-		result.LastUserHasText = strings.TrimSpace(text) != ""
 		result.LastUserAfterToolResult = previousWasTool
+		if message.ToolResultMedia {
+			// Its text is the client's label for a tool result's media: the
+			// user wrote nothing, and the turn's tool loop goes on.
+			result.LastUserHasText = false
+			recordUserInputModalities(result, message.Content, "")
+			break
+		}
+		result.LastUserHasText = strings.TrimSpace(text) != ""
 		if !message.WithToolResults {
 			result.ToolFailures = classification.ToolFailureCount{}
+			result.TurnToolResults, result.TurnToolFailures = 0, 0
 		}
+		result.TurnOutcomes.User(text, message.WithToolResults)
 		recordUserInputModalities(result, message.Content, text)
 		if text != "" {
 			if result.UserContent != "" {
 				result.PriorUserMessages = append(result.PriorUserMessages, result.UserContent)
 			}
 			result.UserContent = text
-			result.Turns = append(result.Turns, classification.ConversationTurn{Role: role, Text: text})
+			result.Turns = append(result.Turns, classification.ConversationTurn{Role: role, Text: text, WithToolResults: message.WithToolResults})
 		}
 	case llmprotocol.RoleAssistant:
 		result.AssistantMessageCount++
+		result.TurnOutcomes.Assistant()
 		result.HasAssistantReply = result.HasAssistantReply || text != ""
 		recordNonUserSignalMessage(result, role, text)
 		if text != "" {
@@ -173,8 +203,15 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 			if content.ToolResult == nil {
 				continue
 			}
-			result.ToolFailures.Observe(classification.ToolResultStatusOf(result.sourceFormat,
-				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, semanticText(content.ToolResult.Content)))
+			resultText := semanticText(content.ToolResult.Content)
+			status := classification.ToolResultStatusOf(result.sourceFormat,
+				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, resultText)
+			result.ToolFailures.Observe(status)
+			result.TurnOutcomes.ToolResult(resultText)
+			result.TurnToolResults++
+			if status == classification.ToolResultFailed {
+				result.TurnToolFailures++
+			}
 			if looper.IsWorkflowToolCallID(content.ToolResult.CallID) {
 				result.LastMessageFlowToolResult = true
 			}
@@ -220,6 +257,8 @@ func recordUserInputModalities(result *requestSignalSnapshot, contents []llmprot
 			facts.AudioContentCount++
 		case llmprotocol.ContentVideo:
 			facts.VideoContentCount++
+		case llmprotocol.ContentFile:
+			facts.FileContentCount++
 		}
 	}
 }

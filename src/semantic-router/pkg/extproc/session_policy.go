@@ -20,26 +20,32 @@ func stageAgenticSessionDecision(
 		return
 	}
 
-	if ctx.VSRProgressGateError != nil {
-		return
+	if ctx.VSRProgressGateError != nil || ctx.hostedToolExecution != nil {
+		return // A hosted tool executor serves one call, not the session.
 	}
 	policy := sessionPolicyMapForTelemetry(ctx, result)
 	activeToolLoop := false
 	released := false
+	ownerKey := selectionSessionStateKey(selCtx)
 	previousModel := ctx.PreviousModel
 	if selCtx.AgenticSession != nil {
 		activeToolLoop = selCtx.AgenticSession.ActiveToolLoop
 		released = selCtx.AgenticSession.ReleaseHonored
-		previousModel = selCtx.AgenticSession.PreviousModel
+		// A thread's observation is a selector input. A decision owned by
+		// the shared session still follows that session's previous model.
+		if ctx.responseThread == nil || ownerKey != routingSessionStateKey(ctx) {
+			previousModel = selCtx.AgenticSession.PreviousModel
+		}
 	}
 	ctx.pendingSessionDecision = &sessiontelemetry.SessionDecisionParams{
-		SessionID:         selectionSessionStateKey(selCtx),
+		SessionID:         ownerKey,
 		UserID:            selCtx.UserID,
 		PreviousModel:     previousModel,
 		SelectedModel:     selectedModelRef.Model,
 		SelectedCandidate: (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
 		DecisionName:      selectionDecisionStateKey(selCtx),
 		TurnIndex:         ctx.TurnIndex,
+		DecisionTurn:      replayUserTurnIndex(ctx) + 1,
 		ActiveToolLoop:    activeToolLoop,
 		UserTurn:          !activeToolLoop,
 		Released:          released,

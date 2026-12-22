@@ -291,6 +291,11 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 		if err != nil {
 			return nil, err
 		}
+		// The request's tokenizers belong to its own goroutine.
+		window, tokenizer := r.contextWindowSize(target.logicalModel), r.promptTokenizer(target.logicalModel)
+		if err = r.fitOutputLimit(context.Background(), &projected, target.format, window, tokenizer); err != nil {
+			return nil, err
+		}
 		encoded, err := engine.EncodeRequest(target.format, projected, envelope)
 		if err != nil {
 			return nil, err
@@ -702,7 +707,7 @@ func shadowOutcomeMetadata(job *shadowJob, result shadowResult, latency time.Dur
 		metadata["output_tokens"] = strconv.FormatInt(result.outputTokens, 10)
 	}
 	metadata["usage_known"] = strconv.FormatBool(result.inputKnown && result.outputKnown)
-	if spend := job.spend; spend != nil && spend.costSource == "usage" {
+	if spend := job.spend; spend != nil && (spend.costSource == "usage" || spend.costSource == "billed") {
 		metadata["estimated_cost"] = metadata["budget_accounted_cost"]
 		metadata["cost_currency"] = spend.currency
 	} else if result.inputKnown && result.outputKnown && job.routerConfig != nil {

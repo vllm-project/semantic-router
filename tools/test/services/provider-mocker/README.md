@@ -27,6 +27,8 @@ working directory, add this directory to `PYTHONPATH`, or install this package.
 | `GET /v1/models` | Configured model metadata |
 | `POST /v1/systemone` | System One decisions for the Router's `systemone` deployments |
 | `GET /v1/systemone/models` | The one System One model it lists, `e2e/fake-systemone` |
+| `POST /v1/systemone/text` | The same model behind a gateway that takes text states only |
+| `GET /v1/systemone/text/models` | The same listing |
 | `POST /v1/embeddings` | Deterministic embeddings for the Router's `openai_embeddings` deployments |
 | `GET /debug/last-request` | Last native request per test session |
 
@@ -47,6 +49,16 @@ a SHA-256 digest of the `Authorization` header (not the credential) and only the
 parameter and otherwise share `__global__`. Observation and cache state are bounded
 and local to the single service worker.
 
+## A gateway's model list
+
+`PROVIDER_MOCKER_LISTED_MODELS` (comma-separated) makes `GET /v1/models` list
+exactly those models. With `PROVIDER_MOCKER_UNSERVED_ROUTE` set to one of them,
+the mocker answers like a vLLM-SR gateway with `unserved_models: {policy:
+route}`: a chat, Responses or Messages request for a model it doesn't list is
+answered as that model, and every answer of that model names
+`PROVIDER_MOCKER_ROUTED_ANSWERED_BY` in its `model` field and in
+`x-vsr-selected-model`.
+
 ## Scenarios
 
 Set `PROVIDER_MOCKER_SCENARIO` before starting the process:
@@ -58,14 +70,17 @@ Set `PROVIDER_MOCKER_SCENARIO` before starting the process:
 | `looper` | Fixed ratings/confidence/fusion responses and token counts; `/test/calls` and `/test/reset` |
 | `hallucination` | Keyword-selected grounded or deliberately inconsistent text |
 | `toolcall` | Web-search tool round trip, deliberately inconsistent answer and creative bypass |
+| `agent` | Answers like a model driving an agent harness: a request to run a shell command in backticks calls the harness's shell tool, a tool result is answered with its text, and "Use the tool" calls the first tool, so `vllm-sr connect <harness> --check` can run its tool round trip |
 | `cli` | `ok` replies, provider base-path handling and authorization canary observations |
 
 Scenarios select Chat Completions behavior. The other native endpoints retain
 their protocol fixtures. `PROVIDER_MOCKER_MODEL` selects the model advertised by
-`/v1/models`; responses preserve the requested model.
+`/v1/models`; responses preserve the requested model, except as a gateway's
+model list above says.
 
 `PROVIDER_MOCKER_EXPECT_AUTHORIZATION` holds an expected bearer **token**. Requests
-must send `Authorization: Bearer <token>`; a successful match logs
+must send `Authorization: Bearer <token>`, `GET /v1/models` included, as a real
+OpenAI-compatible server wants; a successful inference request logs
 `authorization-canary-received` without exposing the token. The CLI scenario logs
 the received path and accepts prefixed paths ending in `/chat/completions`.
 
@@ -82,9 +97,69 @@ SSE (`__mock_incomplete_stream__`), a Chat stream held after its first chunk unt
 `POST /debug/held-stream/{session}/release` (`__mock_held_stream__`; `GET
 /debug/held-stream/{session}` reports `holding`, `released` or `cancelled`) and
 partial-output errors
-(`__mock_midstream_error__`). Messages also recognizes `__mock_protocol_matrix__`
+(`__mock_midstream_error__`). Chat also recognizes `__mock_signed_tool_call__`, a
+gateway that carries Gemini's thought signature in a 441-character tool-call id
+(4,101 characters with `__mock_long_signature__` as well): it calls the request's
+first tool under that id, and answers a later request with the call and its
+result under any other id with the gateway's `missing a thought_signature` 400.
+A streamed Chat request for the model `mock-stall-after-role` gets one chunk with the
+assistant's role and empty content, then nothing for 60 seconds, as a stalled model
+server sends. Messages also recognizes `__mock_protocol_matrix__`
 and `__mock_gateway_fields__`, which adds fields no Messages schema declares: a
-`usage.total_cost` in exponent form and a top-level `gateway_trace_id`.
+`usage.total_cost` in exponent form and a top-level `gateway_trace_id`. With
+`__mock_signed_thinking__`, Messages answers with a thinking block the requested
+model signs, and answers a request whose history holds a thinking block another
+model signed with an empty 500, as Claude-Fable-5-2 does at a gateway.
+
+## Request-scoped fault schedules
+
+Set `PROVIDER_MOCKER_FAULT_SCHEDULE` to a JSON object or a JSON file path before
+starting the mocker. `POST /debug/fault-schedule` replaces that mapping at runtime.
+Keys identify tasks; call indices start at zero:
+
+```json
+{
+  "task-with-fault": [
+    {"call_index": 2, "status": 503},
+    {"call_index": 4, "delay": 0.2},
+    {"call_index": 6, "stream_cut_short": true}
+  ]
+}
+```
+
+The mocker reads `x-vsr-fault-schedule-id` to select a schedule and
+`x-vsr-fault-session-id` to count calls within one execution. The explicit
+fault-session header takes precedence over session-header fallbacks.
+sr-bench also sends `x-vsr-fault-call-index` for the logical subject request.
+Retries of that request do not inject the fault again or advance the next
+scheduled index. Without that header, indices count individual provider requests.
+`GET /debug/fault-schedule` exposes the counters; `POST /debug/fault-schedule/reset`
+clears them without changing the schedules.
+
+sr-bench's run manifest uses the same mapping under `fault_schedules`, or an
+individual case can supply its list under `fault_schedule`. Configure the mocker
+separately; the manifest does not install a schedule on an upstream server.
+sr-bench sends these headers only for scheduled subject tasks, with independent
+counters for each run, target and case. Unscheduled tasks and auxiliary calls do
+not receive fault identifiers.
+
+The response carries `x-mock-fault-injected: true` and a JSON
+`x-mock-fault-receipt` for an applied fault. The receipt identifies its call index,
+actual parameters and provider model. A successful retry repeats the receipt for
+that logical request, so Router fallback does not hide an earlier injected fault.
+Cuts preserve the response prefix but omit the terminal frame, including on
+provider-specific and scenario replies. Buffered responses are truncated too;
+their content length describes the partial body. A zero-delay entry does not
+claim an injection.
+
+sr-bench keeps planned faults separate from observed receipts and reports
+faulted and unfaulted tasks separately. An unrelated HTTP failure still stops
+dispatch, even if the call carries a receipt for a delay or another fault.
+Run-level schedules are part of comparison compatibility, so changed fault
+conditions cannot silently count as the same evaluation protocol.
+When an error response omits the Router's selected model, sr-bench reports it as
+unknown rather than substituting the requested entrypoint; the receipt still
+identifies the provider model that received the fault.
 
 ## System One
 
@@ -94,6 +169,9 @@ signals into, for a `systemone` deployment with
 It takes a standard request (`state` and `questions`) or a batch (`states`
 alone, answered entry by entry under the same names) and, like the model
 runtime, refuses a body that mixes the two with `invalid_request`.
+`/v1/systemone/text` answers the same way for a deployment whose gateway takes
+text states only, and refuses a request with a state that is not a string
+with `invalid_request`.
 It runs no model and reads all of every text; markers in the text a question
 reads pin its answer:
 

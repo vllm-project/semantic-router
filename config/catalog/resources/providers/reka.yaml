@@ -15,9 +15,9 @@ auth:
   header: X-Api-Key
   prefix: ''
 presentation:
-  logo: monogram
+  logo: package:reka
   monogram: R
-  monochrome: true
+  monochrome: false
 conformance:
   status: unverified
 models: []

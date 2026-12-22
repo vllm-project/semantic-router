@@ -1007,6 +1007,7 @@ def test_inject_workflows_algorithm_keeps_matching_config_block(tmp_path: Path):
 
 _GUARDED_FCNTL_MODULES = (
     "cli.instance_controller",
+    "cli.model_catalog",
     "cli.runtime_config_lock",
     "cli.runtime_lifecycle_lock",
     "cli.sr_bench.dataset_io",

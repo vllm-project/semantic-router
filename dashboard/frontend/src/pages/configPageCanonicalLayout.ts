@@ -105,22 +105,20 @@ export function fromCanonicalLayout(config: ConfigData): ConfigData {
       (entrypoint) =>
         !(
           entrypoint.default &&
+          entrypoint.client_auth === undefined &&
           !entrypoint.review_model &&
           !entrypoint.memory_model &&
           entrypoint.allow_lossy_translation === undefined &&
+          entrypoint.reasoning_effort_policy === undefined &&
           entrypoint.recipe === name &&
           entrypoint.model_names.length === 1 &&
           entrypoint.model_names[0] === DEFAULT_ENTRYPOINT_MODEL
         ),
     )
-    .map((entrypoint) => {
-      const view: CanonicalEntrypoint = {
-        ...entrypoint,
-        recipe: entrypoint.recipe === name ? DEFAULT_RECIPE_NAME : entrypoint.recipe,
-      }
-      delete view.default
-      return view
-    })
+    .map((entrypoint) => ({
+      ...entrypoint,
+      recipe: entrypoint.recipe === name ? DEFAULT_RECIPE_NAME : entrypoint.recipe,
+    }))
   if (named.length > 0) next.entrypoints = named
   else delete next.entrypoints
   return next

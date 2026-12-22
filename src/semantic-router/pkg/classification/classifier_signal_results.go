@@ -79,7 +79,10 @@ type SignalResults struct {
 	// ScanCoverage is how much of its input each guard rule that read it in
 	// windows read, keyed by "type:name": full, partial n/m or none.
 	ScanCoverage map[string]string
-	Diagnostics  decision.EvaluationDiagnostics
+	// SkippedQuestions are the used systemone rules the request had nothing
+	// to ask about, by rule (QuestionNoInput).
+	SkippedQuestions map[string]string
+	Diagnostics      decision.EvaluationDiagnostics
 
 	// Signal metrics (only populated in eval mode)
 	Metrics *SignalMetricsCollection
