@@ -178,13 +178,11 @@ func Compress(text string, cfg Config) Result {
 	n := len(sentences)
 	sentTokens := make([][]string, n)
 	sentParts := make([]tokenParts, n)
-	sentTokenCounts := make([]int, n)
 	for i, s := range sentences {
 		sentTokens[i] = TokenizeWords(s)
 		// The parts, not the sentence total, because a budget has to be spent on
 		// the count of the text the kept sentences join into.
 		sentParts[i] = countTokenParts(s)
-		sentTokenCounts[i] = sentParts[i].total()
 	}
 
 	// --- Score computation ---
@@ -233,7 +231,7 @@ func Compress(text string, cfg Config) Result {
 		scored[i] = ScoredSentence{
 			Index:    i,
 			Text:     sentences[i],
-			Tokens:   sentTokenCounts[i],
+			Tokens:   sentParts[i].total(),
 			TextRank: textRankScores[i],
 			Position: positionScores[i],
 			TFIDF:    tfidfScores[i],
