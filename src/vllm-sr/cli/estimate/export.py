@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 def _int(value):
-    return None if value is None else int(round(float(value)))
+    return None if value is None else round(float(value))
 
 
 def _float(value):

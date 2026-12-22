@@ -18,6 +18,7 @@ os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 N_BUCKETS = 5
 MIN_GBM_ROWS = 30
+TOOL_PROB_THRESHOLD = 0.5
 
 
 def quantile_edges(values: list[float], n_buckets: int = N_BUCKETS) -> list[float]:
@@ -44,17 +45,19 @@ def _median(values: list[float], default: float = 0.0) -> float:
 
 
 def _hist_model(log_target: bool, quantile: float | None = None):
-    from sklearn.ensemble import HistGradientBoostingRegressor
-
-    kwargs = dict(
-        max_depth=6,
-        learning_rate=0.06,
-        max_iter=200,
-        min_samples_leaf=20,
-        l2_regularization=0.1,
-        early_stopping=False,
-        random_state=19,
+    from sklearn.ensemble import (  # noqa: PLC0415 - optional estimate extra
+        HistGradientBoostingRegressor,
     )
+
+    kwargs = {
+        "max_depth": 6,
+        "learning_rate": 0.06,
+        "max_iter": 200,
+        "min_samples_leaf": 20,
+        "l2_regularization": 0.1,
+        "early_stopping": False,
+        "random_state": 19,
+    }
     if quantile is None:
         return (
             HistGradientBoostingRegressor(loss="absolute_error", **kwargs),
@@ -67,7 +70,7 @@ def _hist_model(log_target: bool, quantile: float | None = None):
 
 
 def _fit_regressor(features, targets, log_target: bool, quantile: float | None = None):
-    import numpy as np
+    import numpy as np  # noqa: PLC0415 - optional estimate extra
 
     model, use_log = _hist_model(log_target, quantile)
     y = np.asarray(targets, dtype=float)
@@ -79,7 +82,7 @@ def _fit_regressor(features, targets, log_target: bool, quantile: float | None =
 
 
 def _predict_one(model, features: list[float]) -> float:
-    import numpy as np
+    import numpy as np  # noqa: PLC0415 - optional estimate extra
 
     pred = float(model.predict(np.asarray([features], dtype=float))[0])
     if getattr(model, "_log_target", False):
@@ -122,7 +125,7 @@ class ObserveEstimator:
 
     def fit(
         self, llm_rows: list[dict], tool_rows: list[dict] | None = None
-    ) -> "ObserveEstimator":
+    ) -> ObserveEstimator:
         llm_rows = [row for row in llm_rows if row.get("completion_tokens") is not None]
         tool_rows = [row for row in (tool_rows or []) if row.get("exec_ms") is not None]
         if not llm_rows:
@@ -229,15 +232,17 @@ class ObserveEstimator:
             else (1.0 if llm_row.get("had_tool_call") else 0.0)
         )
         gap = float(llm_ms) + (
-            float(tool_ms) if tool_ms is not None and p_tool >= 0.5 else 0.0
+            float(tool_ms)
+            if tool_ms is not None and p_tool >= TOOL_PROB_THRESHOLD
+            else 0.0
         )
         return {
             "mode": "observe",
             "source": "vllm-sr",
             "harness": llm_row.get("harness"),
             "model": llm_row.get("model"),
-            "output_length": int(round(length)),
-            "output_length_p90": int(round(p90)),
+            "output_length": round(length),
+            "output_length_p90": round(p90),
             "output_length_bucket": bucket,
             "output_length_bucket_lo": lo,
             "output_length_bucket_hi": hi,

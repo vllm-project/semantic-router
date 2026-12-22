@@ -21,9 +21,9 @@ def load_jsonl_raw(path: Path) -> list[dict]:
     rows = []
     with path.open(encoding="utf-8") as handle:
         for line in handle:
-            line = line.strip()
-            if line:
-                rows.append(json.loads(line))
+            stripped = line.strip()
+            if stripped:
+                rows.append(json.loads(stripped))
     return rows
 
 
@@ -66,7 +66,7 @@ def _medae(pairs: list[tuple[float, float]]) -> float:
 
 
 def _score(actual: list[float], pred: list[float]) -> dict:
-    pairs = list(zip(actual, pred))
+    pairs = list(zip(actual, pred, strict=True))
     mean_actual = sum(actual) / len(actual) if actual else 0.0
     return {
         "n": len(pairs),
@@ -104,7 +104,7 @@ def evaluate_length(rows: list[dict]) -> dict:
         [float(row["completion_tokens"]) for row in train], N_BUCKETS
     )
     exact = adjacent = 0
-    for row, pred in zip(test, hist_pred):
+    for row, pred in zip(test, hist_pred, strict=True):
         truth = bucket_id(float(row["completion_tokens"]), edges)
         guess = bucket_id(pred, edges)
         exact += int(truth == guess)
