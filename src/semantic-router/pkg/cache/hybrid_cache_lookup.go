@@ -88,7 +88,7 @@ func (h *HybridCache) findSimilar(
 	// partition or one rejected by the lexical polarity floor, and holds only
 	// the recent entries. Milvus owns the exact model filter, every entry, and
 	// checks each fetched candidate's original query.
-	stored, err := h.milvusCache.LookupSimilar(ctx, model, query, bounds)
+	stored, err := h.milvusCache.lookupSimilarWithEmbedding(ctx, model, query, queryEmbedding, bounds, time.Now())
 	if err != nil {
 		metrics.RecordCacheOperation("hybrid", metricOp, "error", time.Since(start).Seconds())
 		return SimilarEntries{}, err
