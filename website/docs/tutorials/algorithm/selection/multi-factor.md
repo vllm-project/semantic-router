@@ -185,6 +185,12 @@ for config compatibility and are ignored by scoring.
 3. **Rank** compares Admit survivors with `weighted`, `lexicographic`, or
    `utility` (and optional candidate `estimates`).
 
+Each healthy serving pool in the candidate list contributes one queue depth
+to the median if it reports one. A reported zero counts. If only one pool
+reports a queue, the selector uses the absolute threshold of 8 requests.
+Aliases and reasoning efforts that share a pool receive the same queue
+decision and remain separate candidates for ranking if admitted.
+
 Program forecasts, rolling latency means and per-Program state stay
 **analysis-only**: they describe existing Programs, not the new request.
 `bench/runtime_metrics` can still collect them for controlled experiments.

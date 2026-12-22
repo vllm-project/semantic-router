@@ -47,21 +47,31 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	filtered := *input
 	filtered.CandidateModels = make([]config.ModelRef, 0, len(input.CandidateModels))
 	models := make(map[string]runtimemetrics.Model, len(input.CandidateModels))
+	peerQueues := make([]uint64, 0, len(input.CandidateModels))
+	sampledPools := make(map[string]bool)
 	for _, candidate := range input.CandidateModels {
 		id := candidate.Model
 		if mapped := s.config.RuntimeModelIDs[id]; mapped != "" {
 			id = mapped
 		}
-		if model, ok := snapshot.Models[id]; ok && model.HealthyReplicas > 0 {
-			// Keep immediate feedback for this SR process between fleet refreshes.
-			// Local and fleet counters overlap, so summing would double-count.
-			// Their maximum is a lower bound on the combined outstanding demand.
-			local := s.getInflight(candidate.Model)
-			model.Inflight = max(model.Inflight, local)
-			model.Load = math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
-			models[candidate.Model] = model
-			filtered.CandidateModels = append(filtered.CandidateModels, candidate)
+		model, ok := snapshot.Models[id]
+		if !ok || model.HealthyReplicas <= 0 {
+			continue
 		}
+		// Aliases and reasoning efforts share the served pool's queue.
+		// Sample it once, but keep every candidate for scoring.
+		if q := model.Pressure.QueuedRequests; q != nil && !sampledPools[id] {
+			peerQueues = append(peerQueues, *q)
+			sampledPools[id] = true
+		}
+		// Keep immediate feedback for this SR process between fleet refreshes.
+		// Local and fleet counters overlap, so summing would double-count.
+		// Their maximum is a lower bound on the combined outstanding demand.
+		local := s.getInflight(candidate.Model)
+		model.Inflight = max(model.Inflight, local)
+		model.Load = math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
+		models[candidate.Model] = model
+		filtered.CandidateModels = append(filtered.CandidateModels, candidate)
 	}
 	if len(filtered.CandidateModels) == 0 {
 		// Do not let cheapest/first resurrect a model with no healthy replica.
@@ -69,7 +79,7 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	}
 
 	demand := requestDemand(input, s.config.ExpectedOutputTokens)
-	admitted, admitDiag := admitCandidates(filtered.CandidateModels, models, demand)
+	admitted, admitDiag := admitCandidates(filtered.CandidateModels, models, demand, peerQueues)
 	if len(admitted) == 0 {
 		return nil, nil, "", fmt.Errorf("%w: runtime metrics admit excluded every healthy candidate", ErrNoEligibleCandidates)
 	}
@@ -104,18 +114,15 @@ func requestDemand(input *SelectionContext, expected *int) runtimemetrics.Demand
 	return runtimemetrics.Demand{TokensNeeded: in + out, Affinity: affinity}
 }
 
-// admitCandidates keeps feasible and unknown pools. Infeasible pools are
-// dropped. Queue hotspots prefer peer-relative comparison among pools that
-// actually exposed a queue. Unobserved peers are omitted so missing
-// diagnostics cannot invent idle (0) and distort relativity; when fewer than
-// two observations remain, QueueHot falls back to the absolute depth.
-func admitCandidates(candidates []config.ModelRef, models map[string]runtimemetrics.Model, demand runtimemetrics.Demand) ([]config.ModelRef, string) {
-	peerQueues := make([]uint64, 0, len(candidates))
-	for _, candidate := range candidates {
-		if q := models[candidate.Model].Pressure.QueuedRequests; q != nil {
-			peerQueues = append(peerQueues, *q)
-		}
-	}
+// admitCandidates keeps feasible and unknown candidates. peerQueues contains
+// one observation per healthy candidate pool that reported a queue, including
+// explicit zeros. QueueHot uses the absolute depth for a lone observation.
+func admitCandidates(
+	candidates []config.ModelRef,
+	models map[string]runtimemetrics.Model,
+	demand runtimemetrics.Demand,
+	peerQueues []uint64,
+) ([]config.ModelRef, string) {
 	kept := make([]config.ModelRef, 0, len(candidates))
 	reasons := make([]string, 0, len(candidates))
 	infeasible := 0
