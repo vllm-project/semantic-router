@@ -1011,7 +1011,8 @@ def test_incomplete_output_and_usage_remain_explicit(
 
 
 @pytest.mark.parametrize(
-    "change", ["profile", "cell", "prompt", "member", "skip", "source", "selection"]
+    "change",
+    ["profile", "cell", "prompt", "member", "skip", "source", "selection", "settings"],
 )
 def test_frozen_condition_changes_fail_before_dispatch(
     change: str, bundle: Path, target: Any
@@ -1033,6 +1034,9 @@ def test_frozen_condition_changes_fail_before_dispatch(
         altered[FIELD]["members"][0]["native_sha256"] = "f" * 64
     elif change == "skip":
         altered[FIELD]["conditions"][-1]["reason"] = "different"
+    elif change == "settings":
+        altered["targets"][0]["session_mode"] = "session_aware"
+        altered[FIELD]["conditions"][0]["target"]["session_mode"] = "session_aware"
     elif change == "source":
         altered[FIELD]["source"]["files"][0]["sha256"] = "f" * 64
         altered[FIELD]["selection_sha256"] = selection_identity(altered[FIELD])

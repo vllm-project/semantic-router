@@ -109,6 +109,23 @@ def _group(target: dict[str, Any]) -> str:
     )
 
 
+def _execution_settings(target: dict[str, Any]) -> dict[str, Any]:
+    """Settings besides request_params that alter a call or the response it accepts."""
+    from .contracts import STATELESS  # noqa: PLC0415 - frozen-plan registry cycle
+
+    return {
+        "session_mode": target.get("session_mode", STATELESS),
+        **{
+            key: target.get(key)
+            for key in (
+                "max_inference_calls",
+                "expected_response_model",
+                "native_limits",
+            )
+        },
+    }
+
+
 def _template(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(manifest, dict) or any(
         key in manifest
@@ -156,6 +173,7 @@ def _template(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     requested: list[dict[str, Any]] = []
     seen: set[str] = set()
     groups: set[tuple[str, str]] = set()
+    settings: dict[str, dict[str, Any]] = {}
     for item in section["conditions"]:
         if (
             not isinstance(item, dict)
@@ -171,6 +189,12 @@ def _template(manifest: dict[str, Any]) -> list[dict[str, Any]]:
             raise ValueError("A condition template contains duplicate modes or targets")
         if mode == "Router_NR" and target.get("kind") != "mom":
             raise ValueError("Router_NR requires a mom target")
+        execution = _execution_settings(target)
+        first = settings.setdefault(group, execution)
+        if changed := [key for key in execution if execution[key] != first[key]]:
+            raise ValueError(
+                "Conditions on one endpoint and model must share " + ", ".join(changed)
+            )
         seen.add(target["id"])
         groups.add((group, mode))
         requested.append(

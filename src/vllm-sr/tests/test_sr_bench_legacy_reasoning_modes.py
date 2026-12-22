@@ -18,6 +18,7 @@ from cli.sr_bench.legacy_reasoning_mode_report import make_condition_report
 from cli.sr_bench.legacy_reasoning_modes import (
     FIELD,
     PROTOCOL,
+    _template,
     _validate_member,
     canonical_mode,
     export_manifest,
@@ -44,6 +45,14 @@ def template(mode: str = "NR") -> dict[str, Any]:
         ],
         FIELD: {"version": 1, "conditions": [{"target_id": "off", "mode": mode}]},
     }
+
+
+def condition_pair(**peer: Any) -> dict[str, Any]:
+    """Two conditions on one endpoint and model; `peer` is set on the second."""
+    source = template("NR")
+    source["targets"].append({**source["targets"][0], "id": "on", **peer})
+    source[FIELD]["conditions"].append({"target_id": "on", "mode": "NR_REASONING"})
+    return source
 
 
 def test_explicit_cot_catalog_keeps_both_plain_protocols() -> None:
@@ -247,6 +256,7 @@ def test_controls_preserve_false_and_effort_levels(
             },
             "duplicate",
         ),
+        (condition_pair(session_mode="session_aware"), "must share session_mode"),
     ],
 )
 def test_invalid_compiler_controls_fail_before_source_or_runtime(
@@ -258,6 +268,42 @@ def test_invalid_compiler_controls_fail_before_source_or_runtime(
             dataset="gsm8k",
             source_bundle=tmp_path / "missing.json",
         )
+
+
+@pytest.mark.parametrize(
+    ("setting", "first", "second"),
+    [
+        ("session_mode", None, "session_aware"),
+        ("max_inference_calls", 1, 3),
+        ("max_inference_calls", None, 1),
+        ("expected_response_model", None, "Qwen3-served"),
+        (
+            "native_limits",
+            None,
+            {"Qwen3-fixture": {"context_window": 4096, "max_output_tokens": 1024}},
+        ),
+    ],
+)
+def test_conditions_on_one_endpoint_must_share_execution_settings(
+    setting: str, first: Any, second: Any
+) -> None:
+    source = condition_pair(**{setting: second})
+    if first is not None:
+        source["targets"][0][setting] = first
+    with pytest.raises(ValueError, match=f"must share {setting}"):
+        _template(source)
+
+
+def test_a_default_session_mode_matches_an_omitted_one() -> None:
+    stateless, omitted = _template(condition_pair(session_mode="stateless"))
+    assert stateless["group"] == omitted["group"]
+
+
+def test_conditions_on_other_endpoints_may_use_other_execution_settings() -> None:
+    stateless, aware = _template(
+        condition_pair(session_mode="session_aware", base_url="http://127.0.0.1:2/v1")
+    )
+    assert stateless["group"] != aware["group"]
 
 
 @pytest.mark.parametrize("seed", [True, -1, 2**32])
