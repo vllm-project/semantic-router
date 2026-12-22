@@ -42,14 +42,14 @@ func TestGzipReplyMatchesIdentityReply(t *testing.T) {
 
 					require.Nil(t, gzipped.body.GetImmediateResponse(), "gzip reply was rejected: %v", gzipped.body)
 					// A Chat client of another backend format gets the Router's
-				// wall-clock creation time, which differs between the two
-				// runs; the wire carries it in whole seconds, so the bodies
-				// still match unless a second boundary falls between them.
-				if identityCtx.SemanticResponse != nil && gzipCtx.SemanticResponse != nil {
-					identityCtx.SemanticResponse.CreatedAt = time.Time{}
-					gzipCtx.SemanticResponse.CreatedAt = time.Time{}
-				}
-				require.Equal(t, string(identity.clientBody), string(gzipped.clientBody))
+					// wall-clock creation time, which differs between the two
+					// runs; the wire carries it in whole seconds, so the bodies
+					// still match unless a second boundary falls between them.
+					if identityCtx.SemanticResponse != nil && gzipCtx.SemanticResponse != nil {
+						identityCtx.SemanticResponse.CreatedAt = time.Time{}
+						gzipCtx.SemanticResponse.CreatedAt = time.Time{}
+					}
+					require.Equal(t, string(identity.clientBody), string(gzipped.clientBody))
 					require.NotNil(t, gzipped.body.GetResponseBody().GetResponse().GetBodyMutation(),
 						"the decoded reply must replace the provider's compressed bytes")
 					assertDecodedReplyHeaders(t, gzipped.body)
