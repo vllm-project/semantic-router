@@ -39,8 +39,8 @@ func validateRuntimeMetrics(cfg *RuntimeMetricsConfig, path string) error {
 			return fmt.Errorf("%s.model_ids must map nonempty aliases to exact served model IDs", path)
 		}
 	}
-	if cfg.Type != "vllm_router" {
-		return fmt.Errorf("%s.type must be vllm_router", path)
+	if cfg.Type != "vllm_router" && cfg.Type != "dynamo" {
+		return fmt.Errorf("%s.type must be vllm_router or dynamo", path)
 	}
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
