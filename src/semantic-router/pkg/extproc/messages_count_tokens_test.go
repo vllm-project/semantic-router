@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"github.com/stretchr/testify/require"
 
@@ -96,11 +97,11 @@ func TestCountTokensEstimatesWithoutAMessagesBackend(t *testing.T) {
 		response, _ := sendCountTokens(t, routingTestRouter("chat-model"), "chat-session", body)
 		require.Equal(t, want, countTokensEstimate(t, response))
 	})
-	masking, err := config.NewStructuredPayload(map[string]any{"enabled": true})
+	masking, err := config.NewStructuredPayload(map[string]any{"enabled": true, "signal": "personal"})
 	require.NoError(t, err)
 	fastResponse, err := config.NewStructuredPayload(map[string]any{"message": "refused"})
 	require.NoError(t, err)
-	stripTools, err := config.NewStructuredPayload(map[string]any{"enabled": true, "mode": "none", "strip_tool_history": true})
+	stripTools, err := config.NewStructuredPayload(map[string]any{"enabled": true, "policy": map[string]any{"mode": "none", "strip_tool_history": true}})
 	require.NoError(t, err)
 	for name, guard := range map[string]config.Decision{
 		"a decision masks content":       {Plugins: []config.DecisionPlugin{{Type: config.DecisionPluginMasking, Configuration: masking}}},
@@ -116,6 +117,36 @@ func TestCountTokensEstimatesWithoutAMessagesBackend(t *testing.T) {
 			response, _ := sendCountTokens(t, router, "guarded-session", countTokensTestBody)
 			require.Equal(t, want, countTokensEstimate(t, response), "content a decision guards never reaches the backend")
 		})
+	}
+}
+
+// A masking plugin of the recipe or global.plugins guards every turn, also
+// one that matches no decision, so count_tokens never forwards its content. A
+// default context plugin, which the stock configuration has, does not stop
+// the forward.
+func TestCountTokensEstimatesUnderARecipeMaskingPlugin(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	router := routingTestRouter("test-model")
+	router.Config.DefaultPlugins = []config.DecisionPlugin{{
+		Type:          config.DecisionPluginMasking,
+		Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": true, "signal": "personal"}),
+	}}
+	sessiontelemetry.RecordLastModel(sessiontelemetry.RoutingSessionKey(config.DefaultRecipeName, "masked-session"), "test-model")
+	response, _ := sendCountTokens(t, router, "masked-session", countTokensTestBody)
+	require.Nil(t, response.GetRequestBody().GetResponse(), "count_tokens forwarded content a recipe plugin masks")
+	request := llmprotocol.Request{Messages: []llmprotocol.Message{{
+		Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "package main\nfunc main() {}\n"}},
+	}}}
+	require.Equal(t, estimateCountTokens(&request), countTokensEstimate(t, response))
+
+	for name, plugin := range map[string]config.DecisionPlugin{
+		"a default context plugin":  {Type: config.DecisionPluginContext, Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": true})},
+		"a disabled masking plugin": {Type: config.DecisionPluginMasking, Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false, "signal": "personal"})},
+	} {
+		router.Config.DefaultPlugins = []config.DecisionPlugin{plugin}
+		response, _ = sendCountTokens(t, router, "masked-session", countTokensTestBody)
+		require.NotNil(t, response.GetRequestBody().GetResponse(), name+" stopped the count_tokens forward")
 	}
 }
 
@@ -215,5 +246,131 @@ func TestCountTokensScannerMatchesThePattern(t *testing.T) {
 		}
 		text := b.String()
 		require.Equal(t, byPattern(text), textPieceTokens(text), "%q", text)
+	}
+}
+
+func TestConfiguredAPIPrefixIsReadAsTheAPIPath(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+listeners:
+  - name: public
+    port: 8899
+    apis:
+      anthropic: {prefix: /anthropic}
+providers:
+  defaults:
+    model: m
+  models:
+    - name: m
+      api_format: anthropic
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+          protocol: http
+          provider: vllm
+recipes:
+  - name: default
+`))
+	require.NoError(t, err)
+	for sent, countTokens := range map[string]bool{"/anthropic/v1/messages": false, "/anthropic/v1/messages/count_tokens?x=1": true} {
+		path := cfg.APIRequestTarget(sent)
+		require.Equal(t, strings.Replace(sent, "/anthropic", "", 1), path)
+		router := &OpenAIRouter{Config: cfg}
+		response, wantsBody := router.classifyRequestHeaders("POST", path)
+		require.Nil(t, response, path)
+		require.True(t, wantsBody, path)
+		ctx := &RequestContext{Headers: map[string]string{":path": path}}
+		detectSourceFormat(path, ctx)
+		require.Equal(t, llmprotocol.AnthropicMessagesV1, ctx.SourceFormat, path)
+		require.Equal(t, countTokens, isCountTokensRequest(ctx), path)
+	}
+}
+
+func prefixedMessagesConfig(t *testing.T) *config.RouterConfig {
+	t.Helper()
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+listeners:
+  - name: public
+    port: 8899
+    apis:
+      anthropic: {prefix: /anthropic}
+providers:
+  defaults:
+    model: m
+  models:
+    - name: m
+      api_format: anthropic
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+          protocol: http
+          provider: vllm
+recipes:
+  - name: default
+`))
+	require.NoError(t, err)
+	return cfg
+}
+
+// A prefixed request keeps its query through the header handler, which every
+// later step reads from the request context.
+func TestHandleRequestHeadersKeepsTheQueryOfAPrefixedPath(t *testing.T) {
+	for target, want := range map[string]string{
+		"/anthropic/v1/messages?beta=true":            "/v1/messages?beta=true",
+		"/anthropic/v1/messages/count_tokens?a=1&b=2": "/v1/messages/count_tokens?a=1&b=2",
+		"/anthropic/v1/messages":                      "/v1/messages",
+		"/v1/messages?beta=true":                      "/v1/messages?beta=true",
+	} {
+		router := &OpenAIRouter{Config: prefixedMessagesConfig(t)}
+		ctx := &RequestContext{Headers: make(map[string]string)}
+		request := &ext_proc.ProcessingRequest_RequestHeaders{RequestHeaders: &ext_proc.HttpHeaders{
+			Headers: &core.HeaderMap{Headers: []*core.HeaderValue{
+				{Key: ":method", Value: "POST"},
+				{Key: ":path", Value: target},
+			}},
+		}}
+		_, err := router.handleRequestHeaders(request, ctx)
+		require.NoError(t, err, target)
+		require.Equal(t, want, ctx.Headers[":path"], target)
+		require.Equal(t, llmprotocol.AnthropicMessagesV1, ctx.SourceFormat, target)
+		require.Equal(t, strings.Contains(want, "count_tokens"), isCountTokensRequest(ctx), target)
+	}
+}
+
+// A request for a concrete model takes global.plugins alone. A global tools
+// plugin that strips tool history or a fast_response plugin keeps content
+// from the backend there too, so count_tokens estimates.
+func TestCountTokensEstimatesForAConcreteModelUnderGlobalPlugins(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	body := strings.Replace(countTokensTestBody, "vllm-sr/auto", "test-model", 1)
+	router := routingTestRouter("test-model")
+	response, _ := sendCountTokens(t, router, "concrete-session", body)
+	require.NotNil(t, response.GetRequestBody().GetResponse(), "a concrete model's count was not forwarded")
+
+	stripTools := config.MustStructuredPayload(map[string]any{"enabled": true, "policy": map[string]any{"mode": "none", "strip_tool_history": true}})
+	for name, plugin := range map[string]config.DecisionPlugin{
+		"tools":         {Type: config.DecisionPluginTools, Configuration: stripTools},
+		"fast_response": {Type: config.DecisionPluginFastResponse, Configuration: config.MustStructuredPayload(map[string]any{"message": "refused"})},
+	} {
+		router.Config.GlobalPlugins = []config.DecisionPlugin{plugin}
+		response, _ := sendCountTokens(t, router, "concrete-session", body)
+		require.Nil(t, response.GetRequestBody().GetResponse(), "count_tokens forwarded content a global %s plugin guards", name)
+	}
+}
+
+// A disabled tools or fast_response plugin keeps nothing from the backend, so
+// count_tokens forwards.
+func TestCountTokensForwardsUnderDisabledDefaultPlugins(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	for name, plugin := range map[string]config.DecisionPlugin{
+		"a disabled tools plugin":         {Type: config.DecisionPluginTools, Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false})},
+		"a disabled fast_response plugin": {Type: config.DecisionPluginFastResponse, Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false, "message": "x"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := routingTestRouter("test-model")
+			router.Config.DefaultPlugins = []config.DecisionPlugin{plugin}
+			sessiontelemetry.RecordLastModel(sessiontelemetry.RoutingSessionKey(config.DefaultRecipeName, "s"), "test-model")
+			response, _ := sendCountTokens(t, router, "s", countTokensTestBody)
+			require.NotNil(t, response.GetRequestBody().GetResponse(), name+" stopped the count_tokens forward")
+		})
 	}
 }

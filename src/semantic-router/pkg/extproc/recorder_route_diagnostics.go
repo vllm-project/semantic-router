@@ -14,6 +14,8 @@ const (
 	replaySessionActionStay              = "stay"
 	replaySessionActionSwitch            = "switch"
 	replaySessionActionHardLock          = "hard_lock"
+	replaySessionActionRestoreAnchor     = "restore_anchor"
+	replaySessionReasonAnchorCoolingDown = "anchor_cooling_down"
 )
 
 func buildReplayRouteDiagnostics(
@@ -33,15 +35,9 @@ func buildReplayRouteDiagnostics(
 		SelectionReasoning:             ctx.VSRSelectionReasoning,
 		SelectionTrace:                 ctx.VSRSelectionTrace.Clone(),
 		FusionQuorum:                   ctx.VSRFusionQuorum,
-		TopicContinuity:                routerreplay.NewTopicContinuityRecords(ctx.TopicContinuityEvaluations),
 		Looper:                         ctx.VSRLooperDiagnostics,
-		PromptHelperModel:              ctx.VSRPromptHelperModel,
-		PromptHelperPromptTokens:       ctx.VSRPromptHelperPromptTokens,
-		PromptHelperCompletionTokens:   ctx.VSRPromptHelperCompletionTokens,
-		PromptHelperTotalTokens:        ctx.VSRPromptHelperTotalTokens,
-		PromptHelperLatencyMs:          ctx.VSRPromptHelperLatencyMs,
 		OriginalModel:                  originalModel,
-		ProposalModel:                  finalModel,
+		ProposalModel:                  firstNonEmpty(ctx.admissionProposalModel, finalModel),
 		SelectedModel:                  finalModel,
 		SessionAction:                  replaySessionActionNone,
 		MemoryBackend:                  ctx.MemoryBackend,
@@ -69,9 +65,14 @@ func buildReplayRouteDiagnostics(
 		RoutingInputSkippedMessages:    ctx.RoutingInput.SkippedMessages,
 		RoutingInputStrippedBlocks:     ctx.RoutingInput.StrippedBlocks,
 		RequestDemandSnapshots:         cloneRequestDemandSnapshots(ctx.RequestDemandSnapshots),
+		FinalAdmission:                 ctx.finalAdmission.Clone(),
 		SignalErrors:                   cloneReplayStringMap(ctx.VSRSignalErrors),
+		SignalDeployments:              cloneReplayStringMap(ctx.VSRSignalDeployments),
 		AppliedUnknownPolicies:         ctx.VSRDecisionDiagnostics.AppliedUnknownPolicies,
 		DecisionRanking:                replayDecisionRanking(ctx.VSRDecisionDiagnostics.Ranking),
+		Retention:                      ctx.RetentionOutcome.Clone(),
+		PassedOver:                     replayPassOvers(ctx),
+		HostedToolExecutor:             replayHostedToolExecution(ctx),
 	}
 	if ctx.preparedDispatchReceipt != nil {
 		receipt := *ctx.preparedDispatchReceipt
@@ -102,10 +103,24 @@ func buildReplayRouteDiagnostics(
 			diagnostics.DecisionReason = "observe_only"
 		}
 		diagnostics.SessionReason = replaySessionReason(diagnostics, policy)
+		applyReplayFailoverAnchor(ctx, diagnostics)
 		return diagnostics
 	}
 
 	return diagnostics
+}
+
+// applyReplayFailoverAnchor names a failover's anchor in the session action:
+// a new instruction given its anchor back and routed there is restore_anchor,
+// and one kept off its anchor while the anchor's vendor cools down stays
+// where the fallback served it, for anchor_cooling_down.
+func applyReplayFailoverAnchor(ctx *RequestContext, diagnostics *routerreplay.RouteDiagnostics) {
+	switch {
+	case ctx.anchorRestored != nil && diagnostics.SelectedModel == ctx.anchorRestored.model:
+		diagnostics.SessionAction, diagnostics.SessionReason = replaySessionActionRestoreAnchor, ctx.anchorRestored.reason
+	case ctx.anchorCoolingDown != nil && diagnostics.SessionAction == replaySessionActionStay:
+		diagnostics.SessionReason = replaySessionReasonAnchorCoolingDown
+	}
 }
 
 func buildReplayLearningDiagnostics(ctx *RequestContext) *routerreplay.LearningDiagnostics {
@@ -183,11 +198,22 @@ func firstNonEmpty(values ...string) string {
 }
 
 func sessionPolicyMapForReplay(ctx *RequestContext) map[string]interface{} {
-	policy, ok := protectionLearningPolicyForContext(ctx)
-	if !ok {
-		return nil
+	var mapped map[string]interface{}
+	if policy, ok := protectionLearningPolicyForContext(ctx); ok {
+		mapped = cloneReplayInterfaceMap(policy.ToMap())
 	}
-	return cloneReplayInterfaceMap(policy.ToMap())
+	for name, entry := range map[string]map[string]interface{}{
+		"utility": sessionPolicyTraceForReplay(ctx), "failover": sessionFailoverForReplay(ctx),
+	} {
+		if entry == nil {
+			continue
+		}
+		if mapped == nil {
+			mapped = map[string]interface{}{}
+		}
+		mapped[name] = entry
+	}
+	return mapped
 }
 
 // replayDecisionRanking carries the ranking the engine recorded into the

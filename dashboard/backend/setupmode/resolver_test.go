@@ -15,7 +15,7 @@ import (
 
 const (
 	// configSetupModeOn is the shape the CLI writes on first run.
-	configSetupModeOn = `version: v0.3
+	configSetupModeOn = `version: v0.5
 listeners:
   - name: http-8801
     address: 0.0.0.0
@@ -28,7 +28,7 @@ setup:
 
 	// configActivated is the same file after activation strips the setup block,
 	// which is what handlers.SetupActivateHandler writes.
-	configActivated = `version: v0.3
+	configActivated = `version: v0.5
 listeners:
   - name: http-8801
     address: 0.0.0.0
@@ -36,7 +36,7 @@ listeners:
     timeout: 300s
 `
 
-	configSetupModeExplicitlyOff = `version: v0.3
+	configSetupModeExplicitlyOff = `version: v0.5
 setup:
   mode: false
 `
@@ -86,8 +86,8 @@ func freezeMTime(t *testing.T, path, content string) {
 	if err != nil {
 		t.Fatalf("re-stat %s: %v", path, err)
 	}
-	if statKey(after) != statKey(before) {
-		t.Fatalf("file identity changed despite same size and restored mtime: %+v -> %+v", statKey(before), statKey(after))
+	if statKey(after, nil) != statKey(before, nil) {
+		t.Fatalf("file identity changed despite same size and restored mtime: %+v -> %+v", statKey(before, nil), statKey(after, nil))
 	}
 }
 

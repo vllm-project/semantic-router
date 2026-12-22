@@ -54,17 +54,18 @@ const readNonStreamingCompletion = async (response: Response): Promise<ParsedCha
 const consumeStreamingCompletion = async (
   response: Response,
   applyParsedCompletion: ApplyParsedCompletion,
-): Promise<void> => {
+): Promise<boolean> => {
   if (!response.body) {
     throw incompleteResponseFailure('The streaming response did not contain a response body.')
   }
 
-  await consumeEventStream(response.body, (data) => {
+  const { sawDone } = await consumeEventStream(response.body, (data) => {
     const parsedCompletion = parseChatCompletionPayload(data)
     if (!parsedCompletion) return
     assertCompletionSucceeded(parsedCompletion)
     applyParsedCompletion(parsedCompletion, true)
   })
+  return sawDone
 }
 
 export const assertPlaygroundResponseSuccess = async (response: Response): Promise<void> => {
@@ -80,6 +81,7 @@ export const consumePlaygroundResponseBody = async (
     number,
     { hasOutput: boolean; hasReasoning: boolean; reachedLimit: boolean }
   >()
+  let sawFinishReason = false
   const applyAndTrack: ApplyParsedCompletion = (parsedCompletion, streaming) => {
     for (const choice of parsedCompletion.choices) {
       const state = choices.get(choice.index) ?? {
@@ -90,13 +92,15 @@ export const consumePlaygroundResponseBody = async (
       state.hasOutput ||= Boolean(choice.content.trim()) || choice.toolCalls.length > 0
       state.hasReasoning ||= Boolean(choice.reasoningContent.trim())
       state.reachedLimit ||= choice.finishReason === 'length'
+      sawFinishReason ||= Boolean(choice.finishReason)
       choices.set(choice.index, state)
     }
     applyParsedCompletion(parsedCompletion, streaming)
   }
 
+  let sawDone = true
   if (isEventStreamContentType(response.headers.get('content-type'))) {
-    await consumeStreamingCompletion(response, applyAndTrack)
+    sawDone = await consumeStreamingCompletion(response, applyAndTrack)
   } else {
     applyAndTrack(await readNonStreamingCompletion(response), false)
   }
@@ -116,6 +120,12 @@ export const consumePlaygroundResponseBody = async (
       emptyChoice
         ? `Completion choice ${emptyChoice[0]} contained no non-empty answer text or tool calls.`
         : 'The response stream contained no completion choices.',
+    )
+  }
+  if (!sawDone && !sawFinishReason) {
+    throw new PlaygroundIncompleteResponseFailure(
+      'The model service returned an incomplete response. Try again.',
+      'The response stream ended before a completion signal (finish_reason or [DONE]).',
     )
   }
 }

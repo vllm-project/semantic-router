@@ -47,10 +47,6 @@ func errorResponses(statuses ...int) apiRouteOption {
 	})
 }
 
-func errorResponse(status int, description string) apiRouteOption {
-	return routeOptionFunc(func(route *apiRoute) { setRouteResponse(route, status, openAPIErrorResponse(description)) })
-}
-
 func responseHeaders(status int, headers map[string]OpenAPIHeader) apiRouteOption {
 	return routeOptionFunc(func(route *apiRoute) {
 		response := route.Responses[strconv.Itoa(status)]
@@ -107,6 +103,7 @@ func activeConfigResponseHeaders(status int) apiRouteOption {
 	return responseHeaders(status, map[string]OpenAPIHeader{
 		"ETag":                   etagResponseHeader,
 		headers.VSRConfigVersion: {Description: "Version of the configuration snapshot that serves; it can trail the persisted document while an update activates or after one is rejected.", Schema: OpenAPISchema{Type: "string"}},
+		headers.VSRConfigTag:     {Description: "Operator-chosen tag (top-level `tag`) of the document the serving configuration snapshot was compiled from; omitted when it sets none.", Schema: OpenAPISchema{Type: "string"}},
 		headers.VSRConfigHash:    {Description: "SHA-256 of the document the serving configuration snapshot was compiled from.", Schema: OpenAPISchema{Type: "string"}},
 	})
 }

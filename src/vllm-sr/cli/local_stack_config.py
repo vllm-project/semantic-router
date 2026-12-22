@@ -3,28 +3,31 @@
 `vllm-sr serve` never hands the Router the source file as written: it adds the
 stack's own wiring -- a management listener the published port reaches, the
 endpoints of the stack's service and store containers, tracing, knowledge-base
-paths -- and the platform and algorithm defaults the stack was started with.
+paths -- and the algorithm override the stack was started with.
 `config plan` and `config apply` send a source file with that same wiring when
 they talk to a local stack, so the Router keeps every connection `serve` made,
 and a later `serve` of the same file finds the document it would have written.
 
-A change the running Router can't take (it answers `RESTART_REQUIRED`) is
-saved the way the Dashboard saves one: the stack's runtime config holds it and
-a pending activation says that the next `vllm-sr serve` applies it.
+A change the running Router can't take (it answers `RESTART_REQUIRED`) waits
+beside the stack's runtime config, which the Router keeps serving, and a
+pending activation says that the next `vllm-sr serve` applies it.
 """
 
 from __future__ import annotations
 
 import json
 import subprocess
+import typing
 from dataclasses import dataclass
 from pathlib import Path
 
 from cli.bootstrap import is_setup_mode_config
+from cli.commands.runtime_observability import runtime_tracing_disabled
 from cli.commands.runtime_paths import (
     _runtime_config_filename,
-    materialize_runtime_config,
+    read_config_source,
     resolve_state_root_dir,
+    stage_pending_restart,
 )
 from cli.commands.runtime_support import (
     RUNTIME_ALGORITHM_OVERRIDE_ENV,
@@ -40,9 +43,13 @@ from cli.pending_activation import (
     REASON_RESTART,
     record_pending_activation,
 )
+from cli.recipe_activation_recovery import active_recipe_package_for_stack
 from cli.runtime_config_lock import acquire_runtime_config_lock
 from cli.runtime_service_status import _router_management_port
 from cli.runtime_stack import RuntimeStackLayout, resolve_runtime_stack
+
+if typing.TYPE_CHECKING:
+    from cli.commands.runtime_paths import ConfigSourceRevision
 
 CONTAINER_STATE_DIR = "/app/.vllm-sr"
 _INSPECT_TIMEOUT_SECONDS = 15
@@ -59,7 +66,6 @@ class LocalStack:
 
     layout: RuntimeStackLayout
     state_dir: Path
-    platform: str | None
     algorithm: str | None
 
     def owns(self, config_path: Path) -> bool:
@@ -114,28 +120,37 @@ def local_stack() -> LocalStack | None:
     return LocalStack(
         layout=layout,
         state_dir=Path(state_dir),
-        platform=env.get("VLLM_SR_PLATFORM") or env.get("DASHBOARD_PLATFORM") or None,
         algorithm=env.get(RUNTIME_ALGORITHM_OVERRIDE_ENV) or None,
     )
 
 
 def stack_document(stack: LocalStack, config_path: Path) -> str:
-    """The source file as `vllm-sr serve` would hand it to this stack's Router."""
+    """The source file as `vllm-sr serve` would hand it to this stack's Router.
+
+    Tracing stays off where serve turned it off for a stack without the local
+    collector, so an unrelated change is not refused as a tracing change.
+    """
 
     return build_effective_config_bytes(
         config_path,
         stack.algorithm,
         is_setup_mode_config(config_path),
-        stack.platform,
+        enable_observability=not runtime_tracing_disabled(stack.runtime_config()),
     ).decode("utf-8")
 
 
-def save_pending_restart(stack: LocalStack, config_path: Path, detail: str) -> Path:
+def save_pending_restart(
+    stack: LocalStack,
+    config_path: Path,
+    detail: str,
+    *,
+    expected_source: ConfigSourceRevision | None = None,
+) -> Path:
     """Save a change that needs a restart for the next `vllm-sr serve`.
 
-    The runtime config holds the document `serve` would materialize from
-    config_path, with the receipt `serve` writes, so `serve` of the same file
-    applies it as its own.
+    The document `serve` would materialize from config_path is staged beside
+    the runtime config, which stays as the Router serves it. Returns the path
+    of the staged file, a JSON envelope around the document.
     """
 
     state_root = Path(resolve_state_root_dir(str(config_path)))
@@ -147,25 +162,35 @@ def save_pending_restart(stack: LocalStack, config_path: Path, detail: str) -> P
         timeout_seconds=0,
     )
     try:
+        if expected_source is not None:
+            read_config_source(config_path, expected_source)
+        if active_recipe_package_for_stack(
+            state_root_dir=state_root, stack_name=stack.layout.stack_name
+        ):
+            # `serve` runs the package's config, not this file.
+            raise ValueError(
+                "Restart required, but an active Recipe package owns this "
+                "stack's config, so `vllm-sr serve` would not apply this file. "
+                "Change or deactivate that package through the Recipe workflow."
+            )
         document = build_effective_config_bytes(
             config_path,
             stack.algorithm,
             is_setup_mode_config(config_path),
-            stack.platform,
         )
-        materialize_runtime_config(
+        staged = stage_pending_restart(
             config_path,
             document,
             state_root_dir=state_root,
             stack_name=stack.layout.stack_name,
-            replace_active=True,
+            expected_source=expected_source,
         )
         record_pending_activation(
             runtime_config, document, REASON_RESTART, detail, origin=ORIGIN_CLI
         )
     finally:
         lock.close()
-    return runtime_config
+    return staged
 
 
 def _container_env(container_name: str) -> dict[str, str]:

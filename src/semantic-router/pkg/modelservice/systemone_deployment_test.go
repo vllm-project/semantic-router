@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,19 +26,25 @@ var routeQuestion = Question{ID: "route", Type: "choice", Instructions: "Which t
 
 // systemOneConfig parses one systemone deployment, remote-d3, from YAML.
 func systemOneConfig(t *testing.T, deployment string) *config.RouterConfig {
+	return systemOneConfigSchema(t, "vllm-sr/4.0", deployment)
+}
+
+func systemOneConfigSchema(t *testing.T, schema, deployment string) *config.RouterConfig {
 	t.Helper()
-	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.3
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
 providers:
   defaults: {model: general}
   models:
     - name: general
       backend_refs: [{name: local, endpoint: "127.0.0.1:8000", protocol: http, weight: 1}]
-routing: {}
+recipes:
+  - name: default
 global:
   model_catalog:
     deployments:
       remote-d3:
         provider: systemone
+        schema: ` + schema + `
 ` + deployment))
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +83,7 @@ func TestSystemOneDeploymentSpeaksToAGatewayWithItsOwnCredentialHeader(t *testin
 	t.Setenv("GATEWAY_TEST_KEY", "fake-subscription-key")
 	remote := newSystemOne(t, systemOneConfig(t, `        endpoint: `+server.URL+`/Unified/v1/systemone
         model: vLLM-SR-d3-27B
-        question_types: [choice, noul]
+        capabilities: {question_types: [choice, noul]}
         auth: {header: Ocp-Apim-Subscription-Key, prefix: "", api_key_env: GATEWAY_TEST_KEY}
 `))
 
@@ -153,6 +160,35 @@ func TestSystemOneDeploymentUsesBearerAndItsModelsListing(t *testing.T) {
 	}
 }
 
+func TestSystemOneCloseClosesModelsLister(t *testing.T) {
+	states := make(chan http.ConnState, 8)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":[{"name":"vllm-sr/d3-ultra","card":{"question_types":["choice"]}}]}`))
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		select {
+		case states <- state:
+		default:
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	deployment := "        endpoint: " + server.URL + "/v1/systemone\n        model: vllm-sr/d3-ultra\n"
+	remote := newSystemOne(t, systemOneConfigSchema(t, "vllm-sr/5.0", deployment))
+	remote.Card("remote-d3")
+	waitConnState(t, states, http.StateIdle)
+	if err := remote.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitConnState(t, states, http.StateClosed)
+}
+
 func TestSystemOneDeploymentFailuresStayUnknownWithoutTheKey(t *testing.T) {
 	release := make(chan struct{})
 	var status, redirects atomic.Int64
@@ -204,15 +240,19 @@ func TestSystemOneDeploymentFailuresStayUnknownWithoutTheKey(t *testing.T) {
 	}
 	for code, want := range map[int]error{http.StatusUnauthorized: ErrRejected, http.StatusTooManyRequests: ErrOverloaded, http.StatusServiceUnavailable: ErrUnavailable, http.StatusInternalServerError: ErrFailed, http.StatusFound: ErrFailed} {
 		status.Store(int64(code))
-		if err := ask(2 * time.Second); !errors.Is(err, want) {
+		err := ask(2 * time.Second)
+		if !errors.Is(err, want) {
 			t.Fatalf("status %d: %v, want %v", code, err, want)
+		}
+		if retryable := code == http.StatusTooManyRequests || code >= 500; CanFailOverDecision(err) != retryable {
+			t.Fatalf("status %d: failover eligibility should be %t, got %v", code, retryable, err)
 		}
 	}
 	if redirects.Load() != 0 {
 		t.Fatal("a redirect was followed with the credential")
 	}
 	t.Setenv("FAILING_TEST_KEY", "")
-	if err := ask(2 * time.Second); !errors.Is(err, ErrFailed) || !strings.Contains(err.Error(), "FAILING_TEST_KEY is not set") {
+	if err := ask(2 * time.Second); !errors.Is(err, ErrFailed) || CanFailOverDecision(err) || !strings.Contains(err.Error(), "FAILING_TEST_KEY is not set") {
 		t.Fatalf("a missing credential is a failure that names its variable: %v", err)
 	}
 	if _, err := remote.Decide(context.Background(), "unknown", request); !errors.Is(err, ErrUnknownDeployment) {
@@ -221,8 +261,34 @@ func TestSystemOneDeploymentFailuresStayUnknownWithoutTheKey(t *testing.T) {
 	if _, ok := remote.Card("unknown"); ok {
 		t.Fatal("an unknown deployment has no card")
 	}
+	t.Setenv("FAILING_TEST_KEY", "fake-secret-key")
 	server.Close()
-	if err := ask(2 * time.Second); !errors.Is(err, ErrFailed) {
+	if err := ask(2 * time.Second); !errors.Is(err, ErrFailed) || !CanFailOverDecision(err) {
 		t.Fatalf("an unreachable API: %v", err)
+	}
+}
+
+// limits.max_response_bytes bounds a deployment's answers, above the default
+// SystemOneResponseLimit too.
+func TestSystemOneDeploymentReadsAnswersUpToItsResponseLimit(t *testing.T) {
+	large := routeAnswer + strings.Repeat(" ", SystemOneResponseLimit)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(large))
+	}))
+	defer server.Close()
+	for limits, want := range map[string]error{"": ErrFailed, "        limits: {max_response_bytes: 8388608}\n": nil} {
+		remote := newSystemOne(t, systemOneConfig(t, `        endpoint: `+server.URL+`/v1/systemone
+        model: vllm-sr/d3-ultra
+`+limits))
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		response, err := remote.Decide(ctx, "remote-d3", Request{State: "x", Questions: []Question{routeQuestion}})
+		cancel()
+		if !errors.Is(err, want) || want == nil && response.Answers["route"].Choice != "engineering" {
+			t.Fatalf("limits %q: %+v %v, want %v", limits, response.Answers, err, want)
+		}
 	}
 }

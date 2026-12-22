@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { validateTree } from '@/components/ExpressionBuilderSupport'
 import { updateSignal } from '@/lib/dslMutations'
 import type { ASTProgram } from '@/types/dsl'
 import {
@@ -198,8 +197,49 @@ RECIPE speed {
 }`)
   })
 
+  // As in the DSL lexer (pkg/dsl/parser.go), braces in strings and # comments are not structural.
+  it.each([
+    [
+      'a string',
+      `RECIPE balanced {
+  SIGNAL keyword balanced-keyword {
+    description: "close } here"
+    keywords: ["before"]
+  }
+}
+`,
+    ],
+    [
+      'a comment',
+      `RECIPE balanced {
+  # open { here
+  SIGNAL keyword balanced-keyword {
+    description: "close } here"
+    keywords: ["before"]
+  }
+}
+`,
+    ],
+  ])('applies mutations inside a recipe with a brace in %s', (_, recipe) => {
+    const speed = `RECIPE speed {
+  SIGNAL keyword speed-keyword {
+    keywords: ["unchanged"]
+  }
+}
+`
+
+    const mutated = mutateBuilderRecipeSource(recipe + speed, 'balanced', (program) =>
+      updateSignal(program, 'keyword', 'balanced-keyword', {
+        description: 'close } here',
+        keywords: ['after'],
+      }),
+    )
+
+    expect(mutated).toBe(recipe.replace('"before"', '"after"') + speed)
+  })
+
   it('keeps bindings-only default routing visible and isolates recipe bindings', () => {
-    const binding = { deployment: 'shared', contract: 'embedding.v1', adapter: 'mmbert' }
+    const binding = { deployment: 'shared' }
     const ast: ASTProgram = { ...scopedAst, modelBindings: { embedding: binding } }
     expect(chooseDefaultBuilderRoutingScope(ast)).toBe('global')
     expect(resolveBuilderRoutingScope(ast, 'global')?.modelBindings).toEqual({ embedding: binding })
@@ -217,10 +257,7 @@ describe('listReferenceableSignals', () => {
     ])
 
     expect(available).toEqual([{ signalType: 'authz', name: 'admin' }])
-    expect(validateTree({ signalType: 'authz', signalName: 'admin' }, available)).toEqual([])
-    expect(validateTree({ signalType: 'authz', signalName: 'admins' }, available)).toEqual([
-      'Signal authz("admins") is not defined',
-    ])
+    expect(available.some((signal) => signal.name === 'admins')).toBe(false)
   })
 
   it('expands complexity levels and projection outputs', () => {

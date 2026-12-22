@@ -228,8 +228,8 @@ func runtimeConfig(deployments map[string]config.ModelDeployment) *config.Router
 		if name == "unused" {
 			continue
 		}
-		cfg.DecisionRules = append(cfg.DecisionRules, config.DecisionSignalRule{
-			Name: "hard_" + name, Deployment: name, Question: config.DecisionQuestion{Type: "noul", Instructions: "Hard?"},
+		cfg.SystemOneRules = append(cfg.SystemOneRules, config.SystemOneRule{
+			Name: "hard_" + name, Deployment: name, Question: config.SystemOneQuestion{Type: "noul", Instructions: "Hard?"},
 		})
 	}
 	return cfg
@@ -241,6 +241,93 @@ func waitReady(t *testing.T, lease *Lease, name string) {
 	defer cancel()
 	if _, err := lease.Card(ctx, name); err != nil {
 		t.Fatalf("deployment %s never became ready: %v %+v", name, err, lease.Statuses())
+	}
+}
+
+func waitConnState(t *testing.T, states <-chan http.ConnState, wanted http.ConnState) {
+	t.Helper()
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case state := <-states:
+			if state == wanted {
+				return
+			}
+		case <-deadline.C:
+			t.Fatalf("connection never reached %s", wanted)
+		}
+	}
+}
+
+func TestAttachedClientClosesIdleTransport(t *testing.T) {
+	states := make(chan http.ConnState, 8)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		select {
+		case states <- state:
+		default:
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	client, err := NewAttachedClient(server.URL, config.ModelDeployment{Headers: map[string]string{"X-Test": "close"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready, _, err := client.Ready(context.Background()); err != nil || !ready {
+		t.Fatalf("ready=%v err=%v", ready, err)
+	}
+	waitConnState(t, states, http.StateIdle)
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitConnState(t, states, http.StateClosed)
+}
+
+func TestManagerReleasesSharedAttachedClientAfterLastGroup(t *testing.T) {
+	runtime := runtimetest.New(runtimetest.Model{ID: "one"}, runtimetest.Model{ID: "two"})
+	server := httptest.NewServer(runtime.Handler())
+	defer server.Close()
+	manager := NewManager()
+	defer func() { _ = manager.Shutdown(context.Background()) }()
+	deployment := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Endpoint: server.URL}
+
+	first, err := manager.AcquireDeployments(map[string]config.ModelDeployment{"one": deployment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := manager.AcquireDeployments(map[string]config.ModelDeployment{"two": deployment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, first, "one")
+	waitReady(t, second, "two")
+
+	manager.mu.Lock()
+	if len(manager.attachedClients) != 1 || len(manager.attachedRefs) != 1 {
+		t.Fatalf("shared attached client state: clients=%d refs=%d", len(manager.attachedClients), len(manager.attachedRefs))
+	}
+	manager.mu.Unlock()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	if len(manager.attachedClients) != 1 {
+		t.Fatalf("closing one group removed a still-used client: %d", len(manager.attachedClients))
+	}
+	manager.mu.Unlock()
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if len(manager.attachedClients) != 0 || len(manager.attachedRefs) != 0 {
+		t.Fatalf("last group left attached client state: clients=%d refs=%d", len(manager.attachedClients), len(manager.attachedRefs))
 	}
 }
 
@@ -445,9 +532,9 @@ func TestCardFailsFastWhenTheRuntimeCommandCannotRun(t *testing.T) {
 func TestCardAcceptsOnlyARuntimeOfItsOwnContractVersion(t *testing.T) {
 	for version, served := range map[string]string{
 		RuntimeAPIVersion: "",
-		"3.0.1":           "serves contract 3.0.1",
+		"3.2.0":           "serves contract 3.2.0",
 		"3.0.0":           "serves contract 3.0.0",
-		"3":               "serves contract 3",
+		"4":               "serves contract 4",
 		"2.4.0":           "serves contract 2.4.0",
 		"4.0.0":           "serves contract 4.0.0",
 		"":                "reports no contract version",

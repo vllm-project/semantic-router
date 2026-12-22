@@ -22,6 +22,22 @@ presentation:
 conformance:
   status: unverified
 models:
+- catalog: mistral/mistral-large-4
+  relationship: first_party
+  id: mistral-large-4-0
+  protocols:
+  - openai/chat-completions@1
+  reasoning_transport: top_level_effort
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.70
+    cached_input_per_1m: 0.07
+    completion_per_1m: 2.10
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-11-28
+    source: https://docs.mistral.ai/models/mistral-large-4-0
 - catalog: mistral/mistral-small-4
   relationship: first_party
   id: mistral-small-2603

@@ -6,6 +6,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -30,8 +31,12 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	}
 
 	signalInput := r.prepareSignalEvaluationInput(history)
+	signalInput.conversationFacts.TurnIndex, signalInput.conversationFacts.HistoryTokens = sessionPositionFacts(ctx)
+	compressSignalEvaluationInput(&signalInput, ctx.Routing.SelectedRecipe().SignalsCompression())
 	observePromptCompression(ctx, signalInput.compression.outcome, signalInput.compression.elapsed)
-	signalInput.requestFacts.Context = ctx.TraceContext
+	signalInput.requestFacts.Context = selectionRequestContext(ctx)
+	signalInput.requestFacts.Agent = agentFacts(ctx, r.Config.RouterLearning.Protection)
+	r.openRoutingMemory(ctx, history, &signalInput.requestFacts)
 	ctx.VSRConversationFacts = signalInput.conversationFacts
 	ctx.VSRContextHasNonText = ctx.VSRContextHasNonText ||
 		signalInput.requestFacts.ContextHasNonText
@@ -39,11 +44,29 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		return "", 0.0, entropy.ReasoningDecision{}, "", nil
 	}
 
+	r.restoreHeldModel(ctx, signalInput.conversationFacts)
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
+	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
+		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx)
+		if err != nil {
+			return "", 0, entropy.ReasoningDecision{}, "", err
+		}
+		if passes {
+			return r.applyToolTurnHold(hold, originalModel, signalInput, history.currentUserMessage, ctx)
+		}
+	}
+	candidates = r.applicableDecisions(ctx, candidates, signalInput.conversationFacts)
 	signals, authzErr := r.evaluateSignalsForDecision(originalModel, signalInput, history.nonUserMessages, ctx, candidates)
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
 	}
+	r.readFreshGate(ctx, signals)
+	if request := ctx.routingMemory; request != nil && request.instruction != "" {
+		request.signals, request.facts = signals, signalInput.conversationFacts
+	}
+	defer func() {
+		r.recordRoutingMemoryInstruction(ctx, decisionName, selectedModel, signals, signalInput.conversationFacts)
+	}()
 
 	result, defaultModel, err := r.runDecisionEngine(originalModel, ctx, signals, candidates)
 	if err != nil {
@@ -52,6 +75,13 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	if result == nil {
 		return "", 0.0, entropy.ReasoningDecision{}, defaultModel, nil
 	}
+	if hold, ok := r.noReadingHold(originalModel, ctx, result, signals, signalInput.conversationFacts, candidates); ok {
+		decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.applyNoReadingHold(hold, originalModel, history.currentUserMessage, ctx)
+		return decisionName, evaluationConfidence, reasoningDecision, selectedModel, err
+	}
+	if start := noReadingStartDecision(ctx, candidates); start != nil {
+		result = &decision.DecisionResult{Decision: start}
+	}
 
 	decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.finalizeDecisionEvaluation(
 		result,
@@ -59,6 +89,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		history.currentUserMessage,
 		ctx,
 	)
+	if err == nil && ctx.noReadingCause != "" {
+		noteDecisionUnavailable(ctx)
+	}
 	return decisionName, evaluationConfidence, reasoningDecision, selectedModel, err
 }
 
@@ -88,19 +121,12 @@ func (r *OpenAIRouter) prepareDecisionEvaluation(
 }
 
 func (r *OpenAIRouter) selectorForDecisionMethod(method selection.SelectionMethod, algorithm *config.AlgorithmConfig, ctx *RequestContext) selection.Selector {
-	if method == selection.MethodHybrid && algorithm != nil && algorithm.Hybrid != nil {
-		return r.newDecisionHybridSelector(algorithm.Hybrid, ctx)
-	}
 	if method == selection.MethodMultiFactor && algorithm != nil {
 		return r.newDecisionMultiFactorSelector(algorithm.MultiFactor)
 	}
-	if method == selection.MethodPrompt && algorithm != nil &&
-		algorithm.Prompt != nil {
-		return r.newDecisionPromptSelector(*algorithm.Prompt)
-	}
-	if method == selection.MethodDecision && algorithm != nil &&
-		algorithm.Decision != nil {
-		return r.newDecisionModelSelector(*algorithm.Decision)
+	if method == selection.MethodSystemOne && algorithm != nil &&
+		algorithm.SystemOne != nil {
+		return r.newDecisionModelSelector(*algorithm.SystemOne)
 	}
 	if selector := r.extensionAlgorithmSelector(method, algorithm, ctx); selector != nil {
 		return selector
@@ -127,62 +153,20 @@ func (r *OpenAIRouter) modelSelectorForRequest(ctx *RequestContext) *selection.R
 }
 
 func (r *OpenAIRouter) newDecisionMultiFactorSelector(decisionCfg *config.MultiFactorSelectionConfig) selection.Selector {
-	selector := selection.NewMultiFactorSelector(buildMultiFactorSelectionConfig(decisionCfg))
+	selectorCfg := buildMultiFactorSelectionConfig(decisionCfg)
+	if r != nil && decisionCfg != nil && decisionCfg.RuntimeMetrics != nil {
+		selectorCfg.RuntimeMetrics = r.runtimeMetricsSource(*decisionCfg.RuntimeMetrics)
+		selectorCfg.RuntimeMetricsOnError = decisionCfg.RuntimeMetrics.OnError
+		selectorCfg.RuntimeModelIDs = decisionCfg.RuntimeMetrics.ModelIDs
+	}
+	if r != nil && r.Config != nil && decisionCfg != nil && decisionCfg.Estimates != nil {
+		selectorCfg.Estimates = r.multiFactorEstimates(*decisionCfg.Estimates)
+	}
+	selector := selection.NewMultiFactorSelector(selectorCfg)
 	if r != nil && r.Config != nil && r.Config.ModelConfig != nil {
 		selector.InitializeFromConfig(r.Config.ModelConfig)
 	}
 	return selector
-}
-
-func (r *OpenAIRouter) newDecisionHybridSelector(decisionCfg *config.HybridSelectionConfig, ctx *RequestContext) selection.Selector {
-	var cfg *selection.HybridConfig
-	if r != nil && r.Config != nil {
-		cfg = buildHybridSelectionConfig(r.Config, decisionCfg)
-	} else {
-		cfg = selection.DefaultHybridConfig()
-	}
-
-	eloSelector, routerDCSelector, autoMixSelector := r.hybridComponentSelectors(r.modelSelectorForRequest(ctx))
-
-	selector := selection.NewHybridSelectorWithComponents(cfg, eloSelector, routerDCSelector, autoMixSelector)
-	r.applyHybridModelCosts(selector)
-	if r != nil && r.LookupTable != nil {
-		selector.SetLookupTable(r.LookupTable)
-	}
-	return selector
-}
-
-// hybridComponentSelectors resolves the underlying elo/routerDC/autoMix selectors
-// that the hybrid selector composes, when they are registered on the router.
-func (r *OpenAIRouter) hybridComponentSelectors(registry *selection.Registry) (*selection.EloSelector, *selection.RouterDCSelector, *selection.AutoMixSelector) {
-	if registry == nil {
-		return nil, nil, nil
-	}
-	var eloSelector *selection.EloSelector
-	var routerDCSelector *selection.RouterDCSelector
-	var autoMixSelector *selection.AutoMixSelector
-	if selector, ok := registry.Get(selection.MethodElo); ok {
-		eloSelector, _ = selector.(*selection.EloSelector)
-	}
-	if selector, ok := registry.Get(selection.MethodRouterDC); ok {
-		routerDCSelector, _ = selector.(*selection.RouterDCSelector)
-	}
-	if selector, ok := registry.Get(selection.MethodAutoMix); ok {
-		autoMixSelector, _ = selector.(*selection.AutoMixSelector)
-	}
-	return eloSelector, routerDCSelector, autoMixSelector
-}
-
-// applyHybridModelCosts seeds per-model prompt pricing into the hybrid selector.
-func (r *OpenAIRouter) applyHybridModelCosts(selector *selection.HybridSelector) {
-	if r == nil || r.Config == nil || r.Config.ModelConfig == nil {
-		return
-	}
-	for model, params := range r.Config.ModelConfig {
-		if params.Pricing.PromptPer1M > 0 {
-			selector.SetModelCost(model, params.Pricing.PromptPer1M)
-		}
-	}
 }
 
 func selectedModelRefFromResult(selCtx *selection.SelectionContext, result *selection.SelectionResult) *config.ModelRef {
@@ -230,14 +214,10 @@ func (r *OpenAIRouter) buildSelectionContext(
 	modelRefs []config.ModelRef,
 	decisionName string,
 	query string,
-	algorithm *config.AlgorithmConfig,
 	categoryName string,
 	candidateIterations []config.CandidateIterationConfig,
 	reqCtx *RequestContext,
 ) *selection.SelectionContext {
-	costWeight, qualityWeight := r.getSelectionWeights(algorithm)
-	latencyAwareTPOTPercentile, latencyAwareTTFTPercentile := r.getLatencyAwarePercentiles(algorithm)
-
 	sessionID, userID, conversationHistory := r.extractSessionContext(reqCtx)
 	var recipeName config.RecipeName
 	if reqCtx != nil {
@@ -246,25 +226,33 @@ func (r *OpenAIRouter) buildSelectionContext(
 	inputTokens, expectedOutputTokens := selectionTokenBudget(reqCtx)
 
 	return &selection.SelectionContext{
-		Query:                      query,
-		DecisionName:               decisionName,
-		RecipeName:                 recipeName,
-		CategoryName:               categoryName,
-		CandidateModels:            modelRefs,
-		CandidateIterations:        candidateIterations,
-		InputTokens:                inputTokens,
-		ExpectedOutputTokens:       expectedOutputTokens,
-		CostWeight:                 costWeight,
-		QualityWeight:              qualityWeight,
-		LatencyAwareTPOTPercentile: latencyAwareTPOTPercentile,
-		LatencyAwareTTFTPercentile: latencyAwareTTFTPercentile,
-		UserID:                     userID,
-		SessionID:                  sessionID,
-		SessionStateKey:            sessiontelemetry.RoutingSessionKey(recipeName, sessionID),
-		AgenticSession:             r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
-		ConversationHistory:        conversationHistory,
-		CacheAffinityCtx:           r.buildCacheAffinityContext(reqCtx, modelRefs),
+		Query:                query,
+		DecisionName:         decisionName,
+		RecipeName:           recipeName,
+		CategoryName:         categoryName,
+		CandidateModels:      modelRefs,
+		CandidateIterations:  candidateIterations,
+		InputTokens:          inputTokens,
+		ExpectedOutputTokens: expectedOutputTokens,
+		UserID:               userID,
+		SessionID:            sessionID,
+		SessionStateKey:      sessionKey(reqCtx, recipeName, routingSessionComponents(reqCtx, sessionID)...),
+		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
+		ConversationHistory:  conversationHistory,
+		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
 	}
+}
+
+// decisionOutputBudget is the output limit the selected backend receives:
+// the caller's max_tokens or max_completion_tokens after the decision's
+// request_params default, block or cap it, as Preview's demand counts it;
+// zero when the request carries none.
+func decisionOutputBudget(request *llmprotocol.Request, decision *config.Decision) int {
+	view, err := selection.EffectiveCandidateRequest(request, decision)
+	if err != nil || view == nil || view.Sampling.MaxOutputTokens == nil || *view.Sampling.MaxOutputTokens <= 0 {
+		return 0
+	}
+	return int(*view.Sampling.MaxOutputTokens)
 }
 
 func selectionTokenBudget(reqCtx *RequestContext) (int, int) {
@@ -289,7 +277,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 		return nil
 	}
 	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		sessiontelemetry.RoutingSessionKey(reqCtx.Routing.RecipeName(), sessionID))
+		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), routingSessionComponents(reqCtx, sessionID)...))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(
@@ -303,25 +291,31 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	now := time.Now()
 	var snapshot sessiontelemetry.RouterSessionSnapshot
 	var hasMemory bool
-	if reqCtx.learningPreview != nil {
+	previousModel := reqCtx.PreviousModel
+	idleFor := time.Duration(reqCtx.SessionIdleSeconds * float64(time.Second))
+	idleKnown := reqCtx.SessionIdleKnown
+	if thread := reqCtx.responseThread; thread != nil {
+		// A cold thread must not inherit the protocol's previous model,
+		// idle time, candidate or cache receipt from another thread.
+		previousModel, idleFor, idleKnown = thread.previous(now)
+	} else if reqCtx.learningPreview != nil {
 		now = reqCtx.learningPreview.CapturedAt
 		snapshot, hasMemory = reqCtx.learningPreview.session(stateKey)
 	} else {
 		snapshot, hasMemory = sessiontelemetry.GetRouterSessionSnapshot(stateKey, now)
 	}
-	previousModel := reqCtx.PreviousModel
-	if previousModel == "" && hasMemory {
-		previousModel = snapshot.CurrentModel
-	}
-	idleFor := time.Duration(reqCtx.SessionIdleSeconds * float64(time.Second))
-	idleKnown := reqCtx.SessionIdleKnown
 	if hasMemory {
+		if previousModel == "" {
+			previousModel = snapshot.CurrentModel
+		}
 		idleFor = snapshot.IdleFor
 		idleKnown = true
 	}
 	cacheWarmth, cacheWarmthOK := r.agenticCacheWarmth(reqCtx, previousModel, snapshot, hasMemory, now)
 	facts := reqCtx.VSRConversationFacts
-	activeToolLoop := conversationFactsIndicateActiveToolLoop(facts)
+	// A held turn the agent's harness wrote goes on with its instruction's
+	// loop: protection locks it to the held model, and it is no user turn.
+	activeToolLoop := conversationFactsIndicateActiveToolLoop(facts) || (reqCtx.toolTurnHold != nil && reqCtx.toolTurnHold.harness)
 	hasNonPortableContext, nonPortableContextReason := nonPortableContextBinding(reqCtx)
 	phase := selection.AgenticPhaseUserTurn
 	if hasNonPortableContext {
@@ -358,6 +352,9 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 		IdleKnown:                   idleKnown,
 		CacheWarmth:                 cacheWarmth,
 		CacheWarmthOK:               cacheWarmthOK,
+		CacheReceipt:                snapshot.LastCacheReceipt,
+		CacheReceiptAge:             cacheReceiptAge(snapshot.LastCacheReceipt, now),
+		ModelRates:                  r.modelRates(modelRefs),
 		Phase:                       phase,
 		ActiveToolLoop:              activeToolLoop,
 		HasNonPortableContext:       hasNonPortableContext,
@@ -454,12 +451,16 @@ func (r *OpenAIRouter) buildCacheAffinityContext(reqCtx *RequestContext, modelRe
 		ContextTokens:       reqCtx.VSRContextTokenCount,
 		ModelContextWindows: r.modelContextWindows(modelRefs),
 	}
+	if thread := reqCtx.responseThread; thread != nil {
+		affinity.PreviousModel = thread.last.Model
+	}
 	if reqCtx.SemanticRequest != nil {
 		affinity.PromptCacheKey = strings.TrimSpace(reqCtx.SemanticRequest.PromptCacheKey)
 	}
 	if affinity.PreviousModel == "" {
 		affinity.PreviousModel = promptCacheKeyModel(reqCtx)
 	}
+	affinity.WarmModels = warmModels(reqCtx)
 	return affinity
 }
 
@@ -477,32 +478,6 @@ func (r *OpenAIRouter) getSelectionMethod(algorithm *config.AlgorithmConfig) sel
 
 // getSelectionWeights returns cost and quality weights based on algorithm config.
 // Uses per-decision config only (aligned with looper pattern).
-func (r *OpenAIRouter) getSelectionWeights(algorithm *config.AlgorithmConfig) (float64, float64) {
-	// Check per-decision algorithm config
-	if algorithm != nil {
-		if algorithm.AutoMix != nil && algorithm.AutoMix.CostQualityTradeoff > 0 {
-			cost := algorithm.AutoMix.CostQualityTradeoff
-			return cost, 1.0 - cost
-		}
-		if algorithm.Hybrid != nil && algorithm.Hybrid.CostWeight > 0 {
-			cost := algorithm.Hybrid.CostWeight
-			return cost, 1.0 - cost
-		}
-	}
-
-	// Default: equal weighting (0.5 cost, 0.5 quality)
-	return 0.5, 0.5
-}
-
-// getLatencyAwarePercentiles extracts TPOT/TTFT percentile settings for latency_aware selection.
-// Returns (0, 0) when latency_aware is not configured for the decision.
-func (r *OpenAIRouter) getLatencyAwarePercentiles(algorithm *config.AlgorithmConfig) (int, int) {
-	if algorithm == nil || algorithm.LatencyAware == nil {
-		return 0, 0
-	}
-	return algorithm.LatencyAware.TPOTPercentile, algorithm.LatencyAware.TTFTPercentile
-}
-
 // extractSessionContext extracts session ID, user ID, and conversation history from the RequestContext.
 func (r *OpenAIRouter) extractSessionContext(ctx *RequestContext) (sessionID, userID string, conversationHistory []string) {
 	if ctx == nil {

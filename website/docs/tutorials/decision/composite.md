@@ -1,3 +1,8 @@
+---
+title: Composite Decisions
+description: A composite decision nests AND, OR, and NOT groups in one route. Use it when business, operational, and safety requirements must be evaluated together.
+---
+
 # Composite Decisions
 
 ## Overview
@@ -30,29 +35,31 @@ Use a composite decision when:
 ## Configuration
 
 ```yaml
-routing:
-  decisions:
-    - name: priority_safe_escalation_route
-      description: Combine AND, OR, and NOT for a realistic multi-signal routing case.
-      priority: 160
-      rules:
-        operator: AND
-        conditions:
-          - type: domain
-            name: business
-          - operator: OR
-            conditions:
-              - type: keyword
-                name: urgent_keywords
-              - type: complexity
-                name: needs_reasoning:hard
-          - operator: NOT
-            conditions:
-              - type: jailbreak
-                name: prompt_injection
-      modelRefs:
-        - model: qwen2.5:3b
-          use_reasoning: true
+recipes:
+  - name: default
+    decisions:
+      - name: priority_safe_escalation_route
+        description: Combine AND, OR, and NOT for a realistic multi-signal routing case.
+        priority: 160
+        rules:
+          operator: AND
+          conditions:
+            - type: domain
+              name: business
+            - operator: OR
+              conditions:
+                - type: keyword
+                  name: urgent_keywords
+                - type: complexity
+                  name: needs_reasoning
+                  label: hard
+            - operator: NOT
+              conditions:
+                - type: jailbreak
+                  name: prompt_injection
+        modelRefs:
+          - model: qwen2.5:3b
+            use_reasoning: true
 ```
 
 If a decision needs nested logic, keep the groups explicit instead of

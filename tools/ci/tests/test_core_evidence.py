@@ -1,6 +1,7 @@
 """Negative coverage for collected Go/Ginkgo inventories and report adapters."""
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run_core_tests import (
     MODULE_NAME,
     collected_go_inventory,
+    execute_selected_unit,
     execute_tool_units,
     failure_report,
     profile_exclusions,
@@ -64,13 +66,13 @@ class RequiredInventoryTests(unittest.TestCase):
         ):
             execute_tool_units(Path(directory), {})
 
-    def test_registry_builds_model_selection_tools_with_the_router_module(
+    def test_registry_builds_repository_tools_with_the_router_module(
         self,
     ) -> None:
         tools = repository_go_tools()
         for name, source in (
-            ("ml-selection-validate", "ml_model_selection/validate.go"),
-            ("selector-parity", "ml_model_selection/selectorparity/main.go"),
+            ("systemone-judge-requests", "judge_requests/main.go"),
+            ("shadow-dataset", "shadow-dataset/main.go"),
         ):
             sources, flags = tools[name]
             self.assertEqual(flags, [])
@@ -252,6 +254,83 @@ class RequiredInventoryTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "required race tests"):
                 unit_groups(inventory, exclusions, {}, {package: {"TestOwned"}})
+
+    def test_full_run_batches_only_compatible_ordinary_go_packages(self) -> None:
+        inventory = {
+            "./pkg/a": ("TestA", "TestClassifier"),
+            "./pkg/b": ("TestClassifier", "TestRace"),
+            "./pkg/c": ("TestC", "TestStorage"),
+        }
+
+        def run_go(args, _output, _env):
+            listed = "-list" in args
+            results = []
+            for package, names in inventory.items():
+                if not listed and package not in args:
+                    continue
+                for name in names:
+                    event = {"Package": f"{MODULE_NAME}/{package[2:]}"}
+                    if listed:
+                        results.append({**event, "Output": name + "\n"})
+                    elif ("-skip" not in args or not re.search(args[1], name)) and (
+                        "-run" not in args or re.search(args[2], name)
+                    ):
+                        results.append({**event, "Test": name, "Action": "pass"})
+            return results
+
+        for mode in ("shadow", "enforced"):
+            with (
+                self.subTest(mode=mode),
+                tempfile.TemporaryDirectory() as directory,
+                mock.patch(
+                    "run_core_tests.unit_exclusions",
+                    return_value=(
+                        {"./pkg/a": {"TestClassifier"}, "./pkg/c": {"TestStorage"}},
+                        {"ginkgo_excluded_labels": []},
+                    ),
+                ),
+                mock.patch("run_core_tests.ginkgo_suites", return_value={}),
+                mock.patch(
+                    "run_core_tests.race_inventory",
+                    return_value={"./pkg/b": {"TestRace"}},
+                ),
+                mock.patch("run_core_tests.execute_tool_units", return_value=([], [])),
+                mock.patch("run_core_tests.run_go", side_effect=run_go) as go,
+            ):
+                result = execute_selected_unit(
+                    Path(directory),
+                    {},
+                    {
+                        "mode": mode,
+                        "selected_packages": [
+                            f"{MODULE_NAME}/{package[2:]}" for package in inventory
+                        ],
+                    },
+                )
+                self.assertCountEqual(
+                    [case["id"] for case in result["cases"]],
+                    [
+                        "./pkg/a/TestA",
+                        "./pkg/b/TestClassifier",
+                        "./pkg/b/TestRace",
+                        "./pkg/c/TestC",
+                    ],
+                )
+                batches = [call.args[0] for call in go.call_args_list[1:]]
+                self.assertIn(["-race", "-run", "^(TestRace)$", "./pkg/b"], batches)
+                if mode == "shadow":
+                    self.assertEqual(len(batches), 3)
+                    self.assertIn(
+                        [
+                            "-skip",
+                            "^(TestClassifier|TestStorage)$",
+                            "./pkg/a",
+                            "./pkg/c",
+                        ],
+                        batches,
+                    )
+                else:
+                    self.assertEqual(len(batches), 4)
 
     def test_race_contracts_require_existing_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

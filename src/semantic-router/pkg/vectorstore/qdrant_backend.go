@@ -109,6 +109,9 @@ func (q *QdrantBackend) CreateCollection(ctx context.Context, vectorStoreID stri
 		FieldName:      "file_id",
 		FieldType:      qdrant.FieldType_FieldTypeKeyword.Enum(),
 	}); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = q.DeleteCollection(cleanupCtx, vectorStoreID)
 		return fmt.Errorf("failed to create file_id index on %q: %w", colName, err)
 	}
 
@@ -195,13 +198,14 @@ func (q *QdrantBackend) Search(
 	colName := q.collectionName(vectorStoreID)
 
 	var qdrantFilter *qdrant.Filter
-	if fid, ok := filter["file_id"].(string); ok && fid != "" {
-		if !safeIdentifierPattern.MatchString(fid) {
-			return nil, fmt.Errorf("invalid file_id filter: contains disallowed characters")
-		}
+	fileIDs, err := safeFilterFileIDs(filter)
+	if err != nil {
+		return nil, err
+	}
+	if len(fileIDs) > 0 {
 		qdrantFilter = &qdrant.Filter{
 			Must: []*qdrant.Condition{
-				qdrant.NewMatchKeyword("file_id", fid),
+				qdrant.NewMatchKeywords("file_id", fileIDs...),
 			},
 		}
 	}

@@ -18,7 +18,48 @@ from . import setup
 MIN_FREE_BYTES = 1024**3
 MAX_LOG_BYTES = 8 * 1024**2
 PREPARATION_TIMEOUT = 1800
+SHUTDOWN_GRACE_SECONDS = 3.0
+_SHUTDOWN_POLL_INTERVAL = 0.05
 PHASES = {"checking_dependencies", "installing_dependencies", "downloading", "freezing"}
+
+
+def _process_group_alive(pgid: int) -> bool:
+    """Return True while at least one process in ``pgid`` still exists."""
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _terminate_process_group(
+    process: subprocess.Popen,
+    grace_seconds: float = SHUTDOWN_GRACE_SECONDS,
+) -> None:
+    """Stop the worker and any surviving children in its process group."""
+    pgid = process.pid
+    with suppress(ProcessLookupError):
+        os.killpg(pgid, signal.SIGTERM)
+    deadline = time.monotonic() + grace_seconds
+    while True:
+        if process.poll() is None:
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                with suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=min(_SHUTDOWN_POLL_INTERVAL, remaining))
+        if process.poll() is not None and not _process_group_alive(pgid):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(_SHUTDOWN_POLL_INTERVAL, remaining))
+    with suppress(ProcessLookupError):
+        os.killpg(pgid, signal.SIGKILL)
+    if process.poll() is None:
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=grace_seconds)
 
 
 class PreparationError(ValueError):
@@ -43,6 +84,12 @@ def execute(request, store, progress, stopping):
     environment["PYTHONPATH"] = os.pathsep.join(
         filter(None, [source_root, environment.get("PYTHONPATH")])
     )
+    # Hub files already download into the store (sources.py cache_dir), but the
+    # Xet backend keeps its chunk cache and logs under HF_HOME, which defaults to
+    # ~/.cache. The managed worker runs as the host uid with HOME=/, so keep Xet
+    # state beside the Hub cache unless the operator chose an HF location.
+    if not environment.get("HF_HOME") and not environment.get("HF_XET_CACHE"):
+        environment["HF_XET_CACHE"] = str(Path(store).resolve() / "cache" / "xet")
     environment["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
     environment["GIT_TERMINAL_PROMPT"] = "0"
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=store) as directory:
@@ -101,12 +148,4 @@ def execute(request, store, progress, stopping):
                 return value["dataset"]
             finally:
                 # A finished leader can still have installer/download children.
-                with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGTERM)
-                if process.poll() is None:
-                    try:
-                        process.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        with suppress(ProcessLookupError):
-                            os.killpg(process.pid, signal.SIGKILL)
-                        process.wait(timeout=3)
+                _terminate_process_group(process)

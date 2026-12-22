@@ -5,39 +5,23 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os/exec"
-	"strings"
 	"time"
 )
 
 const (
-	builtinRecipesPath       = "/api/recipes/builtin"
-	builtinRecipeComposePath = "/api/recipes/builtin/compose"
-	builtinRecipeModule      = "cli.builtin_recipes_json"
-	builtinRecipeTimeout     = 60 * time.Second
-	// builtinRecipeRejectedExitCode is how the module reports a request it
-	// refused; its standard output is then the reason.
-	builtinRecipeRejectedExitCode = 65
+	builtinRecipesPath   = "/api/recipes/builtin"
+	builtinRecipeModule  = "cli.builtin_recipes_json"
+	builtinRecipeTimeout = 60 * time.Second
 )
 
 var errInvalidBuiltinRecipeCatalog = errors.New("invalid built-in recipe catalog")
 
-// BuiltinRecipeRunner runs the built-in Recipe operations of the packaged
-// vllm-sr CLI. Keeping this seam injectable lets the Dashboard apply the CLI's
-// binding rules without copying them into Go.
+// BuiltinRecipeRunner lists the routing recipe bundles of the packaged vllm-sr
+// CLI. A recipe is set up through `vllm-sr serve --recipe` and the recipe
+// setup, so the Dashboard only shows what is installed.
 type BuiltinRecipeRunner interface {
 	List(context.Context) ([]byte, error)
-	// Compose returns the config at configPath with the request applied, or a
-	// *BuiltinRecipeRejection when the CLI refuses the request.
-	Compose(ctx context.Context, configPath string, request BuiltinRecipeComposeRequest) ([]byte, error)
 }
-
-// BuiltinRecipeRejection carries the CLI's reason for refusing a composition.
-type BuiltinRecipeRejection struct {
-	Message string
-}
-
-func (rejection *BuiltinRecipeRejection) Error() string { return rejection.Message }
 
 // BuiltinRecipeCatalog lists the Recipes in the bundles installed with vllm-sr.
 type BuiltinRecipeCatalog struct {
@@ -66,15 +50,6 @@ type BuiltinRecipeDecision struct {
 	MinimumCandidates int     `json:"minimum_candidates"`
 }
 
-// BuiltinRecipeComposeRequest binds the decisions of one installed Recipe to
-// configured models and names the entrypoint; the first model name is primary.
-type BuiltinRecipeComposeRequest struct {
-	Bundle     string                      `json:"bundle"`
-	Recipe     string                      `json:"recipe"`
-	Bindings   map[string][]map[string]any `json:"bindings"`
-	ModelNames []string                    `json:"model_names"`
-}
-
 // BuiltinRecipeErrorResponse is the body of every built-in Recipe API error.
 type BuiltinRecipeErrorResponse struct {
 	Error   string `json:"error"`
@@ -92,26 +67,9 @@ func NewPackagedBuiltinRecipeRunner(pythonPath string) BuiltinRecipeRunner {
 }
 
 func (runner *packagedBuiltinRecipeRunner) List(ctx context.Context) ([]byte, error) {
-	return runner.cli.run(ctx, builtinRecipeTimeout, nil, builtinRecipeModule, "list")
-}
-
-func (runner *packagedBuiltinRecipeRunner) Compose(ctx context.Context, configPath string, request BuiltinRecipeComposeRequest) ([]byte, error) {
-	input, err := json.Marshal(struct {
-		ConfigPath string `json:"config_path"`
-		BuiltinRecipeComposeRequest
-	}{ConfigPath: configPath, BuiltinRecipeComposeRequest: request})
-	if err != nil {
-		return nil, err
-	}
-	output, err := runner.cli.run(ctx, builtinRecipeTimeout, input, builtinRecipeModule, "compose")
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == builtinRecipeRejectedExitCode {
-			return nil, &BuiltinRecipeRejection{Message: strings.TrimSpace(string(output))}
-		}
-		return nil, err
-	}
-	return output, nil
+	return withPackagedDataFallback(packagedBuiltinRecipesFile, func() ([]byte, error) {
+		return runner.cli.run(ctx, builtinRecipeTimeout, nil, builtinRecipeModule, "list")
+	})
 }
 
 func normalizeBuiltinRecipeCatalog(raw []byte) ([]byte, error) {
@@ -179,51 +137,6 @@ func BuiltinRecipesHandler(runner BuiltinRecipeRunner) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "private, max-age=60")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(payload)
-	}
-}
-
-// BuiltinRecipeComposeHandler returns the config at configPath with one
-// installed Recipe bound and published, without writing it. The config update
-// endpoint validates, versions, and applies a composed config.
-func BuiltinRecipeComposeHandler(runner BuiltinRecipeRunner, configPath string, readonlyMode bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != builtinRecipeComposePath {
-			http.NotFound(w, r)
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeBuiltinRecipeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only POST is supported.")
-			return
-		}
-		if readonlyMode {
-			writeBuiltinRecipeError(w, http.StatusForbidden, "readonly_mode", "Dashboard is in read-only mode. Configuration editing is disabled.")
-			return
-		}
-
-		var request BuiltinRecipeComposeRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&request); err != nil || request.Bindings == nil || request.ModelNames == nil {
-			writeBuiltinRecipeError(w, http.StatusBadRequest, "invalid_request", "Send one JSON object with bundle, recipe, bindings, and model_names.")
-			return
-		}
-
-		config, err := runner.Compose(r.Context(), configPath, request)
-		var rejection *BuiltinRecipeRejection
-		if errors.As(err, &rejection) {
-			writeBuiltinRecipeError(w, http.StatusBadRequest, "recipe_rejected", rejection.Message)
-			return
-		}
-		if err != nil {
-			writeBuiltinRecipeError(w, http.StatusServiceUnavailable, "builtin_recipes_unavailable", "The built-in recipe could not be composed by the installed vllm-sr package.")
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(config)
 	}
 }
 

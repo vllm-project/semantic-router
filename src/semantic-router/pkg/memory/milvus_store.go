@@ -3,7 +3,9 @@ package memory
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
@@ -21,6 +23,10 @@ const (
 
 // MilvusStore provides memory retrieval from Milvus with similarity threshold filtering
 type MilvusStore struct {
+	// Milvus upserts replace the whole row. Serialize read-modify-write and
+	// deletes through this store so updates cannot overwrite each other.
+	mutationMu sync.Mutex
+
 	client          client.Client
 	collectionName  string
 	config          config.MemoryConfig
@@ -68,7 +74,7 @@ func NewMilvusStore(options MilvusStoreOptions) (*MilvusStore, error) {
 
 	// Use default config if not provided
 	cfg := options.Config
-	if cfg.EmbeddingModel == "" {
+	if reflect.ValueOf(cfg).IsZero() {
 		cfg = DefaultMemoryConfig()
 		if options.EmbeddingConfig != nil && options.EmbeddingConfig.Provider != nil {
 			cfg.Milvus.Dimension = options.Config.Milvus.Dimension
@@ -80,7 +86,7 @@ func NewMilvusStore(options MilvusStoreOptions) (*MilvusStore, error) {
 	if options.EmbeddingConfig != nil {
 		embeddingCfg = *options.EmbeddingConfig
 	} else {
-		embeddingCfg = EmbeddingConfig{Model: EmbeddingModelMMBERT}
+		embeddingCfg = defaultEmbeddingConfig()
 	}
 
 	dimension, err := StorageDimension(cfg.Milvus.Dimension, embeddingCfg)
@@ -109,7 +115,7 @@ func NewMilvusStore(options MilvusStoreOptions) (*MilvusStore, error) {
 
 	logging.ComponentEvent("memory", "milvus_store_initialized", map[string]interface{}{
 		"collection_name": store.collectionName,
-		"embedding_model": store.embeddingConfig.Model,
+		"embedding":       store.embeddingConfig.Deployment,
 		"dimension":       store.config.Milvus.Dimension,
 	})
 

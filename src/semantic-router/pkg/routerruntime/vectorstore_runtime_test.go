@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
@@ -41,16 +45,15 @@ func TestVectorStoreEmbedsWithTheEmbeddingsDefaultDeployment(t *testing.T) {
 	defer server.Close()
 
 	cfg := &config.RouterConfig{VectorStore: &config.VectorStoreConfig{
-		Enabled: true, BackendType: "memory", EmbeddingModel: "mmbert", EmbeddingDimension: 2,
+		Enabled: true, BackendType: "memory", Embedding: &config.EmbeddingBinding{Dimension: 2},
 		FileStorageDir: t.TempDir(), MetadataStore: "memory",
 	}}
-	cfg.EmbeddingConfig = config.HNSWConfig{TargetDimension: 2}
 	cfg.ModelDeployments = map[string]config.ModelDeployment{"remote-embed": {
 		Provider: config.OpenAIEmbeddingsProvider, Endpoint: server.URL, Model: "bge-m3",
 		Capabilities: &config.DeploymentCapabilities{Dimensions: 2},
 	}}
 	cfg.EmbeddingDeployment = "remote-embed"
-	if copied := vectorStoreEmbeddingConfig(cfg); !copied.UsesRemoteEmbeddings() || copied.EmbeddingDeployment != "remote-embed" {
+	if copied := vectorStoreEmbeddingConfig(cfg); copied.EmbeddingDeployment != "remote-embed" {
 		t.Fatalf("the vector store's configuration lost embeddings.default: %q", copied.EmbeddingDeployment)
 	}
 	runtime, err := NewVectorStoreRuntime(cfg, nil, nil)
@@ -71,105 +74,21 @@ func TestVectorStoreEmbedsWithTheEmbeddingsDefaultDeployment(t *testing.T) {
 	}
 }
 
-func TestVectorStorePreparesEmbeddingWithoutRecipeClassifierBindings(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Model string   `json:"model"`
-			Input []string `json:"input"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-			return
-		}
-		vector := []float32{1, 0}
-		if request.Model == "selected" {
-			vector = []float32{0, 1}
-		}
-		data := make([]map[string]any, len(request.Input))
-		for i := range data {
-			data[i] = map[string]any{"index": i, "embedding": vector}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
-	}))
-	defer server.Close()
-
-	for _, name := range []string{"implicit embedding", "explicit embedding", "global embedding"} {
-		t.Run(name, func(t *testing.T) {
-			cfg := &config.RouterConfig{VectorStore: &config.VectorStoreConfig{
-				Enabled: true, BackendType: "memory", EmbeddingModel: "bert", EmbeddingDimension: 2,
-				FileStorageDir: t.TempDir(), MetadataStore: "memory",
-			}}
-			cfg.EmbeddingConfig = config.HNSWConfig{Backend: config.EmbeddingBackendOpenAICompatible, ModelType: "bert", TargetDimension: 2}
-			cfg.Endpoint = config.EmbeddingEndpointConfig{BaseURL: server.URL, Model: "implicit", Dimensions: 2}
-			cfg.ClassifierRules = []config.ClassifierSignalRule{{Name: "risk", Type: "local", Labels: []string{"safe", "unsafe"}}}
-			cfg.SafetyRules = []config.SafetyRule{{Name: "unsafe", Threshold: .5}}
-			cfg.ModelDeployments = map[string]config.ModelDeployment{
-				"classifier": {Provider: config.ModelRuntimeProvider, Device: "cpu", Artifact: "/unavailable/recipe-classifier"},
-				"embedder":   {Provider: "http", ExternalModel: "embedding-service"},
-			}
-			cfg.ExternalModels = []config.ExternalModelConfig{{Name: "embedding-service", ModelName: "selected", ModelEndpoint: config.ClassifierVLLMEndpoint{Address: server.URL}}}
-			cfg.ModelBindings = map[string]config.ModelBinding{
-				"classifier.risk": {Deployment: "classifier", Contract: "label_distribution.v1", Adapter: "modernbert"},
-				"safety.unsafe":   {Deployment: "classifier", Contract: "label_distribution.v1", Adapter: "modernbert"},
-			}
-			if name != "implicit embedding" {
-				cfg.ModelBindings["embedding"] = config.ModelBinding{Deployment: "embedder", Contract: "embedding.v1", Adapter: "openai_compatible"}
-			}
-			if name == "global embedding" {
-				cfg.GlobalModelBindings = map[string]config.ModelBinding{"embedding": cfg.ModelBindings["embedding"]}
-				cfg.ModelDeployments["local-override"] = config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "/not-installed/recipe-only"}
-				cfg.ModelBindings["embedding"] = config.ModelBinding{Deployment: "local-override", Contract: "embedding.v1", Adapter: "bert"}
-			}
-			if _, err := config.CompileModelBindings(cfg); err != nil {
-				t.Fatalf("complete source configuration is invalid: %v", err)
-			}
-			original, err := json.Marshal(cfg.ModelBindings)
-			if err != nil {
-				t.Fatal(err)
-			}
-			runtime, err := NewVectorStoreRuntime(cfg, nil, nil)
-			if err != nil {
-				t.Fatalf("unrelated recipe bindings blocked vector store preparation: %v", err)
-			}
-			t.Cleanup(func() {
-				if shutdownErr := runtime.Shutdown(); shutdownErr != nil {
-					t.Error(shutdownErr)
-				}
-			})
-			vector, err := runtime.Embedder.Embed(context.Background(), "ingestion query")
-			want := []float32{1, 0}
-			if name == "global embedding" {
-				want = []float32{0, 1}
-			}
-			if err != nil || !reflect.DeepEqual(vector, want) {
-				t.Fatalf("embedding selection changed: %v, %v", vector, err)
-			}
-			current, err := json.Marshal(cfg.ModelBindings)
-			if err != nil || string(original) != string(current) {
-				t.Fatal("service preparation mutated the recipe bindings")
-			}
-		})
-	}
-}
-
 func TestVectorStoreResolvesPreparedOmniWidthBeforeSelectingView(t *testing.T) {
 	for _, size := range []int{384, 768} {
 		provider, _ := embedding.NewFuncProvider("owned-test", size, func(context.Context, string) ([]float32, error) {
 			t.Fatal("preparation ran inference")
 			return nil, nil
 		})
-		prepared := embedding.NewSet(map[string]embedding.Provider{"multimodal": provider}, "multimodal")
+		prepared := embedding.NewSet(map[string]embedding.Provider{"omni": provider}, "omni")
 		for _, requested := range []int{0, size} {
-			cfg := &config.VectorStoreConfig{EmbeddingModel: "multimodal", EmbeddingDimension: requested}
-			cfg.ApplyDefaults()
-			selected, err := prepareVectorStoreEmbedding(prepared, cfg)
-			if err != nil || cfg.EmbeddingDimension != size || selected.Dimension() != size {
+			selected, dimension, err := prepareVectorStoreEmbedding(prepared, "omni", requested)
+			if err != nil || dimension != size || selected.Dimension() != size {
 				t.Fatalf("size %d requested %d: %v", size, requested, err)
 			}
 		}
 		for _, requested := range []int{-1, 128} {
-			cfg := &config.VectorStoreConfig{EmbeddingModel: "multimodal", EmbeddingDimension: requested}
-			if _, err := prepareVectorStoreEmbedding(prepared, cfg); err == nil {
+			if _, _, err := prepareVectorStoreEmbedding(prepared, "omni", requested); err == nil {
 				t.Fatal("unchecked option view accepted an unsupported dimension")
 			}
 		}
@@ -197,9 +116,11 @@ func TestVectorStoreRuntimeUsesEndpointWidthForStorage(t *testing.T) {
 			}))
 			defer server.Close()
 			makeConfig := func(dimension int) *config.RouterConfig {
-				cfg := &config.RouterConfig{VectorStore: &config.VectorStoreConfig{Enabled: true, BackendType: "memory", EmbeddingModel: "bert", EmbeddingDimension: dimension, FileStorageDir: filepath.Join(t.TempDir(), "files"), MetadataStore: "memory"}}
-				cfg.EmbeddingConfig = config.HNSWConfig{Backend: config.EmbeddingBackendOpenAICompatible, ModelType: "bert", TargetDimension: size}
-				cfg.Endpoint = config.EmbeddingEndpointConfig{BaseURL: server.URL, Model: "prepared", Dimensions: size}
+				cfg := &config.RouterConfig{VectorStore: &config.VectorStoreConfig{Enabled: true, BackendType: "memory", Embedding: &config.EmbeddingBinding{Dimension: dimension}, FileStorageDir: filepath.Join(t.TempDir(), "files"), MetadataStore: "memory"}}
+				cfg.EmbeddingDeployment = "prepared"
+				cfg.ModelDeployments = map[string]config.ModelDeployment{"prepared": {
+					Provider: config.OpenAIEmbeddingsProvider, Endpoint: server.URL, Model: "prepared", Capabilities: &config.DeploymentCapabilities{Dimensions: size},
+				}}
 				return cfg
 			}
 			cfg := makeConfig(0)
@@ -212,7 +133,7 @@ func TestVectorStoreRuntimeUsesEndpointWidthForStorage(t *testing.T) {
 					t.Error(shutdownErr)
 				}
 			})
-			if cfg.VectorStore.EmbeddingDimension != size || runtime.Embedder.Dimension() != size {
+			if runtime.dimension != size || runtime.Embedder.Dimension() != size {
 				t.Fatalf("default width did not resolve to %d", size)
 			}
 			if _, createErr := runtime.Manager.CreateStore(context.Background(), vectorstore.CreateStoreRequest{Name: "actual-width"}); createErr != nil {
@@ -257,12 +178,11 @@ func TestVectorStoreRejectsStoresOfAnotherRepresentation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.VectorStoreConfig{EmbeddingModel: "mmbert", EmbeddingDimension: 3}
-	identity, err := resolveVectorStoreEmbeddingIdentity(runtimeIdentityProvider{Provider: provider, digest: strings.Repeat("a", 64)}, cfg)
+	identity, err := resolveVectorStoreEmbeddingIdentity(runtimeIdentityProvider{Provider: provider, digest: strings.Repeat("a", 64)}, config.EmbeddingDefaultDeployment, 3)
 	if err != nil || identity.Fingerprint == "" {
 		t.Fatalf("runtime embedding has no vector-store identity: %+v %v", identity, err)
 	}
-	upgraded, err := resolveVectorStoreEmbeddingIdentity(runtimeIdentityProvider{Provider: provider, digest: strings.Repeat("b", 64)}, cfg)
+	upgraded, err := resolveVectorStoreEmbeddingIdentity(runtimeIdentityProvider{Provider: provider, digest: strings.Repeat("b", 64)}, config.EmbeddingDefaultDeployment, 3)
 	if err != nil || upgraded.Fingerprint == identity.Fingerprint {
 		t.Fatalf("a changed model package kept the vector-store identity: %+v %v", upgraded, err)
 	}
@@ -322,12 +242,172 @@ func TestVectorStoreProvidersWithoutContentIdentityKeepTheirNamespace(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, model := range []string{config.DefaultEmbeddingModel, "qwen3"} {
-			cfg := &config.VectorStoreConfig{EmbeddingModel: model, EmbeddingDimension: 3}
-			identity, err := resolveVectorStoreEmbeddingIdentity(provider, cfg)
+		for _, deployment := range []string{config.EmbeddingDefaultDeployment, "qwen3-embedding"} {
+			identity, err := resolveVectorStoreEmbeddingIdentity(provider, deployment, 3)
 			if err != nil || identity.Fingerprint != "" {
-				t.Fatalf("%s %s acquired a new namespace: %+v %v", backend, model, identity, err)
+				t.Fatalf("%s %s acquired a new namespace: %+v %v", backend, deployment, identity, err)
 			}
 		}
+	}
+}
+
+type trackedVectorBackend struct {
+	vectorstore.VectorStoreBackend
+	closes atomic.Int32
+	err    error
+}
+
+func (b *trackedVectorBackend) Close() error {
+	b.closes.Add(1)
+	return b.err
+}
+
+func TestVectorStoreShutdownOnce(t *testing.T) {
+	backend := &trackedVectorBackend{err: errors.New("backend close")}
+	registry := &trackedVectorBackend{err: errors.New("registry close")}
+	provider := &trackedVectorBackend{err: errors.New("embedding close")}
+	r := &VectorStoreRuntime{Backend: backend, registryCloser: registry, embeddings: embedding.NewSet(nil, "", provider)}
+	var wg sync.WaitGroup
+	results := make(chan error, 12)
+	for range cap(results) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results <- r.ShutdownContext(t.Context())
+		}()
+	}
+	wg.Wait()
+	close(results)
+	failures := 0
+	for err := range results {
+		if err != nil {
+			failures++
+			if !errors.Is(err, provider.err) || !errors.Is(err, registry.err) || !errors.Is(err, backend.err) {
+				t.Fatalf("missing close error: %v", err)
+			}
+		}
+	}
+	if err := r.Shutdown(); err != nil || failures != 1 || provider.closes.Load() != 1 || registry.closes.Load() != 1 || backend.closes.Load() != 1 {
+		t.Fatalf("retry = %v, failures = %d, closes = %d/%d/%d", err, failures, provider.closes.Load(), registry.closes.Load(), backend.closes.Load())
+	}
+}
+
+func TestVectorStoreShutdownRetriesAfterTimeout(t *testing.T) {
+	ctx := t.Context()
+	backend := &trackedVectorBackend{VectorStoreBackend: vectorstore.NewMemoryBackend(vectorstore.MemoryBackendConfig{})}
+	registry := vectorstore.NewMemoryMetadataRegistry()
+	files, err := vectorstore.NewFileStore(t.TempDir(), registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := vectorstore.NewManager(backend, registry, 2, vectorstore.BackendTypeMemory)
+	store, err := manager.CreateStore(ctx, vectorstore.CreateStoreRequest{Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := files.Save("test.txt", []byte("text"), "assistants")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	embedder, err := embedding.NewFuncProvider("test", 2, func(context.Context, string) ([]float32, error) {
+		close(started)
+		<-release
+		return []float32{1, 0}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipeline := vectorstore.NewIngestionPipeline(backend, files, manager, embedder, vectorstore.PipelineConfig{Workers: 1})
+	pipeline.Start()
+	closer := &trackedVectorBackend{}
+	r := &VectorStoreRuntime{Pipeline: pipeline, Backend: backend, registryCloser: closer, drainTimeout: 5 * time.Second}
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer func() { unblock(); _ = r.Shutdown() }()
+	if _, err := pipeline.AttachFile(store.ID, file.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("embedding did not start")
+	}
+	stopCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if err := r.ShutdownContext(stopCtx); !errors.Is(err, context.DeadlineExceeded) || closer.closes.Load() != 0 || backend.closes.Load() != 0 {
+		t.Fatalf("premature shutdown: %v, closes = %d/%d", err, closer.closes.Load(), backend.closes.Load())
+	}
+	unblock()
+	if err := r.ShutdownContext(ctx); err != nil || closer.closes.Load() != 1 || backend.closes.Load() != 1 {
+		t.Fatalf("retry: %v, closes = %d/%d", err, closer.closes.Load(), backend.closes.Load())
+	}
+}
+
+type failingStartupRegistry struct {
+	*vectorstore.MemoryMetadataRegistry
+	storeErr, fileErr error
+	storeCtx, fileCtx context.Context
+}
+
+func (r *failingStartupRegistry) ListStores(ctx context.Context) ([]*vectorstore.VectorStore, error) {
+	r.storeCtx = ctx
+	return nil, r.storeErr
+}
+
+func (r *failingStartupRegistry) ListFiles(ctx context.Context) ([]*vectorstore.FileRecord, error) {
+	r.fileCtx = ctx
+	return nil, r.fileErr
+}
+
+func TestVectorStoreStartupRegistryFailureClosesResources(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		data := make([]map[string]any, len(request.Input))
+		for i := range data {
+			data[i] = map[string]any{"index": i, "embedding": []float32{0, 1}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer server.Close()
+	failure := errors.New("registry unavailable")
+	for _, name := range []string{"stores", "files"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.RouterConfig{VectorStore: &config.VectorStoreConfig{
+				Enabled: true, BackendType: "memory", Embedding: &config.EmbeddingBinding{Dimension: 2},
+				FileStorageDir: t.TempDir(), MetadataStore: "memory",
+			}}
+			cfg.EmbeddingDeployment = "remote"
+			cfg.ModelDeployments = map[string]config.ModelDeployment{"remote": {
+				Provider: config.OpenAIEmbeddingsProvider, Endpoint: server.URL, Model: "test",
+				Capabilities: &config.DeploymentCapabilities{Dimensions: 2},
+			}}
+			reg := &failingStartupRegistry{}
+			if name == "stores" {
+				reg.storeErr = failure
+			} else {
+				reg.fileErr = failure
+			}
+			backend, closer := &trackedVectorBackend{}, &trackedVectorBackend{}
+			r, err := newVectorStoreRuntime(cfg, nil, nil, func(*config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, io.Closer, error) {
+				return reg, reg, closer, nil
+			}, func(string, vectorstore.BackendConfigs) (vectorstore.VectorStoreBackend, error) {
+				return backend, nil
+			})
+			if r != nil || !errors.Is(err, failure) || backend.closes.Load() != 1 || closer.closes.Load() != 1 {
+				t.Fatalf("runtime = %v, error = %v, closes = %d/%d", r, err, backend.closes.Load(), closer.closes.Load())
+			}
+			if deadline, ok := reg.storeCtx.Deadline(); !ok || time.Until(deadline) > 15*time.Second || !errors.Is(reg.storeCtx.Err(), context.Canceled) {
+				t.Fatalf("unexpected load context: %v", reg.storeCtx)
+			}
+			if name == "stores" && reg.fileCtx != nil || name == "files" && reg.fileCtx != reg.storeCtx {
+				t.Fatalf("unexpected file registry load: %v", reg.fileCtx)
+			}
+		})
 	}
 }
