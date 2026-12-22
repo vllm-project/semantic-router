@@ -160,6 +160,7 @@ class Branches:
             dtype=torch.long,
         ).to(device)
         self._gaps: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        self._block_gap_index: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
 
     def _gap_index(self, window: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Indices into ``[zero row, packed rows]`` laying out every segment after ``window - 1`` lead rows.
@@ -204,6 +205,56 @@ class Branches:
         """The packed rows of a gapped ``[1, T', ...]``: ``[1, T, ...]``."""
         _, real = self._gap_index(window)
         return x[:, real]
+
+    def convolved(
+        self, x: torch.Tensor, window: int, conv: Callable[[torch.Tensor], torch.Tensor]
+    ) -> torch.Tensor:
+        """``conv`` over the packed rows, gathering only the blocks' lead rows.
+
+        A state's rows are one contiguous run whose history starts at zero, which
+        is what the convolution's own left padding gives it, so its rows go in as
+        they are. Only a block needs its state's last rows in front of its own,
+        and a block's rows are the question's tokens, so the gathered copy is
+        sized by the blocks instead of by every row (``gapped`` gathers them all).
+        """
+        lead = window - 1
+        gaps = self._block_gaps(window) if min(self.states) >= lead else None
+        if gaps is None:
+            return self.ungapped(
+                conv(self.gapped(x, window).transpose(1, 2)).transpose(1, 2), window
+            )
+        source, real = gaps
+        parts: list[torch.Tensor] = []
+        for index in range(len(self.states)):
+            begin = self.cu_states_host[index]
+            end = self.cu_states_host[index + 1]
+            parts.append(conv(x[:, begin:end].transpose(1, 2)).transpose(1, 2))
+        parts.append(conv(x[:, source].transpose(1, 2)).transpose(1, 2)[:, real])
+        return parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
+
+    def _block_gaps(self, window: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """The blocks' gapped rows as indices into the packed rows themselves."""
+        cached = self._block_gap_index.get(window)
+        if cached is not None:
+            return cached
+        lead = window - 1
+        source: list[int] = []
+        real: list[int] = []
+        for owner, start, length in zip(
+            self.owners, self.cu_blocks_host[:-1], self.blocks, strict=False
+        ):
+            end = self.cu_states_host[owner + 1]
+            source += range(end - lead, end)
+            real += range(len(source), len(source) + length)
+            source += range(
+                self.state_tokens + start, self.state_tokens + start + length
+            )
+        cached = (
+            torch.tensor(source, dtype=torch.long).to(self.device),
+            torch.tensor(real, dtype=torch.long).to(self.device),
+        )
+        self._block_gap_index[window] = cached
+        return cached
 
 
 # FLA's chunk length: a region's chunk index has at most rows / CHUNK + segments entries.
@@ -596,6 +647,14 @@ class StaticBranches:
     def ungapped(self, x: torch.Tensor, window: int) -> torch.Tensor:
         return x[:, self.gap_real]
 
+    def convolved(
+        self, x: torch.Tensor, window: int, conv: Callable[[torch.Tensor], torch.Tensor]
+    ) -> torch.Tensor:
+        """``conv`` over the segments: a graph shape reads the layout its capture fixed."""
+        return self.ungapped(
+            conv(self.gapped(x, window).transpose(1, 2)).transpose(1, 2), window
+        )
+
     def regions(self, window: int) -> tuple[Region, ...]:
         """The convolution's segments without the gap layout: from row 0, every segment's offsets and chunk
         index, and the rows a block's first taps read in its state (-1: zeros; none without blocks).
@@ -908,8 +967,9 @@ def branch_gated_delta(
 ) -> torch.Tensor:
     """``GatedDeltaNet.forward`` over packed branches (``[1, T, hidden]``), eager ops.
 
-    The convolution reads the gapped rows (``Branches.gapped``): its input
-    projection has no bias, so a state's zero lead rows stay zero through it.
+    The convolution reads the layout's segments (``Branches.convolved``): a
+    state's window starts on zero rows, a block's on its state's last rows. Its
+    input projection has no bias, so a state's zero lead rows stay zero through it.
     """
     _, length, _ = hidden_states.shape
     window = m.conv_kernel_size
@@ -917,13 +977,17 @@ def branch_gated_delta(
         hidden_states, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
     )
     z = z.reshape(1, length, -1, m.head_v_dim)
-    convolved = kernels("causal_conv1d")(
-        branches.gapped(mixed, window).transpose(1, 2),
-        m.conv1d.weight.squeeze(1),
-        m.conv1d.bias,
-        activation=m.activation,
+    conv = kernels("causal_conv1d")
+    mixed = branches.convolved(
+        mixed,
+        window,
+        lambda value: conv(
+            value,
+            m.conv1d.weight.squeeze(1),
+            m.conv1d.bias,
+            activation=m.activation,
+        ),
     )
-    mixed = branches.ungapped(convolved.transpose(1, 2), window)
     query, key, value = torch.split(mixed, [m.key_dim, m.key_dim, m.value_dim], dim=-1)
     query = query.reshape(1, length, -1, m.head_k_dim)
     key = key.reshape(1, length, -1, m.head_k_dim)

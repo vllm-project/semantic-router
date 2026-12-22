@@ -269,6 +269,52 @@ def test_the_block_mask_follows_its_definition():
                     assert bool(mask[row, i, j]) is expected, (layout, row, i, j)
 
 
+def test_the_branched_convolution_matches_the_gapped_layout():
+    torch.manual_seed(2)
+    states, blocks, owners = [6, 5], [2, 3, 1], [0, 0, 1]
+    total = sum(states) + sum(blocks)
+    channels, window = 6, 4
+    x = torch.randn(1, total, channels)
+    weight, bias = torch.randn(channels, window), torch.randn(channels)
+
+    def conv(value):
+        return causal_conv1d_ref(value, weight, bias)
+
+    for layout in LAYOUTS:
+        branches = Branches(states, blocks, owners, layout, torch.device("cpu"))
+        gapped = branches.gapped(x, window)
+        want = branches.ungapped(conv(gapped.transpose(1, 2)).transpose(1, 2), window)
+        got = branches.convolved(x, window, conv)
+        assert got.shape == want.shape == (1, total, channels)
+        assert torch.allclose(got, want, atol=1e-6)
+        # Only the blocks' lead rows and rows are gathered: not the states' rows.
+        source, real = branches._block_gaps(window)
+        assert len(source) == len(blocks) * (window - 1) + sum(blocks)
+        assert len(real) == sum(blocks)
+        assert int(source.max()) < total and int(real.max()) < len(source)
+
+
+def test_a_state_shorter_than_the_window_keeps_its_zero_leads():
+    torch.manual_seed(3)
+    states, blocks, owners = [2, 5], [1, 3], [0, 1]
+    total = sum(states) + sum(blocks)
+    channels, window = 4, 4
+    x = torch.randn(1, total, channels)
+    weight, bias = torch.randn(channels, window), torch.randn(channels)
+
+    def conv(value):
+        return causal_conv1d_ref(value, weight, bias)
+
+    for layout in LAYOUTS:
+        branches = Branches(states, blocks, owners, layout, torch.device("cpu"))
+        gapped = branches.gapped(x, window)
+        want = branches.ungapped(conv(gapped.transpose(1, 2)).transpose(1, 2), window)
+        got = branches.convolved(x, window, conv)
+        assert torch.allclose(got, want, atol=1e-6)
+        # The short state's missing history is zeros, so nothing was gathered for it.
+        assert window - 1 not in branches._block_gap_index
+
+
 def test_branched_attention_is_the_masked_softmax():
     torch.manual_seed(0)
     heads, kv_heads, dim = 4, 2, 8
