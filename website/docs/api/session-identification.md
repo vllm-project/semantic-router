@@ -1,3 +1,8 @@
+---
+title: Session identification
+description: How the Router identifies sessions, conversations and agents from request headers, and which identity session protection needs.
+---
+
 # Session identification
 
 Router Learning protection requires a stable, explicit session identity for
@@ -61,8 +66,10 @@ configured, because protection reads what they send:
 | LiteLLM session convention (for example, OpenHands SDK) | `x-litellm-session-id`, a `session_id_headers` default | none |
 | DeepSeek Harness, with the provider compat `vllm-sr connect deepseek-harness` writes | none: its session in `prompt_cache_key` | on a subagent's calls, its own session, in the same field |
 | Cursor, with a custom OpenAI base URL | none | none |
+| Cursor CLI, as `cursor-agent-local` | `x-agent-id`, read for Cursor CLI | none: its subagents send the same `x-agent-id` |
 | OpenClaw, with `compat.supportsPromptCacheKey: true` on its model entry | none: its session in `prompt_cache_key`, which its subagents share | on a subagent's calls, its own session, from the internal context that opens its task |
 | Antigravity (`agy`), in enterprise gateway mode | none: `Conversation ID: <id>` in its system prompt; on a subagent's calls, the caller's conversation | on a subagent's calls, its own conversation |
+| Copilot CLI, on its bring-your-own-key provider | `x-client-session-id`, read for Copilot CLI | on a subagent's calls (`x-interaction-type: conversation-subagent`), one agent its subagents share |
 
 LiteLLM-compatible clients can send `x-litellm-session-id` with the caller's
 conversation ID on each request. The Router accepts it through its existing
@@ -118,14 +125,21 @@ does not supply a separate Router agent identity.
   or agent header, so its calls keep the session the Router derives unless its
   session is in `prompt_cache_key` or the request
   pins one in `x-vsr-session-id`. Cursor is known by a User-Agent that starts
-  with `Cursor/`, and OpenClaw by the `<!-- openclaw:` comment its system
-  prompt opens with; neither sends a session or agent header. Antigravity is
+  with `Cursor/` or, for its CLI, `Cursor-CLI/`, and OpenClaw by the
+  `<!-- openclaw:` comment its system prompt opens with. Cursor's servers and
+  OpenClaw send no session or agent header. Cursor CLI names its chat in
+  `x-agent-id`, which is the session while `identity.headers.session` is unset
+  and the request pins none. Antigravity is
   known by a User-Agent that starts with `antigravity/`; a subagent's own
   conversation is its agent. An OpenClaw subagent's own session, named in the
   internal context that opens its task, is its agent, and so is a DeepSeek
   Harness subagent's, whose conversation opens with `Agent <parent> sent a
   message:`. Pi is known by a User-Agent that starts with `pi/` and names no
-  agent.
+  agent. Copilot CLI is known by a User-Agent that starts with
+  `copilot-agent-runtime/`; with `identity.headers.session` unset and no
+  pinned session, its `x-client-session-id` is the session, and a call whose
+  `x-interaction-type` is `conversation-subagent` belongs to the one agent its
+  subagents share, since they name no id of their own.
 - **Replay's conversation id for Cursor and OpenClaw.** The conversation-start
   fingerprint reads only the first 512 characters of the first user message,
   and Cursor opens that message with the same workspace preamble in every

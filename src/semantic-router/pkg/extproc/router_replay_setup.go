@@ -72,10 +72,13 @@ func shareReplayOutcomeQueueWithFallback(recorders map[string]*routerreplay.Reco
 	routerreplay.ShareOutcomeQueue(group...)
 }
 
-// initializeReplayRecorders creates replay recorders for the decisions that record replay.
-func initializeReplayRecorders(cfg *config.RouterConfig) map[string]*routerreplay.Recorder {
-	recorders, _, _, _ := createReplayRuntime(cfg)
-	return recorders
+// initializeReplayRecorders creates replay recorders for the decisions that
+// record replay. Store initialization failures must not be discarded: a
+// generation that cannot open its Replay store has nowhere to record, and the
+// caller has to fail closed instead of serving without recorders.
+func initializeReplayRecorders(cfg *config.RouterConfig) (map[string]*routerreplay.Recorder, error) {
+	recorders, _, _, err := createReplayRuntime(cfg)
+	return recorders, err
 }
 
 // initializeMemoryReplayRecorders opens the stores cfg names for records kept

@@ -1,3 +1,8 @@
+---
+title: "Release note: the built-in signals default to Vela 2.0 0.3B"
+description: "An earlier release note: the built-in signals defaulted to Vela 2.0 0.3B. Its examples use forms vllm-sr config migrate rewrites."
+---
+
 # Release note: the built-in signals default to Vela 2.0 0.3B
 
 :::note

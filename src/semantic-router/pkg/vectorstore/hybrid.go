@@ -432,43 +432,27 @@ func fuseScoresWithTieBreak(
 	return results
 }
 
-// fuseWeighted computes weighted sum with min-max normalization for BM25.
+// fuseWeighted computes weighted sum with BM25 scores scaled by the best one.
 // Vector scores (cosine) and n-gram scores (Jaccard) are already in [0,1].
 func fuseWeighted(all map[string]*FusedChunk, config *HybridSearchConfig) {
 	wV, wB, wN := config.normalizedWeights()
 
-	// Min-max normalize BM25 scores (they are unbounded).
-	var bm25Min, bm25Max float64
-	first := true
+	// BM25 scores are unbounded. Scale positive scores by the highest one so
+	// they fall in (0, 1]. Min-max normalization would map the weakest match
+	// to 0, the same value a candidate without any lexical match gets.
+	var bm25Max float64
 	for _, fc := range all {
-		if fc.BM25Score == 0 {
-			continue
-		}
-		if first {
-			bm25Min, bm25Max = fc.BM25Score, fc.BM25Score
-			first = false
-		} else {
-			if fc.BM25Score < bm25Min {
-				bm25Min = fc.BM25Score
-			}
-			if fc.BM25Score > bm25Max {
-				bm25Max = fc.BM25Score
-			}
+		if fc.BM25Score > bm25Max {
+			bm25Max = fc.BM25Score
 		}
 	}
-	bm25Range := bm25Max - bm25Min
 
 	for _, fc := range all {
 		normBM25 := 0.0
 		// A zero BM25 score means this candidate had no lexical match. Keep
-		// that missing signal at zero instead of applying the min-max formula
-		// to it, which would make it negative when bm25Min is positive.
+		// that missing signal at zero.
 		if fc.BM25Score > 0 {
-			if bm25Range > 0 {
-				normBM25 = (fc.BM25Score - bm25Min) / bm25Range
-			} else {
-				normBM25 = 1.0
-			}
+			normBM25 = fc.BM25Score / bm25Max
 		}
 		fc.FinalScore = wV*fc.VectorScore + wB*normBM25 + wN*fc.NgramScore
 	}

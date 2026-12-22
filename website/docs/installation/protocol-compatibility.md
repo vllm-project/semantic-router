@@ -25,7 +25,7 @@ support:
   project-maintained stacks, integrations, and hardware profiles.
 
 For client connection settings, virtual model limits, and a tool-loop check,
-start with [Connect an agent harness](agent-harness).
+start with [Connect your agent](agent-harness).
 
 ## Client-facing protocols
 
@@ -1315,7 +1315,7 @@ tools or error translation.
   lossy translation still fails closed.
   An entrypoint's own `allow_lossy_translation` replaces the global list for
   the requests that name it, and `[]` accepts no loss; see
-  [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
+  [One gateway for Claude Code and Codex](agent-harness-router#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
   successful model responses. A gateway in front of providers, such as
@@ -1592,7 +1592,7 @@ Point Codex at the Router through a model provider of your own, not
   `vllm-sr/auto`; a name that matches no entrypoint is sent to a backend model
   of that name.
 - **The catalog.** On a ChatGPT login (`requires_openai_auth = true`, see
-  [Agent Harness](agent-harness#codex-on-its-own-chatgpt-login)), Codex also
+  [Agent Harness](agent-harness-router#codex-on-its-own-chatgpt-login)), Codex also
   asks for its own model catalog with `GET /v1/models?client_version=…`. The
   Router answers that request with an empty `models` catalog beside the model
   list, so Codex keeps its default model metadata instead of logging that it
@@ -1613,8 +1613,7 @@ wire_api = "responses"
 Codex groups tools into Responses `namespace` tools: `multi_agent_v1` holds
 `spawn_agent` and the other multi-agent tools when `multi_agent` is on, and each
 MCP server's tools arrive in a namespace named `mcp__<server>` by default. The
-Router accepts them, so `multi_agent` no longer needs to be disabled. This was
-checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
+Router accepts them, so `multi_agent` can stay enabled.
 
 - Every backend, a compatible Responses backend included, receives each
   namespaced tool as one tool named `<namespace>__<name>`, for example

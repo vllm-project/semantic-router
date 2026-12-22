@@ -314,6 +314,60 @@ func TestFuseScores_WeightedMissingBM25StaysAtZero(t *testing.T) {
 	}
 }
 
+func TestFuseScores_WeightedWeakestBM25MatchKeepsCredit(t *testing.T) {
+	results := FuseScores(
+		map[string]float64{"vector-only": 0.9},
+		map[string]float64{"lexical-low": 1.0, "lexical-high": 4.0},
+		nil,
+		&HybridSearchConfig{Mode: "weighted", BM25Weight: 1},
+	)
+
+	scores := make(map[string]float64, len(results))
+	for _, result := range results {
+		scores[result.ChunkID] = result.FinalScore
+	}
+	if got := scores["lexical-high"]; math.Abs(got-1) > 1e-12 {
+		t.Errorf("lexical-high = %f, want 1", got)
+	}
+	if got := scores["lexical-low"]; math.Abs(got-0.25) > 1e-12 {
+		t.Errorf("lexical-low = %f, want 0.25", got)
+	}
+	if got := scores["vector-only"]; got != 0 {
+		t.Errorf("vector-only = %f, want 0", got)
+	}
+}
+
+func TestMemoryBackend_HybridSearchRanksEveryLexicalMatchAboveNonMatches(t *testing.T) {
+	b := NewMemoryBackend(MemoryBackendConfig{})
+	ctx := context.Background()
+	if err := b.CreateCollection(ctx, "vs", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.InsertChunks(ctx, "vs", []EmbeddedChunk{
+		{ID: "a", FileID: "refund-short", Content: "refund policy", Embedding: []float32{1, 0}},
+		{ID: "b", FileID: "refund-long", Content: "our refund policy covers orders shipped outside the country after the holiday season", Embedding: []float32{1, 0}},
+		{ID: "c", FileID: "shipping", Content: "shipping times for domestic orders", Embedding: []float32{1, 0}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Map iteration order varies, so repeat the search to catch a tie with
+	// the chunk that has no lexical match.
+	for i := 0; i < 50; i++ {
+		res, err := b.HybridSearch(ctx, "vs", "refund", []float32{1, 0}, 2, 0, nil, &HybridSearchConfig{BM25Weight: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res) != 2 || res[0].FileID != "refund-short" || res[1].FileID != "refund-long" {
+			got := make([]string, len(res))
+			for j, r := range res {
+				got[j] = r.FileID
+			}
+			t.Fatalf("search %d returned %v, want [refund-short refund-long]", i, got)
+		}
+	}
+}
+
 func TestFuseScores_RRF(t *testing.T) {
 	vectorScores := map[string]float64{"a": 0.9, "b": 0.5}
 	bm25Scores := map[string]float64{"b": 3.0, "a": 1.0}

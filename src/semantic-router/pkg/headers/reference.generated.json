@@ -530,6 +530,42 @@
       "doc": "Session that spawned an OpenCode 1.18.34+ or 2.0.21+ subagent's session, sent on the child's calls only; the Router reads it before `x-parent-session-id` for a call whose User-Agent names OpenCode; providers receive it."
     },
     {
+      "name": "x-client-session-id",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "Session id Copilot CLI sends on every call, which protection and Router Replay read for Copilot CLI when `identity.headers.session` is unset and the request pins no session; providers receive it."
+    },
+    {
+      "name": "x-interaction-type",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Kind of call Copilot CLI sends: `conversation-subagent` puts the call under the one agent its subagents share and `conversation-compaction` makes it the `compaction` request class; providers receive it."
+    },
+    {
+      "name": "x-agent-id",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "Chat id Cursor CLI sends on every call, its subagents' included, which protection and Router Replay read as the session for Cursor CLI when `identity.headers.session` is unset and the request pins no session; providers receive it."
+    },
+    {
       "name": "x-conversation-id",
       "direction": [
         "request",

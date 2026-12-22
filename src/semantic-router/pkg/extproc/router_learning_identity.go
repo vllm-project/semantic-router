@@ -27,6 +27,9 @@ func protectionSessionID(ctx *RequestContext, cfg config.RouterLearningProtectio
 		if sessionID := harnessDeclaredSession(ctx); sessionID != "" {
 			return sessionID, ""
 		}
+		if sessionID, header := harnessHeaderSession(ctx); sessionID != "" {
+			return sessionID, header
+		}
 	}
 	return protectionIdentityHeader(ctx, cfg, "session", ctx.AgentTurn.SessionID)
 }
@@ -76,6 +79,9 @@ func protectionAgentID(ctx *RequestContext, cfg config.RouterLearningProtectionC
 		}
 		if child := deepSeekHarnessSubagent(ctx); child != "" {
 			return child, ""
+		}
+		if child := copilotSubagent(ctx); child != "" {
+			return child, copilotInteractionHeader
 		}
 	}
 	return agentID, header

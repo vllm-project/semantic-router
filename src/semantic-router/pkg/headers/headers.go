@@ -74,6 +74,16 @@ const (
 	XOpenCodeSessionID       = "x-opencode-session-id"
 	XOpenCodeParentSessionID = "x-opencode-parent-session-id"
 
+	// XClientSessionID is the session Copilot CLI sends on every call, and
+	// XInteractionType the kind of call: conversation-user,
+	// conversation-subagent or conversation-compaction.
+	XClientSessionID = "x-client-session-id"
+	XInteractionType = "x-interaction-type"
+
+	// XAgentID is the chat Cursor CLI sends on every call, its subagents'
+	// calls included.
+	XAgentID = "x-agent-id"
+
 	// UserAgent names the client; OpenCode sends opencode/<version>.
 	UserAgent = "user-agent"
 
