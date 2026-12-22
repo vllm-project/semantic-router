@@ -47,11 +47,11 @@ def template(mode: str = "NR") -> dict[str, Any]:
     }
 
 
-def condition_pair(**peer: Any) -> dict[str, Any]:
-    """Two conditions on one endpoint and model; `peer` is set on the second."""
+def condition_pair(mode: str = "NR_REASONING", **peer: Any) -> dict[str, Any]:
+    """Two conditions on one endpoint and model; `mode` and `peer` are the second's."""
     source = template("NR")
     source["targets"].append({**source["targets"][0], "id": "on", **peer})
-    source[FIELD]["conditions"].append({"target_id": "on", "mode": "NR_REASONING"})
+    source[FIELD]["conditions"].append({"target_id": "on", "mode": mode})
     return source
 
 
@@ -257,6 +257,7 @@ def test_controls_preserve_false_and_effort_levels(
             "duplicate",
         ),
         (condition_pair(session_mode="session_aware"), "must share session_mode"),
+        (condition_pair("NR", kind="mom", config_hash="a" * 64), "duplicate"),
     ],
 )
 def test_invalid_compiler_controls_fail_before_source_or_runtime(
@@ -304,6 +305,29 @@ def test_conditions_on_other_endpoints_may_use_other_execution_settings() -> Non
         condition_pair(session_mode="session_aware", base_url="http://127.0.0.1:2/v1")
     )
     assert stateless["group"] != aware["group"]
+
+
+@pytest.mark.parametrize(
+    "peer",
+    [
+        {"kind": "mom", "config_hash": "a" * 64},
+        {"config_hash": "a" * 64},
+        {"kind": "mom"},
+    ],
+)
+def test_a_mode_cannot_repeat_on_one_endpoint_and_model_whatever_the_target_kind(
+    peer: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="duplicate"):
+        _template(condition_pair("NR", **peer))
+
+
+@pytest.mark.parametrize("mode", ["NR_REASONING", "Router_NR"])
+def test_target_kind_and_config_hash_do_not_split_an_endpoint_and_model(
+    mode: str,
+) -> None:
+    first, second = _template(condition_pair(mode, kind="mom", config_hash="a" * 64))
+    assert first["group"] == second["group"]
 
 
 @pytest.mark.parametrize("seed", [True, -1, 2**32])

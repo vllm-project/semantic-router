@@ -958,6 +958,23 @@ print(json.dumps([row["is_correct"] for row in rows]))
     )
 
 
+def test_one_endpoint_and_model_is_one_comparison_across_target_kinds(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    source = template(target, ("NR", "NR_REASONING"))
+    source["targets"][1].update(kind="mom", config_hash="fixture-config")
+    compiled = export_manifest(
+        manifest=source, dataset="mmlu", source_bundle=bundle, samples_per_category=1
+    )
+    conditions = compiled[FIELD]["conditions"]
+    assert conditions[0]["group"] == conditions[1]["group"]
+    store = Store(tmp_path)
+    run = _run(compiled, store)
+    assert run["status"] == "completed", store.results(run["id"])
+    deltas = make_report(store, run["id"])[FIELD]["plain_quality_deltas"]
+    assert [row["target_id"] for row in deltas] == ["condition-1"]
+
+
 @pytest.mark.parametrize(
     ("fault", "expected_accuracy"),
     [

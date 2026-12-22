@@ -104,9 +104,8 @@ def _without_controls(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _group(target: dict[str, Any]) -> str:
-    return digest(
-        {key: target.get(key) for key in ("kind", "model", "base_url", "config_hash")}
-    )
+    """One endpoint and model is one group, whatever the target kind or config hash."""
+    return digest({key: target.get(key) for key in ("model", "base_url")})
 
 
 def _execution_settings(target: dict[str, Any]) -> dict[str, Any]:
