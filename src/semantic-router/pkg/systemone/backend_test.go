@@ -241,6 +241,13 @@ func TestEngineModeDoesNotPublishPreservedRoutingRecipes(t *testing.T) {
 	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"auto"`) || !strings.Contains(w.Body.String(), "vllm-sr/test") {
 		t.Fatalf("Engine discovery: %d %s", w.Code, w.Body.String())
 	}
+
+	status, answer := send(handler, "/v1/systemone", []byte(`{"model":"unserved-model","state":"s","questions":{}}`), nil)
+	if status != http.StatusForbidden || answer["code"] != "model_not_allowed" ||
+		!strings.HasSuffix(answer["message"], "; this API serves vllm-sr/test") || invoked {
+		t.Fatalf("Engine model hint: %d %v", status, answer)
+	}
+
 	w = httptest.NewRecorder()
 	handler(w, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"model":"auto"}`)))
 	if w.Code != http.StatusNotFound || invoked || !strings.Contains(w.Body.String(), "systemone_routing_disabled") {

@@ -23,6 +23,7 @@ import type {
   InsightsTrajectoryMessage,
   InsightsTrajectoryToolCall,
 } from './insightsPageTypes'
+import ContentHidden from '../components/ContentHidden'
 
 interface InsightsRecordTraceProps {
   record: InsightsRecord
@@ -193,7 +194,7 @@ function TraceMessage({ message }: { message: InsightsTrajectoryMessage }) {
         </div>
       ) : (
         <span className="rounded-lg border border-dashed border-border-strong px-3 py-1.5 text-xs text-muted-foreground">
-          {message.content_redacted ? 'Content hidden for this role' : 'No content captured'}
+          {message.content_redacted ? <ContentHidden /> : 'No content captured'}
         </span>
       )}
     </div>
@@ -227,9 +228,7 @@ function ToolCalls({
                 {formatTracePayload(call.function.arguments)}
               </pre>
             ) : (
-              <span className={NOTE}>
-                {redacted ? 'Arguments hidden for this role' : 'No arguments captured'}
-              </span>
+              <span className={NOTE}>{redacted ? <ContentHidden /> : 'No arguments captured'}</span>
             )}
           </div>
         ))}
@@ -263,9 +262,11 @@ function ToolResult({ message }: { message: InsightsTrajectoryMessage }) {
           </>
         ) : (
           <span className={NOTE}>
-            {message.content_redacted
-              ? `Result hidden · ${message.status || 'recorded'}`
-              : 'No result captured'}
+            {message.content_redacted ? (
+              <ContentHidden label={`Content hidden · ${message.status || 'recorded'}`} />
+            ) : (
+              'No result captured'
+            )}
           </span>
         )}
       </div>

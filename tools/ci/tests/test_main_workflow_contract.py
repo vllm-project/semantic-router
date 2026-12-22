@@ -234,7 +234,7 @@ class ChartDependencyTests(unittest.TestCase):
 
 
 class MainWorkflowContractTests(unittest.TestCase):
-    def test_a_newer_push_supersedes_qualification_but_never_publication(
+    def test_a_newer_push_cancels_neither_started_qualification_nor_publication(
         self,
     ) -> None:
         workflow = yaml.safe_load(
@@ -272,7 +272,15 @@ class MainWorkflowContractTests(unittest.TestCase):
                     {"format": lambda text, value: text.replace("{0}", value)},
                 )
                 self.assertEqual(actual, expected)
-        self.assertTrue(workflow["jobs"]["ci"]["concurrency"]["cancel-in-progress"])
+        # A push's qualification that started finishes and publishes its commit;
+        # a newer push only replaces a waiting one. A newer publication dispatch
+        # still cancels an older one's.
+        cancel = workflow["jobs"]["ci"]["concurrency"]["cancel-in-progress"]
+        cancel = cancel.removeprefix("${{").removesuffix("}}").strip()
+        for event, expected in (("push", False), ("workflow_dispatch", True)):
+            with self.subTest(event=event, cancel=cancel):
+                python = cancel.replace("github.event_name", repr(event))
+                self.assertIs(eval(python, {"__builtins__": {}}), expected)
         # Publication queues in groups of its own; a newer push cannot cancel it.
         for job in ("images", "latest", "helm", "pypi"):
             with self.subTest(job=job):
@@ -288,7 +296,7 @@ class MainWorkflowContractTests(unittest.TestCase):
         jobs["pypi"]["concurrency"]["cancel-in-progress"] = True
         validate_main_latest({"main.yml": SimpleNamespace(jobs=jobs)}, errors)
         self.assertEqual(len(errors), 1)
-        # The superseding run checks the cancelled commits' changes too.
+        # The newest push checks the replaced commits' changes too.
         base = yaml.safe_load(
             (REPO_ROOT / ".github/workflows/ci-changes.yml").read_text(encoding="utf-8")
         )["jobs"]["plan"]["steps"]
@@ -399,7 +407,7 @@ class PullRequestGateContractTests(unittest.TestCase):
             " && startsWith(github.head_ref, 'mergify/merge-queue/')) }}",
         )
 
-    def test_stable_gate_only_accepts_complete_eligible_qualification(self) -> None:
+    def test_stable_gate_requires_current_reconciliation(self) -> None:
         step = self.gate["steps"][0]
         self.assertEqual(self.gate["needs"], "ci")
         self.assertEqual(
@@ -409,25 +417,50 @@ class PullRequestGateContractTests(unittest.TestCase):
         self.assertEqual(
             step["env"]["PUBLISHER_READY"], "${{ needs.ci.outputs.publisher_ready }}"
         )
-        for publisher, draft_plan, result, expected_exit in (
-            ("true", "true", "success", 0),  # CI Execution is separate from PR Gate.
-            ("true", "false", "skipped", 1),
-            ("true", "false", "failure", 1),
-            ("true", "false", "cancelled", 1),
-            ("false", "true", "success", 1),  # Legacy PR Gate rejects draft Plans.
-            ("false", "null", "success", 1),
-            ("false", "false", "success", 0),
-        ):
+        head, source = "a" * 40, "b" * 40
+        reconciled = f"{head}:{source}:10:2"
+        strict_cases = (
+            ("true", "false", "success", reconciled, 0),
+            ("true", "false", "success", "", 1),  # No current Gate evidence.
+            ("true", "true", "success", "", 1),  # Ordinary draft plan.
+            ("true", "false", "success", f"{head}:{source}:10:1", 1),
+            ("true", "false", "success", f"{head}:{source}:11:2", 1),
+            ("true", "false", "success", f"{source}:{source}:10:2", 1),
+            ("true", "false", "success", f"{head}:{head}:10:2", 1),
+            ("true", "false", "skipped", reconciled, 1),
+            ("true", "false", "failure", reconciled, 1),
+            ("true", "false", "cancelled", reconciled, 1),
+            ("false", "true", "success", "", 1),  # Legacy PR Gate rejects draft plans.
+            ("false", "null", "success", "", 1),
+            ("false", "false", "success", "", 0),
+        )
+        cases = [(case[0], *case) for case in strict_cases]
+        cases += [
+            ("false", "true", "false", "success", "", 0),  # Older publisher, pending.
+            ("false", "true", "true", "success", "", 0),
+            ("false", "true", "false", "failure", "", 1),
+        ]
+        for strict, publisher, draft_plan, result, revision, expected_exit in cases:
             with self.subTest(
-                publisher=publisher, draft_plan=draft_plan, result=result
+                strict=strict,
+                publisher=publisher,
+                draft_plan=draft_plan,
+                result=result,
+                revision=revision,
             ):
                 actual = subprocess.run(
                     ["bash", "-e", "-c", step["run"]],
                     env={
                         **os.environ,
                         "PUBLISHER_READY": publisher,
+                        "STRICT_CI_EXECUTION": strict,
                         "DRAFT_PLAN": draft_plan,
                         "RESULT": result,
+                        "PR_HEAD_SHA": head,
+                        "GITHUB_SHA": source,
+                        "GITHUB_RUN_ID": "10",
+                        "GITHUB_RUN_ATTEMPT": "2",
+                        "RECONCILED_REVISION": revision,
                     },
                     capture_output=True,
                     text=True,

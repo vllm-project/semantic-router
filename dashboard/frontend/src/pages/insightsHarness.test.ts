@@ -25,15 +25,22 @@ describe('harness registry', () => {
       'Cursor',
       'OpenClaw',
       'DeepSeek Harness',
+      'Antigravity',
+      'Pi',
+      'Copilot CLI',
     ])
     // Vite inlines a small SVG as a data URI; the icon's own title names it.
     const title = (id: string) =>
       decodeURIComponent(harnessInfo(id)?.logo ?? '').match(/<title>(.*?)<\/title>/)?.[1]
     expect(title('claude_code')).toBe('Claude Code')
+    // Antigravity's colour logo is too large to inline, so it stays a file.
+    expect(harnessInfo('antigravity')?.logo).toMatch(/antigravity-color\.svg$/)
     expect(title('codex')).toBe('Codex')
     expect(title('opencode')).toBe('opencode')
     expect(title('deepseek_harness')).toBe('DeepSeek')
     expect(title('openclaw')).toBe('OpenClaw')
+    // Pi's own mark, bundled from its repository: three colored blocks, no title.
+    expect(decodeURIComponent(harnessInfo('pi')?.logo ?? '')).toMatch(/f1be58/)
   })
 
   it('marks the logos drawn in currentColor so dark mode inverts them', () => {
@@ -52,9 +59,9 @@ describe('harness registry', () => {
   })
 
   it('keeps an unknown harness by its own name without a logo, and none as an API client', () => {
-    expect(harnessInfo('pi_agent')).toEqual({
-      id: 'pi_agent',
-      label: 'Pi Agent',
+    expect(harnessInfo('zed_agent')).toEqual({
+      id: 'zed_agent',
+      label: 'Zed Agent',
       monochrome: false,
       known: false,
     })

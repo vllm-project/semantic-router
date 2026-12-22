@@ -52,19 +52,34 @@ const LossyFieldReasoningBudget = "reasoning_budget_tokens"
 // writes.
 const LossyFieldStore = "store"
 
+// LossyFieldWebSearchTool names a request's web search tool: OpenAI's hosted
+// one, which Codex declares on every call unless web search is off, or
+// Anthropic's. A backend that runs either vendor's search receives it as its
+// own; accepting the loss sends any other backend the request without it, so
+// the model answers without searching.
+const LossyFieldWebSearchTool = "tools.web_search"
+
+// LossyFieldCustomToolFormat names the grammar of a free-form custom tool,
+// such as Codex's apply_patch and code mode's exec. A Messages backend takes a
+// custom tool as a function with one string input and cannot hold that input
+// to the grammar. Accepting the loss sends the grammar in the input's
+// description instead.
+const LossyFieldCustomToolFormat = "tools.custom.format"
+
 // OptInLossyFields lists the losses an operator may accept while every other
 // lossy translation keeps failing closed.
 func OptInLossyFields() []string {
-	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore}
+	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore, LossyFieldWebSearchTool, LossyFieldCustomToolFormat}
 }
 
 // OptInHint is what a refusal of field adds when an operator may accept that
-// loss: the setting that lists it. It is empty for every other field.
+// loss: the settings that list it. It is empty for every other field.
 func OptInHint(field string) string {
 	if !slices.Contains(OptInLossyFields(), field) {
 		return ""
 	}
-	return "; an operator can accept this loss by listing " + field + " in global.router.allow_lossy_translation"
+	return "; an operator can accept this loss by listing " + field + " in global.router.allow_lossy_translation" +
+		" or, for an entrypoint that sets its own list, in that entrypoint's allow_lossy_translation"
 }
 
 type MissingIDPolicy string
@@ -160,6 +175,10 @@ type Limits struct {
 	ToolNameBytes        int
 	ToolDescriptionBytes int
 	IdentifierBytes      int
+	// ToolCallIDBytes bounds a tool call's ID and the call ID of its result.
+	// A gateway can carry provider state in the ID, such as Gemini's thought
+	// signature, which outgrows IdentifierBytes.
+	ToolCallIDBytes      int
 	SchemaBytes          int
 	MetadataBytes        int
 	MetadataEntries      int
@@ -183,6 +202,11 @@ type Limits struct {
 	RequestExtensionMembers int
 }
 
+// MaxRequestTools is the most tools a request may declare for the codecs to
+// decode it at all. The Router admits fewer, as many as its configuration
+// allows (config.DefaultMaxToolsPerRequest unless set).
+const MaxRequestTools = 4096
+
 func DefaultPolicy() Policy {
 	return Policy{
 		UnknownFields: UnknownReject, LossyFeatures: LossyReject,
@@ -194,8 +218,8 @@ func DefaultPolicy() Policy {
 			Alternatives: 32, OutputItems: 4096, ContentBlocks: 16_384,
 			Citations: 256, CitationURLBytes: 16 << 10, CitationTitleBytes: 16 << 10,
 			JSONDepth: 128, ToolResultDepth: 8,
-			Tools: 256, ToolNameBytes: 256, ToolDescriptionBytes: 256 << 10,
-			IdentifierBytes: 1024, SchemaBytes: 4 << 20, MetadataBytes: 64 << 10,
+			Tools: MaxRequestTools, ToolNameBytes: 256, ToolDescriptionBytes: 256 << 10,
+			IdentifierBytes: 1024, ToolCallIDBytes: 256 << 10, SchemaBytes: 4 << 20, MetadataBytes: 64 << 10,
 			MetadataEntries: 256, MetadataKeyBytes: 256, MetadataValueBytes: 8 << 10,
 			ToolArgumentsBytes: 4 << 20, ReasoningEffortBytes: 32,
 			StopSequences: 16, StopBytes: 64 << 10, LogitBiasEntries: 16_384, TextBytes: 16 << 20,

@@ -22,6 +22,7 @@ const (
 
 	typeAvailableSemanticRouter   = "Available"
 	typeProgressingSemanticRouter = "Progressing"
+	typeModelStorageConflict      = "ModelStorageConflict"
 )
 
 // Default values for SemanticRouter resources

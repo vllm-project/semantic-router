@@ -36,19 +36,23 @@ func extractFromValue(v reflect.Value, paths *[]string, seen map[string]bool) {
 		}
 		v = v.Elem()
 	}
+	if !holdsArtifactField(v.Type()) {
+		return
+	}
 
 	switch v.Kind() {
 	case reflect.Struct:
-		t := v.Type()
-		for i := 0; i < v.NumField(); i++ {
-			// Opaque compiled registries contain remote provider model IDs,
-			// which are not router-owned artifacts even when an alias matches.
-			if !t.Field(i).IsExported() {
-				continue
+		// Opaque compiled registries contain remote provider model IDs,
+		// which are not router-owned artifacts even when an alias matches:
+		// the plan has exported fields only.
+		for _, f := range structPlan(v.Type()) {
+			field := v.Field(f.index)
+			if f.modelPath {
+				recordModelPath(field.String(), paths, seen)
 			}
-			field := v.Field(i)
-			recordModelPath(t.Field(i).Name, field, paths, seen)
-			extractFromValue(field, paths, seen)
+			if f.descend {
+				extractFromValue(field, paths, seen)
+			}
 		}
 
 	case reflect.Slice, reflect.Array:
@@ -63,14 +67,10 @@ func extractFromValue(v reflect.Value, paths *[]string, seen map[string]bool) {
 	}
 }
 
-func recordModelPath(fieldName string, field reflect.Value, paths *[]string, seen map[string]bool) {
-	if !isModelPathField(fieldName) || field.Kind() != reflect.String {
-		return
-	}
-
+func recordModelPath(value string, paths *[]string, seen map[string]bool) {
 	// Registry aliases are local artifacts too. Resolve before filtering and
 	// deduplication so bare aliases use the same provisioning contract as paths.
-	path := config.ResolveModelPath(field.String())
+	path := config.ResolveModelPath(value)
 	if path == "" || !strings.HasPrefix(path, "models/") || seen[path] {
 		return
 	}
@@ -118,23 +118,20 @@ func collectRequiredFilesByModel(v reflect.Value, requiredFilesByModel map[strin
 		}
 		v = v.Elem()
 	}
+	if !holdsArtifactField(v.Type()) {
+		return
+	}
 
 	switch v.Kind() {
 	case reflect.Struct:
-		t := v.Type()
-		for i := 0; i < v.NumField(); i++ {
-			fieldType := t.Field(i)
-			if !fieldType.IsExported() {
-				continue
-			}
-			field := v.Field(i)
-			fieldName := fieldType.Name
-
-			if strings.HasSuffix(fieldName, "MappingPath") && field.Kind() == reflect.String {
+		for _, f := range structPlan(v.Type()) {
+			field := v.Field(f.index)
+			if f.mappingPath {
 				recordRequiredMappingFile(requiredFilesByModel, field.String())
 			}
-
-			collectRequiredFilesByModel(field, requiredFilesByModel)
+			if f.descend {
+				collectRequiredFilesByModel(field, requiredFilesByModel)
+			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < v.Len(); i++ {

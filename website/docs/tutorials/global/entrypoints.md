@@ -15,7 +15,7 @@ for the client connection and session setup.
 
 ## What Problem Does It Solve?
 
-Keep a stable name such as `vllm-sr/mom-v1-flash` in the harness while changing
+Keep a stable name such as `company/flash` in the harness while changing
 the models, thresholds, or algorithms behind it.
 
 ## When to Use
@@ -43,7 +43,7 @@ entrypoints:
     recipe: default
     default: true
   - model_names:
-      - vllm-sr/mom-v1-flash
+      - company/flash
       - company/fast
     recipe: flash
 recipes:
@@ -61,13 +61,19 @@ chat-completions model:
 curl http://localhost:8899/v1/chat/completions \
   -H 'content-type: application/json' \
   -d '{
-    "model": "vllm-sr/mom-v1-flash",
+    "model": "company/flash",
     "messages": [{"role": "user", "content": "Summarize this request."}]
   }'
 ```
 
 The entrypoint name never reaches a provider. After the recipe chooses a
 backend, the Router rewrites the request to that backend's model name.
+
+An entrypoint can also set `allow_lossy_translation`, the protocol losses the
+Router accepts for its requests. It replaces
+`global.router.allow_lossy_translation` for that entrypoint, and `[]` accepts
+none, so two agent harnesses can share one gateway with different losses. See
+[One gateway for Claude Code and Codex](../../installation/agent-harness-router#one-gateway-for-claude-code-and-codex).
 
 ## Request resolution
 
@@ -83,6 +89,17 @@ Entrypoints are listed by `/v1/models` with routing metadata. With
 model and LoRA name a direct request is served for. Successful routed
 responses expose `x-vsr-selected-recipe`; Router Replay and the Dashboard's
 **Requests** page can also filter records by recipe.
+
+Set `global.router.entrypoints_only: true` to serve only the names explicitly
+declared in `entrypoints` for the requested API, on every listener. A public
+entrypoint needs no entrypoint key; listener credentials and model grants still
+apply. A listener cannot redirect a withheld name to its catch-all entrypoint.
+A direct backend or LoRA name, or the built-in
+`vllm-sr/auto` without an explicit declaration, cannot be used as a shortcut:
+the Router refuses the request before routing, even with skip-processing enabled.
+Model discovery then lists only explicit entrypoints, even if `list_backend_models`
+is on. With no explicit entrypoints for an API, there are no eligible models.
+The default is `false`. This setting does not change access to stored Responses.
 
 To rename the default entrypoint, give the entrypoint marked `default: true`
 your desired `model_names`. This replaces the built-in `vllm-sr/auto` name, so
@@ -108,8 +125,8 @@ Codex reviews with the session model. `memory_model` works the same way for
 Codex's background memory extraction and consolidation, such as on a small
 local model. Each target must exist, cannot be any of the entrypoint’s own
 model names, and cannot have a `review_model` or `memory_model` itself. See the
-complete [Codex review configuration](../../installation/agent-harness#approve-for-me-reviews)
-and [Codex memories configuration](../../installation/agent-harness#codex-memories).
+complete [Codex review configuration](../../installation/agent-harness-features#approve-for-me-reviews)
+and [Codex memories configuration](../../installation/agent-harness-features#codex-memories).
 
 Configuration loading rejects an entrypoint when:
 

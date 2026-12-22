@@ -38,6 +38,7 @@ import {
   historyHourLabel,
   historySummary,
   historyUptime,
+  observedHours,
   orderedServiceNames,
 } from './statusPageSupport'
 
@@ -205,10 +206,13 @@ export default function StatusAvailabilityPanel({
     (status?.history?.services ?? []).map((history) => [history.name, history] as const),
   )
   const currentServices = new Map<string, ServiceStatus>(
-    (status?.services ?? []).map((service) => [service.name, service] as const),
+    [...(status?.services ?? []), ...(status?.not_configured ?? [])].map(
+      (service) => [service.name, service] as const,
+    ),
   )
   const serviceNames = orderedServiceNames(status)
   const windowHours = status?.history?.windowHours ?? 90
+  const observed = observedHours(status)
   const stats = [
     {
       label: 'Services',
@@ -220,9 +224,9 @@ export default function StatusAvailabilityPanel({
       value: status ? formatStatusLabel(status.overall) : 'Unavailable',
     },
     {
-      label: `Uptime · ${windowHours} hours`,
+      label: `Uptime · ${observed} ${observed === 1 ? 'hour' : 'hours'}`,
       value: formatUptime(deploymentUptime(status)),
-      hint: 'observed hours',
+      hint: 'observed time',
     },
     {
       label: 'Last checked',
@@ -306,7 +310,9 @@ export default function StatusAvailabilityPanel({
         <CardHeader className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
           <div className="flex min-w-0 flex-col gap-1">
             <CardTitle id="component-status-title">Services</CardTitle>
-            <CardDescription>{windowHours}-hour observed history</CardDescription>
+            <CardDescription>
+              {observed} of the last {windowHours} hours observed
+            </CardDescription>
           </div>
           {serviceNames.length ? (
             <div role="group" aria-label="Status history legend">
@@ -389,7 +395,7 @@ export default function StatusAvailabilityPanel({
                       )}
                       <span
                         className="order-4 self-start whitespace-nowrap text-right font-mono text-xs tabular-nums xl:order-3 xl:self-center"
-                        title={uptime === null ? undefined : 'Operational share of observed hours'}
+                        title={uptime === null ? undefined : 'Operational share of observed time'}
                       >
                         <span className="text-subtle-foreground xl:hidden">Uptime </span>
                         {formatUptime(uptime)}

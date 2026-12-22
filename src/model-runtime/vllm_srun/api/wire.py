@@ -6,12 +6,13 @@ again once decoded. Another coding, or more than one, is 415. A
 ``multipart/form-data`` body carries the JSON request in its first part,
 ``request``, and each image's bytes in a part of its own that exactly one
 asset claims (``assets.<reference>.part``); the claimed bytes replace the
-asset's ``part`` in the canonical request, so everything after this module
-reads one form.
+asset's ``part`` as its ``data_base64`` in the canonical request, so
+everything after this module reads one form.
 """
 
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import sys
@@ -232,7 +233,8 @@ def _part(data: bytes) -> tuple[str, str | None, bytes]:
 
 
 def attach_parts(body: Any, files: dict[str, tuple[str | None, bytes]]) -> None:
-    """Give each asset that names a part that part's bytes; every part must be claimed exactly once."""
+    """Give each asset that names a part that part's bytes as its ``data_base64``; every part must be claimed
+    exactly once."""
     assets = body.get("assets") if isinstance(body, dict) else None
     claimed: set[str] = set()
     if isinstance(assets, dict):
@@ -252,9 +254,8 @@ def attach_parts(body: Any, files: dict[str, tuple[str | None, bytes]]) -> None:
                 )
             claimed.add(name)
             # A data_base64 next to a part is ignored: the claimed bytes are the asset.
-            entry.pop("data_base64", None)
             entry.pop("part")
-            entry["data"] = files[name][1]
+            entry["data_base64"] = base64.b64encode(files[name][1]).decode("ascii")
     unclaimed = sorted(set(files) - claimed)
     if unclaimed:
         raise RequestError(

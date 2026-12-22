@@ -18,6 +18,9 @@ package controllers
 
 import (
 	"context"
+	stderrors "errors"
+	"fmt"
+	"time"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -139,7 +142,6 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 	ctx context.Context,
 	req ctrl.Request,
 	semanticrouter *vllmv1alpha1.SemanticRouter,
-	logger logr.Logger,
 ) (requeue bool, err error) {
 	if len(semanticrouter.Status.Conditions) != 0 {
 		return false, nil
@@ -168,62 +170,82 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 		return r.Status().Update(ctx, current)
 	})
 	if err != nil {
-		logger.Error(err, "Failed to update initial SemanticRouter status, will retry on next reconcile")
+		// Returned so that controller-runtime counts and logs the failure and
+		// retries with its backoff, like any other reconcile error.
+		return false, fmt.Errorf("failed to update initial SemanticRouter status: %w", err)
 	}
 	return true, nil
 }
 
+// foreignHPARetryDelay is how soon a reconcile retries an HPA name that is
+// still occupied by a foreign object. The Owns() watch does not enqueue on a
+// foreign delete, so a timed retry is needed; it is deliberately not an error
+// so the rest of the reconciliation (Ingress, Route, status) still runs.
+const foreignHPARetryDelay = 10 * time.Second
+
+// reconcileOwnedResources reconciles the resources the Router owns and
+// returns a delay when a retry should be scheduled without failing the
+// reconcile. A foreign HPA is the only such case today.
 func (r *SemanticRouterReconciler) reconcileOwnedResources(
 	ctx context.Context,
 	semanticrouter *vllmv1alpha1.SemanticRouter,
 	logger logr.Logger,
-) error {
+) (time.Duration, error) {
+	var retryAfter time.Duration
 	if err := r.reconcileServiceAccount(ctx, semanticrouter); err != nil {
 		logger.Error(err, "Failed to reconcile ServiceAccount")
-		return err
+		return 0, err
 	}
 
 	if err := r.reconcileConfigMap(ctx, semanticrouter); err != nil {
 		logger.Error(err, "Failed to reconcile ConfigMap")
-		return err
+		return 0, err
 	}
 
 	if err := r.reconcilePVC(ctx, semanticrouter); err != nil {
 		logger.Error(err, "Failed to reconcile PersistentVolumeClaim")
-		return err
+		return 0, err
 	}
 
-	gatewayMode, err := reconcileGatewayIntegration(ctx, r.Client, semanticrouter)
-	if err != nil {
-		logger.Error(err, "Gateway integration failed")
-		return err
+	gatewayMode, progressErr := reconcileGatewayIntegration(ctx, r.Client, semanticrouter)
+	if progressErr != nil {
+		logger.Error(progressErr, "Gateway integration failed")
+		return 0, progressErr
 	}
 	semanticrouter.Status.GatewayMode = gatewayMode
 	logger.Info("Gateway mode determined", "mode", gatewayMode)
 
 	if err := r.reconcileDeployment(ctx, semanticrouter, gatewayMode); err != nil {
 		logger.Error(err, "Failed to reconcile Deployment")
-		return err
+		return 0, err
 	}
 
 	if err := r.deleteRetiredEnvoyConfig(ctx, semanticrouter); err != nil {
 		logger.Error(err, "Failed to delete the retired Envoy ConfigMap")
-		return err
+		return 0, err
 	}
 
 	if err := r.reconcileService(ctx, semanticrouter, gatewayMode); err != nil {
 		logger.Error(err, "Failed to reconcile Service")
-		return err
+		return 0, err
 	}
 
 	if err := r.reconcileHPA(ctx, semanticrouter); err != nil {
-		logger.Error(err, "Failed to reconcile HorizontalPodAutoscaler")
-		return err
+		if stderrors.Is(err, errForeignHPA) {
+			// Not a failure: another actor owns the name. Schedule a timed
+			// retry (the Owns() watch does not enqueue on a foreign delete),
+			// but keep reconciling Ingress, Route and status below.
+			logger.Info("HPA name is externally managed; will retry", "name", semanticrouter.Name)
+			retryAfter = foreignHPARetryDelay
+		} else {
+			logger.Error(err, "Failed to reconcile HorizontalPodAutoscaler")
+			return 0, err
+		}
 	}
 
 	if err := r.reconcileIngress(ctx, semanticrouter, gatewayMode); err != nil {
 		logger.Error(err, "Failed to reconcile Ingress")
-		return err
+		return 0, err
 	}
 
 	isOpenShift := false
@@ -232,8 +254,8 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 	}
 	if err := reconcileRoute(ctx, r.Client, r.Scheme, semanticrouter, isOpenShift, gatewayMode); err != nil {
 		logger.Error(err, "Route reconciliation failed")
-		return err
+		return 0, err
 	}
 
-	return nil
+	return retryAfter, nil
 }

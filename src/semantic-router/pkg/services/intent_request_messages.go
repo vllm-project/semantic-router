@@ -3,6 +3,7 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
@@ -106,8 +107,52 @@ func (req IntentRequest) resolveSignalInput() (intentSignalInput, error) {
 }
 
 // resolveSignalInputWith applies routing_input through selector exactly as the
-// data plane does, so a preview scores the same text as live routing.
+// data plane does, so a preview scores the same text as live routing, and
+// gives the agent signal the preview's agent.
 func (req IntentRequest) resolveSignalInputWith(selector *routinginput.Selector) (intentSignalInput, error) {
+	agent, err := req.previewAgentFacts()
+	if err != nil {
+		return intentSignalInput{}, err
+	}
+	input, err := req.resolveRequestSignalInput(selector)
+	if err != nil {
+		return input, err
+	}
+	input.requestFacts.Agent = agent
+	return input, nil
+}
+
+// maxPreviewAgentBytes bounds a preview agent's type and request class, as
+// the data plane bounds the headers that carry them.
+const maxPreviewAgentBytes = 128
+
+// previewAgentFacts are the preview's agent facts, checked against what the
+// agent signal can name.
+func (req IntentRequest) previewAgentFacts() (classification.AgentFacts, error) {
+	if req.PreviewContext == nil || req.PreviewContext.Agent == nil {
+		return classification.AgentFacts{}, nil
+	}
+	agent := *req.PreviewContext.Agent
+	invalid := func(field string, allowed []string) error {
+		return fmt.Errorf("%w: preview_context.agent.%s must be one of %s", ErrInvalidRequestFacts, field, strings.Join(allowed, ", "))
+	}
+	if agent.Harness != "" && !slices.Contains(config.SupportedAgentHarnesses(), agent.Harness) {
+		return classification.AgentFacts{}, invalid("harness", config.SupportedAgentHarnesses())
+	}
+	if agent.Role != "" && !slices.Contains(config.SupportedAgentRoles(), agent.Role) {
+		return classification.AgentFacts{}, invalid("role", config.SupportedAgentRoles())
+	}
+	if agent.RequestClass != "" && !slices.Contains(config.SupportedAgentRequestClasses(), agent.RequestClass) {
+		return classification.AgentFacts{}, invalid("request_class", config.SupportedAgentRequestClasses())
+	}
+	if len(agent.Type) > maxPreviewAgentBytes || strings.TrimSpace(agent.Type) != agent.Type || strings.ContainsAny(agent.Type, "\r\n\x00") {
+		return classification.AgentFacts{}, fmt.Errorf("%w: preview_context.agent.type must be trimmed, at most %d bytes, without control separators",
+			ErrInvalidRequestFacts, maxPreviewAgentBytes)
+	}
+	return classification.AgentFacts{Harness: agent.Harness, Role: agent.Role, Type: agent.Type, RequestClass: agent.RequestClass}, nil
+}
+
+func (req IntentRequest) resolveRequestSignalInput(selector *routinginput.Selector) (intentSignalInput, error) {
 	if req.PreviewContext != nil {
 		for _, identity := range []string{req.PreviewContext.SessionID, req.PreviewContext.ConversationID} {
 			if len(identity) > 1024 || strings.ContainsAny(identity, "\r\n\x00") {
@@ -391,6 +436,7 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 			history.inputModality.ImageContentCount += counts.ImageContentCount
 			history.inputModality.AudioContentCount += counts.AudioContentCount
 			history.inputModality.VideoContentCount += counts.VideoContentCount
+			history.inputModality.FileContentCount += counts.FileContentCount
 			if text != "" {
 				history.inputModality.TextContentCount++
 			}
@@ -413,23 +459,27 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 	}
 	history.routingInput = routing.Outcome()
 	history.conversationFacts.FailedToolResults = toolFailures.count.Failed
+	history.conversationFacts.TurnOutcome = toolFailures.outcomes.Outcome()
 
 	return history
 }
 
-// intentToolFailures counts failed tool results as live routing counts them
-// in a Chat Completions request: a user message starts a new turn, and a
-// tool message is read with the call it answers.
+// intentToolFailures counts failed tool results, and reads the turn's
+// outcome, as live routing does in a Chat Completions request: a user message
+// starts a new turn, and a tool message is read with the call it answers.
 type intentToolFailures struct {
-	count classification.ToolFailureCount
-	calls map[string]*llmprotocol.ToolCall
+	count    classification.ToolFailureCount
+	outcomes classification.TurnOutcomeScan
+	calls    map[string]*llmprotocol.ToolCall
 }
 
 func (f *intentToolFailures) observe(role string, msg IntentMessage, text string) {
 	switch role {
 	case "user":
 		f.count = classification.ToolFailureCount{}
+		f.outcomes.User(text, false)
 	case "assistant":
+		f.outcomes.Assistant()
 		for _, raw := range msg.ToolCalls {
 			var call struct {
 				ID       string `json:"id"`
@@ -443,6 +493,7 @@ func (f *intentToolFailures) observe(role string, msg IntentMessage, text string
 		}
 	case "tool":
 		f.count.Observe(classification.ToolResultStatusOf(llmprotocol.OpenAIChatV1, f.calls[msg.ToolCallID], nil, text))
+		f.outcomes.ToolResult(text)
 	}
 }
 
@@ -626,8 +677,8 @@ func intentMessageImages(raw json.RawMessage) []string {
 	return images
 }
 
-// countIntentMessageModalities counts image, audio, and video content parts in
-// a message using the shared part-type table in
+// countIntentMessageModalities counts image, audio, video, and file content
+// parts in a message using the shared part-type table in
 // config.InputModalityForContentPartType. Text presence is tracked by the
 // caller from extracted text so plain string content counts too;
 // TextContentCount is never set here.
@@ -654,6 +705,8 @@ func countIntentMessageModalities(raw json.RawMessage) classification.InputModal
 			counts.AudioContentCount++
 		case config.InputModalityVideo:
 			counts.VideoContentCount++
+		case config.InputModalityFile:
+			counts.FileContentCount++
 		}
 	}
 	return counts

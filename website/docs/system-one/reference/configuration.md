@@ -50,6 +50,7 @@ global:
         provider: model_runtime
         artifact: vllm-sr/vela3-fast
         device: cpu
+        timeout_ms: 3000
 ```
 
 Failover runs after a transport failure, an attempt timeout, HTTP 429 or 5xx,
@@ -61,9 +62,22 @@ cycles prevent the configuration from loading.
 
 The rule's `timeout_ms`, when set, caps the whole chain (the shortest when
 rules share a call). The stage's deadline still applies. Each target has its
-own `timeout_ms` (1000 ms when unset), bounded by the time left. An opted-in
+own `timeout_ms` (1000 ms when unset), bounded by the time left; a worker the
+Router starts takes it for its failover attempts only. An opted-in
 signal tries the next target rather than waiting for capacity on a 429. If the
 chain cannot answer, the rule's normal error policy still applies.
+
+On this custom-signal failover path, a remote `provider: systemone`
+deployment opens its circuit after three consecutive retryable failures.
+A fused exchange counts once even when it answers several states. Open
+deployments are skipped in order and do not increment the failover attempt
+counter. After 30 seconds, one live exchange probes each deployment while
+other requests continue through the chain. A successful probe restores
+traffic, and a retryable failure restarts the cooldown. Cancellation, an
+earlier caller deadline, or a non-retryable error releases the probe without
+resetting the cooldown. A full deployment timeout counts even when it
+coincides with the rule deadline. This does not eject `model_runtime`
+deployments or their replicas.
 
 Each target receives the rule's input with that deployment's own schema,
 credentials and limits. Configure backups only where that input may be sent.
@@ -72,6 +86,46 @@ the configured predicate. The list applies only during request- or
 response-stage evaluation of custom signals. Application signals, standalone
 plugin reads, selectors, judges, and public inference and generation backends
 keep their configured targets.
+
+For each usable answer from a failover-enabled signal, the Router records the
+deployment key that answered, including when the primary answered or the
+answer did not match. OpenTelemetry's `routing.signal.deployments` attribute
+is a JSON map from `systemone:<rule>` to deployment key, on the signal evaluation
+span for request-stage answers and the request span for response-stage answers.
+Router Replay stores request-stage answers in `route_diagnostics.signal_deployments`
+and response-stage answers in the corresponding outcome's `metadata.deployment`.
+If no deployment answered a rule, it has no deployment entry.
+
+`sr_systemone_signal_failover_attempts_total` counts deployment attempts with
+`deployment`, `stage` (`request` or `response`), `role` (`primary` or `backup`),
+and `outcome` labels. For example, a primary returning HTTP 503 increments
+`outcome="unavailable"`, and a backup returning a response increments its own
+`outcome="ok"`. The counter records logical attempts, not HTTP retries or
+individual answers within a batch; a successful call can still omit a rule's answer.
+
+For each remote deployment that has reached custom-signal failover admission,
+`sr_systemone_signal_breaker_state{deployment,state}` reports the circuit phase
+from the serving router generation. Exactly one of the `closed`, `open` and
+`half_open` states is `1` for a deployment and the others are `0`. A deployment
+appears only after its first admission attempt, so a deployment that has never
+been tried has no series. After the cooldown elapses the circuit stays `open`
+until a request claims the probe, and `half_open` means that probe is in flight.
+
+`sr_systemone_signal_breaker_skips_total{deployment}` counts fused exchanges
+denied at breaker admission during cooldown or while a probe is in flight. A
+denial counts once even when the exchange carries several states. A skipped
+exchange is not a deployment attempt, so it increments this counter but not
+`sr_systemone_signal_failover_attempts_total`.
+
+For failover-enabled signals, `vsr_model_runtime_unknown_answers_total{deployment,reason}`
+attributes a rule left unknown by a missing answer, answer error or unknown input
+coverage to the deployment that returned the response, including a backup. This
+intentionally changes the previous primary-only attribution for incomplete backup responses.
+If the chain ends with a call error instead of an answer response, each unanswered
+rule is still counted once under its configured primary, with the final failure
+reason. Recovered attempt failures do not increment this counter. Fail-closed
+logs use the same deployment attribution. Use the attempt counter above to inspect
+individual deployment failures, rather than interpreting unknowns as attempt failures.
 
 ## Signals
 
