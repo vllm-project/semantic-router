@@ -17,6 +17,7 @@ var (
 	uddgPattern            = regexp.MustCompile(`uddg=([^&"]+)`)
 	titlePattern           = regexp.MustCompile(`result__a[^>]*>([^<]+)`)
 	snippetFallbackPattern = regexp.MustCompile(`result__snippet[^>]*>([^<]+)`)
+	resultAnchorPattern    = regexp.MustCompile(`class="[^"]*\bresult__a\b`)
 	htmlTagPattern         = regexp.MustCompile(`<[^>]*>`)
 	whitespacePattern      = regexp.MustCompile(`\s+`)
 )
@@ -45,11 +46,12 @@ func parseResults(page string, maxResults int, logf func(string, ...any)) []Resu
 			continue
 		}
 
-		// A result's snippet sits between its link and the next result's link,
-		// so a result without one gets "" rather than its neighbour's.
+		// A result's snippet sits between its link and the next result__a
+		// anchor, so a result without one gets "" rather than its neighbour's,
+		// even when that neighbour's link does not match linkPattern.
 		end := len(page)
-		if i+1 < len(linkMatches) {
-			end = linkMatches[i+1][0]
+		if next := resultAnchorPattern.FindStringIndex(page[match[1]:]); next != nil {
+			end = match[1] + next[0]
 		}
 		snippet := extractSnippet(page[match[1]:end])
 

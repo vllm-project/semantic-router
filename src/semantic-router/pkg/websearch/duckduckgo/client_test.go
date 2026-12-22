@@ -125,6 +125,15 @@ func TestParseResultsKeepsEachSnippetWithItsOwnResult(t *testing.T) {
 			},
 		},
 		{
+			name: "result__a link the link pattern cannot read",
+			page: `<div class="result__body">` + link("https://a.example", "A") + `</div>` +
+				`<div class="result__body"><h2 class="result__title"><a href="https://b.example" class="result__a">B</a></h2>` +
+				`<a class="result__snippet">B only</a></div>`,
+			want: []Result{
+				{Title: "A", URL: "https://a.example", Snippet: "", Domain: "a.example"},
+			},
+		},
+		{
 			name: "alternate snippet markup without result__body",
 			page: link("https://a.example", "A") +
 				link("https://b.example", "B") + `<div class="result__snippet">B only</div>`,
