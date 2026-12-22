@@ -197,5 +197,6 @@ func (c *Classifier) evaluateBaseSignals(input SignalEvaluationInput, signalScop
 	if input.ImageURL != "" || input.Audio != "" {
 		results.PIIContentVerified = false
 	}
+	c.recordSignalErrors(results.SignalErrors)
 	return results
 }

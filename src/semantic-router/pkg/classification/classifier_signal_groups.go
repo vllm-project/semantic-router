@@ -29,7 +29,14 @@ func (c *Classifier) applySignalGroupsForType(
 		if len(members) <= 1 {
 			continue
 		}
+		defaultKey := signalConfidenceKey(signalType, group.Default)
+		_, hadError := results.SignalErrors[defaultKey]
 		result = applySignalGroupToMatches(signalType, group, members, result, confidences, results)
+		if !hadError && group.Default != "" {
+			if reason, failed := results.SignalErrors[defaultKey]; failed {
+				c.recordSignalError(signalType, group.Default, reason)
+			}
+		}
 	}
 
 	return result

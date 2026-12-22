@@ -26,7 +26,7 @@ func (c *Classifier) applyProjections(results *SignalResults) *SignalResults {
 
 	for _, score := range orderedScores {
 		if projectionScoreHasFailedInput(score, results) {
-			recordProjectionFailure(score.Name, mappingBySource[score.Name], results)
+			c.recordProjectionFailure(score.Name, mappingBySource[score.Name], results)
 			continue
 		}
 		results.ProjectionScores[score.Name] = projectionScoreValue(score, results)
@@ -43,16 +43,23 @@ func (c *Classifier) applyProjections(results *SignalResults) *SignalResults {
 
 // Unknown inputs cannot become numeric zeros: doing so could turn an unavailable
 // risk detector into a low-risk band before the decision's on_unknown policy runs.
-func recordProjectionFailure(name string, mappings []config.ProjectionMapping, results *SignalResults) {
+func (c *Classifier) recordProjectionFailure(name string, mappings []config.ProjectionMapping, results *SignalResults) {
 	if results.SignalErrors == nil {
 		results.SignalErrors = make(map[string]string)
 	}
-	results.SignalErrors[signalConfidenceKey(config.SignalTypeProjection, name)] = "projection_input_failed"
+	scoreKey := signalConfidenceKey(config.SignalTypeProjection, name)
+	if _, exists := results.SignalErrors[scoreKey]; !exists {
+		results.SignalErrors[scoreKey] = "projection_input_failed"
+		c.recordSignalError(config.SignalTypeProjection, name, "projection_input_failed")
+	}
 	delete(results.ProjectionScores, name)
 	for _, mapping := range mappings {
 		for _, output := range mapping.Outputs {
 			key := signalConfidenceKey(config.SignalTypeProjection, output.Name)
-			results.SignalErrors[key] = "projection_input_failed"
+			if _, exists := results.SignalErrors[key]; !exists {
+				results.SignalErrors[key] = "projection_input_failed"
+				c.recordSignalError(config.SignalTypeProjection, output.Name, "projection_input_failed")
+			}
 			delete(results.SignalConfidences, key)
 		}
 	}
