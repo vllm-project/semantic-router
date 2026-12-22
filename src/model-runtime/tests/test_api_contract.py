@@ -114,6 +114,7 @@ def test_the_card_reports_the_configured_engine_arguments(qwen3_package):
             "max_model_len": None,
             "layer_yield_tokens": 0,
             "batch_invariant": False,
+            "merge_lora": [],
         }
         body = {
             "state": STATE,
@@ -580,6 +581,7 @@ def test_models_health_metrics_and_openapi(client):
         "max_model_len": None,
         "layer_yield_tokens": 0,
         "batch_invariant": False,
+        "merge_lora": [],
     }
     assert card["numerics"] == "approximate" and "profile" not in card
     assert card["limits"]["max_options"] == 255 and card["limits"]["max_levels"] == 10

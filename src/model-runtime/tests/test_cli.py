@@ -105,6 +105,15 @@ def test_removed_flags_name_their_replacements(capsys, argv, message):
     assert exit_.value.code == 2 and message in capsys.readouterr().err
 
 
+def test_merge_lora_names_adapter_networks():
+    argv = ["serve", "m", "--merge-lora", "router,span"]
+    config = config_from_args(build_parser().parse_args(argv))
+    assert config.engine_args.merge_lora == ("router", "span")
+    assert EngineArgs(merge_lora=["router"]).describe(False)["merge_lora"] == ["router"]
+    with pytest.raises(ValueError, match="merge_lora must be a list of adapter names"):
+        EngineArgs(merge_lora="router")
+
+
 @pytest.mark.parametrize(
     "argv, message",
     [
@@ -123,6 +132,10 @@ def test_removed_flags_name_their_replacements(capsys, argv, message):
         (
             ["--batch-invariant", "--dtype", "float32"],
             "--batch-invariant runs at dtype auto only",
+        ),
+        (
+            ["--merge-lora", "router", "--dtype", "bfloat16"],
+            "--merge-lora runs at dtype auto or float32 only",
         ),
     ],
 )

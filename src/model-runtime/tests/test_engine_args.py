@@ -287,6 +287,7 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(
             "max_model_len": None,
             "layer_yield_tokens": 2048,
             "batch_invariant": False,
+            "merge_lora": [],
         }
     finally:
         runtime.stop()
