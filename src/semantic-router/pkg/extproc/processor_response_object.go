@@ -23,7 +23,8 @@ func requiresClientResponseRewrite(ctx *RequestContext) bool {
 	if ctx == nil {
 		return false
 	}
-	return ctx.TargetFormat != "" && ctx.TargetFormat != ctx.SourceFormat ||
+	return ctx.LooperStreamingActive ||
+		ctx.TargetFormat != "" && ctx.TargetFormat != ctx.SourceFormat ||
 		responseObjectPublicID(ctx) != ""
 }
 

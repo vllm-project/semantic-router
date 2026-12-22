@@ -76,7 +76,7 @@ func testLooperReMoMStreamingNativeFinal(
 		return err
 	}
 	wantUsage := true
-	summary, err := decodeLooperChatSSE(capture, looperStreamPublicEntrypointModel, &wantUsage)
+	summary, err := decodeLooperChatSSE(capture, looperFusionJudgeModel, &wantUsage)
 	if err != nil {
 		return fmt.Errorf("ReMoM SSE contract: %w", err)
 	}
@@ -125,6 +125,13 @@ func testLooperReMoMStreamingNativeFinal(
 	if err = json.Unmarshal([]byte(record.ResponseBody), &replayBody); err != nil {
 		return fmt.Errorf("decode ReMoM replay body: %w", err)
 	}
+	var replayModel string
+	if err = json.Unmarshal(replayBody["model"], &replayModel); err != nil {
+		return fmt.Errorf("decode ReMoM replay response model: %w", err)
+	}
+	if replayModel != looperFusionJudgeModel {
+		return fmt.Errorf("ReMoM replay response model = %q, want %q", replayModel, looperFusionJudgeModel)
+	}
 	var rounds []json.RawMessage
 	if raw := replayBody["reasoning_mom_responses"]; len(raw) == 0 || json.Unmarshal(raw, &rounds) != nil || len(rounds) != 1 {
 		return fmt.Errorf("ReMoM replay body missing one reasoning_mom_responses round: %s", truncateString(record.ResponseBody, 500))
@@ -140,7 +147,7 @@ func testLooperReMoMStreamingNativeFinal(
 	if err = assertLooperSSEHeaders(buffered, "looper_remom_output_contract_decision", looperFusionJudgeModel); err != nil {
 		return err
 	}
-	bufferedSummary, err := decodeLooperChatSSE(buffered, "", nil)
+	bufferedSummary, err := decodeLooperChatSSE(buffered, looperFusionJudgeModel, nil)
 	if err != nil {
 		return err
 	}
@@ -208,7 +215,7 @@ func testLooperReMoMStreamingCancellation(
 	}
 	var firstChunk looperChatStreamChunk
 	firstData := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(firstLine), "data:"))
-	if err = json.Unmarshal([]byte(firstData), &firstChunk); err != nil || firstChunk.Model != looperStreamPublicEntrypointModel {
+	if err = json.Unmarshal([]byte(firstData), &firstChunk); err != nil || firstChunk.Model != looperFusionJudgeModel {
 		return fmt.Errorf("invalid first held ReMoM chunk: %s", firstData)
 	}
 	if state, stateErr := heldStreamState(ctx, backend, sessionID, ""); stateErr != nil {
@@ -244,7 +251,7 @@ func testLooperReMoMStreamingCancellation(
 		return fmt.Errorf("follow-up ReMoM stream failed: %w", err)
 	}
 	omitUsage := false
-	summary, err := decodeLooperChatSSE(followUp, looperStreamPublicEntrypointModel, &omitUsage)
+	summary, err := decodeLooperChatSSE(followUp, looperFusionJudgeModel, &omitUsage)
 	if err != nil {
 		return fmt.Errorf("decode follow-up ReMoM stream: %w", err)
 	}

@@ -47,6 +47,34 @@ func TestBackendReplyNamesTheModelTheBackendReports(t *testing.T) {
 	})
 }
 
+func TestLooperStreamNamesTheLogicalSelectedModel(t *testing.T) {
+	forEachExtProcMatrixPair(t, func(t *testing.T, client, backend llmprotocol.WireFormat) {
+		router, model := routingTestRouterForFormat(backend)
+		request := testNeutralRequest(model, "hello")
+		request.Stream = true
+		ctx := routingTestContext(client, request)
+		ctx.ExpectStreamingResponse = true
+		if _, err := router.prepareProviderDispatch(request, model, "", false, ctx); err != nil {
+			t.Fatal(err)
+		}
+		ctx.LooperStreamingActive = true
+		ctx.LooperTargetModel = model
+		ctx.RequestModel = model
+
+		streamed := extProcStreamFixture(backend)
+		if mutation := router.handleSemanticStreamingResponseBody(streamed, true, ctx).
+			GetResponseBody().GetResponse().GetBodyMutation(); mutation != nil {
+			streamed = mutation.GetBody()
+		}
+		if !bytes.Contains(streamed, []byte(model)) || bytes.Contains(streamed, []byte("source-model")) || bytes.Contains(streamed, []byte("provider-model")) {
+			t.Errorf("Looper stream does not name only logical model %q:\n%s", model, streamed)
+		}
+		if ctx.SemanticResponse == nil || ctx.SemanticResponse.Model != model {
+			t.Errorf("reconstructed Looper stream names %+v, want %q", ctx.SemanticResponse, model)
+		}
+	})
+}
+
 func assertNamesOnlyBackendModel(t *testing.T, path string, body []byte) {
 	t.Helper()
 	if !bytes.Contains(body, []byte("source-model")) || bytes.Contains(body, []byte("provider-model")) || bytes.Contains(body, []byte("target-")) {

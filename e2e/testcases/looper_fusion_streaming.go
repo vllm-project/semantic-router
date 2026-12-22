@@ -87,7 +87,7 @@ func testLooperFusionStreamingPacedTTFT(
 	}
 
 	omitUsage := false
-	summary, err := decodeLooperChatSSE(capture, looperStreamPublicEntrypointModel, &omitUsage)
+	summary, err := decodeLooperChatSSE(capture, looperFusionJudgeModel, &omitUsage)
 	if err != nil {
 		return fmt.Errorf("paced fusion stream invalid: %w", err)
 	}
@@ -164,7 +164,7 @@ func testLooperFusionStreamingPublicContract(
 		return err
 	}
 	omitUsage := false
-	omitSummary, err := decodeLooperChatSSE(omitCapture, looperStreamPublicEntrypointModel, &omitUsage)
+	omitSummary, err := decodeLooperChatSSE(omitCapture, looperFusionJudgeModel, &omitUsage)
 	if err != nil {
 		return fmt.Errorf("usage-omitted SSE contract: %w", err)
 	}
@@ -194,7 +194,7 @@ func testLooperFusionStreamingPublicContract(
 		return err
 	}
 	wantUsage := true
-	optInSummary, err := decodeLooperChatSSE(optInCapture, looperStreamPublicEntrypointModel, &wantUsage)
+	optInSummary, err := decodeLooperChatSSE(optInCapture, looperFusionJudgeModel, &wantUsage)
 	if err != nil {
 		return fmt.Errorf("usage-opt-in SSE contract: %w", err)
 	}
@@ -233,7 +233,7 @@ func testLooperFusionStreamingPublicContract(
 	if err = assertLooperSSEHeaders(toolCapture, "looper_fusion_none_decision", looperFusionJudgeModel); err != nil {
 		return err
 	}
-	toolSummary, err := decodeLooperChatSSE(toolCapture, looperStreamPublicEntrypointModel, &omitUsage)
+	toolSummary, err := decodeLooperChatSSE(toolCapture, looperFusionJudgeModel, &omitUsage)
 	if err != nil {
 		return fmt.Errorf("tool-call SSE contract: %w", err)
 	}
@@ -313,7 +313,7 @@ func testLooperFusionStreamingReplayAccounting(
 	}
 
 	omitUsage := false
-	traceSummary, err := decodeLooperChatSSE(traceCapture, looperStreamPublicEntrypointModel, &omitUsage)
+	traceSummary, err := decodeLooperChatSSE(traceCapture, looperFusionJudgeModel, &omitUsage)
 	if err != nil {
 		return fmt.Errorf("traced fusion SSE parse: %w", err)
 	}
@@ -346,6 +346,15 @@ func testLooperFusionStreamingReplayAccounting(
 		return fmt.Errorf("replay snapshot did not restore fusion execution trace: %w (body: %s)",
 			err, truncateString(record.ResponseBody, 500))
 	}
+	var replayResponse struct {
+		Model string `json:"model"`
+	}
+	if err = json.Unmarshal([]byte(record.ResponseBody), &replayResponse); err != nil {
+		return fmt.Errorf("decode replay response model: %w", err)
+	}
+	if replayResponse.Model != looperFusionJudgeModel {
+		return fmt.Errorf("replay response model = %q, want %q", replayResponse.Model, looperFusionJudgeModel)
+	}
 
 	// Case B: Separate analysis mode (panel-valid: 11+3=14 + judge analysis: 17+5=22 + judge synthesis: 17+5=22 => 45+13=58, iterations=3).
 	separateCapture, err := captureLooperChatStream(ctx, gateway, looperFusionSeparateProbeKeyword, nil, "")
@@ -358,7 +367,7 @@ func testLooperFusionStreamingReplayAccounting(
 	if gotIter := traceParam(separateCapture.Headers, "looper", "iterations"); gotIter != "3" {
 		return fmt.Errorf("separate-mode x-vsr-trace iterations = %q, want 3", gotIter)
 	}
-	sepSummary, err := decodeLooperChatSSE(separateCapture, looperStreamPublicEntrypointModel, &omitUsage)
+	sepSummary, err := decodeLooperChatSSE(separateCapture, looperFusionJudgeModel, &omitUsage)
 	if err != nil {
 		return fmt.Errorf("separate-mode SSE parse: %w", err)
 	}
@@ -443,7 +452,7 @@ func testLooperStreamingBufferedFallbacks(
 		if hdrErr := assertLooperSSEHeaders(capture, tc.wantDecision, tc.wantModel); hdrErr != nil {
 			return fmt.Errorf("%s: %w", tc.name, hdrErr)
 		}
-		summary, parseErr := decodeLooperChatSSE(capture, "", nil)
+		summary, parseErr := decodeLooperChatSSE(capture, tc.wantModel, nil)
 		if parseErr != nil {
 			return fmt.Errorf("%s buffered SSE fallback: %w", tc.name, parseErr)
 		}
@@ -551,8 +560,8 @@ func testLooperFusionStreamingCancellation(
 	if unmarshalErr := json.Unmarshal([]byte(firstData), &firstChunk); unmarshalErr != nil {
 		return fmt.Errorf("decode first held synthesis chunk: %w (%s)", unmarshalErr, firstData)
 	}
-	if firstChunk.Model != looperStreamPublicEntrypointModel {
-		return fmt.Errorf("first held synthesis chunk model = %q, want %q", firstChunk.Model, looperStreamPublicEntrypointModel)
+	if firstChunk.Model != looperFusionJudgeModel {
+		return fmt.Errorf("first held synthesis chunk model = %q, want %q", firstChunk.Model, looperFusionJudgeModel)
 	}
 
 	state, err := heldStreamState(ctx, backend, sessionID, "")
@@ -610,7 +619,7 @@ func testLooperFusionStreamingCancellation(
 		return fmt.Errorf("follow-up fusion stream after cancellation failed: %w", err)
 	}
 	omitUsage := false
-	followSummary, err := decodeLooperChatSSE(followUp, looperStreamPublicEntrypointModel, &omitUsage)
+	followSummary, err := decodeLooperChatSSE(followUp, looperFusionJudgeModel, &omitUsage)
 	if err != nil {
 		return fmt.Errorf("follow-up fusion stream parse: %w", err)
 	}

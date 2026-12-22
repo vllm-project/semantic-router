@@ -766,6 +766,19 @@ func (engine *StreamEngine) HasPendingContent() bool {
 	return ok && decoder.hasPendingContent()
 }
 
+// ObservedProviderModel returns the model identity decoded from the provider's
+// wire stream. It remains distinct from the public model projected onto events.
+func (engine *StreamEngine) ObservedProviderModel() string {
+	if engine == nil || engine.decoder == nil {
+		return ""
+	}
+	decoder, ok := engine.decoder.(interface{ observedProviderModel() string })
+	if !ok {
+		return ""
+	}
+	return decoder.observedProviderModel()
+}
+
 func (engine *StreamEngine) validatePushState() error {
 	if engine == nil || engine.decoder == nil || engine.encoder == nil {
 		return fmt.Errorf("stream codec engine is unavailable")

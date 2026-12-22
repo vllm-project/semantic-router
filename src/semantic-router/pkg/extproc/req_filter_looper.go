@@ -408,7 +408,10 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 	reqCtx.LooperIterations = dispatchedIterations
 	reqCtx.ResponsePath = headers.ResponsePathLooper
 	reqCtx.VSRSelectedModel = targetModel
-	reqCtx.RequestModel = originalModel // Preserve client's original requested model for rewrite & accounting
+	// A Looper answer names the logical model that produced it, independent of
+	// whether its final stage is buffered or streamed. originalModel remains
+	// separate in Router Replay as the entrypoint the client requested.
+	reqCtx.RequestModel = targetModel
 	reqCtx.VSRSelectionMethod = decision.Algorithm.Type
 
 	finalizeLooperQuorumOutcome(reqCtx, plan.QuorumOutcome, decision, true)

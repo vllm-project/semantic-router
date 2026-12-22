@@ -253,6 +253,21 @@ func TestLooperNativeStreamRetainsStrictInputAndFinalLimits(t *testing.T) {
 	}
 }
 
+func TestLooperNativeStreamNamesItsLogicalSelectedModel(t *testing.T) {
+	const snapshot = `{"id":"c1","object":"chat.completion","created":1,"model":"provider/judge-v2","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`
+	const stream = "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"provider/judge-v2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+	response := &looper.Response{
+		Body: []byte(stream), BufferedBody: []byte(snapshot),
+		Model: "judge", ContentType: "text/event-stream",
+	}
+
+	_, semantic, body, err := (&OpenAIRouter{}).prepareLooperResponse(response, &RequestContext{})
+	require.NoError(t, err)
+	require.Equal(t, "judge", semantic.Model)
+	require.Contains(t, string(body), `"model":"judge"`)
+	require.NotContains(t, string(body), "provider/judge-v2")
+}
+
 func TestLooperOmissionWarningRemainsVisibleAndBounded(t *testing.T) {
 	response := tracedLooperFixture(t, false, false)
 	ctx := &RequestContext{SourceFormat: llmprotocol.OpenAIResponsesV1}

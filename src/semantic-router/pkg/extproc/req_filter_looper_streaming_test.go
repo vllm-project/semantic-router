@@ -201,7 +201,7 @@ func TestLooperStreamingDispatch_NativeContinue(t *testing.T) {
 			require.True(t, reqCtx.LooperStreamingActive)
 			require.Equal(t, "judge", reqCtx.VSRSelectedModel)
 			require.Equal(t, "judge", reqCtx.LooperTargetModel)
-			require.Equal(t, "router-entrypoint", reqCtx.RequestModel)
+			require.Equal(t, "judge", reqCtx.RequestModel)
 			require.Equal(t, int64(20), reqCtx.LooperIntermediateUsage.PromptTokens) // 2 panel models * 10
 			require.Equal(t, int64(10), reqCtx.LooperIntermediateUsage.CompletionTokens)
 			require.Equal(t, int64(30), reqCtx.LooperIntermediateUsage.TotalTokens)
@@ -594,7 +594,7 @@ recipes:
 
 	// Client stream gets virtualized public model and stripped forced usage frame
 	renderedSSE := clientVisibleSSE.String()
-	require.Contains(t, renderedSSE, `"model":"router-entrypoint"`)
+	require.Contains(t, renderedSSE, `"model":"judge"`)
 	require.Contains(t, renderedSSE, `"Raft and "`)
 	require.Contains(t, renderedSSE, `"Paxos converge."`)
 	require.Contains(t, renderedSSE, `"finish_reason":"stop"`)
@@ -623,6 +623,7 @@ recipes:
 	require.Nil(t, record.CostSavings)
 	var replayBody map[string]interface{}
 	require.NoError(t, json.Unmarshal([]byte(record.ResponseBody), &replayBody))
+	require.Equal(t, "judge", replayBody["model"])
 	require.Contains(t, replayBody, "choices")
 	require.Contains(t, replayBody, "fusion")
 }
@@ -1477,7 +1478,7 @@ func TestLooperStreamingPipeline_ClientIncludeUsagePreservesSynthesisUsageFrame(
 	require.Equal(t, ext_proc.CommonResponse_CONTINUE, reqResp.GetRequestBody().GetResponse().GetStatus())
 	require.True(t, streamUsageRequestedByClient(reqCtx))
 	require.True(t, reqCtx.LooperStreamingActive)
-	require.Equal(t, "router-entrypoint", reqCtx.RequestModel)
+	require.Equal(t, "judge", reqCtx.RequestModel)
 	require.Equal(t, llmprotocol.OpenAIChatV1, reqCtx.TargetFormat)
 
 	_, err = router.handleResponseHeaders(&ext_proc.ProcessingRequest_ResponseHeaders{
@@ -1491,7 +1492,7 @@ func TestLooperStreamingPipeline_ClientIncludeUsagePreservesSynthesisUsageFrame(
 		},
 	}, reqCtx)
 	require.NoError(t, err)
-	require.Equal(t, "router-entrypoint", reqCtx.RequestModel)
+	require.Equal(t, "judge", reqCtx.RequestModel)
 	require.True(t, reqCtx.IsStreamingResponse)
 
 	sseChunks := []string{
@@ -1518,7 +1519,7 @@ func TestLooperStreamingPipeline_ClientIncludeUsagePreservesSynthesisUsageFrame(
 	rendered := clientVisibleSSE.String()
 	// Client explicitly asked for include_usage: synthesis usage frame must be preserved
 	// (with rewritten public model), while Router accounting accumulates Panel+Synthesis.
-	require.Contains(t, rendered, `"model":"router-entrypoint"`)
+	require.Contains(t, rendered, `"model":"judge"`)
 	require.Contains(t, rendered, `"Paxos answer"`)
 	require.Contains(t, rendered, `"prompt_tokens":17`)
 	require.Contains(t, rendered, `"completion_tokens":6`)
@@ -1550,7 +1551,7 @@ func TestLooperStreamingSSE_ToolCallsDeltaAbortAndMidStreamError(t *testing.T) {
 			LooperStreamingActive:    true,
 			LooperTargetModel:        "judge",
 			VSRSelectedModel:         "judge",
-			RequestModel:             "router-entrypoint",
+			RequestModel:             "judge",
 			RouterReplayRecorder:     recorder,
 			RouterReplayPluginConfig: &replayConfig,
 			LooperIntermediateUsage: looper.TokenUsage{
@@ -1616,7 +1617,7 @@ func TestLooperStreamingSSE_ToolCallsDeltaAbortAndMidStreamError(t *testing.T) {
 			LooperStreamingActive:    true,
 			LooperTargetModel:        "judge",
 			VSRSelectedModel:         "judge",
-			RequestModel:             "router-entrypoint",
+			RequestModel:             "judge",
 			RouterReplayRecorder:     recorder,
 			RouterReplayPluginConfig: &replayConfig,
 			LooperIntermediateUsage: looper.TokenUsage{
