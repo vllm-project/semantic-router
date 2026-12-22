@@ -1,13 +1,13 @@
 # How Cursor's terminal agent connects to a Router: the local build, cursor-agent-local, in its authless mode, from a shell file, on Chat Completions, with no Cursor sign-in. See recipes/SCHEMA.md.
 schema: vllm-sr/harness/v1
 id: cursor
-router_id: null
+router_id: cursor
 title: Cursor CLI
 vendor: Cursor
 homepage: https://cursor.com/cli
 protocol: chat
 identity: >-
-  Its chat in x-agent-id. Known by its User-Agent, Cursor-CLI/<version>. The Router does not read it yet.
+  Its chat in x-agent-id, its subagents' calls included. Known by its User-Agent, Cursor-CLI/<version>.
 connect:
   command: vllm-sr connect cursor --check
   undo: vllm-sr connect cursor --undo
@@ -50,23 +50,31 @@ support:
         docs: https://vllm-sr.ai/docs/installation/agent-harness#cursor-cli
         versions: [Cursor CLI 2026.12.15]
     identity:
-      status: open
-      note: the Router does not name Cursor CLI or read its session header yet.
+      status: done
+      note: "Its User-Agent, Cursor-CLI/<version>, under the cursor harness."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_copilot_identity_test.go::TestCursorCLIIsCursorAndNamesItsChat
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [Cursor CLI 2026.12.15]
     session:
-      status: open
-      note: the Router does not name Cursor CLI or read its session header yet.
+      status: done
+      note: "Its x-agent-id, read for Cursor CLI only."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_copilot_identity_test.go::TestCursorCLIIsCursorAndNamesItsChat
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [Cursor CLI 2026.12.15]
     subagents:
       status: open
-      note: the Router does not name Cursor CLI or read its session header yet.
+      note: its subagents send the same x-agent-id, so the Router holds them with the main agent.
     housekeeping:
       status: open
-      note: the Router does not name Cursor CLI or read its session header yet.
+      note: needs a recorded session, which this harness has none of yet.
     harness-turns:
       status: open
-      note: the Router does not name Cursor CLI or read its session header yet.
+      note: needs a recorded session, which this harness has none of yet.
     compaction:
       status: open
-      note: the Router does not name Cursor CLI or read its session header yet.
+      note: Cursor CLI marks no compaction request.
     api:
       status: done
       note: connect's probes speak Chat Completions through the gateway, a basic reply then a streamed tool loop with its tool result. The Router translates Chat Completions to Responses and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go).
