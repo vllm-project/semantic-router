@@ -23,12 +23,13 @@ Every report shows:
 Missing metrics stay null. Failed and partial runs stay visible, and don't
 qualify as completed evaluations.
 
-An explicitly incomplete `model_usage` receipt with no call entries in
-`x-vsr-trace` means that accounting is unknown, not that no inference occurred.
-Usage, cost and inference count remain null, even if the trace also declares
-`inference_calls=1`. Capability-only runs can still grade a complete answer;
-priced calls and explicit inference bounds fail when the required evidence is
-unknown.
+An explicitly incomplete `model_usage` receipt in `x-vsr-trace` means that
+accounting is unknown. Usage, cost and inference count remain null, and any
+listed calls are kept only as a partial trace. An incomplete receipt without
+call entries doesn't mean that no inference occurred, even if the trace also
+declares `inference_calls=1`. Capability-only runs can still grade a complete
+answer; priced calls and explicit inference bounds fail when the required
+evidence is unknown.
 
 ### Reconcile usage after a live run
 

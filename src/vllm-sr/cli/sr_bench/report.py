@@ -153,7 +153,11 @@ def continuity(
         if len(requests) < MIN_CONTINUITY_REQUESTS:
             continue
         # One request with several inference calls hides its own model sequence.
-        if any((c.get("inference_call_count") or 0) > 1 for c in requests):
+        # An incomplete trace has no count, but its listed calls are a lower bound.
+        if any(
+            (c.get("inference_call_count") or len(c.get("model_usage") or ())) > 1
+            for c in requests
+        ):
             multi_inference += 1
             continue
         known_requests = []

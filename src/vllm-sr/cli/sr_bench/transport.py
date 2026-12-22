@@ -282,7 +282,8 @@ def mom_usage(
             "usage": usage,
             "cost_usd": cost,
             "model_usage": breakdown,
-            "inference_call_count": len(calls),
+            # An incomplete trace can omit calls, so its length is not a count.
+            "inference_call_count": len(calls) if receipt["complete"] else None,
             "usage_complete": complete,
             "cache_read_reported": None,
             "cache_write_reported": None,
