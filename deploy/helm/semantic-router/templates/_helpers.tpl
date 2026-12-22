@@ -430,6 +430,19 @@ Resolve Response API Milvus address for dependency-based deployments.
 {{- end }}
 
 {{/*
+Resolve an alert threshold. A threshold set to 0 is kept: Sprig's `default`
+treats 0 as empty and would replace it with the chart default.
+*/}}
+{{- define "semantic-router.alertThreshold" -}}
+{{- $value := get .thresholds .key -}}
+{{- if or (not (hasKey .thresholds .key)) (kindIs "invalid" $value) -}}
+{{- .default -}}
+{{- else -}}
+{{- $value -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 The Dashboard and Grafana can query the same Prometheus Service from different namespaces.
 */}}
 {{- define "semantic-router.prometheus.url" -}}

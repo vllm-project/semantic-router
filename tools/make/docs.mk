@@ -83,6 +83,10 @@ docs-lint-fix: ## Fix lint issues in documentation website source files
 	@$(LOG_TARGET)
 	cd website && npm run lint:fix
 
+.PHONY: docs-content-lint
+docs-content-lint: ## Lint docs pages: length, agent-note smells, frontmatter, headings, orphans and links (DOCS_LINT_BASE_REF=origin/main also rejects new allowlist entries)
+	@$(DOCS_PYTHON) tools/docs/lint_docs.py $(if $(DOCS_LINT_BASE_REF),--base-ref "$(DOCS_LINT_BASE_REF)")
+
 docs-config: ## Generate the configuration capability catalog
 	@$(LOG_TARGET)
 	cd website && npm run config:generate
