@@ -683,9 +683,11 @@ recipes:
 - **Before the client receives any of it,** a refusal is asked once of the
   decision's candidate from another vendor, nearest in rung to the model
   that refused, and the client gets that answer: a buffered reply, and in
-  standalone mode a stream that ends refused before its answer starts. The
-  request's history goes to that model as to any other, so thinking another
-  vendor's model signed is projected as for a fallback.
+  standalone mode a stream that ends refused before its answer starts. A
+  fallback candidate's buffered refusal is asked again too, but never of a
+  candidate the request already tried. The request's history goes to that
+  model as to any other, so thinking another vendor's model signed is
+  projected as for a fallback.
 - **An answer starts with its reasoning.** Until then the client receives
   nothing, so the Router waits no longer than the model's first thinking block
   or reasoning item, even one whose text the provider leaves out.
@@ -707,7 +709,8 @@ recipes:
 
 A model's vendor is its card's publisher, else the backend its requests
 reach. Behind Envoy a stream's refusal is recorded and, after its answer
-started, switches the next turn, but is not asked again.
+started, switches the next turn, but is not asked again. The Router buffers
+the fallback attempts it makes there itself, so a refusal of one of them is.
 
 ### Carry client headers on a fallback attempt
 

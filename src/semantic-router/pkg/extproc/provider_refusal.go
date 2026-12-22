@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -149,7 +150,8 @@ func (r *OpenAIRouter) modelVendor(ctx *RequestContext, model string) string {
 
 // otherVendorCandidate is the request's eligible candidate from a vendor
 // other than vendor nearest in rung to the selected candidate, the first of
-// the decision's order among those as near; nil when it has none.
+// the decision's order among those as near; nil when it has none. It passes
+// over the candidates the request's fallback already tried.
 func (r *OpenAIRouter) otherVendorCandidate(ctx *RequestContext, vendor string) *config.ModelRef {
 	refs, rung := ctx.VSREligibleModelRefs, 0
 	if selected := ctx.VSRSelectedCandidate; selected != nil {
@@ -161,6 +163,9 @@ func (r *OpenAIRouter) otherVendorCandidate(ctx *RequestContext, vendor string) 
 	for index := range refs {
 		ref := &refs[index]
 		if refVendor := r.candidateVendor(ctx, *ref); refVendor == "" || refVendor == vendor {
+			continue
+		}
+		if ctx.FallbackRecord != nil && slices.Contains(ctx.FallbackRecord.VisitedModels, candidateModelIdentity(*ref)) {
 			continue
 		}
 		if nearest == nil || abs(ref.Rung-rung) < abs(nearest.Rung-rung) {
@@ -221,6 +226,53 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 	}
 	refusal.settle(ctx, refusalRetried)
 	return answer
+}
+
+// retryRefusedCandidate is retryRefusedAnswer for a candidate the
+// response-phase fallback asked, whose reply is buffered and has not reached
+// the client. outcome is the refused call's, and before is the dispatch state
+// the retry starts from, as every candidate of the chain does.
+func (r *OpenAIRouter) retryRefusedCandidate(
+	callCtx context.Context, ctx *RequestContext, orch *fallback.Orchestrator, response *llmprotocol.Response,
+	outcome fallback.AttemptOutcome, commit fallback.CommitState, before dispatchState,
+) (*ext_proc.ProcessingResponse, fallback.EvaluationResult) {
+	if ctx.providerRefusal != nil || ctx.LooperRequest || ctx.Hop != nil || !responseRefused(response) {
+		return nil, fallback.EvaluationResult{}
+	}
+	refusal := r.noteProviderRefusal(ctx, outcome.Model, false, false)
+	if onRefusal(ctx) != config.OnRefusalSwitchVendor {
+		refusal.settle(ctx, refusalPassed)
+		return nil, fallback.EvaluationResult{}
+	}
+	candidate := r.otherVendorCandidate(ctx, refusal.vendor)
+	if candidate == nil {
+		refusal.settle(ctx, refusalNoOtherVendor)
+		return nil, fallback.EvaluationResult{}
+	}
+	// The candidate's backend answered, so its circuit breaker counts a
+	// success; the audit keeps the call as refused.
+	record := ctx.FallbackRecord
+	refused := len(record.Attempts)
+	orch.EvaluateAttempt(callCtx, record, outcome, commit)
+	record.Attempts[refused].ErrorMessage, record.Attempts[refused].Discarded = refusedAttemptMessage, true
+
+	rateLimit, diagnostics := ctx.RateLimitCtx, slices.Clone(ctx.ProtocolDiagnostics)
+	ctx.RateLimitCtx, ctx.ProtocolDiagnostics = before.rateLimit, before.diagnostics
+	refusal.outcome = refusalRetried
+	answer, evaluation, err := r.executeFallbackCandidate(callCtx, candidate, commit, ctx, orch)
+	if err == nil && answer != nil {
+		refusal.settle(ctx, refusalRetried)
+		return answer, evaluation
+	}
+	refusal.settle(ctx, refusalRetryFailed)
+	ctx.RateLimitCtx, ctx.ProtocolDiagnostics = rateLimit, diagnostics
+	// The client gets the refusal after all, so the caller records its call
+	// as the one that served, after the failed retry.
+	record.Attempts = slices.Delete(record.Attempts, refused, refused+1)
+	for index := range record.Attempts[refused:] {
+		record.Attempts[refused+index].AttemptID = ""
+	}
+	return nil, fallback.EvaluationResult{}
 }
 
 // noteStreamedRefusal records a streamed answer the provider refused, once

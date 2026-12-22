@@ -493,6 +493,12 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		candidateResponse = protocolcodec.AnthropicReplyIdentifiers(dispatch.targetFormat, candidateResponse)
 	}
 
+	before := dispatchState{rateLimit: origRateLimitCtx, diagnostics: origDiags}
+	if retried, evalResult := r.retryRefusedCandidate(callCtx, ctx, orch, &candidateResponse, attemptOutcome, commit, before); retried != nil {
+		candidateSucceeded = true
+		return retried, evalResult, nil
+	}
+
 	var responseBody []byte
 	var streamDiags []llmprotocol.Diagnostic
 	contentType := "application/json"
