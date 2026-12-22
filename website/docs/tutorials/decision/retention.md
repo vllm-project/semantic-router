@@ -1,3 +1,8 @@
+---
+title: Retention
+description: A decision's retention attribute adds bounded state-handling instructions to the decision.
+---
+
 # Retention
 
 ## Overview

@@ -77,7 +77,7 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 
-	if requeue, progressErr := r.ensureInitialProgressingStatus(ctx, req, semanticrouter, logger); requeue || progressErr != nil {
+	if requeue, progressErr := r.ensureInitialProgressingStatus(ctx, req, semanticrouter); requeue || progressErr != nil {
 		if progressErr != nil {
 			return ctrl.Result{}, progressErr
 		}
@@ -93,6 +93,7 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	if err := r.updateStatus(ctx, semanticrouter, baseSR); err != nil {
 		logger.Error(err, "Failed to update SemanticRouter status, will retry on next reconcile")
+		return ctrl.Result{}, fmt.Errorf("update SemanticRouter status: %w", err)
 	}
 
 	return ctrl.Result{RequeueAfter: retryAfter}, nil

@@ -283,7 +283,7 @@ def fault_summary(
                 (c.get("target_id") for c in subject_calls if c.get("target_id")),
                 None,
             )
-        all_executions = [(tid, cid) for cid in planned_case_ids]
+        all_executions = [(tid, cid) for cid in sorted(planned_case_ids)]
     else:
         seen = set()
         all_executions = []
