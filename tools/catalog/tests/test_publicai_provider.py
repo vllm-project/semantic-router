@@ -64,9 +64,7 @@ class PublicAIProviderTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(entry["verification"]["status"], "claimed")
-                self.assertEqual(
-                    str(entry["verification"]["verified_at"]), verified_at
-                )
+                self.assertEqual(str(entry["verification"]["verified_at"]), verified_at)
                 self.assertEqual(
                     entry["verification"]["source"],
                     "https://platform.publicai.co/models",
