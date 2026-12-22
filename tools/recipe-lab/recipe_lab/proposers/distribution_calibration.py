@@ -39,6 +39,8 @@ from recipe_lab.proposers import rule_threshold
 from recipe_lab.report.diagnose import DIAGNOSIS_KIND, percentile
 
 _ANCHOR_SAFE = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+_LABELLED_KEY_PARTS = 3
+_LABELLED_KEY_SEPARATORS = 2
 
 
 @dataclass(frozen=True)
@@ -96,7 +98,10 @@ def _signal_entry(
         labelled = [
             e
             for e in candidates
-            if len(parts := str(e.get("key") or "").split(":", 2)) == 3
+            if len(
+                parts := str(e.get("key") or "").split(":", _LABELLED_KEY_SEPARATORS)
+            )
+            == _LABELLED_KEY_PARTS
             and parts[1] == signal_name
             and parts[2] == label
         ]
@@ -118,7 +123,7 @@ def _signal_entry(
             return exact[0]
     if len(candidates) == 1:
         key = str(candidates[0].get("key") or "")
-        if key.count(":") < 2:
+        if key.count(":") < _LABELLED_KEY_SEPARATORS:
             return candidates[0]
         raise ContractError(
             f"diagnosis only has per-label distribution {key!r} for signal "

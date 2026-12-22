@@ -646,18 +646,18 @@ def agent_separation(
     agent_rows = [row for row in judged if row.get("agent_id")]
     missing = [row for row in judged if _identity_missing(row)]
     if agent_rows:
-        if any(_protection_identity_hash(row) for row in judged):
-            by_conv: dict[str, list[dict[str, Any]]] = {}
-            for row in judged:
-                by_conv.setdefault(_row_conversation(row), []).append(row)
-            shared_set: set[str] = set()
-            unverifiable_convs: list[str] = []
-            agent_missing = 0
-            for conv, conv_rows in by_conv.items():
-                conv_agents = [row for row in conv_rows if row.get("agent_id")]
-                if not conv_agents:
-                    continue
-                conv_main = [row for row in conv_rows if not row.get("agent_id")]
+        by_conv: dict[str, list[dict[str, Any]]] = {}
+        for row in judged:
+            by_conv.setdefault(_row_conversation(row), []).append(row)
+        shared_set: set[str] = set()
+        unverifiable_convs: list[str] = []
+        agent_missing = 0
+        for conv, conv_rows in by_conv.items():
+            conv_agents = [row for row in conv_rows if row.get("agent_id")]
+            if not conv_agents:
+                continue
+            conv_main = [row for row in conv_rows if not row.get("agent_id")]
+            if any(_protection_identity_hash(row) for row in conv_rows):
                 main_hashes = {
                     h
                     for row in conv_main
@@ -677,71 +677,37 @@ def agent_separation(
                     hash_to_agents.setdefault(h, set()).add(str(row["agent_id"]))
                 if any(len(markers) > 1 for markers in hash_to_agents.values()):
                     shared_set.add(conv)
-            if shared_set or agent_missing:
-                return {
-                    "status": "not_separate",
-                    "agent_requests": len(agent_rows),
-                    "shared_identity_conversations": sorted(shared_set),
-                    "agent_requests_missing_identity": agent_missing,
-                    "reason": (
-                        "agent-marked requests share a protection identity "
-                        f"({len(shared_set)} conversation(s)) or carry none "
-                        f"({agent_missing} request(s))"
-                    ),
-                }
-            if unverifiable_convs:
-                return {
-                    "status": "unverifiable",
-                    "agent_requests": len(agent_rows),
-                    "reason": (
-                        "unmarked sibling requests lack a protection identity "
-                        "hash; cannot verify separation from main traffic"
-                    ),
-                }
-            return {
-                "status": "separate",
-                "agent_requests": len(agent_rows),
-                "reason": "every agent-marked request carries its own protection identity",
-            }
-        identities: dict[str, set[str]] = {}
-        for row in agent_rows:
-            identities.setdefault(_row_conversation(row), set()).add(
-                str(row["agent_id"])
-            )
-        shared = sorted(
-            conversation
-            for conversation, markers in identities.items()
-            if len(markers) > 1
-        )
-        agent_missing = sum(1 for row in agent_rows if _identity_missing(row))
-        if shared or agent_missing:
+            else:
+                if len({str(row["agent_id"]) for row in conv_agents}) > 1:
+                    shared_set.add(conv)
+                agent_missing += sum(1 for row in conv_agents if _identity_missing(row))
+                if conv_main:
+                    unverifiable_convs.append(conv)
+        if shared_set or agent_missing:
             return {
                 "status": "not_separate",
                 "agent_requests": len(agent_rows),
-                "shared_identity_conversations": shared,
+                "shared_identity_conversations": sorted(shared_set),
                 "agent_requests_missing_identity": agent_missing,
                 "reason": (
-                    "agent-marked requests share the main conversation identity "
-                    f"({len(shared)} conversation(s)) or carry none "
+                    "agent-marked requests share a protection identity "
+                    f"({len(shared_set)} conversation(s)) or carry none "
                     f"({agent_missing} request(s))"
                 ),
             }
-        unmarked_convs = {
-            _row_conversation(row) for row in judged if not row.get("agent_id")
-        }
-        if any(conv in unmarked_convs for conv in identities):
+        if unverifiable_convs:
             return {
                 "status": "unverifiable",
                 "agent_requests": len(agent_rows),
                 "reason": (
-                    "agent-marked and unmarked requests share a conversation "
-                    "without memory_key_hash to prove isolation"
+                    "unmarked sibling requests lack a protection identity "
+                    "hash; cannot verify separation from main traffic"
                 ),
             }
         return {
             "status": "separate",
             "agent_requests": len(agent_rows),
-            "reason": "every agent-marked request carries its own identity",
+            "reason": "every agent-marked request carries its own protection identity",
         }
     if missing:
         return {

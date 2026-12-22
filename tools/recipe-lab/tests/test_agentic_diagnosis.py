@@ -248,6 +248,75 @@ def test_go_agent_separation_uses_memory_key_hash_for_main_and_subagents(
     assert agent_separation(records_to_rows(records))["status"] == expected
 
 
+@pytest.mark.parametrize(
+    ("conv_specs", "expected"),
+    [
+        # Unhashed unverifiable conv + unrelated hashed separate conv stays unverifiable.
+        (
+            [
+                ("conv-legacy", None, None),
+                ("conv-legacy", "sub-1", None),
+                ("conv-hashed", None, "mk-main"),
+                ("conv-hashed", "sub-2", "mk-sub"),
+            ],
+            "unverifiable",
+        ),
+        # Unhashed separate conv + unrelated hashed separate conv stays separate.
+        (
+            [
+                ("conv-legacy", "agent-1", None),
+                ("conv-hashed", None, "mk-main"),
+                ("conv-hashed", "sub-2", "mk-sub"),
+            ],
+            "separate",
+        ),
+        # Proven hash sharing in another conv still dominates unverifiable.
+        (
+            [
+                ("conv-legacy", None, None),
+                ("conv-legacy", "sub-1", None),
+                ("conv-hashed", None, "mk-shared"),
+                ("conv-hashed", "sub-2", "mk-shared"),
+            ],
+            "not_separate",
+        ),
+        # Proven legacy marker collision still dominates hashed separate conv.
+        (
+            [
+                ("conv-legacy", "sub-1", None),
+                ("conv-legacy", "sub-2", None),
+                ("conv-hashed", None, "mk-main"),
+                ("conv-hashed", "sub-3", "mk-sub"),
+            ],
+            "not_separate",
+        ),
+    ],
+)
+def test_agent_separation_evaluates_hash_evidence_per_conversation(
+    conv_specs, expected
+):
+    records = [
+        {
+            "request_id": f"r{i}",
+            "conversation_id": conv,
+            "session_id": conv,
+            "turn_index": i,
+            "agent": {
+                "harness": "claude_code",
+                **({"id": agent_id} if agent_id else {}),
+            },
+            "session_policy": {
+                "identity": {
+                    "conversation": {"status": "present"},
+                    **({"memory_key_hash": mk} if mk else {}),
+                }
+            },
+        }
+        for i, (conv, agent_id, mk) in enumerate(conv_specs)
+    ]
+    assert agent_separation(records_to_rows(records))["status"] == expected
+
+
 # ---- the client manifest join (Z9) ----
 
 
