@@ -224,7 +224,12 @@ class ObservabilityNamespaceTest(unittest.TestCase):
                         "fullnameOverride": "graphs",
                         "service": {"port": 3001},
                     },
-                    "jaeger": {"fullnameOverride": "traces"},
+                    "jaeger": {
+                        "fullnameOverride": "traces",
+                        "jaeger": {
+                            "oAuthSidecar": {"enabled": True, "containerPort": 14180}
+                        },
+                    },
                 },
             ),
         ):
@@ -260,6 +265,11 @@ class ObservabilityNamespaceTest(unittest.TestCase):
                 source = yaml.safe_load(
                     datasource["data"]["prometheus-datasource.yaml"]
                 )
+                proxy = (
+                    overrides.get("jaeger", {})
+                    .get("jaeger", {})
+                    .get("oAuthSidecar", {})
+                )
                 for caller, target, app, port_name in (
                     (dashboard, urls["TARGET_PROMETHEUS_URL"], "prometheus", "http"),
                     (dashboard, urls["TARGET_GRAFANA_URL"], "grafana", "service"),
@@ -274,12 +284,14 @@ class ObservabilityNamespaceTest(unittest.TestCase):
                         if service_ns != caller["metadata"]["namespace"]:
                             host = f"{host}.{service_ns}"
                         port = next(
-                            p["port"]
+                            p
                             for p in service["spec"]["ports"]
                             if p["name"] == port_name
                         )
+                        if port_name == "http-query" and proxy.get("enabled"):
+                            self.assertEqual(port["targetPort"], proxy["containerPort"])
                         scheme = "" if port_name == "otlp-grpc" else "http://"
-                        self.assertEqual(target, f"{scheme}{host}:{port}")
+                        self.assertEqual(target, f"{scheme}{host}:{port['port']}")
 
     def test_explicit_exporter_addresses_stay_unchanged(self):
         endpoint = "collector.telemetry:14317"
