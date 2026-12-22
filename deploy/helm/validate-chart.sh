@@ -75,12 +75,16 @@ log_info "Testing Grafana Live origins in Helm and static deployments (requires 
 python3 -m unittest discover -s deploy/helm -p test_grafana_live.py -v
 echo ""
 
+log_info "Testing the bundled Prometheus and Grafana Service ports..."
+python3 -m unittest discover -s deploy/helm -p test_observability_ports.py -v
+echo ""
+
 log_info "Testing the Router's writable data directory..."
 python3 -m unittest discover -s deploy/helm -p test_data_volume.py -v
 echo ""
 
 log_info "Testing the Router's model PVC rollout strategy..."
-python3 -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
+python3 -m unittest discover -s deploy/helm -p test_router_rollout.py -v
 echo ""
 
 log_info "Testing the Router pod's grace period and lifecycle hooks..."
@@ -93,6 +97,10 @@ echo ""
 
 log_info "Testing the opt-in ConfigMap live-reload mount..."
 python3 -m unittest discover -s deploy/helm -p test_config_live_reload.py -v
+echo ""
+
+log_info "Testing the bundled response-cache embedding width..."
+python3 -m unittest discover -s deploy/helm -p test_semantic_cache_dimension.py -v
 echo ""
 
 # A Dashboard config edit on Kubernetes is saved to a ConfigMap and activated
@@ -244,6 +252,10 @@ echo ""
 
 log_info "Testing Router Service port conflicts..."
 python3 -m unittest discover -s deploy/helm -p test_service_ports.py -v
+echo ""
+
+log_info "Testing that the bundled Prometheus scrapes the Router metrics..."
+python3 -m unittest discover -s deploy/helm -p test_metrics_scrape.py -v
 echo ""
 
 log_info "Testing Service names stay within 63 characters..."

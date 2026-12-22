@@ -140,6 +140,17 @@
       "doc": "What the request's newest user turn is: `instruction` (the user's own words), `tool` (tool results, which continue a tool loop), or a turn the agent's harness wrote: `agent_message` (another agent's message, such as a subagent's report), `command` (the echo of a command the user ran locally), `context` (reminders, hook output, notifications or environment context) or `interrupt` (an interrupt marker alone). Under Router Learning protection with `hold_decision_on_tool_turns`, a turn the harness wrote is held on its instruction's step, as a tool turn is."
     },
     {
+      "name": "x-vsr-finish-reason",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "A provider's refusal to answer (Anthropic's `stop_reason: refusal`, an OpenAI `content_filter` stop or a refusal in place of the answer): `refusal` when the client's answer is the refusal, `refusal_retried` when, under `on_refusal: switch_vendor`, the decision's candidate from another vendor answered in its place. Sent when the Router knows it before the response starts: on a buffered answer, and on a stream refused before any of its answer; Router Replay records every refusal. Absent from every other answer."
+    },
+    {
       "name": "x-vsr-reasoning-tokens",
       "direction": [
         "response"
@@ -492,7 +503,55 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-session-id`; with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it."
+      "doc": "Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-opencode-session-id` (OpenCode 1.x: `x-session-id`); with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it."
+    },
+    {
+      "name": "x-opencode-session-id",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "Session an OpenCode 2.x call belongs to, which on a subagent's calls is the child's own session beside `x-parent-session-id`; protection and Router Replay read it as the subagent's agent id; providers receive it."
+    },
+    {
+      "name": "x-client-session-id",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "Session id Copilot CLI sends on every call, which protection and Router Replay read for Copilot CLI when `identity.headers.session` is unset and the request pins no session; providers receive it."
+    },
+    {
+      "name": "x-interaction-type",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Kind of call Copilot CLI sends: `conversation-subagent` puts the call under the one agent its subagents share and `conversation-compaction` makes it the `compaction` request class; providers receive it."
+    },
+    {
+      "name": "x-agent-id",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "Chat id Cursor CLI sends on every call, its subagents' included, which protection and Router Replay read as the session for Cursor CLI when `identity.headers.session` is unset and the request pins no session; providers receive it."
     },
     {
       "name": "x-conversation-id",
@@ -1159,6 +1218,7 @@
     "x-vsr-selected-reasoning-effort",
     "x-vsr-ladder-move",
     "x-vsr-turn-kind",
+    "x-vsr-finish-reason",
     "x-vsr-reasoning-tokens",
     "x-vsr-replay-id",
     "x-vsr-cost",
@@ -1297,7 +1357,7 @@
     {
       "key": "prompt_cache",
       "owner": "prompt_cache",
-      "doc": "Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts."
+      "doc": "Outcome of the `prompt_cache` plugin, or of the selected model's automatic prompt-cache breakpoints (`reason=automatic`), with its `reason` and the `inserted` and `preserved` marker counts."
     },
     {
       "key": "tools",

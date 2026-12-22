@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import subprocess
@@ -183,6 +184,32 @@ class CommentTests(unittest.TestCase):
         self.assertFalse(dequeue_report.gate_not_received(body()))
         self.assertFalse(dequeue_report.gate_not_received(""))
 
+    def test_a_pending_comment_gives_the_step_for_its_reason(self) -> None:
+        for reason in (
+            stale_base.NO_GATE,
+            stale_base.NO_GRAPH,
+            stale_base.NO_HEAD_READ,
+            stale_base.NO_HEAD_TIME,
+            stale_base.NO_PR_FILES,
+            stale_base.NO_CHECKS_READ,
+            stale_base.NO_TARGET,
+            stale_base.NO_COMPARE,
+            stale_base.NO_PR_FILES_READ,
+            stale_base.NO_COMMIT_READ,
+            stale_base.NO_GRAPH_REV,
+        ):
+            with self.subTest(reason=reason):
+                verdict = stale_base.Verdict(stale_base.PENDING, reason=reason)
+                text = dequeue_report.build_comment(CODE, LEFT_AT, verdict)
+                self.assertIn("Stale Base: **PENDING**", text)
+                self.assertIn(stale_base.pending_step(reason), text)
+        graph = dequeue_report.build_comment(
+            CODE,
+            LEFT_AT,
+            stale_base.Verdict(stale_base.PENDING, reason=stale_base.NO_GRAPH),
+        )
+        self.assertNotIn("passing PR Gate", graph)
+
     def test_unavailable_result_points_to_the_manual_workflow(self) -> None:
         text = dequeue_report.build_comment(CODE, LEFT_AT, None)
         self.assertIn("could not be computed", text)
@@ -219,27 +246,57 @@ class CommentTests(unittest.TestCase):
 
 class MainTests(unittest.TestCase):
     def run_main(
-        self, payload_event: dict, *flags: str, existing=(), collect=None, publish=None
+        self,
+        payload_event: dict,
+        *flags: str,
+        existing=(),
+        read_pull=None,
+        check=None,
+        publish=None,
+        publish_checking=None,
+        publish_stopped=None,
+        order=None,
+        expect_error=None,
     ) -> tuple[str, list]:
+        """Run main on this event; order, when given, collects "stopped" and
+        "comment" as each is posted, and expect_error is an error main must
+        raise after its comment."""
         posted: list = []
-        collect = collect or mock.Mock(
-            return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))
+        order = order if order is not None else []
+        publish_stopped = publish_stopped or mock.Mock(
+            side_effect=lambda *a: order.append("stopped")
         )
+        if read_pull is None:
+            read_pull = mock.Mock(return_value=("h" * 40, {"base": {"ref": "main"}}))
+        if check is None:
+            check = mock.Mock(
+                return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))
+            )
+        publish = publish or mock.Mock()
+        publish_checking = publish_checking or mock.Mock()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "event.json"
             path.write_text(json.dumps(payload_event), encoding="utf-8")
             out = StringIO()
             with (
                 mock.patch.object(stale_base, "gh_pages", return_value=list(existing)),
-                mock.patch.object(stale_base, "collect", collect),
-                mock.patch.object(stale_base, "publish_status", publish or mock.Mock()),
+                mock.patch.object(stale_base, "read_pull", read_pull),
+                mock.patch.object(stale_base, "check", check),
+                mock.patch.object(stale_base, "publish_status", publish),
+                mock.patch.object(stale_base, "publish_checking", publish_checking),
+                mock.patch.object(stale_base, "publish_stopped", publish_stopped),
                 mock.patch.object(
                     dequeue_report,
                     "post_comment",
-                    side_effect=lambda *a: posted.append(a),
+                    side_effect=lambda *a: (posted.append(a), order.append("comment")),
                 ),
                 mock.patch("sys.stdout", out),
                 mock.patch("sys.stderr", StringIO()),
+                (
+                    self.assertRaises(expect_error)
+                    if expect_error
+                    else contextlib.nullcontext()
+                ),
             ):
                 dequeue_report.main(["--event", str(path), "--repo", "o/r", *flags])
         return out.getvalue(), posted
@@ -293,7 +350,7 @@ class MainTests(unittest.TestCase):
     def test_a_failed_stale_base_read_still_posts_the_reason(self) -> None:
         for error in (ValueError("bad json"), KeyError("head")):
             _, posted = self.run_main(
-                event(), "--post", collect=mock.Mock(side_effect=error)
+                event(), "--post", read_pull=mock.Mock(side_effect=error)
             )
             self.assertEqual(len(posted), 1)
             self.assertIn("could not be computed", posted[0][2])
@@ -305,11 +362,94 @@ class MainTests(unittest.TestCase):
         _, posted = self.run_main(
             event(),
             "--post",
-            collect=mock.Mock(return_value=("h" * 40, stale)),
+            check=mock.Mock(return_value=("h" * 40, stale)),
             publish=mock.Mock(side_effect=subprocess.CalledProcessError(1, "gh")),
         )
         self.assertEqual(len(posted), 1)
         self.assertIn("**STALE**", posted[0][2])
+
+    def test_a_compare_read_failure_reports_the_new_pending_step(self) -> None:
+        pending = stale_base.Verdict(stale_base.PENDING, reason=stale_base.NO_COMPARE)
+        _, posted = self.run_main(
+            event(),
+            "--post",
+            check=mock.Mock(return_value=("h" * 40, pending)),
+        )
+        self.assertEqual(len(posted), 1)
+        self.assertIn("failed GitHub read", posted[0][2])
+        self.assertNotIn("once a passing PR Gate exists", posted[0][2])
+
+    def test_a_failed_head_read_posts_no_status(self) -> None:
+        for error in (ValueError("bad json"), KeyError("head")):
+            publish_checking = mock.Mock()
+            _, posted = self.run_main(
+                event(),
+                "--post",
+                read_pull=mock.Mock(side_effect=error),
+                publish_checking=publish_checking,
+            )
+            self.assertEqual(len(posted), 1)
+            self.assertIn("could not be computed", posted[0][2])
+            publish_checking.assert_not_called()
+
+    def test_a_refused_checking_status_does_not_stop_the_comment(self) -> None:
+        # Review on #8422: a 403 from a token without statuses: write, a
+        # server error or a timeout on the first status ended the run before
+        # the comment, which a failed status post never did before.
+        stale = stale_base.Verdict(
+            stale_base.STALE, (stale_base.Overlap("a" * 40, "s", ("p/",)),)
+        )
+        for error in (
+            subprocess.CalledProcessError(1, "gh", stderr="gh: HTTP 403"),
+            subprocess.TimeoutExpired("gh", 60),
+        ):
+            with self.subTest(error=error):
+                check = mock.Mock(return_value=("h" * 40, stale))
+                _, posted = self.run_main(
+                    event(),
+                    "--post",
+                    check=check,
+                    publish_checking=mock.Mock(side_effect=error),
+                )
+                check.assert_called_once()
+                self.assertEqual(len(posted), 1)
+                self.assertIn("**STALE**", posted[0][2])
+
+    def test_a_check_that_stops_replaces_checking_and_still_comments(self) -> None:
+        # Review on #8422: a check that raised after "checking" was posted
+        # left that status in place, and a non-API error skipped the comment.
+        # The run still shows red for an error that is not a failed read.
+        for error, expect_error in (
+            (subprocess.TimeoutExpired("gh", 60), None),
+            (RuntimeError("boom"), RuntimeError),
+        ):
+            with self.subTest(error=error):
+                order: list[str] = []
+                publish = mock.Mock()
+                _, posted = self.run_main(
+                    event(),
+                    "--post",
+                    check=mock.Mock(side_effect=error),
+                    publish=publish,
+                    order=order,
+                    expect_error=expect_error,
+                )
+                publish.assert_not_called()
+                self.assertEqual(order, ["stopped", "comment"])
+                self.assertEqual(len(posted), 1)
+                self.assertIn("could not be computed", posted[0][2])
+
+    def test_a_refused_stopped_status_does_not_stop_the_comment(self) -> None:
+        _, posted = self.run_main(
+            event(),
+            "--post",
+            check=mock.Mock(side_effect=subprocess.TimeoutExpired("gh", 60)),
+            publish_stopped=mock.Mock(
+                side_effect=subprocess.CalledProcessError(1, "gh")
+            ),
+        )
+        self.assertEqual(len(posted), 1)
+        self.assertIn("could not be computed", posted[0][2])
 
     def test_a_forged_event_writes_nothing_even_with_post(self) -> None:
         forged = copy.deepcopy(event())

@@ -22,6 +22,9 @@ export const SESSION_ID = 'session-id'
 /** Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`, and protection reads as the conversation under `scope: conversation` when the request carries no conversation header; providers receive it. Surface: control. */
 export const THREAD_ID = 'thread-id'
 
+/** Chat id Cursor CLI sends on every call, its subagents' included, which protection and Router Replay read as the session for Cursor CLI when `identity.headers.session` is unset and the request pins no session; providers receive it. Surface: control. */
+export const X_AGENT_ID = 'x-agent-id'
+
 /** Provider credential of Anthropic-style APIs. Surface: internal. */
 export const X_API_KEY = 'x-api-key'
 
@@ -48,6 +51,9 @@ export const X_CLAUDE_CODE_REQUEST_CLASS = 'x-claude-code-request-class'
 
 /** Conversation id Claude Code sends, which `session_id_headers` accepts by default after `x-session-id`; providers receive it. Surface: control. */
 export const X_CLAUDE_CODE_SESSION_ID = 'x-claude-code-session-id'
+
+/** Session id Copilot CLI sends on every call, which protection and Router Replay read for Copilot CLI when `identity.headers.session` is unset and the request pins no session; providers receive it. Surface: control. */
+export const X_CLIENT_SESSION_ID = 'x-client-session-id'
 
 /** Thread that spawned a Codex subagent's thread, which Router Replay records as the agent's parent in its run unless it is the root thread; providers receive it. Surface: control. */
 export const X_CODEX_PARENT_THREAD_ID = 'x-codex-parent-thread-id'
@@ -127,13 +133,19 @@ export const X_FORWARDED_PROTO = 'x-forwarded-proto'
 /** Provider credential of Google APIs. Surface: internal. */
 export const X_GOOG_API_KEY = 'x-goog-api-key'
 
+/** Kind of call Copilot CLI sends: `conversation-subagent` puts the call under the one agent its subagents share and `conversation-compaction` makes it the `compaction` request class; providers receive it. Surface: control. */
+export const X_INTERACTION_TYPE = 'x-interaction-type'
+
 /** Conversation id LiteLLM-compatible clients send, which `session_id_headers` accepts by default after `x-claude-code-session-id`; providers receive it. Surface: control. */
 export const X_LITELLM_SESSION_ID = 'x-litellm-session-id'
 
 /** Kind of child thread Codex sends a request for, `collab_spawn` for a `spawn_agent` child whatever its role and `review` for a review child, which `agent` signal rules match as a type and Router Replay records with the agent; providers receive it. Surface: control. */
 export const X_OPENAI_SUBAGENT = 'x-openai-subagent'
 
-/** Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-session-id`; with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it. Surface: control. */
+/** Session an OpenCode 2.x call belongs to, which on a subagent's calls is the child's own session beside `x-parent-session-id`; protection and Router Replay read it as the subagent's agent id; providers receive it. Surface: control. */
+export const X_OPENCODE_SESSION_ID = 'x-opencode-session-id'
+
+/** Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-opencode-session-id` (OpenCode 1.x: `x-session-id`); with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it. Surface: control. */
 export const X_PARENT_SESSION_ID = 'x-parent-session-id'
 
 /** Limit of the rate-limit window that rejected the request. Surface: public. */
@@ -222,6 +234,9 @@ export const X_VSR_DELEGATED_CREDENTIAL = 'x-vsr-delegated-credential'
 
 /** Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing. Surface: control. */
 export const X_VSR_EARLY_HINTS = 'x-vsr-early-hints'
+
+/** A provider's refusal to answer (Anthropic's `stop_reason: refusal`, an OpenAI `content_filter` stop or a refusal in place of the answer): `refusal` when the client's answer is the refusal, `refusal_retried` when, under `on_refusal: switch_vendor`, the decision's candidate from another vendor answered in its place. Sent when the Router knows it before the response starts: on a buffered answer, and on a stream refused before any of its answer; Router Replay records every refusal. Absent from every other answer. Surface: public. */
+export const X_VSR_FINISH_REASON = 'x-vsr-finish-reason'
 
 /** In-process request authentication; the Router drops it from every client request. Surface: internal. */
 export const X_VSR_INTERNAL_AUTH = 'x-vsr-internal-auth'
@@ -375,7 +390,7 @@ export const TRACE_CACHE_SIMILARITY = 'cache_similarity'
 /** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets. */
 export const TRACE_RETENTION = 'retention'
 
-/** Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts. */
+/** Outcome of the `prompt_cache` plugin, or of the selected model's automatic prompt-cache breakpoints (`reason=automatic`), with its `reason` and the `inserted` and `preserved` marker counts. */
 export const TRACE_PROMPT_CACHE = 'prompt_cache'
 
 /** Outcome of the `tools` plugin's selection, with its `candidates`, `kept` and `latency_ms`. */

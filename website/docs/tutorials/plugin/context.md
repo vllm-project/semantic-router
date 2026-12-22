@@ -119,6 +119,10 @@ A written block replaces the default whole:
   chunks, at most `max_candidates` (64 by default).
 - **A source over an external vector database** recalls by embedding.
 
+For in-memory vector stores, embedding and BM25 recall both break score ties
+before applying `top_k`. The most recently inserted chunk comes first among
+ties. Updating a chunk with the same ID preserves its original insertion order.
+
 External API documents carry the score the service returns (Pinecone `score`,
 Weaviate `1 - distance`, Elasticsearch `_score`, a custom `score`); a document
 without one counts as similarity 1.

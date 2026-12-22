@@ -31,6 +31,12 @@ func (r *OpenAIRouter) applyRateLimit(ctx *RequestContext, selectedModel string)
 
 func (r *OpenAIRouter) reserveRateLimit(ctx *RequestContext, model string) *ext_proc.ProcessingResponse {
 	limitContext := r.buildRateLimitContext(ctx, model)
+	// When the model can't change, keep checking external providers before retrieval.
+	if len(ctx.VSREligibleModelRefs) == 1 || finalModelLocked(ctx) {
+		decision, charges, err := r.RateLimiter.CheckWithCharges(limitContext)
+		ctx.immediateCharges = charges
+		return r.finishRateLimitCheck(ctx, limitContext, decision, err)
+	}
 	reservation, decision := r.RateLimiter.ReserveLocal(limitContext)
 	if denial := r.finishRateLimitCheck(ctx, limitContext, decision, nil); denial != nil {
 		return denial
@@ -63,7 +69,22 @@ func (r *OpenAIRouter) finishRateLimitCheck(ctx *RequestContext, limitContext ra
 	return nil
 }
 
+func (ctx *RequestContext) releaseModelQuota() {
+	switch {
+	case ctx.rateLimitReservation != nil:
+		ctx.rateLimitReservation.ReleaseModelQuota()
+		ctx.rateLimitReservation = nil
+	case ctx.immediateCharges != nil:
+		ctx.immediateCharges.ReleaseModelQuota()
+		ctx.immediateCharges = nil
+	default:
+		return
+	}
+	ctx.RateLimitCtx = nil
+}
+
 func (r *OpenAIRouter) checkFinalModelRateLimit(ctx *RequestContext, model string) *ext_proc.ProcessingResponse {
+	ctx.immediateCharges = nil
 	reservation := ctx.rateLimitReservation
 	if reservation == nil {
 		return nil

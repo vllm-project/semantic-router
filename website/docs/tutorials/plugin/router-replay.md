@@ -866,9 +866,15 @@ Each record's `route_diagnostics` explains the route:
 | `signal_deployments` | For each answered request-stage custom System One signal with [deployment failover](../../system-one/reference/configuration#decision-deployment-fallbacks), maps `systemone:<rule>` to the deployment that answered. |
 | `stage_timings` | The stages the request went through, each with its `start_ms`, in milliseconds from the record's `timestamp`, and its `duration_ms`: `memory_load`, `signals`, `decision`, `session_policy`, `selection`, `upstream` and `memory_update`. A stage the request did not go through is absent. |
 | `skipped_questions` | The recipe's request-stage System One questions (`systemone` rules) the request did not ask, by rule, with why: `not_needed` when no decision and not the session policy reads the rule, `tool_turn` when a tool turn held its decision and asked none, or `no_input` when the rule had nothing to read. |
+| `upstream_error` | The upstream error reply the request got, the routed model's when a fallback followed, without its text: `status`, `content_type`, `bytes`, the backend's `wire_format`, the `model`, whether the Router `decoded` it as that format's error, the error's `type`, `code` and `param` where the reply names them, and its `message` cut to 160 characters with what it quotes replaced by `…`. A reply the Router could not decode keeps its top-level JSON `keys` instead of its text. |
 
 - `prepared_dispatch` is derived from content, so responses without
   `replay.detail` omit it.
+- `upstream_error` never holds the reply's body, which may repeat the prompt.
+  It reads the error from a provider's own shape, a gateway's envelope around
+  the provider's reply, or a provider's error a gateway quotes in its message.
+  The same fields go to the Router's log as the `upstream_error_reply` event.
+  Restricted views keep its status, type and code and clear its `message`.
 - The record's `timestamp` is taken when it is written, after routing, so the
   routing stages start at negative offsets. `upstream` and `memory_update`
   are added when the request ends.
@@ -879,8 +885,8 @@ Each record's `route_diagnostics` explains the route:
   - `memory_load` and `memory_update` appear for sessions the session policy
     keeps a routing memory for. Their `outcome` says how the memory was read
     (`hit`, `miss` or `error`) and written back after the response (`stored`,
-    `newer_kept` when another Router had stored a later instruction's memory,
-    or `error`).
+    `newer_kept` when another Router had stored a later memory, of a later
+    instruction or a later response to the same one, or `error`).
   - `session_policy` runs inside `selection` for a decision in apply mode,
     and after it in observe mode.
   - The times come from the monotonic clock, to the microsecond.
@@ -1069,7 +1075,7 @@ not send, is filed under its `session-id`. Each record keeps its agent in
 
 | Field | Holds |
 | --- | --- |
-| `harness` | `claude_code` or `codex` when the request carries their identity headers, `opencode`, `antigravity`, `deepseek_harness` or `cursor` when its User-Agent names OpenCode, Antigravity, DeepSeek Harness or Cursor, `openclaw` when its system prompt opens with OpenClaw's `<!-- openclaw:` comment, or for OpenClaw's compaction, a call without tools whose system prompt opens with `You are a context summarization assistant.`, sent with `User-Agent: OpenAI/JS` and a `prompt_cache_key`. |
+| `harness` | `claude_code` or `codex` when the request carries their identity headers, `opencode`, `antigravity`, `copilot_cli`, `deepseek_harness` or `cursor` when its User-Agent names OpenCode, Antigravity, Copilot CLI, DeepSeek Harness or Cursor, `openclaw` when its system prompt opens with OpenClaw's `<!-- openclaw:` comment, or for OpenClaw's compaction, a call without tools whose system prompt opens with `You are a context summarization assistant.`, sent with `User-Agent: OpenAI/JS` and a `prompt_cache_key`. |
 | `id` | The short SHA-256 hash of the agent id, empty for the main agent. |
 | `parent_id` | The hash of the agent that spawned it, empty when the main agent did. |
 | `kind` | The subagent kind the harness sends: Codex's `x-openai-subagent`, such as `collab_spawn` or `review`, or Claude Code's `x-claude-code-agent-type`, such as `Explore`. Kept unless `capture_tool_names: false`. |

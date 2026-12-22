@@ -1,10 +1,7 @@
 package extproc
 
 import (
-	"time"
-
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -12,7 +9,6 @@ import (
 func (r *OpenAIRouter) reportCacheHitTelemetry(
 	ctx *RequestContext,
 	cachedBody []byte,
-	lookupLatency time.Duration,
 ) {
 	if r == nil || ctx == nil {
 		return
@@ -36,13 +32,9 @@ func (r *OpenAIRouter) reportCacheHitTelemetry(
 		// hit's cost to 0 (see buildCacheHitReplayUsage).
 		recordSessionTurn(ctx, cacheHitSessionUsage(usage), sessiontelemetry.TurnPricing{})
 	}
-	if ctx.RequestModel != "" {
-		recordModelUsageTokens(ctx.RequestModel, usage)
-		metrics.RecordModelCompletionLatency(
-			ctx.RequestModel,
-			lookupLatency.Seconds(),
-		)
-	}
+	// The hit made no provider call, so it adds no model-completion latency
+	// sample; the lookup time is in llm_response_cache_operation_duration_seconds.
+	recordModelUsageTokens(ctx.RequestModel, usage)
 
 	replayUsage := r.buildCacheHitReplayUsage(ctx, usage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
