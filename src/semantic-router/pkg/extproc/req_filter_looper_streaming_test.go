@@ -1161,6 +1161,9 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 	fusionDecision := &config.Decision{
 		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmFusion},
 	}
+	remomDecision := &config.Decision{
+		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmReMoM},
+	}
 	escalateDecision := &config.Decision{
 		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmEscalate},
 	}
@@ -1255,6 +1258,15 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
 			request:   &llmprotocol.Request{Stream: true},
 			decision:  fusionDecision,
+			want:      true,
+		},
+		{
+			name:      "remom enabled and eligible returns true",
+			router:    routerEnabled,
+			ownership: eligible,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  remomDecision,
 			want:      true,
 		},
 	}

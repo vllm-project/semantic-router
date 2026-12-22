@@ -1,3 +1,8 @@
+---
+title: Router API
+description: "The Router's inference API: the OpenAI and Anthropic endpoints it serves on its listeners, what each accepts and returns, and its errors."
+---
+
 # Router API
 
 The router data plane accepts model requests on the configured listeners. The
@@ -190,8 +195,7 @@ them. The options are `deadline_ms` (a number greater than 0),
 its model directly waits 30 seconds for the answer, or its `deadline_ms` when
 that is longer, up to the listener's `apis.systemone.max_deadline_ms` (600000, 10
 minutes, by default); a `long_context` request without `deadline_ms` waits
-that whole limit. `options.profile` was removed in
-[#5071](https://github.com/vllm-project/semantic-router/pull/5071): a request
+that whole limit. The Router no longer accepts `options.profile`: a request
 runs with its deployment's [engine arguments](../model-runtime/deploy/engine-args.md),
 and `meta` reports `dtype` and `numerics` instead of `profile`.
 
@@ -267,8 +271,11 @@ Pricing is operator-supplied deployment metadata, not a live quote. It stays on
 `providers.models[]`; `providers.models` only describes semantic capabilities.
 `currency` is optional and resolves to `USD` for accounting when omitted. When set,
 it must be an uppercase three-letter code. All per-million-token rates must be finite
-and non-negative. `cached_input_per_1m` and `cache_write_per_1m` are optional, and an
-explicit zero represents a free rate.
+and non-negative. `cached_input_per_1m`, `cache_write_per_1m` and
+`cache_write_1h_per_1m` are optional. An explicit zero represents a free rate.
+Five-minute writes and writes with unknown retention use `cache_write_per_1m`,
+which defaults to `prompt_per_1m`. One-hour writes use `cache_write_1h_per_1m`
+when set and otherwise use the same rate as five-minute writes.
 
 `api_format` declares the upstream wire contract: `openai` for Chat
 Completions, `responses` for the OpenAI Responses API, or `anthropic` for
@@ -538,6 +545,7 @@ decision, or request content:
 | `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance#when-the-decision-model-is-overloaded). |
 | `decision_unresolved` | 503 | `server_error` | A decision could not be evaluated because a signal it needs was unavailable, and its `rules.on_unknown` is `fail_request`. The `on_unknown` member of `x-vsr-trace` names the decision. |
 | `no_eligible_model` | 503 | `server_error` | The selection policy rejected every candidate model of the matched decision. |
+| `model_not_ready` | 503 | `server_error` | The request reaches a model with no backend yet: its `providers.models` entry has no `backend_refs`, as every model of a recipe started with `vllm-sr serve --recipe` has until the Dashboard's setup binds it. A request that names such a model gets this too, not `model_not_found`. The message is `the model has no backend yet; finish setup in the Dashboard, then try again`. Anthropic Messages clients get `api_error`. |
 | `image_route_required` | 400 | `invalid_request_error` | An [Images API](#images-api) request reached no decision whose output is an image. |
 | `image_generation_forbidden` | 400 | `invalid_request_error` | The matched decision answers with a generated image, and the request's `tool_choice` is `none`. |
 | `tool_selection_failed` | 503 | `server_error` | The matched decision's [tool selection](../tutorials/plugin/tools.md#selection) failed or timed out, and its `select.on_error` is `fail`. |
@@ -689,7 +697,7 @@ fields, so use it only when those fields are needed. See
 for the review record and the aggregate's `reviews` summary.
 
 `harness` keeps the records sent by the harnesses it lists, comma-separated:
-`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, and `api_client` for
+`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity`, `copilot_cli`, and `api_client` for
 the requests no harness sent, such as a script calling the API directly; a
 record's harness is its `agent.harness`, described in
 [Agent runs](../tutorials/plugin/router-replay#agent-runs). The list response
@@ -881,6 +889,13 @@ and costs stay absent; an explicitly reported or priced zero remains zero.
 Estimated usage is not used to calculate cache savings. Missing prices do not
 erase token evidence, and historical records are not repriced.
 
+Two Prometheus counters follow the same accounting, once per settled response.
+`llm_provider_cache_read_tokens_total{model}` adds `cache_read.tokens` when its
+provenance is `authoritative` or `derived`. `llm_provider_cache_responses_total{model,state}`
+counts each response under its `state`, so a response without usage counts as
+`unavailable` or `invalid` rather than as zero reads. A Router response-cache hit
+has no `provider_cache` and is counted by neither.
+
 With complete usage and configured prices:
 
 - `no_cache_cost` prices all input at the **selected model's standard input
@@ -895,7 +910,24 @@ For example, 10 uncached input, 10 cache-read, 30 five-minute writes, 50 one-hou
 writes, and 2 output tokens at rates of 2, 1, 4, 8, and 10 per million cost
 `0.00057`. The same-model no-cache cost is `0.00022`, so provider cache savings
 are `-0.00035`. The input total remains 100; the tier counts partition the
-80 cache-write tokens.
+80 cache-write tokens. The Dashboard shows these two write costs under
+**Provider Prompt Cache**. They account for `0.00012` and `0.00040` of the
+`0.00052` write cost.
+
+Run `vllm-sr usage --since 1h` to sum recorded tiers across completed
+requests. For this request alone, the CLI shows both write costs in USD.
+
+```text
+5m cache write  30 tokens, 0.000120 USD
+1h cache write  50 tokens, 0.000400 USD
+```
+
+With `--json`, `prompt_cache_write_tiers` maps each observed tier to its
+`tokens`, `spend` by currency, and `unpriced_tokens`. Only authoritative or
+derived counts from complete or partial breakdowns contribute. Aggregate-only
+records leave the tier map empty. These components use recorded model rates.
+When the provider supplies its own bill, that bill still determines the request
+total.
 
 Partial, unavailable, or invalid usage does not produce a no-cache estimate or
 cache savings. A Router response-cache hit makes no new provider request, so

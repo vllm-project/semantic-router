@@ -1,4 +1,6 @@
 ---
+title: 路由器接口
+description: Router 的推理 API：它在 listener 上提供的 OpenAI 与 Anthropic 端点、各自接受和返回的内容，以及错误。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
@@ -99,7 +101,7 @@ Auto 执行按配置的算法、阶段和模型导出 `sr_systemone_stage_total`
 - 在一个发布线内，它只通过新增来变化：新的可选请求字段、新的响应字段和新的错误码，每一项都会连同其 HTTP 状态一起记录在文档中。
 - 删除或改变含义会在生效前至少提前一个版本在发布说明中公布。
 
-Router 在模型读取请求的 `options` 之前，会按这个 API 检查它们。选项包括 `deadline_ms`（大于 0 的数字）、`long_context`（`true` 或 `false`）、`max_tokens`（至少为 1 的整数）和 `return_meta`（`true` 或 `false`）；`null` 表示不设置。其他任何选项，或其他类型的值，都会返回 `400` 和 `invalid_request`，消息中会指出它。Router 直接发给其模型的请求会等待回答 30 秒，或者在其 `deadline_ms` 更长时等待 `deadline_ms`，最长为监听器的 `apis.systemone.max_deadline_ms`（默认 600000，即 10 分钟）；不带 `deadline_ms` 的 `long_context` 请求会等待整个上限。`options.profile` 已在 [#5071](https://github.com/vllm-project/semantic-router/pull/5071) 中移除：请求按其部署的[引擎参数](../model-runtime/deploy/engine-args.md)运行，`meta` 报告 `dtype` 和 `numerics`，而不是 `profile`。
+Router 在模型读取请求的 `options` 之前，会按这个 API 检查它们。选项包括 `deadline_ms`（大于 0 的数字）、`long_context`（`true` 或 `false`）、`max_tokens`（至少为 1 的整数）和 `return_meta`（`true` 或 `false`）；`null` 表示不设置。其他任何选项，或其他类型的值，都会返回 `400` 和 `invalid_request`，消息中会指出它。Router 直接发给其模型的请求会等待回答 30 秒，或者在其 `deadline_ms` 更长时等待 `deadline_ms`，最长为监听器的 `apis.systemone.max_deadline_ms`（默认 600000，即 10 分钟）；不带 `deadline_ms` 的 `long_context` 请求会等待整个上限。Router 不再接受 `options.profile`：请求按其部署的[引擎参数](../model-runtime/deploy/engine-args.md)运行，`meta` 报告 `dtype` 和 `numerics`，而不是 `profile`。
 
 Router 调用的模型运行时 HTTP API 只属于一个版本，不做这样的承诺。Router 只接受恰好提供其契约版本的运行时；参见[连接你自己运行的运行时](../model-runtime/deploy/connect-the-router.md#attach-to-a-runtime-you-run)。
 

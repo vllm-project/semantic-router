@@ -1,9 +1,11 @@
 ---
+title: 算法
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/tutorials/algorithm/overview.md"
   outdated: false
+description: 决策匹配之后，算法从它的模型中挑选一个，或调用多个模型并返回一个回答。
 ---
 
 # 算法 {#algorithms}

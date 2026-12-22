@@ -15,7 +15,7 @@ import (
 func TestLateResponsePreservesToolContinuationOwner(t *testing.T) {
 	sessiontelemetry.ResetRouterSessionMemoryForTesting()
 	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "recipes", "built-in", "latest", "mom-v1", "config.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", "config", "testdata", "recipes", "mom-v1", "config.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -73,7 +73,14 @@ func extractJSON(content []byte) (string, error) {
 
 // extractCSV converts CSV rows to a readable text representation.
 func extractCSV(content []byte) (string, error) {
+	// Spreadsheet exports often start with a UTF-8 byte order mark. Drop it
+	// before parsing so it neither ends up in the first header name nor
+	// breaks a quoted first header.
+	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
 	reader := csv.NewReader(bytes.NewReader(content))
+	// Rows may have more or fewer fields than the header. Extra values get a
+	// generated column name below instead of failing the whole file.
+	reader.FieldsPerRecord = -1
 
 	// Read header row.
 	headers, err := reader.Read()

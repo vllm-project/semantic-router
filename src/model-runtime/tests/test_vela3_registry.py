@@ -88,8 +88,10 @@ def test_every_entry_has_its_recorded_golden_answers() -> None:
     assert set(answers) == {*GOLDEN_QUESTIONS, *GOLDEN_IMAGE_QUESTIONS}
     assert all(well_formed(answer) for answer in answers.values())
     for model in MODELS:
-        cpu, cuda = model.golden_answers["cpu"], model.golden_answers["cuda:sm_90"]
-        assert compare_answers(cpu, cuda, GPU_TOLERANCE) == (len(cpu), len(cpu))
+        cpu = model.golden_answers["cpu"]
+        for device in ("cuda:sm_90", "rocm:gfx942"):
+            gpu = model.golden_answers[device]
+            assert compare_answers(cpu, gpu, GPU_TOLERANCE) == (len(cpu), len(cpu))
 
 
 def test_the_vela31_fast_pin_carries_the_released_renderer() -> None:

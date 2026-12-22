@@ -1,0 +1,127 @@
+# How Claude Code connects to a Router. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: claude-code
+router_id: claude_code
+title: Claude Code
+vendor: Anthropic
+homepage: https://claude.com/product/claude-code
+protocol: messages
+identity: The session in x-claude-code-session-id; a subagent's calls add x-claude-code-agent-id.
+connect:
+  command: vllm-sr connect claude-code --check
+  undo: vllm-sr connect claude-code --undo
+  launch: vllm-sr connect claude-code --launch
+docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+verified_with: [Claude Code 2.1.353, Claude Code 2.1.322, Claude Code 2.1.317]
+# What Claude Code needs from the Router: connect's configuration check reads it,
+# and the recipes' composer satisfies it.
+router:
+  logins:
+    anthropic: {}
+  identity:
+    session: x-claude-code-session-id
+    agent: x-claude-code-agent-id
+  lossy:
+    - fields: [tools.defer_loading]
+      why: >-
+        the Router refuses the first calls of every Claude Code session and Claude
+        Code goes on without tool search; a Router too old to know this field
+        refuses the configuration when it loads
+    - fields: [tool_result.is_error, "messages[].role", content.file]
+      backends: [chat_completions, responses]
+      why: >-
+        the Router refuses Claude Code's error tool results, system turns and files
+        toward an openai backend
+  tools:
+    - name: WebSearch
+      needs: web_search
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect:
+      status: done
+      note: settings.json's env keys and apiKeyHelper, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_claude_settings_keep_other_keys_and_undo_keeps_later_edits
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Claude Code 2.1.353]
+    self-check:
+      status: done
+      note: the basic reply and streamed tool loop probes; --check runs claude -p on the settings connect wrote; --launch.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_check_runs_claude_code_on_the_settings_connect_wrote
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Claude Code 2.1.353]
+    limits:
+      status: done
+      note: the context window and output limit; every model name Claude Code picks (haiku, sonnet, opus, subagents) is the entrypoint; WebSearch denied unless a backend runs it.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_claude_code_web_search_is_denied_when_no_backend_runs_it
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Claude Code 2.1.353]
+    identity:
+      status: done
+      note: "Its session header, x-claude-code-session-id, or a subagent's x-claude-code-agent-id."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/claude_code-2.1.353
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [Claude Code 2.1.353]
+    session:
+      status: done
+      note: "x-claude-code-session-id."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/claude_code-2.1.353
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [Claude Code 2.1.353]
+    subagents:
+      status: done
+      note: "x-claude-code-agent-id, with the agent's type in x-claude-code-agent-type."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/claude_code-2.1.353
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [Claude Code 2.1.353]
+    housekeeping:
+      status: done
+      note: "The class it sends in x-claude-code-request-class: its compaction, and side requests such as its title as auxiliary."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/claude_code-2.1.353
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [Claude Code 2.1.353]
+    harness-turns:
+      status: done
+      note: "System reminders, background-task notifications, other sessions' messages and command echoes; the system messages in its conversation are no turn."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/claude_code-2.1.353
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns
+        versions: [Claude Code 2.1.353]
+    compaction:
+      status: done
+      note: "Its summary, after the system reminders 2.1.353 sends before it, goes on with the instruction in flight."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_compaction_continuity_agents_test.go::TestAClaudeCodeTurnAfterItsCompactionKeepsTheInstructionsStep
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
+        versions: [Claude Code 2.1.353]
+    api:
+      status: done
+      note: connect's probes speak Anthropic Messages through the Router, a basic reply then a streamed tool loop with its tool result. The Router translates Messages to Chat Completions and Responses backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go). Checked end to end through a Chat Completions backend.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_probe_checks_a_plain_reply_then_a_streamed_tool_loop
+        docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
+        versions: [Claude Code 2.1.353]
+    recipes:
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for Claude Code with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [Claude Code 2.1.353]
+    recording:
+      status: done
+      note: "A real session from the official install, replayed in CI."
+      evidence:
+        test: e2e/testcases/agent_harness_recordings.go::agent-harness-recordings
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [Claude Code 2.1.353]

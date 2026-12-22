@@ -1885,6 +1885,11 @@ components:
           description: |
             A batch of more tokens than this pauses between its backbone layers, so waiting batches within it whose
             requests are expected to finish first run before it continues; 0 never pauses.
+        batch_invariant:
+          type: boolean
+          description: |
+            Whether every row answers the same alone or in any batch: the kernels' invariant variants where the
+            device has them, else each row alone (`max_num_seqs` 1).
     GoldenStatus:
       type: object
       required: [status]

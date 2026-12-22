@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -93,7 +94,14 @@ func TestLooperInternalResponsePreservesStreamingFailure(t *testing.T) {
 			router.handleLooperResponseHeaders(looperTransportHeaders(200, "text/event-stream"), ctx)
 			// A normal EOF after the first native frame is an incomplete response.
 			body := extProcStreamFixture(backendFormat)
-			response := router.handleLooperResponseBody(body[:len(body)/2], true, ctx)
+			if backendFormat == llmprotocol.OpenAIChatV1 {
+				// The Chat fixture's first frame already finishes the choice, and a
+				// clean EOF after a finish reason completes the stream; hold it open.
+				body = bytes.Replace(body, []byte(`"finish_reason":"stop"`), []byte(`"finish_reason":null`), 1)
+			}
+			// Cut at the end of the first complete frame.
+			first := bytes.Index(body, []byte("\n\n")) + 2
+			response := router.handleLooperResponseBody(body[:first], true, ctx)
 			require.Nil(t, response.GetImmediateResponse())
 			translated := string(response.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
 			require.Contains(t, translated, `"error"`)
@@ -101,6 +109,39 @@ func TestLooperInternalResponsePreservesStreamingFailure(t *testing.T) {
 			require.Nil(t, ctx.SemanticResponse)
 		})
 	}
+}
+
+// A Chat upstream that closes cleanly after its finish reason, without the
+// usage chunk include_usage asked for or [DONE], completes the response.
+// A successful same-format Chat stream keeps the upstream bytes, so no sentinel is added.
+func TestLooperInternalResponseCompletesChatEOFAfterFinishReason(t *testing.T) {
+	router := &OpenAIRouter{}
+	ctx := looperTransportContext(llmprotocol.OpenAIChatV1, true)
+	router.handleLooperResponseHeaders(looperTransportHeaders(200, "text/event-stream"), ctx)
+	body := extProcStreamFixture(llmprotocol.OpenAIChatV1)
+	finished := bytes.Index(body, []byte("\n\n")) + 2
+	response := router.handleLooperResponseBody(body[:finished], true, ctx)
+	require.Nil(t, response.GetImmediateResponse())
+	translated := string(response.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
+	require.NotContains(t, translated, `"error"`)
+	require.False(t, ctx.StreamingAborted)
+	require.NotNil(t, ctx.SemanticResponse)
+}
+
+// A usage frame cut mid-JSON after the finish reason still fails the stream.
+func TestLooperInternalResponseFailsChatUsageFrameCutAfterFinishReason(t *testing.T) {
+	router := &OpenAIRouter{}
+	ctx := looperTransportContext(llmprotocol.OpenAIChatV1, true)
+	router.handleLooperResponseHeaders(looperTransportHeaders(200, "text/event-stream"), ctx)
+	body := extProcStreamFixture(llmprotocol.OpenAIChatV1)
+	// Cut inside the usage object of the frame after the finish reason.
+	cut := bytes.Index(body, []byte(`"usage":{"prompt_tokens":2`)) + len(`"usage":{"prompt_tokens":2`)
+	response := router.handleLooperResponseBody(body[:cut], true, ctx)
+	require.Nil(t, response.GetImmediateResponse())
+	translated := string(response.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
+	require.Contains(t, translated, `"error"`)
+	require.NotContains(t, translated, "[DONE]")
+	require.Nil(t, ctx.SemanticResponse)
 }
 
 func looperTransportContext(backend llmprotocol.WireFormat, streaming bool) *RequestContext {

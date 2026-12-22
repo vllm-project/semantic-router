@@ -874,15 +874,17 @@ func (r *OpenAIRouter) prepareFallbackCandidateBody(engine *protocolcodec.Engine
 
 func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) ([]byte, *llmprotocol.Request, dispatchAdmission, error) {
 	dispatchRequest := *request
-	if err := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat); err != nil {
+	model := dispatch.effectiveBackendModel()
+	if err := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat, model); err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
-	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
+	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, model, dispatch.targetFormat)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
 	r.requestClientStore(ctx, dispatch.targetFormat, &projected)
+	r.applyAutomaticPromptCache(&projected, ctx, dispatch.targetFormat, model)
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err

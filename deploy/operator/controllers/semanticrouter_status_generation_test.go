@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -130,7 +129,7 @@ func TestStatusConditionsReportReconciledGeneration(t *testing.T) {
 			wantStatusGeneration := sr.Generation
 			if test.initial {
 				requeue, initialErr := reconciler.ensureInitialProgressingStatus(
-					t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sr)}, sr, logr.Discard(),
+					t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sr)}, sr,
 				)
 				if initialErr != nil || !requeue {
 					t.Fatalf("initial status: requeue=%t error=%v", requeue, initialErr)

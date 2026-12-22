@@ -1,0 +1,6 @@
+{{- $legacy := .Values.dependencies.observability.grafana | default dict -}}
+{{- range $key := list "adminUser" "adminPassword" -}}
+{{- if and (hasKey $legacy $key) (ne (toString (get $legacy $key)) "admin") -}}
+{{- fail (printf "dependencies.observability.grafana.%s was never used by the chart; set the Grafana login with grafana.adminUser and grafana.adminPassword, or grafana.admin.existingSecret" $key) -}}
+{{- end -}}
+{{- end -}}
