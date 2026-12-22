@@ -164,6 +164,10 @@ class Change:
 SECRET_NAME = re.compile(
     r"token|secret|password|passwd|api[_-]?key|authorization|credential", re.I
 )
+# A header table can carry its key inline, as Codex configs do:
+# http_headers = { "X-Api-Key" = "<a long credential>" }. The setting's name
+# gives nothing away, so mask the value whose header name does.
+INLINE_PAIR = re.compile(r'("([^"]+)"\s*[=:]\s*")([^"]*)(")')
 SETTING_LINE = re.compile(r'(\s*"?([\w.-]+)"?\s*[=:]\s*)(.*?)(,?\s*)$')
 
 
@@ -224,6 +228,13 @@ def hide_secrets(text: str, *, truncate: bool = True) -> str:
             name, value = found.group(2), found.group(3)
             if SECRET_NAME.search(name) or "bearer " in value.lower():
                 shown = f'{found.group(1)}"<hidden>"{found.group(4)}'
+            elif "{" in value:
+                shown = INLINE_PAIR.sub(
+                    lambda pair: pair.group(1)
+                    + ("<hidden>" if SECRET_NAME.search(pair.group(2)) else pair.group(3))
+                    + pair.group(4),
+                    line,
+                )
         body = shown.rstrip("\n")
         if truncate and len(body) > SHOWN_LINE:
             cut = len(body) - SHOWN_LINE
