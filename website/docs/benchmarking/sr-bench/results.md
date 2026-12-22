@@ -227,17 +227,21 @@ The root `usage.cached_tokens` field remains unqualified legacy evidence.
 
 Malformed, conflicting, incomplete and unqualified observations carry distinct
 reasons. Earlier malformed/conflicting/unqualified events remain in `event_issues`
-even if a later event supplies valid values. Repeated SSE usage snapshots are not
-added together. A later event without cache fields does not erase the last
-cache-bearing snapshot. For a cache-bearing event with a prompt total but no
-completion count, the collector retains the validated prompt buckets, including
-cache writes.
-The report combines those buckets with the final completion count only when
-the prompt totals match and any explicit final cache-write count agrees.
-An omitted final write count leaves the retained count intact; an explicit
-zero must match. A disagreement leaves the ratio unknown and cache-dependent
-checks incomplete. Older receipts without retained prompt evidence remain
-incomplete. The stored receipt and billing are unchanged.
+even if a later event supplies valid values. A call has one set of prompt
+counts across SSE usage events: prompt total, cache hits, cache misses and
+cache writes. Each event constrains only the counts it reports. An omission
+does not assert zero; an explicit zero must agree. Hits plus misses must equal
+the prompt total, and writes are part of misses, not an additional bucket.
+For example, 40 hits out of 100 prompt tokens cannot agree with a later report
+of 100 misses, even if that event omits hits.
+
+Once a verified cache read and its prompt total have been reported together,
+the report combines consistent prompt buckets with the final completion count;
+it never adds repeated snapshots together. A contradictory event leaves the
+ratio unknown and cache-dependent checks incomplete, even if a subsequent
+event repeats the original values. An older receipt can be checked against its
+saved final usage but cannot supply prompt evidence it never retained. Reporting
+does not change the stored provider snapshot or billing.
 
 The full-cohort `cached_prompt_ratio` is available only when every planned repeat
 completed and has qualified, complete usage. Its denominator includes fresh input,
@@ -294,10 +298,10 @@ transport status and existing provider observation.
 For complete, qualified observations, the two nested cached-token paths and the
 DeepSeek hit field reproduce the native token totals, reporting states,
 source counts and threshold decisions. Repeated aliases and SSE snapshots still
-count once. Raw input/output counts are projected independently, so a missing
-completion count does not erase a reported prompt count. A missing count remains
-null, and contradictory count aliases cannot supply a total. A cache-bearing
-snapshot and final usage with different prompt totals cannot supply a ratio.
+count once. Input and output counts are projected independently. A completion-only
+final event can use the prompt total from a qualified cache observation.
+A count without evidence stays null, and contradictory aliases cannot supply
+a total. Conflicting prompt buckets cannot supply a cache ratio.
 
 Every planned repeat stays present, including an unstarted baseline. Unknown
 HTTP status, usage, latency and model names remain null rather than adopting the

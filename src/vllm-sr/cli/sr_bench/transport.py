@@ -8,7 +8,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from contextlib import suppress
 from http import HTTPStatus
 from typing import Any
@@ -19,6 +19,17 @@ from cli.vsr_trace import TRACE_HEADER, parse_trace
 
 from . import native_output
 from .activity import CHECKPOINT_SECONDS
+from .cache_usage import (  # noqa: F401 - retain the existing transport imports
+    CACHE_OBSERVATION_VERSION,
+    CACHE_READ_PATHS,
+    CACHE_REPORTING_STATES,
+    CACHE_SNAPSHOT_MISMATCH,
+    CACHE_WRITE_CONFLICT,
+    CacheUsageStream,
+    observe_cache_usage,
+    reported_cache_write_tokens,
+    reported_token_counts,
+)
 from .fault_contract import validate_fault_receipt
 
 MAX_USAGE_RECEIPT_BYTES = 12288
@@ -33,17 +44,6 @@ CONVERSATION_ID_HEADER = "x-conversation-id"
 FAULT_INJECTED_HEADER = "x-mock-fault-injected"
 FAULT_RECEIPT_HEADER = "x-mock-fault-receipt"
 FAULT_CALL_INDEX_HEADER = "x-vsr-fault-call-index"
-CACHE_OBSERVATION_VERSION: str = "provider-cache-observation-v1"
-CACHE_REPORTING_STATES: tuple[str, ...] = ("missing", "reported_zero", "positive")
-CACHE_SNAPSHOT_MISMATCH = "cache_and_final_prompt_usage_differ"
-# Native precedence: https://github.com/vllm-project/semantic-router/blob/a6d23eaff862a9d24dc10ccb778ad0618a839ef7/bench/cache_token_probe.py#L26-L37
-CACHE_READ_PATHS: tuple[tuple[str, ...], ...] = (
-    ("prompt_tokens_details", "cached_tokens"),
-    ("input_tokens_details", "cached_tokens"),
-    ("cached_tokens",),
-    ("prompt_cache_hit_tokens",),
-)
-CACHE_WRITE_CONFLICT: str = "Conflicting cache-write token usage"
 
 
 # Shared internal transport/harness contract; preserving its exception identity.
@@ -184,211 +184,6 @@ def normalize_usage(raw):
         "cache_write_tokens": written,
         "output_tokens": output,
     }
-
-
-def _agreed_count(values: Iterable[object]) -> tuple[int | None, str | None]:
-    count: int | None = None
-    conflict = False
-    for value in values:
-        if type(value) is not int or value < 0:
-            return None, "malformed"
-        if count is not None and value != count:
-            conflict = True
-        count = value
-    return (None, "conflicting") if conflict else (count, None)
-
-
-def reported_token_counts(raw: object) -> tuple[int | None, int | None, str | None]:
-    """Read equivalent count fields without using billing's alias precedence."""
-    if not isinstance(raw, dict):
-        return None, None, None
-    prompt, prompt_issue = _agreed_count(
-        raw[key] for key in ("prompt_tokens", "input_tokens") if key in raw
-    )
-    output, output_issue = _agreed_count(
-        raw[key] for key in ("completion_tokens", "output_tokens") if key in raw
-    )
-    issue = (
-        "malformed"
-        if "malformed" in (prompt_issue, output_issue)
-        else prompt_issue or output_issue
-    )
-    return prompt, output, issue
-
-
-def reported_cache_write_tokens(raw: object) -> tuple[int | None, str | None]:
-    """Require one count across both token-detail objects and the root write alias."""
-    if not isinstance(raw, dict):
-        return None, None
-    values = (
-        [raw["cache_creation_input_tokens"]]
-        if "cache_creation_input_tokens" in raw
-        else []
-    )
-    for name in ("prompt_tokens_details", "input_tokens_details"):
-        details = raw.get(name)
-        if details is None:
-            continue
-        if not isinstance(details, dict):
-            return None, "malformed"
-        values.extend(
-            details[key]
-            for key in (
-                "cache_write_tokens",
-                "cache_creation_tokens",
-                "created_cache_tokens",
-            )
-            if key in details
-        )
-    return _agreed_count(values)
-
-
-def observe_cache_usage(raw: object) -> dict[str, Any]:
-    observation: dict[str, Any] = {
-        "version": CACHE_OBSERVATION_VERSION,
-        "scope": "response_usage",
-        "field_present": False,
-        "source": None,
-        "sources": [],
-        "values": {},
-        "qualification": "missing",
-        "state": "missing",
-        "cached_tokens": None,
-        "usage": None,
-        "reasons": [],
-    }
-    if raw is None:
-        return {**observation, "reasons": ["usage_missing"]}
-    if not isinstance(raw, dict):
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["invalid_usage_object"],
-        }
-    fields: dict[str, Any] = {}
-    malformed_details = False
-    for path in CACHE_READ_PATHS:
-        value: Any = raw
-        for part in path:
-            if not isinstance(value, dict):
-                malformed_details |= value is not None
-                value = None
-                break
-            value = value.get(part)
-        if value is not None:
-            fields["usage." + ".".join(path)] = value
-    observation.update(
-        field_present=bool(fields),
-        sources=list(fields),
-        values={
-            source: value if type(value) is int else None
-            for source, value in fields.items()
-        },
-    )
-    total, output, count_issue = reported_token_counts(raw)
-    written, write_issue = reported_cache_write_tokens(raw)
-    missed = raw.get("prompt_cache_miss_tokens")
-    if count_issue == "malformed" or (
-        missed is not None and (type(missed) is not int or missed < 0)
-    ):
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["invalid_reported_token_count"],
-        }
-    if count_issue == "conflicting":
-        return {
-            **observation,
-            "qualification": "conflicting",
-            "state": None,
-            "reasons": ["reported_token_aliases_disagree"],
-        }
-    if (
-        malformed_details
-        or write_issue == "malformed"
-        or any(type(value) is not int or value < 0 for value in fields.values())
-    ):
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["invalid_cache_field"],
-        }
-    if write_issue == "conflicting":
-        return {
-            **observation,
-            "qualification": "conflicting",
-            "state": None,
-            "reasons": [CACHE_WRITE_CONFLICT],
-        }
-    if not fields:
-        return {**observation, "reasons": ["cache_field_missing"]}
-    if len(set(fields.values())) != 1:
-        return {
-            **observation,
-            "qualification": "conflicting",
-            "state": None,
-            "reasons": ["cache_read_aliases_disagree"],
-        }
-    verified = {
-        source: value
-        for source, value in fields.items()
-        if source != "usage.cached_tokens"
-    }
-    if not verified:
-        return {
-            **observation,
-            "qualification": "unqualified",
-            "state": None,
-            "reasons": ["unverified_legacy_cache_field"],
-        }
-    source, cached = next(iter(verified.items()))
-    if total is not None and cached > total:
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["cache_read_exceeds_prompt"],
-        }
-    # DeepSeek's hit field duplicates the nested count; this projection is not billing.
-    # https://api-docs.deepseek.com/api/create-chat-completion/
-    if total is not None and missed is not None and cached + missed != total:
-        return {
-            **observation,
-            "qualification": "conflicting",
-            "state": None,
-            "reasons": ["cache_hit_miss_total_disagree"],
-        }
-    written = written or 0
-    if total is not None and cached + written > total:
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["Invalid token usage buckets"],
-        }
-    normalized = None
-    if total is not None:
-        prompt_usage = {
-            "input_tokens": total - cached - written,
-            "cached_input_tokens": cached,
-            "cache_write_tokens": written,
-        }
-        if output is None:
-            observation["prompt_usage"] = prompt_usage
-        else:
-            normalized = {**prompt_usage, "output_tokens": output}
-    observation.update(
-        source=source,
-        qualification="qualified" if normalized is not None else "incomplete",
-        state="positive" if cached else "reported_zero",
-        cached_tokens=cached,
-        usage=normalized,
-        reasons=[] if normalized is not None else ["incomplete_usage"],
-    )
-    return observation
 
 
 def cost_for(usage, model, prices):
@@ -607,9 +402,7 @@ def chat(
     cache_read_usage: dict[str, int] | None = None
     cache_read_reported: bool | None = None
     cache_write_reported: bool | None = None
-    cache_observation = observe_cache_usage(raw=None)
-    cache_observation_issues: dict[str, int] = {}
-    usage_event_index = 0
+    cache_stream = CacheUsageStream()
     observed_session_phase = request_phase(messages)
     observed_phase_source = "request"
     done = False
@@ -660,10 +453,7 @@ def chat(
             "ttft_s": ttft,
             "finish_reason": finish,
             "raw_usage": raw_usage,
-            "provider_cache_observation": {
-                **cache_observation,
-                "event_issues": cache_observation_issues,
-            },
+            "provider_cache_observation": cache_stream.receipt(),
             "cache_read_usage": cache_read_usage,
             "tool_calls": list(tool_calls.values()),
             "phase": observed_session_phase,
@@ -744,7 +534,6 @@ def chat(
             nonlocal content, reasoning, usage, model, finish, ttft, raw_usage, done
             nonlocal provider_model_observed
             nonlocal cache_read_usage, cache_read_reported, cache_write_reported
-            nonlocal cache_observation, usage_event_index
             data = "\n".join(x[5:].lstrip() for x in lines if x.startswith("data:"))
             if not data:
                 return
@@ -761,18 +550,7 @@ def chat(
                     provider_model_observed = True
             model = obj.get("model") or model
             if "usage" in obj:
-                observed = observe_cache_usage(raw=obj["usage"])
-                qualification = observed["qualification"]
-                if qualification in {"malformed", "conflicting", "unqualified"}:
-                    cache_observation_issues[qualification] = (
-                        cache_observation_issues.get(qualification, 0) + 1
-                    )
-                if observed["field_present"] or not cache_observation["field_present"]:
-                    cache_observation = {
-                        **observed,
-                        "usage_event_index": usage_event_index,
-                    }
-                usage_event_index += 1
+                cache_stream.observe(obj["usage"])
             if obj.get("usage"):
                 raw_usage = obj["usage"]
                 usage = normalize_usage(raw_usage)

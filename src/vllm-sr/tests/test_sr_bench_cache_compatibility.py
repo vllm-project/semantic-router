@@ -13,6 +13,7 @@ import pytest
 from cli.sr_bench import cache_probe
 from cli.sr_bench.contracts import SESSION_AWARE, plan
 from cli.sr_bench.service import Server
+from cli.sr_bench.transport import normalize_usage
 from test_sr_bench_cache_probe import (
     ROOT,
     Provider,
@@ -218,15 +219,49 @@ def test_native_summary_turns_and_release_consumers_match_on_complete_evidence(
         assert json.loads(reread.stdout)["cache_probe_compatibility"] == export
 
 
+def _cache_write_snapshot(**counts: int) -> dict[str, Any]:
+    return {
+        **counts,
+        "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
+    }
+
+
 @pytest.mark.parametrize(
-    ("initial_counts", "final_writes", "expected"),
+    ("first", "final", "expected"),
     [
-        ({"prompt_tokens": 100}, None, "qualified"),
-        ({"prompt_tokens": 120}, None, "conflicting"),
-        ({}, None, "incomplete"),
-        ({"prompt_tokens": 100, "completion_tokens": 3}, 80, "conflicting"),
-        ({"prompt_tokens": 100}, 0, "conflicting"),
-        ({"prompt_tokens": 100}, 10, "qualified"),
+        (_cache_write_snapshot(prompt_tokens=100), usage(cached=None), "qualified"),
+        (_cache_write_snapshot(prompt_tokens=120), usage(cached=None), "conflicting"),
+        (_cache_write_snapshot(), usage(cached=None), "incomplete"),
+        (
+            _cache_write_snapshot(prompt_tokens=100, completion_tokens=3),
+            {**usage(cached=None), "prompt_tokens_details": {"cache_write_tokens": 80}},
+            "conflicting",
+        ),
+        (
+            _cache_write_snapshot(prompt_tokens=100),
+            {**usage(cached=None), "prompt_tokens_details": {"cache_write_tokens": 0}},
+            "conflicting",
+        ),
+        (
+            _cache_write_snapshot(prompt_tokens=100),
+            {**usage(cached=None), "prompt_tokens_details": {"cache_write_tokens": 10}},
+            "qualified",
+        ),
+        (
+            {**usage(source="deepseek"), "prompt_cache_miss_tokens": 60},
+            {**usage(cached=None), "prompt_cache_miss_tokens": 100},
+            "conflicting",
+        ),
+        (
+            {**usage(source="deepseek"), "prompt_cache_miss_tokens": 60},
+            {**usage(cached=None), "prompt_cache_miss_tokens": 60},
+            "qualified",
+        ),
+        (
+            _cache_write_snapshot(prompt_tokens=100),
+            {"completion_tokens": 3},
+            "qualified",
+        ),
     ],
     ids=[
         "omitted-writes",
@@ -235,23 +270,19 @@ def test_native_summary_turns_and_release_consumers_match_on_complete_evidence(
         "write-drift",
         "zero-writes",
         "matching-writes",
+        "miss-drift",
+        "matching-misses",
+        "completion-only",
     ],
 )
 def test_final_usage_qualifies_only_matching_cache_snapshots(
     tmp_path: Path,
     provider: Provider,
     service: Server,
-    initial_counts: dict[str, int],
-    final_writes: int | None,
+    first: dict[str, Any],
+    final: dict[str, Any],
     expected: str,
 ) -> None:
-    first = {
-        **initial_counts,
-        "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
-    }
-    final = usage(cached=None)
-    if final_writes is not None:
-        final["prompt_tokens_details"] = {"cache_write_tokens": final_writes}
     provider.usage_events = [first, final]
     with running_provider() as backend:
         value = paired_document(root=tmp_path, router=provider, backend=backend)
@@ -273,14 +304,16 @@ def test_final_usage_qualifies_only_matching_cache_snapshots(
     assert observation["usage_event_index"] == 0
     assert observation["qualification"] == expected
     if matches:
+        written = first.get("prompt_tokens_details", {}).get("cache_write_tokens", 0)
         assert observation["usage"] == {
-            "input_tokens": 50,
+            "input_tokens": 60 - written,
             "cached_input_tokens": 40,
-            "cache_write_tokens": 10,
+            "cache_write_tokens": written,
             "output_tokens": 3,
         }
     export = report["cache_probe_compatibility"]
     assert export["status"] == ("complete" if matches else "incomplete")
+    assert export["router"]["cached_prompt_ratio"] == probe["cached_prompt_ratio"]
     artifact = tmp_path / "cache.json"
     artifact.write_text(json.dumps(export))
     branch, ga = consume_cache_artifact(artifact=artifact, output=tmp_path / "consumer")
@@ -291,11 +324,11 @@ def test_final_usage_qualifies_only_matching_cache_snapshots(
     assert json.loads(reread.stdout)["cache_probe_compatibility"] == export
     stored = service.store.calls(report["run_id"])[0]
     assert stored["raw_usage"] == final
-    assert stored["response_usage"]["cache_write_tokens"] == (final_writes or 0)
+    assert stored["response_usage"] == normalize_usage(final)
     retained = stored["provider_cache_observation"]
-    if "completion_tokens" in initial_counts:
+    if "completion_tokens" in first:
         assert retained["qualification"] == "qualified"
-        assert retained["usage"]["cache_write_tokens"] == 10
+        assert retained["usage"]["cached_input_tokens"] == 40
     else:
         assert retained["qualification"] == "incomplete"
         assert retained["usage"] is None
@@ -660,8 +693,10 @@ def test_unsupported_usage_never_becomes_complete_compatibility(
             "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
             "input_tokens_details": {"cached_tokens": 40, "created_cache_tokens": 80},
         },
+        {"prompt_tokens_details": {}, "prompt_cache_miss_tokens": 100},
+        {"prompt_tokens_details": {"cached_tokens": 41}},
     ],
-    ids=["prompt-aliases", "write-aliases"],
+    ids=["prompt-aliases", "write-aliases", "miss-drift", "hit-drift"],
 )
 def test_report_rechecks_final_counts_in_previously_qualified_receipts(
     tmp_path: Path, provider: Provider, service: Server, fields: dict[str, Any]
@@ -674,12 +709,17 @@ def test_report_rechecks_final_counts_in_previously_qualified_receipts(
     assert result.returncode == 0, result.stderr
     run_id = json.loads(result.stdout)["run_id"]
     (call,) = service.store.calls(run_id)
-    assert call["provider_cache_observation"]["qualification"] == "qualified"
-    # Older collectors used the first alias even when the saved counts disagreed.
+    observation = call["provider_cache_observation"].copy()
+    assert observation["qualification"] == "qualified"
+    # Older collectors saved only the selected snapshot.
+    observation.pop("stream_prompt_buckets")
     service.store.finish_call(
         call["id"],
         "completed",
-        {"raw_usage": {**call["raw_usage"], **fields}},
+        {
+            "raw_usage": {**call["raw_usage"], **fields},
+            "provider_cache_observation": observation,
+        },
     )
     saved = service.store.calls(run_id)
     reopened = benchmark_cli(service=service, args=["report", run_id])

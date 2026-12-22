@@ -15,6 +15,7 @@ from typing import Any
 
 from . import VERSION, cache_probe_compatibility
 from .accounting import cache_neutral_cost, correction_metadata, effective_calls
+from .cache_usage import CACHE_REPORTING_STATES, final_cache_observation
 from .contracts import BENCHMARK_WEIGHTS, STATELESS, planned_cells
 from .failures import first_saved_failure
 from .grading import (
@@ -29,14 +30,7 @@ from .grading import (
 )
 from .native_output import model_limits
 from .target_contracts import effective_auxiliary_targets, target_inventory
-from .transport import (
-    CACHE_REPORTING_STATES,
-    CACHE_SNAPSHOT_MISMATCH,
-    CACHE_WRITE_CONFLICT,
-    TOOL_LOOP_PHASE,
-    reported_cache_write_tokens,
-    reported_token_counts,
-)
+from .transport import TOOL_LOOP_PHASE
 
 BUCKETS = ("input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens")
 COMPARABLE_STATUSES = frozenset({"completed", "failed"})
@@ -792,62 +786,6 @@ def _cache_probe_validation(
     }
 
 
-def _final_cache_observation(call: dict[str, Any]) -> dict[str, Any] | None:
-    """Qualify the retained cache snapshot against final usage without rewriting the receipt."""
-    observation = call.get("provider_cache_observation")
-    if not isinstance(observation, dict):
-        return None
-    stored_qualification = observation.get("qualification")
-    if stored_qualification == "incomplete":
-        usage = observation.get("prompt_usage")
-        if not isinstance(usage, dict):
-            return observation
-    elif stored_qualification == "qualified":
-        usage = observation.get("usage")
-    else:
-        return observation
-    final = call.get("raw_usage")
-    prompt, output, count_issue = reported_token_counts(final)
-    final_writes, write_issue = reported_cache_write_tokens(final)
-    if write_issue is not None:
-        qualification = write_issue
-        reason = (
-            CACHE_WRITE_CONFLICT
-            if write_issue == "conflicting"
-            else "invalid_cache_field"
-        )
-    elif (
-        prompt is not None
-        and isinstance(usage, dict)
-        and prompt != sum(usage[key] for key in BUCKETS if key != "output_tokens")
-    ):
-        qualification, reason = "conflicting", CACHE_SNAPSHOT_MISMATCH
-    elif (
-        final_writes is not None
-        and isinstance(usage, dict)
-        and final_writes != usage.get("cache_write_tokens")
-    ):
-        qualification, reason = "conflicting", CACHE_WRITE_CONFLICT
-    elif prompt is None or output is None or not isinstance(usage, dict):
-        if stored_qualification == "incomplete" and count_issue is None:
-            return observation
-        qualification = count_issue or "incomplete"
-        reason = "final_usage_counts_" + qualification
-    else:
-        return {
-            **observation,
-            "qualification": "qualified",
-            "usage": {**usage, "output_tokens": output},
-            "reasons": [],
-        }
-    return {
-        **observation,
-        "qualification": qualification,
-        "state": None,
-        "reasons": [*observation["reasons"], reason],
-    }
-
-
 def cache_observation_report(
     *,
     cases: list[dict[str, Any]],
@@ -908,7 +846,7 @@ def cache_observation_report(
                         else None
                     ),
                     "phase_source": call.get("phase_source"),
-                    "provider_cache_observation": _final_cache_observation(call),
+                    "provider_cache_observation": final_cache_observation(call),
                 }
             )
     completed = [

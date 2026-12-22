@@ -3,10 +3,12 @@ from __future__ import annotations
 import copy
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
+from itertools import product
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cli.sr_bench.cache_usage import CacheUsageStream, final_cache_observation
 from cli.sr_bench.engine import Engine
 from cli.sr_bench.store import Store
 from cli.sr_bench.transport import (
@@ -17,6 +19,62 @@ from cli.sr_bench.transport import (
 )
 from test_sr_bench import Target, manifest, wait_run
 from test_sr_bench import target as target  # noqa: PLC0414 - pytest fixture re-export
+
+
+@pytest.mark.parametrize("layout", ["single", "split", "intermediate"])
+@pytest.mark.parametrize("initial_write", [None, 10])
+def test_prompt_bucket_agreement_across_usage_snapshots(
+    layout: str, initial_write: int | None
+) -> None:
+    anchor: dict[str, Any] = {
+        "input_tokens": 100,
+        "prompt_tokens_details": {"cached_tokens": 40},
+        "completion_tokens": 3,
+    }
+    if initial_write is not None:
+        anchor["prompt_tokens_details"]["cache_write_tokens"] = initial_write
+    for prompt, hit, miss, write in product(
+        (None, 100, 101), (None, 40, 41), (None, 60, 100), (None, 10, 0)
+    ):
+        later: dict[str, Any] = {
+            key: value
+            for key, value in (
+                ("prompt_tokens", prompt),
+                ("prompt_cache_hit_tokens", hit),
+                ("prompt_cache_miss_tokens", miss),
+            )
+            if value is not None
+        }
+        later["completion_tokens"] = 7
+        if write is not None:
+            later["input_tokens_details"] = {"created_cache_tokens": write}
+        events = [{**anchor, **later}] if layout == "single" else [anchor, later]
+        if layout == "intermediate":
+            events.append({**anchor, "completion_tokens": 7})
+        stream = CacheUsageStream()
+        for event in events:
+            stream.observe(event)
+        observation = final_cache_observation(
+            {"raw_usage": events[-1], "provider_cache_observation": stream.receipt()}
+        )
+        matches = (
+            prompt in (None, 100)
+            and hit in (None, 40)
+            and miss in (None, 60)
+            and (initial_write is None or write in (None, initial_write))
+        )
+        assert observation is not None
+        assert observation["qualification"] == (
+            "qualified" if matches else "conflicting"
+        ), events
+        if matches:
+            written = write if write is not None else (initial_write or 0)
+            assert observation["usage"] == {
+                "input_tokens": 60 - written,
+                "cached_input_tokens": 40,
+                "cache_write_tokens": written,
+                "output_tokens": 7,
+            }, events
 
 
 @pytest.mark.parametrize("cached", [0, 40])
@@ -69,6 +127,7 @@ def test_verified_aliases_are_one_observation_without_changing_accounting(
             "input_tokens_details": {"cached_tokens": 41},
         },
         {"prompt_tokens_details": {"cached_tokens": 40}, "cached_tokens": 41},
+        {"prompt_cache_hit_tokens": 40, "cache_read_input_tokens": 41},
         {
             "prompt_tokens_details": {"cached_tokens": 40},
             "input_tokens_details": {"cache_write_tokens": 10},

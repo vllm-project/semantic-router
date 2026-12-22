@@ -5,12 +5,12 @@ from collections import Counter
 from http import HTTPStatus
 from typing import Any
 
-from .grading import CACHE_OBSERVATION_RESULT
-from .transport import (
+from .cache_usage import (
     CACHE_OBSERVATION_VERSION,
     CACHE_SNAPSHOT_MISMATCH,
     reported_token_counts,
 )
+from .grading import CACHE_OBSERVATION_RESULT
 
 VERSION: str = "cache-probe-compatibility-v1"
 MAX_HTTP_STATUS: int = 599
@@ -48,6 +48,13 @@ def _turn(
         source = sources[0]
     model = call.get("model")
     prompt, output, _ = reported_token_counts(call.get("raw_usage"))
+    if prompt is None and known and observation.get("qualification") == "qualified":
+        usage = observation["usage"]
+        prompt = (
+            usage["input_tokens"]
+            + usage["cached_input_tokens"]
+            + usage["cache_write_tokens"]
+        )
     return {
         "label": label,
         "repeat_index": repeat["repeat_index"],
@@ -124,7 +131,7 @@ def _summary(
     if ratio is None:
         failures.append(f"{label}: complete qualified cache usage is unavailable")
     if CACHE_SNAPSHOT_MISMATCH in probe["evidence_reason_counts"]:
-        failures.append(f"{label}: cache and final prompt usage snapshots differ")
+        failures.append(f"{label}: cache usage snapshots differ")
     for name, predicate in probe["validation"]["predicates"].items():
         if predicate["status"] != "pass":
             failures.append(
