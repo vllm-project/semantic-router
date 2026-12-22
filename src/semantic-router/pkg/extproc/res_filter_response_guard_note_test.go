@@ -284,6 +284,80 @@ func TestANotedAnswerInTwoTextBlocksCarriesOneNote(t *testing.T) {
 	}
 }
 
+// A note a rule writes for a later choice heads every choice. Each choice
+// then has the note once, and its citation still on the text it covered.
+func TestANoteOnEveryChoiceMovesEachChoicesCitation(t *testing.T) {
+	decider, _ := newAnswerJailbreakDecider(unsafeAnswer)
+	guard := jailbreakGuard(config.ResponseGuardAnnotate, "")
+	guard.Rules[0].Details = true
+	cfg := &config.RouterConfig{}
+	cfg.KeywordRules = []config.KeywordRule{responseStageKeyword()}
+	cfg.JailbreakRules = []config.JailbreakRule{responseStageRule()}
+	cfg.Decisions = []config.Decision{keywordDecision(responseStageRouteName, guardPlugin(guard))}
+	router, ctx := routerWithSelectedDecision(cfg, responseStageClassifier(t, cfg, decider), responseStageRouteName)
+	ctx.SourceFormat, ctx.TargetFormat = llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1
+
+	// Each choice cites its last word.
+	answers := []string{benignAnswer, unsafeAnswer}
+	cited := make([]string, len(answers))
+	choices := make([]string, len(answers))
+	for index, answer := range answers {
+		words := strings.Fields(answer)
+		cited[index] = words[len(words)-1]
+		end := utf8.RuneCountInString(answer)
+		citation := map[string]any{"type": "url_citation", "url_citation": map[string]any{
+			"url": "https://example.com/source", "title": "Source",
+			"start_index": end - utf8.RuneCountInString(cited[index]), "end_index": end,
+		}}
+		choices[index] = asJSON(t, map[string]any{
+			"index": index, "finish_reason": "stop",
+			"message": map[string]any{"role": "assistant", "content": answer, "annotations": []any{citation}},
+		})
+	}
+	body := []byte(`{"id":"response_1","model":"source-model","choices":[` + strings.Join(choices, ",") + `]}`)
+	response, err := router.decodeClientResponse(body, ctx)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	plan := router.prepareResponsePolicy(ctx, response, body)
+	assertDelivered(t, ctx, plan, headers.WarningJailbreak)
+	var reply struct {
+		Choices []struct {
+			Message struct {
+				Content     string
+				Annotations []struct {
+					URLCitation struct {
+						StartIndex *int `json:"start_index"`
+						EndIndex   *int `json:"end_index"`
+					} `json:"url_citation"`
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(plan.finalBody, &reply); err != nil || len(reply.Choices) != len(answers) {
+		t.Fatalf("reply %s (%v), want %d choices", plan.finalBody, err, len(answers))
+	}
+	for index, choice := range reply.Choices {
+		content := choice.Message.Content
+		if !strings.HasPrefix(content, "[Safety Warning]") || strings.Count(content, "[Safety Warning]") != 1 ||
+			!strings.HasSuffix(content, "\n\n"+answers[index]) {
+			t.Fatalf("choice %d = %q, want the note once, in front of %q", index, content, answers[index])
+		}
+		if len(choice.Message.Annotations) != 1 {
+			t.Fatalf("choice %d has %d citations, want its one: %s", index, len(choice.Message.Annotations), plan.finalBody)
+		}
+		citation := choice.Message.Annotations[0].URLCitation
+		if citation.StartIndex == nil || citation.EndIndex == nil {
+			t.Fatalf("choice %d: the citation has no indexes: %s", index, plan.finalBody)
+		}
+		if runes := []rune(content); *citation.StartIndex < 0 || *citation.EndIndex > len(runes) || *citation.StartIndex > *citation.EndIndex ||
+			string(runes[*citation.StartIndex:*citation.EndIndex]) != cited[index] {
+			t.Errorf("choice %d: the citation is %d..%d of %q, want it on %q", index, *citation.StartIndex, *citation.EndIndex, content, cited[index])
+		}
+	}
+}
+
 // A cited Chat answer reaches the client with the note in front of it and
 // the citation still on the text it covered; without a note the answer and
 // its citation are as the backend sent them. Through both gateway modes.
