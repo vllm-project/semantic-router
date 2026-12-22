@@ -91,8 +91,12 @@ support:
         docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
         versions: [Copilot CLI 1.0.129]
     recipes:
-      status: open
-      note: the recipe matrix runs connect's Router check once the Router recognizes the harness.
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for Copilot CLI with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [Copilot CLI 1.0.129]
     recording:
       status: open
       note: a recording needs a compaction, a turn the harness writes itself and a subagent.

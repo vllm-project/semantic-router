@@ -193,8 +193,9 @@ copilot --model vllm-sr/auto
 Copilot CLI reads its bring-your-own-key provider only from the environment,
 so connect writes the variables to `vllm-sr.env` in the Copilot home
 (`$COPILOT_HOME`, by default `~/.copilot`); load it in the shell that starts
-`copilot`, or add the `.` line to your shell's startup file. With the provider
-set, Copilot CLI needs no GitHub sign-in.
+`copilot`, or add the `.` line to your shell's startup file. It is written for a
+POSIX shell such as bash or zsh; fish cannot load it. With the provider set,
+Copilot CLI needs no GitHub sign-in.
 
 ## VS Code
 
