@@ -1,22 +1,28 @@
 """Native CANN / ``torch_npu`` GDN kernels for Ascend 910B.
 
-Provides two measured ``chunk_gated_delta_rule`` implementations on Ascend 910B:
-1. ``chunk_gated_delta_rule_exact`` (``exact=True``): FP32 chunked recurrence
-   that replaces NPU-slow ``torch.linalg.solve_triangular`` with exact
-   block-recursive doubling inversion of unit lower-triangular ``(I + L)``
+Provides two measured approximate ``chunk_gated_delta_rule`` implementations on
+Ascend 910B (both registered ``exact=False`` and gated behind the explicit
+``NPU_ACLNN_APPROXIMATE`` opt-in so exact callers and unmeasured quantized
+``decision3`` packages stay on ``chunk_gated_delta_rule_ref`` by default):
+
+1. ``chunk_gated_delta_rule_exact`` (``torch-npu-block-fp32``, ``exact=False``):
+   FP32 chunked recurrence that replaces NPU-slow ``torch.linalg.solve_triangular``
+   with block-recursive doubling inversion of unit lower-triangular ``(I + L)``
    (every intermediate is an actual principal subblock of ``(I + L)^{-1}``,
-   avoiding high-power overflow). Measured on Ascend 910B2: 7x-59x faster than
-   ``chunk_gated_delta_rule_ref`` with ``<= 4.1e-7`` relative error even on
-   ill-conditioned systems.
-2. ``chunk_gated_delta_rule`` (``exact=False``): Native CANN 9.1.0 ACLNN
-   ``torch_npu.npu_chunk_gated_delta_rule`` in BF16 (with FP32 Q/K L2 norm and
-   transposed ``[B, H, V, K]`` state layout). Measured on Ascend 910B2:
-   120x-210x faster than ``chunk_gated_delta_rule_ref``.
+   avoiding high-power overflow). Measured on Ascend 910B2: 8.1x-61.9x faster
+   than ``chunk_gated_delta_rule_ref`` with ``<= 4.1e-7`` relative error even on
+   ill-conditioned 64x64 systems (``6.1e-5`` max abs diff on served BF16 shapes).
+2. ``chunk_gated_delta_rule`` (``torch-npu-aclnn``, ``exact=False``): Native
+   CANN 9.1.0 ACLNN ``torch_npu.npu_chunk_gated_delta_rule`` in BF16 (with FP32
+   Q/K L2 norm and transposed ``[B, H, V, K]`` state layout). Measured on Ascend
+   910B2: 36.6x-134.1x faster than ``chunk_gated_delta_rule_ref``
+   (``0.74x-1.12x`` vs ``fla-npu 26.9.1``).
 """
 
 from __future__ import annotations
 
 import itertools
+import os
 import sys
 from typing import Any
 
@@ -26,6 +32,8 @@ import torch.nn.functional as F
 from .kernels import chunk_gated_delta_rule_ref, l2norm
 
 MEASURED = frozenset({"ascend910b"})
+_OPT_IN = "NPU_ACLNN_APPROXIMATE"
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 _CACHE: dict[str, Any] = {}
 _SEQ_LEN_CACHE: dict[tuple[str, int | None, int, int], torch.Tensor] = {}
@@ -34,6 +42,7 @@ _BLOCK_CACHE: dict[
 ] = {}
 _MAX_SEQ_LEN_CACHE = 256
 _MIN_BLOCK_CHUNK = 2
+_DEFAULT_CHUNK_SIZE = 64
 _PROBE = (1, 64, 32, 16, 128)
 
 
@@ -49,6 +58,11 @@ def _torch_npu() -> Any:
 def measured(soc: str) -> bool:
     """Whether the native Ascend GDN slots were measured on ``soc``."""
     return soc in MEASURED
+
+
+def opted_in() -> bool:
+    """Whether the caller enabled the approximate CANN/block-FP32 GDN slots."""
+    return os.environ.get(_OPT_IN, "").strip().lower() in _TRUTHY
 
 
 def available() -> bool:
@@ -257,7 +271,7 @@ def _probe(device: int | None) -> str | None:
         return "no torch_npu.npu_chunk_gated_delta_rule"
     npu = getattr(torch, "npu", None)
     is_available = getattr(npu, "is_available", None)
-    if is_available is None or not is_available():
+    if npu is None or is_available is None or not is_available():
         return None
     batch, time, heads, key_heads, dim = _PROBE
     target = torch.device("npu", device or 0)
@@ -301,6 +315,7 @@ def _fallback(
     use_qk_l2norm_in_kernel: bool,
     cu_seqlens: torch.Tensor | None,
     cu_seqlens_cpu: torch.Tensor | None,
+    chunk_size: int = _DEFAULT_CHUNK_SIZE,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     if cu_seqlens is None:
         return chunk_gated_delta_rule_exact(
@@ -309,10 +324,13 @@ def _fallback(
             value,
             g,
             beta,
+            chunk_size=chunk_size,
             initial_state=initial_state,
             output_final_state=output_final_state,
             use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel,
         )
+    if query.shape[0] != 1:
+        raise ValueError(f"cu_seqlens requires batch_size == 1, got {query.shape[0]}")
     bounds = (
         cu_seqlens_cpu.tolist() if cu_seqlens_cpu is not None else cu_seqlens.tolist()
     )
@@ -339,6 +357,7 @@ def _fallback(
             value[:, start:end],
             g[:, start:end],
             beta[:, start:end],
+            chunk_size=chunk_size,
             initial_state=init_i,
             output_final_state=output_final_state,
             use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel,
@@ -361,6 +380,7 @@ def chunk_gated_delta_rule(
     value: torch.Tensor,
     g: torch.Tensor,
     beta: torch.Tensor,
+    chunk_size: int = _DEFAULT_CHUNK_SIZE,
     initial_state: torch.Tensor | None = None,
     output_final_state: bool = False,
     use_qk_l2norm_in_kernel: bool = False,
@@ -372,6 +392,7 @@ def chunk_gated_delta_rule(
     if (
         module is None
         or not hasattr(module, "npu_chunk_gated_delta_rule")
+        or chunk_size != _DEFAULT_CHUNK_SIZE
         or query.dtype != torch.bfloat16
         or key.dtype != torch.bfloat16
         or value.dtype != torch.bfloat16
@@ -390,24 +411,14 @@ def chunk_gated_delta_rule(
             use_qk_l2norm_in_kernel,
             cu_seqlens,
             cu_seqlens_cpu,
+            chunk_size=chunk_size,
         )
 
     batch_size, seq_len, k_heads, k_dim = query.shape
     v_heads, v_dim = value.shape[-2], value.shape[-1]
     if cu_seqlens is not None:
         if batch_size != 1:
-            return _fallback(
-                query,
-                key,
-                value,
-                g,
-                beta,
-                initial_state,
-                output_final_state,
-                use_qk_l2norm_in_kernel,
-                cu_seqlens,
-                cu_seqlens_cpu,
-            )
+            raise ValueError(f"cu_seqlens requires batch_size == 1, got {batch_size}")
         if cu_seqlens_cpu is not None and bool(
             (cu_seqlens_cpu[1:] <= cu_seqlens_cpu[:-1]).any()
         ):
@@ -422,6 +433,7 @@ def chunk_gated_delta_rule(
                 use_qk_l2norm_in_kernel,
                 cu_seqlens,
                 cu_seqlens_cpu,
+                chunk_size=chunk_size,
             )
         actual_seq_lengths = (
             (cu_seqlens[1:] - cu_seqlens[:-1]).to(dtype=torch.int32).contiguous()

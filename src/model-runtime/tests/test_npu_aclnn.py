@@ -18,7 +18,9 @@ from vllm_srun.accel.kernels import (
 )
 from vllm_srun.accel.npu import NPUAccelerator
 from vllm_srun.engines.native.engine import NativeEngineModel
+from vllm_srun.engines.native.models.packed import packed_unavailable
 from vllm_srun.engines.native.models.qwen3_5 import Qwen3_5Backbone
+from vllm_srun.engines.native.models.tree import varlen
 
 
 def device(name: str) -> SimpleNamespace:
@@ -250,11 +252,191 @@ def test_aclnn_wrapper_falls_back_for_non_bf16(fake_torch_npu, monkeypatch):
     assert torch.allclose(got, ref, atol=1e-4, rtol=1e-4)
 
 
+@pytest.mark.parametrize("chunk_size", [2, 4, 8, 6])
+def test_exact_block_fp32_small_and_non_power_of_two_chunk_sizes(chunk_size):
+    """Covers the ``n == 2`` base branch (chunk 2/4/8) and non-power-of-two ``solve_triangular`` fallback (chunk 6)."""
+    torch.manual_seed(11 + chunk_size)
+    query = torch.randn(2, 19, 4, 16, dtype=torch.bfloat16)
+    key = torch.randn(2, 19, 4, 16, dtype=torch.bfloat16)
+    value = torch.randn(2, 19, 4, 16, dtype=torch.bfloat16)
+    g = -torch.rand(2, 19, 4, dtype=torch.float32) * 0.5
+    beta = torch.rand(2, 19, 4, dtype=torch.bfloat16) * 0.5
+
+    ref_out, ref_state = chunk_gated_delta_rule_ref(
+        query,
+        key,
+        value,
+        g,
+        beta,
+        chunk_size=chunk_size,
+        output_final_state=True,
+        use_qk_l2norm_in_kernel=True,
+    )
+    got_out, got_state = npu_aclnn.chunk_gated_delta_rule_exact(
+        query,
+        key,
+        value,
+        g,
+        beta,
+        chunk_size=chunk_size,
+        output_final_state=True,
+        use_qk_l2norm_in_kernel=True,
+    )
+    assert torch.allclose(got_out.float(), ref_out.float(), atol=1e-2, rtol=1e-2)
+    assert got_state is not None and ref_state is not None
+    assert torch.allclose(got_state, ref_state, atol=1e-4, rtol=1e-4)
+
+
+def test_aclnn_varlen_fallback_matches_ref_handles_empty_and_rejects_batch_gt_1(
+    fake_torch_npu,
+):
+    """Varlen ``_fallback`` matches per-seq reference, handles empty segments, forwards ``chunk_size``, and rejects B>1."""
+    torch.manual_seed(4)
+    heads, dim = 4, 16
+    # Empty middle segment [0, 11, 11, 25] exercises the end <= start branch on BF16.
+    query = torch.randn(1, 25, heads, dim, dtype=torch.bfloat16)
+    key = torch.randn(1, 25, heads, dim, dtype=torch.bfloat16)
+    value = torch.randn(1, 25, heads, dim, dtype=torch.bfloat16)
+    g = -torch.rand(1, 25, heads, dtype=torch.float32) * 0.5
+    beta = torch.rand(1, 25, heads, dtype=torch.bfloat16) * 0.5
+    cu = torch.tensor([0, 11, 11, 25], dtype=torch.int32)
+    init = torch.randn(3, heads, dim, dim, dtype=torch.float32)
+
+    got_out, got_state = npu_aclnn.chunk_gated_delta_rule(
+        query,
+        key,
+        value,
+        g,
+        beta,
+        chunk_size=8,
+        initial_state=init,
+        output_final_state=True,
+        use_qk_l2norm_in_kernel=True,
+        cu_seqlens=cu,
+        cu_seqlens_cpu=cu,
+    )
+    ref0, st0 = chunk_gated_delta_rule_ref(
+        query[:, :11],
+        key[:, :11],
+        value[:, :11],
+        g[:, :11],
+        beta[:, :11],
+        chunk_size=8,
+        initial_state=init[0:1],
+        output_final_state=True,
+        use_qk_l2norm_in_kernel=True,
+    )
+    ref2, st2 = chunk_gated_delta_rule_ref(
+        query[:, 11:25],
+        key[:, 11:25],
+        value[:, 11:25],
+        g[:, 11:25],
+        beta[:, 11:25],
+        chunk_size=8,
+        initial_state=init[2:3],
+        output_final_state=True,
+        use_qk_l2norm_in_kernel=True,
+    )
+    assert st0 is not None and st2 is not None
+    expected_out = torch.cat([ref0, ref2], dim=1)
+    expected_state = torch.cat([st0, init[1:2], st2], dim=0)
+    assert torch.allclose(got_out.float(), expected_out.float(), atol=1e-2, rtol=1e-2)
+    assert got_state is not None
+    assert torch.allclose(got_state, expected_state, atol=1e-4, rtol=1e-4)
+
+    # Batch > 1 with cu_seqlens must raise instead of silently slicing over batch.
+    q2 = torch.randn(2, 10, heads, dim, dtype=torch.bfloat16)
+    k2 = torch.randn(2, 10, heads, dim, dtype=torch.bfloat16)
+    v2 = torch.randn(2, 10, heads, dim, dtype=torch.bfloat16)
+    g2 = -torch.rand(2, 10, heads, dtype=torch.float32) * 0.5
+    b2 = torch.rand(2, 10, heads, dtype=torch.bfloat16) * 0.5
+    with pytest.raises(ValueError, match="batch_size == 1"):
+        npu_aclnn.chunk_gated_delta_rule(
+            q2,
+            k2,
+            v2,
+            g2,
+            b2,
+            cu_seqlens=torch.tensor([0, 5, 10], dtype=torch.int32),
+        )
+    with pytest.raises(ValueError, match="batch_size == 1"):
+        npu_aclnn.chunk_gated_delta_rule(
+            q2.float(),
+            k2.float(),
+            v2.float(),
+            g2,
+            b2.float(),
+            cu_seqlens=torch.tensor([0, 5, 10], dtype=torch.int32),
+        )
+
+
+def test_packed_selection_aclnn_enables_and_block_fp32_disables():
+    """``varlen()`` and ``packed_unavailable()`` enable packed forwards for ACLNN and disable them for block-FP32."""
+    assert varlen(npu_aclnn.chunk_gated_delta_rule) is True
+    assert varlen(npu_aclnn.chunk_gated_delta_rule_exact) is False
+
+    backbone = SimpleNamespace(
+        forward_packed=lambda *args, **kwargs: None,
+        noncausal=True,
+        config={"layer_types": ["linear_attention", "full_attention"]},
+    )
+
+    k_block = reference_kernels("npu:0")
+    k_block.register(
+        Kernel("varlen_attention", lambda *a, **kw: None, "test-va", exact=False)
+    )
+    k_block.register(
+        Kernel(
+            "chunk_gated_delta_rule",
+            npu_aclnn.chunk_gated_delta_rule_exact,
+            "torch-npu-block-fp32",
+            exact=False,
+        )
+    )
+    k_block.allow_approximate = True
+    assert (
+        packed_unavailable(backbone, k_block)
+        == "the gated-delta kernel takes no cu_seqlens"
+    )
+
+    k_aclnn = reference_kernels("npu:0")
+    k_aclnn.register(
+        Kernel("varlen_attention", lambda *a, **kw: None, "test-va", exact=False)
+    )
+    k_aclnn.register(
+        Kernel(
+            "chunk_gated_delta_rule",
+            npu_aclnn.chunk_gated_delta_rule,
+            "torch-npu-aclnn",
+            exact=False,
+        )
+    )
+    k_aclnn.allow_approximate = True
+    assert packed_unavailable(backbone, k_aclnn) is None
+
+
 @pytest.mark.parametrize("name", ["Ascend910B1", "Ascend910B2"])
-def test_ascend910b_registers_exact_and_approximate_slots(
+def test_ascend910b_stays_on_reference_without_opt_in(
     fake_torch_npu, monkeypatch, name
 ):
-    """On recorded Ascend 910B devices (``ascend910b``), exact callers pick block-FP32 and consented callers pick ACLNN."""
+    """Without ``NPU_ACLNN_APPROXIMATE``, neither block-FP32 nor ACLNN registers (quantized/exact safety)."""
+    monkeypatch.delenv("NPU_ACLNN_APPROXIMATE", raising=False)
+    monkeypatch.delenv("FLA_NPU_APPROXIMATE", raising=False)
+    accelerator = NPUAccelerator()
+    kernels = accelerator.kernels(device(name))
+    sources = {k.source for k in kernels.available["chunk_gated_delta_rule"]}
+    assert "torch-npu-block-fp32" not in sources
+    assert "torch-npu-aclnn" not in sources
+    kernels.allow_approximate = True
+    assert kernels.select("chunk_gated_delta_rule").source == "torch-reference"
+
+
+@pytest.mark.parametrize("name", ["Ascend910B1", "Ascend910B2"])
+def test_ascend910b_registers_approximate_slots_when_opted_in(
+    fake_torch_npu, monkeypatch, name
+):
+    """With ``NPU_ACLNN_APPROXIMATE=1``, exact callers keep ``torch-reference`` and consented callers pick ACLNN."""
+    monkeypatch.setenv("NPU_ACLNN_APPROXIMATE", "1")
     monkeypatch.delenv("FLA_NPU_APPROXIMATE", raising=False)
     accelerator = NPUAccelerator()
     kernels = accelerator.kernels(device(name))
@@ -264,18 +446,21 @@ def test_ascend910b_registers_exact_and_approximate_slots(
     assert (
         kernels.available["chunk_gated_delta_rule"][1].source == "torch-npu-block-fp32"
     )
-    assert kernels.available["chunk_gated_delta_rule"][1].exact is True
+    assert kernels.available["chunk_gated_delta_rule"][1].exact is False
 
-    # Without approximate consent: exact block-FP32 runs.
-    assert kernels.select("chunk_gated_delta_rule").source == "torch-npu-block-fp32"
+    # Without approximate consent (e.g. BF16 decision3 or --dtype bfloat16): bit-exact reference runs.
+    assert kernels.select("chunk_gated_delta_rule").source == "torch-reference"
 
     # With approximate consent (e.g. vela3_d3): native CANN ACLNN runs.
     kernels.allow_approximate = True
     assert kernels.select("chunk_gated_delta_rule").source == "torch-npu-aclnn"
 
 
-def test_ascend910b2_keeps_exact_slot_when_aclnn_absent_or_self_test_fails(monkeypatch):
-    """Without ``npu_chunk_gated_delta_rule`` or on self-test failure, exact block-FP32 stays."""
+def test_ascend910b2_falls_back_to_block_fp32_when_aclnn_absent_or_self_test_fails(
+    monkeypatch,
+):
+    """With ``NPU_ACLNN_APPROXIMATE=1`` and no ACLNN op (or self-test failure), consented callers use block-FP32."""
+    monkeypatch.setenv("NPU_ACLNN_APPROXIMATE", "1")
     monkeypatch.delenv("FLA_NPU_APPROXIMATE", raising=False)
     monkeypatch.setitem(
         sys.modules, "torch_npu", SimpleNamespace(__version__="2.10.0.test")
@@ -283,6 +468,7 @@ def test_ascend910b2_keeps_exact_slot_when_aclnn_absent_or_self_test_fails(monke
     monkeypatch.setattr(npu_aclnn, "_CACHE", {})
     accelerator = NPUAccelerator()
     kernels = accelerator.kernels(device("Ascend910B2"))
+    assert kernels.select("chunk_gated_delta_rule").source == "torch-reference"
     kernels.allow_approximate = True
     assert kernels.select("chunk_gated_delta_rule").source == "torch-npu-block-fp32"
 
@@ -298,8 +484,9 @@ def test_ascend910b2_keeps_exact_slot_when_aclnn_absent_or_self_test_fails(monke
 
 
 @pytest.mark.parametrize("name", ["Ascend950DT_9572", "Ascend910_9362", "Ascend910B4"])
-def test_other_socs_do_not_register_npu_aclnn(fake_torch_npu, name):
+def test_other_socs_do_not_register_npu_aclnn(fake_torch_npu, monkeypatch, name):
     """Only recorded ``ascend910b`` SoCs register ``torch-npu-block-fp32`` / ``torch-npu-aclnn``."""
+    monkeypatch.setenv("NPU_ACLNN_APPROXIMATE", "1")
     accelerator = NPUAccelerator()
     kernels = accelerator.kernels(device(name))
     sources = {k.source for k in kernels.available["chunk_gated_delta_rule"]}
@@ -307,15 +494,17 @@ def test_other_socs_do_not_register_npu_aclnn(fake_torch_npu, name):
     assert "torch-npu-aclnn" not in sources
 
 
-def test_native_engine_generate_pins_exact_reference_gdn(monkeypatch):
-    """``generate()`` forces exact ``torch-reference`` GDN and restores prior kernels."""
+def test_native_engine_generate_disables_approximate_without_overriding_exact_slots(
+    monkeypatch,
+):
+    """``generate()`` disables approximate slots (reverting NPU ACLNN to reference) while keeping exact=True slots intact."""
     kernels = reference_kernels("npu:0")
     kernels.register(
         Kernel(
             "chunk_gated_delta_rule",
             npu_aclnn.chunk_gated_delta_rule_exact,
             "torch-npu-block-fp32",
-            exact=True,
+            exact=False,
         )
     )
     kernels.register(
@@ -364,6 +553,20 @@ def test_native_engine_generate_pins_exact_reference_gdn(monkeypatch):
     assert gen_seen == [(False, "torch-reference")]
     assert model.kernels.allow_approximate is True
     assert model.kernels.select("chunk_gated_delta_rule").source == "torch-npu-aclnn"
+
+    # An exact=True slot on another accelerator (e.g. CUDA FLA) is NOT swapped out.
+    cuda_kernels = reference_kernels("cuda:0")
+    cuda_kernels.register(
+        Kernel("chunk_gated_delta_rule", chunk_gated_delta_rule_ref, "fla", exact=True)
+    )
+    cuda_kernels.allow_approximate = True
+    model.kernels = cuda_kernels
+    gen_seen.clear()
+    assert model.generate([[1]], max_new_tokens=2, eos_token_id=2, pad_token_id=0) == [
+        [1, 2]
+    ]
+    assert gen_seen == [(False, "fla")]
+    assert cuda_kernels.allow_approximate is True
 
     # Also works on minimal stubs that do not attach ``kernels``.
     del model.kernels

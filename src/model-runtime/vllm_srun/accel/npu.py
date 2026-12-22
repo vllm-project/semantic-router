@@ -81,17 +81,18 @@ class NPUAccelerator(Accelerator):
         if soc is not None and soc in npu_fused.MEASURED_EXACT:
             for name, fn in npu_fused.available_wrappers().items():
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=True))
-        # Exact FP32 block-recursive doubling chunk gated-delta kernel (eliminates
-        # slow NPU solve_triangular while keeping FP32 recurrence exactness for
-        # span heads and exact-only callers), followed by native CANN ACLNN BF16
-        # chunk op for consented approximate decision forwards.
-        if soc is not None and npu_aclnn.measured(soc):
+        # Native CANN ACLNN and block-FP32 GDN slots: both are non-bit-exact
+        # against ``chunk_gated_delta_rule_ref`` (block-FP32 has <= 4.1e-7
+        # relative error; ACLNN is BF16) and quantized decision3 is unmeasured
+        # on 910B2, so both register ``exact=False`` behind the explicit
+        # ``NPU_ACLNN_APPROXIMATE`` opt-in (matching ``FLA_NPU_APPROXIMATE``).
+        if soc is not None and npu_aclnn.measured(soc) and npu_aclnn.opted_in():
             kernels.register(
                 Kernel(
                     "chunk_gated_delta_rule",
                     npu_aclnn.chunk_gated_delta_rule_exact,
                     "torch-npu-block-fp32",
-                    exact=True,
+                    exact=False,
                 )
             )
             if npu_aclnn.available():
@@ -107,7 +108,7 @@ class NPUAccelerator(Accelerator):
                     )
                 else:
                     log.info(
-                        "torch-npu-aclnn: the chunk slot stays on exact on %s: %s",
+                        "torch-npu-aclnn: the chunk slot stays on torch-npu-block-fp32 on %s: %s",
                         device.label,
                         problem,
                     )
