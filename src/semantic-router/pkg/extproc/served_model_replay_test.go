@@ -296,6 +296,12 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeFilteredChatStream(w, model, filteredOpenings[model])
 			return
 		}
+	case "refuse-text-chat-model":
+		writeChatStream(w, r, model, chatStreamDelta{delta: `{"refusal":"` + refusalText + `"}`})
+		return
+	case "refuse-text-responses-model":
+		writeResponsesRefusalText(w, model)
+		return
 	case "flaky-model", "astra-model":
 		if messages, _ := body["messages"].([]any); len(messages) > 0 {
 			last, _ := json.Marshal(messages[len(messages)-1])

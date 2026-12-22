@@ -597,6 +597,23 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 	}
 }
 
+// refused reports whether the streamed answer is a provider's refusal, as
+// responseRefused does for a buffered one: it stopped content_filter, or says
+// a refusal and nothing else but reasoning.
+func (state *semanticResponseStreamState) refused() bool {
+	if state.stop == llmprotocol.StopContentFilter {
+		return true
+	}
+	refusal := false
+	for _, item := range state.items {
+		if item.text != "" || item.hasText || item.toolCall != nil || item.image != nil || item.serverTool != nil {
+			return false
+		}
+		refusal = refusal || item.refusal != ""
+	}
+	return refusal
+}
+
 // streamEventCarriesContent recognizes the first model output for TTFT.
 func streamEventCarriesContent(event llmprotocol.Event) bool {
 	switch {
