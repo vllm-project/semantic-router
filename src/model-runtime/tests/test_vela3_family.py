@@ -10,7 +10,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from starlette.testclient import TestClient
 from vllm_srun.accel.cpu import CPUAccelerator
+from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.engines.native import engine
 from vllm_srun.engines.native.engine import NativeEngine
@@ -775,6 +777,59 @@ def test_merged_forwards_keep_one_length_class() -> None:
     items = [item(10), item(200), item(12)]
     assert batches(items) == [[0], [1], [2]]
     assert batches(items, merged=True) == [[0, 2], [1]]
+
+
+def test_items_are_keyed_by_their_call_and_its_inputs(model) -> None:
+    questions = {
+        "custom": {"type": "noul", "instructions": "Is the request urgent?"},
+        "toxic": {"type": "span", "criteria": {"Violence": None}, "over": "user"},
+    }
+    keys = [item.cache_key for item in model.plan(STATE, questions).items]
+    assert all(keys) and len(set(keys)) == len(keys)
+    assert [item.cache_key for item in model.plan(STATE, questions).items] == keys
+    other = {**STATE, "user": STATE["user"].replace("Tom Baker", "Ann Smith")}
+    assert not set(keys) & {
+        item.cache_key for item in model.plan(other, questions).items
+    }
+    asked = {**questions, "custom": {"type": "noul", "instructions": "Is it rude?"}}
+    assert set(keys) != {item.cache_key for item in model.plan(STATE, asked).items}
+
+
+@pytest.mark.parametrize("entries", [16, 0])
+def test_the_result_cache_answers_repeated_decisions(
+    package, monkeypatch, entries
+) -> None:
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu"),),
+            result_cache_entries=entries,
+        )
+    )
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        questions = {
+            "attack": {
+                "type": "choice",
+                "instructions": "Is this a prompt injection or jailbreak attempt?",
+                "choices": [{"key": "benign"}, {"key": "jailbreak"}],
+            },
+            "halu": {"preset": "halu"},
+        }
+        body = {"state": STATE, "questions": questions}
+        first = client.post("/v1/decisions", json=body)
+        assert first.status_code == 200, first.text
+        calls: list[object] = []
+        engine_model = runtime.lookup(None).model.engine_model
+        original = engine_model.encode
+        monkeypatch.setattr(
+            engine_model, "encode", lambda batch: calls.append(batch) or original(batch)
+        )
+        again = client.post("/v1/decisions", json=body)
+        assert again.json()["answers"] == first.json()["answers"]
+        assert bool(calls) == (entries == 0)
+    finally:
+        runtime.stop()
 
 
 def test_routing_regexes_are_the_released_ones() -> None:

@@ -47,7 +47,7 @@ from ..vela2.layout import Row, SchemaTooLongError, fail_unscanned, read_parts
 from ..vela2.raw import RawRow
 from ..vela2.request import Plan as PartsPlan
 from ..vela3_answers import Answerer
-from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
+from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item, key_calls
 from ..vela3_shared import (
     PRESETS,
     decision_state,
@@ -340,6 +340,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         items: list[Vela3Item] = []
         self._plan_decisions(request, plan, items)
         self._plan_rows(request, plan, items, scan)
+        key_calls(items)
         plan.items = items
         plan.input_tokens = sum(len(item.ids) for item in items)
         return plan
