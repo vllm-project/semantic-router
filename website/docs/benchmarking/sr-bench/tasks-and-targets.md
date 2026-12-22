@@ -464,7 +464,10 @@ No adapter overrides frozen generation parameters during execution.
 
 XC runs only when at least one of the first ten selected questions has nonblank
 CoT content. Otherwise the frozen contract retains the skipped condition and
-reason, without scheduling calls for it. An XC-only request with no eligible
+reason, without scheduling calls for it. A skipped or unrequested XC condition
+also leaves its explicit-CoT cases out of the export, so they do not count
+toward the 64 MiB output bound; an export over the bound fails rather than
+truncating. An XC-only request with no eligible
 questions fails rather than creating an empty run. Once eligible, XC covers
 the whole selection, including questions without CoT. Some native formatters
 include the supplied explanation; others request steps without including it.

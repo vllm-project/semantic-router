@@ -17,7 +17,11 @@ from cli.sr_bench.canonical import digest
 from cli.sr_bench.contracts import DEFAULT_LIMITS, plan
 from cli.sr_bench.engine import Engine
 from cli.sr_bench.legacy_mmlu import grade_answer, normalize_records
-from cli.sr_bench.legacy_reasoning import CONFIGURATIONS, inspect_runtime
+from cli.sr_bench.legacy_reasoning import (
+    CONFIGURATIONS,
+    MAX_EXPORT_BYTES,
+    inspect_runtime,
+)
 from cli.sr_bench.legacy_reasoning_explicit_cot import validate_case as validate_xc_case
 from cli.sr_bench.legacy_reasoning_export import export_manifest as export_plain
 from cli.sr_bench.legacy_reasoning_modes import (
@@ -356,6 +360,82 @@ def test_native_first_ten_rule_does_not_filter_individual_questions(
     )
     assert len(enabled["execution_cells"]) == 36
     assert enabled[FIELD]["selection_sha256"] != skipped[FIELD]["selection_sha256"]
+
+
+def test_case_sets_no_condition_uses_do_not_count_against_the_export_limit(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    entry = next(
+        source
+        for source in json.loads(bundle.read_text())["sources"]
+        if source["dataset"] == "TIGER-Lab/MMLU-Pro"
+    )
+    text = "word " * (12 * 1024 * 1024 // 5)
+    rows = [
+        {
+            "question_id": index,
+            "question": f"{index} {text}",
+            "options": ["first", "second", "N/A"],
+            "answer": "A",
+            "category": "science",
+            "cot_content": None,
+        }
+        for index in range(2)
+    ]
+    local = tmp_path / "bundle.json"
+    local.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "kind": "fixture",
+                "sources": [{**entry, "path": "mmlu.jsonl"}],
+            }
+        )
+    )
+
+    def compile_with(*modes: str) -> dict[str, Any]:
+        (tmp_path / "mmlu.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows)
+        )
+        return export_manifest(
+            manifest=template(target, modes), dataset="mmlu-pro", source_bundle=local
+        )
+
+    # The plain cases take under half of the limit; the explicit ones alone exceed it.
+    skipped = compile_with("NR", "XC")
+    assert skipped[FIELD]["conditions"][-1]["reason"] == "native_first_ten_have_no_cot"
+    rows[0]["cot_content"] = "REFERENCE-FIRST"
+    unrequested = compile_with("NR", "NR_REASONING")
+    for compiled in (skipped, unrequested):
+        assert {case["benchmark"] for case in compiled["cases"]} == {"legacy-mmlu-pro"}
+        content = json.dumps(compiled, indent=2, ensure_ascii=False).encode()
+        assert len(content) < MAX_EXPORT_BYTES
+    with pytest.raises(ValueError, match="exceeds the supported byte limit"):
+        compile_with("NR", "XC")
+
+
+@pytest.mark.parametrize(
+    ("modes", "benchmarks"),
+    [
+        (("NR", "NR_REASONING"), {"legacy-mmlu-pro"}),
+        (("XC",), {"legacy-mmlu-pro-explicit-cot"}),
+    ],
+    ids=["plain-only", "explicit-only"],
+)
+def test_requested_case_sets_keep_the_members_of_the_full_selection(
+    modes: tuple[str, ...], benchmarks: set[str], bundle: Path, target: Any
+) -> None:
+    full = export_manifest(
+        manifest=template(target), dataset="mmlu-pro", source_bundle=bundle
+    )
+    compiled = export_manifest(
+        manifest=template(target, modes), dataset="mmlu-pro", source_bundle=bundle
+    )
+    assert {case["benchmark"] for case in compiled["cases"]} == benchmarks
+    assert compiled[FIELD]["members"] == full[FIELD]["members"]
+    assert compiled[FIELD]["selection_sha256"] == full[FIELD]["selection_sha256"]
+    by_id = {case["id"]: case for case in full["cases"]}
+    assert all(case == by_id[case["id"]] for case in compiled["cases"])
 
 
 @pytest.mark.parametrize("model", ["unknown-fixture", "gpt-4"])

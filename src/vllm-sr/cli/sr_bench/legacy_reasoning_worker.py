@@ -40,7 +40,7 @@ from .legacy_reasoning import (
     configuration,
     validate_case,
 )
-from .legacy_reasoning_modes import native_dataset
+from .legacy_reasoning_modes import native_dataset, xc_eligible
 
 
 def inspect_runtime(source_root: Path) -> dict[str, Any]:
@@ -351,15 +351,20 @@ def export_mode_cases(request: dict[str, Any]) -> dict[str, Any]:
         )
         if occurrence:
             members[-1]["native_question_occurrence"] = occurrence
-    return {
-        "plain_cases": plain["cases"],
-        "explicit_cases": explicit,
+    modes = {item["mode"] for item in request["conditions"]}
+    exported: dict[str, Any] = {
         "benchmark_options": {**plain["benchmark_options"], benchmark: config},
         "source": source,
         "selection": selection,
         "members": members,
         "controls": condition_controls(request),
     }
+    # Members keep every case hash, so unused case sets stay out of the byte limit.
+    if modes - {"XC"}:
+        exported["plain_cases"] = plain["cases"]
+    if "XC" in modes and xc_eligible(members):
+        exported["explicit_cases"] = explicit
+    return exported
 
 
 def execute_explicit_cot(request: dict[str, Any]) -> dict[str, Any]:

@@ -53,6 +53,10 @@ def mmlu_plain_id(native_id: str, occurrence: int) -> str:
     return f"legacy-mmlu-pro/{native_id}"
 
 
+def xc_eligible(members: list[dict[str, Any]]) -> bool:
+    return any(member["has_cot"] for member in members[:10])
+
+
 def reasoning_controls(params: dict[str, Any]) -> dict[str, Any]:
     from .contracts import (  # noqa: PLC0415 - frozen-plan registry cycle
         DEFAULT_LIMITS,
@@ -465,7 +469,7 @@ def export_manifest(
         },
     )
     _bind_controls(conditions, exported["controls"], sampling, frozen=False)
-    eligible = any(member["has_cot"] for member in exported["members"][:10])
+    eligible = xc_eligible(exported["members"])
     for item in conditions:
         skipped = item["mode"] == "XC" and not eligible
         item.update(
@@ -648,7 +652,7 @@ def validate_conditions(manifest: dict[str, Any], cache: dict[str, Any]) -> None
     cases = {case["id"]: case for case in manifest["cases"]}
     expected_cells: set[tuple[str, str]] = set()
     expected_targets: list[dict[str, Any]] = []
-    eligible = any(member["has_cot"] for member in members[:10])
+    eligible = xc_eligible(members)
     skipped_targets: list[dict[str, Any]] = []
     for item in conditions:
         skipped = item["mode"] == "XC" and not eligible
