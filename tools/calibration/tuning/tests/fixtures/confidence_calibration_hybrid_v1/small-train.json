@@ -1,0 +1,9 @@
+[
+  {
+    "question_id": "t1",
+    "category": "math",
+    "avg_logprob": -0.1,
+    "avg_margin": 5.0,
+    "correct": true
+  }
+]

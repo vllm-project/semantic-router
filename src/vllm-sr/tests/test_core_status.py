@@ -585,6 +585,7 @@ def test_image_preflight_skips_dashboard_when_disabled(monkeypatch):
 def test_failed_image_pull_starts_no_support_containers(monkeypatch, tmp_path):
     events = []
     stack = runtime_stack.resolve_runtime_stack()
+    monkeypatch.setattr(core, "get_runtime_images", container_images.get_runtime_images)
     monkeypatch.setattr(core, "_preflight_runtime_config", lambda *_: ({}, []))
     monkeypatch.setattr(core, "read_pending_activation", lambda *_: None)
     monkeypatch.setattr(core, "clear_pending_activation", lambda *_: None)

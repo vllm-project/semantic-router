@@ -1,4 +1,5 @@
 import { ArrowRight, BrainCircuit } from 'lucide-react'
+import React from 'react'
 
 import {
   Button,
@@ -11,6 +12,7 @@ import {
   IconTile,
   Skeleton,
   StatusLabel,
+  cn,
 } from '../ui'
 import { formatRouterModelLabel } from '../components/routerModelPresentation'
 import type { RouterModelsInfo } from '../utils/routerRuntime'
@@ -20,6 +22,7 @@ import {
   decisionModelHealth,
 } from './dashboardRouterIntelligenceSupport'
 import type { ModelRuntimeInventory } from './decisionModelManagement'
+import type { DecisionObservations } from './useDecisionObservations'
 
 interface DashboardRouterIntelligenceProps {
   config: RouterConfig | null
@@ -27,9 +30,16 @@ interface DashboardRouterIntelligenceProps {
   loading: boolean
   inventory?: ModelRuntimeInventory | null
   routerModels?: RouterModelsInfo | null
+  /** Recent decision calls, which state an external decision API's health. */
+  decisionObservations?: DecisionObservations | null
   onConfigure: () => void
+  /** Opens every recipe; shown when the card lists only the first ones. */
+  onViewAll?: () => void
   className?: string
 }
+
+/** Recipes the card lists before "View all"; the rest of a large config is one click away. */
+export const INTELLIGENCE_SCOPE_LIMIT = 8
 
 function Chips({ items }: { items: Array<{ name: string; kind?: string }> }) {
   return (
@@ -53,14 +63,26 @@ export default function DashboardRouterIntelligence({
   loading,
   inventory,
   routerModels,
+  decisionObservations,
   onConfigure,
+  onViewAll,
   className,
 }: DashboardRouterIntelligenceProps) {
-  const health = config ? decisionModelHealth(config, inventory, routerModels) : null
-  const scopes = config ? buildIntelligenceRoutingScopes(config) : []
+  const health = config
+    ? decisionModelHealth(config, inventory, routerModels, decisionObservations)
+    : null
+  const allScopes = React.useMemo(
+    () => (config ? buildIntelligenceRoutingScopes(config) : []),
+    [config],
+  )
+  const scopes = allScopes.slice(0, INTELLIGENCE_SCOPE_LIMIT)
 
   return (
-    <Card aria-labelledby="router-intelligence-title" role="region" className={className}>
+    <Card
+      aria-labelledby="router-intelligence-title"
+      role="region"
+      className={cn('flex flex-col', className)}
+    >
       <CardHeader>
         <CardTitle id="router-intelligence-title">Router intelligence</CardTitle>
         <CardDescription>The decision model and what each recipe asks it.</CardDescription>
@@ -78,16 +100,16 @@ export default function DashboardRouterIntelligence({
             data-testid="decision-model-overview"
           >
             <IconTile icon={BrainCircuit} tone="violet" size="md" />
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-48 flex-1 flex-col">
               <span className="text-xs text-subtle-foreground">Decision model</span>
               <h3 className="truncate font-mono text-[13.5px] font-semibold">{health.model}</h3>
               <p className="text-xs text-muted-foreground">
                 Answers learned signals, custom questions and decision selectors.
               </p>
             </div>
-            <div className="flex min-w-0 flex-col items-start gap-1 sm:items-end">
+            <div className="flex min-w-0 max-w-full flex-col items-start gap-1 sm:max-w-[55%] sm:items-end">
               <StatusLabel tone={health.tone}>{health.label}</StatusLabel>
-              <span className="text-xs text-muted-foreground">{health.detail}</span>
+              <span className="text-xs text-muted-foreground sm:text-right">{health.detail}</span>
             </div>
           </div>
         ) : loading ? (
@@ -98,7 +120,14 @@ export default function DashboardRouterIntelligence({
 
         {scopes.length > 0 ? (
           <div className="flex flex-col gap-2">
-            <h3 className="text-xs font-medium text-subtle-foreground">Configured routing</h3>
+            <h3 className="flex items-baseline justify-between gap-3 text-xs font-medium text-subtle-foreground">
+              <span>Configured routing</span>
+              {allScopes.length > scopes.length ? (
+                <span className="tabular">
+                  First {scopes.length} of {allScopes.length.toLocaleString()} recipes
+                </span>
+              ) : null}
+            </h3>
             <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
               {scopes.map((scope) => {
                 const signalCount = scope.signals.reduce(
@@ -152,6 +181,12 @@ export default function DashboardRouterIntelligence({
                 )
               })}
             </div>
+            {allScopes.length > scopes.length && onViewAll ? (
+              <Button variant="ghost" size="xs" className="self-start" onClick={onViewAll}>
+                View all {allScopes.length.toLocaleString()} recipes
+                <ArrowRight />
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </CardContent>

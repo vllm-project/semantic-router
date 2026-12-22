@@ -31,6 +31,28 @@ func TestServedModelTakesOverTheRoutedModel(t *testing.T) {
 	}
 }
 
+// Handed over for a decision, the session changes hands only while that
+// decision is its last: a newer decision keeps its model, even the same one.
+func TestServedModelForADecisionLeavesANewerDecision(t *testing.T) {
+	ResetRouterSessionMemoryForTesting()
+	t.Cleanup(ResetRouterSessionMemoryForTesting)
+	now := time.Now()
+	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "fail-model", DecisionTurn: 1, Timestamp: now})
+	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "fail-model", TurnIndex: 2, DecisionTurn: 3, Timestamp: now})
+	if RecordSessionServedModelForDecision("s", 1, "fail-model", "cheap-model", nil) {
+		t.Fatal("an answer to an older decision took the session over")
+	}
+	if snapshot, _ := GetRouterSessionSnapshot("s", now); snapshot.CurrentModel != "fail-model" {
+		t.Fatalf("current model = %q", snapshot.CurrentModel)
+	}
+	if !RecordSessionServedModelForDecision("s", 3, "fail-model", "cheap-model", nil) {
+		t.Fatal("an answer to the last decision did not take the session over")
+	}
+	if snapshot, _ := GetRouterSessionSnapshot("s", now); snapshot.CurrentModel != "cheap-model" {
+		t.Fatalf("current model = %q", snapshot.CurrentModel)
+	}
+}
+
 // A request held apart from the session, a subagent's or a side request's,
 // counts in the session's usage without naming its model or its cache.
 func TestApartUsageLeavesTheSessionModelAndReceipt(t *testing.T) {

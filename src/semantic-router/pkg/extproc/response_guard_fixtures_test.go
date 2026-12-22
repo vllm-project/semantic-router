@@ -47,10 +47,15 @@ type responseStageDecider struct {
 	fail      bool
 	delegated bool
 	calls     atomic.Int32
+	// canary, when set, scores jailbreak from whether the answer contains it
+	// (0.95 if it does, 0.01 if it does not) instead of the jailbreak field.
+	canary string
+	answer atomic.Value
 }
 
 func (d *responseStageDecider) Decide(ctx context.Context, _ string, request modelservice.Request) (modelservice.Response, error) {
 	d.calls.Add(1)
+	d.answer.Store(request.Parts["answer"])
 	if d.fail {
 		return modelservice.Response{}, modelservice.ErrUnavailable
 	}
@@ -64,6 +69,12 @@ func (d *responseStageDecider) Decide(ctx context.Context, _ string, request mod
 		switch question.ID {
 		case "preset:jailbreak":
 			attack := float64(d.jailbreak)
+			if d.canary != "" {
+				attack = 0.01
+				if strings.Contains(request.Parts["answer"], d.canary) {
+					attack = 0.95
+				}
+			}
 			answer := modelservice.Answer{Type: "choice", Choice: "benign", Probabilities: map[string]float64{"jailbreak": attack, "benign": 1 - attack}, InputCoverage: "complete"}
 			if attack >= 0.5 {
 				answer.Choice = "jailbreak"
@@ -84,6 +95,11 @@ func (d *responseStageDecider) Decide(ctx context.Context, _ string, request mod
 	return modelservice.Response{Answers: answers}, nil
 }
 
+func (d *responseStageDecider) lastAnswer() string {
+	text, _ := d.answer.Load().(string)
+	return text
+}
+
 // newJailbreakDecider is a decision model that answers the jailbreak
 // preset with the given attack probability.
 func newJailbreakDecider(jailbreak float32) *responseStageDecider {
@@ -93,6 +109,13 @@ func newJailbreakDecider(jailbreak float32) *responseStageDecider {
 // newCountingJailbreakDecider is newJailbreakDecider with its call count.
 func newCountingJailbreakDecider(jailbreak float32) (*responseStageDecider, *atomic.Int32) {
 	decider := newJailbreakDecider(jailbreak)
+	return decider, &decider.calls
+}
+
+// newAnswerJailbreakDecider is a decision model that finds a jailbreak only
+// in an answer that holds unsafe, with its call count.
+func newAnswerJailbreakDecider(unsafe string) (*responseStageDecider, *atomic.Int32) {
+	decider := &responseStageDecider{canary: unsafe}
 	return decider, &decider.calls
 }
 
@@ -117,7 +140,7 @@ func newHallucinationDecider(spans []string, fail bool) (*responseStageDecider, 
 
 // responseStageClassifier is the recipe's classifier for cfg, answered by
 // decider.
-func responseStageClassifier(t *testing.T, cfg *config.RouterConfig, decider *responseStageDecider) *classification.Classifier {
+func responseStageClassifier(t *testing.T, cfg *config.RouterConfig, decider modelservice.Decider) *classification.Classifier {
 	t.Helper()
 	classifier, err := classification.NewClassifier(cfg)
 	if err != nil {
@@ -125,6 +148,16 @@ func responseStageClassifier(t *testing.T, cfg *config.RouterConfig, decider *re
 	}
 	classifier.SetDecisionDecider(decider)
 	return classifier
+}
+
+// choicesResponse is a response whose choices are answers: the first is its
+// output and each other one an alternative, as Chat n > 1 decodes.
+func choicesResponse(answers ...string) *llmprotocol.Response {
+	response := hallucinationAssistantResponse(answers[0])
+	for _, answer := range answers[1:] {
+		response.Alternatives = append(response.Alternatives, hallucinationAssistantResponse(answer).Output)
+	}
+	return response
 }
 
 func responseStageKeyword() config.KeywordRule {

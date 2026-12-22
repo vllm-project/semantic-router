@@ -10,6 +10,7 @@ import {
   Plus,
   Power,
   RefreshCw,
+  Rocket,
   Trash2,
 } from 'lucide-react'
 
@@ -36,7 +37,6 @@ import {
   filterRecipeRows,
   recipeRowStatus,
   recipeStatusLabel,
-  type BuiltInRecipeRow,
   type ConfigRecipeRow,
   type PackageRecipeRow,
   type RecipeRow,
@@ -57,7 +57,7 @@ interface Props {
   onCreateRecipe: () => void
   onEdit: (row: ConfigRecipeRow) => void
   onDelete: (row: ConfigRecipeRow) => void
-  onNewPublicModel: (row: ConfigRecipeRow | BuiltInRecipeRow) => void
+  onNewPublicModel: (row: ConfigRecipeRow) => void
   onToggle: (row: PackageRecipeRow, mode: 'activate' | 'deactivate') => void
 }
 
@@ -163,10 +163,10 @@ function RowMenu({
               </DropdownMenuItem>
             </>
           ) : null}
-          {row.kind === 'builtin' && !isReadonly ? (
-            <DropdownMenuItem onSelect={() => onNewPublicModel(row)}>
-              <Plus />
-              Create public model
+          {row.kind === 'builtin' ? (
+            <DropdownMenuItem onSelect={() => onOpen(row)}>
+              <Rocket />
+              Set up this recipe
             </DropdownMenuItem>
           ) : null}
         </DropdownMenuContent>
@@ -438,6 +438,7 @@ export default function ConfigPageRecipesTable(props: Props) {
           data={visible}
           columns={columns}
           getRowId={(row) => row.id}
+          pagination={{ itemLabel: 'recipes', resetKey: `${search}|${visible.length}` }}
           activeRowId={activeId ?? undefined}
           onRowClick={onOpen}
           empty={

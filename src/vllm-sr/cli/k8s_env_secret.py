@@ -137,3 +137,16 @@ def managed_env_secret_names(payload: str, owner: str) -> set[str]:
         for line in payload.splitlines()
         if (name := line.strip()) and is_managed_env_secret_name(name, owner)
     }
+
+
+def missing_preserved_env_secret_keys(
+    *,
+    required_env_names: set[str],
+    previous_managed_secret_keys: set[str],
+    replacement_secret_keys: set[str],
+    additional_env_names: set[str],
+) -> set[str]:
+    """Find preserved config credentials lost during a managed Secret replacement."""
+    previously_managed_requirements = required_env_names & previous_managed_secret_keys
+    replacement_environment = replacement_secret_keys | additional_env_names
+    return previously_managed_requirements - replacement_environment

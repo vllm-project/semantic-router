@@ -10,6 +10,7 @@ import { REQUEST_CLASS_LABELS } from './insightsAgentIdentity'
 import InsightsDecisionBadge from './InsightsDecisionBadge'
 import { formatLatency, formatTokenCount, useNow } from './insightsDisplayFormat'
 import { InsightsLoadError, InsightsUnavailable, Pager, RelativeTime } from './InsightsDisplay'
+import { RefreshedStamp } from './RefreshedStamp'
 import { HarnessLogo } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo, HARNESS_SIGNALS } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
@@ -47,6 +48,7 @@ function runFiltersOf(filters: RequestFilters): RunFilters {
   return {
     search: filters.search,
     session: filters.session || undefined,
+    model: filters.model || undefined,
     range: filters.range,
     harness: filters.harness.map((value) => (value === API_CLIENT_FILTER ? API_RUN_FILTER : value)),
     status: [],
@@ -490,7 +492,7 @@ function SessionRow({
           variant="ghost"
           size="xs"
           className="h-6 px-1.5"
-          aria-label="Open this agent run"
+          aria-label="Open this session"
           onClick={() => navigate(getRunPath(run.session_id))}
         >
           <ExternalLink />
@@ -507,9 +509,9 @@ function SessionRow({
 }
 
 /**
- * The Requests page's Sessions view: one row per harness session (an agent
- * run), each opening into its agents, the main agent first and every subagent
- * under the agent that started it, and each agent's turns.
+ * The Requests page's view by session: one row per session, each opening into
+ * its agents, the main agent first and every subagent under the agent that
+ * started it, and each agent's turns.
  */
 export default function InsightsSessionsView({
   filters,
@@ -553,7 +555,7 @@ export default function InsightsSessionsView({
     )
   }
   return (
-    <section aria-label="Sessions">
+    <section aria-label="Requests by session">
       {data.error ? (
         <InsightsLoadError
           title="Sessions could not load"
@@ -562,6 +564,11 @@ export default function InsightsSessionsView({
         />
       ) : null}
       <HarnessSignalsCard runs={signalRuns} />
+      {data.refreshedAt ? (
+        <div className="mb-2 flex justify-end">
+          <RefreshedStamp at={data.refreshedAt} />
+        </div>
+      ) : null}
       {data.loading ? (
         <div className="flex flex-col gap-2" aria-busy>
           {Array.from({ length: 4 }, (_, index) => (

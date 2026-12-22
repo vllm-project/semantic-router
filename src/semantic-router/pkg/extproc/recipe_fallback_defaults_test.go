@@ -78,3 +78,76 @@ entrypoints:
 		})
 	}
 }
+
+// A recipe's fallback block keeps the global min_distinct_sessions it leaves
+// out, as it keeps the breaker's other fields. Its settings then equal the
+// global ones, so the Router gives it the global breaker, and one session's
+// failures do not open that breaker for every session.
+func TestRecipeFallbackKeepsGlobalMinDistinctSessions(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+global:
+  router:
+    fallback:
+      enabled: true
+      circuit_breaker:
+        consecutive_failures: 4
+        cooldown_period: 45s
+        half_open_probes: 2
+        min_distinct_sessions: 3
+recipes:
+  - name: default
+  - name: tuned
+    fallback:
+      max_attempts: 5
+  - name: zero
+    fallback:
+      circuit_breaker:
+        min_distinct_sessions: 0
+  - name: streak-only
+    fallback:
+      circuit_breaker:
+        min_distinct_sessions: 1
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    default: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	components := &routerComponents{cfg: cfg}
+	components.buildFallbackRuntime()
+	for _, test := range []struct {
+		recipe   string
+		sessions int
+		global   bool
+	}{
+		{"default", 3, true},
+		{"tuned", 3, true},
+		{"zero", 3, true},
+		{"streak-only", 1, false},
+	} {
+		breaker := components.recipeFallbackOrchestrators[config.RecipeName(test.recipe)].CircuitBreaker()
+		settings := breaker.Config()
+		if settings.ConsecutiveFailures != 4 || settings.CooldownPeriod != 45*time.Second || settings.HalfOpenProbes != 2 {
+			t.Errorf("recipe %q: breaker = %+v, want the global consecutive_failures, cooldown_period and half_open_probes", test.recipe, settings)
+		}
+		if settings.MinDistinctSessions != test.sessions {
+			t.Errorf("recipe %q: min_distinct_sessions = %d, want %d", test.recipe, settings.MinDistinctSessions, test.sessions)
+		}
+		if global := breaker == components.fallbackCircuitBreaker; global != test.global {
+			t.Errorf("recipe %q: uses the global breaker = %t, want %t", test.recipe, global, test.global)
+		}
+	}
+
+	tuned := components.recipeFallbackOrchestrators["tuned"].CircuitBreaker()
+	for range 4 {
+		tuned.RecordSessionFailure("backend-a", "session-1")
+	}
+	if !tuned.AllowSession("backend-a", "session-2") {
+		t.Errorf("one session's failures opened the tuned recipe's breaker for another session (state %s)", tuned.GetState("backend-a"))
+	}
+	if tuned.AllowSession("backend-a", "session-1") {
+		t.Error("the failing session is not backed off from the backend")
+	}
+}

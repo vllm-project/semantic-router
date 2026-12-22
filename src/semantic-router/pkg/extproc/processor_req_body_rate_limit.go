@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -25,10 +26,30 @@ func (r *OpenAIRouter) applyRateLimit(ctx *RequestContext, selectedModel string)
 	}
 	limitContext := r.buildRateLimitContext(ctx, selectedModel)
 	decision, err := r.RateLimiter.Check(limitContext)
+	return r.finishRateLimitCheck(ctx, limitContext, decision, err)
+}
+
+func (r *OpenAIRouter) reserveRateLimit(ctx *RequestContext, model string) *ext_proc.ProcessingResponse {
+	limitContext := r.buildRateLimitContext(ctx, model)
+	// When the model can't change, keep checking external providers before retrieval.
+	if len(ctx.VSREligibleModelRefs) == 1 || finalModelLocked(ctx) {
+		decision, charges, err := r.RateLimiter.CheckWithCharges(limitContext)
+		ctx.immediateCharges = charges
+		return r.finishRateLimitCheck(ctx, limitContext, decision, err)
+	}
+	reservation, decision := r.RateLimiter.ReserveLocal(limitContext)
+	if denial := r.finishRateLimitCheck(ctx, limitContext, decision, nil); denial != nil {
+		return denial
+	}
+	ctx.rateLimitReservation = reservation
+	return nil
+}
+
+func (r *OpenAIRouter) finishRateLimitCheck(ctx *RequestContext, limitContext ratelimit.Context, decision *ratelimit.Decision, err error) *ext_proc.ProcessingResponse {
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "rate_limit_check_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
-			"model":      selectedModel,
+			"model":      limitContext.Model,
 			"error":      err.Error(),
 		})
 		return r.createRateLimitResponse(decision)
@@ -43,8 +64,37 @@ func (r *OpenAIRouter) applyRateLimit(ctx *RequestContext, selectedModel string)
 		})
 		return r.createRateLimitResponse(decision)
 	}
+	limitContext.AdmittedAt = time.Now()
 	ctx.RateLimitCtx = &limitContext
 	return nil
+}
+
+func (ctx *RequestContext) releaseModelQuota() {
+	switch {
+	case ctx.rateLimitReservation != nil:
+		ctx.rateLimitReservation.ReleaseModelQuota()
+		ctx.rateLimitReservation = nil
+	case ctx.immediateCharges != nil:
+		ctx.immediateCharges.ReleaseModelQuota()
+		ctx.immediateCharges = nil
+	default:
+		return
+	}
+	ctx.RateLimitCtx = nil
+}
+
+func (r *OpenAIRouter) checkFinalModelRateLimit(ctx *RequestContext, model string) *ext_proc.ProcessingResponse {
+	ctx.immediateCharges = nil
+	reservation := ctx.rateLimitReservation
+	if reservation == nil {
+		return nil
+	}
+	ctx.rateLimitReservation = nil
+	limitContext := r.buildRateLimitContext(ctx, model)
+	limitContext.RequestModel = ctx.RateLimitCtx.Model
+	ctx.RateLimitCtx = nil
+	decision, err := r.RateLimiter.Finalize(limitContext, reservation)
+	return r.finishRateLimitCheck(ctx, limitContext, decision, err)
 }
 
 func (r *OpenAIRouter) buildRateLimitContext(ctx *RequestContext, selectedModel string) ratelimit.Context {
@@ -103,8 +153,12 @@ func (r *OpenAIRouter) createRateLimitResponse(decision *ratelimit.Decision) *ex
 			&core.HeaderValueOption{Header: &core.HeaderValue{Key: headers.RateLimitRemaining, RawValue: []byte(fmt.Sprintf("%d", decision.Remaining))}},
 		)
 		if !decision.ResetAt.IsZero() {
+			reset := decision.ResetAt.Unix()
+			if decision.ResetAt.Nanosecond() != 0 {
+				reset++
+			}
 			responseHeaders = append(responseHeaders, &core.HeaderValueOption{Header: &core.HeaderValue{
-				Key: headers.RateLimitReset, RawValue: []byte(fmt.Sprintf("%d", decision.ResetAt.Unix())),
+				Key: headers.RateLimitReset, RawValue: []byte(fmt.Sprintf("%d", reset)),
 			}})
 		}
 	}

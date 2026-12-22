@@ -1,5 +1,6 @@
 import { modelProviderIconAssets } from '../../pages/modelProviderIcons'
 import { cn } from '../lib/cn'
+import { withBasePath } from '../../utils/basePath'
 
 /** The vLLM Semantic Router mark: the gold and blue strokes of the vLLM "v". */
 export function LogoMark({
@@ -74,7 +75,7 @@ export function BrandLockup({
       data-testid="brand-lockup"
     >
       <img
-        src="/brand/vllm-sr-logo-black.png"
+        src={withBasePath('/brand/vllm-sr-logo-black.png')}
         alt="vLLM Semantic Router"
         width={WORDMARK.width}
         height={WORDMARK.height}
@@ -82,7 +83,7 @@ export function BrandLockup({
         draggable={false}
       />
       <img
-        src="/brand/vllm-sr-logo-white.png"
+        src={withBasePath('/brand/vllm-sr-logo-white.png')}
         alt="vLLM Semantic Router"
         width={WORDMARK.width}
         height={WORDMARK.height}
@@ -106,6 +107,13 @@ const monochromeProviders = new Set([
   'vercel',
   'xiaomimimo',
   'zai',
+  'agnesai',
+  'aionlabs',
+  'baseten',
+  'celeris',
+  'inception',
+  'longcat',
+  'writer',
 ])
 
 export function ProviderLogo({
@@ -113,21 +121,31 @@ export function ProviderLogo({
   size = 20,
   className,
   framed = false,
+  src: catalogSrc,
+  monochrome,
+  monogram,
 }: {
   provider: string
   size?: number
   className?: string
   framed?: boolean
+  /** A catalog provider's resolved mark, for marks not filed under the provider's own key. */
+  src?: string
+  monochrome?: boolean
+  monogram?: string
 }) {
   const key = provider.toLowerCase()
-  const src = modelProviderIconAssets[key]
+  const src = catalogSrc || modelProviderIconAssets[key]
   const image = src ? (
     <img
       src={src}
       alt=""
       width={size}
       height={size}
-      className={cn('shrink-0 object-contain', monochromeProviders.has(key) && 'dark:invert')}
+      className={cn(
+        'shrink-0 object-contain',
+        (monochrome ?? monochromeProviders.has(key)) && 'dark:invert',
+      )}
       style={{ width: size, height: size }}
     />
   ) : (
@@ -135,7 +153,7 @@ export function ProviderLogo({
       className="grid shrink-0 place-items-center rounded-[6px] bg-muted font-semibold uppercase text-muted-foreground"
       style={{ width: size, height: size, fontSize: Math.max(9, size * 0.45) }}
     >
-      {key.slice(0, 1)}
+      {monogram ?? key.slice(0, 1)}
     </span>
   )
   if (!framed)

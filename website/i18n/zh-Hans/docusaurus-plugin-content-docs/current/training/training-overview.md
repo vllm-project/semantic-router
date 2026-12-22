@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 训练 Vela 路由模型
+description: Router 会询问两类模型，而对大多数应用来说，只有其中一类值得训练。
 sidebar_label: 概述
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"
