@@ -40,6 +40,7 @@ import numpy as np
 BUDGETS = (0.02, 0.05, 0.10, 0.20, 0.30, 0.50)
 VALUES = (1.0, 2.0, 5.0)
 QUANTILES = 81
+MIN_CV_FOLDS = 2
 # An attempt counts as solved for AUROC when its outcome is at least this.
 SOLVED = 0.5
 
@@ -215,19 +216,32 @@ def single_utilities(table, value):
     return {m: value * table.ok[m] - table.cost[m] for m in table.singles}
 
 
+class CrossValidationError(ValueError):
+    """The requested split cannot yield both training and held-out tasks."""
+
+
 def cross_validated_gain(table, name, value, folds=5, quantiles=QUANTILES):
     """Per-row utility gain over the fold's best single model, thresholds chosen out of fold.
 
     Folds are tasks[i::folds] over the sorted task names, so every attempt of a
-    task sits in one fold. The mean of the returned array is the reported gain.
+    task sits in one fold. With fewer tasks than folds, hold out one task at a
+    time. The mean of the returned array is the reported gain.
     """
+    if folds < MIN_CV_FOLDS:
+        raise CrossValidationError(
+            f"cross-validation requires at least two folds (got {folds})"
+        )
     tasks = sorted(set(table.task.tolist()))
+    if len(tasks) < MIN_CV_FOLDS:
+        raise CrossValidationError(
+            "cross-validation requires at least two distinct tasks after filtering "
+            f"(got {len(tasks)})"
+        )
+    folds = min(folds, len(tasks))
     gain = np.zeros(len(table.rows))
     for i in range(folds):
         held = np.isin(table.task, tasks[i::folds])
         train, test = table.subset(~held), table.subset(held)
-        if not len(test.rows):
-            continue
         ok, cost = run(test, name, best_threshold(train, name, value, quantiles))
         singles = single_utilities(test, value)
         best = max(singles, key=lambda m: singles[m].mean())
@@ -445,7 +459,13 @@ def main(argv=None):
     )
     ap.add_argument("--budgets", default=",".join(str(b) for b in BUDGETS))
     ap.add_argument("--values", default=",".join(f"{v:g}" for v in VALUES))
-    ap.add_argument("--folds", type=int, default=5)
+    ap.add_argument(
+        "--folds",
+        type=int,
+        default=5,
+        help="cross-validation folds for scored policies "
+        f"(minimum {MIN_CV_FOLDS}, default %(default)s)",
+    )
     ap.add_argument(
         "--stream",
         default="",
@@ -480,4 +500,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except CrossValidationError as exc:
+        raise SystemExit(str(exc)) from None
