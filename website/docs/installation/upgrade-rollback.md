@@ -76,6 +76,10 @@ Always upgrade to a specific version. Never rely on `latest` in production.
 # Pull the chart metadata first (optional but useful to verify it exists)
 helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.5.0
 
+# Apply the new chart's CRDs before the upgrade (Helm never upgrades them)
+helm show crds oci://ghcr.io/vllm-project/charts/semantic-router --version 0.5.0 \
+  | kubectl apply --server-side --force-conflicts -f -
+
 # Upgrade to a specific version
 # --reset-then-reuse-values (Helm ≥ 3.14) resets to the new chart's defaults
 # first, then re-applies your previous overrides on top. Review the resulting
@@ -91,6 +95,23 @@ helm upgrade semantic-router \
 
 From a source checkout, `make helm-upgrade-version CHART_VERSION=0.5.0`
 uses the same versioned chart with the configured cluster context.
+
+:::warning Upgrade the CRDs first
+Helm installs the chart's `crds/` directory only on the first install and
+never on `helm upgrade` or `helm rollback`. Without the CRD step above, the
+upgraded Router runs against the old IntelligentPool and IntelligentRoute
+schema: the API server drops or rejects fields and plugin types that the old
+schema does not know. Run the `helm show crds` step on every upgrade, also
+before `make helm-upgrade-version`, which does not apply them. When you upgrade
+to the chart in a source checkout instead, apply that chart's CRDs:
+
+```bash
+kubectl apply --server-side --force-conflicts -f deploy/helm/semantic-router/crds/
+```
+
+`--force-conflicts` lets the apply take over the fields Helm set when it
+created the CRDs.
+:::
 
 :::caution Review values before every chart upgrade
 

@@ -610,6 +610,7 @@ domains:
     owner: deployment
     paths:
       - deploy/helm/**
+      - deploy/kubernetes/crds/**
       # These Grafana deployments share the offline render tests in the Helm gate.
       - deploy/kubernetes/observability/grafana/**
       - deploy/kubernetes/observability/README.md
