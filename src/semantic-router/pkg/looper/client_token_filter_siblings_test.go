@@ -46,3 +46,25 @@ func TestClassifyToolCallChars_ArgumentsNestedValuesIgnoreSiblings(t *testing.T)
 		}
 	}
 }
+
+func TestClassifyToolCallChars_ArgumentsScalarValues(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`{"name":"move","arguments":"go north","id":"c1"}`, "go north"},
+		{`{"arguments":"go north","name":"move"}`, "go north"},
+		{`{"arguments":"go north"}`, "go north"},
+		{`{"arguments":"","name":"move"}`, ""},
+		{`{"arguments":"go north","name":"move","extra":{"k":"v"}}`, "go north"},
+		{`{"arguments":5,"name":"move"}`, "5"},
+		{`{"arguments":-12.5,"name":"move"}`, "-12.5"},
+		{`{"arguments":true,"name":"move"}`, "true"},
+		{`{"arguments":null,"name":"move"}`, "null"},
+		{`{"arguments":"say \"hi\"","name":"move"}`, `say \"hi\"`},
+		{`<|tool_call|>[{"arguments":"go north","name":"move"}]`, "go north"},
+		{`{"arguments":"a","name":"x"}{"arguments":"b","name":"y"}`, "ab"},
+	} {
+		got := semanticChars(tc.input, classifyToolCallChars(tc.input))
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}

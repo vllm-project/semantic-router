@@ -550,6 +550,7 @@ func classifyToolCallChars(text string) []bool {
 	expectingValue := false
 	buildingKey := false
 	inArgValue := false
+	argsScalar := false // the arguments value is a scalar, not a container
 
 	// Track whether each depth level is an array (true) or object (false)
 	// so commas inside arrays keep expecting values.
@@ -587,6 +588,10 @@ func classifyToolCallChars(text string) []bool {
 				}
 				if inArgValue {
 					inArgValue = false // closing quote is structural
+					if argsScalar {
+						argsDepth = -1
+						argsScalar = false
+					}
 				}
 			} else {
 				if buildingKey {
@@ -605,7 +610,13 @@ func classifyToolCallChars(text string) []bool {
 			inString = true
 			if expectingValue {
 				expectingValue = false
-				if argsDepth > 0 && depth >= argsDepth {
+				if argsDepth < 0 && lastKey == "arguments" {
+					// A string-valued arguments: score it up to its closing
+					// quote, then stop at the value boundary.
+					argsDepth = depth
+					argsScalar = true
+					inArgValue = true
+				} else if argsDepth > 0 && depth >= argsDepth {
 					inArgValue = true
 				}
 			} else if !depthIsArray[depth] {
@@ -640,6 +651,10 @@ func classifyToolCallChars(text string) []bool {
 			if inArgValue {
 				inArgValue = false
 			}
+			if argsScalar {
+				argsDepth = -1
+				argsScalar = false
+			}
 			if argsDepth > 0 && depth == argsDepth {
 				argsDepth = -1
 			}
@@ -649,6 +664,10 @@ func classifyToolCallChars(text string) []bool {
 		case ']':
 			if inArgValue {
 				inArgValue = false
+			}
+			if argsScalar {
+				argsDepth = -1
+				argsScalar = false
 			}
 			if argsDepth > 0 && depth == argsDepth {
 				argsDepth = -1
@@ -660,6 +679,10 @@ func classifyToolCallChars(text string) []bool {
 			if inArgValue {
 				inArgValue = false
 			}
+			if argsScalar {
+				argsDepth = -1
+				argsScalar = false
+			}
 			// In arrays within arguments, next element is still a value
 			if depthIsArray[depth] && argsDepth > 0 && depth >= argsDepth {
 				expectingValue = true
@@ -670,6 +693,11 @@ func classifyToolCallChars(text string) []bool {
 		default:
 			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
 				continue
+			}
+			if expectingValue && argsDepth < 0 && lastKey == "arguments" {
+				// A number, boolean or null arguments value.
+				argsDepth = depth
+				argsScalar = true
 			}
 			if expectingValue && argsDepth > 0 && depth >= argsDepth {
 				inArgValue = true
