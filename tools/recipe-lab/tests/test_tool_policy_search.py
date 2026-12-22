@@ -570,6 +570,42 @@ class PolicyTest(unittest.TestCase):
         )
         self.assertEqual(states[1]["held_steps"], {"0": 1})
 
+    def test_narrow_failure_event_without_changing_lane_or_other_consumers(self):
+        for operator in ("AND", "OR", None):
+            with self.subTest(operator=operator):
+                self.doc = document()
+                recipe = self.doc["recipes"][0]
+                event = recipe["signals"]["conversation"][1]
+                event["feature"]["source"]["type"] = "tool_failure_event"
+                lane = recipe["decisions"][0]
+                if operator:
+                    lane["rules"]["operator"] = operator
+                else:
+                    lane["rules"] = lane["rules"]["conditions"][1]
+                parent = deepcopy(self.doc)
+                search = {"standby": ["tool_failure_candidate"], "max_extra": 1}
+                candidates = replay.inventory(
+                    self.doc, "chat", "large", "small", self.base, search=search
+                )
+                (edit,) = [
+                    x["proposal"]
+                    for x in candidates.values()
+                    if x["proposal"]["space"].get("field") == "replace"
+                ]
+                child, _ = self.apply(edit)
+                self.assertEqual(self.doc, parent)
+                draft = child["recipes"][0]
+                expected = deepcopy(lane)
+                rules = expected["rules"]
+                rules.get("conditions", [rules])[-1][
+                    "name"
+                ] = "lab_tool_failure_candidate"
+                self.assertEqual(draft["decisions"][0], expected)
+                self.assertEqual(draft["signals"]["conversation"][1], event)
+                self.assertEqual(len(draft["signals"]["conversation"]), 3)
+                with self.assertRaises(ValueError):
+                    self.apply(edit, "tool_timeout")
+
     def test_standby_only_materializes_the_selected_source(self):
         search = {
             "standby": ["tool_failure_event", "recent_tool_error"],

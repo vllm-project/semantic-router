@@ -80,6 +80,51 @@ func toolIdentity(c *llmprotocol.ToolCall, args string) [sha256.Size]byte {
 // targets alone can neither associate two operations nor indicate success.
 type toolFailures map[[sha256.Size]byte]*completedCall
 
+// Only narrow an independently established failure. Never interpret a tool's
+// ordinary JSON output, a substring of its log, or an incomplete result as a
+// reason to skip remediation. A blocked retry does not resolve an earlier test.
+func blockedToolFailure(item *completedCall) bool {
+	if item.partial || item.view.Timeout != nil || item.testFailed || item.view.Outcome == "test_failed" ||
+		len(item.result.Content) != 1 || item.result.Content[0].Kind != llmprotocol.ContentText {
+		return false
+	}
+	raw := strings.TrimSpace(strings.TrimPrefix(item.result.Content[0].Text, "Error: "))
+	if !strings.HasPrefix(raw, "{") {
+		return false
+	}
+	var envelope struct {
+		Error struct {
+			Status string `json:"status"`
+			HTTP   int    `json:"status_code"`
+			Code   int    `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(raw), &envelope) != nil {
+		return false
+	}
+	// A bare application code is not an HTTP status. Conflicting fields
+	// and unknown categories keep the original failure eligible.
+	detail := envelope.Error
+	code := detail.HTTP
+	switch detail.Status {
+	case "UNAUTHENTICATED":
+		code = 401
+	case "PERMISSION_DENIED":
+		code = 403
+	case "RESOURCE_EXHAUSTED":
+		code = 429
+	case "UNAVAILABLE":
+		code = 503
+	case "":
+		if code != 401 && code != 403 && code != 429 && code != 503 {
+			return false
+		}
+	default:
+		return false
+	}
+	return (detail.HTTP == 0 || detail.HTTP == code) && (detail.Code == 0 || detail.Code == code)
+}
+
 var (
 	failureTrailer      = regexp.MustCompile(`(?:^|\n)\[(?:exit code: [1-9][0-9]*|killed by signal: [A-Z0-9]+)\]$`)
 	partialVerification = regexp.MustCompile(`(?mi)(?:\b[1-9][0-9]* (?:skipped|deselected|xfailed)\b|\bskipped=[1-9][0-9]*)`)

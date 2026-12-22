@@ -915,6 +915,14 @@ match either source. Both inspect at most 64 recent calls. They never
 establish that a repair worked. Keep a negative control of useful
 exploration and check where each proposed policy actually changes delivery.
 
+Use `tool_failure_candidate` in `tool_search.standby` to test excluding
+explicit access and availability errors. A lane with a single unqualified
+`exists` test for `tool_failure_event` gets a replacement candidate when the
+new source is undeclared. The other leaves, operator and hold stay intact.
+This costs one edit under `max_extra`. The original event remains available.
+No candidate can infer a missing status from an error message. If delivery
+never changes on the recorded prefixes, there is no measured saving.
+
 For an existing hold, Recipe Lab also proposes independent edits to
 `retry_steps` from zero (off) up to the remaining budget of `32 - steps`.
 This one-time reserve requires the opening test to remain failed or the

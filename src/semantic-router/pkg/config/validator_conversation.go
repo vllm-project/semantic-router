@@ -29,6 +29,7 @@ var validConversationSourceTypes = map[string]bool{
 	"interrupted_turn":         true,
 	"repeated_instruction":     true,
 	"tool_failure_event":       true,
+	"tool_failure_candidate":   true,
 	"repeated_tool_result":     true,
 	"resumed_tool_repeat":      true,
 	"tool_argument_sweep":      true,

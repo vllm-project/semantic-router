@@ -225,6 +225,7 @@ function getCuratedSignalFieldSchema(signalType: string): FieldSchema[] {
                     'tool_feedback_plateau',
                     'tool_result_cycle',
                     'tool_failure_event',
+                    'tool_failure_candidate',
                     'repeated_assistant_reply',
                     'identical_request_repeat',
                     'completed_tool_call',

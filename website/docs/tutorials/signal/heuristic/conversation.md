@@ -92,6 +92,7 @@ recipes:
 | `identical_request_repeat` | — | Consecutive resends of the same decoded request in an explicit session. Transport retries also count. |
 | `completed_tool_call` | — | Unambiguous completed calls in this user turn. |
 | `tool_failure_event` | — | Failures reported by the latest assistant tool batch. |
+| `tool_failure_candidate` | — | Same count except for explicit access or availability errors. On an already failed result, a complete JSON error envelope can report `error.status` (`UNAUTHENTICATED`, `PERMISSION_DENIED`, `RESOURCE_EXHAUSTED`, `UNAVAILABLE`) or HTTP `error.status_code` (401, 403, 429, 503). An argument error, unknown failure, timeout or failed test stays eligible. Exclusion does not signal recovery. |
 | `tool_repair_failure` | — | Latest failed calls issued after an earlier failure of the same operation. |
 | `tool_failure_recurred` | — | First new foreground failure of the same operation after a confirmed recovery in this instruction. |
 | `tool_timeout` | — | Latest completed results ending in a recognized deadline report, such as `[timed out after 500ms]`. A configured limit does not count. |

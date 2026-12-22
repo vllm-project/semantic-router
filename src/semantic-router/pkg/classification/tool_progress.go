@@ -29,6 +29,7 @@ type ToolProgress struct {
 	RepeatedReplies     int  `json:"repeated_replies"`
 	NewTestFailures     int  `json:"new_test_failures"`
 	NewFailures         int  `json:"new_failures"`
+	BlockedFailures     int  `json:"blocked_failures,omitempty"`
 	// BatchKey is an opaque, request-local identity for window de-duplication.
 	BatchKey        string `json:"-"`
 	HasOpenFailures bool   `json:"-"`
@@ -41,7 +42,7 @@ func (e *ToolEvidence) Progress() ToolProgress { return e.progress }
 func readsToolProgress(source string) bool {
 	switch source {
 	case "repeated_tool_result", "resumed_tool_repeat", "repeated_assistant_reply", "tool_failure_event", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
-		"completed_tool_call", "tool_repair_failure", "tool_failure_recurred", "tool_failure_recovered",
+		"completed_tool_call", "tool_failure_candidate", "tool_repair_failure", "tool_failure_recurred", "tool_failure_recovered",
 		"tool_failure_review", "tool_timeout", "tool_argument_sweep", "tool_feedback_plateau", "tool_result_cycle":
 		return true
 	}
@@ -134,6 +135,9 @@ func (e *ToolEvidence) projectToolProgress(messages []llmprotocol.Message, calls
 			}
 			if item.failed {
 				p.NewFailures++
+				if blockedToolFailure(item) {
+					p.BlockedFailures++
+				}
 			}
 			if item.recovered {
 				p.RecoveredFailures++

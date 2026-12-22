@@ -96,6 +96,7 @@ recipes:
 | `identical_request_repeat` | — | 有显式会话标识时，相同解码请求连续重发的次数。网络重试也可能触发。 |
 | `completed_tool_call` | — | 当前用户回合中能明确配对的已完成调用数。 |
 | `tool_failure_event` | — | 最新一批工具调用报告的失败数。 |
+| `tool_failure_candidate` | — | 从最新一批失败中扣除有明确结构化证据的访问或可用性错误。仅在已确认失败的完整 JSON 错误对象中读取 `error.status`（`UNAUTHENTICATED`、`PERMISSION_DENIED`、`RESOURCE_EXHAUSTED`、`UNAVAILABLE`）或 HTTP `error.status_code`（401、403、429、503）。参数错误、原因不明、超时和测试失败仍然计入。排除某次失败不代表问题已经恢复。 |
 | `tool_repair_failure` | — | 相同操作在上次失败返回后重试，在最新一批中仍失败的次数。 |
 | `tool_timeout` | — | 最新一批结果末尾明确报告超时的次数，例如 `[timed out after 500ms]`。仅设置超时值不计入。 |
 | `tool_failure_recovered` | — | 最新一批中同一失败操作明确恢复的次数。测试失败需要对应的通过摘要。 |

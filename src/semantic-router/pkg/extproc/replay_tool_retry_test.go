@@ -2,6 +2,20 @@ package extproc
 
 import "testing"
 
+func TestReplayToolFailureCandidatePreservesIndependentFailures(t *testing.T) {
+	const blocked = `Error: {"error":{"status":"UNAUTHENTICATED"}}`
+	if d := patternReplay(t, "tool_failure_event", 0)("first", blocked); d.Action != "open" {
+		t.Fatalf("existing event changed: %+v", d)
+	}
+	step := patternReplay(t, "tool_failure_candidate", 0)
+	if d := step("first", blocked); d.Action != "evaluate" {
+		t.Fatalf("blocked result opened a window: %+v", d)
+	}
+	if d := step("second", `Error: {"error":{"status":"INVALID_ARGUMENT"}}`); d.Action != "open" {
+		t.Fatalf("argument error did not open a window: %+v", d)
+	}
+}
+
 func TestReplayToolRetryBoundAndRelease(t *testing.T) {
 	const fail = "1 failed in 0.2s"
 	for _, tc := range []struct {

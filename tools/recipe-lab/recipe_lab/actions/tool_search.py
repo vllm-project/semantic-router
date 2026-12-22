@@ -21,6 +21,7 @@ TRIGGERS = (
     "failed_tool_result",
     "failed_test_result",
     "tool_failure_event",
+    "tool_failure_candidate",
     "recent_tool_error",
     "unresolved_test_failure",
 )
@@ -109,6 +110,33 @@ def _branches(recipe, pool, field):
             yield name, field, "+".join(keys), "absent", "on"
 
 
+def _attachments(recipe, lanes, pool):
+    # OR-ing a narrower event into a lane that already accepts every
+    # failure cannot reduce takeovers. Swap only a positive existence
+    # test and leave the parent declaration and any other consumers alone.
+    events = {
+        s["name"]
+        for s in recipe["signals"]["conversation"]
+        if s["feature"]["source"]["type"] == "tool_failure_event"
+        and s["feature"]["type"] == "exists"
+        and not s.get("predicate")
+    }
+    for source, name in pool.items():
+        if name is not None:
+            continue
+        for lane in lanes:
+            rule = lane["rules"]
+            matching = [
+                leaf["name"]
+                for leaf in rule.get("conditions", [rule])
+                if leaf["name"] in events
+            ]
+            if source == "tool_failure_candidate" and len(matching) == 1:
+                yield lane["name"], "replace", matching[0], "tool_failure_event", source
+            else:
+                yield lane["name"], "activate", source, "off", "on"
+
+
 def additions(recipe, lanes, uses, options):
     """Round-robin the enabled generators. The caller consumes at most max_extra."""
     pool = _available(recipe, uses, options["standby"])
@@ -118,12 +146,7 @@ def additions(recipe, lanes, uses, options):
             _operators(lanes) if kind == "operator" else _branches(recipe, pool, kind)
         )
     # The normal editor already proposes every declared, unused trigger.
-    streams.append(
-        (lane["name"], "activate", source, "off", "on")
-        for source, name in pool.items()
-        if name is None
-        for lane in lanes
-    )
+    streams.append(_attachments(recipe, lanes, pool))
     while streams:
         stream = streams.popleft()
         item = next(stream, None)

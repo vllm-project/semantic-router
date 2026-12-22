@@ -15,6 +15,53 @@ func progressRun(req *llmprotocol.Request, id, command, output string) *ToolEvid
 	return RequestToolEvidence(req)()
 }
 
+func TestToolFailureCandidateRequiresExplicitBlock(t *testing.T) {
+	const blocked = `{"error":{"status":"PERMISSION_DENIED","code":403}}`
+	for _, tc := range []struct {
+		output   string
+		excluded int
+	}{
+		{blocked, 1},
+		{`{"error":{"status_code":401}}`, 1},
+		{`{"error":{"status":"RESOURCE_EXHAUSTED"}}`, 1},
+		{`{"error":{"status":"UNAVAILABLE","status_code":503}}`, 1},
+		{`{"error":{"status":"INVALID_ARGUMENT","status_code":403}}`, 0},
+		{`{"error":{"status":"UNAVAILABLE","code":400}}`, 0},
+		{`{"error":{"code":403}}`, 0},
+		{`{"error":{"status_code":404}}`, 0},
+		{`{"error":{"status_code":403}`, 0},
+		{"access denied 403", 0},
+		{"log: " + blocked, 0},
+	} {
+		var req llmprotocol.Request
+		p := progressRun(&req, "x", "any", "Error: "+tc.output).Progress()
+		if p.NewFailures != 1 || p.BlockedFailures != tc.excluded || !p.HasOpenFailures || p.RecoveredFailures != 0 {
+			t.Fatalf("output %q: %+v", tc.output, p)
+		}
+	}
+	var req llmprotocol.Request
+	if p := progressRun(&req, "a", "first", blocked).Progress(); p.NewFailures != 0 || p.BlockedFailures != 0 {
+		t.Fatalf("ordinary JSON is not a failed result: %+v", p)
+	}
+	progressRun(&req, "b", "check", "1 failed in 0.1s")
+	if p := progressRun(&req, "c", "check", "Error: "+blocked).Progress(); p.NewTestFailures != 1 || p.BlockedFailures != 0 {
+		t.Fatalf("masked an unresolved test: %+v", p)
+	}
+}
+
+func TestToolFailureCandidateCountsMixedBatchByCallID(t *testing.T) {
+	pair := evidenceResult("b", `{"error":{"status_code":503}}`)
+	failed := true
+	pair.Content[0].ToolResult.IsError = &failed
+	message := evidenceCall("a", "lookup", `{}`)
+	message.Content = append(message.Content, evidenceCall("b", "other", `{}`).Content...)
+	req := llmprotocol.Request{Messages: []llmprotocol.Message{message, pair, evidenceResult("a", "Error: invalid argument")}}
+	p := RequestToolEvidence(&req)().Progress()
+	if p.NewFailures != 2 || p.BlockedFailures != 1 || p.Incomplete {
+		t.Fatalf("mixed batch: %+v", p)
+	}
+}
+
 func TestRetryEvidenceCannotCrossRecoveryOrParallelSiblings(t *testing.T) {
 	const fail = "1 failed in 0.1s"
 	var req llmprotocol.Request

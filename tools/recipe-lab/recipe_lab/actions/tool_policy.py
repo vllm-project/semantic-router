@@ -392,6 +392,9 @@ def _apply_field(recipe, decision, field, key, value):
         predicate["gte"] = value
         if "lte" in predicate:
             predicate["lte"] = value
+    elif field == "replace":
+        leaf = next(leaf for leaf in _leaves(decision) if leaf["name"] == key)
+        leaf["name"] = tool_search.declare(recipe, value)
     elif field in ("trigger", "activate"):
         leaves = _leaves(decision)
         if value == "on":
