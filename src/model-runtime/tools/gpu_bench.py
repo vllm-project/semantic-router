@@ -1,7 +1,7 @@
-"""Latency and throughput of the native engine on one device (performance records).
+"""Latency and throughput of an engine (native by default) on one device (performance records).
 
     python3 tools/gpu_bench.py --package DIR --prompts PROMPTS.jsonl --output OUT.json [--count 400]
-        [--device rocm:0] [--base-path DIR] [--concurrency 1,4,16,64] [--throughput-count 512]
+        [--device rocm:0] [--base-path DIR] [--engine native] [--concurrency 1,4,16,64] [--throughput-count 512]
         [--served-limits] [--no-length-cut] [--answers OUT.jsonl] [--compare ANSWERS.jsonl]
 
 latency     the first --count prompts as single requests, each alone in its released forwards, --warmup-passes
@@ -72,6 +72,7 @@ def main() -> int:
     parser.add_argument("--throughput-count", type=int, default=512)
     parser.add_argument("--device", default="rocm:0")
     parser.add_argument("--base-path")
+    parser.add_argument("--engine", default="native")
     parser.add_argument("--no-graphs", action="store_true")
     parser.add_argument("--no-fused", action="store_true")
     parser.add_argument("--served-limits", action="store_true")
@@ -84,12 +85,13 @@ def main() -> int:
             parser.error(f"{path} exists")
     import torch
 
-    model = load(args)
+    model = load(args, args.engine)
     prompts = [json.loads(line) for line in open(args.prompts, encoding="utf-8")]
     result: dict = {
         "schema": "model-runtime-gpu-bench/1",
         "model": model.info.id,
         "device": model.engine_model.device_info.name,
+        "engine": args.engine,
         "fast_path_options": {
             "graphs": not args.no_graphs,
             "fused_kernels": not args.no_fused,
