@@ -137,6 +137,13 @@ func (r *OpenAIRouter) evalContextEligibleModelRefs(input *services.EvalModelSel
 	if err != nil {
 		return nil, 0, err.Error()
 	}
+	if r.Config.RouterLearning.Enabled {
+		// The filter leaves in the model protection binds the session to. It
+		// needs no snapshot otherwise, so one that cannot be taken is no refusal.
+		if learned, learnedErr := r.prepareEvalRequest(*input, decision); learnedErr == nil {
+			ctx = learned
+		}
+	}
 	if len(r.contextIneligibleAlgorithmModels(ctx, decision, contextTokensWithoutReserves(ctx, ctx.VSRContextTokenCount))) > 0 {
 		return nil, 0, evalAlgorithmModelExceedsContext
 	}

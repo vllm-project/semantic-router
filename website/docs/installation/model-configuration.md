@@ -434,7 +434,10 @@ global:
   as one with media, is judged by its token estimate, and a model without
   `context_window_size` is never left out. When too few candidates hold the
   limit, they all stay: a request the check refuses for that limit goes to a
-  candidate with a wider window, as above. On a request it sends on, a limit
+  candidate with a wider window, as above. They also stay when Router Learning
+  has already named the turn's model: a tool loop that protection holds on its
+  model is refused for that limit with `400` and `context_length_exceeded`,
+  and a retention move goes on as above. On a request it sends on, a limit
   the window cannot hold beside the counted input is lowered to what it
   holds: the window, less `margin` of it, less the count. Each backend gets
   its own: the decision's choice, each fallback candidate, the second call
@@ -520,13 +523,12 @@ algorithm, and the log records `session_context_tier_held`.
 - **What overrides it.** A decision's fresh gate and session policy, and a
   vendor's failover cool-down, apply after it; Router Learning's held tool
   turns and retention moves name their own model. Router Learning protection
-  keeps a session's model through a tool loop: a tool turn that model cannot
-  hold is refused with `503` and `no_eligible_model`. That was already so for
-  its prompt; for its output limit it was `400` and `context_length_exceeded`
-  before. A protection release
-  (`x-vsr-protection-release`) releases the window too, for that turn. A
-  decision whose algorithm runs several models, such as `remom` or `fusion`,
-  is not held.
+  keeps a session's model through a tool loop, wider windows or not: a tool
+  turn whose output limit that model cannot hold is refused with `400` and
+  `context_length_exceeded`, so the client can compact or ask for less. A
+  protection release (`x-vsr-protection-release`) releases the window too, for
+  that turn. A decision whose algorithm runs several models, such as `remom`
+  or `fusion`, is not held.
 - **Limits.** The window is each model's configured `context_window_size`,
   so the Router cannot keep a session on a window its models do not declare.
   It keeps a session on a window, not a model, and a client can still compact

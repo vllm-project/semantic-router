@@ -310,17 +310,20 @@ func TestSessionLockKeepsItsModel(t *testing.T) {
 }
 
 // A session the lock holds on the 135,168-token model through a tool loop
-// cannot move mid-loop. A tool turn whose output limit that model cannot hold
-// is refused the way the lock already refuses a prompt the model cannot
-// hold, without a backend call, and the session's next turn the model can
-// hold is served by it.
+// cannot move mid-loop. A tool turn that model cannot hold is refused without
+// a backend call, as before the output limit was checked: for its output limit
+// with final admission's 400, which tells an agent to compact or ask for less,
+// and for its prompt with the lock's own 503. The session's next turn the model
+// can hold is served by it.
 func TestSessionLockRefusesWhatItsModelCannotHold(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		tokens, limit int
+		status        int
+		code          string
 	}{
-		{"an output limit", reportedInputTokens, reportedOutputTokens},
-		{"a prompt", 200_000, 8_192},
+		{"an output limit", reportedInputTokens, reportedOutputTokens, http.StatusBadRequest, "context_length_exceeded"},
+		{"a prompt", 200_000, 8_192, http.StatusServiceUnavailable, "no_eligible_model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetSessionMemory(t)
@@ -329,8 +332,8 @@ func TestSessionLockRefusesWhatItsModelCannotHold(t *testing.T) {
 			require.Equal(t, "kimi", session.toolTurn("Open the project.", 8_192))
 			served, resp := session.send(codingTask(t, tc.tokens), tc.limit, true)
 			require.Empty(t, served)
-			require.Equal(t, http.StatusServiceUnavailable, resp.Code, resp.Body.String())
-			require.Contains(t, resp.Body.String(), "no_eligible_model")
+			require.Equal(t, tc.status, resp.Code, resp.Body.String())
+			require.Contains(t, resp.Body.String(), tc.code)
 			require.Equal(t, "kimi", session.toolTurn("Read the next file.", 8_192))
 		})
 	}

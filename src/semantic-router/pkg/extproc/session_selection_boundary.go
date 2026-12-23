@@ -22,30 +22,11 @@ import (
 // decision_drift rather than silent. Opaque provider state keeps the stricter
 // rule: it stays physically bound to the model that created it.
 func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.SelectionContext, ctx *RequestContext) error {
-	if r == nil || r.Config == nil || selCtx == nil || ctx == nil ||
-		!r.Config.RouterLearning.Enabled || protectionMode(ctx) != config.DecisionAdaptationModeApply {
+	learningCtx := r.boundSelectionContext(selCtx, ctx)
+	if learningCtx == nil {
 		return nil
 	}
-	cfg := r.Config.RouterLearning.Protection
-	if !cfg.EffectiveEnabled() {
-		return nil
-	}
-	identity, ok := r.protectionIdentity(ctx, cfg)
-	if !ok {
-		return nil
-	}
-	learningCtx := r.protectionSelectionContext(selCtx, ctx, identity)
-	session := learningCtx.AgenticSession
-	if session == nil || (!session.ActiveToolLoop && !session.HasNonPortableContext) {
-		return nil
-	}
-	current := currentLearningModel(learningCtx)
-	if current == "" {
-		return nil
-	}
-	if session.ActiveToolLoop && !session.HasNonPortableContext && selectionDecisionDrift(learningCtx) {
-		return nil
-	}
+	session, current := learningCtx.AgenticSession, currentLearningModel(learningCtx)
 	if owner := session.PreviousCandidate; owner != nil {
 		if modelRefInEligibility(*owner, learningCtx.CandidateModels) {
 			return nil
@@ -75,6 +56,48 @@ func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.Sel
 	err := fmt.Errorf("%w: %s is bound to %s outside the admitted candidate set", selection.ErrNoEligibleCandidates, boundary, ownerDescription)
 	ctx.VSRSelectionReasoning = err.Error()
 	return err
+}
+
+// boundSelectionContext is protection's view of selCtx when protection binds
+// the request to the model that last served it, and nil when it does not.
+func (r *OpenAIRouter) boundSelectionContext(selCtx *selection.SelectionContext, ctx *RequestContext) *selection.SelectionContext {
+	if r == nil || r.Config == nil || selCtx == nil || ctx == nil ||
+		!r.Config.RouterLearning.Enabled || protectionMode(ctx) != config.DecisionAdaptationModeApply {
+		return nil
+	}
+	cfg := r.Config.RouterLearning.Protection
+	if !cfg.EffectiveEnabled() {
+		return nil
+	}
+	identity, ok := r.protectionIdentity(ctx, cfg)
+	if !ok {
+		return nil
+	}
+	learningCtx := r.protectionSelectionContext(selCtx, ctx, identity)
+	session := learningCtx.AgenticSession
+	if session == nil || (!session.ActiveToolLoop && !session.HasNonPortableContext) {
+		return nil
+	}
+	if currentLearningModel(learningCtx) == "" {
+		return nil
+	}
+	if session.ActiveToolLoop && !session.HasNonPortableContext && selectionDecisionDrift(learningCtx) {
+		return nil
+	}
+	return learningCtx
+}
+
+// protectionBindsModel reports whether validateProtectedCandidateOwnership
+// will hold the decision's selection among refs to the model that last served
+// the request's session. Preview reads the session from its snapshot, and
+// without one reports false.
+func (r *OpenAIRouter) protectionBindsModel(ctx *RequestContext, decisionName string, refs []config.ModelRef) bool {
+	if ctx == nil || (ctx.contextPreview && ctx.learningPreview == nil) {
+		return false
+	}
+	return r.boundSelectionContext(&selection.SelectionContext{
+		RecipeName: ctx.Routing.RecipeName(), DecisionName: decisionName, CandidateModels: refs,
+	}, ctx) != nil
 }
 
 // boundOwnerBudgetError reports the request budget error that excluded the

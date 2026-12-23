@@ -67,11 +67,21 @@ func (r *OpenAIRouter) outputReserveVerdict(
 // decision needs, the candidates stay as they were: the request then fails, or
 // final admission decides each candidate, as before. The client's output
 // limit is never lowered here.
+//
+// A turn whose model is already named keeps its candidates too: a held tool
+// turn, a retention move, and a tool loop or provider state that protection
+// binds to the model that served it. Without that model they fail closed with
+// no_eligible_model, a 503 an agent retries as sent, where final admission
+// answers context_length_exceeded or takes a turn it may move to the next
+// candidate.
 func (r *OpenAIRouter) keepOutputReserveModelRefs(
 	ctx *RequestContext, eligible []config.ModelRef, contextTokens, minimum int, decisionName string,
 ) []config.ModelRef {
 	reserve := decisionOutputReserve(ctx)
 	if reserve <= 0 || len(eligible) == 0 {
+		return eligible
+	}
+	if _, moving := ctx.retentionMoves[decisionName]; moving || ctx.toolTurnHold != nil {
 		return eligible
 	}
 	kept := make([]config.ModelRef, 0, len(eligible))
@@ -80,7 +90,7 @@ func (r *OpenAIRouter) keepOutputReserveModelRefs(
 			kept = append(kept, ref)
 		}
 	}
-	if len(kept) == len(eligible) {
+	if len(kept) == len(eligible) || r.protectionBindsModel(ctx, decisionName, eligible) {
 		return eligible
 	}
 	capable := r.capableModelRefCount(kept, ctx)

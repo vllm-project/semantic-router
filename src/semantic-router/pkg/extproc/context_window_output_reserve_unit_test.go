@@ -4,11 +4,14 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/tokencount"
 )
 
@@ -132,4 +135,66 @@ func TestKeepOutputReserveModelRefs(t *testing.T) {
 			assertModelRefs(t, kept, tc.want)
 		})
 	}
+}
+
+// A turn whose model is already named keeps its candidates, though the limit
+// overruns that model's window and another holds it. Protection names it only
+// as its ownership check does: for a tool loop of the same decision or opaque
+// provider state, when it applies. A retention move names it for its own
+// decision only.
+func TestKeepOutputReserveModelRefsLeavesANamedModel(t *testing.T) {
+	const decisionName = "system2"
+	toolLoop := func(ctx *RequestContext) {
+		ctx.VSRConversationFacts = classification.ConversationFacts{LastMessageToolResult: true}
+	}
+	for _, tc := range []struct {
+		name         string
+		protected    bool
+		lastDecision string
+		setup        func(ctx *RequestContext)
+		named        bool
+	}{
+		{"a held tool turn", false, decisionName, func(ctx *RequestContext) { ctx.toolTurnHold = &toolTurnHold{} }, true},
+		{"a retention move", false, decisionName, func(ctx *RequestContext) {
+			ctx.retentionMoves = map[string]retentionMove{decisionName: {}}
+		}, true},
+		{"another decision's retention move", false, decisionName, func(ctx *RequestContext) {
+			ctx.retentionMoves = map[string]retentionMove{"other": {}}
+		}, false},
+		{"a locked tool loop", true, decisionName, toolLoop, true},
+		{"locked opaque provider state", true, decisionName, func(ctx *RequestContext) { ctx.PreviousResponseID = "resp_opaque" }, true},
+		{"a tool loop whose decision drifted", true, "other", toolLoop, false},
+		{"a tool loop protection observes", true, decisionName, func(ctx *RequestContext) {
+			toolLoop(ctx)
+			ctx.VSRSelectedDecision.Adaptations.Mode = config.DecisionAdaptationModeObserve
+		}, false},
+		{"a tool loop without protection", false, decisionName, toolLoop, false},
+		{"a new instruction under protection", true, decisionName, func(*RequestContext) {}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetSessionMemory(t)
+			router := outputReserveRouter()
+			if tc.protected {
+				router.Config.RouterLearning = routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeConversation).RouterLearning
+			}
+			sessiontelemetry.RecordSessionDecision(sessiontelemetry.SessionDecisionParams{
+				SessionID: "agent/main", SelectedModel: "kimi", Timestamp: time.Now(),
+				DecisionName: config.RoutingNamespaceKey("", tc.lastDecision),
+			})
+			refs := []config.ModelRef{{Model: "kimi"}, {Model: "deepseek"}}
+			ctx := routerLearningRequestContext("agent", "main")
+			ctx.VSRSelectedDecision = &config.Decision{Name: decisionName, ModelRefs: refs}
+			ctx.SemanticRequest = testNeutralRequest("vllm-sr/auto", strings.Repeat(englishSentence, 5_000))
+			ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(reportedOutputTokens)
+			withCounts(router, ctx, map[string]int{"kimi": reportedInputTokens})
+			tc.setup(ctx)
+			want := []string{"deepseek"}
+			if tc.named {
+				want = []string{"kimi", "deepseek"}
+			}
+			assertModelRefs(t, router.keepOutputReserveModelRefs(ctx, refs, reportedInputTokens, 1, decisionName), want)
+		})
+	}
+	refs := []config.ModelRef{{Model: "kimi"}, {Model: "deepseek"}}
+	require.Equal(t, refs, outputReserveRouter().keepOutputReserveModelRefs(nil, refs, reportedInputTokens, 1, decisionName), "no request")
 }

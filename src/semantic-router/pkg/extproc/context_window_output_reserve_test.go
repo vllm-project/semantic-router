@@ -178,23 +178,30 @@ func outputLimit(tokens int) string {
 	return fmt.Sprintf(`,"max_tokens":%d`, tokens)
 }
 
-// agentBody is wire's body whose prompt the Router counts, with the proxy
-// tokenizer, at exactly tokens: its prose is padded with " a", one token each.
+// agentBody is wire's body whose prompt makes the Router count it, with the
+// proxy tokenizer, at exactly tokens.
 func agentBody(t *testing.T, wire agentWire, tokens int, limit string, toolLoop bool) string {
+	t.Helper()
+	return countedBody(t, wire, tokens, func(prompt string) string { return wire.body(prompt, limit, toolLoop) })
+}
+
+// countedBody is body of the text that makes the Router count it, with the
+// proxy tokenizer, at exactly tokens: prose padded with " a", one token each.
+func countedBody(t *testing.T, wire agentWire, tokens int, body func(text string) string) string {
 	t.Helper()
 	proxy, err := tokencount.Builtin(tokencount.O200kBase)
 	require.NoError(t, err)
 	engine := protocolcodec.NewBuiltinEngine()
-	count := func(prompt string) int {
-		request, _, _, decodeErr := engine.DecodeRequest(wire.format, []byte(wire.body(prompt, limit, toolLoop)))
+	count := func(text string) int {
+		request, _, _, decodeErr := engine.DecodeRequest(wire.format, []byte(body(text)))
 		require.NoError(t, decodeErr)
 		return countPromptTokens(proxy, &request)
 	}
 	framing := count(promptOfTokens(t, 100)) - 100
-	prompt := promptOfTokens(t, tokens-framing)
-	prompt += strings.Repeat(" a", tokens-count(prompt))
-	require.Equal(t, tokens, count(prompt))
-	return wire.body(prompt, limit, toolLoop)
+	text := promptOfTokens(t, tokens-framing)
+	text += strings.Repeat(" a", tokens-count(text))
+	require.Equal(t, tokens, count(text))
+	return body(text)
 }
 
 // The reported request: 17,916 counted input tokens and a 128,000-token
