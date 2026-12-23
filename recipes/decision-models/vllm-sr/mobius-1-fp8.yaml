@@ -1,0 +1,59 @@
+# The mobius-1-fp8 decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
+# build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
+meta:
+  title: MOBIUS-1 (30B) in FP8
+  slug: mobius-1-fp8
+  provider: vLLM Semantic Router
+  description: MOBIUS-1 (30B) in FP8, for GPUs with FP8 matrix units. It holds its weights in about half the memory and
+    answers more requests per GPU, with the same extension packages.
+  date_added: '2026-12-23'
+  date_updated: '2026-12-23'
+  tasks:
+  - decision
+  hardware:
+    cpu: unverified
+    amd: verified
+    nvidia: unverified
+model:
+  model_id: vllm-sr/mobius-1-FP8
+  family: mobius
+  install:
+    docker:
+      image: ghcr.io/vllm-project/semantic-router/vllm-sr
+    pip:
+      command: pip install vllm-sr
+serving:
+  amd:
+    args:
+    - --platform
+    - rocm
+    - --max-num-batched-tokens
+    - '16384'
+    - --max-num-seqs
+    - '64'
+    device: rocm:0
+    replicas: true
+    validated_on:
+    - mi300x
+    - mi325x
+variants:
+  default:
+    precision: fp8
+records:
+- source: src/model-runtime/docs/records/rocm-mobius-1-parity.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x
+  - mi325x
+- source: src/model-runtime/docs/records/rocm-mobius-1-throughput.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x
