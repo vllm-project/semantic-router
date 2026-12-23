@@ -37,6 +37,7 @@ import numpy.typing as npt
 import torch
 import torch.nn.functional as F
 
+from ..quantized import project
 from .tree import varlen
 
 if TYPE_CHECKING:
@@ -159,6 +160,7 @@ class Branches:
             dtype=torch.long,
         ).to(device)
         self._gaps: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        self._block_gap_index: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
 
     def _gap_index(self, window: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Indices into ``[zero row, packed rows]`` laying out every segment after ``window - 1`` lead rows.
@@ -203,6 +205,56 @@ class Branches:
         """The packed rows of a gapped ``[1, T', ...]``: ``[1, T, ...]``."""
         _, real = self._gap_index(window)
         return x[:, real]
+
+    def convolved(
+        self, x: torch.Tensor, window: int, conv: Callable[[torch.Tensor], torch.Tensor]
+    ) -> torch.Tensor:
+        """``conv`` over the packed rows, gathering only the blocks' lead rows.
+
+        A state's rows are one contiguous run whose history starts at zero, which
+        is what the convolution's own left padding gives it, so its rows go in as
+        they are. Only a block needs its state's last rows in front of its own,
+        and a block's rows are the question's tokens, so the gathered copy is
+        sized by the blocks instead of by every row (``gapped`` gathers them all).
+        """
+        lead = window - 1
+        gaps = self._block_gaps(window) if min(self.states) >= lead else None
+        if gaps is None:
+            return self.ungapped(
+                conv(self.gapped(x, window).transpose(1, 2)).transpose(1, 2), window
+            )
+        source, real = gaps
+        parts: list[torch.Tensor] = []
+        for index in range(len(self.states)):
+            begin = self.cu_states_host[index]
+            end = self.cu_states_host[index + 1]
+            parts.append(conv(x[:, begin:end].transpose(1, 2)).transpose(1, 2))
+        parts.append(conv(x[:, source].transpose(1, 2)).transpose(1, 2)[:, real])
+        return parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
+
+    def _block_gaps(self, window: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """The blocks' gapped rows as indices into the packed rows themselves."""
+        cached = self._block_gap_index.get(window)
+        if cached is not None:
+            return cached
+        lead = window - 1
+        source: list[int] = []
+        real: list[int] = []
+        for owner, start, length in zip(
+            self.owners, self.cu_blocks_host[:-1], self.blocks, strict=False
+        ):
+            end = self.cu_states_host[owner + 1]
+            source += range(end - lead, end)
+            real += range(len(source), len(source) + length)
+            source += range(
+                self.state_tokens + start, self.state_tokens + start + length
+            )
+        cached = (
+            torch.tensor(source, dtype=torch.long).to(self.device),
+            torch.tensor(real, dtype=torch.long).to(self.device),
+        )
+        self._block_gap_index[window] = cached
+        return cached
 
 
 # FLA's chunk length: a region's chunk index has at most rows / CHUNK + segments entries.
@@ -595,6 +647,14 @@ class StaticBranches:
     def ungapped(self, x: torch.Tensor, window: int) -> torch.Tensor:
         return x[:, self.gap_real]
 
+    def convolved(
+        self, x: torch.Tensor, window: int, conv: Callable[[torch.Tensor], torch.Tensor]
+    ) -> torch.Tensor:
+        """``conv`` over the segments: a graph shape reads the layout its capture fixed."""
+        return self.ungapped(
+            conv(self.gapped(x, window).transpose(1, 2)).transpose(1, 2), window
+        )
+
     def regions(self, window: int) -> tuple[Region, ...]:
         """The convolution's segments without the gap layout: from row 0, every segment's offsets and chunk
         index, and the rows a block's first taps read in its state (-1: zeros; none without blocks).
@@ -663,6 +723,49 @@ def reference_attention(
     return torch.cat(outputs).to(query.dtype)
 
 
+def _sdpa_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    cu_q: Sequence[int],
+    cu_k: Sequence[int],
+    *,
+    causal: bool,
+    scale: float,
+    groups: int,
+) -> torch.Tensor:
+    """Each segment alone through ``F.scaled_dot_product_attention``; ``[Tq, H, D]`` outputs.
+
+    The NPU's SDPA is its fused attention kernel (the one the dense rows run), so a
+    branched forward on the NPU keeps it instead of ``reference_attention``'s
+    materialized FP32 scores. Same contract as ``reference_attention``: segment ``i``
+    of the queries attends to segment ``i`` of the keys (``[Tk, H / groups, D]``), a
+    ``causal`` mask is aligned at the end of the key segment, and the output keeps the
+    query dtype. A square segment runs mask-free (``is_causal``, GQA in-kernel); a
+    block segment (fewer queries than keys) builds its small aligned mask.
+    """
+    outputs = []
+    for (qs, qe), (ks, ke) in zip(_segments(cu_q), _segments(cu_k), strict=True):
+        q = query[qs:qe].transpose(0, 1)[None]
+        k = key[ks:ke].transpose(0, 1)[None]
+        v = value[ks:ke].transpose(0, 1)[None]
+        length_q, length_k = qe - qs, ke - ks
+        gqa = groups > 1 and k.shape[1] != q.shape[1]
+        if length_q == length_k or not causal:
+            out = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=None, scale=scale, is_causal=causal, enable_gqa=gqa
+            )
+        else:
+            rows = torch.arange(length_q, device=q.device)[:, None]
+            cols = torch.arange(length_k, device=q.device)[None, :]
+            mask = cols <= (length_k - length_q) + rows
+            out = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=mask, scale=scale, is_causal=False, enable_gqa=gqa
+            )
+        outputs.append(out[0].transpose(0, 1))
+    return torch.cat(outputs).to(query.dtype)
+
+
 def _attend(
     query: torch.Tensor,
     key: torch.Tensor,
@@ -674,7 +777,8 @@ def _attend(
     scale: float,
     groups: int,
 ) -> torch.Tensor:
-    """Variable-length attention: one kernel call on a GPU, else ``reference_attention``.
+    """Variable-length attention: one kernel call on a GPU, ``_sdpa_attention`` on the NPU,
+    else ``reference_attention``.
 
     ``cu_q`` / ``cu_k`` are (device boundaries, host boundaries, longest segment).
     """
@@ -688,6 +792,20 @@ def _attend(
         )
     if cu_q[1] is None or cu_k[1] is None:
         raise ValueError("per-segment attention needs the layout's host boundaries")
+    if query.device.type == "npu" and query.dtype in (
+        torch.bfloat16,
+        torch.float16,
+    ):
+        return _sdpa_attention(
+            query,
+            key,
+            value,
+            cu_q[1],
+            cu_k[1],
+            causal=causal,
+            scale=scale,
+            groups=groups,
+        )
     return reference_attention(
         query, key, value, cu_q[1], cu_k[1], causal=causal, scale=scale, groups=groups
     )
@@ -849,22 +967,27 @@ def branch_gated_delta(
 ) -> torch.Tensor:
     """``GatedDeltaNet.forward`` over packed branches (``[1, T, hidden]``), eager ops.
 
-    The convolution reads the gapped rows (``Branches.gapped``): its input
-    projection has no bias, so a state's zero lead rows stay zero through it.
+    The convolution reads the layout's segments (``Branches.convolved``): a
+    state's window starts on zero rows, a block's on its state's last rows. Its
+    input projection has no bias, so a state's zero lead rows stay zero through it.
     """
     _, length, _ = hidden_states.shape
     window = m.conv_kernel_size
-    mixed = m.in_proj_qkv(hidden_states)
-    z = m.in_proj_z(hidden_states).reshape(1, length, -1, m.head_v_dim)
-    b = m.in_proj_b(hidden_states)
-    a = m.in_proj_a(hidden_states)
-    convolved = kernels("causal_conv1d")(
-        branches.gapped(mixed, window).transpose(1, 2),
-        m.conv1d.weight.squeeze(1),
-        m.conv1d.bias,
-        activation=m.activation,
+    mixed, z, b, a = project(
+        hidden_states, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
     )
-    mixed = branches.ungapped(convolved.transpose(1, 2), window)
+    z = z.reshape(1, length, -1, m.head_v_dim)
+    conv = kernels("causal_conv1d")
+    mixed = branches.convolved(
+        mixed,
+        window,
+        lambda value: conv(
+            value,
+            m.conv1d.weight.squeeze(1),
+            m.conv1d.bias,
+            activation=m.activation,
+        ),
+    )
     query, key, value = torch.split(mixed, [m.key_dim, m.key_dim, m.value_dim], dim=-1)
     query = query.reshape(1, length, -1, m.head_k_dim)
     key = key.reshape(1, length, -1, m.head_k_dim)

@@ -48,6 +48,7 @@ reference = [
 onnx = [
   "onnxruntime>=1.26",
 ]
+llamacpp = ["llama-cpp-python==0.3.38"]
 vllm = [
   "vllm>=0.35",
 ]
@@ -74,6 +75,7 @@ vela3_pico = "vllm_srun.families.vela3_pico.family:Vela3PicoFamily"
 [project.entry-points."vllm_srun.engines"]
 native = "vllm_srun.engines.native.engine:NativeEngine"
 onnxruntime = "vllm_srun.engines.onnxruntime.engine:OnnxRuntimeEngine"
+llamacpp = "vllm_srun.engines.llamacpp.engine:LlamaCppEngine"
 vllm = "vllm_srun.engines.vllm.engine:VllmEngine"
 
 [project.entry-points."vllm_srun.accelerators"]

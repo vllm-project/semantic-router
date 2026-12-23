@@ -59,3 +59,36 @@ func TestAddUsageIsUnknownWhenEitherCallsUsageIs(t *testing.T) {
 		t.Fatal("an overflowing sum must fail")
 	}
 }
+
+func TestAddUsageSumsTheChargesOfTwoCalls(t *testing.T) {
+	charged := func(amount float64) Usage {
+		return Usage{State: UsageAvailable, BilledCost: Float64(amount)}
+	}
+	sum, err := AddUsage(charged(0.125), charged(0.25))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.BilledCost == nil || *sum.BilledCost != 0.375 {
+		t.Fatalf("BilledCost = %v, want 0.375", sum.BilledCost)
+	}
+
+	// Two free calls are a known charge of 0, not a missing one.
+	free, err := AddUsage(charged(0), charged(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if free.BilledCost == nil || *free.BilledCost != 0 {
+		t.Fatalf("BilledCost of two free calls = %v, want 0", free.BilledCost)
+	}
+
+	for name, pair := range map[string][2]Usage{
+		"first uncharged":  {{State: UsageAvailable}, charged(0.25)},
+		"second uncharged": {charged(0.125), {State: UsageAvailable}},
+		"overflowing":      {charged(math.MaxFloat64), charged(math.MaxFloat64)},
+	} {
+		sum, err := AddUsage(pair[0], pair[1])
+		if err != nil || sum.BilledCost != nil {
+			t.Errorf("%s: BilledCost = %v, %v; want none", name, sum.BilledCost, err)
+		}
+	}
+}

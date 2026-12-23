@@ -104,15 +104,22 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr route`](#vllm-sr-route) | Preview routing decisions or probe the routed inference path. |
 | [`vllm-sr route preview`](#vllm-sr-route-preview) | Preview signals and model selection without generating an answer. |
 | [`vllm-sr route probe`](#vllm-sr-route-probe) | Probe a real route and assert complete assistant delivery for expected 2xx. |
-| [`vllm-sr rsi`](#vllm-sr-rsi) | Router Self-Improvement control plane (see issue #8428). |
-| [`vllm-sr rsi bootstrap`](#vllm-sr-rsi-bootstrap) | Create Version 0 BootstrapRecipe if missing. |
-| [`vllm-sr rsi init`](#vllm-sr-rsi-init) | Write a minimal IntentSpec. |
+| [`vllm-sr rsi`](#vllm-sr-rsi) | Let an agent optimize this project with a frozen measure-accept loop. |
+| [`vllm-sr rsi adapter`](#vllm-sr-rsi-adapter) | Train, load, and qualify a signal-model adapter. |
+| [`vllm-sr rsi adapter load`](#vllm-sr-rsi-adapter-load) | Bind a candidate signal-model adapter without rewriting config. |
+| [`vllm-sr rsi adapter qualify`](#vllm-sr-rsi-adapter-qualify) | Score the candidate adapter on a frozen labeled snapshot. |
+| [`vllm-sr rsi adapter train`](#vllm-sr-rsi-adapter-train) | Run an external GPU trainer; vllm-sr only checks the adapter package. |
+| [`vllm-sr rsi agent-config`](#vllm-sr-rsi-agent-config) | Publish the optimizer gateway entrypoint used by an RSI agent. |
+| [`vllm-sr rsi baseline`](#vllm-sr-rsi-baseline) | Measure the current incumbent. |
+| [`vllm-sr rsi data`](#vllm-sr-rsi-data) | Export frozen training snapshots for the model layer. |
+| [`vllm-sr rsi data export`](#vllm-sr-rsi-data-export) | Export a development snapshot. Holdout data is rejected. |
+| [`vllm-sr rsi final`](#vllm-sr-rsi-final) | Independently retest the retained incumbent. |
+| [`vllm-sr rsi init`](#vllm-sr-rsi-init) | Write an IntentSpec for this project. |
 | [`vllm-sr rsi ledger`](#vllm-sr-rsi-ledger) | Show recent RSI ledger events. |
-| [`vllm-sr rsi plan`](#vllm-sr-rsi-plan) | Resolve IntentSpec and print effective RSI plan. |
-| [`vllm-sr rsi rollback`](#vllm-sr-rsi-rollback) | Rollback to a prior Version. |
-| [`vllm-sr rsi run`](#vllm-sr-rsi-run) | Run one RSI long-loop iteration. |
-| [`vllm-sr rsi set-autonomy`](#vllm-sr-rsi-set-autonomy) | Set autonomy mode (auto/canary fail closed on graduation). |
-| [`vllm-sr rsi status`](#vllm-sr-rsi-status) | Show active version, graduation, and ledger tail. |
+| [`vllm-sr rsi rollback`](#vllm-sr-rsi-rollback) | Restore the last accepted incumbent snapshot. |
+| [`vllm-sr rsi round`](#vllm-sr-rsi-round) | Evaluate the current candidate and accept or reject it. |
+| [`vllm-sr rsi start`](#vllm-sr-rsi-start) | Freeze identity, scope, and the measurement contract. |
+| [`vllm-sr rsi status`](#vllm-sr-rsi-status) | Show the frozen intent, incumbent, and round count. |
 | [`vllm-sr serve`](#vllm-sr-serve) | Start vLLM Semantic Router. |
 | [`vllm-sr status`](#vllm-sr-status) | Show status of vLLM Semantic Router services. |
 | [`vllm-sr stop`](#vllm-sr-stop) | Stop vLLM Semantic Router. |
@@ -1679,26 +1686,142 @@ Probe a real route and assert complete assistant delivery for expected 2xx.
 Usage: vllm-sr rsi [OPTIONS] COMMAND [ARGS]...
 ```
 
-Router Self-Improvement control plane (see issue #8428).
+Let an agent optimize this project with a frozen measure-accept loop.
+
+Commands print vllm-sr.rsi.v1 JSON receipts. Follow cli/rsi/AGENT.md.
+Recipe-lab recipe evolution stays on `python -m recipe_lab.rsi.cli`.
 
 | Parameter | Description |
 | --- | --- |
 | `--help` | Show this message and exit. Default: false. |
 
-### `vllm-sr rsi bootstrap` {#vllm-sr-rsi-bootstrap}
+### `vllm-sr rsi adapter` {#vllm-sr-rsi-adapter}
 
 ```text
-Usage: vllm-sr rsi bootstrap [OPTIONS]
+Usage: vllm-sr rsi adapter [OPTIONS] COMMAND [ARGS]...
 ```
 
-Create Version 0 BootstrapRecipe if missing.
+Train, load, and qualify a signal-model adapter.
 
 | Parameter | Description |
 | --- | --- |
-| `--intent FILE` | IntentSpec YAML  [required] |
-| `--workdir PATH` | RSI state directory  [default: .rsi] |
-| `--model TEXT` | Inventory model (repeatable) May be repeated. |
-| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi adapter load` {#vllm-sr-rsi-adapter-load}
+
+```text
+Usage: vllm-sr rsi adapter load [OPTIONS]
+```
+
+Bind a candidate signal-model adapter without rewriting config.
+
+| Parameter | Description |
+| --- | --- |
+| `--artifact PATH` | [required] |
+| `--model-root PATH` | — |
+| `--workdir PATH` | [default: .rsi] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi adapter qualify` {#vllm-sr-rsi-adapter-qualify}
+
+```text
+Usage: vllm-sr rsi adapter qualify [OPTIONS]
+```
+
+Score the candidate adapter on a frozen labeled snapshot.
+
+| Parameter | Description |
+| --- | --- |
+| `--snapshot PATH` | [required] |
+| `--artifact PATH` | — |
+| `--workdir PATH` | [default: .rsi] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi adapter train` {#vllm-sr-rsi-adapter-train}
+
+```text
+Usage: vllm-sr rsi adapter train [OPTIONS]
+```
+
+Run an external GPU trainer; vllm-sr only checks the adapter package.
+
+| Parameter | Description |
+| --- | --- |
+| `--adapter-name TEXT` | [required] |
+| `--snapshot PATH` | [required] |
+| `--out PATH` | [required] |
+| `--base-revision TEXT` | [default: local] |
+| `--params TEXT` | Default: &#123;&#125;. |
+| `--workdir PATH` | [default: .rsi] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi agent-config` {#vllm-sr-rsi-agent-config}
+
+```text
+Usage: vllm-sr rsi agent-config [OPTIONS]
+```
+
+Publish the optimizer gateway entrypoint used by an RSI agent.
+
+| Parameter | Description |
+| --- | --- |
+| `--config PATH` | [required] |
+| `--output PATH` | [required] |
+| `--workdir PATH` | [default: .rsi] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi baseline` {#vllm-sr-rsi-baseline}
+
+```text
+Usage: vllm-sr rsi baseline [OPTIONS]
+```
+
+Measure the current incumbent.
+
+| Parameter | Description |
+| --- | --- |
+| `--workdir PATH` | [default: .rsi] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi data` {#vllm-sr-rsi-data}
+
+```text
+Usage: vllm-sr rsi data [OPTIONS] COMMAND [ARGS]...
+```
+
+Export frozen training snapshots for the model layer.
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi data export` {#vllm-sr-rsi-data-export}
+
+```text
+Usage: vllm-sr rsi data export [OPTIONS]
+```
+
+Export a development snapshot. Holdout data is rejected.
+
+| Parameter | Description |
+| --- | --- |
+| `--source CHOICE` | [required] Choices: labels, replay, bench. |
+| `--input PATH` | [required] |
+| `--out PATH` | [required] |
+| `--workdir PATH` | [default: .rsi] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi final` {#vllm-sr-rsi-final}
+
+```text
+Usage: vllm-sr rsi final [OPTIONS]
+```
+
+Independently retest the retained incumbent.
+
+| Parameter | Description |
+| --- | --- |
+| `--workdir PATH` | [default: .rsi] |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr rsi init` {#vllm-sr-rsi-init}
@@ -1707,15 +1830,23 @@ Create Version 0 BootstrapRecipe if missing.
 Usage: vllm-sr rsi init [OPTIONS]
 ```
 
-Write a minimal IntentSpec.
+Write an IntentSpec for this project.
 
 | Parameter | Description |
 | --- | --- |
-| `--output PATH` | Write IntentSpec YAML  [required] |
-| `--name TEXT` | Default: default. |
-| `--provider-name TEXT` | Default: local. |
-| `--base-url TEXT` | Default: http://127.0.0.1:8000/v1. |
-| `--autonomy TEXT` | Default: shadow. |
+| `--output PATH` | [required] |
+| `--name TEXT` | [default: default] |
+| `--layer CHOICE` | [default: system] Choices: recipe, system, model. |
+| `--backend CHOICE` | [default: native] Choices: local, native, fixture. |
+| `--metric TEXT` | Primary metric, for example latency_p50_s. |
+| `--direction CHOICE` | Choices: minimize, maximize. |
+| `--profile CHOICE` | Official sr-bench profile.  [default: quick] Choices: smoke, quick, standard. |
+| `--manifest FILE` | Frozen sr-bench plan from `vllm-sr benchmark plan`. |
+| `--source-root PATH` | [default: .] |
+| `--config PATH` | [default: config.yaml] |
+| `--model-root PATH` | — |
+| `--router-bin FILE` | — |
+| `--rounds INTEGER` | [default: 8] |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr rsi ledger` {#vllm-sr-rsi-ledger}
@@ -1728,26 +1859,8 @@ Show recent RSI ledger events.
 
 | Parameter | Description |
 | --- | --- |
-| `--intent FILE` | IntentSpec YAML  [required] |
-| `--workdir PATH` | RSI state directory  [default: .rsi] |
-| `--model TEXT` | Inventory model (repeatable) May be repeated. |
-| `--evidence TEXT` | JSONL evidence file for diagnose |
-| `--help` | Show this message and exit. Default: false. |
-
-### `vllm-sr rsi plan` {#vllm-sr-rsi-plan}
-
-```text
-Usage: vllm-sr rsi plan [OPTIONS]
-```
-
-Resolve IntentSpec and print effective RSI plan.
-
-| Parameter | Description |
-| --- | --- |
-| `--intent FILE` | IntentSpec YAML  [required] |
-| `--workdir PATH` | RSI state directory  [default: .rsi] |
-| `--model TEXT` | Inventory model (repeatable) May be repeated. |
-| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--workdir PATH` | [default: .rsi] |
+| `--limit INTEGER` | [default: 50] |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr rsi rollback` {#vllm-sr-rsi-rollback}
@@ -1756,48 +1869,38 @@ Resolve IntentSpec and print effective RSI plan.
 Usage: vllm-sr rsi rollback [OPTIONS]
 ```
 
-Rollback to a prior Version.
+Restore the last accepted incumbent snapshot.
 
 | Parameter | Description |
 | --- | --- |
-| `--to TEXT` | — |
-| `--intent FILE` | IntentSpec YAML  [required] |
-| `--workdir PATH` | RSI state directory  [default: .rsi] |
-| `--model TEXT` | Inventory model (repeatable) May be repeated. |
-| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--workdir PATH` | [default: .rsi] |
 | `--help` | Show this message and exit. Default: false. |
 
-### `vllm-sr rsi run` {#vllm-sr-rsi-run}
+### `vllm-sr rsi round` {#vllm-sr-rsi-round}
 
 ```text
-Usage: vllm-sr rsi run [OPTIONS]
+Usage: vllm-sr rsi round [OPTIONS]
 ```
 
-Run one RSI long-loop iteration.
+Evaluate the current candidate and accept or reject it.
 
 | Parameter | Description |
 | --- | --- |
-| `--intent FILE` | IntentSpec YAML  [required] |
-| `--workdir PATH` | RSI state directory  [default: .rsi] |
-| `--model TEXT` | Inventory model (repeatable) May be repeated. |
-| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--workdir PATH` | [default: .rsi] |
 | `--help` | Show this message and exit. Default: false. |
 
-### `vllm-sr rsi set-autonomy` {#vllm-sr-rsi-set-autonomy}
+### `vllm-sr rsi start` {#vllm-sr-rsi-start}
 
 ```text
-Usage: vllm-sr rsi set-autonomy [OPTIONS] {observe|propose|shadow|canary|auto}
+Usage: vllm-sr rsi start [OPTIONS]
 ```
 
-Set autonomy mode (auto/canary fail closed on graduation).
+Freeze identity, scope, and the measurement contract.
 
 | Parameter | Description |
 | --- | --- |
-| `MODE` | Required argument. Type: choice. Choices: observe, propose, shadow, canary, auto. |
-| `--intent FILE` | IntentSpec YAML  [required] |
-| `--workdir PATH` | RSI state directory  [default: .rsi] |
-| `--model TEXT` | Inventory model (repeatable) May be repeated. |
-| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--intent FILE` | [required] |
+| `--workdir PATH` | [default: .rsi] |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr rsi status` {#vllm-sr-rsi-status}
@@ -1806,14 +1909,11 @@ Set autonomy mode (auto/canary fail closed on graduation).
 Usage: vllm-sr rsi status [OPTIONS]
 ```
 
-Show active version, graduation, and ledger tail.
+Show the frozen intent, incumbent, and round count.
 
 | Parameter | Description |
 | --- | --- |
-| `--intent FILE` | IntentSpec YAML  [required] |
-| `--workdir PATH` | RSI state directory  [default: .rsi] |
-| `--model TEXT` | Inventory model (repeatable) May be repeated. |
-| `--evidence TEXT` | JSONL evidence file for diagnose |
+| `--workdir PATH` | [default: .rsi] |
 | `--help` | Show this message and exit. Default: false. |
 
 ## `vllm-sr serve` {#vllm-sr-serve}
@@ -2222,6 +2322,11 @@ made it. Top models and entrypoints are those with the most requests, by
 selected model and by the model the client asked for; each row adds its
 requests' own priced costs, the Router's calls for them included, as the
 window's spend does.
+
+Cache-write tiers show recorded 5-minute and 1-hour token counts and
+spend by currency for completed requests. Usage reported only as an
+aggregate is omitted from the tier rows. Tier tokens without a recorded
+price are counted separately from priced spend.
 
 | Parameter | Description |
 | --- | --- |

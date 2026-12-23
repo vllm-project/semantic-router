@@ -14,7 +14,7 @@ func TestProviderCacheCostAssertions(t *testing.T) {
 			"cache_read":{"tokens":10,"provenance":"authoritative","cost":0.00001},
 			"cache_write":{"tokens":80,"provenance":"authoritative","cost":0.00052},
 			"output":{"tokens":2,"provenance":"authoritative","cost":0.00002},
-			"cache_write_5m":{"tokens":30},"cache_write_1h":{"tokens":50},
+			"cache_write_5m":{"tokens":30,"cost":0.00012},"cache_write_1h":{"tokens":50,"cost":0.0004},
 			"no_cache_cost":0.00022,"cache_savings":-0.00035
 		}
 	}`
@@ -30,6 +30,8 @@ func TestProviderCacheCostAssertions(t *testing.T) {
 		func(r *providerCacheReplayRecord) { *r.ProviderCache.CacheSavings = 0 },
 		func(r *providerCacheReplayRecord) { r.ProviderCache.CacheRead.Tokens = nil },
 		func(r *providerCacheReplayRecord) { r.ProviderCache.Write1h.Tokens = nil },
+		func(r *providerCacheReplayRecord) { r.ProviderCache.Write5m.Cost = nil },
+		func(r *providerCacheReplayRecord) { *r.ProviderCache.Write1h.Cost = 0 },
 		func(r *providerCacheReplayRecord) { r.ProviderCache.State = "partial" },
 	} {
 		var broken providerCacheReplayRecord
