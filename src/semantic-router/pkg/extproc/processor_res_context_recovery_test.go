@@ -534,17 +534,45 @@ func TestRedactContextRecoveryToolCallsDoesNotExposeKey(t *testing.T) {
 }
 
 func TestHandleResponseBodyContextRecovery(t *testing.T) {
+	backends := []struct {
+		format llmprotocol.WireFormat
+		body   string
+	}{
+		{llmprotocol.OpenAIChatV1, `{
+			"id":"initial","object":"chat.completion","created":1,"model":"model",
+			"prompt_filter_results":[],
+			"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13},
+			"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{
+				"id":"retrieve-1",
+				"type":"function",
+				"function":{"name":"vsr_context_retrieve","arguments":"{\"key\":\"key-1\"}"}
+			}]}}]
+		}`},
+		{llmprotocol.AnthropicMessagesV1, `{
+			"id":"initial","type":"message","role":"assistant","model":"model",
+			"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":3},
+			"content":[{"type":"tool_use","id":"retrieve-1","name":"vsr_context_retrieve","input":{"key":"key-1"}}]
+		}`},
+	}
 	for _, client := range []llmprotocol.WireFormat{
 		llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1,
 	} {
-		t.Run(string(client), func(t *testing.T) {
-			t.Run("recover", func(t *testing.T) { checkRecoveryReply(t, client, true) })
-			t.Run("redact", func(t *testing.T) { checkRecoveryReply(t, client, false) })
-		})
+		for _, backend := range backends {
+			t.Run(string(client)+"/"+string(backend.format), func(t *testing.T) {
+				t.Run("recover", func(t *testing.T) {
+					checkRecoveryReply(t, client, backend.format, []byte(backend.body), true)
+				})
+				t.Run("redact", func(t *testing.T) {
+					checkRecoveryReply(t, client, backend.format, []byte(backend.body), false)
+				})
+			})
+		}
 	}
 }
 
-func checkRecoveryReply(t *testing.T, client llmprotocol.WireFormat, issued bool) {
+func checkRecoveryReply(
+	t *testing.T, client, backend llmprotocol.WireFormat, upstream []byte, issued bool,
+) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(
 		writer http.ResponseWriter,
@@ -589,7 +617,7 @@ func checkRecoveryReply(t *testing.T, client llmprotocol.WireFormat, issued bool
 		ContextCompressionRecoveryKeys: []string{"key-1"},
 		Headers:                        map[string]string{"x-authz-user-id": "user-1"},
 		SourceFormat:                   client,
-		TargetFormat:                   llmprotocol.OpenAIChatV1,
+		TargetFormat:                   backend,
 		SemanticRequest:                testNeutralRequest("model", "question"),
 	}
 	want := "final answer"
@@ -605,16 +633,6 @@ func checkRecoveryReply(t *testing.T, client llmprotocol.WireFormat, issued bool
 			Content: "full original context",
 		},
 	}
-	upstream := []byte(`{
-		"id":"initial","object":"chat.completion","created":1,"model":"model",
-		"prompt_filter_results":[],
-		"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13},
-		"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{
-			"id":"retrieve-1",
-			"type":"function",
-			"function":{"name":"vsr_context_retrieve","arguments":"{\"key\":\"key-1\"}"}
-		}]}}]
-	}`)
 	response, err := router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{
 		ResponseBody: &ext_proc.HttpBody{Body: upstream, EndOfStream: true},
 	}, ctx)
