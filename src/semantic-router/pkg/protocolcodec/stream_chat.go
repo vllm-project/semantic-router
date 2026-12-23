@@ -812,18 +812,10 @@ func chatDeltaHasText(choice chatChunkChoiceWire) bool {
 	return ok && text != ""
 }
 
+// chatDeltaText returns the content string normalizeChatStreamChoices decoded
+// from the choice's delta.content.
 func chatDeltaText(choice chatChunkChoiceWire) (string, bool) {
-	if choice.Delta.contentSet {
-		return choice.Delta.contentText, true
-	}
-	if len(choice.Delta.Content) == 0 {
-		return "", false
-	}
-	var text string
-	if json.Unmarshal(choice.Delta.Content, &text) != nil {
-		return "", false
-	}
-	return text, true
+	return choice.Delta.contentText, choice.Delta.contentSet
 }
 
 // normalizeChatStreamChoices validates every choice's delta.content and
@@ -851,11 +843,6 @@ func normalizeChatStreamChoices(choices []chatChunkChoiceWire, policy llmprotoco
 		}
 		choices[index].Delta.Content = nil
 		if parts.hasText && parts.answerText != "" {
-			encoded, marshalErr := json.Marshal(parts.answerText)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			choices[index].Delta.Content = encoded
 			choices[index].Delta.contentText = parts.answerText
 			choices[index].Delta.contentSet = true
 		}
