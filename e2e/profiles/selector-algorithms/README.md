@@ -4,7 +4,14 @@ This profile hosts deterministic deployed-path contracts for algorithms whose
 runtime catalog kind is `selector`. Looper coverage remains in the
 `looper` profile.
 
-The first contract covers `static`. A keyword fixture selects a decision with
+The `multi_factor` decisions use fixed operator ratings and token prices.
+Quality favors `mf-premium`, while cost favors `mf-economy`. Both models
+exceed the $0.50 per million token ceiling in the two remaining decisions.
+The default fallback must pick `mf-economy` despite its lower rating and
+second position. With `on_no_candidates: fail`, the router must return
+HTTP 503 with `no_eligible_model`.
+
+For `static`, a keyword fixture selects a decision with
 two ordered candidate models, then repeated requests prove that the runtime:
 
 - matched the intended decision;

@@ -48,7 +48,9 @@ func (p *Profile) Teardown(ctx context.Context, opts *framework.TeardownOptions)
 	return p.stack.Teardown(ctx, opts)
 }
 
-func (p *Profile) GetTestCases() []string { return []string{"selector-static"} }
+func (p *Profile) GetTestCases() []string {
+	return []string{"selector-static", "selector-multi-factor"}
+}
 
 func (p *Profile) GetServiceConfig() framework.ServiceConfig {
 	return p.stack.ServiceConfig()

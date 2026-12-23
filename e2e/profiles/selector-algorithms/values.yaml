@@ -10,6 +10,26 @@ configOverride:
     defaults:
       model: static-first
     models:
+      - name: mf-premium
+        pricing:
+          currency: USD
+          prompt_per_1m: 10
+          completion_per_1m: 10
+        backend_refs:
+          - name: provider-mocker
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+      - name: mf-economy
+        pricing:
+          currency: USD
+          prompt_per_1m: 1
+          completion_per_1m: 1
+        backend_refs:
+          - name: provider-mocker
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
       - name: static-first
         backend_refs:
           - name: provider-mocker
@@ -30,6 +50,29 @@ configOverride:
     services:
       response_api:
         enabled: false
+  evaluation:
+    indices:
+      - id: e2e/operator-quality@1.0.0
+        display_name: Selector fixture quality
+        aggregation: weighted_mean
+        scale: [0, 100]
+        missing: {policy: require_all}
+        domains: {operator: 1}
+        components:
+          - benchmark: vllm-sr/operator-rating@1.0.0
+            benchmark_profile: operator
+            metric: score
+            weight: 1
+            normalization: {type: linear_clamp, min: 0, max: 1}
+    records:
+      - model: mf-premium
+        benchmark: vllm-sr/operator-rating@1.0.0
+        metrics:
+          score: 0.9
+      - model: mf-economy
+        benchmark: vllm-sr/operator-rating@1.0.0
+        metrics:
+          score: 0.1
   entrypoints:
     - model_names:
         - vllm-sr/auto
@@ -38,6 +81,73 @@ configOverride:
   recipes:
     - name: default
       decisions:
+        - name: mf_quality
+          priority: 101
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: mf_quality_marker
+          modelRefs:
+            - model: mf-economy
+            - model: mf-premium
+          algorithm:
+            type: multi_factor
+            multi_factor:
+              quality:
+                index: e2e/operator-quality@1.0.0
+              weights: {quality: 1}
+        - name: mf_cost
+          priority: 102
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: mf_cost_marker
+          modelRefs:
+            - model: mf-premium
+            - model: mf-economy
+          algorithm:
+            type: multi_factor
+            multi_factor:
+              weights: {cost: 1}
+        - name: mf_cheapest
+          priority: 103
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: mf_cheapest_marker
+          modelRefs:
+            - model: mf-premium
+            - model: mf-economy
+          algorithm:
+            type: multi_factor
+            multi_factor:
+              quality:
+                index: e2e/operator-quality@1.0.0
+              weights: {quality: 1}
+              slo:
+                max_cost_per_1m: 0.5
+        - name: mf_fail
+          priority: 104
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: mf_fail_marker
+          modelRefs:
+            - model: mf-premium
+            - model: mf-economy
+          algorithm:
+            type: multi_factor
+            multi_factor:
+              quality:
+                index: e2e/operator-quality@1.0.0
+              weights: {quality: 1}
+              slo:
+                max_cost_per_1m: 0.5
+              on_no_candidates: fail
         - name: selector_static
           description: Deterministic static-selector contract
           priority: 100
@@ -64,6 +174,26 @@ configOverride:
               use_reasoning: false
       signals:
         keywords:
+          - name: mf_quality_marker
+            operator: OR
+            keywords:
+              - selector-mf-quality
+            case_sensitive: true
+          - name: mf_cost_marker
+            operator: OR
+            keywords:
+              - selector-mf-cost
+            case_sensitive: true
+          - name: mf_cheapest_marker
+            operator: OR
+            keywords:
+              - selector-mf-cheapest
+            case_sensitive: true
+          - name: mf_fail_marker
+            operator: OR
+            keywords:
+              - selector-mf-fail
+            case_sensitive: true
           - name: selector_static_marker
             operator: OR
             keywords:
