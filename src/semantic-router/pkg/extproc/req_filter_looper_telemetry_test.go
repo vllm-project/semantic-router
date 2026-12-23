@@ -118,6 +118,21 @@ func TestLooperResponseUsageMetricsPreservesCacheAndCompleteness(t *testing.T) {
 	assert.Zero(t, empty.completionTokens)
 }
 
+func TestUsageReportsCacheReadsOnly(t *testing.T) {
+	// A single response with a cache-read count and no cache-write count is
+	// prefix caching (vLLM, OpenAI-style): reads only.
+	assert.True(t, usageReportsCacheReadsOnly(responseUsageMetrics{cachedPromptTokensReported: true}))
+	// A reported write count, even zero, is a backend that reports writes.
+	assert.False(t, usageReportsCacheReadsOnly(responseUsageMetrics{
+		cachedPromptTokensReported: true, cacheWriteTokensReported: true,
+	}))
+	assert.False(t, usageReportsCacheReadsOnly(responseUsageMetrics{}))
+	// A Looper aggregate cannot tell an omitted write count from a zero one.
+	assert.False(t, usageReportsCacheReadsOnly(looperResponseUsageMetrics(looper.TokenUsage{
+		PromptTokens: 100, CompletionTokens: 20, TotalTokens: 120, CachedInputTokens: 40,
+	})))
+}
+
 func TestRecordSuccessfulLooperExecutionRecordsCacheTokenBuckets(t *testing.T) {
 	sessiontelemetry.ResetForTesting()
 	sessiontelemetry.ResetLastModelForTesting()

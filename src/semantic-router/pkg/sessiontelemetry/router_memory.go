@@ -109,6 +109,11 @@ type SessionUsageParams struct {
 	CacheAccountingSource       string
 	// CacheReported is true when the backend reported cache reads or writes.
 	CacheReported bool
+	// CacheReadsOnly is true when it reported cache reads but no cache-write
+	// count (prefix caching): the prompt it served is then cached. The receipt
+	// keeps it only once the backend has shown that it caches (see
+	// showsCacheReads).
+	CacheReadsOnly bool
 	// Apart marks the usage of a request held under a key of its own in the
 	// session, such as a side request's. It counts in the session's usage but
 	// neither sets the session's model nor replaces its receipt.
@@ -304,10 +309,24 @@ func RecordSessionUsage(p SessionUsageParams) {
 				CacheWrite1hTokens: p.CacheWrite1hTokens,
 				CompletionTokens:   p.CompletionTokens,
 			},
-			CacheReported: p.CacheReported,
-			At:            now,
+			CacheReported:  p.CacheReported,
+			CacheReadsOnly: p.CacheReported && p.CacheReadsOnly && showsCacheReads(st.lastCacheReceipt, p),
+			At:             now,
 		}
 	}
+}
+
+// showsCacheReads reports whether the backend serving p has shown that it
+// caches: this response read from its cache, or the session's previous
+// receipt on the same model did, or was itself reads-only. A backend that
+// reports a read count with caching off (always 0) never qualifies, so its
+// receipts are not taken to have cached the prompt.
+func showsCacheReads(previous *modelpricing.Receipt, p SessionUsageParams) bool {
+	if p.CachedPromptTokens > 0 {
+		return true
+	}
+	return previous != nil && previous.Model == p.Model &&
+		(previous.CacheReadsOnly || previous.Usage.CachedInputTokens > 0)
 }
 
 func cloneCacheReceipt(receipt *modelpricing.Receipt) *modelpricing.Receipt {
