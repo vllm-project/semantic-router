@@ -171,7 +171,7 @@ def mmlu_plain(occurrence: int = 0) -> tuple[dict[str, Any], dict[str, Any]]:
     case = mmlu_plain_case(copy.deepcopy(NATIVE_QUESTION), occurrence)
     member: dict[str, Any] = {
         "native_id": "7",
-        "native_sha256": digest(NATIVE_QUESTION),
+        "native_sha256": digest(case["metadata"]["native_question"]),
         "has_cot": True,
     }
     if occurrence:
@@ -198,6 +198,29 @@ def validate_mmlu_plain(case: dict[str, Any], member: dict[str, Any]) -> None:
 @pytest.mark.parametrize("occurrence", [0, 1])
 def test_a_plain_mmlu_case_matches_its_native_question(occurrence: int) -> None:
     validate_mmlu_plain(*mmlu_plain(occurrence))
+
+
+def test_a_plain_mmlu_case_leaves_the_source_explanation_out_of_the_plan() -> None:
+    case, _ = mmlu_plain()
+    assert NATIVE_QUESTION["cot_content"] not in json.dumps(case)
+    # What it keeps is enough to rebuild the case it validates.
+    assert mmlu_plain_case(case["metadata"]["native_question"], 0) == case
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"cot_content": "A different explanation."}, {"metadata": {"src": "elsewhere"}}],
+    ids=["cot-content", "metadata"],
+)
+def test_the_frozen_digest_still_covers_an_explanation_the_case_omits(
+    other: dict[str, Any],
+) -> None:
+    case, member = mmlu_plain()
+    member["native_sha256"] = digest(
+        mmlu_plain_case({**NATIVE_QUESTION, **other}, 0)["metadata"]["native_question"]
+    )
+    with pytest.raises(ValueError, match=r"native question|CoT eligibility"):
+        validate_mmlu_plain(case, member)
 
 
 @pytest.mark.parametrize(

@@ -13,8 +13,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from cli.sr_bench import contracts
 from cli.sr_bench.canonical import digest
-from cli.sr_bench.contracts import DEFAULT_LIMITS, plan
+from cli.sr_bench.contracts import (
+    DEFAULT_LIMITS,
+    MAX_REQUEST_BYTES,
+    plan,
+    run_request_bytes,
+)
 from cli.sr_bench.engine import Engine
 from cli.sr_bench.legacy_mmlu import grade_answer, normalize_records
 from cli.sr_bench.legacy_reasoning import (
@@ -30,7 +36,7 @@ from cli.sr_bench.legacy_reasoning_modes import (
     selection_identity,
 )
 from cli.sr_bench.report import make_report
-from cli.sr_bench.service import Server
+from cli.sr_bench.service import Handler, Server
 from cli.sr_bench.store import Store
 from cli.sr_bench.transport import SESSION_ID_HEADER
 from cli.vsr_trace import TRACE_HEADER
@@ -46,23 +52,25 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    inspect_runtime()
-    directory = tmp_path_factory.mktemp("mode-sources")
-    path = source_bundle(directory=directory)
-    data = json.loads(path.read_text())
-    rows = [
+def mmlu_rows(count: int, **fields: Any) -> list[dict[str, Any]]:
+    return [
         {
             "question_id": index,
             "question": f"MMLU question {index}?",
             "options": ["first", "second", "N/A"],
             "answer": "A",
             "category": "science",
-            "cot_content": "REFERENCE-EXPLANATION" if index % 2 == 0 else None,
+            "cot_content": None,
+            **fields,
         }
-        for index in range(12)
+        for index in range(count)
     ]
+
+
+def mmlu_bundle(directory: Path, rows: list[dict[str, Any]]) -> Path:
+    """The synthetic native sources, with the given rows as the MMLU-Pro source."""
+    path = source_bundle(directory=directory)
+    data = json.loads(path.read_text())
     (directory / "mmlu.jsonl").write_text(
         "".join(json.dumps(row) + "\n" for row in rows)
     )
@@ -77,6 +85,16 @@ def bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     path.write_text(json.dumps(data))
     return path
+
+
+@pytest.fixture(scope="module")
+def bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    inspect_runtime()
+    rows = [
+        {**row, "cot_content": "REFERENCE-EXPLANATION" if index % 2 == 0 else None}
+        for index, row in enumerate(mmlu_rows(12))
+    ]
+    return mmlu_bundle(tmp_path_factory.mktemp("mode-sources"), rows)
 
 
 class ConditionTarget(BaseHTTPRequestHandler):
@@ -365,8 +383,11 @@ def test_native_first_ten_rule_does_not_filter_individual_questions(
 
 
 def test_case_sets_no_condition_uses_do_not_count_against_the_export_limit(
-    bundle: Path, target: Any, tmp_path: Path
+    bundle: Path, target: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # This exercises the worker's own bound, so lift the service's request limit
+    # that every export is also checked against.
+    monkeypatch.setattr(contracts, "MAX_REQUEST_BYTES", MAX_EXPORT_BYTES)
     entry = next(
         source
         for source in json.loads(bundle.read_text())["sources"]
@@ -1112,7 +1133,7 @@ def test_plain_only_mmlu_edits_with_refreshed_hashes_fail_before_dispatch(
     assert not target.requests
 
 
-def test_plain_mmlu_requests_never_carry_the_stored_native_question(
+def test_plain_mmlu_requests_never_carry_the_source_explanation_or_stored_identity(
     bundle: Path, target: Any, tmp_path: Path
 ) -> None:
     compiled = export_manifest(
@@ -1120,15 +1141,19 @@ def test_plain_mmlu_requests_never_carry_the_stored_native_question(
         dataset="mmlu-pro",
         source_bundle=bundle,
     )
-    assert any(
-        "REFERENCE-EXPLANATION" in json.dumps(case["metadata"])
+    assert "REFERENCE-EXPLANATION" not in json.dumps(compiled)
+    hashes = {
+        case["metadata"]["native_question"]["explanation_sha256"]
         for case in compiled["cases"]
-    )
+    }
+    assert hashes
     store = Store(tmp_path)
     run = _run(compiled, store)
     assert run["status"] == "completed", store.results(run["id"])
     assert target.requests
-    assert "REFERENCE-EXPLANATION" not in json.dumps(target.requests)
+    sent = json.dumps(target.requests)
+    assert "REFERENCE-EXPLANATION" not in sent
+    assert not any(value in sent for value in hashes)
 
 
 def test_native_grader_failure_keeps_unattempted_conditions_in_denominators(
@@ -1385,3 +1410,101 @@ def test_real_cli_exports_runs_reports_and_reopens_store(
             }
         )
     )
+
+
+def export_conditions(
+    sources: Path, source_template: Path, destination: Path
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "cli.sr_bench.legacy_reasoning_modes",
+            "--dataset",
+            "mmlu-pro",
+            "--source-bundle",
+            str(sources),
+            "--manifest",
+            str(source_template),
+            "--output",
+            str(destination),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_a_plain_only_export_with_long_explanations_runs_through_the_service(
+    target: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Together the explanations exceed what the service reads. A plain case never
+    # sends one, so the plan must not carry them.
+    (tmp_path / "sources").mkdir()
+    sources = mmlu_bundle(
+        tmp_path / "sources", mmlu_rows(16, cot_content="e" * 600 * 1024)
+    )
+    source_template = tmp_path / "template.json"
+    source_template.write_text(json.dumps(template(target, ("NR", "NR_REASONING"))))
+    frozen = tmp_path / "conditions.json"
+    exported = export_conditions(sources, source_template, frozen)
+    assert exported.returncode == 0, exported.stderr
+    sizes: list[int] = []
+    read_body = Handler._body
+
+    def record(self: Handler) -> dict[str, Any]:
+        sizes.append(int(self.headers["Content-Length"]))
+        return read_body(self)
+
+    monkeypatch.setattr(Handler, "_body", record)
+    store = Store(tmp_path / "store")
+    server = Server(("127.0.0.1", 0), store)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "cli.main",
+                "benchmark",
+                "--url",
+                f"http://127.0.0.1:{server.server_port}",
+                "--store",
+                str(store.root),
+                "--no-autostart",
+                "run",
+                "--manifest",
+                str(frozen),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        server.engine.close()
+        thread.join(timeout=2)
+    assert run.returncode == 0, run.stderr
+    assert len(target.requests) == 32
+    # The export measures exactly the request the service reads.
+    assert sizes == [run_request_bytes(json.loads(frozen.read_text()))]
+    assert sizes[0] <= MAX_REQUEST_BYTES
+
+
+def test_an_export_the_service_would_reject_fails_before_it_is_written(
+    target: Any, tmp_path: Path
+) -> None:
+    # The prompts themselves are too large to submit, so none can be left out.
+    (tmp_path / "sources").mkdir()
+    sources = mmlu_bundle(
+        tmp_path / "sources", mmlu_rows(4, question="Q" * 1200 * 1024)
+    )
+    source_template = tmp_path / "template.json"
+    source_template.write_text(json.dumps(template(target, ("NR", "NR_REASONING"))))
+    frozen = tmp_path / "conditions.json"
+    exported = export_conditions(sources, source_template, frozen)
+    assert exported.returncode != 0
+    assert str(MAX_REQUEST_BYTES) in exported.stderr
+    assert not frozen.exists()

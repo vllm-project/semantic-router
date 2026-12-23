@@ -3,16 +3,19 @@
 import copy
 import gc
 import hashlib
+import http.client
 import json
 import threading
 import tracemalloc
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 import requests
 from cli.commands.benchmark import benchmark
 from cli.sr_bench import contracts
 from cli.sr_bench.contracts import (
+    MAX_REQUEST_BYTES,
     canonical,
     digest,
     plan,
@@ -443,3 +446,25 @@ def test_streamed_hashes_match_original_canonical_serialization():
         )
     with pytest.raises(ValueError):
         digest({"invalid": float("nan")})
+
+
+def test_the_service_rejects_a_request_over_the_limit_exports_are_checked_against(
+    api,
+):
+    _, base, headers = api
+    address = urlparse(base)
+    connection = http.client.HTTPConnection(address.hostname, address.port, timeout=10)
+    try:
+        connection.putrequest("POST", address.path + "/plans")
+        for name, value in {
+            **headers,
+            "Content-Type": "application/json",
+            "Content-Length": str(MAX_REQUEST_BYTES + 1),
+        }.items():
+            connection.putheader(name, value)
+        connection.endheaders()
+        response = connection.getresponse()
+        assert response.status == 400
+        assert f"{MAX_REQUEST_BYTES // MIB} MiB" in json.loads(response.read())["error"]
+    finally:
+        connection.close()

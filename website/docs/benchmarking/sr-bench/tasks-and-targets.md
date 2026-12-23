@@ -473,11 +473,13 @@ CoT content. Otherwise the frozen contract retains the skipped condition and
 reason, without scheduling calls for it. A skipped or unrequested XC condition
 also leaves its explicit-CoT cases out of the export, so they do not count
 toward the 64 MiB output bound; an export over the bound fails rather than
-truncating. An XC-only request with no eligible
-questions fails rather than creating an empty run. Once eligible, XC covers
-the whole selection, including questions without CoT. Some native formatters
-include the supplied explanation; others request steps without including it.
-Plain requests never receive the reference explanation.
+truncating. The compiled plan must also fit the service's 8 MiB request body, as
+`vllm-sr benchmark run` sends it, so an export the service would reject fails
+when it is written rather than when the run is submitted. An XC-only request
+with no eligible questions fails rather than creating an empty run. Once
+eligible, XC covers the whole selection, including questions without CoT. Some
+native formatters include the supplied explanation; others request steps
+without including it. Plain requests never receive the reference explanation.
 
 The native multi-mode runner's XC path sends no toggle even though its nearby
 comment suggests false. This compiler preserves the actual request. Its explicit
@@ -494,10 +496,12 @@ plain and explicit-CoT cases, including MMLU-Pro. The first plain MMLU-Pro ID
 keeps its `legacy-mmlu-pro/<id>` form; a repeat gets a separate case ID without
 changing the source question ID. Frozen member validation checks that order;
 repeats remain separate planned rows and keep their own results.
-A plain MMLU-Pro case keeps its native question in private case metadata, which
-is never sent to the endpoint. Validation checks that question against the
-frozen selection and rebuilds the case from it, so an edited prompt or reference
-answer fails before dispatch.
+A plain MMLU-Pro case keeps its native question's identity in private case
+metadata, which is never sent to the endpoint: the fields its prompt is built
+from, whether the question has CoT content, and a hash of the source
+explanation. The case never reads that text, so it does not carry it.
+Validation checks the identity against the frozen selection and rebuilds the
+case from it, so an edited prompt or reference answer fails before dispatch.
 `execution_cells` prevents a target from receiving another condition's prompt.
 The [condition report](./results.md#reasoning-condition-measurements) reads the
 same saved request and result evidence.

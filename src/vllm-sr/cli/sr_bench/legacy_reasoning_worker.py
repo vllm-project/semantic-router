@@ -40,7 +40,7 @@ from .legacy_reasoning import (
     configuration,
     validate_case,
 )
-from .legacy_reasoning_modes import native_dataset, xc_eligible
+from .legacy_reasoning_modes import native_dataset, native_identity, xc_eligible
 
 
 def inspect_runtime(source_root: Path) -> dict[str, Any]:
@@ -307,6 +307,7 @@ def export_mode_cases(request: dict[str, Any]) -> dict[str, Any]:
     for question, plain_case in zip(questions, plain["cases"], strict=True):
         occurrence: int = plain_case["metadata"].get("native_question_occurrence", 0)
         native = asdict(question)
+        question_identity = native_identity(native)
         messages = [
             {"role": "user", "content": dataset.format_prompt(question, "explicit_cot")}
         ]
@@ -340,9 +341,9 @@ def export_mode_cases(request: dict[str, Any]) -> dict[str, Any]:
         members.append(
             {
                 "native_id": question.question_id,
-                "native_sha256": digest(native),
+                "native_sha256": digest(question_identity),
                 "stratum": question.category,
-                "has_cot": bool(question.cot_content and question.cot_content.strip()),
+                "has_cot": question_identity["has_cot"],
                 "plain_id": plain_case["id"],
                 "plain_sha256": digest(plain_case),
                 "xc_id": identity,

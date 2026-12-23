@@ -29,7 +29,7 @@ from cli.runtime_env_names import runtime_env_name_is_allowed
 from . import VERSION
 from .accounting import reconcile_usage
 from .candidate_plans import candidate_manifest, validate_candidate_protocol
-from .contracts import catalog, compact_manifest, plan, planned_cells
+from .contracts import MAX_REQUEST_BYTES, catalog, compact_manifest, plan, planned_cells
 from .datasets import DatasetReader
 from .engine import Engine, EngineClosedError, ReviewedPlanChangedError
 from .experiments import ActiveExperimentError, ExperimentDeletedError, Experiments
@@ -154,8 +154,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0 or length > 8 * 1024 * 1024:
-            raise ValueError("JSON body must be between 1 byte and 8 MiB")
+        if length <= 0 or length > MAX_REQUEST_BYTES:
+            raise ValueError(
+                f"JSON body must be between 1 byte and {MAX_REQUEST_BYTES >> 20} MiB"
+            )
         value = json.loads(self.rfile.read(length))
         if not isinstance(value, dict):
             raise ValueError("JSON body must be an object")

@@ -58,6 +58,28 @@ def xc_eligible(members: list[dict[str, Any]]) -> bool:
     return any(member["has_cot"] for member in members[:10])
 
 
+def native_identity(question: dict[str, Any]) -> dict[str, Any]:
+    """Replace a native question's explanation with its hash.
+
+    A plain MMLU-Pro case never reads the explanation, so it keeps this form and
+    the frozen digest still covers the explanation without carrying its text.
+    """
+    if "explanation_sha256" in question:
+        return question
+    explanation = question.get("cot_content")
+    return {
+        **{
+            key: value
+            for key, value in question.items()
+            if key not in {"cot_content", "metadata"}
+        },
+        "has_cot": isinstance(explanation, str) and bool(explanation.strip()),
+        "explanation_sha256": digest(
+            {key: question.get(key) for key in ("cot_content", "metadata")}
+        ),
+    }
+
+
 def reasoning_controls(params: dict[str, Any]) -> dict[str, Any]:
     from .contracts import (  # noqa: PLC0415 - frozen-plan registry cycle
         DEFAULT_LIMITS,
@@ -444,16 +466,12 @@ def _validate_member(
         ):
             raise ValueError("Native MMLU question identity changed")
         question = case["metadata"].get("native_question")
+    identity = native_identity(question) if isinstance(question, dict) else None
     if (
-        not isinstance(question, dict)
-        or question.get("question_id") != member["native_id"]
-        or digest(question) != member["native_sha256"]
-        or not (
-            question.get("cot_content") is None
-            or isinstance(question["cot_content"], str)
-        )
-        or bool(question.get("cot_content") and question["cot_content"].strip())
-        != member["has_cot"]
+        identity is None
+        or identity.get("question_id") != member["native_id"]
+        or digest(identity) != member["native_sha256"]
+        or identity.get("has_cot") != member["has_cot"]
     ):
         raise ValueError("Native question or CoT eligibility changed")
     if name == "mmlu-pro" and not explicit:
@@ -480,7 +498,11 @@ def export_manifest(
     categories: list[str] | None = None,
     samples_per_category: int | None = None,
 ) -> dict[str, Any]:
-    from .contracts import plan  # noqa: PLC0415 - frozen-plan registry cycle
+    from .contracts import (  # noqa: PLC0415 - frozen-plan registry cycle
+        MAX_REQUEST_BYTES,
+        plan,
+        run_request_bytes,
+    )
 
     conditions = _template(manifest)
     name = native_dataset(dataset)
@@ -542,7 +564,7 @@ def export_manifest(
     }
     section["selection_sha256"] = selection_identity(section)
     benchmarks = {case["benchmark"] for case in selected.values()}
-    return plan(
+    frozen = plan(
         {
             **copy.deepcopy(manifest),
             "seed": seed,
@@ -557,6 +579,14 @@ def export_manifest(
             FIELD: section,
         }
     )
+    size = run_request_bytes(frozen)
+    if size > MAX_REQUEST_BYTES:
+        raise ValueError(
+            f"The compiled plan needs a {size}-byte run request, over the "
+            f"{MAX_REQUEST_BYTES} bytes the service reads; select fewer "
+            "categories or samples per category"
+        )
+    return frozen
 
 
 def validate_conditions(manifest: dict[str, Any], cache: dict[str, Any]) -> None:

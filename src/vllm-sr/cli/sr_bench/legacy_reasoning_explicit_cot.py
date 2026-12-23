@@ -15,7 +15,12 @@ from .legacy_reasoning import (
     inspect_runtime,
 )
 from .legacy_reasoning import validate_case as validate_plain_case
-from .legacy_reasoning_modes import FIELD, mmlu_plain_id, native_dataset
+from .legacy_reasoning_modes import (
+    FIELD,
+    mmlu_plain_id,
+    native_dataset,
+    native_identity,
+)
 
 PROTOCOL: str = "bench-reasoning-explicit-cot-v1"
 SUFFIX: str = "-explicit-cot"
@@ -43,7 +48,7 @@ def mmlu_plain_case(question: dict[str, Any], occurrence: int) -> dict[str, Any]
         "answer": question["correct_answer"],
     }
     (case,) = normalize_records([row])
-    case["metadata"]["native_question"] = question
+    case["metadata"]["native_question"] = native_identity(question)
     if occurrence:
         case["id"] = mmlu_plain_id(case["metadata"]["source_question_id"], occurrence)
         case["metadata"]["native_question_occurrence"] = occurrence
