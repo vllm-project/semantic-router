@@ -197,7 +197,6 @@ func (tr *TextRankScorer) scoreSentencesFromTF(n int, tfVecs []map[string]float6
 			scaled[j] = scores[j] * outSum[j]
 		}
 		maxDelta := 0.0
-		_ = scaled[n-1]
 		for i := 0; i < n; i++ {
 			var sum float64
 			row := weights[i*n : (i+1)*n]
