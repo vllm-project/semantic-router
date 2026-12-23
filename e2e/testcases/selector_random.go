@@ -51,14 +51,42 @@ func testRandomSelector(ctx context.Context, client *kubernetes.Clientset, opts 
 		return fmt.Errorf("x-vsr-selected-model=%q, want random-medium or random-large", model)
 	}
 
-	// Only random-large can serve this prompt. The decision still requires two.
+	// A lucky draw could hide random-tiny. The same prompt must fail at three.
+	if err = expectRandomRejection(ctx, localPort, "vllm-sr/random-min-3", prompt); err != nil {
+		return fmt.Errorf("short prompt, minimum 3: %w", err)
+	}
+
+	// Establish that large still fits before requiring two candidates.
 	longPrompt := marker + strings.Repeat(" word", 2048)
-	rejected, err := sendLocalChatCompletion(ctx, localPort, "vllm-sr/auto", longPrompt, 30*time.Second)
+	single, err := sendLocalChatCompletion(ctx, localPort, "vllm-sr/random-min-1", longPrompt, 30*time.Second)
 	if err != nil {
-		return fmt.Errorf("random below minimum: %w", err)
+		return fmt.Errorf("long prompt, minimum 1: %w", err)
+	}
+	if single.StatusCode != http.StatusOK {
+		return fmt.Errorf("long prompt, minimum 1: %s", formatUnexpectedChatCompletionStatus(single))
+	}
+	if got := single.Headers.Get("x-vsr-selected-decision"); got != "selector_random_min_1" {
+		return fmt.Errorf("x-vsr-selected-decision=%q, want selector_random_min_1", got)
+	}
+	if got := single.Headers.Get("x-vsr-selected-model"); got != "random-large" {
+		return fmt.Errorf("long prompt, minimum 1: x-vsr-selected-model=%q, want random-large", got)
+	}
+	if err = expectRandomRejection(ctx, localPort, "vllm-sr/auto", longPrompt); err != nil {
+		return fmt.Errorf("long prompt, minimum 2: %w", err)
+	}
+	if opts.SetDetails != nil {
+		opts.SetDetails(map[string]interface{}{"selected_model": model, "rejection_code": "context_length_exceeded"})
+	}
+	return nil
+}
+
+func expectRandomRejection(ctx context.Context, localPort, entrypoint, prompt string) error {
+	rejected, err := sendLocalChatCompletion(ctx, localPort, entrypoint, prompt, 30*time.Second)
+	if err != nil {
+		return err
 	}
 	if rejected.StatusCode != http.StatusBadRequest || rejected.Headers.Get("x-vsr-response-path") != "error" {
-		return fmt.Errorf("random below minimum: want router HTTP 400, got %s", formatUnexpectedChatCompletionStatus(rejected))
+		return fmt.Errorf("want router HTTP 400, got %s", formatUnexpectedChatCompletionStatus(rejected))
 	}
 	var body struct {
 		Error struct {
@@ -66,13 +94,10 @@ func testRandomSelector(ctx context.Context, client *kubernetes.Clientset, opts 
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(rejected.Body, &body); err != nil {
-		return fmt.Errorf("random below minimum: %w", err)
+		return fmt.Errorf("decode router error: %w", err)
 	}
 	if body.Error.Code != "context_length_exceeded" {
-		return fmt.Errorf("random below minimum: error.code=%q, want context_length_exceeded", body.Error.Code)
-	}
-	if opts.SetDetails != nil {
-		opts.SetDetails(map[string]interface{}{"selected_model": model, "rejection_code": body.Error.Code})
+		return fmt.Errorf("error.code=%q, want context_length_exceeded", body.Error.Code)
 	}
 	return nil
 }

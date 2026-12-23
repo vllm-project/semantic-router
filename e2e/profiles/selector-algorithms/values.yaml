@@ -56,6 +56,10 @@ configOverride:
         - vllm-sr/auto
       recipe: default
       default: true
+    - model_names: [vllm-sr/random-min-3]
+      recipe: random-min-3
+    - model_names: [vllm-sr/random-min-1]
+      recipe: random-min-1
   recipes:
     - name: default
       decisions:
@@ -84,7 +88,7 @@ configOverride:
           algorithm:
             type: random
             minimum_candidates: 2
-          modelRefs:
+          modelRefs: &randomCandidates
             - model: random-tiny
             - model: random-medium
             - model: random-large
@@ -109,6 +113,28 @@ configOverride:
             keywords:
               - selector-random-contract
             case_sensitive: true
+    - name: random-min-3
+      decisions:
+        - name: selector_random_min_3
+          priority: 90
+          rules:
+            operator: AND
+            conditions: []
+          algorithm:
+            type: random
+            minimum_candidates: 3
+          modelRefs: *randomCandidates
+    - name: random-min-1
+      decisions:
+        - name: selector_random_min_1
+          priority: 90
+          rules:
+            operator: AND
+            conditions: []
+          algorithm:
+            type: random
+            minimum_candidates: 1
+          modelRefs: *randomCandidates
 resources:
   limits:
     memory: 2Gi
