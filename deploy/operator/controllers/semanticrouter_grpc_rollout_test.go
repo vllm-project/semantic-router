@@ -1176,3 +1176,117 @@ func TestLegacyUnreadablePortWithoutGRPCServicePort(t *testing.T) {
 		c.expectGRPCTarget("back to extproc, legacy Pod ready", intstr.FromInt32(50061))
 	})
 }
+
+// With neither the grpc Service nor the Deployment's target record left
+// from an Operator release before #8078, the port legacy Pods serve is
+// unknown when their -port comes from a value the Operator cannot read. A
+// refused spec must not become that history: the Operator records it as
+// unknown, and the spec it accepts next decides. Before the fix, a refused
+// 8080 was recorded and, once the CR was corrected, kept the old
+// template and the Service on 8080.
+func TestRefusedPortDoesNotBecomeUnknownLegacyTarget(t *testing.T) {
+	env := []corev1.EnvVar{{Name: "ROUTER_PORT", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "ports"}, Key: "router"},
+	}}}
+	for name, refusedPort := range map[string]int32{"management API port": DefaultAPIPort, "metrics port": DefaultMetricsPort} {
+		t.Run(name, func(t *testing.T) {
+			sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, env, "-port=$(ROUTER_PORT)")
+			sr.Spec.StartupProbe, sr.Spec.LivenessProbe, sr.Spec.ReadinessProbe = nil, nil, nil
+			// The legacy Deployment and its ready ReplicaSet, without the
+			// Service: no record and no Service say which port they serve.
+			objects := legacyRouterObjects(t, sr)[:2]
+			refused := sr.DeepCopy()
+			refused.Spec.Service.GRPC.TargetPort = refusedPort
+			c := newRolloutCluster(t, refused, objects...)
+			c.configMap["ROUTER_PORT"] = "50061"
+			legacyTemplate := c.deployment().Spec.Template
+
+			c.reconcile()
+			if !meta.IsStatusConditionTrue(c.router().Status.Conditions, typeRouterPortConflict) {
+				t.Fatalf("conditions = %+v, want %s", c.router().Status.Conditions, typeRouterPortConflict)
+			}
+			if got := c.deployment().Spec.Template; !reflect.DeepEqual(got, legacyTemplate) {
+				t.Fatalf("the refused spec changed the Pod template: args %v", got.Spec.Containers[0].Args)
+			}
+			if got := c.deployment().Annotations[extProcTargetAnnotation]; got != extProcTargetUnknown {
+				t.Fatalf("%s = %q while refused, want %q", extProcTargetAnnotation, got, extProcTargetUnknown)
+			}
+
+			c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Service.GRPC.TargetPort = 50061 })
+			c.reconcile()
+			if meta.FindStatusCondition(c.router().Status.Conditions, typeRouterPortConflict) != nil {
+				t.Fatalf("%s stayed after the port was fixed", typeRouterPortConflict)
+			}
+			if meta.IsStatusConditionTrue(c.router().Status.Conditions, typeExtProcPortDeferred) {
+				t.Fatalf("conditions = %+v: the corrected port was deferred", c.router().Status.Conditions)
+			}
+			args := c.deployment().Spec.Template.Spec.Containers[0].Args
+			if slices.Contains(args, "-port="+strconv.Itoa(int(refusedPort))) {
+				t.Fatalf("Deployment args = %v: the refused port was kept", args)
+			}
+			c.expectGRPCTarget("corrected, legacy Pod ready", intstr.FromInt32(50061))
+			if got := c.deployment().Annotations[extProcTargetAnnotation]; got != "50061" {
+				t.Fatalf("%s = %q after the fix, want %q", extProcTargetAnnotation, got, "50061")
+			}
+
+			c.deleteService()
+			c.reconcile()
+			c.expectGRPCTarget("Service recreated, legacy Pod ready", intstr.FromInt32(50061))
+			c.startReplicaSet("router-new", 1, 1)
+			c.reconcile()
+			c.expectGRPCTarget("both Pods ready", intstr.FromInt32(50061))
+			c.scaleReplicaSet("router-legacy", 0, 0)
+			c.reconcile()
+			c.expectGRPCTarget("rollout complete", intstr.FromString("grpc"))
+		})
+	}
+}
+
+// An unknown record does not hide what the Operator can read: once no
+// running Pod depends on it, the target is recorded again.
+func TestUnknownLegacyTargetRecordClears(t *testing.T) {
+	sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, nil, "-port=50061")
+	c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+	deployment := c.deployment()
+	deployment.Annotations = map[string]string{extProcTargetAnnotation: extProcTargetUnknown}
+	if err := c.cl.Update(c.ctx, deployment); err != nil {
+		t.Fatal(err)
+	}
+	c.reconcile()
+	c.expectGRPCTarget("legacy Pod ready", intstr.FromInt32(50061))
+	if got := c.deployment().Annotations[extProcTargetAnnotation]; got != "50061" {
+		t.Fatalf("%s = %q, want %q", extProcTargetAnnotation, got, "50061")
+	}
+}
+
+// A spec refused for another flag than the ext_proc port still says which
+// port the legacy Pods serve: the Service created meanwhile reaches them,
+// and nothing records it until a spec is accepted.
+func TestRefusedSpecKeepsLegacyPodsReachable(t *testing.T) {
+	env := []corev1.EnvVar{{Name: "ROUTER_PORT", ValueFrom: &corev1.EnvVarSource{
+		ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "ports"}, Key: "router"},
+	}}}
+	sr := rolloutRouter(vllmv1alpha1.PortSpec{TargetPort: 50061}, env, "-port=$(ROUTER_PORT)")
+	sr.Spec.StartupProbe, sr.Spec.LivenessProbe, sr.Spec.ReadinessProbe = nil, nil, nil
+	objects := legacyRouterObjects(t, sr)[:2]
+	refused := sr.DeepCopy()
+	refused.Spec.Args = append(refused.Spec.Args, "-metrics-port=50061")
+	c := newRolloutCluster(t, refused, objects...)
+	c.configMap["ROUTER_PORT"] = "50061"
+
+	c.reconcile()
+	if !meta.IsStatusConditionTrue(c.router().Status.Conditions, typeRouterPortConflict) {
+		t.Fatalf("conditions = %+v, want %s", c.router().Status.Conditions, typeRouterPortConflict)
+	}
+	c.expectGRPCTarget("refused for -metrics-port", intstr.FromInt32(50061))
+	if got := c.deployment().Annotations[extProcTargetAnnotation]; got != extProcTargetUnknown {
+		t.Fatalf("%s = %q while refused, want %q", extProcTargetAnnotation, got, extProcTargetUnknown)
+	}
+
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Args = []string{"-port=$(ROUTER_PORT)"} })
+	c.reconcile()
+	c.expectGRPCTarget("fixed, legacy Pod ready", intstr.FromInt32(50061))
+	if got := c.deployment().Annotations[extProcTargetAnnotation]; got != "50061" {
+		t.Fatalf("%s = %q after the fix, want %q", extProcTargetAnnotation, got, "50061")
+	}
+}

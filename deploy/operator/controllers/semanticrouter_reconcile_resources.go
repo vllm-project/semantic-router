@@ -583,7 +583,7 @@ func (r *SemanticRouterReconciler) reconcileService(ctx context.Context, sr *vll
 		if exists {
 			current = found
 		}
-		if err := r.applyExtProcServiceTarget(ctx, sr, svc, current); err != nil {
+		if err := r.applyExtProcServiceTarget(ctx, sr, gatewayMode, svc, current); err != nil {
 			return err
 		}
 	}
@@ -1065,12 +1065,13 @@ func (r *SemanticRouterReconciler) deleteOwnedPVCIfPresent(ctx context.Context, 
 // legacyExtProcPort and deferExtProcPort).
 //
 // current is the Service as it is, or nil when it does not exist yet.
-func (r *SemanticRouterReconciler) applyExtProcServiceTarget(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, svc, current *corev1.Service) error {
+func (r *SemanticRouterReconciler) applyExtProcServiceTarget(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string, svc, current *corev1.Service) error {
 	deployment := &appsv1.Deployment{}
 	if err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, deployment); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	target, err := r.legacyExtProcPort(ctx, deployment, currentExtProcTarget(current, deployment, sr))
+	currentTarget, known := currentExtProcTarget(current, deployment, sr, gatewayMode)
+	target, fromCurrentTarget, err := r.legacyExtProcPort(ctx, deployment, currentTarget)
 	if err != nil {
 		return err
 	}
@@ -1081,37 +1082,52 @@ func (r *SemanticRouterReconciler) applyExtProcServiceTarget(ctx context.Context
 			}
 		}
 	}
+	if !known && fromCurrentTarget {
+		// The target depends on the port Pods the Operator cannot read
+		// serve, and nothing says which port that is: record that, not a
+		// guess, so the next spec the Operator accepts decides.
+		return r.recordExtProcTargetValue(ctx, deployment, extProcTargetUnknown)
+	}
 	return r.recordExtProcTarget(ctx, deployment, target)
 }
 
 // currentExtProcTarget is the port the grpc Service port targets by number,
 // or 0 when it targets the named port. Without a grpc Service port (the
 // Service does not exist yet, or the Router served standalone meanwhile), it
-// is what recordExtProcTarget recorded on the Deployment. A Deployment with
-// no record was last reconciled by an Operator release before #8078, whose
-// Service targeted the spec's port by number; this assumes the port did not
-// change while that Service was missing.
-func currentExtProcTarget(svc *corev1.Service, deployment *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter) int32 {
-	if svc != nil {
+// is what recordExtProcTarget recorded on the Deployment. A record of
+// extProcTargetUnknown overrides the Service: its target may come from a
+// refused spec.
+//
+// A Deployment with no record was last reconciled by an Operator release
+// before #8078, whose Service targeted the spec's port by number; this
+// assumes the port did not change while that Service was missing, so the
+// first spec that validateRouterPorts accepts gives that port. A refused
+// spec gives it only for this reconcile: known is false, nothing records it
+// (extProcTargetUnknown is recorded instead, see applyExtProcServiceTarget),
+// and the next accepted spec decides. An accepted spec is trusted even if
+// its port is not the one those Pods serve: the Operator cannot tell it from
+// a deliberate port change, which must wait for them (deferExtProcPort).
+func currentExtProcTarget(svc *corev1.Service, deployment *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) (target int32, known bool) {
+	recorded, ok := deployment.Annotations[extProcTargetAnnotation]
+	if recorded != extProcTargetUnknown && svc != nil {
 		for _, port := range svc.Spec.Ports {
 			if port.Name != "grpc" {
 				continue
 			}
 			if port.TargetPort.Type == intstr.Int {
-				return port.TargetPort.IntVal
+				return port.TargetPort.IntVal, true
 			}
-			return 0
+			return 0, true
 		}
 	}
-	recorded, ok := deployment.Annotations[extProcTargetAnnotation]
-	if !ok {
-		port, _ := routerExtProcPort(sr)
-		return port
+	if ok && recorded != extProcTargetUnknown {
+		if port, err := strconv.ParseInt(recorded, 10, 32); err == nil {
+			return int32(port), true
+		}
+		return 0, true
 	}
-	if port, err := strconv.ParseInt(recorded, 10, 32); err == nil {
-		return int32(port)
-	}
-	return 0
+	port, _ := routerExtProcPort(sr)
+	return port, validateRouterPorts(sr, gatewayMode) == nil
 }
 
 // legacyExtProcPort returns the port served by the Deployment's Pods that may
@@ -1122,11 +1138,13 @@ func currentExtProcTarget(svc *corev1.Service, deployment *appsv1.Deployment, sr
 // serve several ports, as when the Operator is upgraded in the middle of a
 // rollout that changed -port in spec.args, the port most of them serve wins
 // (ready ones first, then the lower port); the others stay in the endpoints
-// and refuse its connections until they are replaced.
-func (r *SemanticRouterReconciler) legacyExtProcPort(ctx context.Context, deployment *appsv1.Deployment, currentTarget int32) (int32, error) {
+// and refuse its connections until they are replaced. fromCurrentTarget
+// reports whether the port any running Pods serve came from currentTarget
+// (see podTemplateExtProcPort).
+func (r *SemanticRouterReconciler) legacyExtProcPort(ctx context.Context, deployment *appsv1.Deployment, currentTarget int32) (legacy int32, fromCurrentTarget bool, err error) {
 	replicaSets, err := r.deploymentReplicaSets(ctx, deployment)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	type count struct{ ready, pods int32 }
 	counts := map[int32]count{}
@@ -1135,7 +1153,8 @@ func (r *SemanticRouterReconciler) legacyExtProcPort(ctx context.Context, deploy
 		if !replicaSetHasPods(rs) {
 			continue
 		}
-		port, mismatched := podTemplateExtProcPort(&rs.Spec.Template, currentTarget)
+		port, mismatched, fromTarget := podTemplateExtProcPort(&rs.Spec.Template, currentTarget)
+		fromCurrentTarget = fromCurrentTarget || fromTarget
 		if !mismatched {
 			continue
 		}
@@ -1144,7 +1163,6 @@ func (r *SemanticRouterReconciler) legacyExtProcPort(ctx context.Context, deploy
 		c.pods += rs.Status.Replicas
 		counts[port] = c
 	}
-	legacy := int32(0)
 	for port, c := range counts {
 		best := counts[legacy]
 		if legacy == 0 || c.ready > best.ready ||
@@ -1152,7 +1170,7 @@ func (r *SemanticRouterReconciler) legacyExtProcPort(ctx context.Context, deploy
 			legacy = port
 		}
 	}
-	return legacy, nil
+	return legacy, fromCurrentTarget, nil
 }
 
 // podTemplateExtProcPort returns the port the template's ready Pods serve
@@ -1162,22 +1180,22 @@ func (r *SemanticRouterReconciler) legacyExtProcPort(ctx context.Context, deploy
 //   - else the Router's own args and env say which port it serves;
 //   - else, for a -port the Operator cannot read, the current numeric Service
 //     target, which reached those Pods before, or the declared port, which
-//     the Operator trusts to be the port it passed.
+//     the Operator trusts to be the port it passed; fromTarget is true.
 //
 // A template without a grpc port serves no ext_proc and never differs.
-func podTemplateExtProcPort(template *corev1.PodTemplateSpec, currentTarget int32) (port int32, mismatched bool) {
+func podTemplateExtProcPort(template *corev1.PodTemplateSpec, currentTarget int32) (port int32, mismatched, fromTarget bool) {
 	declared, served, known, ok := podTemplateGRPCPorts(template)
 	switch {
 	case !ok:
-		return 0, false
+		return 0, false, false
 	case probesPort(&template.Spec.Containers[0], declared):
-		return declared, false
+		return declared, false, false
 	case known:
-		return served, served != declared
+		return served, served != declared, false
 	case currentTarget != 0:
-		return currentTarget, currentTarget != declared
+		return currentTarget, currentTarget != declared, true
 	}
-	return declared, false
+	return declared, false, true
 }
 
 // errUnreadableDeferredPort means the Router may not read a -port added
@@ -1250,7 +1268,8 @@ func (r *SemanticRouterReconciler) deferredExtProcPort(ctx context.Context, sr *
 	} else if !errors.IsNotFound(err) {
 		return 0, err
 	}
-	legacy, err := r.legacyExtProcPort(ctx, deployment, currentExtProcTarget(current, deployment, sr))
+	currentTarget, _ := currentExtProcTarget(current, deployment, sr, gatewayMode)
+	legacy, _, err := r.legacyExtProcPort(ctx, deployment, currentTarget)
 	if err != nil {
 		return 0, err
 	}
@@ -1268,6 +1287,11 @@ func (r *SemanticRouterReconciler) recordExtProcTarget(ctx context.Context, depl
 	if target != 0 {
 		value = strconv.Itoa(int(target))
 	}
+	return r.recordExtProcTargetValue(ctx, deployment, value)
+}
+
+// recordExtProcTargetValue sets the extProcTargetAnnotation value.
+func (r *SemanticRouterReconciler) recordExtProcTargetValue(ctx context.Context, deployment *appsv1.Deployment, value string) error {
 	if recorded, ok := deployment.Annotations[extProcTargetAnnotation]; ok && recorded == value {
 		return nil
 	}
