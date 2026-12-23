@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import base64
 import hashlib
 import json
 import math
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,7 +22,7 @@ from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.engines.native.models.branch_lora import BranchLinear, Route
 from vllm_srun.errors import PackageError
 from vllm_srun.families.mobius import extensions as ext
-from vllm_srun.families.mobius import mobius_ext_release, mobius_media
+from vllm_srun.families.mobius import mobius_ext_release, mobius_media, mobius_values
 from vllm_srun.families.mobius.family import MobiusFamily
 from vllm_srun.families.mobius.prompt import describe
 from vllm_srun.plugins.base import PackageRef
@@ -29,11 +31,13 @@ from vllm_srun.testing.mobius import write_extensions, write_fixture
 
 from .test_mobius_images import pdf
 
-# The release's remote code at vllm-sr/mobius-1@ab55407e: two files whole, and each definition copied from the others
-# (answers_of and MobiusModel._span_part from the six-package code that adds span answers, which changes no other).
+# The release's remote code at vllm-sr/mobius-1@ab55407e: three files whole, and each definition copied from the others
+# (answers_of and MobiusModel._span_part from the six-package code that adds span answers, which changes no other;
+# mobius_ext_valuedecode.py and _value from extract v2's decode).
 VENDORED_FILES = {
     "mobius_values.py": "35a5cb934ce6713d7f3bdbc611813fce487466aad0a6da47c0669d4aa4c2be3d",
     "mobius_ext_spandecode.py": "2b6ccd5e2bb56c45e62ae192de1e59b57edeb52066517180f52ca13c45390bc4",
+    "mobius_ext_valuedecode.py": "eef3bc546af8b9b96b7014ac465332e33e15d1b183e93e84f81ffdf0c95df2e5",
 }
 VENDORED_DEFINITIONS = {
     "LABEL_LINE": "e3f54d79a9fffabc2bfd67e6440efdf0dd9c5e193d2b1404dc8415c202f80b82",
@@ -48,7 +52,7 @@ VENDORED_DEFINITIONS = {
     "hysteresis": "b5d575a1c47eb0c47e9696a19e614ef7c89380375e0a08a6eb4db5cc6dea5976",
     "_spans": "54c781eff25315a469f483b2804ab135453e9fa550c788ed5a80390ecf8c0368",
     "span_decode": "92b31ed1958df5603e6bda7b39096484938dd34df8d7c759e069b9e322ba8851",
-    "_value": "ce290e7a07bf4dc32df2e0261efaf42789474141bac1fa3968e7e45849013df0",
+    "_value": "49a24975d9b6c3842149b8f3ff3f9b8cb2013529919bfddff71ce81a36f4e638",
     "SUPPORTED_PROMPT": "09570acaac0fa8bd0c0ad86b6bb1cebdcbe5cc347c3875e00c23b7a2bd8f0baf",
     "UNSUPPORTED_ASK": "531ba1742a165c1b5ecced238849c477f59f2bb1a45ed3aaaf214c14ed19bd11",
     "RELATION_PROMPT": "e96c21ac63c4b67ad7e6a5addf1304d71853a8bc2051e6aaa35327cd390c32a9",
@@ -399,6 +403,43 @@ def test_a_pdf_read_as_text_is_what_extension_questions_read(runtime: Runtime) -
     assert status == 200 and set(answered["answers"]) == set(questions)
 
 
+def test_a_pdf_read_as_text_keeps_its_amounts_whole(runtime: Runtime) -> None:
+    """The text layer, the state text extension questions read and the page offsets their answers map back to hold
+    each amount whole; read as images, a PDF has no text for an extract question."""
+    pytest.importorskip("pypdfium2")
+    line = "Total due $1,250.00 Discount (1,000.00) Tax 12.5% Units 12,345,678"
+    data = pdf(line)
+    assert mobius_media.pdf_text(base64.b64decode(data), 1) == line
+    model = runtime.lookup(None).model
+    total = {"type": "extract", "instructions": "The total", "value": "number"}
+    prepared = mobius_media.prepare(
+        "<doc>",
+        {"total": total},
+        {"<doc>": {"type": "pdf", "data_base64": data, "read": "text"}},
+        None,
+        model.control_tokens,
+    )
+    body = prepared.state.text
+    for amount in ("$1,250.00", "(1,000.00)", "12.5%", "12,345,678"):
+        at = body.index(amount)
+        where = prepared.state.locate(at, at + len(amount))
+        assert where is not None
+        assert (where["text"], where["start"], where["asset"], where["page"]) == (
+            amount,
+            line.index(amount),
+            "<doc>",
+            1,
+        )
+    images = mobius_media.prepare(
+        "<doc>",
+        {"total": total},
+        {"<doc>": {"type": "pdf", "data_base64": data, "read": "images"}},
+        None,
+        model.control_tokens,
+    )
+    assert images.errors["total"]["reason"] == "no_text"
+
+
 def test_extension_questions_fail_alone(
     package: Path, runtime: Runtime, tmp_path: Path
 ) -> None:
@@ -561,6 +602,144 @@ def test_a_span_on_an_object_state_keeps_the_parts_it_reads(span_runtime: Any) -
     assert all(
         span.get("key") == "reply" for span in body.get("spans", {}).get("who", [])
     )
+
+
+# Extract v2's registered decode (its extension.json).
+EXTRACT_V2_DECODE = {
+    "name": "l0.2+nw+u",
+    "high": 0.2,
+    "low": 0.2,
+    "nw": True,
+    "snap": "units",
+}
+
+
+@pytest.mark.parametrize(
+    ("body", "chars", "probs", "kind", "text"),
+    [
+        # a number its tokens split at the comma, read whole
+        (
+            "It employs 1,250 people.",
+            [
+                (0, 2),
+                (2, 10),
+                (10, 11),
+                (11, 12),
+                (12, 13),
+                (13, 16),
+                (16, 23),
+                (23, 24),
+            ],
+            [0.0, 0.0, 0.001, 0.9, 0.1, 0.05, 0.0, 0.0],
+            "number",
+            "1,250",
+        ),
+        # a run that starts inside a word, read as the whole word
+        (
+            "Visit Massachusetts today.",
+            [(0, 5), (5, 10), (10, 19), (19, 25), (25, 26)],
+            [0.0, 0.1, 0.9, 0.0, 0.0],
+            "text",
+            "Massachusetts",
+        ),
+        # a lone-space top token never wins
+        (
+            "Code A-58213 now",
+            [(0, 4), (4, 5), (5, 12), (12, 16)],
+            [0.0, 0.95, 0.6, 0.0],
+            "text",
+            "A-58213",
+        ),
+    ],
+)
+def test_extract_v2s_decode_reads_a_value_whole(
+    body: str, chars: list, probs: list, kind: str, text: str
+) -> None:
+    req = SimpleNamespace(body=body, span_chars=chars)
+    got = mobius_ext_release._value(
+        mobius_ext_release.SP,
+        mobius_values,
+        probs,
+        req,
+        {"type": "extract", "value": kind, "locale": "en"},
+        EXTRACT_V2_DECODE["low"],
+        EXTRACT_V2_DECODE,
+    )
+    assert got["text"] == text
+
+
+# A written number, the part of it the pointer's run reads, its locale, and what extract v2's decode reads: the
+# first version's token run could stop inside a number (MOBIUS-1 read "1," of "1,250").
+WRITTEN_NUMBERS = [
+    ("It employs 1,250 people.", "1,", "en", "1,250", "1250"),
+    ("Total 1,250.00 due", "1,", "en", "1,250.00", "1250.00"),
+    ("A population of 12,345,678 people", "12,345,", "en", "12,345,678", "12345678"),
+    ("Summe 1.250,00 fällig", "1.250", "de", "1.250,00", "1250.00"),
+    ("Total due $1,250.00", "$1,", "en", "$1,250.00", "1250.00"),
+    ("Summe €1.250,00 fällig", "€1.250,", "de", "€1.250,00", "1250.00"),
+    ("Pay USD 1,250 now", "1,", "en", "1,250", "1250"),
+    ("Net -1,250.50 this month", "-1,", "en", "-1,250.50", "-1250.50"),
+    ("Net −1,250 this month", "1,", "en", "−1,250", "-1250"),
+    ("Discount (1,000.00) applied", "(1,000", "en", "(1,000.00)", "-1000.00"),
+    ("A rate of 12.5% a year", "12.", "en", "12.5%", "12.5"),
+    ("Growth of 1,250% in a year", "1,250", "en", "1,250%", "1250"),
+    # a range's dash is not a sign, and numbers a space parts stay apart
+    ("Pages 10-15 of the report", "15", "en", "15", "15"),
+    ("Rooms 12 345 in total", "12", "en", "12", "12"),
+]
+
+
+@pytest.mark.parametrize(("body", "read", "locale", "text", "value"), WRITTEN_NUMBERS)
+def test_extract_v2s_decode_reads_a_written_number_whole(
+    body: str, read: str, locale: str, text: str, value: str
+) -> None:
+    start = body.index(read)
+    req = SimpleNamespace(body=body, span_chars=[(i, i + 1) for i in range(len(body))])
+    probs = [0.9 if start <= i < start + len(read) else 0.0 for i in range(len(body))]
+    got = mobius_ext_release._value(
+        mobius_ext_release.SP,
+        mobius_values,
+        probs,
+        req,
+        {"type": "extract", "value": "number", "locale": locale},
+        EXTRACT_V2_DECODE["low"],
+        EXTRACT_V2_DECODE,
+    )
+    assert (got["text"], got["value"]) == (text, value)
+
+
+def test_a_forked_extract_package_reads_its_own_state(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Extract v2 forks its top layers as span does: its branches read their own encoding of the state, and its
+    package decodes with its registered decode."""
+    package = write_extensions(
+        write_fixture(tmp_path_factory.mktemp("mobius") / "mobius-extract-v2"),
+        ("extract",),
+        fork=2,
+        fork_kinds=("extract",),
+        extract_decode=EXTRACT_V2_DECODE,
+    )
+    runtime = Runtime(
+        ServeConfig(models=(ModelConfig(model=str(package), device="cpu"),))
+    )
+    runtime.start(background=False)
+    try:
+        questions = {"staff": QUESTIONS["staff"]}
+        status, answered = call(runtime, {"state": STATE, "questions": questions})
+        assert status == 200, answered
+        assert answered["answers"]["staff"]["type"] == "extract"
+        model = runtime.lookup(None).model
+        prepared = mobius_media.prepare(
+            STATE, questions, None, None, model.control_tokens
+        )
+        plan = model._plan(prepared, questions, STATE)
+        extract = [item for item in plan.items if item.extension == "extract"]
+        assert extract and {item.state.fork for item in extract} == {
+            ("extract", LAYERS - 2)
+        }
+    finally:
+        runtime.stop()
 
 
 def test_a_package_whose_fork_is_not_its_adapters_is_refused(

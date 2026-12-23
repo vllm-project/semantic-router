@@ -129,6 +129,7 @@ ignore_missing_imports = true
 module = [
   "vllm_srun.families.mobius.mobius_values",
   "vllm_srun.families.mobius.mobius_ext_spandecode",
+  "vllm_srun.families.mobius.mobius_ext_valuedecode",
   "vllm_srun.families.mobius.mobius_ext_release",
   "vllm_srun.families.mobius.mobius_boxes",
   "vllm_srun.families.mobius.mobius_ordinal",

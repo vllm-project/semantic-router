@@ -147,8 +147,10 @@ def read(root: Path, layers: int) -> dict[str, Package]:
             raise PackageError(
                 f"extensions/{name}: fork_k {package.fork} is not 0 to {layers}"
             )
-        if package.fork and kind != "span":
-            raise PackageError(f"extensions/{name}: only span packages fork")
+        if package.fork and kind not in ("span", "extract"):
+            raise PackageError(
+                f"extensions/{name}: only span and extract packages fork"
+            )
         options = spec.get("adapter_spec")
         if isinstance(options, dict) and int(options.get("fork") or 0) != package.fork:
             raise PackageError(
@@ -490,7 +492,7 @@ def predictions(
         if branch.kind == "found":
             d["p_found"] = p[1]
             d.update(
-                R._value(R.SP, mobius_values, tok_p, text, items[branch.item], low)
+                R._value(R.SP, mobius_values, tok_p, text, items[branch.item], low, rec)
             )
         elif branch.kind == "label":
             d.setdefault("labels", {})[branch.label] = {"p": p[1], "spans": []}

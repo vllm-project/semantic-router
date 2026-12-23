@@ -284,11 +284,15 @@ def write_extensions(
     seed: int = 0,
     rank: int = 4,
     fork: int = 0,
+    fork_kinds: tuple[str, ...] = ("span",),
+    extract_decode: dict[str, Any] | None = None,
 ) -> Path:
     """Random ``d4-ext/1`` packages beside a tiny MOBIUS package (``write_fixture``): FP32 adapters on every
-    decoder projection, FP32 heads, the release's core fingerprint and their tensors' digests. A span package
-    forks its top ``fork`` layers and decodes word units, as the release's span package does; a box or track
-    package also holds the release's layout and calibration knots.
+    decoder projection, FP32 heads, the release's core fingerprint and their tensors' digests. A package of
+    ``fork_kinds`` forks its top ``fork`` layers (the release's span package; extract v2's), and a span package
+    decodes word units; an extract package decodes with ``extract_decode`` and reads word targets, as extract v2
+    does (else with the release's v1 decode); a box or track package also holds the release's layout and
+    calibration knots.
     """
     from ..families.mobius.extensions import (
         BOXES,
@@ -351,18 +355,20 @@ def write_extensions(
                 "alpha": 2.0 * rank,
                 "seed": 0,
                 "layers": None,
-                "fork": fork if kind == "span" else 0,
+                "fork": fork if kind in fork_kinds else 0,
             },
             "targets": sorted({m.rsplit(".", 1)[1] for m in shapes}),
             "pointer_rank": 1 if kind in BOXES else 8,
-            "fork_k": fork if kind == "span" else 0,
+            "fork_k": fork if kind in fork_kinds else 0,
             "core_fingerprint": CORE_FINGERPRINT,
             "adapter_sha256": tensors_sha256(folder / "adapter.safetensors"),
             "heads_sha256": tensors_sha256(folder / "heads.safetensors"),
             "temperature": 0.87 if kind == "verify" else None,
         }
         if kind == "extract":
-            spec["decode"] = {"high": 0.5, "low": 0.05}
+            spec["decode"] = extract_decode or {"high": 0.5, "low": 0.05}
+            if extract_decode:
+                spec["word_targets"] = True
         if kind == "relation":
             spec["relations"] = [dict(r) for r in RELATIONS]
             spec["none"] = "no_relation"

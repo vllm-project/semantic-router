@@ -1,5 +1,5 @@
-"""The release's pure extension functions, verbatim (``vllm-sr/mobius-1`` remote code at ``ab55407e``, and the
-span answers of the six-package code that follows it).
+"""The release's pure extension functions, verbatim (``vllm-sr/mobius-1`` remote code at ``ab55407e``, the span
+answers of the six-package code that follows it, and extract v2's value decode in ``_value``).
 
 Each definition below is the release's source text byte for byte, under the
 module it comes from (``tests/test_mobius_extensions.py`` checks every
@@ -119,10 +119,19 @@ def span_decode(req, probs: dict, present: dict, cfg: dict) -> dict[str, list[li
     got = SD.decode(req.body, req.span_chars, on, present, cfg) if on else {}
     return {lab: [list(s) for s in got.get(lab, [])] for lab in present}
 
-def _value(SP, V, probs, req, q, low) -> dict:
-    """An extract question's value: the most likely token extended while p >= ``low``, its text and parsed value."""
-    run = SP.best_run(probs, low) if probs else None
-    span = SP.char_spans([run], req.span_chars, req.body) if run else []
+def _value(SP, V, probs, req, q, low, cfg=None) -> dict:
+    """An extract question's value: the most likely token extended while p >= ``low``, its text and parsed value;
+    a ``cfg`` with ``nw`` or ``snap`` decodes with ``mobius_ext_valuedecode``."""
+    if cfg and (cfg.get("nw") or cfg.get("snap")):
+        from .mobius_ext_valuedecode import __name__ as _mobius_ext_valuedecode_module  # fetched with the remote code
+        from . import mobius_ext_valuedecode as VD
+
+        got = VD.decode(req.body, req.span_chars, probs, q.get("value", "text"), q.get("locale"), {**cfg, "low": low}) \
+            if probs else None
+        span = [got] if got else []
+    else:
+        run = SP.best_run(probs, low) if probs else None
+        span = SP.char_spans([run], req.span_chars, req.body) if run else []
     if not span:
         return {}
     a, b = trim(req.body, *span[0])
