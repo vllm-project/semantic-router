@@ -505,12 +505,12 @@ def phase_distributions(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _identity_missing(row: dict[str, Any]) -> bool:
-    """AG4: whether one judged row's protection identity is missing.
+    """AG4: whether one judged row's required protection identity is missing.
 
     Only rows carrying a session-policy block are judged (the router
-    recorded its identity resolution); a missing conversation part or an
-    explicit status="missing" counts, rows without the block carry no
-    evidence either way.
+    recorded its identity resolution). Any session/conversation part marked
+    status="missing" counts, as does an absent or non-present required part
+    (`session` for scope="session", `conversation` otherwise).
     """
     policy = row.get("session_policy")
     if not isinstance(policy, dict):
@@ -518,9 +518,17 @@ def _identity_missing(row: dict[str, Any]) -> bool:
     identity = policy.get("identity")
     if not isinstance(identity, dict):
         return False
-    conversation = identity.get("conversation")
-    if isinstance(conversation, dict) and conversation.get("status"):
-        return conversation["status"] == "missing"
+    parts = [
+        part
+        for key in ("session", "conversation")
+        if isinstance((part := identity.get(key)), dict)
+    ]
+    if any(part.get("status") == "missing" for part in parts):
+        return True
+    required_key = "session" if identity.get("scope") == "session" else "conversation"
+    required = identity.get(required_key)
+    if isinstance(required, dict) and required.get("status"):
+        return required["status"] != "present"
     return True
 
 

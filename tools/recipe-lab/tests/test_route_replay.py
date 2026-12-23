@@ -871,9 +871,14 @@ def test_route_replay_missing_session_is_incomplete(monkeypatch, tmp_path):
 # ---- Go llmprotocol.Request PascalCase body & privacy-trimmed replay records ----
 
 
-def _go_request_body(messages: list[dict]) -> str:
+def _go_request_body(
+    messages: list[dict], *, instructions: list[dict] | None = None
+) -> str:
     """Serialize a Go `llmprotocol.Request` JSON payload (cache.MarshalSemanticRequest)."""
-    return json.dumps({"Model": "vllm-sr/auto", "Messages": messages})
+    payload: dict = {"Model": "vllm-sr/auto", "Messages": messages}
+    if instructions is not None:
+        payload["Instructions"] = instructions
+    return json.dumps(payload)
 
 
 def _go_tool_result(call_id: str, *texts: str) -> dict:
@@ -1296,3 +1301,74 @@ def test_trailing_instruction_messages_keep_tool_loop_phase_and_trigger_gate(
     )
     assert evidence["summary"]["tool_loop_switches"] == 2
     assert evidence["gate_results"][0].passed is False
+
+
+def test_go_request_body_restores_instructions_role_content_and_order():
+    records = [
+        {
+            **_record("r-inst-1", "conv-inst", 0, "fix parser", body=False, ts="01"),
+            "RequestBody": _go_request_body(
+                [
+                    {
+                        "Role": "user",
+                        "Content": [{"Kind": "text", "Text": "fix parser"}],
+                    }
+                ],
+                instructions=[
+                    {
+                        "Role": "system",
+                        "Content": [{"Kind": "text", "Text": "Be concise."}],
+                    },
+                    {
+                        "Role": "developer",
+                        "Name": "harness",
+                        "Content": [
+                            {"Kind": "text", "Text": "Always run tests."},
+                            {"Kind": "text", "Text": "Cite file paths."},
+                        ],
+                    },
+                ],
+            ),
+        },
+        {
+            **_record("r-inst-2", "conv-inst", 0, "fix parser", body=False, ts="02"),
+            "RequestBody": _go_request_body(
+                [
+                    {
+                        "Role": "user",
+                        "Content": [{"Kind": "text", "Text": "fix parser"}],
+                    },
+                    {
+                        "Role": "tool",
+                        "Content": [_go_tool_result("call_1", "1 failed")],
+                    },
+                ],
+                instructions=[
+                    {
+                        "Role": "system",
+                        "Content": [{"Kind": "text", "Text": "Be concise."}],
+                    }
+                ],
+            ),
+        },
+    ]
+    cases, provenance = cases_from_replays(records, "session")
+    assert provenance["cases"] == 1
+    reqs = cases[0]["requests"]
+    assert reqs[0]["prompt"] == "fix parser"
+    assert reqs[0]["phase"] == USER_TURN_PHASE
+    assert reqs[0]["messages"] == [
+        {"role": "system", "content": "Be concise."},
+        {
+            "role": "developer",
+            "name": "harness",
+            "content": "Always run tests.\nCite file paths.",
+        },
+        {"role": "user", "content": "fix parser"},
+    ]
+    assert reqs[1]["phase"] == TOOL_LOOP_PHASE
+    assert reqs[1]["messages"] == [
+        {"role": "system", "content": "Be concise."},
+        {"role": "user", "content": "fix parser"},
+        {"role": "tool", "tool_call_id": "call_1", "content": "1 failed"},
+    ]

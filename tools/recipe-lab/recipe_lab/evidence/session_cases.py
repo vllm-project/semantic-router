@@ -60,10 +60,40 @@ def _go_text_content(blocks: Any) -> str:
     return "\n".join(parts)
 
 
-def _normalize_go_messages(raw_messages: Sequence[Any]) -> list[dict[str, Any]]:
-    """Translate Go `llmprotocol.Request.Messages` into OpenAI Chat messages."""
+def _normalize_go_instruction(raw: Any) -> tuple[int, dict[str, Any]] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    role = str(raw.get("Role") or "").strip().lower() or "system"
+    if role not in _INSTRUCTION_ROLES:
+        return None
+    message: dict[str, Any] = {
+        "role": role,
+        "content": _go_text_content(raw.get("Content")),
+    }
+    name = raw.get("Name")
+    if isinstance(name, str) and name.strip():
+        message["name"] = name
+    pos = raw.get("Position")
+    position = (
+        pos if isinstance(pos, int) and not isinstance(pos, bool) and pos > 0 else 0
+    )
+    return position, message
+
+
+def _normalize_go_messages(
+    raw_messages: Sequence[Any], raw_instructions: Sequence[Any] = ()
+) -> list[dict[str, Any]]:
+    """Translate Go `llmprotocol.Request` instructions and messages into OpenAI Chat messages."""
+    instructions_by_pos: dict[int, list[dict[str, Any]]] = {}
+    for raw_instruction in raw_instructions:
+        parsed = _normalize_go_instruction(raw_instruction)
+        if parsed is not None:
+            pos, msg = parsed
+            instructions_by_pos.setdefault(pos, []).append(msg)
     normalized: list[dict[str, Any]] = []
-    for raw in raw_messages:
+    for idx, raw in enumerate(raw_messages):
+        if idx in instructions_by_pos:
+            normalized.extend(instructions_by_pos.pop(idx))
         if not isinstance(raw, Mapping):
             continue
         role = str(raw.get("Role") or "").strip().lower()
@@ -130,6 +160,8 @@ def _normalize_go_messages(raw_messages: Sequence[Any]) -> list[dict[str, Any]]:
         if tool_calls:
             message["tool_calls"] = tool_calls
         normalized.append(message)
+    for pos in sorted(instructions_by_pos):
+        normalized.extend(instructions_by_pos[pos])
     return normalized
 
 
@@ -150,7 +182,9 @@ def _extract_request_body(
         return messages, False
     go_messages = body.get("Messages")
     if isinstance(go_messages, list) and go_messages:
-        normalized = _normalize_go_messages(go_messages)
+        go_instructions = body.get("Instructions")
+        instructions = go_instructions if isinstance(go_instructions, list) else ()
+        normalized = _normalize_go_messages(go_messages, instructions)
         if not normalized:
             return None, False
         last = next(

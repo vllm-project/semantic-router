@@ -317,6 +317,59 @@ def test_agent_separation_evaluates_hash_evidence_per_conversation(
     assert agent_separation(records_to_rows(records))["status"] == expected
 
 
+@pytest.mark.parametrize(
+    ("agent", "session_status", "expected", "missing_key", "missing_count"),
+    [
+        # Go scope=session with missing session header and agent marker must not pass as separate.
+        (
+            {"harness": "claude_code", "id": "sub-1"},
+            "missing",
+            "not_separate",
+            "agent_requests_missing_identity",
+            1,
+        ),
+        # Same shape with present session identity resolves cleanly.
+        (
+            {"harness": "claude_code", "id": "sub-1"},
+            "present",
+            "separate",
+            None,
+            None,
+        ),
+        # Unmarked scope=session record with missing session identity is also not_separate.
+        (
+            None,
+            "missing",
+            "not_separate",
+            "requests_missing_identity",
+            1,
+        ),
+    ],
+)
+def test_agent_separation_checks_required_session_identity_for_session_scope(
+    agent, session_status, expected, missing_key, missing_count
+):
+    record = {
+        "request_id": "r-session-scope",
+        "conversation_id": "conv-sess",
+        "session_id": "conv-sess",
+        "turn_index": 0,
+        "session_policy": {
+            "identity": {
+                "scope": "session",
+                "session": {"required": True, "status": session_status},
+                "conversation": {"required": False, "status": "not_required"},
+            }
+        },
+    }
+    if agent is not None:
+        record["agent"] = agent
+    result = agent_separation(records_to_rows([record]))
+    assert result["status"] == expected
+    if missing_key is not None:
+        assert result[missing_key] == missing_count
+
+
 # ---- the client manifest join (Z9) ----
 
 
