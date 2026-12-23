@@ -56,11 +56,41 @@ func messagesFusionPanel(t *testing.T) (string, *atomic.Int64) {
 	return panel.URL, calls
 }
 
-// messagesFusionRequest runs a Messages client's streamed Fusion request up to
+// messagesLooperDecision calls both panel models once and has the judge write
+// the synthesis, with Fusion or with a one-round ReMoM.
+func messagesLooperDecision(algorithm string) *config.Decision {
+	if algorithm == config.DecisionAlgorithmReMoM {
+		return &config.Decision{
+			Name:      "remom-messages-stream",
+			ModelRefs: []config.ModelRef{{Model: "panel-a"}, {Model: "panel-b"}},
+			Algorithm: &config.AlgorithmConfig{
+				Type: config.DecisionAlgorithmReMoM,
+				ReMoM: &config.ReMoMAlgorithmConfig{
+					BreadthSchedule:   []int{2},
+					ModelDistribution: "equal",
+					SynthesisModel:    "judge",
+				},
+			},
+		}
+	}
+	return &config.Decision{
+		Name: "fusion-messages-stream",
+		Algorithm: &config.AlgorithmConfig{
+			Type: config.DecisionAlgorithmFusion,
+			Fusion: &config.FusionAlgorithmConfig{
+				Model:          "judge",
+				AnalysisModels: []string{"panel-a", "panel-b"},
+				AnalysisMode:   config.FusionAnalysisModeNone,
+			},
+		},
+	}
+}
+
+// messagesLooperRequest runs a Messages client's streamed Looper request up to
 // the synthesis, with a judge whose backend speaks judgeFormat. It returns the
 // Router's answer to the request phase and the number of panel calls made.
-func messagesFusionRequest(
-	t *testing.T, judgeFormat, messages string,
+func messagesLooperRequest(
+	t *testing.T, algorithm, judgeFormat, messages string,
 ) (*OpenAIRouter, *RequestContext, *ext_proc.ProcessingResponse, int64) {
 	t.Helper()
 	panelURL, panelCalls := messagesFusionPanel(t)
@@ -84,27 +114,22 @@ func messagesFusionRequest(
 		RouterReplayRecorder:     recorder,
 		RouterReplayPluginConfig: &replayConfig,
 	}
-	decision := &config.Decision{
-		Name: "fusion-messages-stream",
-		Algorithm: &config.AlgorithmConfig{
-			Type: config.DecisionAlgorithmFusion,
-			Fusion: &config.FusionAlgorithmConfig{
-				Model:          "judge",
-				AnalysisModels: []string{"panel-a", "panel-b"},
-				AnalysisMode:   config.FusionAnalysisModeNone,
-			},
-		},
-	}
-	response, err := router.handleLooperExecution(context.Background(), &request, decision, ctx)
+	response, err := router.handleLooperExecution(context.Background(), &request, messagesLooperDecision(algorithm), ctx)
 	require.NoError(t, err)
 	return router, ctx, response, panelCalls.Load()
 }
 
-// messagesFusionStream is messagesFusionRequest for a turn the Router streams,
-// with the body it sends the judge.
+// messagesFusionStream is messagesLooperStream for a Fusion decision.
 func messagesFusionStream(t *testing.T, judgeFormat string) (*OpenAIRouter, *RequestContext, []byte) {
 	t.Helper()
-	router, ctx, response, _ := messagesFusionRequest(t, judgeFormat, messagesFusionTurn)
+	return messagesLooperStream(t, config.DecisionAlgorithmFusion, judgeFormat)
+}
+
+// messagesLooperStream is messagesLooperRequest for a turn the Router streams,
+// with the body it sends the judge.
+func messagesLooperStream(t *testing.T, algorithm, judgeFormat string) (*OpenAIRouter, *RequestContext, []byte) {
+	t.Helper()
+	router, ctx, response, _ := messagesLooperRequest(t, algorithm, judgeFormat, messagesFusionTurn)
 	require.Nil(t, response.GetImmediateResponse(), "the synthesis was buffered or refused")
 	require.True(t, ctx.LooperStreamingActive)
 	return router, ctx, response.GetRequestBody().GetResponse().GetBodyMutation().GetBody()
@@ -133,27 +158,31 @@ func upstreamResponseModel(spans *tracetest.SpanRecorder) string {
 	return ""
 }
 
-// A Messages client of a streamed Fusion answer sees the model it asked for,
-// never the judge the Router sent the synthesis to, whichever format the judge's
-// backend speaks. It reads the synthesis call's usage, as a Chat client does:
-// message_start counts the prompt the judge received, which message_delta then
-// reports as the backend counted it. Router Replay settles the whole turn, and
-// the upstream span names the model that answered.
+// A Messages client of a streamed Fusion or ReMoM answer sees the model it asked
+// for, never the judge the Router sent the synthesis to, whichever format the
+// judge's backend speaks. It reads the synthesis call's usage, as a Chat client
+// does: message_start counts the prompt the judge received, which message_delta
+// then reports as the backend counted it. Router Replay settles the whole turn,
+// and the upstream span names the model that answered.
 func TestLooperStreamingMessagesClientReadsTheSynthesis(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		algorithm   string
 		judgeFormat string
 		upstream    []string
 		// startInput is the input count the judge's own message_start reports,
 		// 0 for a Chat judge, which reports usage only at the end.
 		startInput int64
 	}{
-		{name: "Chat judge", judgeFormat: config.APIFormatOpenAI, upstream: chatSynthesisStream},
-		{name: "Messages judge", judgeFormat: config.APIFormatAnthropic, upstream: messagesSynthesisStream, startInput: 18},
+		{name: "Fusion, Chat judge", algorithm: config.DecisionAlgorithmFusion, judgeFormat: config.APIFormatOpenAI, upstream: chatSynthesisStream},
+		{name: "Fusion, Messages judge", algorithm: config.DecisionAlgorithmFusion, judgeFormat: config.APIFormatAnthropic, upstream: messagesSynthesisStream, startInput: 18},
+		{name: "ReMoM, Chat judge", algorithm: config.DecisionAlgorithmReMoM, judgeFormat: config.APIFormatOpenAI, upstream: chatSynthesisStream},
+		{name: "ReMoM, Messages judge", algorithm: config.DecisionAlgorithmReMoM, judgeFormat: config.APIFormatAnthropic, upstream: messagesSynthesisStream, startInput: 18},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spans := routingTraceRecorder(t)
-			router, ctx, sent := messagesFusionStream(t, tc.judgeFormat)
+			router, ctx, sent := messagesLooperStream(t, tc.algorithm, tc.judgeFormat)
+			require.Equal(t, tc.algorithm, ctx.VSRSelectionMethod)
 			startInput := tc.startInput
 			if startInput == 0 {
 				synthesis, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, sent)
@@ -483,7 +512,7 @@ const signedThinkingHistory = `[{"role":"user","content":"What is the weather in
 func TestLooperRefusesAMessagesTurnWithSignedThinking(t *testing.T) {
 	for _, judgeFormat := range []string{config.APIFormatOpenAI, config.APIFormatAnthropic} {
 		t.Run(judgeFormat, func(t *testing.T) {
-			_, ctx, response, panelCalls := messagesFusionRequest(t, judgeFormat, signedThinkingHistory)
+			_, ctx, response, panelCalls := messagesLooperRequest(t, config.DecisionAlgorithmFusion, judgeFormat, signedThinkingHistory)
 			refusal := response.GetImmediateResponse()
 			require.NotNil(t, refusal, "the turn was dispatched")
 			require.EqualValues(t, http.StatusBadRequest, refusal.GetStatus().GetCode())
