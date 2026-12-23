@@ -152,6 +152,9 @@ type RequestContext struct {
 	reasoningTokens int
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
+	// sessionTokens is what the turn holds in its session's token budget; nil
+	// without one, and once its usage settled it.
+	sessionTokens *sessionTokenHold
 	// Streaming detection
 	ExpectStreamingResponse bool // set from request Accept header or stream parameter
 	IsStreamingResponse     bool // set from response Content-Type

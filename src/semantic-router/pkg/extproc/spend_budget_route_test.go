@@ -271,8 +271,13 @@ type spendRoute struct {
 
 func newSpendRoute(t *testing.T, budgets string) *spendRoute {
 	t.Helper()
+	return newSpendRouteFrom(t, spendRouteConfig, budgets)
+}
+
+func newSpendRouteFrom(t *testing.T, document, budgets string) *spendRoute {
+	t.Helper()
 	backend := spendBackend(t)
-	yaml := strings.NewReplacer("BACKEND", strings.TrimPrefix(backend.URL, "http://"), "BUDGETS", budgets).Replace(spendRouteConfig)
+	yaml := strings.NewReplacer("BACKEND", strings.TrimPrefix(backend.URL, "http://"), "BUDGETS", budgets).Replace(document)
 	cfg, err := config.ParseYAMLBytes([]byte(yaml))
 	require.NoError(t, err)
 	router := newLooperRouter(t, cfg)

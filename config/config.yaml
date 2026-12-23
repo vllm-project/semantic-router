@@ -412,6 +412,11 @@ recipes:
     # A provider's refusal goes once to the decision's next candidate from
     # another vendor; a decision can set its own.
     on_refusal: switch_vendor
+    # A turn is refused once the prompt and completion tokens of its session
+    # would pass the limit.
+    session_token_budget:
+      limit: 5000000
+      on_exhausted: refuse
 
     signals:
       keywords:

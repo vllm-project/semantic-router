@@ -105,6 +105,7 @@ func (r *OpenAIRouter) Process(stream ext_proc.ExternalProcessor_ProcessServer) 
 		// making this a no-op.
 		releaseInflightAdmission(ctx)
 		r.finishRequestSpend(ctx)
+		finishSessionTokens(ctx)
 		releaseStreamedBody(ctx)
 		finishRequestWork(ctx)
 		// The lookup's singleflight lease ends with the request: a store

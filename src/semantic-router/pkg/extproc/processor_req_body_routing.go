@@ -486,6 +486,9 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	} else {
 		ctx.maskingScans = nil
 	}
+	if refusal := r.reserveSessionTokens(ctx, dispatch.logicalModel, ctx.SemanticRequest); refusal != nil {
+		return r.respondSessionTokensRefused(ctx, firstNonEmpty(dispatch.entrypoint, primary), dispatch.logicalModel, refusal), nil
+	}
 	// Every dispatch, a Looper hop's included, reserves its estimated cost
 	// last, on the request the provider receives.
 	if refusal := r.reserveDispatchSpend(ctx, dispatch.logicalModel, ctx.SemanticRequest); refusal != nil {

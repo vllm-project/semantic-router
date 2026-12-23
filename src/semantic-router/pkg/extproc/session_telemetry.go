@@ -225,6 +225,7 @@ func recordRouterSessionUsageFromContext(
 		CacheReported:               usageReportsCache(usage),
 		Apart:                       ctx.protectionKeyApart,
 		Timestamp:                   time.Now(),
+		Reservation:                 ctx.takeSessionReservation(),
 	})
 	recordRouterLearningUsageFromContext(ctx, usage, pricing, accounting)
 }

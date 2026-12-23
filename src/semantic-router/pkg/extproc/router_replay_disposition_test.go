@@ -29,6 +29,7 @@ func TestReplayDispositionIsOneRuleForEveryReader(t *testing.T) {
 		"the Router's own 400": {failed("selection_rejected", 400), store.DispositionRefused},
 		"a guard's refusal":    {failed(replayTerminalRejected, 403), store.DispositionRefused},
 		"a spend budget":       {failed(budgetExceededCode, 429), store.DispositionRefused},
+		"a session budget":     {failed(sessionBudgetExceededCode, 429), store.DispositionRefused},
 		"a provider's 400":     {failed("upstream_error_response", 400), store.DispositionAnswered},
 		"a connection reset":   {failed("upstream_reset", 502), store.DispositionUnanswered},
 		"in progress":          {routerreplay.RoutingRecord{ID: "open", Timestamp: time.Now(), LifecycleState: routerreplay.LifecycleInProgress}, ""},

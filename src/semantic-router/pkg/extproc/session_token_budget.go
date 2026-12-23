@@ -1,0 +1,119 @@
+package extproc
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/spendbudget"
+)
+
+// sessionBudgetExceededCode is the code a session token budget refuses with.
+const sessionBudgetExceededCode = "session_budget_exceeded"
+
+// sessionTokenHold is the reservation a turn holds in its session's token
+// budget until its usage arrives or the turn ends.
+type sessionTokenHold struct {
+	session        string
+	reservation    uint64
+	prompt, output int
+}
+
+// reserveSessionTokens holds what a turn may use against its recipe's
+// session_token_budget before the turn's first model call: its prompt, counted
+// as the request demand is, and the output it allows. The hold covers the
+// whole turn, fallback attempts and Looper hops included. Only a session the
+// client or its harness declares is budgeted: a derived id can join unrelated
+// conversations, and one would use up the other's budget.
+func (r *OpenAIRouter) reserveSessionTokens(ctx *RequestContext, model string, request *llmprotocol.Request) *budgetRefusal {
+	recipe := ctx.Routing.SelectedRecipe()
+	if recipe == nil || recipe.Profile.SessionTokenBudget == nil || ctx.LooperRequest || ctx.sessionTokens != nil ||
+		!isTrustedStickySessionProvenance(ctx.SessionProvenance) {
+		return nil
+	}
+	limit := recipe.Profile.SessionTokenBudget.Limit
+	prompt, _ := r.requestDemandTokens(ctx, request, model, nil)
+	hold := &sessionTokenHold{session: routingSessionStateKey(ctx), prompt: prompt, output: int(r.dispatchOutputReserve(model, request))}
+	tokens := int64(hold.prompt) + int64(hold.output)
+	reservation, err := sessiontelemetry.ReserveSessionTokens(sessiontelemetry.SessionReservationParams{
+		SessionID: hold.session, Tokens: tokens, Limit: limit, Timestamp: time.Now(),
+	})
+	if errors.Is(err, sessiontelemetry.ErrSessionBudgetExceeded) {
+		return refuseSessionTokens(hold.session, limit, tokens)
+	}
+	if err != nil {
+		// Any other failure lets the turn go on: it holds nothing, and its
+		// usage still counts.
+		logging.ComponentWarnEvent("extproc", "session_token_reservation_failed", map[string]interface{}{
+			"request_id": ctx.RequestID, "error": err.Error(),
+		})
+		return nil
+	}
+	hold.reservation = reservation
+	ctx.sessionTokens = hold
+	return nil
+}
+
+// refuseSessionTokens says what the session has left. A turn that fits beside
+// what the session used is refused only for what its other turns hold, so it
+// may fit once they end.
+func refuseSessionTokens(session string, limit, tokens int64) *budgetRefusal {
+	var used int64
+	if snapshot, ok := sessiontelemetry.PeekRouterSessionSnapshot(session, time.Now()); ok {
+		used = snapshot.CumulativePromptTokens + snapshot.CumulativeCompletionTokens
+	}
+	left := max(limit-used, 0)
+	refusal := &budgetRefusal{
+		code: sessionBudgetExceededCode, estimate: float64(tokens), inFlight: tokens <= left,
+		status:  spendbudget.Status{Limit: float64(limit), Spent: float64(used), Remaining: float64(left)},
+		message: fmt.Sprintf("out of budget: the session token budget of %d has %d left, and this call may use %d", limit, left, tokens),
+	}
+	if refusal.inFlight {
+		refusal.message = fmt.Sprintf("the session token budget of %d has %d left, but calls in flight hold it, and this call may use %d: retry once they finish", limit, left, tokens)
+	}
+	return refusal
+}
+
+// respondSessionTokensRefused answers a refused turn and records it as failed
+// with the refusal's code.
+func (r *OpenAIRouter) respondSessionTokensRefused(ctx *RequestContext, requested, selected string, refusal *budgetRefusal) *ext_proc.ProcessingResponse {
+	response := r.budgetRefusalResponse(ctx, refusal)
+	return r.recordRejection(ctx, requested, selected, http.StatusTooManyRequests, response, refusal.code)
+}
+
+// takeSessionReservation hands the turn's hold to the usage that settles it;
+// zero without one.
+func (ctx *RequestContext) takeSessionReservation() uint64 {
+	hold := ctx.sessionTokens
+	if hold == nil {
+		return 0
+	}
+	ctx.sessionTokens = nil
+	return hold.reservation
+}
+
+// finishSessionTokens ends a hold no usage settled. A turn a provider answered
+// is charged what it held, since its usage never arrived, as for a stream its
+// client cut short; any other turn is charged nothing.
+func finishSessionTokens(ctx *RequestContext) {
+	if ctx == nil || ctx.sessionTokens == nil {
+		return
+	}
+	hold := ctx.sessionTokens
+	ctx.sessionTokens = nil
+	if ctx.UpstreamStatusCode < http.StatusOK || ctx.UpstreamStatusCode >= http.StatusMultipleChoices {
+		sessiontelemetry.ReleaseSessionTokens(hold.session, hold.reservation)
+		return
+	}
+	sessiontelemetry.RecordSessionUsage(sessiontelemetry.SessionUsageParams{
+		SessionID: hold.session, Model: ctx.RequestModel, PromptTokens: hold.prompt, CompletionTokens: hold.output,
+		// The estimate must not become the receipt that prices a model switch.
+		Apart: true, Reservation: hold.reservation, Timestamp: time.Now(),
+	})
+}
