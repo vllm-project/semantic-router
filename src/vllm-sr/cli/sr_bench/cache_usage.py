@@ -271,20 +271,25 @@ class CacheUsageStream:
         }
 
 
-def _retained_buckets(observation: dict[str, Any]) -> dict[str, int]:
+def _normalized_prompt_buckets(usage: object) -> dict[str, int] | None:
+    if not isinstance(usage, dict):
+        return None
+    fresh, hit, write = (
+        usage.get(key)
+        for key in ("input_tokens", "cached_input_tokens", "cache_write_tokens")
+    )
+    if any(type(count) is not int or count < 0 for count in (fresh, hit, write)):
+        return None
+    return {"prompt": fresh + hit + write, "hit": hit, "write": write}
+
+
+def _retained_buckets(observation: dict[str, Any]) -> dict[str, int] | None:
     if "stream_prompt_buckets" in observation:
         return observation["stream_prompt_buckets"]
-    # Older receipts saved only the selected snapshot, not stream-wide claims.
+    # Older provider observations describe only the selected event.
     usage = observation.get("usage") or observation.get("prompt_usage")
     if isinstance(usage, dict):
-        return {
-            "prompt": sum(
-                usage[k]
-                for k in ("input_tokens", "cached_input_tokens", "cache_write_tokens")
-            ),
-            "hit": usage["cached_input_tokens"],
-            "write": usage["cache_write_tokens"],
-        }
+        return _normalized_prompt_buckets(usage)
     cached = observation.get("cached_tokens")
     return {"hit": cached} if cached is not None else {}
 
@@ -313,10 +318,25 @@ def final_cache_observation(call: dict[str, Any]) -> dict[str, Any] | None:
     if qualification not in {"qualified", "incomplete"}:
         return observation
     retained = _retained_buckets(observation)
+    if retained is None:
+        return reject("malformed", "invalid_saved_prompt_usage")
     final = _Snapshot.read(call.get("raw_usage"))
     if final.problem and final.problem[0] != "missing":
         return reject(*final.problem)
     buckets = _reconcile(retained, final.buckets)
+    saved_read = call.get("cache_read_usage")
+    if (
+        buckets is not None
+        and "stream_prompt_buckets" not in observation
+        and saved_read is not None
+    ):
+        read = _normalized_prompt_buckets(saved_read)
+        if read is None:
+            return reject("malformed", "invalid_saved_prompt_usage")
+        # Billing recorded reads explicitly, but defaulted unreported writes to zero.
+        if read["write"] == 0:
+            del read["write"]
+        buckets = _reconcile(buckets, read)
     if buckets is None:
         return reject("conflicting", CACHE_SNAPSHOT_MISMATCH)
     if "prompt" not in retained or "hit" not in retained or final.output is None:

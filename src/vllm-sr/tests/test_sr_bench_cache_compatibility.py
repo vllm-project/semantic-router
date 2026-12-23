@@ -730,6 +730,53 @@ def test_report_rechecks_final_counts_in_previously_qualified_receipts(
     assert service.store.calls(run_id) == saved
 
 
+def test_report_reconciles_separately_saved_cache_read_usage(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    provider.usage_events = [
+        {**usage(cached=0), "completion_tokens": 1},
+        {**usage(source="deepseek", cached=40), "completion_tokens": 2},
+        {"completion_tokens": 3},
+    ]
+    value = document(root=tmp_path, provider=provider, repeats=1)
+    value["benchmark_options"] = {
+        cache_probe.BENCHMARK_ID: {"thresholds": {"min_cached_prompt_ratio": 0.3}}
+    }
+    result = run_cli(service=service, value=value)
+    assert result.returncode == 0, result.stderr
+    run_id = json.loads(result.stdout)["run_id"]
+    (call,) = service.store.calls(run_id)
+    assert call["cache_read_usage"] == {
+        "input_tokens": 100,
+        "cached_input_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 1,
+    }
+    assert call["raw_usage"] == {"completion_tokens": 3}
+    selected = call["provider_cache_observation"].copy()
+    assert selected["usage_event_index"] == 1
+    assert selected["cached_tokens"] == 40
+    assert selected["source"] == "usage.prompt_cache_hit_tokens"
+    # Older collectors kept the selected event without checking it against earlier reads.
+    selected.pop("stream_prompt_buckets")
+    selected["event_issues"] = {}
+    service.store.finish_call(
+        call["id"], "completed", {"provider_cache_observation": selected}
+    )
+    saved = service.store.calls(run_id)
+
+    reread = benchmark_cli(service=service, args=["report", run_id])
+    assert reread.returncode == 0, reread.stderr
+    probe = json.loads(reread.stdout)["benchmarks"][0]["cache_observation"]
+    assert probe["cached_prompt_ratio"] is None
+    assert probe["validation"]["status"] == "incomplete"
+    assert (
+        probe["repeats"][0]["provider_cache_observation"]["qualification"]
+        == "conflicting"
+    )
+    assert service.store.calls(run_id) == saved
+
+
 def test_declared_evidence_is_frozen_and_not_runtime_provenance(
     tmp_path: Path, provider: Provider, service: Server
 ) -> None:

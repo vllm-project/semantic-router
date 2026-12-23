@@ -239,9 +239,11 @@ Once a verified cache read and its prompt total have been reported together,
 the report combines consistent prompt buckets with the final completion count;
 it never adds repeated snapshots together. A contradictory event leaves the
 ratio unknown and cache-dependent checks incomplete, even if a subsequent
-event repeats the original values. An older receipt can be checked against its
-saved final usage but cannot supply prompt evidence it never retained. Reporting
-does not change the stored provider snapshot or billing.
+event repeats the original values. For older receipts, the report checks the
+selected observation against both the separately saved cache read and the final
+usage. A saved read of zero conflicts with a later hit count of 40 even if the
+final event reports only completion tokens. Reporting does not change the stored
+provider snapshot or billing.
 
 The full-cohort `cached_prompt_ratio` is available only when every planned repeat
 completed and has qualified, complete usage. Its denominator includes fresh input,
