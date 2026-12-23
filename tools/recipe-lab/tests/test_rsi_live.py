@@ -272,6 +272,36 @@ def test_archive_keeps_records_the_router_store_rolled_out(tmp_path):
     assert "junk" not in again.records()[0]
 
 
+def test_archive_updates_records_the_router_extends(tmp_path):
+    from recipe_lab.rsi.live.archive import ReplayArchive
+
+    rec = {
+        "id": "r1",
+        "selected_model": "fast",
+        "actual_cost": 0.001,
+        "outcomes": [],
+    }
+    window = [rec]
+    archive_path = tmp_path / "arc.jsonl"
+    archive = ReplayArchive(lambda: window, archive_path)
+    assert archive.records()[0]["outcomes"] == []
+    archive.records()  # an unchanged read does not append another copy
+    assert len(archive_path.read_text(encoding="utf-8").splitlines()) == 1
+
+    window[:] = [
+        {
+            **rec,
+            "outcomes": [
+                {"target": "model", "target_ref": "fast", "verdict": "good_fit"}
+            ],
+        }
+    ]
+    assert archive.records()[0]["outcomes"] == window[0]["outcomes"]
+    assert len(archive_path.read_text(encoding="utf-8").splitlines()) == 2
+    restarted = ReplayArchive(lambda: window, archive_path)
+    assert restarted.records()[0]["outcomes"] == window[0]["outcomes"]
+
+
 def test_policy_roundtrip_and_clip(tmp_path):
     from recipe_lab.rsi.meta import ImproverPolicy
 
