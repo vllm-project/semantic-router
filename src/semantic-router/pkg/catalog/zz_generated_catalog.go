@@ -10634,6 +10634,681 @@ const builtInCatalogJSON = `{
       }
     },
     {
+      "benchmark": "djghosh/geneval@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-geneval@1.0.0",
+      "metrics": {
+        "overall": 0.87
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "hu-nlp/dpg-bench@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-dpg-bench@1.0.0",
+      "metrics": {
+        "overall": 0.8757
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "oneig-bench/oneig@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-oneig-en@1.0.0",
+      "metrics": {
+        "overall": 0.551
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "oneig-bench/oneig@1.0.0",
+      "benchmark_profile": "published-zh",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-oneig-zh@1.0.0",
+      "metrics": {
+        "overall": 0.516
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "geng-longtext/longtext-bench@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-longtext-bench-en@1.0.0",
+      "metrics": {
+        "accuracy": 0.963
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "geng-longtext/longtext-bench@1.0.0",
+      "benchmark_profile": "published-zh",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-longtext-bench-zh@1.0.0",
+      "metrics": {
+        "accuracy": 0.757
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "textcraft/cvtg-2k@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-cvtg-2k@1.0.0",
+      "metrics": {
+        "word_accuracy": 0.893
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "djghosh/geneval@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-geneval@1.0.0",
+      "metrics": {
+        "overall": 0.83
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "hu-nlp/dpg-bench@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-dpg-bench@1.0.0",
+      "metrics": {
+        "overall": 0.8553
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "oneig-bench/oneig@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-oneig-en@1.0.0",
+      "metrics": {
+        "overall": 0.5
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "oneig-bench/oneig@1.0.0",
+      "benchmark_profile": "published-zh",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-oneig-zh@1.0.0",
+      "metrics": {
+        "overall": 0.364
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "geng-longtext/longtext-bench@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-longtext-bench-en@1.0.0",
+      "metrics": {
+        "accuracy": 0.649
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "geng-longtext/longtext-bench@1.0.0",
+      "benchmark_profile": "published-zh",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-longtext-bench-zh@1.0.0",
+      "metrics": {
+        "accuracy": 0.068
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "textcraft/cvtg-2k@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://huggingface.co/SceneWorks/Mage-Flow-Base",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-cvtg-2k@1.0.0",
+      "metrics": {
+        "word_accuracy": 0.628
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-17",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "stepfun/gedit-bench@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2607.19064v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-gedit-en@1.0.0",
+      "metrics": {
+        "g_o": 7.413,
+        "g_pq": 8.064,
+        "g_sc": 7.835
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "stepfun/gedit-bench@1.0.0",
+      "benchmark_profile": "published-cn",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2607.19064v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-gedit-cn@1.0.0",
+      "metrics": {
+        "g_o": 7.278,
+        "g_pq": 8.046,
+        "g_sc": 7.697
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "imgedit/imgedit@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2607.19064v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-imgedit@1.0.0",
+      "metrics": {
+        "overall": 4.35
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-dev",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "red/rededit-bench@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-rededit-en@1.0.0",
+      "metrics": {
+        "overall": 4.07
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2 [Dev]",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "red/rededit-bench@1.0.0",
+      "benchmark_profile": "published-cn",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-dev-rededit-cn@1.0.0",
+      "metrics": {
+        "overall": 4.05
+      },
+      "model": "black-forest-labs/flux.2-dev",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2 [Dev]",
+        "source_model_slug": "flux.2-dev"
+      }
+    },
+    {
+      "benchmark": "stepfun/gedit-bench@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2607.19064v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-gedit-en@1.0.0",
+      "metrics": {
+        "g_o": 7.717,
+        "g_pq": 8.041,
+        "g_sc": 8.142
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "stepfun/gedit-bench@1.0.0",
+      "benchmark_profile": "published-cn",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2607.19064v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-gedit-cn@1.0.0",
+      "metrics": {
+        "g_o": 7.75,
+        "g_pq": 8.101,
+        "g_sc": 8.119
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "imgedit/imgedit@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2607.19064v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.2-klein-4b-imgedit@1.0.0",
+      "metrics": {
+        "overall": 4.01
+      },
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.2-Klein-4B",
+        "source_model_slug": "flux.2-klein-4b"
+      }
+    },
+    {
+      "benchmark": "djghosh/geneval@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2508.02324v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.1-dev-geneval@1.0.0",
+      "metrics": {
+        "overall": 0.66
+      },
+      "model": "black-forest-labs/flux.1-dev",
+      "observed_at": "2026-12-16",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.1 [dev]",
+        "source_model_slug": "flux.1-dev"
+      }
+    },
+    {
+      "benchmark": "hu-nlp/dpg-bench@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2508.02324v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.1-dev-dpg-bench@1.0.0",
+      "metrics": {
+        "overall": 0.8384
+      },
+      "model": "black-forest-labs/flux.1-dev",
+      "observed_at": "2026-12-16",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.1 [dev]",
+        "source_model_slug": "flux.1-dev"
+      }
+    },
+    {
+      "benchmark": "oneig-bench/oneig@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2508.02324v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.1-dev-oneig-en@1.0.0",
+      "metrics": {
+        "overall": 0.434
+      },
+      "model": "black-forest-labs/flux.1-dev",
+      "observed_at": "2026-12-16",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.1 [dev]",
+        "source_model_slug": "flux.1-dev"
+      }
+    },
+    {
+      "benchmark": "oneig-bench/oneig@1.0.0",
+      "benchmark_profile": "published-zh",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2607.19064v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.1-dev-oneig-zh@1.0.0",
+      "metrics": {
+        "overall": 0.245
+      },
+      "model": "black-forest-labs/flux.1-dev",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.1-dev",
+        "source_model_slug": "flux.1-dev"
+      }
+    },
+    {
+      "benchmark": "geng-longtext/longtext-bench@1.0.0",
+      "benchmark_profile": "published-en",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2508.02324v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.1-dev-longtext-bench-en@1.0.0",
+      "metrics": {
+        "accuracy": 0.607
+      },
+      "model": "black-forest-labs/flux.1-dev",
+      "observed_at": "2026-12-16",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.1 [dev]",
+        "source_model_slug": "flux.1-dev"
+      }
+    },
+    {
+      "benchmark": "geng-longtext/longtext-bench@1.0.0",
+      "benchmark_profile": "published-zh",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2508.02324v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.1-dev-longtext-bench-zh@1.0.0",
+      "metrics": {
+        "accuracy": 0.005
+      },
+      "model": "black-forest-labs/flux.1-dev",
+      "observed_at": "2026-12-16",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.1 [dev]",
+        "source_model_slug": "flux.1-dev"
+      }
+    },
+    {
+      "benchmark": "textcraft/cvtg-2k@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://arxiv.org/html/2508.02324v1",
+        "verification": "imported"
+      },
+      "id": "independent/flux.1-dev-cvtg-2k@1.0.0",
+      "metrics": {
+        "word_accuracy": 0.4965
+      },
+      "model": "black-forest-labs/flux.1-dev",
+      "observed_at": "2026-12-16",
+      "reasoning_effort": "default",
+      "status": "available",
+      "subject": {
+        "run_kind": "independent",
+        "source_model": "FLUX.1 [dev]",
+        "source_model_slug": "flux.1-dev"
+      }
+    },
+    {
       "benchmark": "supergpqa/supergpqa@1.0.0",
       "benchmark_profile": "published-standard",
       "evidence": {
@@ -69735,6 +70410,845 @@ const builtInCatalogJSON = `{
       "model": "baidu/ernie-4.5-21b-a3b",
       "provenance": [],
       "reasoning_effort": "disabled",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profile": "published-standard",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "evaluation": "independent/flux.2-dev-geneval@1.0.0",
+          "metric": "overall",
+          "normalized": 0.87,
+          "status": "available",
+          "value": 0.87,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profile": "published-standard",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "evaluation": "independent/flux.2-dev-dpg-bench@1.0.0",
+          "metric": "overall",
+          "normalized": 0.8757,
+          "status": "available",
+          "value": 0.8757,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "image_generation": 87.285
+      },
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [
+        "independent/flux.2-dev-dpg-bench@1.0.0",
+        "independent/flux.2-dev-geneval@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 87.285,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profile": "published-en",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "evaluation": "independent/flux.2-dev-gedit-en@1.0.0",
+          "metric": "g_o",
+          "normalized": 0.7413000000000001,
+          "status": "available",
+          "value": 7.413,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "image_editing": 74.13000000000001
+      },
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [
+        "independent/flux.2-dev-gedit-en@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 74.13000000000001,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "black-forest-labs/flux.2-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profile": "published-standard",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "evaluation": "independent/flux.2-klein-4b-geneval@1.0.0",
+          "metric": "overall",
+          "normalized": 0.83,
+          "status": "available",
+          "value": 0.83,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profile": "published-standard",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "evaluation": "independent/flux.2-klein-4b-dpg-bench@1.0.0",
+          "metric": "overall",
+          "normalized": 0.8553,
+          "status": "available",
+          "value": 0.8553,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "image_generation": 84.26499999999999
+      },
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [
+        "independent/flux.2-klein-4b-dpg-bench@1.0.0",
+        "independent/flux.2-klein-4b-geneval@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 84.26499999999999,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profile": "published-en",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "evaluation": "independent/flux.2-klein-4b-gedit-en@1.0.0",
+          "metric": "g_o",
+          "normalized": 0.7716999999999999,
+          "status": "available",
+          "value": 7.717,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "image_editing": 77.16999999999999
+      },
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [
+        "independent/flux.2-klein-4b-gedit-en@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 77.16999999999999,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "black-forest-labs/flux.2-klein-4b",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profile": "published-standard",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "evaluation": "independent/flux.1-dev-geneval@1.0.0",
+          "metric": "overall",
+          "normalized": 0.66,
+          "status": "available",
+          "value": 0.66,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profile": "published-standard",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "evaluation": "independent/flux.1-dev-dpg-bench@1.0.0",
+          "metric": "overall",
+          "normalized": 0.8384,
+          "status": "available",
+          "value": 0.8384,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 1.0,
+      "domains": {
+        "image_generation": 74.92000000000002
+      },
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [
+        "independent/flux.1-dev-dpg-bench@1.0.0",
+        "independent/flux.1-dev-geneval@1.0.0"
+      ],
+      "reasoning_effort": "default",
+      "score": 74.92000000000002,
+      "status": "available"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "black-forest-labs/flux.1-dev",
+      "provenance": [],
+      "reasoning_effort": "default",
       "score": null,
       "status": "missing"
     },
@@ -185265,6 +186779,147 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "image_generation",
+        "vision"
+      ],
+      "description": "A 32B rectified flow transformer for high-resolution image generation and multi-reference editing.",
+      "display_name": "FLUX.2 [dev]",
+      "distribution": {
+        "license": "FLUX Non-Commercial License",
+        "source": "https://huggingface.co/black-forest-labs/FLUX.2-dev",
+        "type": "open_weights"
+      },
+      "family": "flux",
+      "id": "black-forest-labs/flux.2-dev",
+      "kind": "physical",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "image"
+        ]
+      },
+      "parameter_size": "32B",
+      "presentation": {
+        "logo": "monogram",
+        "monochrome": true,
+        "monogram": "B"
+      },
+      "publisher": "Black Forest Labs",
+      "released_at": "2025-11-25",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "t2i",
+        "image_edit",
+        "image_generation",
+        "vllm-omni"
+      ],
+      "verification": {
+        "authority": "Black Forest Labs",
+        "source": "https://huggingface.co/black-forest-labs/FLUX.2-dev",
+        "status": "claimed",
+        "verified_at": "2026-12-17"
+      }
+    },
+    {
+      "capabilities": [
+        "image_generation",
+        "vision"
+      ],
+      "description": "A 4B distilled model for four-step image generation and multi-reference editing.",
+      "display_name": "FLUX.2 [klein] 4B",
+      "distribution": {
+        "license": "Apache-2.0",
+        "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+        "type": "open_weights"
+      },
+      "family": "flux",
+      "id": "black-forest-labs/flux.2-klein-4b",
+      "kind": "physical",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "image"
+        ]
+      },
+      "parameter_size": "4B",
+      "presentation": {
+        "logo": "monogram",
+        "monochrome": true,
+        "monogram": "B"
+      },
+      "publisher": "Black Forest Labs",
+      "released_at": "2026-01-15",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "t2i",
+        "image_edit",
+        "image_generation",
+        "vllm-omni"
+      ],
+      "verification": {
+        "authority": "Black Forest Labs",
+        "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+        "status": "claimed",
+        "verified_at": "2026-12-17"
+      }
+    },
+    {
+      "capabilities": [
+        "image_generation"
+      ],
+      "description": "A 12B rectified flow transformer for text-to-image generation.",
+      "display_name": "FLUX.1 [dev]",
+      "distribution": {
+        "license": "FLUX.1 [dev] Non-Commercial License",
+        "source": "https://huggingface.co/black-forest-labs/FLUX.1-dev",
+        "type": "open_weights"
+      },
+      "family": "flux",
+      "id": "black-forest-labs/flux.1-dev",
+      "kind": "physical",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text"
+        ],
+        "output": [
+          "image"
+        ]
+      },
+      "parameter_size": "12B",
+      "presentation": {
+        "logo": "monogram",
+        "monochrome": true,
+        "monogram": "B"
+      },
+      "publisher": "Black Forest Labs",
+      "released_at": "2024-08-01",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "t2i",
+        "image_generation",
+        "vllm-omni"
+      ],
+      "verification": {
+        "authority": "Black Forest Labs",
+        "source": "https://huggingface.co/black-forest-labs/FLUX.1-dev",
+        "status": "claimed",
+        "verified_at": "2026-12-16"
+      }
+    },
+    {
+      "capabilities": [
         "chat",
         "reasoning",
         "tools",
@@ -201420,6 +203075,48 @@ const builtInCatalogJSON = `{
             "source": "https://huggingface.co/tiiuae/Falcon-H1-34B-Instruct",
             "status": "claimed",
             "verified_at": "2026-09-27"
+          }
+        },
+        {
+          "catalog": "black-forest-labs/flux.2-dev",
+          "id": "black-forest-labs/FLUX.2-dev",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/images@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://docs.vllm.ai/projects/vllm-omni/en/latest/models/supported_models/",
+            "status": "claimed",
+            "verified_at": "2026-12-17"
+          }
+        },
+        {
+          "catalog": "black-forest-labs/flux.2-klein-4b",
+          "id": "black-forest-labs/FLUX.2-klein-4B",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/images@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://docs.vllm.ai/projects/vllm-omni/en/latest/models/supported_models/",
+            "status": "claimed",
+            "verified_at": "2026-12-17"
+          }
+        },
+        {
+          "catalog": "black-forest-labs/flux.1-dev",
+          "id": "black-forest-labs/FLUX.1-dev",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/images@1"
+          ],
+          "relationship": "self_hosted",
+          "verification": {
+            "source": "https://docs.vllm.ai/projects/vllm-omni/en/latest/models/supported_models/",
+            "status": "claimed",
+            "verified_at": "2026-12-16"
           }
         },
         {
