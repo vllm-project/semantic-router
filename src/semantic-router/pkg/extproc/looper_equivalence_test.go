@@ -371,6 +371,8 @@ type looperHarness struct {
 	backend *looperBackend
 	set     *upstream.Set
 	peak    bool
+	// path is the client's route, /v1/chat/completions when empty.
+	path string
 }
 
 func newLooperHarness(t *testing.T, fixture looperFixture) *looperHarness {
@@ -440,7 +442,7 @@ func (h *looperHarness) serve(t *testing.T, engine routing.Engine, body string) 
 	t.Helper()
 	header := routing.Header{
 		{Name: ":method", Value: "POST"},
-		{Name: ":path", Value: "/v1/chat/completions"},
+		{Name: ":path", Value: cmp.Or(h.path, "/v1/chat/completions")},
 		{Name: ":authority", Value: "router"},
 		{Name: ":scheme", Value: "http"},
 		{Name: "content-type", Value: "application/json"},
