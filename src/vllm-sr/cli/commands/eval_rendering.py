@@ -98,7 +98,7 @@ def render_recipe_learning_artifact(
         fields(
             (
                 str(index),
-                f"[{item['severity']}] {item['decision']}: "
+                f"[{item['severity']}] {', '.join(item['affected_decisions'])}: "
                 f"{item['type']} - {item['message']}",
             )
             for index, item in enumerate(findings[:5], 1)
