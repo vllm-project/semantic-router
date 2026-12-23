@@ -21,7 +21,9 @@ from cli.commands.recipe_learning_artifacts import (
 from cli.commands.recipe_learning_findings import build_recipe_learning_findings
 from cli.commands.recipe_learning_metrics import (
     DecisionMetrics,
+    DecisionScope,
     EvalCase,
+    ExperienceCounts,
     optional_numeric,
     record_decision,
     record_decision_tier,
@@ -176,29 +178,35 @@ def build_recipe_learning_artifact(
 
 def build_metrics_payload(
     records: list[dict[str, Any]], case_index: dict[str, EvalCase]
-) -> tuple[dict[str, Any], dict[tuple[str, int, str], dict[str, int]]]:
+) -> tuple[dict[str, Any], ExperienceCounts]:
     global_metrics = DecisionMetrics()
-    per_decision: dict[str, DecisionMetrics] = {}
+    per_decision: dict[DecisionScope, DecisionMetrics] = {}
     per_tier: dict[str, DecisionMetrics] = {}
-    experience_counts: dict[tuple[str, int, str], dict[str, int]] = {}
+    experience_counts: ExperienceCounts = {}
 
     for record in records:
-        decision = record_decision(record)
-        metrics = per_decision.setdefault(decision, DecisionMetrics())
+        scope = DecisionScope(
+            str(record.get("recipe") or "").strip(), record_decision(record)
+        )
+        metrics = per_decision.setdefault(scope, DecisionMetrics())
         tier = tier_metrics_key(record_decision_tier(record))
         tier_metrics = per_tier.setdefault(tier, DecisionMetrics())
         update_metrics(global_metrics, record, case_index)
         update_metrics(metrics, record, case_index)
         update_metrics(tier_metrics, record, case_index)
-        update_experience_counts(experience_counts, record)
+        update_experience_counts(experience_counts, scope, record)
 
     return (
         {
             "records": len(records),
             "overall": global_metrics.to_json(),
             "per_decision": {
-                decision: metrics.to_json()
-                for decision, metrics in sorted(per_decision.items())
+                scope.key: {
+                    "recipe": scope.recipe,
+                    "decision": scope.decision,
+                    **metrics.to_json(),
+                }
+                for scope, metrics in sorted(per_decision.items())
             },
             "per_tier": {
                 tier: metrics.to_json() for tier, metrics in sorted(per_tier.items())
