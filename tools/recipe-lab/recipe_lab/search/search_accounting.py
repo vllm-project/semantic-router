@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, component, digest
+from recipe_lab.evidence import transport_review
 from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.search import baselines, objectives, portfolio, search_protocol
 
@@ -510,7 +511,8 @@ def before_trial(
                     "fixed development measurements cover only one repeat",
                 )
                 check(
-                    controls.items() <= ref["task_controls_sha256"].items(),
+                    controls.items()
+                    <= transport_review.comparison_controls(ref).items(),
                     "fixed baseline lacks comparable development tasks",
                 )
         if adaptive:

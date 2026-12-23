@@ -12,6 +12,7 @@ from recipe_lab.core.loop_evidence import (
     sha,
     submission_fields,
 )
+from recipe_lab.evidence import transport_review
 from recipe_lab.evidence.schedule import canonical, episode_ids
 from recipe_lab.search import objectives, parent_comparison, portfolio, stability
 
@@ -193,7 +194,7 @@ def _control(ledger, source, measurement):
     return ledger.measure(measurement)
 
 
-def resolve(ledger, protocol, parent, methods, released, reserved):
+def resolve(ledger, protocol, parent, methods, released, reserved, *, folder=None):
     from recipe_lab.loop import baseline_config, check_visible, verify  # noqa: PLC0415
 
     custom = protocol.get("objectives", {})
@@ -219,7 +220,8 @@ def resolve(ledger, protocol, parent, methods, released, reserved):
     result = {}
     for spec in specs:
         check(
-            isinstance(spec, dict) and set(spec) == {"id", "source", "objective"},
+            isinstance(spec, dict)
+            and set(spec) - {"transport_review"} == {"id", "source", "objective"},
             "invalid baseline declaration",
         )
         key, source = component(spec["id"]), spec["source"]
@@ -304,6 +306,15 @@ def resolve(ledger, protocol, parent, methods, released, reserved):
             item["effective_settings"] = endpoint_settings(source)
         if "effective_settings" in item:
             item["routing_evidence"] = _verify_direct(row, item["effective_settings"])
+        if "transport_review" in spec:
+            check(
+                kind != "initial_parent"
+                and row["config_sha256"] != parent["config_sha256"],
+                "only a distinct fixed baseline can use a transport review",
+            )
+            item["transport_review"] = transport_review.verify(
+                folder, spec["transport_review"], parent, row
+            )
         result[key] = item
     return result
 
@@ -350,9 +361,14 @@ def parent_reference(parent, controls):
 
 
 def uses_trial_parent(item, parent_sha):
-    return item["policy_sha256"] == parent_sha and item["source"]["kind"] not in (
-        "direct_model",
-        "provider_endpoint",
+    return (
+        "transport_review" not in item
+        and item["policy_sha256"] == parent_sha
+        and item["source"]["kind"]
+        not in (
+            "direct_model",
+            "provider_endpoint",
+        )
     )
 
 
@@ -386,6 +402,7 @@ def development_feedback(
             candidate,
             item["strong_model"],
             same_policy=candidate_sha256 == item["policy_sha256"],
+            fixed_baseline=item,
         )
     return result
 
@@ -507,6 +524,7 @@ def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
                 attempts,
                 baseline["strong_model"],
                 same_policy=same_policy,
+                fixed_baseline=baseline,
             )
         feedback[key] = dict(
             score,

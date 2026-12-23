@@ -667,7 +667,13 @@ def preflight(ledger, args, *, exploration=None):
     declared = {}
     if configurable:
         declared["baselines"] = baselines.resolve(
-            ledger, protocol, base, methods, released, ids["holdout"]
+            ledger,
+            protocol,
+            base,
+            methods,
+            released,
+            ids["holdout"],
+            folder=args.protocol.parent,
         )
         policy = ranking.resolve(protocol, declared["baselines"])
         if policy:

@@ -167,6 +167,7 @@ def sample(candidate, references, baselines, parent=(), *, initial=False):
                 [refs[key][task]],
                 attempts,
                 control["strong_model"],
+                fixed_baseline=control,
             )
             check(comparison.get("paired_cells") == 1, "inconsistent task controls")
             cell["pairs"][key] = {

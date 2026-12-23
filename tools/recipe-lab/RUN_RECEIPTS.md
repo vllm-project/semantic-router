@@ -38,6 +38,58 @@ match every call. A default setting does not attest a provider's internal
 reasoning behavior. As with gateway controls, a good development result
 requires a separate holdout.
 
+## Reviewing historical transport differences
+
+For new runs keep common execution controls in one frozen manifest. Pin
+arm-specific deployment and logging provenance in the policy and receipts.
+Recipe Lab compares full task controls by default. If a historical endpoint
+and a routed development run bundled deployment provenance with shared
+controls, review those differences **before** enrolling a search.
+
+1. Inspect the original manifests and the file diffs. Reject changes to
+   task execution, prompts, tools, grading, timeouts, concurrency, caching or
+   accounting. A hash identifies bytes. It cannot prove that two programs
+   behave alike. When that equivalence is uncertain, collect matched runs.
+2. In the fixed baseline declaration beside `source`, add
+   `"transport_review": {"file": "pair.json", "sha256": "<file digest>"}`.
+   Use a separate pinned sibling file per pair. Keep the file private and free
+   of credentials.
+3. Supply the inventories of **both** recorded development measurements.
+   For example, replace each placeholder below with the original value.
+
+```json
+{
+  "schema": "recipe-lab-transport-review-v1",
+  "client_file": "client.json",
+  "parent": {
+    "measurement": "<initial measurement ID>",
+    "adapter": {"common": "<digest>", "client.json": "<digest>", "launch": "<digest>"},
+    "client": {"runtime": "v1", "sr_source": "gateway"}
+  },
+  "baseline": {
+    "measurement": "<fixed measurement ID>",
+    "adapter": {"common": "<digest>", "client.json": "<digest>", "launch": "<digest>"},
+    "client": {"runtime": "v1", "sr_source": "direct"}
+  },
+  "changes": {"launch": "The gateway starts before the timed task begins"}
+}
+```
+
+The adapter map must hash to `batch_adapter_sha256`. Its client entry must
+match both `client_manifest_sha256` and the supplied client object. Hash
+sorted compact JSON with the same encoding as `schedule.canonical`. The client
+file may end in one newline. Both inventories must have the same keys, share
+at least one unchanged non-client file and account for each changed non-client
+file exactly once. Only `experiment_date` and `sr_source` may differ in the
+client manifest. Keep only deployment provenance in those fields.
+
+Both sides must pin the runner, adapter, dataset, instructions and judges.
+The task sets and all remaining controls must match exactly. Enrollment
+retains the original hashes, review digest, changed filenames and the paired
+parent hashes. Future candidates must match the parent controls even after
+promotion. This review cannot relax trial comparisons, holdout checks or
+verification of the model actually served.
+
 ## Development bundle
 
 The evaluation adapter exports observed facts. Never synthesize a response

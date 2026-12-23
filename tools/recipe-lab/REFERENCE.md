@@ -1179,7 +1179,11 @@ A client-to-provider latency comparison requires a run against the provider endp
 For the latter, use the [provider endpoint receipt format](RUN_RECEIPTS.md).
 Keep the existing `direct_model` source for an unconditional gateway route.
 
-Copy the original AgentBench request log
+A [pinned transport review](RUN_RECEIPTS.md#reviewing-historical-transport-differences)
+can pair a fixed development baseline with the initial measurement when
+transport provenance accounts for the only differences in task controls.
+
+Copy the original client request log
 and sibling Router replay before recording that development measurement. In
 the holdout adapter pin both files in the native run's `usage_receipts`.
 `reasoning_mode` and `reasoning_effort` can further constrain a direct source.

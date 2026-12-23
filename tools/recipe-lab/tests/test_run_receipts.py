@@ -10,9 +10,10 @@ from recipe_lab.evidence import (
     execution_usage,
     replay_export,
     schedule,
+    transport_review,
 )
 from recipe_lab.evidence.run_receipts import read_bundle
-from recipe_lab.search import baselines, objectives, search_protocol
+from recipe_lab.search import baselines, objectives, search_protocol, stability
 
 
 def put(path, value):
@@ -26,7 +27,15 @@ def lines(rows):
     return b"".join(json.dumps(row).encode() + b"\n" for row in rows)
 
 
-def bundle(root, *, change=None, routed=False, counters=False, stopped=False):
+def bundle(
+    root,
+    *,
+    change=None,
+    routed=False,
+    counters=False,
+    stopped=False,
+    extra_controls=None,
+):
     config = {
         "version": "v0.5",
         "providers": {"models": [{"name": "strong", "provider_model_id": "large"}]},
@@ -34,7 +43,11 @@ def bundle(root, *, change=None, routed=False, counters=False, stopped=False):
         "recipes": [{"name": "test"}],
     }
     policy = put(root / "policy.yaml", config if routed else b"model: large\n")
-    controls = {"client_window": 4096, "runner_sha256": "1" * 64}
+    controls = {
+        "client_window": 4096,
+        "runner_sha256": "1" * 64,
+        **(extra_controls or {}),
+    }
     task = {
         "instruction_sha256": "2" * 64,
         "expected_criteria": ["pass"],
@@ -166,6 +179,146 @@ def record(root, fmt="endpoint"):
         ]
     )
     return loop.Ledger(root).append(read_bundle(args))
+
+
+def _review_side(name, *, client=None):
+    manifest = {"runtime": "same", "sr_source": name, **(client or {})}
+    adapter = {
+        "client.json": digest(schedule.canonical(manifest).encode()),
+        "driver": digest(name.encode()),
+        "common": "1" * 64,
+    }
+    side = {"measurement": name, "client": manifest, "adapter": adapter}
+    controls = {
+        "adapter_sha256": "4" * 64,
+        "dataset_sha256": "5" * 64,
+        "client_manifest_sha256": adapter["client.json"],
+        "batch_adapter_sha256": digest(schedule.canonical(adapter).encode()),
+    }
+    return side, controls
+
+
+def _review(root, parent, baseline, **extra):
+    data = {
+        "schema": transport_review.SCHEMA,
+        "client_file": "client.json",
+        "parent": parent,
+        "baseline": baseline,
+        "changes": {"driver": "Start a gateway before measurement"},
+        **extra,
+    }
+    return {"file": "pair.json", "sha256": put(root / "pair.json", data)}
+
+
+def test_review_pairs_fixed_endpoint_without_rewriting_controls(tmp_path):
+    original, controls = _review_side("routed")
+    fixed, endpoint = _review_side("endpoint")
+    bundle(tmp_path / "routed", routed=True, extra_controls=controls)
+    parent = record(tmp_path / "routed", "routed")
+    settings = bundle(tmp_path, extra_controls=endpoint)
+    row = record(tmp_path)
+    ledger = loop.Ledger(tmp_path)
+    original["measurement"] = parent["record_id"]
+    fixed["measurement"] = row["record_id"]
+    source = {"kind": "provider_endpoint", "measurement": row["record_id"], **settings}
+    spec = {"id": "direct", "source": source, "objective": objectives.DEFAULT_OBJECTIVE}
+    candidate = baselines.measurement_attempts(parent)
+    candidate[0]["seconds"] = 10
+    references = {}
+
+    def evaluate():
+        resolved = baselines.resolve(
+            ledger, {"baselines": [spec]}, parent, [], set(), set(), folder=tmp_path
+        )
+        feedback = baselines.development_feedback(
+            ledger, resolved, parent, candidate, [], "9" * 64, references=references
+        )
+        return feedback["direct"], resolved
+
+    assert evaluate()[0]["status"] == "insufficient_evidence"
+    spec["transport_review"] = _review(tmp_path, original, fixed)
+    score, resolved = evaluate()
+    assert score["status"] == "met"
+    assert score["paired_cells"] == 1
+    assert references["direct"] == baselines.measurement_attempts(row)
+    item = resolved["direct"]
+    assert transport_review.comparison_controls(item) == {
+        "one": candidate[0]["controls_sha256"]
+    }
+    assert item["task_controls_sha256"] != transport_review.comparison_controls(item)
+    assert "client" not in item["transport_review"]
+    assert stability.sample(candidate, references, resolved, initial=True)["one"][
+        "resolved"
+    ]
+    candidate.append(dict(candidate[0], strict=None, controls_sha256="a" * 64))
+    assert evaluate()[0]["status"] == "insufficient_evidence"
+    candidate.pop()
+    candidate[0]["controls_sha256"] = item["task_controls_sha256"]["one"]
+    assert evaluate()[0]["status"] == "insufficient_evidence"
+    put(tmp_path / "pair.json", {})
+    with pytest.raises(ValueError, match="fingerprint"):
+        evaluate()
+
+
+@pytest.mark.parametrize(
+    "drift",
+    [
+        "client",
+        "inventory",
+        "unreviewed",
+        "wildcard",
+        "measurement",
+        "holdout",
+        "task",
+        "judge",
+        "concurrency",
+        "budget",
+        "extra",
+        "missing",
+    ],
+)
+def test_review_rejects_incomplete_proof_or_changed_controls(tmp_path, drift):
+    orig, first = _review_side("a")
+    fixed, second = _review_side(
+        "b", client={"runtime": "other"} if drift == "client" else {}
+    )
+
+    def row(key, controls):
+        controls.update(
+            runner_sha256="1" * 64,
+            case={"instruction_sha256": "2" * 64, "judge_sha256": "3" * 64},
+            concurrency=2,
+            budget=50,
+        )
+        return {
+            "record_id": key,
+            "split": "dev",
+            "cases": {"one": {"controls": controls}},
+        }
+
+    parent, baseline = row("a", first), row("b", second)
+    changes = {"driver": "Dispatch the request"}
+    if drift == "inventory":
+        fixed["adapter"]["driver"] = "7" * 64
+    elif drift == "unreviewed":
+        changes.clear()
+    elif drift == "wildcard":
+        changes = {"*": "anything"}
+    elif drift == "measurement":
+        fixed["measurement"] = "other"
+    elif drift == "holdout":
+        baseline["split"] = "holdout"
+    elif drift == "task":
+        baseline["cases"]["two"] = baseline["cases"].pop("one")
+    elif drift == "judge":
+        second["case"]["judge_sha256"] = "5" * 64
+    elif drift == "missing":
+        second.pop("dataset_sha256")
+    elif drift in {"concurrency", "budget", "extra"}:
+        second[drift] = 8
+    ref = _review(tmp_path, orig, fixed, changes=changes)
+    with pytest.raises(ValueError):
+        transport_review.verify(tmp_path, ref, parent, baseline)
 
 
 def test_endpoint_is_a_control_only_and_contributes_to_batch_score(tmp_path):

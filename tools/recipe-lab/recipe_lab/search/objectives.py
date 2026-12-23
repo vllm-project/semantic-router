@@ -3,7 +3,7 @@
 import math
 
 from recipe_lab.core.loop_evidence import check, is_number
-from recipe_lab.evidence import execution_usage
+from recipe_lab.evidence import execution_usage, transport_review
 
 QUALITY = "resolved"
 SUBMITTED = "submitted"
@@ -197,7 +197,9 @@ def _values(reference, candidate, left, right, rule, strong):
     return value(reference), value(candidate)
 
 
-def assess(goal, reference, candidate, strong, *, same_policy=False):
+def assess(
+    goal, reference, candidate, strong, *, same_policy=False, fixed_baseline=None
+):
     """Compare identical task-repeat cells, including invalid attempts in resource metrics."""
 
     def cells(rows):
@@ -224,9 +226,14 @@ def assess(goal, reference, candidate, strong, *, same_policy=False):
             "status": "insufficient_evidence",
             "reason": "attempts without a paired valid result",
         }
-    if any(
-        left[k].get("controls_sha256") != right[k].get("controls_sha256") for k in keys
-    ):
+    if fixed_baseline is not None and "transport_review" in fixed_baseline:
+        comparable = transport_review.matches(fixed_baseline, reference, candidate)
+    else:
+        comparable = all(
+            left[k].get("controls_sha256") == right[k].get("controls_sha256")
+            for k in keys
+        )
+    if not comparable:
         return {
             "status": "insufficient_evidence",
             "reason": "different task or execution controls",
