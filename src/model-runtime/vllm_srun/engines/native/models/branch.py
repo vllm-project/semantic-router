@@ -112,6 +112,38 @@ class Context:
         return sum(t.numel() * t.element_size() for t in held if t is not None)
 
 
+# A state run longer than this many rows convolves in chunks. The vendor conv1d
+# picks a slow tiling for a run of ~32k rows: measured on Ascend 910_9362, one
+# 8,192-channel run takes 0.49 ms at 16k rows, 6.33 ms at 32k and 1.86 ms at
+# 64k, so 16k chunks keep the fast tiling at every length.
+CONV_CHUNK_ROWS = 16384
+
+
+def _convolve_run(
+    conv: Callable[[torch.Tensor], torch.Tensor], run: torch.Tensor, window: int
+) -> torch.Tensor:
+    """``conv`` (causal, left padding ``window - 1``) over one ``[1, T, C]`` run, in chunks.
+
+    The first chunk is the run's head: the convolution's own left padding gives
+    it the zeros before row 0. Each later chunk carries the ``window - 1`` rows
+    in front of it, so its rows read the same inputs they read in a whole-run
+    call; its own first ``window - 1`` outputs only serve that lead and are dropped.
+    """
+    length = run.shape[1]
+    if length <= CONV_CHUNK_ROWS:
+        return conv(run.transpose(1, 2)).transpose(1, 2)
+    lead = window - 1
+    # The chunks stay in the convolution's ``[1, C, T]`` layout and join along
+    # their last dim: a transposed join copies strided, which costs more than
+    # the convolution it splits.
+    parts: list[torch.Tensor] = [conv(run[:, :CONV_CHUNK_ROWS].transpose(1, 2))]
+    for start in range(CONV_CHUNK_ROWS, length, CONV_CHUNK_ROWS):
+        stop = min(start + CONV_CHUNK_ROWS, length)
+        piece = run[:, start - lead : stop].transpose(1, 2)
+        parts.append(conv(piece)[:, :, lead : lead + stop - start])
+    return torch.cat(parts, dim=2).transpose(1, 2)
+
+
 class Branches:
     """A batch of state-once requests packed in one row: every state, then every block grouped by its state.
 
@@ -270,7 +302,7 @@ class Branches:
         for index in range(len(self.states)):
             begin = self.cu_states_host[index]
             end = self.cu_states_host[index + 1]
-            parts.append(conv(x[:, begin:end].transpose(1, 2)).transpose(1, 2))
+            parts.append(_convolve_run(conv, x[:, begin:end], window))
         parts.append(conv(x[:, source].transpose(1, 2)).transpose(1, 2)[:, real])
         return parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
 

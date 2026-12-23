@@ -294,6 +294,30 @@ def test_the_branched_convolution_matches_the_gapped_layout():
         assert int(source.max()) < total and int(real.max()) < len(source)
 
 
+def test_a_long_state_run_convolves_in_chunks_with_the_whole_run_result(monkeypatch):
+    """A state run longer than the chunk keeps the whole run's values, leads included."""
+    from vllm_srun.engines.native.models import branch as branch_module
+
+    monkeypatch.setattr(branch_module, "CONV_CHUNK_ROWS", 4)
+    torch.manual_seed(4)
+    states, blocks, owners = [11], [3], [0]
+    total = sum(states) + sum(blocks)
+    channels, window = 5, 4
+    x = torch.randn(1, total, channels)
+    weight, bias = torch.randn(channels, window), torch.randn(channels)
+
+    def conv(value):
+        return causal_conv1d_ref(value, weight, bias)
+
+    for layout in LAYOUTS:
+        branches = Branches(states, blocks, owners, layout, torch.device("cpu"))
+        gapped = branches.gapped(x, window)
+        want = branches.ungapped(conv(gapped.transpose(1, 2)).transpose(1, 2), window)
+        got = branches.convolved(x, window, conv)
+        assert got.shape == want.shape == (1, total, channels)
+        assert torch.allclose(got, want, atol=1e-6)
+
+
 def test_a_state_shorter_than_the_window_keeps_its_zero_leads():
     torch.manual_seed(3)
     states, blocks, owners = [2, 5], [1, 3], [0, 1]

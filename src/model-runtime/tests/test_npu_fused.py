@@ -296,3 +296,128 @@ def test_fused_attention_wrapper_keeps_causal_calls_on_the_reference(
     )
     torch.testing.assert_close(got, expected, atol=1e-5, rtol=1e-5)
     assert calls == []
+
+
+def fake_rms_norm(x: torch.Tensor, gamma: torch.Tensor, eps: float):
+    """The op's documented algebra, in eager ops: ``gamma * x * rsqrt(mean(x ** 2) + eps)``."""
+    row = x.float()
+    norm = row * torch.rsqrt(row.pow(2).mean(-1, keepdim=True) + eps)
+    return (norm * gamma.float()).to(x.dtype), None
+
+
+def test_rms_norm_slot_passes_an_ones_gamma_and_the_epsilon():
+    """The slot normalizes only (the modules scale afterwards), so its gamma is ones."""
+    calls = []
+
+    def recording_rms_norm(x, gamma, eps):
+        calls.append((x, gamma, eps))
+        return fake_rms_norm(x, gamma, eps)
+
+    module = SimpleNamespace(npu_rms_norm=recording_rms_norm)
+    x = torch.randn(7, 2560, dtype=torch.bfloat16)
+    out = npu_fused._fused_rms_norm(module, x, 1e-6)
+    assert out.dtype == torch.bfloat16
+    assert out.shape == x.shape
+    ((_, gamma, eps),) = calls
+    assert eps == 1e-6
+    assert gamma.shape == (2560,)
+    assert bool(torch.all(gamma == 1))
+
+
+def test_rms_norm_slot_reuses_the_ones_gamma_per_width_and_dtype(monkeypatch):
+    """The ones gamma is cached, so a layer's norms do not rebuild it."""
+    monkeypatch.setattr(npu_fused, "_ONES", {})
+    module = SimpleNamespace(npu_rms_norm=fake_rms_norm)
+    x = torch.randn(3, 128, dtype=torch.bfloat16)
+    npu_fused._fused_rms_norm(module, x, 1e-6)
+    first = npu_fused._ONES[(str(x.device), x.dtype, 128)]
+    npu_fused._fused_rms_norm(module, x, 1e-6)
+    assert npu_fused._ONES[(str(x.device), x.dtype, 128)] is first
+
+
+def test_rms_norm_slot_runs_the_reference_off_the_npu(fake_torch_npu):
+    """Off the NPU the slot is the reference, exactly, and the op is never called."""
+    torch.manual_seed(0)
+    x = torch.randn(5, 2560, dtype=torch.bfloat16)
+    got = npu_fused.rms_norm(x, 1e-6)
+    assert torch.equal(got, npu_fused.rms_norm_ref(x, 1e-6))
+
+
+def test_rms_norm_slot_guard_needs_an_npu_aligned_row():
+    """The guard admits an aligned row on the NPU only."""
+
+    def stub(dtype=torch.bfloat16, width=2560):
+        return SimpleNamespace(
+            device=SimpleNamespace(type="npu"),
+            dtype=dtype,
+            shape=(1, 1, width),
+        )
+
+    module = SimpleNamespace()
+    assert npu_fused._usable(module, stub())
+    assert not npu_fused._usable(None, stub())
+    assert not npu_fused._usable(module, stub(dtype=torch.float32))
+    assert not npu_fused._usable(module, stub(width=12))
+    assert not npu_fused._usable(
+        module,
+        SimpleNamespace(
+            device=SimpleNamespace(type="cpu"),
+            dtype=torch.bfloat16,
+            shape=(1, 2560),
+        ),
+    )
+
+
+def test_rms_norm_slot_contiguizes_a_strided_view(monkeypatch):
+    """A packed-projection slice (q's half of query/gate) is made contiguous for the op."""
+    seen = []
+
+    def recording(x, gamma, eps):
+        seen.append(x)
+        return x, None
+
+    monkeypatch.setattr(
+        npu_fused, "_torch_npu", lambda: SimpleNamespace(npu_rms_norm=recording)
+    )
+    monkeypatch.setattr(npu_fused, "_usable", lambda module, x: True)
+    packed = torch.randn(4, 8, dtype=torch.bfloat16)
+    query = torch.chunk(packed, 2, dim=-1)[0]
+    assert not query.is_contiguous()
+    npu_fused.rms_norm(query, 1e-6)
+    assert seen[0].is_contiguous()
+    assert seen[0].shape == query.shape
+
+
+def test_the_approximate_slot_needs_a_measured_soc_and_the_opt_in(monkeypatch):
+    """The fused RMSNorm registers approximate only where measured and explicitly opted in."""
+    monkeypatch.setitem(
+        sys.modules,
+        "torch_npu",
+        SimpleNamespace(npu_rms_norm=fake_rms_norm, __version__="2.10.0.test"),
+    )
+    monkeypatch.delenv("NPU_FUSED_APPROXIMATE", raising=False)
+    monkeypatch.setattr(
+        npu_fused, "MEASURED_APPROXIMATE_SLOTS", frozenset({"ascend910_93"})
+    )
+    assert npu_fused.approximate("ascend910_93") == {}
+    monkeypatch.setenv("NPU_FUSED_APPROXIMATE", "1")
+    assert set(npu_fused.approximate("ascend910_93")) == {"rms_norm"}
+    assert npu_fused.approximate("ascend910b") == {}
+
+
+def test_the_approximate_slot_stays_reference_without_its_consent(monkeypatch):
+    """Registered approximate, the slot selects only for a family that consents to it."""
+    monkeypatch.setitem(
+        sys.modules,
+        "torch_npu",
+        SimpleNamespace(npu_rms_norm=fake_rms_norm, __version__="2.10.0.test"),
+    )
+    monkeypatch.setenv("NPU_FUSED_APPROXIMATE", "1")
+    monkeypatch.setattr(
+        npu_fused, "MEASURED_APPROXIMATE_SLOTS", frozenset({"ascend910_93"})
+    )
+    accelerator = NPUAccelerator()
+    kernels = accelerator.kernels(SimpleNamespace(label="npu:7", name="Ascend910_9362"))
+    assert kernels.select("rms_norm").source == "torch-reference"
+    kernels.consent(True)
+    assert kernels.select("rms_norm").source == "torch-npu-fused"
