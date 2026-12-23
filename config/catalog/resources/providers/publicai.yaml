@@ -1,3 +1,6 @@
+# Public AI requires a User-Agent header on every request. The Router forwards
+# the caller's User-Agent; callers that send none can set one per backend under
+# backend_refs[].headers (for example, User-Agent: my-app/1.0).
 id: publicai
 display_name: Public AI
 description: Public and sovereign open models through the Public AI API.
