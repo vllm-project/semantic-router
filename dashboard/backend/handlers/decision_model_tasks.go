@@ -42,7 +42,8 @@ func DecisionTaskCatalogHandler(configPath, upstream string, providers ...router
 			decisionModelError(w, 503, "configuration_unavailable", "The saved task configuration is unavailable")
 			return
 		}
-		cfg, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(data)
+		readable, _ := readableRouterConfig(data)
+		cfg, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(readable)
 		if err != nil {
 			decisionModelError(w, 503, "configuration_unavailable", "The saved task configuration could not be read")
 			return

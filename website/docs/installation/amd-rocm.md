@@ -11,8 +11,8 @@ then connects it to the local Router stack. To also run the Vela routing
 models on AMD, use the [Vela AMD recipe](#run-vela-routing-models-on-amd)
 below.
 
-The example uses one checkpoint behind several served-model aliases so the
-maintained `balance` recipe can exercise its routing lanes. That is useful for
+The example uses one checkpoint behind several served-model aliases so a
+routing recipe can exercise its levels. That is useful for
 functional evaluation, but it does not turn one checkpoint into several models.
 In production, bind each logical provider to a backend with the capabilities,
 capacity, and operating cost declared by the recipe.
@@ -120,7 +120,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
   -d '{
     "model": "qwen/qwen3.5-rocm",
     "messages": [{"role": "user", "content": "Reply with: ready"}],
-    "max_tokens": 16
+    "max_tokens": 256
   }'
 ```
 
@@ -134,7 +134,7 @@ install only the CLI, without starting the stack:
 
 ```bash
 curl -fsSL https://vllm-sr.ai/install.sh | \
-  bash -s -- --mode cli --runtime skip --no-launch
+  bash -s -- --channel dev --mode cli --runtime skip --no-launch
 ```
 
 For a simple one-model deployment, start the stack. Use `--platform cpu` to
@@ -150,22 +150,21 @@ Then open the Dashboard at `http://localhost:8700`, connect a model with
 provider vLLM, the served model name and the address `vllm:8000`, and activate
 the generated config.
 
-To evaluate the maintained balance recipe, download it into the current
-workspace instead of relying on a repository-relative path:
+To evaluate a routing recipe on AMD, write its configuration with its GPU
+decision model on ROCm, bind its models to your backend, and serve it:
 
 ```bash
-curl --fail --location \
-  --output balance.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml
-
-vllm-sr config validate --config balance.yaml
-vllm-sr serve --config balance.yaml
+vllm-sr recipe export software-engineering --platform rocm --output config.yaml
+vllm-sr config validate --config config.yaml
+vllm-sr serve --platform rocm --config config.yaml
 ```
 
-The balance recipe expects the five aliases exposed by the example backend.
-Read its [Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/README.md)
-for intended use, routing behavior, data handling, and limitations. Fork the
-configuration before replacing aliases, thresholds, prices, or provider roles.
+The exported file names its recommendation style's models; change the models
+it binds to the names your backend serves before serving it. Or start the
+recipe with `vllm-sr serve --recipe software-engineering --platform rocm` and
+connect your backend in the Dashboard's recipe setup. Read its
+[Model Card](https://github.com/vllm-project/semantic-router/blob/main/recipes/routing/software-engineering/README.md)
+for intended use, routing behavior, and limitations.
 
 ## Verify the routed path
 
@@ -198,21 +197,20 @@ Every model checks its answers against references verified on that stack
 when it loads; see
 [Choose a model](../model-runtime/get-started/choose-a-model.md#hardware).
 
-The [Vela AMD Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)
-and complete config place the decision model and the embedding model on `rocm:0`. Connect an existing
-OpenAI-compatible backend served with `--served-model-name vela-default`. The
-config expects `http://vllm:8000`; attach that backend to `vllm-sr-network`
-with network alias `vllm`, or edit the endpoint. Verify a direct request using
-that name before routing. Reserve enough memory and compute for the Router
+A routing recipe exported or served with `--platform rocm` places its decision
+model on `rocm:0`: the recipe's GPU default. Bind its models to an existing
+OpenAI-compatible backend, for example one attached to `vllm-sr-network` with
+network alias `vllm` at `http://vllm:8000`, and verify a direct request to each
+served name before routing. Reserve enough memory and compute for the Router
 alongside the generation backend; use `VLLM_SR_AMD_ROUTER_VISIBLE_DEVICES` when
 selecting a Router GPU. The deployment's device index `0` refers to its visible
-GPU.
+GPU. The [Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/vela-amd/README.md)
+of v0.5 placed the Vela decision and embedding models on the GPU the same way.
 
 ```bash
-curl --fail --location --output vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
-vllm-sr config validate --config vela-amd.yaml
-vllm-sr serve --platform rocm --config vela-amd.yaml
+vllm-sr recipe export software-engineering --platform rocm --output config.yaml
+vllm-sr config validate --config config.yaml
+vllm-sr serve --platform rocm --config config.yaml
 ```
 
 The platform flag selects the image and device access. Each deployment's
@@ -228,13 +226,14 @@ Once `/ready` succeeds, inspect the real signals and their timings:
 curl --fail http://localhost:8080/ready
 curl --fail 'http://localhost:8080/api/v1/routing/preview?trace=true' \
   -H 'Content-Type: application/json' \
-  -d '{"model":"vela-auto","text":"Debug this Python program and fix its error."}' \
+  -d '{"model":"vllm-sr/software-engineering","text":"Debug this Python program and fix its error."}' \
   | jq '{decision_result, signal_confidences, signal_values, signal_errors, metrics, eval_trace}'
 ```
 
-Preview does not execute retrieval or generation. Follow the recipe and the
+Preview does not execute retrieval or generation. Follow the
 [RAG sources](../tutorials/plugin/context.md#rag-sources) guide to index
-documents and test RAG through a real chat request using `vela-auto`.
+documents and test RAG through a real chat request using the recipe's model
+name.
 
 ### Longer inputs
 
@@ -264,12 +263,43 @@ onnx/model_rocm_32k.onnx`) and MIGraphX compilation caches here.
 `vllm-sr config migrate` removes those settings; see
 [Migrate from the native bindings](../model-runtime/deploy/migrate.md).
 
+### Reduce allocator fragmentation for long Decision 3.0 inputs
+
+For a standalone [d3-ultra model runtime](../model-runtime/supported-models/decision-3/d3-ultra.md)
+on PyTorch 2.12 with ROCm 7.2, opt in to expandable allocator segments before
+starting the model runtime:
+
+```bash
+PYTORCH_HIP_ALLOC_CONF=expandable_segments:True \
+  vllm-srun serve vllm-sr/d3-ultra --device rocm:0 --port 8100
+```
+
+When running in a container, pass the variable to the container that runs
+`vllm-srun`. Expandable segments let the PyTorch caching allocator grow a
+segment by mapping physical GPU memory as needed. This can reduce the
+amount of VRAM held in gaps between live allocations.
+See the [PyTorch 2.12 ROCm notes](https://pytorch.org/blog/pytorch-2-12-release-blog/).
+
+A single AMD Instinct MI300X running BF16 d3-ultra at 130,962 input tokens
+gave these medians across three sequential requests after one warmup per
+setting:
+
+| Allocator setting | PyTorch allocated peak | PyTorch reserved peak | Device VRAM sampled peak |
+| --- | ---: | ---: | ---: |
+| Default | 73.89 GiB | 86.65 GiB | 88.37 GiB |
+| Expandable segments | 73.88 GiB | 75.25 GiB | 77.17 GiB |
+
+The measurement sampled the device's VRAM usage approximately every 20 ms
+and recorded PyTorch allocator peaks separately. Choice labels and scores
+matched for all three inputs. Size deployments using the peaks measured with
+their own model precision, input lengths, and concurrency.
+
 ## Compare with the 98x paper setup
 
 The [98x routing paper](https://arxiv.org/abs/2603.12646) benchmarks one
 classifier and prompt-compression setup on an AMD Instinct MI300X. The
-maintained [Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)
-and the reference [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml)
+[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/vela-amd/README.md)
+of v0.5, the routing recipes and the reference [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml)
 use different settings, so the paper's latency and memory figures describe that
 benchmark rather than these configurations.
 

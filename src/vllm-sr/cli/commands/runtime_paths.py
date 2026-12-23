@@ -66,6 +66,35 @@ def _shared_with_dashboard(info: os.stat_result) -> bool:
     )
 
 
+def _chmod_directory_without_following(
+    directory: Path, mode: int, expected: os.stat_result
+) -> os.stat_result:
+    """Set a directory's mode through a descriptor that never follows symlinks.
+
+    ``os.chmod(..., follow_symlinks=False)`` relies on glibc >= 2.32 emulating
+    ``fchmodat(AT_SYMLINK_NOFOLLOW)`` and raises ``NotImplementedError`` on older
+    glibc. Opening with ``O_NOFOLLOW`` and calling ``fchmod`` works everywhere
+    and changes exactly the inode that was inspected. The pathname is checked
+    again afterwards, while the descriptor still pins the inode, so a path
+    swapped during ``fchmod`` is refused instead of returned as secured.
+    """
+
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(directory, flags)
+    try:
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino):
+            raise OSError(errno.ESTALE, "directory changed while hardening", directory)
+        os.fchmod(fd, mode)
+        secured = os.fstat(fd)
+        current = os.lstat(directory)
+        if (current.st_dev, current.st_ino) != (secured.st_dev, secured.st_ino):
+            raise OSError(errno.ESTALE, "directory changed while hardening", directory)
+        return secured
+    finally:
+        os.close(fd)
+
+
 def _create_or_harden_private_directory(
     directory: Path, *, parents: bool = False
 ) -> Path:
@@ -109,12 +138,13 @@ def _create_or_harden_private_directory(
         return directory
     if stat.S_IMODE(info.st_mode) != _PRIVATE_DIRECTORY_MODE:
         try:
-            os.chmod(directory, _PRIVATE_DIRECTORY_MODE, follow_symlinks=False)
+            secured_info = _chmod_directory_without_following(
+                directory, _PRIVATE_DIRECTORY_MODE, info
+            )
         except (NotImplementedError, OSError) as error:
             raise ValueError(
                 f"Runtime state directory permissions cannot be secured: {directory}"
             ) from error
-        secured_info = directory.lstat()
         if (
             not stat.S_ISDIR(secured_info.st_mode)
             or secured_info.st_uid != current_user_id
@@ -675,6 +705,115 @@ def _same_document(first: bytes, second: bytes) -> bool:
         return parsed is not None and parsed == yaml.safe_load(second)
     except yaml.YAMLError:
         return False
+
+
+def pending_restart_path(runtime_config_path: Path) -> Path:
+    """Where a change waits for the restart the running Router asked for.
+
+    The Router reloads its runtime config whenever that file changes, and a
+    reload does not run the checks that asked for the restart. Beside it, in a
+    JSON file no stack's runtime config can be named, the change stays
+    inactive.
+    """
+
+    return runtime_config_path.with_suffix(".pending-restart.json")
+
+
+def stage_pending_restart(
+    source_config_path: Path,
+    effective_data: bytes,
+    *,
+    state_root_dir: str | Path | None = None,
+    stack_name: str | None = None,
+    expected_source: ConfigSourceRevision | None = None,
+) -> Path:
+    """Stage the document the next ``serve`` makes active.
+
+    It is saved with the digest of the source it came from. ``expected_source``
+    refuses a source that changed since the apply planned it.
+    """
+
+    source_config_path = source_config_path.expanduser().absolute()
+    source_data = read_config_source(source_config_path, expected_source)
+    document = {
+        "source_digest": _digest_bytes(source_data),
+        "config": effective_data.decode("utf-8"),
+    }
+    staged = pending_restart_path(
+        _runtime_config_output_path(
+            source_config_path, state_root_dir=state_root_dir, stack_name=stack_name
+        )
+    )
+    return write_private_state_bytes(
+        staged, (json.dumps(document, sort_keys=True) + "\n").encode("utf-8")
+    )
+
+
+def _load_pending_restart(path: Path) -> dict[str, str] | None:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if (
+        not isinstance(document, dict)
+        or set(document) != {"source_digest", "config"}
+        or not all(isinstance(value, str) for value in document.values())
+        or not _SHA256_PATTERN.fullmatch(document["source_digest"])
+    ):
+        return None
+    return document
+
+
+def promote_pending_restart(
+    source_config_path: Path,
+    expected_sha256: str | None,
+    *,
+    state_root_dir: str | Path | None = None,
+    stack_name: str | None = None,
+    before_replace: Callable[[bytes], None],
+) -> bool:
+    """Make the staged document active, if it is still what the restart is for.
+
+    *expected_sha256* is the digest the pending activation recorded for it.
+    Returns whether the source changed after the apply, so that the source
+    replaces the active document instead. The caller removes the staged file
+    once the active document holds the change, so a serve that fails before
+    then promotes it again; after it, the pending activation waits for
+    readiness instead.
+    """
+
+    source_config_path = source_config_path.expanduser().absolute()
+    staged = pending_restart_path(
+        _runtime_config_output_path(
+            source_config_path, state_root_dir=state_root_dir, stack_name=stack_name
+        )
+    )
+    if staged.is_symlink() or not staged.is_file():
+        return False
+    stage = _load_pending_restart(staged)
+    data = stage["config"].encode("utf-8") if stage else b""
+    if stage is None or expected_sha256 != hashlib.sha256(data).hexdigest():
+        log.warning(
+            "Dropping %s: no pending activation is waiting for the change "
+            "`vllm-sr config apply` saved there",
+            staged,
+        )
+        return False
+    if stage["source_digest"] != _digest_bytes(source_config_path.read_bytes()):
+        log.info(
+            "The source config changed after `vllm-sr config apply` saved a "
+            "change for this restart; serving the source instead"
+        )
+        return True
+    materialize_runtime_config(
+        source_config_path,
+        data,
+        state_root_dir=state_root_dir,
+        stack_name=stack_name,
+        replace_active=True,
+        before_replace=lambda: before_replace(data),
+    )
+    return False
 
 
 def _write_runtime_config(source_config_path: Path, config: dict[str, object]) -> Path:

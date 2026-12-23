@@ -1,7 +1,7 @@
 ---
 title: "d3-flash"
 sidebar_label: "d3-flash"
-sidebar_position: 6
+sidebar_position: 7
 description: "A 9B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-flash."
 custom_edit_url: null
 ---
@@ -66,6 +66,7 @@ references recorded for:
 - CPU (`cpu@bfloat16`)
 - x86-64 CPU with AVX2 (BF16 emulated) (`cpu:x86_64:avx2:bf16_emulated@bfloat16`)
 - AMD x86-64 CPU with AVX-512 BF16 (`cpu:x86_64:avx512:bf16_native:amd@bfloat16`)
+- AMD x86-64 CPU with AVX-512 BF16, with zentorch's linear (`cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16`)
 
 At `--dtype auto`, an AMD x86-64 CPU with AVX-512 BF16 also computes
 in BF16 and compares them with its own BF16 reference.

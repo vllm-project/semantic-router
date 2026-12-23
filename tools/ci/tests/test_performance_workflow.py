@@ -141,6 +141,47 @@ class PerformanceWorkflowTests(unittest.TestCase):
                 self.assertNotIn("no allocation regressions beyond thresholds", summary)
                 self.assertNotIn("measurements completed", summary)
 
+    def test_group_progress_is_diagnostic_and_not_gate_evidence(self) -> None:
+        progress = next(
+            step
+            for step in self.steps
+            if step.get("with", {})
+            .get("name", "")
+            .startswith("performance-base-progress-")
+        )
+        self.assertEqual(progress["if"], "always() && !cancelled()")
+        self.assertEqual(progress["with"]["if-no-files-found"], "warn")
+        self.assertIn("reports/model-baseline-progress/", progress["with"]["path"])
+        current = self.by_id["bench"]["env"]["PERF_PROGRESS_DIR"]
+        self.assertIn("reports/current-progress", current)
+        current_upload = next(
+            step
+            for step in self.steps
+            if step.get("with", {})
+            .get("name", "")
+            .startswith("performance-current-progress-")
+        )
+        self.assertEqual(current_upload["if"], "always() && !cancelled()")
+        self.assertEqual(current_upload["with"]["if-no-files-found"], "warn")
+        self.assertIn("reports/current-progress/", current_upload["with"]["path"])
+        self.assertEqual(
+            self.steps.index(current_upload), self.steps.index(self.by_id["bench"]) + 1
+        )
+        final = next(
+            step
+            for step in self.steps
+            if step.get("with", {}).get("name", "").startswith("performance-results-")
+        )
+        self.assertEqual(final["if"], "always()")
+        self.assertIn("reports/", final["with"]["path"])
+        evidence = next(
+            step
+            for step in self.steps
+            if "tools/ci/workflow_evidence.py" in step.get("run", "")
+        )
+        self.assertNotIn("progress.jsonl", evidence["run"])
+        self.assertNotIn("model-baseline-progress", evidence["run"])
+
     def test_advisory_comparison_keeps_inventory_and_model_baseline(self) -> None:
         self.assertEqual(self.by_id["looper"]["if"], "${{ always() && !cancelled() }}")
         comparison = self.by_id["comparison"]["run"]

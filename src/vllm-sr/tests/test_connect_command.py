@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -13,6 +14,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import click
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -180,11 +182,41 @@ def pi_home(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def router_answers(monkeypatch):
+    """A Router answers at every configuration's listener, so connect starts none;
+    the tests of starting one say otherwise."""
+    monkeypatch.setattr(
+        importlib.import_module("cli.commands.connect"), "_answers", lambda _: True
+    )
+
+
+@pytest.fixture(autouse=True)
 def state_home(tmp_path_factory, monkeypatch):
     """The CLI's state directory, where --launch records its sessions."""
     state = tmp_path_factory.mktemp("state")
     monkeypatch.setenv("XDG_STATE_HOME", str(state))
     return state
+
+
+@pytest.fixture(autouse=True)
+def no_installed_harness(monkeypatch):
+    """A PATH without the directories that hold a claude or codex, as CI has none:
+    connect runs `codex debug models` and the checks start the harness they find,
+    which on a developer's machine is their own. A test that needs one puts a
+    recording stand-in on PATH (harness_bin, checked_harness)."""
+    kept = [
+        directory
+        for directory in os.environ.get("PATH", "").split(os.pathsep)
+        if not any(
+            os.path.isfile(os.path.join(directory, name))
+            for name in ("claude", "codex")
+        )
+    ]
+    monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
+def test_a_developers_own_harness_is_out_of_reach():
+    assert shutil.which("codex") is None and shutil.which("claude") is None
 
 
 @pytest.fixture
@@ -229,6 +261,9 @@ def gateway():
                 self.wfile.write(json.dumps(reply or {"error": "not_found"}).encode())
                 return
             for event in reply or [{"type": "error"}]:
+                if isinstance(event, str):  # an event framed by the test itself
+                    self.wfile.write(event.encode())
+                    continue
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -445,6 +480,10 @@ def test_undo_does_not_recreate_a_file_deleted_since(tmp_path):
     assert not path.exists()
 
 
+# Somewhere to send a model's calls: connect refuses a decision whose models have
+# none, as a recipe's recommended models have none until they are bound.
+SERVED = [{"name": "served", "provider": "vllm", "endpoint": "backend:8000"}]
+
 # the fallback the router check asks for, with room for a long agent call
 AGENT_FALLBACK = {
     "enabled": True,
@@ -463,7 +502,7 @@ def _router(
 ):
     """A configuration with one decision; reliable gives it what the reliability
     findings ask for: fallback to a second model, and no total timeout."""
-    model = {"name": "m"}
+    model = {"name": "m", "backend_refs": SERVED}
     if api_format:
         model["api_format"] = api_format
     models = [model]
@@ -507,6 +546,63 @@ def test_codex_findings_cover_only_the_models_the_entrypoint_reaches():
     assert not signature("vllm-sr/chat")
 
 
+def test_router_check_reads_the_connected_entrypoints_own_losses():
+    session = {
+        "enabled": True,
+        "adaptation": {"enabled": False},
+        "protection": {"enabled": True, "scope": "session"},
+    }
+    doc = _router(["tools.defer_loading"], session)
+    doc["recipes"][0]["name"] = "default"
+    doc["entrypoints"] = [
+        {"model_names": ["vllm-sr/claude-code"], "recipe": "default", "default": True},
+        {
+            "model_names": ["vllm-sr/codex"],
+            "recipe": "default",
+            "allow_lossy_translation": [],
+        },
+    ]
+
+    def needs(model):
+        return rc.check_router_config(doc, "claude-code", model)
+
+    # an entrypoint without a list takes the global one
+    assert needs("vllm-sr/claude-code") == []
+    # its own list replaces the global one, and the advice names the entrypoint
+    (finding,) = needs("vllm-sr/codex")
+    assert finding.need.startswith("tools.defer_loading")
+    assert finding.snippet == (
+        "entrypoints:\n  - model_names: [vllm-sr/codex]\n"
+        "    allow_lossy_translation: [tools.defer_loading]"
+    )
+    doc["entrypoints"][1]["allow_lossy_translation"] = ["tools.defer_loading"]
+    doc["global"]["router"]["allow_lossy_translation"] = []
+    assert needs("vllm-sr/codex") == []
+    (finding,) = needs("vllm-sr/claude-code")
+    assert finding.snippet.startswith("global:")
+
+
+def test_codex_findings_name_only_the_entrypoints_own_decisions():
+    doc = _router()
+    doc["providers"]["models"].append({"name": "c", "api_format": "openai"})
+    doc["recipes"] = [
+        {"name": "agent", "decisions": [{"name": "d", "modelRefs": [{"model": "m"}]}]},
+        {
+            "name": "chat",
+            "decisions": [{"name": "e", "modelRefs": [{"model": "c"}, {"model": "m"}]}],
+        },
+    ]
+    doc["entrypoints"] = [
+        {"model_names": ["vllm-sr/auto"], "recipe": "agent", "default": True},
+        {"model_names": ["vllm-sr/chat"], "recipe": "chat"},
+    ]
+    # m is reachable from vllm-sr/chat, but decision d belongs to another recipe
+    found = " ".join(
+        f.need for f in rc.check_router_config(doc, "codex", "vllm-sr/chat")
+    )
+    assert "decision e" in found and "decision d" not in found
+
+
 def test_a_preview_cuts_a_long_line_short():
     shown = hc.hide_secrets('{"base_instructions": "' + "x" * 5000 + '"}\n')
     assert shown.endswith("... (4,865 more characters)\n")
@@ -516,6 +612,7 @@ def test_a_preview_cuts_a_long_line_short():
 def _learning(headers, enabled=True):
     return {
         "enabled": enabled,
+        "adaptation": {"enabled": False},
         "protection": {
             "enabled": True,
             "scope": "session",
@@ -525,7 +622,11 @@ def _learning(headers, enabled=True):
 
 
 def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
-    session = {"enabled": True, "protection": {"enabled": True, "scope": "session"}}
+    session = {
+        "enabled": True,
+        "adaptation": {"enabled": False},
+        "protection": {"enabled": True, "scope": "session"},
+    }
     max_tokens = [
         {"type": "request_params", "configuration": {"default_max_tokens": 32000}}
     ]
@@ -536,9 +637,24 @@ def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
     codex = _router(["reasoning.signature"], session, plugins=max_tokens)
     assert rc.check_router_config(codex, "codex") == []
     assert rc.check_router_config(_router(["reasoning.signature"], session), "pi") == []
+    # protection per conversation, as the recipes run it, holds each session's too
+    conversation = {
+        **session,
+        "protection": {
+            "enabled": True,
+            "scope": "conversation",
+            "identity": {"synthesize": "conversation_start"},
+        },
+    }
+    assert (
+        rc.check_router_config(
+            _router(["tools.defer_loading"], conversation), "claude-code"
+        )
+        == []
+    )
     # without protection, the advice turns it on and names no identity headers
     (finding,) = rc.check_router_config(_router(["tools.defer_loading"]), "claude-code")
-    assert "scope: session" in finding.snippet and "identity" not in finding.snippet
+    assert "scope: conversation" in finding.snippet and "headers" not in finding.snippet
     # identity headers that name others replace the defaults, so the advice names
     # the harness's own
     other = _router(["tools.defer_loading"], _learning({"agent": "x-agent-id"}))
@@ -549,6 +665,23 @@ def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
     narrowed["global"]["router"]["headers"] = {"session_id_headers": ["x-session-id"]}
     (finding,) = rc.check_router_config(narrowed, "claude-code")
     assert "session: x-claude-code-session-id" in finding.snippet
+
+
+def test_router_check_asks_to_set_adaptation_either_way():
+    learning = _learning(rc.CLAUDE_HEADERS)
+    learning.pop("adaptation")
+    doc = _router(["tools.defer_loading"], learning)
+    # left out, adaptation is on and samples the decision's models
+    (finding,) = rc.check_router_config(doc, "claude-code")
+    assert finding.need == rc.ADAPTATION_NEED
+    assert finding.snippet.endswith("adaptation:\n        enabled: false")
+    # set either way, the operator chose
+    for enabled in (True, False):
+        learning["adaptation"] = {"enabled": enabled}
+        assert rc.check_router_config(doc, "claude-code") == []
+    # the protection advice already sets it, so following it settles both
+    (finding,) = rc.check_router_config(_router(["tools.defer_loading"]), "claude-code")
+    assert "adaptation:\n        enabled: false" in finding.snippet
 
 
 def test_router_check_for_claude_code():
@@ -649,6 +782,14 @@ def test_probe_checks_a_plain_reply_then_a_streamed_tool_loop(gateway):
     assert [r.ok for r in failed] == [False]
 
 
+def test_probes_mark_themselves_so_no_run_is_listed_for_them():
+    # Router Replay records a request with x-vsr-probe as a check, and a
+    # session of only checks is no run in Insights
+    for harness in ("claude-code", "codex", "pi"):
+        _, headers, _ = rc._probe_target(harness, "m", "http://gw", "tok")
+        assert headers[rc.PROBE_HEADER] == "connect"
+
+
 def test_probe_refuses_a_200_that_is_not_a_reply(gateway):
     url, _, replies = gateway
     replies["/v1/messages"]["plain"] = {}
@@ -731,6 +872,39 @@ def test_probe_reads_chat_completions_for_pi(gateway):
     assert not loop.ok and f"{rc.PROBE_TOKENS}-token output limit" in loop.detail
 
 
+def _split_event(event: dict, newline: str) -> str:
+    """One server-sent event whose data spans two lines, split after the first comma."""
+    head, tail = json.dumps(event, separators=(",", ":")).split(",", 1)
+    return f"data: {head},{newline}data: {tail}{newline}{newline}"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("stage", ["tool", "result"])
+def test_probe_reads_an_event_split_across_data_lines(gateway, stage, newline):
+    url, seen, replies = gateway
+    responses = replies["/v1/responses"]
+    responses[stage] = [_split_event(responses[stage][0], newline)]
+    checks = rc.probe_gateway(url, "codex", "m", "t")
+    assert all(check.ok for check in checks), [check.detail for check in checks]
+    assert checks[1].tested
+    # the plain reply, the tool call and the answer to its result
+    assert len(seen) == 3
+
+
+def test_probe_keeps_separate_events_apart_and_skips_comments(gateway):
+    url, _, replies = gateway
+    started = {"type": "response.created", "response": {"object": "response"}}
+    replies["/v1/responses"]["tool"] = [
+        ": keep-alive\n\n",
+        f"event: response.created\ndata: {json.dumps(started)}\n\n",
+        _split_event(RESPONSES_EVENTS[0], "\n"),
+        "data: [DONE]\n\n",
+    ]
+    checks = rc.probe_gateway(url, "codex", "m", "t")
+    assert all(check.ok for check in checks), [check.detail for check in checks]
+    assert checks[1].tested
+
+
 def test_probe_answers_every_tool_call_and_says_when_none_came(gateway):
     url, seen, replies = gateway
     two = {**RESPONSES_EVENTS[0]["response"]}
@@ -757,7 +931,7 @@ def test_probe_answers_every_tool_call_and_says_when_none_came(gateway):
         }
     ]
     loop = rc.probe_gateway(url, "codex", "m", "t")[1]
-    assert loop.ok and "loop was not tested" in loop.detail
+    assert loop.ok and not loop.tested and "loop was not tested" in loop.detail
 
 
 def test_cli_dry_run_writes_nothing_and_hides_the_key(tmp_path, gateway, monkeypatch):
@@ -794,6 +968,13 @@ def test_claude_code_sends_the_gateway_hint_headers(tmp_path, gateway, monkeypat
     settings.write_text(json.dumps({"env": env}))
     status = CliRunner().invoke(main, ["connect", "status", "--json"])
     assert "CLAUDE_CODE_GATEWAY_HINT_HEADERS" in status.output
+    # a dry run says what --undo would take back and changes nothing
+    written = settings.read_text()
+    result = CliRunner().invoke(main, ["connect", "claude-code", "--undo", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert f"would restore {settings}" in result.output
+    assert "Dry run: nothing was undone." in result.output
+    assert settings.read_text() == written
     assert CliRunner().invoke(main, ["connect", "claude-code", "--undo"]).exit_code == 0
     assert json.loads(settings.read_text()) == {
         "env": {"CLAUDE_CODE_GATEWAY_HINT_HEADERS": "0"}
@@ -868,9 +1049,14 @@ def test_cli_leaves_the_login_to_claude_code_for_a_caller_gateway(
     assert len(seen) == asked
 
 
-def _web_search_config(tmp_path, provider=None):
+def _web_search_config(
+    tmp_path, provider=None, api_format="anthropic", executors=None, **model
+):
     """A Router configuration whose entrypoint reaches a Chat model on vLLM and,
-    with provider, a Messages model on a backend of that provider."""
+    with provider, a model of api_format on a backend of that provider: as a
+    candidate, or, with executors, only as one of those global.router names
+    and the decision's hosted_tool_executors replace when executors is a
+    (global, decision) pair."""
     qwen = {
         "name": "qwen",
         "api_format": "openai",
@@ -882,18 +1068,28 @@ def _web_search_config(tmp_path, provider=None):
     if provider:
         backend = {"name": "c", "provider": provider, "endpoint": "https://gw.test"}
         models.append(
-            {"name": "claude", "api_format": "anthropic", "backend_refs": [backend]}
+            {
+                "name": "searcher",
+                "api_format": api_format,
+                "backend_refs": [backend],
+                **model,
+            }
         )
-        refs.append({"model": "claude"})
+        if executors is None:
+            refs.append({"model": "searcher"})
+    decision = {"name": "all", "modelRefs": refs}
     doc = {
         "providers": {"defaults": {"model": "qwen"}, "models": models},
         "entrypoints": [
             {"model_names": ["vllm-sr/auto"], "recipe": "agent", "default": True}
         ],
-        "recipes": [
-            {"name": "agent", "decisions": [{"name": "all", "modelRefs": refs}]}
-        ],
+        "recipes": [{"name": "agent", "decisions": [decision]}],
     }
+    if executors is not None:
+        global_executors, decision_executors = executors
+        doc["global"] = {"router": {"hosted_tool_executors": global_executors}}
+        if decision_executors is not None:
+            decision["hosted_tool_executors"] = decision_executors
     config = tmp_path / "config.yaml"
     config.write_text(yaml.safe_dump(doc))
     return config
@@ -926,22 +1122,61 @@ def test_claude_code_web_search_is_denied_when_no_backend_runs_it(tmp_path, gate
     assert json.loads(path.read_text()) == mine
 
 
-@pytest.mark.parametrize("provider", ["anthropic", "anthropic-compatible"])
+@pytest.mark.parametrize(
+    "searcher",
+    [
+        {"provider": "anthropic"},
+        {"provider": "anthropic-compatible"},
+        {"provider": "openai", "api_format": "responses"},
+        {
+            "provider": "openai-compatible",
+            "api_format": "responses",
+            "capabilities": ["chat", "tools", "server_tools"],
+        },
+    ],
+)
 def test_claude_code_web_search_stays_when_a_backend_runs_it(
-    tmp_path, gateway, provider
+    tmp_path, gateway, searcher
 ):
-    # one model the entrypoint reaches runs Anthropic's server tools
+    # one model the entrypoint reaches runs Anthropic's server tools, or
+    # OpenAI's hosted web search, which the Router sends WebSearch to
     url, _, _ = gateway
     path = tmp_path / "settings.json"
     mine = {"permissions": {"deny": ["Bash(rm:*)"]}}
     path.write_text(json.dumps(mine))
     env = {"CLAUDE_CONFIG_DIR": str(tmp_path), "VLLM_SR_API_KEY": "sk-test"}
-    config = _web_search_config(tmp_path, provider)
+    config = _web_search_config(tmp_path, **searcher)
     args = ["connect", "claude-code", "--config", str(config), "--base-url", url]
     result = CliRunner().invoke(main, [*args, "--yes"], env=env)
     assert result.exit_code == 0, result.output
     assert "WebSearch" not in result.output
     assert json.loads(path.read_text())["permissions"] == mine["permissions"]
+
+
+@pytest.mark.parametrize(
+    "executors,denied",
+    [
+        ((["searcher"], None), False),
+        ((["qwen", "searcher"], None), False),
+        ((["searcher"], []), True),
+        ((["qwen"], None), True),
+    ],
+)
+def test_claude_code_web_search_follows_the_hosted_tool_executors(
+    tmp_path, gateway, executors, denied
+):
+    # a hosted tool executor that searches answers the WebSearch no candidate
+    # of the decision runs, unless the decision's own list names none
+    url, _, _ = gateway
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"permissions": {"deny": []}}))
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path), "VLLM_SR_API_KEY": "sk-test"}
+    config = _web_search_config(tmp_path, provider="anthropic", executors=executors)
+    args = ["connect", "claude-code", "--config", str(config), "--base-url", url]
+    result = CliRunner().invoke(main, [*args, "--yes"], env=env)
+    assert result.exit_code == 0, result.output
+    deny = json.loads(path.read_text())["permissions"]["deny"]
+    assert ("WebSearch" in deny) is denied, result.output
 
 
 def test_claude_code_web_search_deny_goes_once_a_backend_runs_it(tmp_path, gateway):
@@ -1200,6 +1435,21 @@ def test_cli_takes_the_gateway_from_the_configurations_listener(tmp_path, monkey
     assert f'"ANTHROPIC_BASE_URL": "http://{host}:{port}"' in result.output
 
 
+def test_cli_takes_https_for_a_listener_that_serves_tls(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    (tmp_path / "config.yaml").write_text(
+        "version: v0.5\nlisteners:\n"
+        "  - name: https\n    address: 0.0.0.0\n    port: 8899\n"
+        "    tls: {cert_file: certs/tls.crt, key_file: certs/tls.key}\n"
+    )
+    host, port = chat_client.resolve_listener_host_port("config.yaml")
+    result = CliRunner().invoke(main, ["connect", "claude-code", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert f'"ANTHROPIC_BASE_URL": "https://{host}:{port}"' in result.output
+
+
 def test_vsr_is_pointed_at_the_listeners_system_one(monkeypatch, capsys):
     connect_command = importlib.import_module("cli.commands.connect")
     doc = {
@@ -1324,10 +1574,10 @@ listeners:
 providers:
   defaults: {model: small}
   models:
-    - {name: small, api_format: chat_completions, context_window_size: 32768}
-    - {name: big, api_format: messages, context_window_size: 131072}
-    - {name: card, catalog: qwen/qwen3.8-27b, api_format: messages}
-    - {name: painter, api_format: images, context_window_size: 77}
+    - {name: small, api_format: chat_completions, context_window_size: 32768, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: big, api_format: messages, context_window_size: 131072, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: card, catalog: qwen/qwen3.8-27b, api_format: messages, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
+    - {name: painter, api_format: images, context_window_size: 77, backend_refs: [{name: served, provider: vllm, endpoint: 'backend:8000'}]}
 recipes:
   - name: default
     decisions:
@@ -1387,6 +1637,57 @@ def test_cli_reads_the_context_window_from_the_configuration(tmp_path, monkeypat
     result = CliRunner().invoke(main, ["connect", "codex", "--dry-run"])
     assert "model_context_window" not in result.output
     assert "not set: small, which vllm-sr/auto can reach, states no" in result.output
+
+
+def test_connect_starts_the_router_only_when_nothing_answers(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    (tmp_path / "config.yaml").write_text(ROUTER)
+    answering = []
+    monkeypatch.setattr(
+        importlib.import_module("cli.commands.connect"),
+        "_answers",
+        lambda _: bool(answering),
+    )
+    # whatever listens on the test's port must not answer the probe
+    monkeypatch.setattr(
+        importlib.import_module("cli.commands.connect"), "_probe", lambda *_: None
+    )
+    started = []
+
+    def serve(config, image_pull_policy):
+        started.append((config, image_pull_policy))
+
+    monkeypatch.setattr(
+        importlib.import_module("cli.commands.runtime"),
+        "serve",
+        click.Command(
+            "serve",
+            params=[click.Option(["--config"]), click.Option(["--image-pull-policy"])],
+            callback=serve,
+        ),
+    )
+    args = ["connect", "claude-code", "--no-vsr", "--yes"]
+    result = CliRunner().invoke(main, [*args, "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert (
+        "Router: nothing answers at http://localhost:8899; would start it with"
+        " vllm-sr serve --config config.yaml --image-pull-policy ifnotpresent."
+        in result.output
+    )
+    # --no-serve, and a gateway named by --base-url, never start one
+    for extra in (["--no-serve"], ["--base-url", "http://localhost:8899"]):
+        result = CliRunner().invoke(main, [*args, *extra])
+        assert result.exit_code == 0, result.output
+    assert started == []
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert started == [("config.yaml", "ifnotpresent")]
+    # a Router that answers is left alone
+    answering.append(True)
+    assert CliRunner().invoke(main, ["connect", "codex", "--yes"]).exit_code == 0
+    assert started == [("config.yaml", "ifnotpresent")]
 
 
 def test_a_shell_api_key_stays_off_the_gateway_and_is_never_shown(
@@ -1489,6 +1790,7 @@ def harness_bin(tmp_path, monkeypatch):
             f"json.dump({{'args': args, 'settings': open(given).read() if given else None,"
             " 'catalog': json.load(open(catalog[0])) if catalog else None,"
             f" 'key': os.environ.get('VLLM_SR_API_KEY'), 'cwd': os.getcwd(),"
+            " 'session': os.environ.get('VSR_SESSION_ID'),"
             " 'homes': [os.environ.get('CLAUDE_CONFIG_DIR'), os.environ.get('CODEX_HOME')]"
             f"}}, open({str(record)!r}, 'w'))\n"
             "sys.exit(3)\n"
@@ -1603,6 +1905,8 @@ def test_codex_gets_a_catalog_entry_for_the_gateway_model(
                 **BUNDLED_GPT_55,
                 "slug": "vllm-sr/auto",
                 "display_name": "vllm-sr/auto",
+                "description": "vllm-sr/auto through vLLM Semantic Router, which picks"
+                " the model for each request.",
                 "visibility": "list",
                 "supports_search_tool": False,
                 "apply_patch_tool_type": None,
@@ -1739,13 +2043,15 @@ def test_vsr_sets_up_claude_code_through_its_plugin_command_and_undoes_it(
     assert installs == (
         [] if installed else command._installs("claude", command.VSR_SOURCE)
     )
-    # the gateway routes, so the plugin's router steps aside; the token goes to the credential store
+    # the gateway routes, so the plugin's router steps aside; the token goes to the credential store.
+    # Tool timing goes to the management API, unless the plugin installed is one from before it
     assert claude.inputs == {
         "runtime": "remote",
         "runtimeUrl": url + "/v1/decisions",
         "runtimeModel": "vela3-lite",
         "router": "false",
         "guard": "true",
+        **({} if installed else {"managementUrl": "http://localhost:8080"}),
     }
     assert claude.token == "sk-secret"
     assert "sk-secret" not in (tmp_path / "settings.json").read_text().replace(
@@ -1755,8 +2061,17 @@ def test_vsr_sets_up_claude_code_through_its_plugin_command_and_undoes_it(
         "",
     )
 
-    result = CliRunner().invoke(main, ["connect", "claude-code", "--undo"])
+    # a dry run of --undo names the options --undo restores, and sets none
+    undo = ["connect", "claude-code", "--undo"]
+    result = CliRunner().invoke(main, [*undo, "--dry-run"])
     assert result.exit_code == 0, result.output
+    restored = "vsr@vllm-sr: router, runtime, runtimeModel, runtimeUrl"
+    assert f"would restore {restored}" in result.output
+    assert claude.inputs["runtime"] == "remote"
+
+    result = CliRunner().invoke(main, undo)
+    assert result.exit_code == 0, result.output
+    assert f"restored {restored}" in result.output
     assert claude.inputs["runtime"] == "local-cpu" and claude.inputs["router"] == "true"
     assert claude.inputs["runtimeUrl"] == "http://127.0.0.1:8790/v1/decisions"
 
@@ -1839,6 +2154,9 @@ def test_vsr_points_the_codex_plugin_at_the_listener_and_keeps_its_other_setting
     result = CliRunner().invoke(main, [*args, "--yes"])
     assert result.exit_code == 0, result.output
     assert "the Codex plugin asks vela3-lite" in result.output
+    # Codex runs no hook a person has not trusted, and connect never trusts one
+    trust = importlib.import_module("cli.commands.connect").CODEX_HOOK_TRUST
+    assert trust in result.output
     assert json.loads(held.read_text()) == {
         "guardReview": 0.8,
         "runtimeUrl": url + "/v1/decisions",
@@ -1869,6 +2187,7 @@ def test_a_codex_plugin_that_does_not_install_is_not_reported_as_set_up(
         in result.output
     )
     assert "the Codex plugin asks" not in result.output
+    assert "trust the vSR hooks" not in result.output
     assert ["codex", "plugin", "add", "vsr@vllm-sr"] not in codex.ran
 
 
@@ -2196,6 +2515,10 @@ def test_codex_catalog_exposes_only_gateway_models(model, review):
     assert [e["slug"] for e in entries] == [model, *([review] if review else [])]
     main = entries[0]
     assert main["visibility"] == "list"
+    # a description of its own, not the base entry's
+    assert main["description"] == (
+        f"{model} through vLLM Semantic Router, which picks the model for each request."
+    )
     assert main["supports_search_tool"] is False
     assert main["context_window"] == main["max_context_window"] == 64000
     assert main["supported_reasoning_levels"] == []
@@ -2619,7 +2942,14 @@ def test_check_runs_claude_code_on_the_settings_connect_wrote(
     assert ran["args"][:2] == ["-p", rc_prompt("Bash")]
     # each harness is told the name its own shell tool has
     assert "with your Bash tool," in ran["args"][1]
-    assert ran["args"][ran["args"].index("--settings") + 1] == str(settings)
+    # a copy of the settings connect wrote, gone afterwards, that also marks the
+    # run as a check, so Router Replay lists no run for it; the settings Claude
+    # Code uses from now on carry no such mark
+    checked = json.loads(ran["settings"])
+    assert checked["env"]["ANTHROPIC_BASE_URL"] == url
+    assert checked["env"]["ANTHROPIC_CUSTOM_HEADERS"] == "x-vsr-probe: connect"
+    assert not Path(ran["args"][ran["args"].index("--settings") + 1]).exists()
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in json.loads(settings.read_text())["env"]
     assert "Bash(cat vsr-check.txt)" in ran["args"]
     # the file it shows holds a token the prompt does not, so a model cannot
     # answer without running the command
@@ -2629,14 +2959,18 @@ def test_check_runs_claude_code_on_the_settings_connect_wrote(
     assert ran["stdin_closed"] and not Path(ran["cwd"]).exists()
     assert ran["key"] == "sk-secret"  # the harness's own environment, unchanged
 
-    # a dry run checks the settings it would write, and writes none
+    # a dry run checks the settings it would write, and writes none; the mark
+    # joins the custom headers Claude Code sends anyway
     settings.unlink()
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "x-team: blue")
     result = CliRunner().invoke(
         main, ["connect", "claude-code", "--base-url", url, "--dry-run", "--check"]
     )
     assert result.exit_code == 0, result.output
     ran = json.loads(checked_harness.read_text())
-    assert json.loads(ran["settings"])["env"]["ANTHROPIC_BASE_URL"] == url
+    checked = json.loads(ran["settings"])["env"]
+    assert checked["ANTHROPIC_BASE_URL"] == url
+    assert checked["ANTHROPIC_CUSTOM_HEADERS"] == "x-team: blue\nx-vsr-probe: connect"
     assert not Path(ran["args"][ran["args"].index("--settings") + 1]).exists()
     assert not settings.exists()
 
@@ -2742,8 +3076,8 @@ REVIEW_DOC = {
     "providers": {
         "defaults": {"model": "session"},
         "models": [
-            {"name": "session", "context_window_size": 131072},
-            {"name": "reviewer", "context_window_size": 16384},
+            {"name": "session", "context_window_size": 131072, "backend_refs": SERVED},
+            {"name": "reviewer", "context_window_size": 16384, "backend_refs": SERVED},
         ],
     },
     "entrypoints": [
@@ -2760,6 +3094,22 @@ REVIEW_DOC = {
         for name, model in [("main", "session"), ("review", "reviewer")]
     ],
 }
+
+
+def test_an_approval_review_that_gave_no_verdict_fails_the_row(monkeypatch):
+    hk = importlib.import_module("cli.harness_check")
+    after = {"old": "completed", "r1": "failed", "r2": "invalid"}
+    monkeypatch.setattr(hk, "_reviews", lambda url, model: (after, ""))
+    row = hk._review_row("http://m", "vllm-sr/review", ({"old": "completed"}, ""))
+    assert row.state == "failed" and "failed, invalid" in row.detail
+    after["r2"] = "completed"
+    row = hk._review_row("http://m", "vllm-sr/review", ({"old": "completed"}, ""))
+    assert row.state == "ok"
+
+
+def test_a_tool_that_did_not_run_names_no_empty_reason():
+    hk = importlib.import_module("cli.harness_check")
+    assert hk._tool_row(True, False, False, None).detail == f"{hk.COMMAND} did not run"
 
 
 def test_check_sees_codex_send_its_approval_review_to_the_review_entrypoint(
@@ -2873,7 +3223,7 @@ def test_status_reports_each_connection_and_what_changed_since(
     monkeypatch.delenv("VLLM_SR_API_KEY")
     result = CliRunner().invoke(main, ["connect", "status", "--json"])
     assert result.exit_code == 0, result.output
-    claude, codex, pi = json.loads(result.output)["connections"]
+    claude, codex, pi = json.loads(result.output)["connections"][:3]
     assert pi["connected"] is False
     assert claude["files"] == [
         {"path": str(settings), "state": "changed", "changed": ["ANTHROPIC_MODEL"]}
@@ -2996,7 +3346,7 @@ def test_status_names_the_project_settings_that_win_in_this_directory(
     assert f"overridden here {toml} sets model, once Codex trusts" in output
     result = CliRunner().invoke(main, ["connect", "status", "--json"])
     assert result.exit_code == 0, result.output
-    claude, codex, _ = json.loads(result.output)["connections"]
+    claude, codex, _ = json.loads(result.output)["connections"][:3]
     assert claude["overrides"] == [{"path": str(local), "keys": ["ANTHROPIC_MODEL"]}]
     assert codex["overrides"] == [{"path": str(toml), "keys": ["model"]}]
     assert claude["probe"]["state"] == "ok"
@@ -3004,7 +3354,7 @@ def test_status_names_the_project_settings_that_win_in_this_directory(
     # elsewhere the user settings hold
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(main, ["connect", "status", "--json"])
-    claude, codex, _ = json.loads(result.output)["connections"]
+    claude, codex, _ = json.loads(result.output)["connections"][:3]
     assert claude["overrides"] == codex["overrides"] == []
 
 
@@ -3317,6 +3667,8 @@ def test_launch_in_a_new_worktree_branches_from_head_and_tags_every_request(
         assert tag.replace("'", '"') in ran["args"]
         carried = "x-vsr-session-id"
     assert header.endswith(f"requests {carried}: {session}")
+    # the vSR plugin files tool timing under the same session
+    assert ran["session"] == session
     # the docs say where Router Replay files the calls; the header does not
     # guess at the Router's identity settings, given or not
     learning = {"protection": {"identity": {"headers": {"session": "session-id"}}}}
@@ -4180,8 +4532,16 @@ def test_pi_checks_only_the_models_its_entrypoint_reaches(
             {
                 "providers": {
                     "models": [
-                        {"name": "claude", "api_format": "messages"},
-                        {"name": "local", "api_format": "chat_completions"},
+                        {
+                            "name": "claude",
+                            "api_format": "messages",
+                            "backend_refs": SERVED,
+                        },
+                        {
+                            "name": "local",
+                            "api_format": "chat_completions",
+                            "backend_refs": SERVED,
+                        },
                     ]
                 },
                 "entrypoints": [
@@ -4205,8 +4565,14 @@ def _two_entrypoints(caller=False, limit=16384):
         "name": "local",
         "api_format": "chat_completions",
         "max_output_tokens": limit,
+        "backend_refs": SERVED,
     }
-    login = {"name": "login", "api_format": "responses", "max_output_tokens": 128000}
+    login = {
+        "name": "login",
+        "api_format": "responses",
+        "max_output_tokens": 128000,
+        "backend_refs": SERVED,
+    }
     if caller:
         login["backend_refs"] = [
             {
@@ -4428,6 +4794,15 @@ def test_fallback_finding_says_where_to_change_it():
     assert snippet == {"modelRefs": [{"model": "m"}, {"model": "<another model>"}]}
     # a request for a provider model by name takes no decision
     assert _reliability_needs(doc, model="m") == []
+    # a decision that answers itself, such as a block, has no model to fall back
+    # from and needs no fallback
+    block = {"name": "block_marker", "plugins": [{"type": "fast_response"}]}
+    doc["recipes"][0]["decisions"].append(block)
+    assert not [f for f in _reliability_needs(doc) if "block_marker" in f.need]
+    del decision["fallback"]
+    doc["global"]["router"]["fallback"] = {"enabled": False}
+    needs = _reliability_needs(doc)
+    assert needs and not [f for f in needs if "block_marker" in f.need]
 
 
 def test_timeout_finding_reads_the_decision_then_the_model_then_the_listener():
@@ -4505,8 +4880,11 @@ def test_check_runs_pi_on_the_provider_connect_wrote(
     assert "--no-session" in ran["args"] and ran["args"][-1] == rc_prompt("bash")
     # Pi's only tool is bash: a model told of a shell tool answered without it
     assert "with your bash tool," in ran["args"][-1]
-    # the user's own agent directory, with the provider written there
+    # the user's own agent directory, with the provider written there; Pi takes
+    # headers only from that file, which carries no check's mark
     assert ran["agent"] == str(pi_home)
+    written = json.loads((pi_home / "models.json").read_text())
+    assert "headers" not in written["providers"]["vllm-sr"]
     assert ran["stdin_closed"] and not Path(ran["cwd"]).exists()
 
     # a dry run checks the provider it would write, in an agent directory of its own
@@ -4518,6 +4896,8 @@ def test_check_runs_pi_on_the_provider_connect_wrote(
     assert ran["agent"] != str(pi_home) and not Path(ran["agent"]).exists()
     held = json.loads(ran["models"])["providers"]["vllm-sr"]
     assert held["baseUrl"] == url + "/v1" and held["apiKey"] == "$VLLM_SR_API_KEY"
+    # the copy only the check reads marks its run as a check
+    assert held["headers"] == {"x-vsr-probe": "connect"}
     assert not (pi_home / "models.json").exists()
 
     # a refused key is a failed login, with the key hidden
@@ -4699,6 +5079,31 @@ def test_a_codex_app_preview_shows_no_line_connect_does_not_own(
         assert "".join(diff) in preview.output
 
 
+def test_a_codex_app_preview_shows_a_long_line_of_connects_whole(
+    tmp_path, gateway, harness_bin, monkeypatch
+):
+    url, _, _ = gateway
+    _homes(tmp_path, monkeypatch)
+    # a Codex home deep enough that the catalog path connect writes is longer
+    # than a whole file's preview shows of a line
+    home = tmp_path / ("codex-" + "h" * hc.SHOWN_LINE)
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir()
+    config = home / "config.toml"
+    before = 'model = "gpt-5"\n'
+    config.write_text(before)
+    args = ["connect", "codex", "--app", "--base-url", url, "--no-vsr"]
+    preview = CliRunner().invoke(main, [*args, "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    assert CliRunner().invoke(main, [*args, "--yes"]).exit_code == 0
+    written = config.read_text()
+    (catalog,) = [x for x in written.splitlines() if x.startswith("model_catalog_json")]
+    assert len(catalog) > hc.SHOWN_LINE
+    lines = [text.splitlines(keepends=True) for text in (before, written)]
+    diff = difflib.unified_diff(*lines, str(config), str(config), n=0)
+    assert "".join(diff) in preview.output
+
+
 def test_codex_app_check_runs_codex_without_a_profile(
     tmp_path, gateway, checked_harness, monkeypatch
 ):
@@ -4710,6 +5115,10 @@ def test_codex_app_check_runs_codex_without_a_profile(
     assert result.exit_code == 0, result.output
     ran = json.loads(checked_harness.read_text())
     assert ran["args"][0] == "exec" and "--profile" not in ran["args"]
+    # the check's run marks itself a check, through Codex's own provider headers
+    marked = 'model_providers.vllm-sr.http_headers.x-vsr-probe="connect"'
+    assert ran["args"][ran["args"].index(marked) - 1] == "-c"
+    assert "x-vsr-probe" not in (tmp_path / "codex" / "config.toml").read_text()
     assert "with your exec_command tool," in ran["args"][-1]
     assert (tmp_path / "codex" / "config.toml").exists()
 

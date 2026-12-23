@@ -1,6 +1,9 @@
 package llmprotocol
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // ProjectReasoningSignatures sends the signed reasoning in a request's history
 // to a backend whose wire format cannot carry the signature: each block keeps
@@ -40,6 +43,53 @@ func ProjectReasoningSignatures(request Request, target WireFormat) (Request, Di
 	}}
 }
 
+// ProjectUnsignedReasoning sends a Messages backend the request without the
+// reasoning in its history that carries no signature: the summary of an
+// OpenAI model's reasoning that a Responses client sends back, a Chat
+// client's reasoning_content, or thinking a Messages client got from another
+// model. Anthropic takes a thinking block back only with the signature its
+// model made, and an Anthropic-compatible gateway answers one without it with
+// an empty 500, so the call, and every fallback to a Messages backend, would
+// fail. A message left with no content goes too. Other targets get the
+// request as it is.
+func ProjectUnsignedReasoning(request Request, target WireFormat) (Request, Diagnostics) {
+	if target != AnthropicMessagesV1 {
+		return request, nil
+	}
+	var messages []Message
+	for i, message := range request.Messages {
+		if !slices.ContainsFunc(message.Content, unsignedReasoning) {
+			continue
+		}
+		if messages == nil {
+			messages = slices.Clone(request.Messages)
+		}
+		messages[i].Content = slices.DeleteFunc(slices.Clone(message.Content), unsignedReasoning)
+	}
+	if messages == nil {
+		return request, nil
+	}
+	projected := request
+	projected.Messages = slices.DeleteFunc(messages, func(message Message) bool { return len(message.Content) == 0 })
+	projected.Generation++ // The source envelope still carries the reasoning.
+	return projected, Diagnostics{{
+		Source: request.Trusted.SourceFormat,
+		Target: target,
+		Field:  "reasoning",
+		Action: DiagnosticDropped,
+		Reason: "Anthropic Messages takes back only the thinking its model signed; reasoning without a signature is left out",
+	}}
+}
+
+// unsignedReasoning is reasoning a Messages backend gets as a thinking block
+// without a signature. Redacted thinking carries its data in the signature.
+// Typed continuity blocks are left to the encoder, which drops a Responses
+// item's encrypted reasoning and refuses the others.
+func unsignedReasoning(content Content) bool {
+	return content.Kind == ContentReasoning && content.Reasoning != ReasoningScopeRedacted && content.Signature == "" &&
+		content.ReasoningDetail == nil
+}
+
 // withoutReasoningSignatures copies contents without their reasoning
 // signatures, those inside tool results included, and reports whether there
 // were any. It never edits the caller's slices.
@@ -47,6 +97,11 @@ func withoutReasoningSignatures(contents []Content) ([]Content, bool) {
 	var out []Content
 	for i, content := range contents {
 		switch {
+		case content.Kind == ContentReasoning && content.Reasoning == ReasoningScopeRedacted:
+			// There is no text-only rendering of an opaque redacted block.
+			// Leave it intact so the capability check still refuses it, even
+			// when the operator opted into lossy signature projection.
+			continue
 		case content.Kind == ContentReasoning && content.Signature != "":
 			content.Signature = ""
 		case content.Kind == ContentToolResult && content.ToolResult != nil:

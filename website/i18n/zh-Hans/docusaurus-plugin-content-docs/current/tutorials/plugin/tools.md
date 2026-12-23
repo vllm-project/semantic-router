@@ -1,4 +1,6 @@
 ---
+title: 工具
+description: tools 是处理请求工具的路由局部插件。
 is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"
@@ -73,7 +75,7 @@ plugins:
 它发起的每次调用最多携带剩下的工具。客户端执行工具调用后恢复的工作流，会让它根据暂停时的请求构造的调用
 遵循恢复时生效的策略。启用 `trusted_facts` 时，这类决策的选择不会从目录添加工具。
 
-### 选择
+### 选择 {#selection}
 
 当请求把工具使用交给模型时（没有 `tool_choice`，或为 `auto`），选择才会执行。对回答 judge 的部署
 （默认是决策模型，除非 `match.judge.deployment` 指定其他部署）的一次调用，会就当前用户轮次（设置

@@ -30,7 +30,11 @@ func (decoder *responsesStreamDecoder) decodeResponsesLifecycleEvent(
 	case "response.content_part.added", "response.content_part.done",
 		"response.output_text.done", "response.refusal.done",
 		"response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
-		"response.reasoning_summary_text.done", "response.reasoning_text.done":
+		"response.reasoning_summary_text.done", "response.reasoning_text.done",
+		// A web search's progress carries nothing but its item: the item's
+		// added and done events hold it, and a Responses client gets the
+		// progress again around them.
+		"response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
 		return nil, nil, nil
 	case "response.metadata":
 		// ChatGPT's Codex backend reports moderation results mid-stream. The
@@ -67,7 +71,11 @@ func (decoder *responsesStreamDecoder) validateResponsesToolDone(wire responsesE
 		// A cut call's arguments stop inside an object; the stream state decides it at the terminal event.
 		if wire.Type == "response.function_call_arguments.done" && !isJSONObject([]byte(complete), decoder.policy.Limits.JSONDepth) &&
 			!isTruncatedJSONObject([]byte(complete), decoder.policy.Limits.JSONDepth) {
-			return invalidProviderResponse("invalid_stream_tool_arguments", "Responses function-call done arguments must be a JSON object")
+			return invalidProviderResponseWithCause(
+				"invalid_stream_tool_arguments",
+				"Responses function-call done arguments must be a JSON object",
+				toolArgumentsEvidence([]byte(complete)),
+			)
 		}
 		decoder.toolArguments[index] = []byte(complete)
 		decoder.toolArgumentsDone[index] = true
@@ -123,6 +131,9 @@ func (decoder *responsesStreamDecoder) applyResponsesItemStart(event *llmprotoco
 			Kind:           llmprotocol.ContentGeneratedImage,
 			GeneratedImage: decodeResponsesGeneratedImage(item),
 		}
+	case "web_search_call":
+		content := responsesHostedToolContent(item)
+		event.Content = &content
 	}
 	return nil
 }
@@ -265,7 +276,12 @@ func (decoder *responsesStreamDecoder) validateCompletedResponseItem(wire respon
 			"stream_item_status_mismatch", "Responses image generation item done event requires completed or failed status",
 		)
 	}
-	if item.Type != "image_generation_call" && item.Status != "" && item.Status != "completed" && item.Status != "incomplete" {
+	if item.Type == "web_search_call" && item.Status != "completed" && item.Status != "failed" {
+		return responsesItemWire{}, invalidProviderResponse(
+			"stream_item_status_mismatch", "Responses web search item done event requires completed or failed status",
+		)
+	}
+	if item.Type != "image_generation_call" && item.Type != "web_search_call" && item.Status != "" && item.Status != "completed" && item.Status != "incomplete" {
 		return responsesItemWire{}, invalidProviderResponse(
 			"stream_item_status_mismatch", "Responses output item done event requires completed or incomplete status",
 		)
@@ -306,6 +322,9 @@ func (decoder *responsesStreamDecoder) applyCompletedResponseItemKind(
 			Kind:           llmprotocol.ContentGeneratedImage,
 			GeneratedImage: decodeResponsesGeneratedImage(item),
 		}
+	case "web_search_call":
+		content := responsesHostedToolContent(item)
+		event.Content = &content
 	default:
 		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_output_item", "Responses completed an unsupported output item", nil)
 	}
@@ -332,6 +351,7 @@ func applyResponseFailure(event *llmprotocol.Event, wire responsesEventWire) err
 	if upstreamError != nil {
 		event.Error.Category = decodeProviderErrorCategory(upstreamError.Code)
 		event.Error.Code, event.Error.Message = upstreamError.Code, upstreamError.Message
+		event.Error.ProviderFramed = true
 	}
 	return nil
 }
@@ -346,12 +366,15 @@ func applyResponsesTransportFailure(event *llmprotocol.Event, wire responsesEven
 	if wire.Code != nil {
 		event.Error.Code = *wire.Code
 		event.Error.Category = decodeProviderErrorCategory(*wire.Code)
+		event.Error.ProviderFramed = true
 	}
 	if wire.Message != "" {
 		event.Error.Message = wire.Message
+		event.Error.ProviderFramed = true
 	}
 	if wire.Param != nil {
 		event.Error.Parameter = *wire.Param
+		event.Error.ProviderFramed = true
 	}
 }
 

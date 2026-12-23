@@ -77,7 +77,7 @@ Preview 不执行 RAG 检索和重排。索引文档后，发送真实的 `/v1/c
 
 ## AMD 启动排查 {#amd-startup-problems}
 
-`rocm:N` 选择 ROCm provider，`migraphx:N` 选择 MIGraphX。CK 图还需要 `custom_ops_profile: ck_flash_attention` 和镜像中的配套库。使用 [Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)提供的图与 provider 组合。请求 GPU 推理时不允许回退到 CPU。
+`rocm:N` 选择 ROCm provider，`migraphx:N` 选择 MIGraphX。CK 图还需要 `custom_ops_profile: ck_flash_attention` 和镜像中的配套库。使用 [Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)提供的图与 provider 组合。请求 GPU 推理时不允许回退到 CPU。
 
 | 现象 | 处理方式 |
 | --- | --- |

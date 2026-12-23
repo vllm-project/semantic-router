@@ -5,13 +5,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:budget": "node scripts/bundle-report.mjs dist --check",
     "preview": "vite preview",
     "format": "prettier --write . --ignore-unknown",
     "format:check": "prettier --check . --ignore-unknown",
     "lint": "eslint .",
     "type-check": "tsc --noEmit",
     "test:unit": "vitest run src",
-    "test:e2e:evaluation": "playwright test e2e/evaluation"
+    "test:e2e:evaluation": "playwright test e2e/evaluation e2e/layout-nav.spec.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

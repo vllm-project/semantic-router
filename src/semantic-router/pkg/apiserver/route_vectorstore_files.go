@@ -41,21 +41,22 @@ func (s *ClassificationAPIServer) handleAttachFile(w http.ResponseWriter, r *htt
 		return
 	}
 
-	vsf, err := pipeline.AttachFile(id, req.FileID, req.ChunkingStrategy)
+	vsf, err := pipeline.AttachFileContext(r.Context(), id, req.FileID, req.ChunkingStrategy)
 	if err != nil {
-		if errors.Is(err, vectorstore.ErrEmbeddingIncompatible) {
+		switch {
+		case errors.Is(err, vectorstore.ErrEmbeddingIncompatible):
 			s.writeErrorResponse(w, http.StatusConflict, "EMBEDDING_REINDEX_REQUIRED", err.Error())
-			return
+		case errors.Is(err, vectorstore.ErrStoreNotFound), errors.Is(err, vectorstore.ErrFileNotFound):
+			s.writeErrorResponse(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		case errors.Is(err, vectorstore.ErrUnsupportedFileFormat):
+			s.writeErrorResponse(w, http.StatusBadRequest, "INVALID_FILE_TYPE", err.Error())
+		case errors.Is(err, vectorstore.ErrIngestionQueueFull):
+			s.writeErrorResponse(w, http.StatusTooManyRequests, "QUEUE_FULL", err.Error())
+		case errors.Is(err, vectorstore.ErrPipelineNotRunning):
+			s.writeErrorResponse(w, http.StatusServiceUnavailable, "VECTOR_STORE_UNAVAILABLE", err.Error())
+		default:
+			s.writeErrorResponse(w, http.StatusInternalServerError, "ATTACH_ERROR", "failed to attach file")
 		}
-		// The store is looked up after the failure, so a store deleted while
-		// the file was being attached also answers 404.
-		if manager := s.currentVectorStoreManager(); manager != nil {
-			if _, getErr := manager.GetStore(id); getErr != nil {
-				s.writeErrorResponse(w, http.StatusNotFound, "NOT_FOUND", "vector store not found")
-				return
-			}
-		}
-		s.writeErrorResponse(w, http.StatusBadRequest, "ATTACH_ERROR", "failed to attach file")
 		return
 	}
 
@@ -73,6 +74,19 @@ func (s *ClassificationAPIServer) handleListVectorStoreFiles(w http.ResponseWrit
 	id := strings.TrimSuffix(path, "/files")
 	if id == "" || id == path {
 		s.writeErrorResponse(w, http.StatusBadRequest, "INVALID_INPUT", "vector store ID is required")
+		return
+	}
+
+	// An unknown store answers 404 like the store detail endpoint rather than
+	// 200 with an empty list, which a client could read as a valid store that
+	// has no attachments.
+	manager := s.currentVectorStoreManager()
+	if manager == nil {
+		s.writeErrorResponse(w, http.StatusServiceUnavailable, "VECTOR_STORE_DISABLED", "vector store feature is not enabled")
+		return
+	}
+	if _, err := manager.GetStore(id); err != nil {
+		s.writeErrorResponse(w, http.StatusNotFound, "NOT_FOUND", err.Error())
 		return
 	}
 
@@ -103,7 +117,11 @@ func (s *ClassificationAPIServer) handleDetachFile(w http.ResponseWriter, r *htt
 	vsfID := parts[1]
 
 	if err := pipeline.DetachFile(r.Context(), storeID, vsfID); err != nil {
-		s.writeErrorResponse(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		if errors.Is(err, vectorstore.ErrVectorStoreFileNotFound) || errors.Is(err, vectorstore.ErrStoreNotFound) {
+			s.writeErrorResponse(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		} else {
+			s.writeErrorResponse(w, http.StatusInternalServerError, "DELETE_FAILED", "failed to detach file")
+		}
 		return
 	}
 

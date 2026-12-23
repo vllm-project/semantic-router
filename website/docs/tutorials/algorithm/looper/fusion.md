@@ -1,3 +1,8 @@
+---
+title: Fusion
+description: fusion asks several models to answer a request and a judge model to synthesize one final answer.
+---
+
 # Fusion
 
 ## Overview
@@ -259,6 +264,10 @@ Best practice:
   would serve no longer exists, so spending another call on it is pointless.
 - `quorum_failure_policy` selects what happens instead of that error. It
   defaults to `fail`, which keeps the behavior above.
+- A panel that ends below quorum under `fail` answers the client 500, unless
+  a panel model failed with a rate limit (429) or a server error (5xx): then
+  the client gets that model's status, as it would without Fusion. Under `fallback`, the fallback call's outcome decides: its
+  own 429 or 5xx, else 500.
 
 :::warning Every panel model must answer by default
 `min_successful_responses` defaults to the full panel size, so a Fusion

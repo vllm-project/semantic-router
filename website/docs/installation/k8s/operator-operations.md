@@ -59,6 +59,33 @@ Pin image tags or digests. Avoid changing the Operator, Router image, routing
 policy, model pool, and storage backend in one rollout unless those changes are
 intentionally coupled and tested together.
 
+## Restart pods and annotate owned objects
+
+Restart the Router pods without changing the custom resource:
+
+```bash
+kubectl rollout restart deployment/<name>
+```
+
+The Operator reconciles only the annotations it sets from the custom resource,
+and keeps the ones that `kubectl`, a platform controller, or you add:
+
+| Object | Annotations the Operator sets |
+| --- | --- |
+| ServiceAccount | `spec.serviceAccount.annotations` |
+| Pod template | `spec.podAnnotations` and `vllm.ai/config-checksum` |
+| Ingress | `spec.ingress.annotations` |
+
+A change to one of these fields reaches the existing object, and a key you
+remove from the field is removed from the object.
+
+To tell its own keys from the others, the Operator lists the keys it set in
+`vllm.ai/managed-annotations` on the ServiceAccount and the Ingress, and in
+`vllm.ai/managed-pod-annotations` on the Deployment. Don't edit these two
+annotations. An object created by an Operator release that kept no such list
+keeps every annotation it has, so remove by hand a key that you dropped from
+the custom resource before the upgrade.
+
 ## Scale and availability
 
 Set fixed replicas through `spec.replicas`, or enable the HPA adapter:

@@ -123,6 +123,44 @@ func TestRoutingPoliciesRejectInvalidDSL(t *testing.T) {
 	}
 }
 
+func TestMultiFactorRuntimeMetricsRoundTrip(t *testing.T) {
+	source := `ROUTE choose {
+ PRIORITY 1
+ MODEL "a", "b"
+ ALGORITHM multi_factor {
+  runtime_metrics: {type: "vllm_router", endpoint: "http://router:8000", bearer_token_env: "FLEET_TOKEN", on_error: local, timeout_millis: 250, refresh_millis: 1000, scheduling_endpoints: {a: "http://sched-a:8100"}, model_ids: {a: "served-a"}}
+  weights: {quality: 0.4, latency: 0.2, cost: 0.2, load: 0.1, kv_pressure: 0.05, headroom: 0.05}
+  on_no_candidates: fail
+ }
+}`
+	cfg, errs := Compile(source)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	want := cfg.Decisions[0].Algorithm
+	metrics := want.MultiFactor.RuntimeMetrics
+	if metrics == nil || metrics.Type != "vllm_router" || metrics.Endpoint != "http://router:8000" ||
+		metrics.BearerTokenEnv != "FLEET_TOKEN" || metrics.OnError != "local" ||
+		metrics.TimeoutMillis != 250 || metrics.RefreshMillis != 1000 ||
+		metrics.SchedulingEndpoints["a"] != "http://sched-a:8100" || metrics.ModelIDs["a"] != "served-a" {
+		t.Fatalf("compile lost runtime_metrics: %+v", metrics)
+	}
+	if want.MultiFactor.Weights == nil || want.MultiFactor.Weights.KVPressure != 0.05 || want.MultiFactor.Weights.Headroom != 0.05 {
+		t.Fatalf("compile lost capacity weights: %+v", want.MultiFactor.Weights)
+	}
+	output, err := DecompileConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, errs := Compile(output)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if !reflect.DeepEqual(want, again.Decisions[0].Algorithm) {
+		t.Fatalf("algorithm changed:\n%s", output)
+	}
+}
+
 func TestMultiFactorObjectiveAndQualityRoundTrip(t *testing.T) {
 	source := `ROUTE choose {
  PRIORITY 1
@@ -134,6 +172,7 @@ func TestMultiFactorObjectiveAndQualityRoundTrip(t *testing.T) {
   latency_metric: ttft
   latency_percentile: 90
   on_no_candidates: fail
+  estimates: {mode: observe, deployment: estimator, timeout_ms: 300}
  }
 }`
 	cfg, errs := Compile(source)
@@ -141,6 +180,9 @@ func TestMultiFactorObjectiveAndQualityRoundTrip(t *testing.T) {
 		t.Fatal(errs)
 	}
 	want := cfg.Decisions[0].Algorithm
+	if estimates := want.MultiFactor.Estimates; estimates == nil || *estimates != (config.MultiFactorEstimatesConfig{Mode: "observe", Deployment: "estimator", TimeoutMs: 300}) {
+		t.Fatalf("compile lost the estimates: %+v", estimates)
+	}
 	if want.MultiFactor.Objective == nil || want.MultiFactor.Quality.MinScore == nil || *want.MultiFactor.Quality.MinScore != 0 || want.MultiFactor.Quality.MinCoverage != 0.8 || want.MultiFactor.LatencyMetric != "ttft" {
 		t.Fatal("compile lost fields")
 	}
@@ -158,10 +200,46 @@ func TestMultiFactorObjectiveAndQualityRoundTrip(t *testing.T) {
 	for _, bad := range []string{
 		strings.Replace(source, "min_coverage: 0.8", "min_coverge: 0.8", 1),
 		strings.Replace(source, "priorities: [{factor: latency, tolerance: 0.05}, {factor: cost}]", "priorities: false", 1),
+		strings.Replace(source, "timeout_ms: 300", "timeout: 300", 1),
 	} {
 		if _, errs := Compile(bad); len(errs) == 0 {
 			t.Fatal("invalid algorithm field was silently discarded")
 		}
+	}
+}
+
+// Apply mode, the utility objective and the estimated cost ceiling survive
+// compile and decompile.
+func TestMultiFactorAppliedEstimatesRoundTrip(t *testing.T) {
+	source := `ROUTE choose {
+ PRIORITY 1
+ MODEL "a", "b"
+ ALGORITHM multi_factor {
+  objective: {strategy: utility, value_per_success: 0.01}
+  slo: {max_estimated_cost: 0.002}
+  estimates: {mode: apply}
+ }
+}`
+	cfg, errs := Compile(source)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	want := cfg.Decisions[0].Algorithm
+	multiFactor := want.MultiFactor
+	if multiFactor.Objective.Strategy != config.MultiFactorObjectiveUtility || multiFactor.Objective.ValuePerSuccess != 0.01 ||
+		multiFactor.SLO.MaxEstimatedCost != 0.002 || multiFactor.Estimates.Mode != config.MultiFactorEstimatesModeApply {
+		t.Fatalf("compile lost fields: %+v", multiFactor)
+	}
+	output, err := DecompileConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, errs := Compile(output)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if !reflect.DeepEqual(want, again.Decisions[0].Algorithm) {
+		t.Fatalf("algorithm changed:\n%s", output)
 	}
 }
 
@@ -275,6 +353,8 @@ func TestReplayShadowRejectsInvalidDSL(t *testing.T) {
 		`models: ["a"] budget: "bad"`,
 		`models: ["a"] budget: {max_response_bytes: "2"}`,
 
+		`models: ["a"] budget: {max_estimated_tokens: 0}`,
+		`models: ["a"] budget: {max_estimated_tokens: 2.5}`,
 		`models: ["a"] budget: {max_estimated_cost: 0}`,
 		`models: ["a"] budget: {max_estimated_cost: -0.01}`,
 		`models: ["a"] budget: {max_estimated_cost: "0.01"}`,

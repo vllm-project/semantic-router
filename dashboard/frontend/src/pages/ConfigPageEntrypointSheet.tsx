@@ -39,7 +39,6 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
   useCopy,
 } from '../ui'
 import ConfigPageResolutionFlow from './ConfigPageResolutionFlow'
@@ -225,8 +224,7 @@ export default function ConfigPageEntrypointSheet({
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuItem
                 onSelect={() => {
-                  copy(name)
-                  toast.success('Model name copied')
+                  void copy(name, { success: 'Model name copied' })
                 }}
               >
                 <Copy />
@@ -514,7 +512,7 @@ export default function ConfigPageEntrypointSheet({
           {card.api === 'systemone'
             ? 'Edit System One public models in the config editor.'
             : isReadonly
-              ? 'Read-only: your account can view this configuration.'
+              ? 'View only'
               : 'The Router validates every change when you save.'}
         </span>
         <div className="ml-auto flex items-center gap-2">

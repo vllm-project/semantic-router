@@ -17,35 +17,71 @@ type shadowSpend struct {
 	dispatched bool
 }
 
-func (d *shadowDispatcher) admitShadowGroup(jobs []*shadowJob, limit float64) bool {
+// admitShadowGroup returns the candidates of a group that run under its
+// budget. A candidate that cannot be prepared fails on its own, as it does
+// without a budget, and the budget is checked over the others.
+func (d *shadowDispatcher) admitShadowGroup(jobs []*shadowJob, budget config.ShadowBudgetConfig) []*shadowJob {
 	if jobs[0].context.Err() != nil {
 		for _, job := range jobs {
 			d.recordUnstarted(job)
 		}
-		return false
+		return nil
 	}
-	total := 0.0
+	prepared := make([]*shadowJob, 0, len(jobs))
+	calls := make([]*preparedShadowCall, 0, len(jobs))
 	for _, job := range jobs {
-		prepared, reason, err := d.prepareShadowCall(job)
+		call, reason, err := d.prepareShadowCall(job)
 		if err != nil {
-			d.recordShadowBudgetRefusal(jobs, reason, err)
-			return false
+			d.record(job, d.failShadow(shadowResult{startedAt: d.now()}, reason, err))
+			continue
 		}
-		tokens, err := prepared.estimateTokens(job.engine)
+		prepared, calls = append(prepared, job), append(calls, call)
+	}
+	if !d.withinShadowBudget(prepared, calls, budget) {
+		return nil
+	}
+	for i, job := range prepared {
+		job.prepared = calls[i]
+	}
+	return prepared
+}
+
+// withinShadowBudget checks the group's budget over the prepared calls of its
+// jobs, calls[i] being jobs[i]'s, and records a refusal on every job.
+func (d *shadowDispatcher) withinShadowBudget(jobs []*shadowJob, calls []*preparedShadowCall, budget config.ShadowBudgetConfig) bool {
+	var remainingTokens int64
+	if budget.MaxEstimatedTokens != nil {
+		remainingTokens = int64(*budget.MaxEstimatedTokens)
+	}
+	totalCost := 0.0
+	for i, job := range jobs {
+		tokens, err := calls[i].estimateTokens(job.engine)
 		if err != nil {
 			d.recordShadowBudgetRefusal(jobs, shadowReasonBudgetUnbounded, err)
 			return false
 		}
-		spend, ok := estimateShadowSpend(job, tokens)
-		if !ok {
-			d.recordShadowBudgetRefusal(jobs, shadowReasonBudgetUnpriced, nil)
-			return false
+		if tokens.output == 0 {
+			tokens.output = defaultSpendOutputTokens(job.routerConfig, job.model)
 		}
-		job.prepared = prepared
-		job.spend = spend
-		total += spend.estimate
+		if budget.MaxEstimatedTokens != nil {
+			input := int64(tokens.input)
+			if tokens.output > remainingTokens-input {
+				d.recordShadowBudgetRefusal(jobs, shadowReasonTokenExhausted, nil)
+				return false
+			}
+			remainingTokens -= input + tokens.output
+		}
+		if budget.MaxEstimatedCost != nil {
+			spend, ok := estimateShadowSpend(job, tokens)
+			if !ok {
+				d.recordShadowBudgetRefusal(jobs, shadowReasonBudgetUnpriced, nil)
+				return false
+			}
+			job.spend = spend
+			totalCost += spend.estimate
+		}
 	}
-	if spendbudget.Round(limit-total) < 0 {
+	if limit := budget.MaxEstimatedCost; limit != nil && spendbudget.Round(*limit-totalCost) < 0 {
 		d.recordShadowBudgetRefusal(jobs, shadowReasonBudgetExhausted, nil)
 		return false
 	}
@@ -58,11 +94,7 @@ func estimateShadowSpend(job *shadowJob, tokens shadowTokenEstimate) (*shadowSpe
 	if !ok || normalizeReplayCurrency(pricing.Currency) != currency {
 		return nil, false
 	}
-	output := tokens.output
-	if output == 0 {
-		output = defaultSpendOutputTokens(job.routerConfig, job.model)
-	}
-	estimate := estimateDispatchCost(tokens.input, output, pricing)
+	estimate := estimateDispatchCost(tokens.input, tokens.output, pricing)
 	if math.IsInf(estimate, 1) {
 		return nil, false
 	}
@@ -77,10 +109,14 @@ func (d *shadowDispatcher) recordShadowBudgetRefusal(jobs []*shadowJob, reason s
 }
 
 func (s *shadowSpend) account(result shadowResult) {
-	if result.inputKnown && result.outputKnown {
+	switch {
+	case s.usage.billedCost != nil:
+		s.accounted = *s.usage.billedCost
+		s.costSource = "billed"
+	case result.inputKnown && result.outputKnown:
 		s.accounted = costForResponseUsage(s.usage, s.pricing)
 		s.costSource = "usage"
-	} else if s.dispatched {
+	case s.dispatched:
 		s.accounted = s.estimate
 		s.costSource = "estimate"
 	}

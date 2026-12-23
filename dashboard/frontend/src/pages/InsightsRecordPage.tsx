@@ -38,6 +38,7 @@ import {
   PageHeader,
   Skeleton,
   toast,
+  copyTextWithFeedback,
 } from '../ui'
 import { canAccessReplayFlowDetails } from '../utils/accessControl'
 import { formatDateTime } from '../utils/dateTime'
@@ -46,7 +47,7 @@ import { formatInsightsCost } from '../utils/insightsCost'
 import { compactIdentifier, displaySessionId } from './insightsAgentIdentity'
 import InsightsAgentContext from './InsightsAgentContext'
 import { useInsightsConfig } from './insightsConfigFacts'
-import { savingVersus } from './insightsCostAccounting'
+import { costBasisHint, savingVersus } from './insightsCostAccounting'
 import { formatLatency, formatTokenCount } from './insightsDisplayFormat'
 import {
   InsightsLoadError,
@@ -54,7 +55,7 @@ import {
   LifecycleStatus,
   RefreshButton,
 } from './InsightsDisplay'
-import { HarnessName } from './InsightsHarness'
+import { HarnessName } from './InsightsHarness.tsx'
 import { InsightsDataProviders, modelLabel, useModelLabels } from './insightsModelLabelSupport'
 import {
   fetchInsightsRecord,
@@ -68,6 +69,7 @@ import {
   buildInsightsRecordSections,
   formatInsightsDecisionName,
   getInsightsRecordPath,
+  sessionTurnCount,
 } from './insightsPageSupport'
 import type { InsightsRecord, InsightsTrajectory } from './insightsPageTypes'
 import InsightsRecordSection from './InsightsRecordSection'
@@ -76,6 +78,7 @@ import InsightsRoutingTrace from './InsightsRoutingTrace'
 import InsightsSessionRoutes, { InsightsSessionPosition } from './InsightsSessionRoutes'
 import { useSessionRun } from './insightsRunsData'
 import { getRunPath } from './insightsRunSupport'
+import { withBasePath } from '../utils/basePath'
 
 // One record, its models read by their labels.
 export default function InsightsRecordPage() {
@@ -133,8 +136,7 @@ function exportRecord(record: InsightsRecord) {
 }
 
 function copy(value: string, label: string) {
-  void navigator.clipboard?.writeText(value).catch(() => undefined)
-  toast.success(`${label} copied`, { description: value })
+  void copyTextWithFeedback(value, `${label} copied`, value)
 }
 
 function RecordInsight() {
@@ -276,6 +278,7 @@ function RecordInsight() {
   const selected = modelLabel(modelLabels, record.selected_model)
   const hasCost = typeof record.actual_cost === 'number' && Boolean(record.currency)
   const saved = typeof record.cost_savings === 'number' && record.currency
+  const turnCount = sessionTurnCount(record.turn_index, trajectory?.turn_count)
 
   return (
     <PageContainer key={record.id}>
@@ -364,7 +367,10 @@ function RecordInsight() {
               <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuItem
                   onSelect={() =>
-                    copy(`${window.location.origin}${getInsightsRecordPath(record.id)}`, 'Link')
+                    copy(
+                      `${window.location.origin}${withBasePath(getInsightsRecordPath(record.id))}`,
+                      'Link',
+                    )
                   }
                 >
                   <Link2 />
@@ -423,7 +429,7 @@ function RecordInsight() {
         <MiniStat
           label="Cost"
           value={hasCost ? formatInsightsCost(record.actual_cost, record.currency) : '—'}
-          hint={hasCost ? 'Configured-rate estimate' : 'No price recorded'}
+          hint={hasCost ? costBasisHint(record.cost_accounting) : 'No price recorded'}
         />
         <MiniStat
           label="Saved"
@@ -433,11 +439,7 @@ function RecordInsight() {
         <MiniStat
           label="Turn"
           value={record.turn_index + 1}
-          hint={
-            typeof trajectory?.turn_count === 'number'
-              ? `of ${trajectory.turn_count} in the session`
-              : undefined
-          }
+          hint={turnCount ? `of ${turnCount} in the session` : undefined}
         />
       </div>
 
@@ -446,7 +448,7 @@ function RecordInsight() {
           <InsightsAgentContext
             record={record}
             run={run}
-            turnCount={trajectory?.turn_count}
+            turnCount={turnCount}
             rules={agentRules}
           />
         </div>
