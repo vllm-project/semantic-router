@@ -1,7 +1,5 @@
 package lexical
 
-import "slices"
-
 // stemEnglish is the Snowball English (Porter2) stemmer, ported from the
 // Snowball-generated code in rust-stemmers 1.2.0, which the bm25 crate used.
 // Input is a lowercase ASCII token, as produced by the tokenizer.
@@ -12,9 +10,17 @@ func stemEnglish(word string) string {
 	if stem, ok := stemException1(word); ok {
 		return stem
 	}
-	// Snowball English rewrites a word by a few bytes at most; the headroom
-	// keeps every replacement in this one buffer.
-	s := stemmer{b: append(make([]byte, 0, len(word)+stemHeadroom), word...)}
+	// Snowball English rewrites a word by a few bytes at most; the stack buffer
+	// and headroom keep almost every replacement allocation-free.
+	var stackBuf [64]byte
+	var buf []byte
+	if len(word)+stemHeadroom <= len(stackBuf) {
+		n := copy(stackBuf[:], word)
+		buf = stackBuf[:n]
+	} else {
+		buf = append(make([]byte, 0, len(word)+stemHeadroom), word...)
+	}
+	s := stemmer{b: buf}
 	s.limit = len(s.b)
 	s.prelude()
 	s.markRegions()
@@ -85,7 +91,14 @@ func (s *stemmer) replace(bra, ket int, with string) {
 	adjustment := len(with) - (ket - bra)
 	tail := len(s.b) - ket
 	if adjustment > 0 {
-		s.b = slices.Grow(s.b, adjustment)[:len(s.b)+adjustment]
+		need := len(s.b) + adjustment
+		if cap(s.b) < need {
+			grown := make([]byte, need)
+			copy(grown, s.b)
+			s.b = grown
+		} else {
+			s.b = s.b[:need]
+		}
 	}
 	copy(s.b[bra+len(with):], s.b[ket:ket+tail])
 	copy(s.b[bra:], with)
