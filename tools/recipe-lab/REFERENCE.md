@@ -719,6 +719,27 @@ next ordinary request follows the existing work rules. See the
 [agent signal](../../website/docs/tutorials/signal/heuristic/agent.md) for
 explicit hints and the narrow fallback for unmarked recovery requests.
 
+Callers that own the individual turns can use
+[`run_turns`](recipe_lab/run/turn_control.py). Supply a callback that accepts
+one `Turn`, enforces its timeout and returns `Feedback`. Leave the request
+class unset for ordinary work. Pass a nonempty class via the configured
+purpose header or metadata key on that request only.
+
+| Confirmed client event | Action for a fresh `recovery` request |
+| --- | --- |
+| `repeated_text` | `replan` with a different approach |
+| `truncated_tool_arguments` | `split_tool` into smaller actions after discarding the partial arguments |
+| `reasoning_without_answer` | `answer_now` within the remaining time |
+
+Supply `retry_safe=True` only after closing the stream and confirming no tool
+dispatch, partial delivery or external effect. A cancellation, timeout or
+length finish alone cannot establish these events. The caller must construct
+the changed request, never splice streams or execute incomplete arguments.
+`recovery_limit` bounds extra requests across the entire task (default one).
+Return `continue` for ordinary progress and `submitted` only on receipt.
+Other events stop the loop. A proxy or opaque subprocess cannot opt in on
+the client's behalf.
+
 The example gives a schema-invalid call one corrective response without
 opening a hold. A new test failure can open a short hold. A successful
 unrelated operation cannot clear an unresolved test. The fast guard
