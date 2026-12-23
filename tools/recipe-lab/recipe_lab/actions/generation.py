@@ -25,7 +25,8 @@ def normalize(options):
     """Only an explicit allowlist can introduce or remove a limit."""
     check(
         isinstance(options, dict)
-        and set(options) <= {"decisions", "max_candidates", *FIELDS}
+        and set(options)
+        <= {"decisions", "max_candidates", "max_uncertain_candidates", *FIELDS}
         and set(options).intersection(FIELDS),
         "expected a generation search with at least one supported field",
     )
@@ -52,6 +53,11 @@ def normalize(options):
     check(
         type(limit) is int and 1 <= limit <= MAX_CANDIDATES,
         f"generation.max_candidates must be between 1 and {MAX_CANDIDATES}",
+    )
+    probes = options.get("max_uncertain_candidates", 1)
+    check(
+        type(probes) is int and 0 <= probes <= limit,
+        "generation.max_uncertain_candidates must be between 0 and max_candidates",
     )
     return {**options, "max_candidates": limit}
 
@@ -277,8 +283,9 @@ def _bounds(space, value, observed):
     bounds = []
     if caller.get(REASONING) is not None:
         bounds.append(caller[REASONING])
-    if _positive(observed.get("output_limit")):
-        bounds.append(observed["output_limit"] - 1)
+    for limit in (observed.get("output_limit"), _output(cfg, caller)):
+        if _positive(limit):
+            bounds.append(limit - 1)
 
     def ceiling(v):
         return min(bounds, default=None) if v == INHERIT else min([v, *bounds])
@@ -286,8 +293,8 @@ def _bounds(space, value, observed):
     return ceiling(before), ceiling(value)
 
 
-def exposed(row, proposal):
-    """Count potentially binding changes only, never a predicted quality gain."""
+def exposure(row, proposal):
+    """Return None for a tighter bound with incomplete generation evidence."""
     space, value = proposal["space"], proposal["value"]
     observed = row.get("generation") or {}
     if row["decision"] != space["decision"] or not isinstance(observed, dict):
@@ -308,10 +315,14 @@ def exposed(row, proposal):
         # In that case only observed token consumption can show exposure.
         if actual is not None and actual <= after:
             return False
+        if used is None:
+            if "generation_search" in space and (
+                row.get("client_canceled") is True or "generation_progress" in row
+            ):
+                return None
+            return actual is not None and "generation_search" not in space
         if actual is None and space["before"] != INHERIT:
             return False
-        if used is None:
-            return actual is not None and "generation_search" not in space
         return type(used) is int and used >= after
     total = observed.get("output_limit")
     if not actual or actual != before:
@@ -321,3 +332,8 @@ def exposed(row, proposal):
     return (
         observed.get("reasoning_budget_reached" if reasoning else "truncated") is True
     )
+
+
+def exposed(row, proposal):
+    """Count potentially binding changes only, never a predicted quality gain."""
+    return exposure(row, proposal) is True

@@ -112,6 +112,45 @@ def test_reasoning_requires_vllm_and_cannot_cross_total(parent):
     assert proposals(parent, max_tokens_limit=[128])
 
 
+@pytest.mark.parametrize("limit", [-1, True, 1.0, 4])
+def test_uncertain_cap_is_inside_the_candidate_limit(parent, limit):
+    with pytest.raises(ValueError, match="max_uncertain_candidates"):
+        proposals(
+            parent,
+            max_tokens_limit=[64],
+            max_candidates=3,
+            max_uncertain_candidates=limit,
+        )
+
+
+def test_incomplete_requests_only_qualify_for_effective_tightening(parent):
+    total = proposals(parent, max_tokens_limit=[128])[0]
+    reasoning = proposals(parent, reasoning_budget_tokens=[128])[0]
+    default = proposals(parent, default_max_tokens=[128])[0]
+    row = {"decision": "hard", "client_canceled": True}
+    assert gen.exposure(row, total) is False
+    row["generation"] = {"caller": gen.caller_limits({"max_tokens": 256})}
+    for proposal in [total, reasoning]:
+        assert gen.exposure(row, proposal) is None
+        assert not gen.exposed(row, proposal)
+        assert gen.exposure({**row, "decision": "other"}, proposal) is False
+    assert gen.exposure(row, default) is False
+    row["generation"]["caller"] = gen.caller_limits({"max_tokens": 64})
+    assert gen.exposure(row, reasoning) is False
+    assert gen.exposure(row, total) is False
+    row["generation"]["caller"] = gen.caller_limits({"thinking_token_budget": 16})
+    assert gen.exposure(row, reasoning) is False
+    assert gen.exposure(row, total) is False
+    assert gen.exposure(row, default) is None
+    doc, _ = apply(parent, total)
+    row["generation"] = {
+        "caller": gen.caller_limits({"max_tokens": 512}),
+        "output_limit": 128,
+    }
+    for item in proposals(doc, max_tokens_limit=[64, 256, "inherit"]):
+        assert gen.exposure(row, item) is (None if item["value"] == 64 else False)
+
+
 def test_actual_use_and_caller_bounds_control_exposure(parent):
     def changed(p, request, **evidence):
         row = {

@@ -7,37 +7,11 @@ from collections import Counter
 
 from recipe_lab.core.loop_evidence import check
 from recipe_lab.evidence.signal_evidence import _generation, _replay_id, load_records
+from recipe_lab.evidence.signal_evidence import stream_offsets as offsets
 
 
 def _number(value):
     return type(value) in (int, float) and math.isfinite(value)
-
-
-def offsets(record):
-    timing = ((record.get("route_diagnostics") or {}).get("stage_timings") or {}).get(
-        "upstream"
-    ) or {}
-    start = timing.get("start_ms")
-    duration = timing.get("duration_ms")
-    if not (_number(start) and _number(duration) and duration >= 0):
-        return {}
-    result = {"duration_ms": duration}
-    for field in (
-        "first_byte_ms",
-        "first_event_ms",
-        "first_token_ms",
-        "first_reasoning_ms",
-        "first_answer_ms",
-        "first_tool_item_ms",
-        "first_live_release_ms",
-    ):
-        value = timing.get(field)
-        if _number(value) and start <= value <= start + duration + 0.001:
-            result[field] = round(value - start, 3)
-    comments = timing.get("hold_keepalives")
-    if type(comments) is int and comments > 0:
-        result["hold_keepalives"] = comments
-    return result
 
 
 def _wait(timing, limit):

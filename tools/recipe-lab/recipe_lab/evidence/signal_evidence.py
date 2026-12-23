@@ -13,6 +13,7 @@ being treated as an observed value.
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -253,6 +254,60 @@ def _generation(record):
     return {"generation": observed} if observed else {}
 
 
+def stream_offsets(record):
+    """Only compare upstream milestones inside the observed interval."""
+    diagnostics = record.get("route_diagnostics")
+    stages = diagnostics.get("stage_timings") if isinstance(diagnostics, dict) else None
+    timing = stages.get("upstream") if isinstance(stages, dict) else None
+    if not isinstance(timing, dict):
+        return {}
+
+    def finite(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    start = timing.get("start_ms")
+    duration = timing.get("duration_ms")
+    if not (finite(start) and finite(duration) and duration >= 0):
+        return {}
+    result = {"duration_ms": duration}
+    for field in (
+        "first_byte_ms",
+        "first_event_ms",
+        "first_token_ms",
+        "first_reasoning_ms",
+        "first_answer_ms",
+        "first_tool_item_ms",
+        "first_live_release_ms",
+    ):
+        value = timing.get(field)
+        if finite(value) and start <= value <= start + duration + 0.001:
+            result[field] = round(value - start, 3)
+    comments = timing.get("hold_keepalives")
+    if type(comments) is int and comments > 0:
+        result["hold_keepalives"] = comments
+    return result
+
+
+def _incomplete_progress(record):
+    """Keep a coarse observation only. A cancellation alone says nothing about why."""
+    cost = record.get("cost_accounting")
+    partial = isinstance(cost, dict) and cost.get("partial_usage") is True
+    if record.get("from_cache") or not (
+        partial or record.get("lifecycle_state") == "aborted"
+    ):
+        return {}
+    timing = stream_offsets(record)
+    if "first_answer_ms" in timing or "first_tool_item_ms" in timing:
+        state = "answer_started"
+    elif "first_event_ms" in timing and "first_reasoning_ms" in timing:
+        state = "reasoning_without_answer"
+    elif timing.get("hold_keepalives"):
+        state = "held_stream"
+    else:
+        state = "unknown"
+    return {"generation_progress": state}
+
+
 def _diagnostic_fields(record):
     """Keep trace references and observed input stage without copying prompt text."""
     diagnostics = record.get("route_diagnostics") or {}
@@ -260,6 +315,7 @@ def _diagnostic_fields(record):
         raise ValueError("route_diagnostics must be an object")
     extra = _provider_bound_demand(diagnostics)
     extra.update(_generation(record))
+    extra.update(_incomplete_progress(record))
     trace = tool_window(diagnostics.get("tool_window", record.get("tool_window")))
     if trace is not None:
         extra["tool_window"] = trace

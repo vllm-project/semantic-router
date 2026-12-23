@@ -23,6 +23,7 @@ from recipe_lab.search import (
     search_state,
     search_tree,
     stages,
+    tool_policy_search,
 )
 from recipe_lab.search import tool_policy_replay as replay
 
@@ -851,6 +852,93 @@ class PolicyTest(unittest.TestCase):
         )
         self.packet.write_text(json.dumps(p), encoding="utf-8")
         return p
+
+    def test_probe_priority_also_bounds_the_enrolled_stage(self):
+        candidates = []
+        for n, (reason, count) in enumerate(
+            (
+                ("canceled", 8),
+                ("held_stream", 3),
+                ("reasoning_without_answer", 1),
+                ("answer_started", 12),
+                ("unknown", 2),
+            )
+        ):
+            candidates.append(
+                {
+                    "class_id": str(n),
+                    "config_sha256": str(n) * 64,
+                    "family": "generation_limit",
+                    "partial": True,
+                    "editable": True,
+                    "changed_requests": 0,
+                    "window_summary": {"uncertain_generation": {reason: count}},
+                }
+            )
+        tool_policy_search._bound_generation_probes(candidates, {})
+        indexed = stages._indices({"root": {"families": [{"classes": candidates}]}})
+        self.assertEqual(indexed, {"2": "2" * 64})
+
+    def test_uncertain_budget_probes_are_bounded_and_never_scored_as_changes(self):
+        def preview(limit, progress, measured=False):
+            options = {
+                "decisions": ["other"],
+                "max_tokens_limit": [128, 192, 256],
+                "max_uncertain_candidates": limit,
+            }
+            p = self.fixture({"generation": options})
+            # No route edits. Only a genuine probe or measured edit can be picked.
+            proof = p["tool_policy_replay"]
+            proof.pop("sha256")
+            for sha in proof["routes"]:
+                proof["routes"][sha] = proof["routes"][self.base]
+            rows = p["requests"]
+            g = {"caller": {"output_limit": 256}, "output_limit": 256}
+            rows[0].update(generation=g, client_canceled=True, duration_ms=9000)
+            if progress:
+                rows[0]["generation_progress"] = progress
+            if measured:
+                rows[1].update(generation={**g, "completion_tokens": 160})
+            proof["requests_sha256"] = replay.fingerprint(rows)
+            proof["sha256"] = replay.fingerprint(proof)
+            self.packet.write_text(json.dumps(p), encoding="utf-8")
+            return search_tree.tool_preview(
+                self.config, self.packet, public="chat", strong="large", fast="small"
+            )
+
+        self.assertIsNone(preview(1, "answer_started")["exploration_preview"])
+        self.assertIsNone(preview(0, "held_stream")["exploration_preview"])
+        self.assertIsNotNone(preview(1, None)["exploration_preview"])
+        result = preview(1, "reasoning_without_answer")
+        selected = result["exploration_preview"]
+        self.assertEqual(selected["proposal"]["value"], 128)
+        probes = [c for c in result["candidates"] if "generation_probe" in c]
+        self.assertEqual([c["generation_probe"] for c in probes], ["eligible", "limit"])
+        self.assertTrue(all(not c["changed_requests"] for c in probes))
+        self.assertTrue(all(c["class_id"] not in result["unchanged"] for c in probes))
+        proposal = selected["proposal"]
+        changed = exposure.changed_requests(
+            self.doc,
+            "generation_limit",
+            json.dumps(proposal["space"]).encode(),
+            proposal["value"],
+            self.packet,
+            public="chat",
+            strong="large",
+            fast="small",
+            base_sha=self.base,
+            scope={f"req-{n}": "task" for n in range(24)},
+        )
+        self.assertEqual(changed["changed_rows"], [])
+        self.assertEqual(changed["by_task"]["task"]["uncertain_generation"], 1)
+        self.assertEqual(changed["by_task"]["task"]["exposure_seconds"], 0)
+        mixed = preview(0, "held_stream", measured=True)
+        self.assertEqual(mixed["exploration_preview"]["proposal"]["value"], 128)
+        item = next(
+            c for c in mixed["candidates"] if c["class_id"] == selected["class_id"]
+        )
+        self.assertEqual(item["changed_requests"], 1)
+        self.assertEqual(item["uncertain_generation"], {"held_stream": 1})
 
     def test_preview_and_loop_agree_and_materialize_exactly(self):
         p = self.fixture()

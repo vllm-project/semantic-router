@@ -799,9 +799,21 @@ limit from missing evidence. A tighter bound needs recorded consumption
 at or above that bound. Loosening or removing a binding limit needs a
 recorded hit or truncation at the parent limit and room for an increase.
 Unknown or partial usage cannot establish a new exposure. A same-model
-budget edit counts as a policy change
-without adding or removing strong calls. Exposure seconds measure the
-original calls. Only independent task grades and timings can establish gains.
+budget edit counts as a policy change without adding or removing strong
+calls. Exposure seconds measure the original calls. Only independent task
+grades and timings can establish gains.
+
+With explicit generation search, `generation.max_uncertain_candidates`
+limits how many edits per parent may compete solely on incomplete evidence
+(default 1, 0 disables probes, at most `max_candidates`). Only a tighter
+effective bound qualifies. Prefer recorded reasoning without an answer,
+then a held stream, then a verified cancellation with unknown progress.
+The declared order breaks ties. An answer already in progress or missing
+usage alone cannot open a probe. The preview reports `generation_probe`
+and `uncertain_generation` separately from observed changes. The allocator
+reserves no evaluations for probes. Uncertain rows contribute no changed
+calls, exposure seconds or predicted savings. The limit does not exclude
+edits supported by other requests with measured usage.
 
 To try a source that the measured parent did not declare, pass
 `--tool-search search.yaml` to `replay-tool-policies`. This optional file

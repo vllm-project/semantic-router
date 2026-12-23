@@ -108,7 +108,7 @@ def _deliveries(rows, state, candidate, strong, fast):
         before = row["selected_model"]
         after = strong if bit == "1" else fast
         if candidate["family"] == generation.ACTION:
-            changed = generation.exposed(row, candidate["proposal"])
+            changed = generation.exposure(row, candidate["proposal"])
         else:
             changed = change == "1" and before == after
         yield row, before, after, changed
@@ -140,6 +140,9 @@ def changed_requests(
         stats["observed"] += 1
         stats["before_hits"] += int(before == strong)
         stats["after_hits"] += int(after == strong)
+        if policy is None:
+            stats["uncertain_generation"] += 1
+            continue
         if before == after and not policy:
             continue
         stats["changed"] += 1
@@ -179,11 +182,23 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
     mask = routes[sha]["strong_mask"]
     changes = []
     suppressed = Counter()
+    uncertain = Counter()
     counts = {"toward_fast": 0, "toward_strong": 0, "other": 0}
     for row, before, after, policy in _deliveries(
         rows, routes[sha], candidate, strong, fast
     ):
-        if policy:
+        if policy is None:
+            progress = row.get("generation_progress")
+            if progress not in (
+                "answer_started",
+                "reasoning_without_answer",
+                "held_stream",
+            ):
+                progress = (
+                    "canceled" if row.get("client_canceled") is True else "unknown"
+                )
+            uncertain[progress] += 1
+        elif policy:
             counts["other"] += 1
             changes.append((row, (row["decision"], before), (row["decision"], after)))
         elif before != after:
@@ -201,7 +216,7 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
     if candidate["family"] == generation.ACTION:
         policy_key = candidate["class_id"]
     route_digest = digest((mask + policy_key).encode())
-    if interventions is not None:
+    if interventions is not None and not uncertain:
         interventions.record(route_digest, rows, changes)
     return {
         "family": candidate["family"],
@@ -219,7 +234,12 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
         ),
         "signature": sorted(request_key(row) for row, _, _ in changes),
         "route_digest": route_digest,
-        "partial": False,
+        "partial": bool(uncertain),
+        **(
+            {"unknown_conditions": {"generation_usage": uncertain.total()}}
+            if uncertain
+            else {}
+        ),
         "changed_requests": len(changes),
         "directions": counts,
         "magnitude": seconds,
@@ -234,8 +254,42 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
         "window_summary": {
             **_summary(routes[sha]),
             "parent_suppressions_on_added_strong": dict(suppressed),
+            **({"uncertain_generation": dict(uncertain)} if uncertain else {}),
         },
     }
+
+
+def _bound_generation_probes(classes, options):
+    """Reserve no evaluations. Limit the edits admitted on incomplete usage alone."""
+    limit = options.get("max_uncertain_candidates", 1)
+    ranked = []
+    for node in classes:
+        if (
+            node["family"] != generation.ACTION
+            or not node["partial"]
+            or node["changed_requests"]
+        ):
+            continue
+        summary = node["window_summary"]
+        counts = summary["uncertain_generation"]
+        # Stable ties preserve the declared value order and round-robin across sites.
+        rank = tuple(
+            counts.get(key, 0)
+            for key in ("reasoning_without_answer", "held_stream", "canceled")
+        )
+        if any(rank):
+            ranked.append((rank, node))
+        else:
+            node.update(editable=False, stage_exclusion="no_pre_answer_stall_evidence")
+            summary["generation_probe"] = "no_stall_evidence"
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    for i, (_, node) in enumerate(ranked):
+        if i >= limit:
+            # The stage index and the allocator must admit the same probes.
+            node.update(editable=False, stage_exclusion="generation_probe_limit")
+        node["window_summary"]["generation_probe"] = (
+            "eligible" if i < limit else "limit"
+        )
 
 
 def _observations(recipe, rows, profile, scope):
@@ -341,6 +395,9 @@ def project(
                 "reason": None,
             }
         )
+    options = (proof.get("tool_search") or {}).get("generation")
+    if options:
+        _bound_generation_probes(classes, options)
     recipe = require_isolated(doc, public)
     parent_rows = [
         r for r in rows if parent_scope is None or request_key(r) in parent_scope

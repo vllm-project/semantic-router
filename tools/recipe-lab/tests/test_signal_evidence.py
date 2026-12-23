@@ -54,6 +54,41 @@ def test_generation_evidence_keeps_zero_but_not_content_or_partial_outcomes():
     }
 
 
+@pytest.mark.parametrize(
+    "milestones, expected",
+    [
+        ({"first_token_ms": 1}, "unknown"),
+        ({"hold_keepalives": 2}, "held_stream"),
+        ({"first_event_ms": 1, "first_reasoning_ms": 2}, "reasoning_without_answer"),
+        ({"first_event_ms": 1, "first_reasoning_ms": 101}, "unknown"),
+        ({"first_reasoning_ms": 1, "first_answer_ms": 2}, "answer_started"),
+        ({"first_tool_item_ms": 2, "hold_keepalives": 1}, "answer_started"),
+    ],
+)
+def test_partial_progress_does_not_reconstruct_terminal_usage(milestones, expected):
+    upstream = {"start_ms": 0, "duration_ms": 100, **milestones}
+    row = record(
+        route_diagnostics={"stage_timings": {"upstream": upstream}},
+        cost_accounting={"partial_usage": True, "reasoning_tokens": 100},
+        completion_tokens=100,
+    )
+    observed = signal_evidence.normalize([row])["requests"][0]
+    assert observed["generation_progress"] == expected
+    assert "generation" not in observed
+    row.update(
+        lifecycle_state="aborted",
+        terminal_reason="client_canceled",
+        response_status=200,
+    )
+    row.pop("cost_accounting")
+    assert not signal_evidence.normalize([row])["requests"]
+    observed = signal_evidence.normalize([row], client_canceled={"replay-1"})[
+        "requests"
+    ][0]
+    assert observed["generation_progress"] == expected
+    assert observed["client_canceled"] and "generation" not in observed
+
+
 def test_completion_log_and_store_join_the_same_request():
     stored = record(signals={"decision": ["task:code"]})
     logged = dict(stored, event="router_replay_complete")

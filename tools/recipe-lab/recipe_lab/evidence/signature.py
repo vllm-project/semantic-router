@@ -281,6 +281,11 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
             "observed": stats.get("observed", 0),
             "unknown": stats.get("unknown", 0),
             "changed": stats.get("changed", 0),
+            **(
+                {"uncertain_generation": stats["uncertain_generation"]}
+                if stats.get("uncertain_generation")
+                else {}
+            ),
             "before_hits": stats.get("before_hits", 0),
             "after_hits": stats.get("after_hits", 0),
             "added": stats.get("added", stats.get("changed", 0)),
@@ -306,6 +311,9 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
             "exposure_seconds",
         )
     }
+    uncertain = sum(task.get("uncertain_generation", 0) for task in by_task.values())
+    if uncertain:
+        totals["uncertain_generation"] = uncertain
     return {
         "schema": "recipe-lab-edit-signature-v1",
         "based_on": base["record_id"],
