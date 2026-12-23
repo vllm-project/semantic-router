@@ -305,6 +305,72 @@ def fake_rms_norm(x: torch.Tensor, gamma: torch.Tensor, eps: float):
     return (norm * gamma.float()).to(x.dtype), None
 
 
+def fake_add_rms_norm_cast(x1, x2, gamma, eps):
+    """``npu_add_rms_norm_cast``: the sum and the gamma-scaled norm, in eager ops."""
+    summed = x1 + x2
+    row = summed.float()
+    norm = row * torch.rsqrt(row.pow(2).mean(-1, keepdim=True) + eps)
+    normed = (norm * gamma.float()).to(x1.dtype)
+    return normed.float(), normed, None, summed
+
+
+def test_rms_norm_weighted_slot_passes_gamma_and_epsilon(monkeypatch):
+    """The weighted slot passes the module's gamma to the op and returns its output."""
+    calls = []
+
+    def recording(x, gamma, eps):
+        calls.append((x, gamma, eps))
+        return fake_rms_norm(x, gamma, eps)
+
+    monkeypatch.setattr(
+        npu_fused, "_torch_npu", lambda: SimpleNamespace(npu_rms_norm=recording)
+    )
+    monkeypatch.setattr(npu_fused, "_usable", lambda module, x: True)
+    x = torch.randn(5, 2560, dtype=torch.bfloat16)
+    gamma = torch.randn(2560, dtype=torch.float32)
+    out = npu_fused.rms_norm_weighted(x, gamma, 1e-6)
+    assert out is not None and out.shape == x.shape and out.dtype == x.dtype
+    ((seen_x, seen_gamma, eps),) = calls
+    assert seen_x.shape == x.shape
+    assert eps == 1e-6
+    assert seen_gamma.dtype == x.dtype
+    assert seen_gamma.shape == (2560,)
+    assert torch.equal(seen_gamma, gamma.to(x.dtype))
+
+
+def test_rms_norm_weighted_slot_returns_none_off_the_npu():
+    """Off the NPU the weighted slot declines, so the module keeps its reference path."""
+    x = torch.randn(4, 256, dtype=torch.bfloat16)
+    gamma = torch.ones(256, dtype=torch.bfloat16)
+    assert npu_fused.rms_norm_weighted(x, gamma, 1e-6) is None
+
+
+def test_add_rms_norm_slot_returns_sum_and_normed(monkeypatch):
+    """The add slot returns ``(residual + x, normed)`` from one op."""
+    monkeypatch.setattr(
+        npu_fused,
+        "_torch_npu",
+        lambda: SimpleNamespace(npu_add_rms_norm_cast=fake_add_rms_norm_cast),
+    )
+    monkeypatch.setattr(npu_fused, "_usable", lambda module, x: True)
+    x = torch.randn(5, 256, dtype=torch.bfloat16)
+    residual = torch.randn(5, 256, dtype=torch.bfloat16)
+    gamma = torch.ones(256, dtype=torch.bfloat16)
+    got = npu_fused.add_rms_norm(residual, x, gamma, 1e-6)
+    assert got is not None
+    summed, normed = got
+    assert torch.equal(summed, residual + x)
+    assert normed.shape == x.shape and normed.dtype == x.dtype
+
+
+def test_add_rms_norm_slot_declines_mismatched_inputs():
+    """Shape or device mismatch declines so the module falls back to Add then norm."""
+    x = torch.randn(4, 256, dtype=torch.bfloat16)
+    residual = torch.randn(3, 256, dtype=torch.bfloat16)
+    gamma = torch.ones(256, dtype=torch.bfloat16)
+    assert npu_fused.add_rms_norm(residual, x, gamma, 1e-6) is None
+
+
 def test_rms_norm_slot_passes_an_ones_gamma_and_the_epsilon():
     """The slot normalizes only (the modules scale afterwards), so its gamma is ones."""
     calls = []
@@ -389,11 +455,15 @@ def test_rms_norm_slot_contiguizes_a_strided_view(monkeypatch):
 
 
 def test_the_approximate_slot_needs_a_measured_soc_and_the_opt_in(monkeypatch):
-    """The fused RMSNorm registers approximate only where measured and explicitly opted in."""
+    """The fused RMSNorm slots register approximate only where measured and opted in."""
     monkeypatch.setitem(
         sys.modules,
         "torch_npu",
-        SimpleNamespace(npu_rms_norm=fake_rms_norm, __version__="2.10.0.test"),
+        SimpleNamespace(
+            npu_rms_norm=fake_rms_norm,
+            npu_add_rms_norm_cast=fake_add_rms_norm_cast,
+            __version__="2.10.0.test",
+        ),
     )
     monkeypatch.delenv("NPU_FUSED_APPROXIMATE", raising=False)
     monkeypatch.setattr(
@@ -401,7 +471,11 @@ def test_the_approximate_slot_needs_a_measured_soc_and_the_opt_in(monkeypatch):
     )
     assert npu_fused.approximate("ascend910_93") == {}
     monkeypatch.setenv("NPU_FUSED_APPROXIMATE", "1")
-    assert set(npu_fused.approximate("ascend910_93")) == {"rms_norm"}
+    assert set(npu_fused.approximate("ascend910_93")) == {
+        "rms_norm",
+        "rms_norm_weighted",
+        "add_rms_norm",
+    }
     assert npu_fused.approximate("ascend910b") == {}
 
 
@@ -410,7 +484,11 @@ def test_the_approximate_slot_stays_reference_without_its_consent(monkeypatch):
     monkeypatch.setitem(
         sys.modules,
         "torch_npu",
-        SimpleNamespace(npu_rms_norm=fake_rms_norm, __version__="2.10.0.test"),
+        SimpleNamespace(
+            npu_rms_norm=fake_rms_norm,
+            npu_add_rms_norm_cast=fake_add_rms_norm_cast,
+            __version__="2.10.0.test",
+        ),
     )
     monkeypatch.setenv("NPU_FUSED_APPROXIMATE", "1")
     monkeypatch.setattr(
@@ -419,5 +497,9 @@ def test_the_approximate_slot_stays_reference_without_its_consent(monkeypatch):
     accelerator = NPUAccelerator()
     kernels = accelerator.kernels(SimpleNamespace(label="npu:7", name="Ascend910_9362"))
     assert kernels.select("rms_norm").source == "torch-reference"
+    assert kernels.has("rms_norm_weighted") is False
+    assert kernels.has("add_rms_norm") is False
     kernels.consent(True)
     assert kernels.select("rms_norm").source == "torch-npu-fused"
+    assert kernels.select("rms_norm_weighted").source == "torch-npu-fused"
+    assert kernels.select("add_rms_norm").source == "torch-npu-fused"

@@ -368,9 +368,9 @@ class Qwen3_5Layer(nn.Module):
         if rows is not None:
             # Only these rows of a last layer are read (``StaticBranches.reading``).
             residual, hidden_states = residual[:, rows], hidden_states[:, rows]
-        hidden_states = residual + hidden_states
-        residual = hidden_states
-        hidden_states = self.post_attention_layernorm(hidden_states)
+        residual, hidden_states = self.post_attention_layernorm.add(
+            hidden_states, residual
+        )
         out: torch.Tensor = residual + self.mlp(hidden_states)
         return out
 
@@ -394,9 +394,9 @@ class Qwen3_5Layer(nn.Module):
             hidden_states, state = self.self_attn.forward_cached(
                 hidden_states, rotary, full_mask, kernels, past
             )
-        hidden_states = residual + hidden_states
-        residual = hidden_states
-        hidden_states = self.post_attention_layernorm(hidden_states)
+        residual, hidden_states = self.post_attention_layernorm.add(
+            hidden_states, residual
+        )
         hidden_states = self.mlp(hidden_states)
         return residual + hidden_states, state
 

@@ -267,6 +267,14 @@ class NativeEngineModel(EngineModel):
             and self._packed_invariant()
         )
         normalize = self.kernels("rms_norm")
+        weighted = (
+            self.kernels("rms_norm_weighted")
+            if self.kernels.has("rms_norm_weighted")
+            else None
+        )
+        add_normalize = (
+            self.kernels("add_rms_norm") if self.kernels.has("add_rms_norm") else None
+        )
         for module in (
             *self.stacks().values(),
             *self.reduced.values(),
@@ -276,6 +284,8 @@ class NativeEngineModel(EngineModel):
             for norm in module.modules():
                 if isinstance(norm, RMS_NORMS):
                     norm.normalize = normalize
+                    norm.normalize_weighted = weighted
+                    norm.add_normalize = add_normalize
         # The states kept between branched forwards, made when a batch first names one.
         self.contexts: Contexts | None = None
         self.masks: fast.Masks | None = None

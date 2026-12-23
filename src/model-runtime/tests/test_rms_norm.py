@@ -46,6 +46,87 @@ def test_the_reference_slot_keeps_each_norms_answers(kind, dtype):
     assert torch.equal(out, transformers_norm(kind, x, module.weight, gate))
 
 
+@pytest.mark.parametrize("kind", ["rms", "zero", "gated"])
+def test_the_weighted_slot_is_used_when_bound(kind):
+    """A bound weighted slot receives the module's gamma and replaces its weight multiply."""
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16) * 3
+    gate = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16)
+    module = {"rms": RMSNorm, "zero": ZeroCenteredRMSNorm, "gated": GatedRMSNorm}[kind](
+        256, EPS
+    )
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    seen = []
+
+    def weighted(value, gamma, eps):
+        seen.append(gamma)
+        row = value.float()
+        norm = row * torch.rsqrt(row.pow(2).mean(-1, keepdim=True) + eps)
+        return (norm * gamma.float()).to(value.dtype)
+
+    module.normalize_weighted = weighted
+    with torch.no_grad():
+        out = module(x, gate) if kind == "gated" else module(x)
+    assert len(seen) == 1
+    assert seen[0].dtype == x.dtype
+    expected_gamma = (
+        (1.0 + module.weight.float()).to(x.dtype)
+        if kind == "zero"
+        else module.weight.to(x.dtype)
+    )
+    assert torch.equal(seen[0], expected_gamma)
+    torch.testing.assert_close(
+        out,
+        transformers_norm(kind, x, module.weight, gate).to(x.dtype),
+        atol=2e-2,
+        rtol=2e-2,
+    )
+
+
+def test_the_weighted_slot_declines_to_the_reference():
+    """A weighted slot that returns None keeps the original normalize + weight path."""
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16) * 3
+    module = ZeroCenteredRMSNorm(256, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    module.normalize_weighted = lambda value, gamma, eps: None
+    with torch.no_grad():
+        out = module(x)
+    assert torch.equal(out, transformers_norm("zero", x, module.weight, None))
+
+
+def test_add_fuses_residual_and_norm_when_bound():
+    """``ZeroCenteredRMSNorm.add`` returns the residual sum and its norm from one slot."""
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16) * 3
+    residual = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16)
+    module = ZeroCenteredRMSNorm(256, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    calls = []
+
+    def add(value, res, gamma, eps):
+        calls.append((value, res, gamma, eps))
+        summed = res + value
+        row = summed.float()
+        norm = row * torch.rsqrt(row.pow(2).mean(-1, keepdim=True) + eps)
+        return summed, (norm * gamma.float()).to(value.dtype)
+
+    module.add_normalize = add
+    with torch.no_grad():
+        summed, normed = module.add(x, residual)
+    assert len(calls) == 1
+    assert torch.equal(summed, residual + x)
+    torch.testing.assert_close(normed, module(summed), atol=2e-2, rtol=2e-2)
+    module.add_normalize = lambda value, res, gamma, eps: None
+    with torch.no_grad():
+        fallback_sum, fallback_norm = module.add(x, residual)
+    assert torch.equal(fallback_sum, residual + x)
+    assert torch.equal(fallback_norm, module(fallback_sum))
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("columns", [128, 256, 1024, 1025, 1500, 2048, 4096, 5120])
 @pytest.mark.parametrize("strided", [False, True])

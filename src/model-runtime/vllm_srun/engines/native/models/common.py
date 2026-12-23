@@ -39,8 +39,23 @@ class RMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
         self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize_weighted: (
+            Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
+        ) = None
+        self.add_normalize: (
+            Callable[
+                [torch.Tensor, torch.Tensor, torch.Tensor, float],
+                tuple[torch.Tensor, torch.Tensor] | None,
+            ]
+            | None
+        ) = None
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        if self.normalize_weighted is not None:
+            gamma = self.weight.to(hidden_states.dtype)
+            out = self.normalize_weighted(hidden_states, gamma, self.variance_epsilon)
+            if out is not None:
+                return out
         input_dtype = hidden_states.dtype
         hidden_states = self.normalize(hidden_states, self.variance_epsilon)
         return self.weight * hidden_states.to(input_dtype)
@@ -54,11 +69,39 @@ class ZeroCenteredRMSNorm(nn.Module):
         self.eps = eps
         self.weight = nn.Parameter(torch.zeros(dim))
         self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize_weighted: (
+            Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
+        ) = None
+        self.add_normalize: (
+            Callable[
+                [torch.Tensor, torch.Tensor, torch.Tensor, float],
+                tuple[torch.Tensor, torch.Tensor] | None,
+            ]
+            | None
+        ) = None
+
+    def _gamma(self, dtype: torch.dtype) -> torch.Tensor:
+        return (1.0 + self.weight.float()).to(dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.normalize_weighted is not None:
+            out = self.normalize_weighted(x, self._gamma(x.dtype), self.eps)
+            if out is not None:
+                return out
         output = self.normalize(x, self.eps)
         output = output * (1.0 + self.weight.float())
         return output.type_as(x)
+
+    def add(
+        self, x: torch.Tensor, residual: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``residual + x`` and its norm: fused when the accelerator binds ``add_normalize``."""
+        if self.add_normalize is not None:
+            fused = self.add_normalize(residual, x, self._gamma(x.dtype), self.eps)
+            if fused is not None:
+                return fused
+        summed = residual + x
+        return summed, self.forward(summed)
 
 
 class GatedRMSNorm(nn.Module):
@@ -69,11 +112,30 @@ class GatedRMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
         self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize_weighted: (
+            Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
+        ) = None
+        self.add_normalize: (
+            Callable[
+                [torch.Tensor, torch.Tensor, torch.Tensor, float],
+                tuple[torch.Tensor, torch.Tensor] | None,
+            ]
+            | None
+        ) = None
 
     def forward(self, hidden_states: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
         input_dtype = hidden_states.dtype
-        hidden_states = self.normalize(hidden_states, self.variance_epsilon)
-        hidden_states = self.weight * hidden_states.to(input_dtype)
+        weighted = None
+        if self.normalize_weighted is not None:
+            gamma = self.weight.to(hidden_states.dtype)
+            weighted = self.normalize_weighted(
+                hidden_states, gamma, self.variance_epsilon
+            )
+        if weighted is not None:
+            hidden_states = weighted
+        else:
+            hidden_states = self.normalize(hidden_states, self.variance_epsilon)
+            hidden_states = self.weight * hidden_states.to(input_dtype)
         hidden_states = hidden_states * F.silu(gate.to(torch.float32))
         return hidden_states.to(input_dtype)
 

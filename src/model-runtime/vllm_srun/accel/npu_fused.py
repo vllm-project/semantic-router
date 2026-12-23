@@ -28,6 +28,8 @@ WRAPPERS: dict[str, tuple[str, ...]] = {
     # wrapper name -> torch_npu ops it requires
     "rotary_half": ("npu_rotary_mul",),
     "rms_norm": ("npu_rms_norm",),
+    "rms_norm_weighted": ("npu_rms_norm",),
+    "add_rms_norm": ("npu_add_rms_norm_cast",),
 }
 
 # SoCs the exactness of these wrappers was measured on (the rocm.py precedent:
@@ -41,7 +43,7 @@ MEASURED_EXACT = frozenset({"ascend950dt"})
 # on top of the family's ``DtypePolicy.approximate_kernels`` consent, because
 # they change answers (the engine-argument rule of the model runtime's
 # AGENTS.md).
-APPROXIMATE_SLOTS = frozenset({"rms_norm"})
+APPROXIMATE_SLOTS = frozenset({"rms_norm", "rms_norm_weighted", "add_rms_norm"})
 MEASURED_APPROXIMATE_SLOTS = frozenset({"ascend910_93"})
 _OPT_IN = "NPU_FUSED_APPROXIMATE"
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -185,7 +187,12 @@ def _torch_npu() -> Any:
 
 
 def _wrappers() -> dict[str, Any]:
-    return {"rotary_half": rotary_half, "rms_norm": rms_norm}
+    return {
+        "rotary_half": rotary_half,
+        "rms_norm": rms_norm,
+        "rms_norm_weighted": rms_norm_weighted,
+        "add_rms_norm": add_rms_norm,
+    }
 
 
 def available_wrappers() -> dict[str, Any]:
@@ -262,6 +269,75 @@ def rms_norm(x: torch.Tensor, eps: float) -> torch.Tensor:
     if not x.is_contiguous():
         x = x.contiguous()
     return _fused_rms_norm(module, x, eps)
+
+
+def _usable_gamma(module: Any, x: torch.Tensor, gamma: torch.Tensor | None) -> bool:
+    """Whether ``gamma`` can be passed with ``x`` to the fused RMSNorm op."""
+    return (
+        _usable(module, x)
+        and gamma is not None
+        and gamma.device == x.device
+        and gamma.numel() == x.shape[-1]
+    )
+
+
+def _gamma_for(gamma: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """``gamma`` in ``x``'s dtype, contiguous: the op requires matching dtypes."""
+    gamma = gamma.reshape(-1)
+    if gamma.dtype != x.dtype:
+        gamma = gamma.to(x.dtype)
+    if not gamma.is_contiguous():
+        gamma = gamma.contiguous()
+    return gamma
+
+
+def rms_norm_weighted(
+    x: torch.Tensor, gamma: torch.Tensor, eps: float
+) -> torch.Tensor | None:
+    """The fused RMSNorm op with the module's weight folded into its gamma.
+
+    Returns ``None`` when the op cannot run on this input, so the module keeps
+    its original ``normalize`` then weight-multiply path (bit-exact reference).
+    The op rounds once to ``x``'s dtype after applying gamma, where the reference
+    keeps FP32 until the module's cast, so the slot registers approximate.
+    """
+    module = _torch_npu()
+    if not _usable_gamma(module, x, gamma):
+        return None
+    if not x.is_contiguous():
+        x = x.contiguous()
+    return module.npu_rms_norm(x, _gamma_for(gamma, x), eps)[0]
+
+
+def add_rms_norm(
+    residual: torch.Tensor,
+    x: torch.Tensor,
+    gamma: torch.Tensor,
+    eps: float,
+) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """Residual add plus RMSNorm (and gamma) in one op: ``(residual + x, normed)``.
+
+    ``npu_add_rms_norm_cast`` returns ``(y1_fp32, y2_bf16, rstd, sum)``; this
+    wrapper returns ``(sum, y2)``. ``None`` when the op cannot run on these
+    inputs (shape/dtype/device mismatch), so the caller adds and normalizes the
+    original way.
+    """
+    module = _torch_npu()
+    if (
+        not _usable_gamma(module, residual, gamma)
+        or x.shape != residual.shape
+        or x.dtype != residual.dtype
+        or x.device != residual.device
+    ):
+        return None
+    if not residual.is_contiguous():
+        residual = residual.contiguous()
+    if not x.is_contiguous():
+        x = x.contiguous()
+    _y1, y2, _rstd, summed = module.npu_add_rms_norm_cast(
+        residual, x, _gamma_for(gamma, residual), eps
+    )
+    return summed, y2
 
 
 def rotary_half(
