@@ -49,6 +49,7 @@ class RMSNorm(nn.Module):
             ]
             | None
         ) = None
+        self.gate_swiglu: Callable[[torch.Tensor], torch.Tensor | None] | None = None
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         if self.normalize_weighted is not None:
@@ -79,6 +80,7 @@ class ZeroCenteredRMSNorm(nn.Module):
             ]
             | None
         ) = None
+        self.gate_swiglu: Callable[[torch.Tensor], torch.Tensor | None] | None = None
 
     def _gamma(self, dtype: torch.dtype) -> torch.Tensor:
         return (1.0 + self.weight.float()).to(dtype)
@@ -122,6 +124,7 @@ class GatedRMSNorm(nn.Module):
             ]
             | None
         ) = None
+        self.gate_swiglu: Callable[[torch.Tensor], torch.Tensor | None] | None = None
 
     def forward(self, hidden_states: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
         input_dtype = hidden_states.dtype
@@ -132,6 +135,14 @@ class GatedRMSNorm(nn.Module):
                 hidden_states, gamma, self.variance_epsilon
             )
         if weighted is not None:
+            if (
+                self.gate_swiglu is not None
+                and gate.dtype == weighted.dtype
+                and gate.shape == weighted.shape
+            ):
+                fused = self.gate_swiglu(torch.cat([gate, weighted], dim=-1))
+                if fused is not None:
+                    return fused
             hidden_states = weighted
         else:
             hidden_states = self.normalize(hidden_states, self.variance_epsilon)

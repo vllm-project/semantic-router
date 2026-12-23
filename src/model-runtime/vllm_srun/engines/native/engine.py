@@ -292,6 +292,7 @@ class NativeEngineModel(EngineModel):
                     norm.normalize = normalize
                     norm.normalize_weighted = weighted
                     norm.add_normalize = add_normalize
+                    norm.gate_swiglu = swiglu
         # The states kept between branched forwards, made when a batch first names one.
         self.contexts: Contexts | None = None
         self.masks: fast.Masks | None = None

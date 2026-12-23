@@ -160,6 +160,41 @@ def test_swiglu_fusion_packs_the_projections_and_falls_back():
     torch.testing.assert_close(fallback, expected, atol=2e-2, rtol=2e-2)
 
 
+def test_gated_norm_uses_the_swiglu_slot_when_bound_and_falls_back():
+    """``GatedRMSNorm`` packs ``[gate, normed]`` for the SwiGLU slot and falls back when it declines."""
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(4, 5, 128, generator=generator).to(torch.bfloat16) * 3
+    gate = torch.randn(4, 5, 128, generator=generator).to(torch.bfloat16)
+    module = GatedRMSNorm(128, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    with torch.no_grad():
+        expected = module(x, gate)
+
+    def weighted(value, gamma, eps):
+        row = value.float()
+        norm = row * torch.rsqrt(row.pow(2).mean(-1, keepdim=True) + eps)
+        return (norm * gamma.float()).to(value.dtype)
+
+    seen = []
+
+    def swiglu(packed):
+        seen.append(packed.shape)
+        a, b = packed.split(packed.shape[-1] // 2, dim=-1)
+        return torch.nn.functional.silu(a) * b
+
+    module.normalize_weighted = weighted
+    module.gate_swiglu = swiglu
+    with torch.no_grad():
+        got = module(x, gate)
+    assert seen == [(4, 5, 256)]
+    torch.testing.assert_close(got, expected, atol=2e-2, rtol=2e-2)
+    module.gate_swiglu = lambda packed: None
+    with torch.no_grad():
+        fallback = module(x, gate)
+    torch.testing.assert_close(fallback, expected, atol=2e-2, rtol=2e-2)
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("columns", [128, 256, 1024, 1025, 1500, 2048, 4096, 5120])
 @pytest.mark.parametrize("strided", [False, True])
