@@ -1,7 +1,6 @@
 package extproc
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -65,5 +64,5 @@ func TestChatMetadataToMessagesBackendStaysRefused(t *testing.T) {
 	_, _, err := dispatchMetadataRequest(t, llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1,
 		`{"model":"public-model","messages":[{"role":"user","content":"hello"}],"metadata":{"conversation":"c-1"}}`)
 	require.Error(t, err)
-	require.True(t, strings.Contains(err.Error(), "request_metadata"), err.Error())
+	require.Contains(t, err.Error(), "request_metadata")
 }
