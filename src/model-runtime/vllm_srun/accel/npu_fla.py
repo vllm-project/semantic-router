@@ -310,6 +310,12 @@ def _probe_conv(device: int | None) -> str | None:
         return f"{type(exc).__name__}: {exc}"
 
 
+# The convolution slot's layouts: a [B, C, T] input and a [C, width] weight.
+_CONV_INPUT_RANK = 3
+_CONV_WEIGHT_RANK = 2
+_CONV_WIDTHS = (2, 3, 4)
+
+
 def _conv_eligible(
     hidden_states: torch.Tensor,
     weight: torch.Tensor,
@@ -320,11 +326,11 @@ def _conv_eligible(
     return (
         hidden_states.device.type == "npu"
         and hidden_states.dtype in (torch.bfloat16, torch.float16)
-        and hidden_states.ndim == 3
+        and hidden_states.ndim == _CONV_INPUT_RANK
         and activation in (None, "silu", "swish")
-        and weight.ndim == 2
+        and weight.ndim == _CONV_WEIGHT_RANK
         and weight.shape[0] == hidden_states.shape[1]
-        and weight.shape[1] in (2, 3, 4)
+        and weight.shape[1] in _CONV_WIDTHS
         and weight.shape[0] % 16 == 0
         and weight.dtype == hidden_states.dtype
         and weight.device == hidden_states.device

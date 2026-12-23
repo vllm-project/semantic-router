@@ -32,7 +32,7 @@ def fake_flash_gated_delta_rule(query, key, value, g=None, beta=None, scale=None
         and query.shape[1] == key.shape[1]
         and value.shape[1] % query.shape[1] == 0
     ), "the wrapper reads the head-major (NTD) projections: [B, H, T, D]"
-    batch, k_heads, time, k_dim = query.shape
+    batch, _, time, k_dim = query.shape
     heads = value.shape[1]
     v_dim = value.shape[-1]
     output = torch.zeros(batch, time, heads, v_dim, dtype=query.dtype)
