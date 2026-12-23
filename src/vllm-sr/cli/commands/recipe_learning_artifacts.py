@@ -273,15 +273,18 @@ def apply_protection_mode_patch(
 def find_recipe_decision(
     document: dict[str, Any], scope: DecisionScope
 ) -> tuple[dict[str, Any], int] | None:
-    """A replay without a recipe can only identify a unique decision."""
+    """Match one decision, respecting the replay recipe when the file names it."""
     recipes = document.get("recipes")
+    required_name = scope.recipe
     if not isinstance(recipes, list):
         recipes = [document]
+        if "name" not in document:
+            required_name = ""
     matches = []
     for recipe in recipes:
         if not isinstance(recipe, dict):
             continue
-        if scope.recipe and recipe.get("name") != scope.recipe:
+        if required_name and recipe.get("name") != required_name:
             continue
         decisions = recipe.get("decisions")
         if not isinstance(decisions, list):

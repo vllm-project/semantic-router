@@ -166,7 +166,11 @@ Decision names are local to a recipe. If two recipes both select `shared`,
 `decision`. A suggestion with `recipe: analysis` and path
 `/decisions/shared/priority` changes only that recipe in the candidate YAML.
 
-Replay records without a recipe use the decision name alone. The command
-writes a candidate YAML only when the target matches exactly one decision in
-the supplied file. Otherwise the suggestion remains in `recipe_patch.json`
-and the candidate in `summary.json` explains why it has no YAML.
+The command matches by decision name alone when the replay record omits
+the recipe or when `--recipe-file` contains a single recipe with top-level
+`decisions` and no `name`. Otherwise, the recipe names must match too.
+
+The command writes a candidate YAML only when the target matches exactly
+one decision in the supplied file. Otherwise the suggestion remains in
+`recipe_patch.json` and the candidate in `summary.json` explains why it has
+no YAML.
