@@ -11,15 +11,23 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 )
 
+// claudeCodeQueuedUserNote starts the note Claude Code closes a reminder with
+// when the reminder delivers a message the user sent while the agent worked.
+const claudeCodeQueuedUserNote = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn"
+
 var (
-	// claudeCodeQueuedUserWords is the whole reminder that delivers a message
-	// the user sent while the agent worked. It captures the user's words,
-	// without the note Claude Code closes the reminder with.
-	claudeCodeQueuedUserWords = regexp.MustCompile(`(?s)^` + claudeCodeQueuedUserMessage.String() +
-		`(.*?)(?:\n\nThis is how Claude Code surfaces messages the user sends mid-turn.*)?</system-reminder(?: id="[0-9a-f]{16,32}")?>$`)
 	// claudeCodeReminderClosing closes a Claude Code system reminder that ends
 	// a text.
 	claudeCodeReminderClosing = regexp.MustCompile(`</system-reminder(?: id="[0-9a-f]{16,32}")?>$`)
+	// claudeCodeQueuedUserOpening and claudeCodeQueuedUserClosing are the line
+	// that opens a reminder that delivers a message, and its note and closing
+	// at the end of a text.
+	claudeCodeQueuedUserOpening = regexp.MustCompile(`(?m)^` + claudeCodeQueuedUserMessage.String())
+	claudeCodeQueuedUserClosing = regexp.MustCompile(claudeCodeQueuedUserNote + `[^<]*` + claudeCodeReminderClosing.String())
+	// claudeCodeQueuedUserWords is the whole reminder that delivers a message.
+	// It captures the user's words, without the note.
+	claudeCodeQueuedUserWords = regexp.MustCompile(`(?s)^` + claudeCodeQueuedUserMessage.String() +
+		`(.*?)(?:` + claudeCodeQueuedUserNote + `[^<]*)?` + claudeCodeReminderClosing.String())
 )
 
 // ownUserMessages returns messages as routing reads them: what the user wrote
@@ -78,7 +86,7 @@ func queuedInToolResults(message llmprotocol.Message) []llmprotocol.Content {
 func queuedAtEnd(text string) []string {
 	var queued []string
 	for text = strings.TrimSpace(text); claudeCodeReminderClosing.MatchString(text); text = strings.TrimSpace(text) {
-		start := strings.LastIndex("\n"+text, "\n<system-reminder")
+		start := lastReminder(text)
 		if start < 0 {
 			break
 		}
@@ -89,6 +97,25 @@ func queuedAtEnd(text string) []string {
 	}
 	slices.Reverse(queued)
 	return queued
+}
+
+// lastReminder is where the reminder that ends text opens, -1 when no line of
+// text opens one. When it delivers a message, the openings after its own are
+// words of the user, who may quote an opening or a whole reminder on lines of
+// their own. So this goes back over them until a note, which closes another
+// message, comes between two.
+func lastReminder(text string) int {
+	if !claudeCodeQueuedUserClosing.MatchString(text) {
+		return strings.LastIndex("\n"+text, "\n<system-reminder")
+	}
+	start := -1
+	for _, opening := range slices.Backward(claudeCodeQueuedUserOpening.FindAllStringIndex(text, -1)) {
+		if start >= 0 && strings.Contains(text[opening[0]:start], claudeCodeQueuedUserNote) {
+			break
+		}
+		start = opening[0]
+	}
+	return start
 }
 
 // ownBesideToolResults returns a user message that came beside tool results as

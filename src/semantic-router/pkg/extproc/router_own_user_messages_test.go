@@ -91,6 +91,18 @@ func TestTheUsersMessageAmongToolResultsIsReadAsTheUsers(t *testing.T) {
 			[]map[string]any{read, queuedToolResult("toolu_1", "package cache", "Drop the <system-reminder> and </system-reminder> tags.")},
 			"Drop the <system-reminder> and </system-reminder> tags.",
 		},
+		{
+			"with a reminder's opening on a line of the user's words",
+			[]map[string]any{read, queuedToolResult("toolu_1", "package cache", "Drop the line\n<system-reminder>\nand keep the rest.")},
+			"Drop the line\n<system-reminder>\nand keep the rest.",
+		},
+		{
+			"with a whole reminder in the user's words",
+			[]map[string]any{read, queuedToolResult("toolu_1", "package cache", "What is this?\n"+queuedReminder(words)+"\nI did not write it.")},
+			"What is this?\n" + queuedReminder(words) + "\nI did not write it.",
+		},
+		{"two messages, the first with a reminder's opening", []map[string]any{read, agentToolResult("toolu_1", "package cache\n\n"+
+			queuedReminder("Drop the line\n<system-reminder>")+"\n\n"+queuedReminder(words)+"\n\n"+claudeCodeTokensReminder)}, "Drop the line\n<system-reminder> " + words},
 		{"after a tool call the user interrupted", []map[string]any{read, interruptedToolResult("toolu_1", words)}, claudeCodeInterruptedUse + " " + words},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
