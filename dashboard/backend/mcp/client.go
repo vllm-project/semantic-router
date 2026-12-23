@@ -283,8 +283,10 @@ func coerceArgumentValue(value interface{}, schema map[string]interface{}) inter
 		}
 	case "string":
 		return coerceStringArgument(value)
-	case "number", "integer":
+	case "number":
 		return coerceNumberArgument(value)
+	case "integer":
+		return coerceIntegerArgument(value)
 	case "boolean":
 		return coerceBooleanArgument(value)
 	}
@@ -310,8 +312,11 @@ func coerceStringArgument(value interface{}) interface{} {
 	switch v := value.(type) {
 	case []interface{}:
 		return coerceStringArrayArgument(v)
+	case json.Number:
+		return v.String()
 	case float64:
-		return fmt.Sprintf("%v", v)
+		// %v would write 1000000 as 1e+06.
+		return strconv.FormatFloat(v, 'f', -1, 64)
 	case int:
 		return fmt.Sprintf("%d", v)
 	case bool:
@@ -331,19 +336,6 @@ func coerceStringArrayArgument(value []interface{}) interface{} {
 		}
 	}
 	return value
-}
-
-func coerceNumberArgument(value interface{}) interface{} {
-	str, ok := value.(string)
-	if !ok {
-		return value
-	}
-
-	number, err := strconv.ParseFloat(str, 64)
-	if err != nil {
-		return value
-	}
-	return number
 }
 
 func coerceBooleanArgument(value interface{}) interface{} {
@@ -481,12 +473,10 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments json.RawMe
 	}
 
 	// Parse arguments
-	var args map[string]interface{}
-	if len(arguments) > 0 {
-		if err := json.Unmarshal(arguments, &args); err != nil {
-			log.Printf("[MCP-Client] CallTool() error: failed to parse arguments: error_class=%T", err)
-			return nil, fmt.Errorf("failed to parse arguments: %w", err)
-		}
+	args, err := decodeToolArguments(arguments)
+	if err != nil {
+		log.Printf("[MCP-Client] CallTool() error: failed to parse arguments: error_class=%T", err)
+		return nil, fmt.Errorf("failed to parse arguments: %w", err)
 	}
 	// Perform type conversion and fill default values based on original schema
 	if originalSchema != nil {
