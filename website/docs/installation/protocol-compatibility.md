@@ -300,6 +300,13 @@ reply with no output under any other stop, such as a tool call that names no
 call, and a stream without its stop reason or its `message_stop`, are still
 invalid upstream answers.
 
+A Chat Completions backend can give the same answer as `content: null`, as vLLM
+can when it runs with a reasoning or tool parser and the model writes no text.
+With `finish_reason` `stop`, `length` or `content_filter`, the Router reads it
+as `content: ""`, so a Chat Completions client gets `content: ""`, a Messages
+client an empty text block and a Responses client a message with empty text.
+With `tool_calls` and no call, it is still an invalid upstream answer.
+
 A Chat Completions backend can also end a stream with
 `finish_reason: content_filter` before any answer, while it answers the same
 request in full when it isn't streamed, as one gateway does for a whole model
