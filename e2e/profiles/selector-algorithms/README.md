@@ -11,6 +11,13 @@ two ordered candidate models, then repeated requests prove that the runtime:
 - executed the explicitly configured `static` selector;
 - consistently selected the first candidate.
 
+The `systemone` decision matches a keyword so only the selector calls
+System One. The mock picks the second candidate (`so-math`) for the first
+request and returns HTTP 503 for the second. Both requests must match
+the same decision and report `systemone` in the trace. Only the second
+should fall back to `so-general`, the first candidate, and increment the
+`selector_invocation_failed` counter.
+
 Run the profile from the repository root:
 
 ```bash
