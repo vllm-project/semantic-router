@@ -9,11 +9,11 @@ from recipe_lab.actions import (
     generation,
     rule_branch_action,
     semantic_space,
-    tool_policy,
 )
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
 from recipe_lab.actions.first_tool_action import first_tool_edit, verify_guards
+from recipe_lab.actions.maintained import gate_config
 from recipe_lab.actions.priority_action import (
     apply_priority,
 )
@@ -38,6 +38,9 @@ from recipe_lab.actions.window_action import (
     window_bounds,
 )
 from recipe_lab.core.loop_evidence import check, digest, require_isolated, target
+from recipe_lab.core.routing_semantics import algorithm as effective_algorithm
+from recipe_lab.core.routing_semantics import requires_router, strategy
+from recipe_lab.core.routing_semantics import single_static as _static
 from recipe_lab.search.casebook import load_cases
 
 REQUIREMENTS = {"context": "known_limits", "capabilities": "declared"}
@@ -59,10 +62,6 @@ def _refs(lane):
 
 def _guarded(recipe):
     return recipe.get("candidate_requirements") == REQUIREMENTS
-
-
-def _static(lane):
-    return (lane.get("algorithm") or {}).get("type") == "static"
 
 
 def _plain_models(lane):
@@ -160,9 +159,9 @@ def _routing_shape(recipe, strong, fast, *, historical):
     lanes = recipe.get("decisions", [])
     static = {"type": "static"}
     if (
-        recipe.get("strategy") != "priority"
+        strategy(recipe) != "priority"
         or not lanes
-        or any(d.get("algorithm") != static or d.get("action") for d in lanes)
+        or any(d.get("algorithm", static) != static or d.get("action") for d in lanes)
     ):
         return _descriptor(
             "requires_probe", "requires priority routing and static model bindings"
@@ -297,7 +296,7 @@ def _render_blocker(recipe, cards):
     names = [lane.get("name") for lane in lanes]
     priorities = [lane.get("priority") for lane in lanes]
     if (
-        recipe.get("strategy") != "priority"
+        strategy(recipe) != "priority"
         or not lanes
         or len(set(names)) != len(lanes)
         or any(type(p) is not int for p in priorities)
@@ -564,7 +563,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
             {
                 "name": lane["name"],
                 "priority": lane.get("priority", 0),
-                "algorithm": lane.get("algorithm", {}).get("type"),
+                "algorithm": effective_algorithm(lane),
                 "models": _refs(lane),
                 "dependencies": _dependencies(lane.get("rules") or {}),
                 "plugin_types": [p.get("type") for p in plugins],
@@ -689,7 +688,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
     return {
         "public_model": public,
         "recipe": recipe["name"],
-        "strategy": recipe.get("strategy"),
+        "strategy": strategy(recipe, doc),
         "supported": bool(
             editable_windows
             or first
@@ -830,6 +829,42 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
     }
 
 
+def _validation(doc, recipe, inventory):
+    reason = requires_router(recipe, doc)
+    output = []
+    for info, lane in zip(inventory["decisions"], recipe["decisions"], strict=True):
+        name = info["name"]
+        local = [
+            key
+            for key in ("decision_priorities", "choice_labels", "rule_branches")
+            if any(
+                t.get("decision") == name and t.get("editable") for t in inventory[key]
+            )
+        ]
+        lane_reason = reason or (None if _static(lane) else "native_selection")
+        output.append(
+            {
+                "decision": name,
+                "edits": local,
+                "status": (
+                    ("native_required" if lane_reason else "replayable")
+                    if local
+                    else "frozen"
+                ),
+                "reason": lane_reason if local else "no_supported_local_edit",
+                "coverage": "unmeasured",
+                "preserved_fields": sorted(
+                    set(lane) - {"rules", "priority", "name", "description"}
+                ),
+            }
+        )
+    return {
+        "replay": "native" if reason else "static",
+        "reason": reason,
+        "decisions": output,
+    }
+
+
 def build_space(
     doc, *, public_model, strong, fast, semantic_scores=None, rendered=None
 ):
@@ -889,6 +924,18 @@ def build_space(
     inventory = _inventory(
         doc, recipe, cards, public_model, semantic_scores=semantic_scores
     )
+    inventory["entrypoint_aliases"] = next(
+        list(e["model_names"])
+        for e in doc["entrypoints"]
+        if public_model in e["model_names"]
+    )
+    inventory["validation"] = _validation(doc, recipe, inventory)
+    gate = gate_config(doc)
+    inventory["validation"]["fresh_gate"] = (
+        "requires_fresh_observations"
+        if gate.get("calibration_id") and gate.get("score_threshold") is not None
+        else "frozen_missing_calibration"
+    )
     return {
         "supported": inventory["supported"],
         "unsupported_reasons": inventory["unsupported_reasons"],
@@ -921,7 +968,7 @@ def _window_change(recipe, lane, edit, strong, fast):
     # an observable fast-lane opportunity.
     actual = _count_predicate(recipe, lane)
     if (
-        recipe.get("strategy") != "priority"
+        strategy(recipe) != "priority"
         or len(lane["rules"]["conditions"]) != 2  # noqa: PLR2004
         or actual
         != {"feature": "tool_results", "lower": edit["lower"], "upper": before}
@@ -931,7 +978,7 @@ def _window_change(recipe, lane, edit, strong, fast):
         )
         return result
     if (
-        lane.get("algorithm") != {"type": "static"}
+        lane.get("algorithm", {"type": "static"}) != {"type": "static"}
         or _refs(lane) not in ([fast], [fast, strong])
         or lane.get("action")
     ):
@@ -970,7 +1017,16 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
     args = {"public_model": public_model, "config_sha256": base_sha}
     candidates = []
     decision = None
-    if space.get("action") == "tool_result_window_upper":
+    from recipe_lab.actions import maintained  # noqa: PLC0415
+
+    if space.get("action") in maintained.ACTIONS:
+        changed, edit = maintained.apply(doc, space, space["after"], **args)
+        candidate = _descriptor(
+            "requires_probe", "verify the edited policy with native session replay"
+        )
+        candidate["predicate_scope"] = "native_delivery"
+        candidates.append((space["after"], changed, edit, candidate))
+    elif space.get("action") == "tool_result_window_upper":
         decision = named(recipe["decisions"], space.get("decision"), "decision")
         space = load_space(raw_space)
         _, before = window_bounds(doc, space)
@@ -1098,21 +1154,6 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
                 candidate["predicate_scope"] = generation.ACTION
                 candidates.append((value, changed, edit, candidate))
         check(candidates, "invalid or stale parent-bound generation edit")
-    elif space.get("action") in (tool_policy.LIMIT, tool_policy.POLICY):
-        for proposal in tool_policy.proposals(
-            doc, public_model, strong, fast, base_sha, search=space.get("tool_search")
-        ):
-            if proposal["space"] != space:
-                continue
-            value = proposal["value"]
-            changed, edit = tool_policy.apply(doc, space, value, **args)
-            candidate = _descriptor(
-                "requires_probe",
-                "verify candidate deliveries with a complete native tool replay",
-            )
-            candidate["predicate_scope"] = "tool_policy"
-            candidates.append((value, changed, edit, candidate))
-        check(candidates, "invalid or stale parent-bound tool edit")
     elif space.get("action") == "joint_edit":
         from recipe_lab.actions import native_action  # noqa: PLC0415
 

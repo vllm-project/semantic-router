@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions import generation, tool_policy
+from recipe_lab.actions import generation
 from recipe_lab.core.loop_evidence import check, digest, sha
 from recipe_lab.planning.headroom import unique_fields
 
@@ -187,9 +187,17 @@ def prefix_receipts(prefixes):
 
 def _declared_value(space, raw):
     action = space["action"]
+    from recipe_lab.actions import maintained  # noqa: PLC0415
+
+    if action in maintained.ACTIONS:
+        check(
+            str(space["after"]) == str(raw),
+            "value differs from the maintained proposal",
+        )
+        return space["after"]
     if action == generation.ACTION and raw == generation.INHERIT:
         return raw
-    if action in ("decision_priority", tool_policy.LIMIT, generation.ACTION):
+    if action in ("decision_priority", generation.ACTION):
         return int(raw)
     if action in ("projection_boundary", "semantic_cutoff"):
         return float(raw)
@@ -210,7 +218,7 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
         released_assignments,
     )
     from recipe_lab.planning.planner import independent_dev_row  # noqa: PLC0415
-    from recipe_lab.search import exposure  # noqa: PLC0415
+    from recipe_lab.search import delivery_search, exposure  # noqa: PLC0415
 
     check(args.value is not None, "a structural signature requires --value")
     check(
@@ -240,7 +248,10 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
     )
     scope = exposure.request_scope(prefixes) or None
     check(scope, "prefix measurement has no request receipts to scope")
-    changed = exposure.changed_requests(
+    engine = (
+        delivery_search if delivery_search.present(args.signal_evidence) else exposure
+    )
+    changed = engine.changed_requests(
         baseline_config(base),
         declared["action"],
         space_bytes,
@@ -255,7 +266,7 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
     if "native_replay" in changed:
         check(
             set(scope.values()) == set(prefixes["cases"]),
-            "missing tool-policy request receipts for a development task",
+            "missing delivery request receipts for a development task",
         )
         check(
             changed["native_replay"]["candidate_sha256"] == digest(raw_candidate),
@@ -340,7 +351,7 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
         "by_task": by_task,
         "total": totals,
         "observed_behavior": (
-            "native_tool_policy_on_fixed_development_requests"
+            "native_delivery_on_fixed_development_requests"
             if "native_replay" in changed
             else "structural_edit_on_fixed_development_requests"
         ),

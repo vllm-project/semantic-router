@@ -262,7 +262,7 @@ def direct_strong_evidence(ledger, fingerprint, parent):
     check(
         recipe.get("strategy") in (None, "priority")
         and len(lanes) == 1
-        and lanes[0].get("algorithm") == {"type": "static"}
+        and lanes[0].get("algorithm", {"type": "static"}) == {"type": "static"}
         and lanes[0].get("modelRefs") == [{"model": row["strong_model"]}]
         and not lanes[0].get("rules")
         and not recipe.get("signals"),

@@ -39,7 +39,7 @@ def direct_settings(doc, public, source):
         recipe.get("strategy") in (None, "priority")
         and len(lanes) == 1
         and _unconditional(lanes[0].get("rules"))
-        and lanes[0].get("algorithm") == {"type": "static"},
+        and lanes[0].get("algorithm", {"type": "static"}) == {"type": "static"},
         "direct_model needs one unconditional static route",
     )
     refs = lanes[0].get("modelRefs") or []

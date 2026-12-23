@@ -317,6 +317,22 @@ def _diagnostic_fields(record):
     extra = _provider_bound_demand(diagnostics)
     extra.update(_generation(record))
     extra.update(_incomplete_progress(record))
+    policy = record.get("session_policy")
+    gate = policy.get("fresh_gate") if isinstance(policy, dict) else None
+    if isinstance(gate, dict) and gate.get("mode") in ("observe", "apply"):
+        extra["fresh_gate"] = {
+            k: gate[k]
+            for k in (
+                "code",
+                "score",
+                "threshold",
+                "mode",
+                "calibration_id",
+                "type_source",
+                "applied",
+            )
+            if k in gate and isinstance(gate[k], (float, int, str, bool))
+        }
     trace = tool_window(diagnostics.get("tool_window", record.get("tool_window")))
     if trace is not None:
         extra["tool_window"] = trace
@@ -359,7 +375,7 @@ def _diagnostic_fields(record):
     ):
         if key in record:
             extra[key] = record[key]
-    for key in ("reasoning_mode", "reasoning_effort"):
+    for key in ("reasoning_mode", "reasoning_effort", "ladder_move", "turn_kind"):
         value = record.get(key)
         if isinstance(value, str) and value:
             extra[key] = value

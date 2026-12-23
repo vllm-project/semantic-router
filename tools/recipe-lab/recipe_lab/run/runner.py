@@ -689,6 +689,7 @@ def _post_messages(
     request_id: str | None = None,
     session_identity: str | None = None,
     conversation_identity: bool = True,
+    body_fields: dict | None = None,
 ) -> int:
     """Send one recorded request through the router, identity headers on.
 
@@ -698,9 +699,9 @@ def _post_messages(
     `session_only_identity` omits the conversation header. With a recognized
     session, conversation scope can derive the conversation from its start.
     """
-    body = json.dumps({"model": model, "max_tokens": 64, "messages": messages}).encode(
-        "utf-8"
-    )
+    payload = {"max_tokens": 64} if body_fields is None else dict(body_fields)
+    payload.update(model=model, messages=messages)
+    body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if request_id:
         headers["x-request-id"] = request_id
@@ -715,6 +716,10 @@ def _post_messages(
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
+            if body_fields is not None:
+                # Complete even streaming responses before the next session step.
+                while response.read(65536):
+                    pass
             return int(response.status)
     except urllib.error.HTTPError as exc:
         return int(exc.code)
@@ -835,6 +840,11 @@ def probe_route_replay(
                     request_id=request_id,
                     session_identity=identity,
                     conversation_identity=not case.get("session_only_identity"),
+                    **(
+                        {"body_fields": request["body_fields"]}
+                        if "body_fields" in request
+                        else {}
+                    ),
                 )
         timings["request_s"] = time.monotonic() - request_started
 

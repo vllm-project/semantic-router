@@ -25,7 +25,7 @@ def _deliveries(node, rows, ids):
     # The general rule replay uses request IDs. Joint and native replay
     # signatures already use the key that joins packets to measured tasks.
     keys = set(node["signature"])
-    if node["family"] != "joint" and node.get("source") != "native_tool_replay":
+    if node["family"] != "joint" and node.get("source") != "native_delivery":
         keys = {ids.get(key) for key in keys}
     if len(keys) != count or not keys <= rows.keys():
         # A mixed signature containing decision-only changes cannot attribute
@@ -100,39 +100,6 @@ def annotate_margins(classes, parent, packet, packet_sha, scope, *, profiles=Non
         interventions.annotate(untried, studied)
 
 
-def _trigger_state(profile, task, complete):
-    observed = profile["by_task"].get(task, {})
-    if not complete or not observed:
-        return "unknown"
-    if observed.get("trigger_hit"):
-        return "matched"
-    if observed.get("unknown"):
-        return "unknown"
-    if not observed.get("no_trigger_hit"):
-        return "fixed_side_only"
-    return "no_match" if profile["strong_triggers"] else "no_strong_rule"
-
-
-def _tool_impact(profile, tasks, affected, existing, counts, uncertain):
-    previous = counts(existing)
-    new = []
-    for task, info in tasks.items():
-        state = _trigger_state(
-            profile, task, info["observed_requests"] == info["expected_requests"]
-        )
-        info["parent_trigger"] = state
-        info["existing_changed_requests"] = previous[task]
-        if info["status"] == "affected" and not previous[task] and not uncertain:
-            new.append(task)
-    return {
-        **{k: v for k, v in profile.items() if k != "by_task"},
-        "existing_affected_tasks": len(previous),
-        "extra_requests": None if uncertain else len(affected - existing),
-        "newly_reached_tasks": sorted(new),
-        "newly_reached_failures": sorted(t for t in new if tasks[t]["passed"] is False),
-    }
-
-
 def summarize(tree, parent, packet, candidates, *, allowed=None):
     """Aggregate the existing replay signatures without rerunning the router."""
     evidence = tree["evidence"]
@@ -145,8 +112,6 @@ def summarize(tree, parent, packet, candidates, *, allowed=None):
 
     expected, observed = counts(scope), counts(rows)
     affected = set()
-    existing = set()
-    profile = evidence.get("parent_diagnostics", {}).get("tool_search")
     by_task = defaultdict(list)
     classes = []
     replay = evidence.get("exposure") or {}
@@ -165,26 +130,6 @@ def summarize(tree, parent, packet, candidates, *, allowed=None):
             uncertain |= partial
             affected.update(keys)
             changes = counts(keys)
-            impact = {}
-            if profile:
-                # One baseline edit can be an alias of a structural proposal.
-                # Compare only coordinates that the current stage can dispatch.
-                extra = [
-                    c["class_id"]
-                    for c in coordinates
-                    if c["proposal"]["space"].get("tool_search")
-                ]
-                if len(extra) < len(edits):
-                    existing.update(keys)
-                direction = node["directions"]
-                impact = {
-                    "extra_edits": extra,
-                    "passed_tasks": sum(
-                        parent["cases"][t]["correct"] is True for t in changes
-                    ),
-                    "strong_call_delta": direction["toward_strong"]
-                    - direction["toward_fast"],
-                }
             for task in changes:
                 by_task[task].append(node["class_id"])
             classes.append(
@@ -203,7 +148,6 @@ def summarize(tree, parent, packet, candidates, *, allowed=None):
                         if "intervention" in node
                         else {}
                     ),
-                    **impact,
                 }
             )
 
@@ -248,19 +192,8 @@ def summarize(tree, parent, packet, candidates, *, allowed=None):
         (t for t, v in tasks.items() if v["status"] == "unchanged"),
         key=lambda t: (-tasks[t]["seconds"], t),
     )
-    diagnostics = {}
-    if profile and "by_task" in profile:
-        diagnostics["tool_search"] = _tool_impact(
-            profile,
-            tasks,
-            affected,
-            existing,
-            counts,
-            uncertain or expected != observed,
-        )
     return {
         "scope": "fixed_development_prefixes",
-        **diagnostics,
         "eligible_edits": len(candidates),
         "zero_behavior_edits": sorted(
             c["class_id"]

@@ -21,11 +21,11 @@ from recipe_lab.planning.planning_space import build_space, native_edits
 from recipe_lab.search import (
     control_map,
     coverage,
+    delivery_search,
     exposure,
     interactions,
     legacy_comparisons,
     parameter_space,
-    tool_policy_search,
 )
 from recipe_lab.search.allocator import MECHANISMS
 from recipe_lab.search.interventions import Interventions
@@ -361,9 +361,17 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
         family = node["family"]
         # Two different boundaries can move the same rows into different lanes.
         group = node["class_id"].rsplit(":", 1)[0] if family == "projection" else family
-        if node.get("source") == "native_tool_replay":
-            # Static two-backend routes are comparable across policy fields.
-            group = "native_tool_replay"
+        if (
+            node.get("route_digest")
+            and node.get("delivery")
+            and family != generation.ACTION
+        ):
+            # A complete vector includes destinations, unlike the set of changed IDs.
+            group = (
+                "native_delivery"
+                if node.get("source") == "native_delivery"
+                else "static_delivery"
+            )
         behavior = node.get("route_digest") or tuple(signature)
         grouped.setdefault((group, behavior), []).append(node)
     for nodes in grouped.values():
@@ -372,7 +380,7 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
         observed = [node for node in nodes if node.get("signature") is not None]
         available = observed or nodes
         declared = [node for node in available if node.get("declared")]
-        if nodes[0].get("source") == "native_tool_replay":
+        if nodes[0].get("source") == "native_delivery":
             # Keep ordered coordinates addressable and prefer a single edit
             # over a redundant joint one. All other proposals remain aliases.
             declared = [n for n in available if n["ordered"]] or [
@@ -1261,13 +1269,13 @@ def _attach_legacy(
         studies.append(study)
 
 
-def tool_preview(config, packet, *, public, strong, fast):
+def delivery_preview(config, packet, *, public, strong, fast):
     """Preview the allocator without inventing a measurement or a decision receipt."""
     from recipe_lab.search import allocator  # noqa: PLC0415
 
     data = Path(config).read_bytes()
     doc = yaml.safe_load(data)
-    result, classes, families = tool_policy_search.project(
+    result, classes, families = delivery_search.project(
         doc,
         packet,
         public=public,
@@ -1281,8 +1289,8 @@ def tool_preview(config, packet, *, public, strong, fast):
     report = {
         "scope": "development_prefixes_only",
         "rows": result["rows"],
-        "parent": result["parent_diagnostics"]["native_tool_replay"],
-        "tool_search": result["parent_diagnostics"]["tool_search"],
+        "parent": result["parent_diagnostics"]["native_delivery"],
+        "inventory": result["parent_diagnostics"]["inventory"],
         "candidates": [
             {
                 "class_id": node["class_id"],
@@ -1373,12 +1381,14 @@ def build(
     files, declared = space_inputs.resolve(edit_spaces)
     edit_spaces = [raw for _, raw in files]
     scores = None
-    native_tools = tool_policy_search.present(signal_evidence)
-    allowed_tools = None
-    if native_tools:
-        check(not legacy, "native tool replay cannot be mixed with legacy comparisons")
+    native_delivery = delivery_search.present(signal_evidence)
+    allowed_edits = None
+    if native_delivery:
+        check(
+            not legacy, "native delivery replay cannot be mixed with legacy comparisons"
+        )
         if edit_spaces or declared["pinned"]:
-            allowed_tools = [space_mapping(raw) for raw in edit_spaces]
+            allowed_edits = [space_mapping(raw) for raw in edit_spaces]
             edit_spaces = []
     if signal_evidence is not None:
         parent_scope = exposure.request_scope(parent)
@@ -1401,8 +1411,8 @@ def build(
         if signal_evidence is not None and parent_scope and scope == parent_scope
         else None
     )
-    if native_tools:
-        result, classes, families = tool_policy_search.project(
+    if native_delivery:
+        result, classes, families = delivery_search.project(
             doc,
             signal_evidence,
             public=public,
@@ -1413,7 +1423,7 @@ def build(
             make_class=_class,
             scope=scope,
             parent_scope=parent_scope,
-            allowed_spaces=allowed_tools,
+            allowed_spaces=allowed_edits,
             interventions=interventions,
         )
         excluded = []
@@ -1443,7 +1453,7 @@ def build(
             fast=fast,
         )
     inventory = space["inventory"]
-    if not native_tools:
+    if not native_delivery:
         classes, excluded, families = _inventory_classes(
             inventory, strong, fast, {row["name"]: row for row in controls["families"]}
         )
@@ -1531,10 +1541,8 @@ def build(
             continue
         study["reward"] = _reward(summary, parent)
         node = by_id.get(class_id)
-        if node is None and (
-            native_tools or family in ("tool_limit", "tool_policy", generation.ACTION)
-        ):
-            study["unmatched_reason"] = "outside replayed tool-policy space"
+        if node is None and (native_delivery or family == generation.ACTION):
+            study["unmatched_reason"] = "outside replayed delivery space"
             unmatched.append(study)
             continue
         if node is None:
@@ -1567,7 +1575,7 @@ def build(
 
     proposals = (
         {}
-        if native_tools
+        if native_delivery
         else _edit_space_classes(
             doc,
             edit_spaces,
@@ -1592,9 +1600,9 @@ def build(
         "status": "insufficient_evidence",
         "reason": "no development prefix packet",
     }
-    if native_tools:
+    if native_delivery:
         joint_report = {
-            "status": "native_tool_replay",
+            "status": "native_delivery",
             "evaluated": sum(n["family"] == "joint" for n in classes),
         }
     if signal_evidence is not None and parent_scope and (proposals or joint_spaces):
@@ -1660,7 +1668,7 @@ def build(
                 else "ambiguous"
             )
             proposals[class_id] = (fingerprint, joint["proposal"])
-    if declared["pinned"] and not native_tools:
+    if declared["pinned"] and not native_delivery:
         for node in list(classes):
             if node["class_id"] not in proposals and not node["parent"]:
                 node.update(editable=False, reason="outside frozen edit space")
@@ -1763,7 +1771,9 @@ def build(
         )
         if result.get("stateful_unknown_requests"):
             sufficient = False
-            reason = "stateful_tool_turn_hold"
+            reason = (inventory.get("validation") or {}).get(
+                "reason"
+            ) or "stateful_tool_turn_hold"
         exposure_summary["sufficient"] = sufficient
         exposure_summary["insufficient_reason"] = reason
     else:

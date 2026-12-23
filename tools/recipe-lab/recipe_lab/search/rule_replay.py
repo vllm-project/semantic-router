@@ -36,6 +36,8 @@ SIGNAL_LIST_KINDS = {
     "complexity": "complexity",
     "modality": "modality",
     "agent": "agent",
+    "user_feedback": "user_feedback",
+    "turn_relation": "turn_relation",
     "decision": "decision",
 }
 
@@ -90,6 +92,9 @@ def leaf_state(recipe, row, condition, changed_signals=()):
         key = SIGNAL_LIST_KINDS.get(kind)
         if key is None:
             return None
+        if kind in ("turn_relation", "user_feedback"):
+            matches = (row.get("signals") or {}).get(key)
+            return name in matches if isinstance(matches, list) else None
         declared = signal_definition(recipe, kind, name) or {}
         feature = declared.get("feature") or {}
         value = (row.get("signal_values") or {}).get(f"{kind}:{name}")
@@ -256,6 +261,11 @@ class UndecidableRouteError(ValueError):
 
 def stateful_reason(recipe, row):
     """A wire row cannot reconstruct prior dispatches or consumed events."""
+    from recipe_lab.core.routing_semantics import requires_router  # noqa: PLC0415
+
+    reason = requires_router(recipe)
+    if reason:
+        return reason
     if any(
         decision.get("tool_turn_hold") is not None
         for decision in recipe.get("decisions") or []
@@ -268,6 +278,19 @@ def stateful_reason(recipe, row):
     ):
         return "stateful_tool_turn_hold"
     return None
+
+
+def _selection(decision, undecided, strict, unknown):
+    from recipe_lab.core.routing_semantics import single_static  # noqa: PLC0415
+
+    if (
+        "modelRefs" in decision or decision.get("action") or decision.get("algorithm")
+    ) and not single_static(decision):
+        unknown["native_selection"] = unknown.get("native_selection", 0) + 1
+        if strict:
+            raise UndecidableRouteError("native model selection required")
+        return None, True
+    return decision, undecided
 
 
 def select_status(
@@ -295,12 +318,12 @@ def select_status(
     for _, decision in ordered:
         rules = decision.get("rules")
         if not rules:
-            return decision, undecided
+            return _selection(decision, undecided, require_decidable, unknown)
         state = node_state(
             recipe, row, rules, unknown, changed_signals, evaluate_leaf=evaluate_leaf
         )
         if state is True:
-            return decision, undecided
+            return _selection(decision, undecided, require_decidable, unknown)
         if state is None:
             if require_decidable:
                 raise UndecidableRouteError(

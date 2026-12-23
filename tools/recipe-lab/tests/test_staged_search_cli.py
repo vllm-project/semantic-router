@@ -1,8 +1,6 @@
 """Exercise the public staged-search loop on deterministic graded development packets."""
 
 import copy
-import json
-import os
 import shutil
 
 import pytest
@@ -211,7 +209,7 @@ def build_card(root, trial, current, evidence, name):
     receipt = decision["receipt"]
     selected = receipt["selected"] or receipt["measurement"]["target"]
     candidate_sha = selected.get("config_sha256") or selected["candidate_sha256"]
-    native = get(evidence).get("tool_policy_replay")
+    native = get(evidence).get("delivery_replay")
     if native is None:
         assert selected["proposal"]["space"]["action"] == "remove_rule_branch"
     saved = root / f"{name}-decision.json"
@@ -1139,12 +1137,11 @@ def test_frozen_parent_without_a_trial(trial, initialized):
     install_recipe(trial)
     config = root / "fixed/config.yaml"
     recipe = get(config)
-    # No supported disjunct removal remains when OR already has two leaves.
-    recipe["recipes"][0]["decisions"][0]["rules"]["conditions"] = recipe["recipes"][0][
-        "decisions"
-    ][0]["rules"]["conditions"][:2]
+    # A rule-less fallback has no editable label or disjunct. A two-leaf
+    # OR now has editable labels even with an implicit static algorithm.
+    recipe["recipes"][0]["decisions"] = recipe["recipes"][0]["decisions"][1:]
     put(config, recipe)
-    evidence = observed_prefixes(trial, "fixed")
+    evidence = observed_prefixes(trial, "fixed", mask="0" * 24)
     trial.base = trial.run.record("fixed")
     protocol, common, enrollment = enroll(trial, episodes=2 if initialized else 1)
     stage = ["search-stage", "--study", STUDY]
@@ -1402,75 +1399,48 @@ def test_development_cohort_can_trade_a_pass_unless_explicitly_protected(
     assert frozen["methods"][METHOD]["policy_sha256"] == best["config_sha256"]
 
 
-@pytest.mark.skipif(
-    not os.environ.get("RECIPE_LAB_TOOL_REPLAY_BIN"),
-    reason="requires native replay binary",
-)
-def test_native_policy_receipt_survives_schedule_feedback_and_freeze(trial):
-    from recipe_lab.search import tool_policy_replay
-    from tests.test_tool_policy_search import document as tool_document
+def test_delivery_receipt_survives_schedule_feedback_and_freeze(trial, monkeypatch):
+    import json
+
+    from recipe_lab.search import delivery_replay
 
     root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
     config = root / "fixed/config.yaml"
-    doc = document()
-    doc["providers"] = get(config)["providers"]
-    recipe = tool_document()["recipes"][0]
-    recipe["name"] = "main"
-    for lane, name, model in zip(
-        recipe["decisions"], ("strong", "fast"), ("A", "B"), strict=True
-    ):
-        lane["name"] = name
-        lane["modelRefs"] = [{"model": model}]
-    del recipe["decisions"][0]["tool_turn_hold"]
-    doc["recipes"] = [recipe]
-    put(config, doc)
     signals = observed_prefixes(trial, "fixed", "0011" * 6)
+    put(signals, {**get(signals), "split": "dev"})
     trial.base = trial.run.record("fixed")
     requests = root / "prefixes.jsonl"
+    rows = get(signals)["requests"]
     with requests.open("w", encoding="utf-8") as stream:
-        for index, row in enumerate(get(signals)["requests"]):
-            messages = [{"role": "user", "content": "inspect"}]
-            for j in range(index % 4):
-                call = {
-                    "id": f"call-{j}",
-                    "type": "function",
-                    "function": {"name": "read", "arguments": '{"path":"a"}'},
-                }
-                messages.extend(
-                    [
-                        {"role": "assistant", "tool_calls": [call]},
-                        {
-                            "role": "tool",
-                            "tool_call_id": call["id"],
-                            "content": "unchanged",
-                        },
-                    ]
-                )
+        for index, row in enumerate(rows):
             stream.write(
                 json.dumps(
                     {
                         "session": str(index // 12),
                         "sequence": index % 12 + 1,
+                        "split": "dev",
                         "request_id": row["request_id"],
-                        "request": {"model": "public", "messages": messages},
+                        "request": {
+                            "model": "public",
+                            "messages": [{"role": "user", "content": "inspect"}],
+                        },
                     }
                 )
                 + "\n"
             )
-    packet = tool_policy_replay.replay(
-        config,
-        signals,
-        requests,
-        os.environ["RECIPE_LAB_TOOL_REPLAY_BIN"],
-        "public",
-        "A",
-        "B",
-        search={
-            "structures": ["operator", "branch", "pair"],
-            "standby": ["tool_failure_event", "recent_tool_error"],
-        },
+
+    def probe(doc, public, binary, cases, expected):
+        assert len(cases) == 2
+        if doc == get(config):
+            return {row["request_id"]: row for row in rows}
+        return {key: {"decision": "fast", "selected_model": "B"} for key in expected}
+
+    monkeypatch.setattr(delivery_replay, "_probe", probe)
+    packet = delivery_replay.replay(
+        config, signals, requests, config, "public", "A", "B"
     )
-    evidence = root / "tool-packet.json"
+    evidence = root / "delivery-packet.json"
     put(evidence, packet)
     protocol, common, enrollment = enroll(trial)
     stage = ["search-stage", "--study", STUDY]

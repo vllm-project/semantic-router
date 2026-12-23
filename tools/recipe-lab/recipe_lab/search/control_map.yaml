@@ -47,11 +47,35 @@ families:
     ordered: true
     direction: "fixed:ambiguous"
     check: none
-  - name: tool_limit
+  - name: recipe_binding
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none
+  - name: reasoning_effort
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none
+  - name: rule_probability
     ordered: true
     direction: "fixed:ambiguous"
     check: none
-  - name: tool_policy
+  - name: signal_probability
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
+  - name: context_limit
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
+  - name: fresh_score
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
+  - name: fresh_gate
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none
+  - name: rule_logic
     ordered: false
     direction: "fixed:ambiguous"
     check: none

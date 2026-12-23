@@ -618,23 +618,7 @@ file to `record --config` and `plan-space --config`.
   [--schedule-card CARD]`
   Record the paired strict/task-timing comparison (as in the paired slice).
 
-- `recipe-lab audit-tool-windows --config PARENT.yaml --records REPLAYS.jsonl
-  --output AUDIT.json [--recipe NAME] [--legacy-events EVENTS.jsonl]`
-  Replay the exact recorded parent with `tool_turn_hold` in session
-  dispatch order. Start each session at its first request. Read coverage,
-  unknown reasons and mismatches before using the evidence. For older
-  records supply the complete Router hold and stale-event stream.
-  This audit cannot establish the effect of changing a rule.
-
-- `recipe-lab replay-tool-policies --config PARENT.yaml --public-model MODEL
-  --strong S --fast F --signal-evidence PACKET.json --prefixes DEV.jsonl
-  --replay-bin BIN --output AUGMENTED.json --report REPORT.json`
-  checks the recorded parent and replays each supported static tool policy
-  with its own session state. Build the helper from the same router revision.
-  Supply the augmented packet to `recipe_lab/loop.py` when running `decide`
-  for this development parent.
-  The report previews exploration on fixed prefixes. It provides no measured
-  quality or time savings. Keep request bodies local and exclude frozen tasks.
+- `recipe-lab replay-deliveries` verifies native routing on complete development sessions. Use only measured task results for quality and latency.
 
 - `recipe-lab compare-continuations --evidence PAIRS.json --output REPORT.json`
   compares observed development branches from the same snapshot. Use the

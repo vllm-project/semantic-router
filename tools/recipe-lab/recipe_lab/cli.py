@@ -2746,11 +2746,11 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
+def cmd_replay_deliveries(args: argparse.Namespace) -> int:
     """Replay the parent and each discovered policy before allocating trials."""
     from recipe_lab.actions.window_action import space_mapping  # noqa: PLC0415
     from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
-    from recipe_lab.search import search_tree, tool_policy_replay  # noqa: PLC0415
+    from recipe_lab.search import delivery_replay, search_tree  # noqa: PLC0415
 
     try:
         paths = [
@@ -2760,14 +2760,14 @@ def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
                 args.signal_evidence,
                 args.prefixes,
                 args.replay_bin,
-                *([args.tool_search] if args.tool_search else []),
+                *([args.search_options] if args.search_options else []),
                 args.output,
                 args.report,
             )
         ]
         if len(set(paths)) != len(paths):
             raise ValueError("input, report and evidence paths must be distinct")
-        packet = tool_policy_replay.replay(
+        packet = delivery_replay.replay(
             args.config,
             args.signal_evidence,
             args.prefixes,
@@ -2776,13 +2776,13 @@ def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
             args.strong,
             args.fast,
             search=(
-                space_mapping(Path(args.tool_search).read_bytes())
-                if args.tool_search
+                space_mapping(Path(args.search_options).read_bytes())
+                if args.search_options
                 else None
             ),
         )
         signal_evidence.write(packet, args.output)
-        report = search_tree.tool_preview(
+        report = search_tree.delivery_preview(
             args.config,
             args.output,
             public=args.public_model,
@@ -2790,7 +2790,14 @@ def cmd_replay_tool_policies(args: argparse.Namespace) -> int:
             fast=args.fast,
         )
         signal_evidence.write(report, args.report)
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+    except (
+        RunnerError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        yaml.YAMLError,
+    ) as exc:
         _fail(str(exc))
     _print_json(
         {
@@ -2825,34 +2832,6 @@ def cmd_compare_continuations(args: argparse.Namespace) -> int:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         _fail(str(exc))
     _print_json({"output": args.output, "statuses": report["statuses"]})
-    return 0
-
-
-def cmd_window_audit(args: argparse.Namespace) -> int:
-    """Check ordered replay against the captured parent only."""
-    from recipe_lab.core.layout import select_recipe  # noqa: PLC0415
-    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
-    from recipe_lab.search import window_replay  # noqa: PLC0415
-
-    try:
-        config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
-        if not isinstance(config, dict):
-            raise ValueError("expected a parent configuration object")
-        recipe = select_recipe(
-            config, recipe=args.recipe, public_model=args.public_model
-        )
-        events = None
-        if args.legacy_events:
-            events = signal_evidence.load_records(args.legacy_events)
-        report = window_replay.audit(
-            recipe.get(config),
-            signal_evidence.load_records(args.records),
-            legacy_events=events,
-        )
-        signal_evidence.write(report, args.output)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        _fail(str(exc))
-    _print_json({"output": args.output, "coverage": report["coverage"]})
     return 0
 
 
@@ -4608,30 +4587,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft.set_defaults(func=cmd_record_draft)
 
     replay = sub.add_parser(
-        "replay-tool-policies",
-        help="replay isolated tool policies on complete development prefixes",
+        "replay-deliveries",
+        help="replay bound recipe candidates on complete development sessions",
     )
     replay.add_argument("--config", required=True, help="exact development parent YAML")
     replay.add_argument("--public-model", required=True)
     replay.add_argument("--strong", required=True)
     replay.add_argument("--fast", required=True)
-    replay.add_argument("--tool-search", help="optional bounded tool search YAML")
+    replay.add_argument("--search-options", help="optional bounded search YAML")
     replay.add_argument(
         "--prefixes", required=True, help="ordered local development requests JSONL"
     )
     replay.add_argument(
         "--signal-evidence", required=True, help="normalized parent signal evidence"
     )
-    replay.add_argument(
-        "--replay-bin", required=True, help="local replay_tool_windows executable"
-    )
+    replay.add_argument("--replay-bin", required=True, help="local router executable")
     replay.add_argument(
         "--output", required=True, help="augmented development evidence packet"
     )
     replay.add_argument(
         "--report", required=True, help="diagnostics and exploration preview"
     )
-    replay.set_defaults(func=cmd_replay_tool_policies)
+    replay.set_defaults(func=cmd_replay_deliveries)
 
     paired = sub.add_parser(
         "compare-continuations",
@@ -4640,23 +4617,6 @@ def build_parser() -> argparse.ArgumentParser:
     paired.add_argument("--evidence", required=True, help="paired development JSON")
     paired.add_argument("--output", required=True, help="diagnostic report JSON")
     paired.set_defaults(func=cmd_compare_continuations)
-
-    audit = sub.add_parser(
-        "audit-tool-windows",
-        help="audit a recorded parent recipe in session dispatch order",
-    )
-    audit.add_argument(
-        "--config", required=True, help="exact recorded parent configuration"
-    )
-    _add_recipe_selectors(audit)
-    audit.add_argument(
-        "--records", required=True, help="Router replay JSON array or JSONL"
-    )
-    audit.add_argument(
-        "--legacy-events", help="complete old Router window events JSONL"
-    )
-    audit.add_argument("--output", required=True, help="window audit JSON path")
-    audit.set_defaults(func=cmd_window_audit)
 
     p_sig = sub.add_parser(
         "signal-evidence",

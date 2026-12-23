@@ -2,12 +2,11 @@
 
 from urllib.parse import quote
 
-from recipe_lab.actions import generation, projection_action, tool_policy
+from recipe_lab.actions import generation, maintained, projection_action
 
 ACTION_FAMILY = {
+    **{action: action for action in maintained.ACTIONS},
     generation.ACTION: generation.ACTION,
-    "tool_limit": "tool_limit",
-    "tool_policy": "tool_policy",
     "tool_result_window_upper": "trigger",
     "toggle_conversation_condition": "condition",
     "remove_rule_branch": "branch",
@@ -56,10 +55,16 @@ def window_class(target, lower, upper, sites):
 
 
 def edit_class(family, edit, boundaries=(), windows=()):
+    if family in maintained.ACTIONS:
+        return ":".join(
+            [
+                family,
+                *(quote(str(field), safe="") for field in edit["target"]),
+                quote(str(edit["after"]), safe=""),
+            ]
+        )
     if family == generation.ACTION:
         return ":".join(quote(str(edit[k]), safe="") for k in generation.CLASS_FIELDS)
-    if family in (tool_policy.LIMIT, tool_policy.POLICY):
-        return tool_policy.class_id(edit)
     if family == "joint":
         return f"joint:{edit['config_sha256']}"
     if family == "trigger":
@@ -97,12 +102,12 @@ def parameter_key(class_id, inventory=None):
     parts = class_id.split(":")
     head = parts[0]
     prefix = class_id.rpartition(":")[0]
+    if head in maintained.ACTIONS:
+        return prefix if ":" in prefix else None
     if head == generation.ACTION:
         if len(parts) != len(generation.CLASS_FIELDS):
             return None
         return class_id if parts[-1] == generation.INHERIT else prefix
-    if head in (tool_policy.LIMIT, tool_policy.POLICY):
-        return prefix if len(parts) == len(tool_policy.CLASS_FIELDS) else None
     if head == "window":
         if not inventory:
             return prefix if len(parts) in (3, 6) else None

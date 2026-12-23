@@ -2,6 +2,7 @@
 
 from recipe_lab.actions.window_action import guard_leaves, named, space_mapping
 from recipe_lab.core.loop_evidence import check, require_isolated, sha
+from recipe_lab.core.routing_semantics import single_static
 
 
 def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
@@ -87,7 +88,7 @@ def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
     decision = named(recipe["decisions"], space["decision"], "decision")
     refs = decision.get("modelRefs")
     check(
-        (decision.get("algorithm") or {}).get("type") == "static"
+        single_static(decision)
         and isinstance(refs, list)
         and len(refs) == 1
         and isinstance(refs[0], dict)

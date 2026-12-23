@@ -17,6 +17,7 @@ from pathlib import Path
 import yaml
 
 from recipe_lab.actions import edit_spaces, native_action
+from recipe_lab.actions.maintained import gate_config, score_owner
 from recipe_lab.actions.window_action import space_mapping
 from recipe_lab.core.loop_evidence import (
     AGENT_BUDGET_STOPS,
@@ -218,12 +219,15 @@ def same_deployment(left, right):
             and row["strong_model"] == left["strong_model"],
             "target or strong model differs",
         )
-    docs = []
-    for row in (left, right):
-        doc = baseline_config(row)
-        recipe = target(doc, row["public_model"])
+    docs = [baseline_config(row) for row in (left, right)]
+    recipes = [target(doc, left["public_model"]) for doc in docs]
+    # Compare scores normally for an observe/apply toggle. Exempt only
+    # a calibrated score edit whose policy is active in both documents.
+    if all(score_owner(doc, recipe) for doc, recipe in zip(docs, recipes, strict=True)):
+        for doc in docs:
+            gate_config(doc)["score_threshold"] = None
+    for doc, recipe in zip(docs, recipes, strict=True):
         doc["recipes"].remove(recipe)
-        docs.append(doc)
     check(docs[0] == docs[1], "deployment differs outside the target recipe")
 
 

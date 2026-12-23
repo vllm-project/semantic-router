@@ -5,13 +5,13 @@ from copy import deepcopy
 from itertools import islice, zip_longest
 
 from recipe_lab.core.loop_evidence import check, require_isolated
+from recipe_lab.core.routing_semantics import single_static
 
 ACTION = "generation_limit"
 CLASS_FIELDS = ("action", "decision", "field", "after")
-REASONING = "reasoning_budget_tokens"
 TOTAL = "max_tokens_limit"
 DEFAULT = "default_max_tokens"
-FIELDS = (REASONING, TOTAL, DEFAULT)
+FIELDS = (TOTAL, DEFAULT)
 INHERIT = "inherit"
 MAX_CANDIDATES = 32
 MAX_VALUES = 8
@@ -67,7 +67,6 @@ def _valid(cfg):
         bool(cfg)
         and not set(cfg).difference(FIELDS)
         and all(_positive(v) for v in cfg.values())
-        and (TOTAL not in cfg or cfg.get(REASONING, 0) < cfg[TOTAL])
     )
 
 
@@ -89,10 +88,6 @@ def _neighbors(cfg, field):
     # Keep the original search on explicitly configured caps reproducible.
     value = cfg[field]
     lower, upper = value // 2, value * 2
-    if field == REASONING and TOTAL in cfg and upper >= cfg[TOTAL]:
-        upper = (value + cfg[TOTAL]) // 2
-    if field == TOTAL and lower <= cfg.get(REASONING, 0):
-        lower = (cfg.get(REASONING, 0) + value + 1) // 2
     for candidate in (lower, upper):
         if _positive(candidate) and candidate != value:
             yield candidate
@@ -128,14 +123,6 @@ def _declared(cfg, field, values):
             yield min(upper)
 
 
-def _vllm(doc, model):
-    matches = [m for m in doc["providers"]["models"] if m["name"] == model]
-    if len(matches) != 1:
-        return False
-    refs = matches[0].get("backend_refs") or []
-    return bool(refs) and all(ref.get("provider") == "vllm" for ref in refs)
-
-
 def _site(recipe, name, cfg, field, public, base, search):
     space = {
         "schema": (
@@ -165,12 +152,12 @@ def proposals(doc, public, base, *, search=None):
     options = normalize(search) if search is not None else None
     sites = []
     for lane in recipe.get("decisions", []):
-        if (lane.get("algorithm") or {}).get("type", "static") != "static":
+        if not single_static(lane):
             continue
         name = lane["name"]
         cfg = settings(lane)
         if options is None:
-            for field in (REASONING, TOTAL):
+            for field in (TOTAL,):
                 if cfg and field in cfg:
                     yield from _site(recipe, name, cfg, field, public, base, None)
             continue
@@ -188,12 +175,6 @@ def proposals(doc, public, base, *, search=None):
         cfg = cfg or {}
         for field in FIELDS:
             if field not in options:
-                continue
-            if (
-                field == REASONING
-                and field not in cfg
-                and not _vllm(doc, refs[0]["model"])
-            ):
                 continue
             sites.append(_site(recipe, name, cfg, field, public, base, options))
     if options:
@@ -239,21 +220,10 @@ def caller_limits(request):
         for key in ("max_tokens", "max_completion_tokens")
         if request.get(key) is not None
     ]
-    reasoning = [
-        request[key]
-        for key in (REASONING, "thinking_token_budget")
-        if request.get(key) is not None
-    ]
-    if (
-        len(output) > 1
-        or not all(map(_positive, output))
-        or any(type(v) is not int or v < 0 for v in reasoning)
-        or request.get("n", 1) != 1
-    ):
+    if len(output) > 1 or not all(map(_positive, output)) or request.get("n", 1) != 1:
         return {}
     return {
         "output_limit": next(iter(output), None),
-        REASONING: min(reasoning, default=None),
     }
 
 
@@ -278,19 +248,7 @@ def _bounds(space, value, observed):
     if not isinstance(caller, dict) or "output_limit" not in caller:
         return None
     cfg = space["limits"]
-    if field != REASONING:
-        return _output(cfg, caller), _output(_updated(cfg, field, value), caller)
-    bounds = []
-    if caller.get(REASONING) is not None:
-        bounds.append(caller[REASONING])
-    for limit in (observed.get("output_limit"), _output(cfg, caller)):
-        if _positive(limit):
-            bounds.append(limit - 1)
-
-    def ceiling(v):
-        return min(bounds, default=None) if v == INHERIT else min([v, *bounds])
-
-    return ceiling(before), ceiling(value)
+    return _output(cfg, caller), _output(_updated(cfg, field, value), caller)
 
 
 def exposure(row, proposal):
@@ -299,19 +257,18 @@ def exposure(row, proposal):
     observed = row.get("generation") or {}
     if row["decision"] != space["decision"] or not isinstance(observed, dict):
         return False
-    reasoning = space["field"] == REASONING
-    actual = observed.get(REASONING if reasoning else "output_limit")
+    actual = observed.get("output_limit")
     bounds = _bounds(space, value, observed)
     if not bounds or bounds[0] == bounds[1]:
         return False
     before, after = bounds
-    used = observed.get("reasoning_tokens" if reasoning else "completion_tokens")
+    used = observed.get("completion_tokens")
     if actual is not None and (
         not _positive(actual) or (before is not None and actual > before)
     ):
         return False
     if after is not None and (before is None or after < before):
-        # An inherited request can have no recorded reasoning or output cap.
+        # An inherited request can have no recorded output cap.
         # In that case only observed token consumption can show exposure.
         if actual is not None and actual <= after:
             return False
@@ -324,14 +281,7 @@ def exposure(row, proposal):
         if actual is None and space["before"] != INHERIT:
             return False
         return type(used) is int and used >= after
-    total = observed.get("output_limit")
-    if not actual or actual != before:
-        return False
-    if reasoning and _positive(total) and total <= actual + 1:
-        return False
-    return (
-        observed.get("reasoning_budget_reached" if reasoning else "truncated") is True
-    )
+    return bool(actual and actual == before and observed.get("truncated") is True)
 
 
 def exposed(row, proposal):

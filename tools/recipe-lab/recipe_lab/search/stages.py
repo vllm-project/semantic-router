@@ -36,7 +36,7 @@ def add_arguments(subs):
     parser.add_argument(
         "--replay-bin",
         type=Path,
-        help="local replay_tool_windows executable for history checks during promotion",
+        help="local router executable for history checks during promotion",
     )
     parser.add_argument("--edit-space", type=Path, action="append", default=[])
     parser.add_argument("--schedule-card", type=Path, action="append", default=[])

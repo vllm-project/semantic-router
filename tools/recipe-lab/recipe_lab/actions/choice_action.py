@@ -2,6 +2,7 @@
 
 from recipe_lab.actions.window_action import named, space_mapping
 from recipe_lab.core.loop_evidence import check, require_isolated, sha
+from recipe_lab.core.routing_semantics import single_static
 
 
 def _matches(tree, leaf):
@@ -56,8 +57,7 @@ def targets(recipe):
     }
     result = []
     for lane in recipe.get("decisions", []):
-        algorithm = lane.get("algorithm") or {}
-        if algorithm.get("type") != "static":
+        if not single_static(lane):
             continue
         counts = {}
         for leaf in _walk(lane.get("rules") or {}):
@@ -150,7 +150,7 @@ def apply_choice(doc, raw, *, public_model, config_sha256, label):
     )
     decision = named(recipe["decisions"], space["decision"], "decision")
     check(
-        (decision.get("algorithm") or {}).get("type") == "static",
+        single_static(decision),
         "choice edits require a static decision",
     )
     before = {

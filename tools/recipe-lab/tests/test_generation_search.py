@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 import yaml
 from recipe_lab.actions import generation as gen
-from recipe_lab.actions import native_action, tool_search
+from recipe_lab.actions import native_action
 from recipe_lab.evidence.signature import _declared_value
-from recipe_lab.search import parameter_space, tool_policy_replay
+from recipe_lab.search import parameter_space
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 PUBLIC = "vllm-sr/auto"
@@ -15,7 +15,20 @@ PUBLIC = "vllm-sr/auto"
 
 @pytest.fixture
 def parent():
-    return yaml.safe_load((EXAMPLES / "tool-takeover.yaml").read_bytes())
+    return {
+        "version": "v0.5",
+        "entrypoints": [{"model_names": [PUBLIC], "recipe": "code"}],
+        "recipes": [
+            {
+                "name": "code",
+                "decisions": [
+                    {"name": name, "modelRefs": [{"model": "worker"}]}
+                    for name in ("hard", "work")
+                ],
+            }
+        ],
+        "providers": {"models": [{"name": "worker"}]},
+    }
 
 
 def proposals(doc, **options):
@@ -61,12 +74,6 @@ def test_default_inherits_and_search_is_bounded_and_opt_in(parent):
         }
         for p in items[:3]
     ]
-    for name in ("compact", "recover"):
-        opts["decisions"] = [name]
-        with pytest.raises(ValueError, match="fixed side"):
-            tool_policy_replay.inventory(
-                parent, PUBLIC, "premium", "worker", base, search=search
-            )
 
 
 @pytest.mark.parametrize("field", gen.FIELDS)
@@ -96,20 +103,12 @@ def test_add_tune_restore_and_reject_forgery(parent, field):
 )
 def test_reject_bad_domains(value):
     with pytest.raises(ValueError, match="generation"):
-        tool_search.normalize({"generation": {"decisions": ["main"], gen.TOTAL: value}})
+        gen.normalize({"decisions": ["main"], gen.TOTAL: value})
 
 
-def test_reasoning_requires_vllm_and_cannot_cross_total(parent):
-    opts = {gen.REASONING: [64, 128, 256]}
-    doc, _ = apply(parent, proposals(parent, max_tokens_limit=[128])[0])
-    assert [p["value"] for p in proposals(doc, **opts)] == [64]
-    doc, _ = apply(doc, proposals(doc, **opts)[0])
-    only_total, _ = apply(doc, proposals(doc, reasoning_budget_tokens=["inherit"])[0])
-    assert gen.settings(hard(only_total)) == {gen.TOTAL: 128}
-    assert gen.settings(hard(doc)) == {gen.REASONING: 64, gen.TOTAL: 128}
-    parent["providers"]["models"][1]["backend_refs"][0]["provider"] = "other"
-    assert not proposals(parent, **opts)
-    assert proposals(parent, max_tokens_limit=[128])
+def test_router_does_not_offer_unsupported_reasoning_caps(parent):
+    with pytest.raises(ValueError, match="generation"):
+        proposals(parent, reasoning_budget_tokens=[128])
 
 
 @pytest.mark.parametrize("limit", [-1, True, 1.0, 4])
@@ -125,21 +124,14 @@ def test_uncertain_cap_is_inside_the_candidate_limit(parent, limit):
 
 def test_incomplete_requests_only_qualify_for_effective_tightening(parent):
     total = proposals(parent, max_tokens_limit=[128])[0]
-    reasoning = proposals(parent, reasoning_budget_tokens=[128])[0]
     default = proposals(parent, default_max_tokens=[128])[0]
     row = {"decision": "hard", "client_canceled": True}
     assert gen.exposure(row, total) is False
     row["generation"] = {"caller": gen.caller_limits({"max_tokens": 256})}
-    for proposal in [total, reasoning]:
-        assert gen.exposure(row, proposal) is None
-        assert not gen.exposed(row, proposal)
-        assert gen.exposure({**row, "decision": "other"}, proposal) is False
-    assert gen.exposure(row, default) is False
-    row["generation"]["caller"] = gen.caller_limits({"max_tokens": 64})
-    assert gen.exposure(row, reasoning) is False
-    assert gen.exposure(row, total) is False
-    row["generation"]["caller"] = gen.caller_limits({"thinking_token_budget": 16})
-    assert gen.exposure(row, reasoning) is False
+    assert gen.exposure(row, total) is None
+    assert not gen.exposed(row, total)
+    assert gen.exposure({**row, "decision": "other"}, total) is False
+    row["generation"]["caller"] = gen.caller_limits({})
     assert gen.exposure(row, total) is False
     assert gen.exposure(row, default) is None
     doc, _ = apply(parent, total)
@@ -172,11 +164,6 @@ def test_actual_use_and_caller_bounds_control_exposure(parent):
     assert not changed(default, {"max_tokens": 256}, **used)
     assert not changed(default, {"max_tokens": True}, **used)
     assert not changed(default, {})
-    reasoning = proposals(parent, reasoning_budget_tokens=[128])[0]
-    assert changed(reasoning, {}, reasoning_tokens=200, output_limit=256)
-    assert not changed(reasoning, {}, completion_tokens=2048, output_limit=4096)
-    assert not changed(reasoning, {"thinking_token_budget": 64}, reasoning_tokens=64)
-    assert not changed(reasoning, {}, reasoning_tokens=64, output_limit=96)
     doc, _ = apply(parent, total)
     inherit = proposals(doc, max_tokens_limit=["inherit"])[0]
     assert changed(inherit, {"max_tokens": 256}, output_limit=128, truncated=True)

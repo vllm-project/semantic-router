@@ -60,12 +60,26 @@ def _write_task(row, task, stream, sequence):
         key = call["replay_id"]
         check(event["request_id"] == call["request_id"], "mismatched request identity")
         window = signals[key].get("tool_window")
-        check(
-            window and window["committed"], "expected committed development tool window"
-        )
-        session = window["session"]
+        if window:
+            check(window["committed"], "expected committed development tool window")
+            session = window["session"]
+        else:
+            # Official records identify the session directly. Never mix
+            # different tasks or invent one conversation from unrelated calls.
+            identity = observed[key].get("conversation_id") or observed[key].get(
+                "session_id"
+            )
+            check(
+                isinstance(identity, str) and identity,
+                "missing development session identity",
+            )
+            session = digest(canonical([task, identity]).encode())
         sequence[session] += 1
-        check(window["sequence"] == sequence[session], "gap in development tool window")
+        if window:
+            check(
+                window["sequence"] == sequence[session],
+                "gap in development tool window",
+            )
         prefix = {
             "split": "dev",
             "request_id": key,
@@ -74,7 +88,7 @@ def _write_task(row, task, stream, sequence):
             "protocol": event.get("protocol", "openai"),
             "request": _body(event, observed[key], row["public_model"]),
         }
-        if "request_class_header" in window:
+        if window and "request_class_header" in window:
             prefix["request_class_header"] = window["request_class_header"]
         stream.write(canonical(prefix) + "\n")
     return packet["requests"]

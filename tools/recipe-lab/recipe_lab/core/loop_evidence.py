@@ -222,13 +222,22 @@ def target(doc, public):
 
 def require_isolated(doc, public):
     recipe = target(doc, public)
-    names = [
-        name
-        for e in doc["entrypoints"]
-        if e["recipe"] == recipe["name"]
-        for name in e["model_names"]
-    ]
-    check(names == [public], "target recipe is shared with other public names")
+    # Multiple model_names on one entrypoint are aliases of one deployment.
+    # Independent entrypoints sharing a recipe still require an explicit split.
+    owners = [e for e in doc["entrypoints"] if e["recipe"] == recipe["name"]]
+    check(len(owners) == 1, "target recipe is shared with other public names")
+    names = owners[0].get("model_names", [])
+    check(
+        isinstance(names, list)
+        and all(isinstance(n, str) and n.strip() for n in names)
+        and len(set(names)) == len(names)
+        and all(
+            not set(names).intersection(e["model_names"])
+            for e in doc["entrypoints"]
+            if e is not owners[0]
+        ),
+        "ambiguous or invalid public alias",
+    )
     return recipe
 
 

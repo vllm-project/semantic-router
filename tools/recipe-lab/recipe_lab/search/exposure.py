@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections import Counter
 from pathlib import Path
 
 from recipe_lab.actions import (
@@ -23,7 +24,6 @@ from recipe_lab.actions import (
     generation,
     native_action,
     rule_branch_action,
-    tool_policy,
 )
 from recipe_lab.actions.projection_action import edit_space as projection_space
 from recipe_lab.actions.projection_action import targets as projection_targets
@@ -42,8 +42,6 @@ from recipe_lab.search import (
     prefix_prior,
     projection_candidates,
     rule_replay,
-    tool_policy_search,
-    window_replay,
 )
 from recipe_lab.search.projection_candidates import (
     projection_row as _projection_row,
@@ -735,6 +733,14 @@ def annotate(
         )
         rows = [row for row in rows if _row_key(row) in scope]
     parent = route_target(doc, public)
+    from recipe_lab.core.routing_semantics import requires_router  # noqa: PLC0415
+
+    native_reason = requires_router(parent, doc)
+    if "validation" in inventory:
+        observed = Counter(row["decision"] for row in rows)
+        for rule in inventory["validation"]["decisions"]:
+            hits = observed[rule["decision"]]
+            rule.update(coverage="observed" if hits else "no_hits", hits=hits)
     limits = prefix_prior.model_limits(doc)
     has_timings = any(row.get("paired_prefix_timings") for row in rows)
     unknown = {}
@@ -742,8 +748,12 @@ def annotate(
     stateful = 0
     mismatches = 0
     for row in rows:
-        decision = rule_replay.select(parent, row, unknown)
-        if rule_replay.stateful_reason(parent, row):
+        decision, uncertain = rule_replay.select_status(parent, row, unknown)
+        if (
+            native_reason
+            or rule_replay.stateful_reason(parent, row)
+            or (uncertain and decision is None)
+        ):
             stateful += 1
             continue
         before = rule_replay.route(decision)
@@ -918,7 +928,7 @@ def annotate(
                 keep_observed_count=action != rule_branch_action.ACTION,
             )
         if stateful or rule_replay.stateful_reason(child, {}):
-            summary["reason"] = "stateful_tool_turn_hold"
+            summary["reason"] = native_reason or "stateful_tool_turn_hold"
             summary["unreplayable"] = True
             summary["partial"] = True
             # A partial signature cannot establish equivalent or zero exposure.
@@ -953,10 +963,6 @@ def annotate(
         result["parent_diagnostics"] = parent_diagnostics.build(
             parent, parent_rows, scope=parent_scope, strong=strong, fast=fast
         )
-        if any(d.get("tool_turn_hold") for d in parent.get("decisions") or []):
-            result["parent_diagnostics"]["window_audit"] = window_replay.parent_summary(
-                parent, parent_rows
-            )
     if scope is not None:
         result["scope"] = {
             "requests": len(scope),
@@ -989,24 +995,6 @@ def changed_requests(
     declaration = (
         space_mapping(raw_space) if isinstance(raw_space, (str, bytes)) else raw_space
     )
-    if tool_policy.is_tool_edit(declaration) or (
-        action == generation.ACTION and tool_policy_search.present(path)
-    ):
-        check(
-            action == declaration["action"], "edit action differs from its declaration"
-        )
-        return tool_policy_search.changed_requests(
-            doc,
-            declaration,
-            value,
-            raw_packet,
-            rows,
-            scope=scope,
-            base=base_sha,
-            public=public,
-            strong=strong,
-            fast=fast,
-        )
     if action == "joint_edit":
         from recipe_lab.search import interactions  # noqa: PLC0415
 
@@ -1035,6 +1023,9 @@ def changed_requests(
     space = declaration
     decision_name = space.get("decision")
     parent = route_target(doc, public)
+    from recipe_lab.core.routing_semantics import requires_router  # noqa: PLC0415
+
+    native_reason = requires_router(parent, doc)
     unknown = {}
     parent_routes = []
     stateful = 0
@@ -1055,8 +1046,12 @@ def changed_requests(
         task = scope[_row_key(row)] if scope is not None else None
         if task is not None:
             by_task[task]["dispatches"] += 1
-        decision = rule_replay.select(parent, row, unknown)
-        if rule_replay.stateful_reason(parent, row):
+        decision, uncertain = rule_replay.select_status(parent, row, unknown)
+        if (
+            native_reason
+            or rule_replay.stateful_reason(parent, row)
+            or (uncertain and decision is None)
+        ):
             stateful += 1
             if task is not None:
                 by_task[task]["unknown"] += 1
@@ -1169,7 +1164,7 @@ def changed_requests(
         _mark_partial(summary, "some requests could not be replayed")
     if stateful or rule_replay.stateful_reason(child, {}):
         summary.update(
-            reason="stateful_tool_turn_hold",
+            reason=native_reason or "stateful_tool_turn_hold",
             unreplayable=True,
             partial=True,
             signature=None,

@@ -6,10 +6,9 @@ from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions import tool_policy
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
 from recipe_lab.evidence import replay_export
-from recipe_lab.search import tool_policy_replay as native
+from recipe_lab.search import delivery_replay as native
 
 
 def references(ledger, events, closed, current):
@@ -51,9 +50,14 @@ def _screen(current, historical):
     """Compare full model vectors in the *same* packet. Never threshold small changes."""
     matches, distance = {}, {}
     for key, value in current.items():
-        mask = value["strong_mask"]
+        mask = value.get("models", value["strong_mask"])
         for old, other in sorted(historical.items()):
-            delta = sum(a != b for a, b in zip(mask, other["strong_mask"], strict=True))
+            delta = sum(
+                a != b
+                for a, b in zip(
+                    mask, other.get("models", other["strong_mask"]), strict=True
+                )
+            )
             distance[key] = min(distance.get(key, delta), delta)
             if not delta:
                 matches.setdefault(key, []).append(old)
@@ -93,7 +97,7 @@ def _confirm(matches, first, second):
 
 
 def _vectors(row, packet, configs, helper):
-    proof = packet["tool_policy_replay"]
+    proof = packet["delivery_replay"]
     with tempfile.TemporaryDirectory() as folder:
         dest = Path(folder) / "dev"
         replay_export.export(row, dest)
@@ -108,7 +112,7 @@ def _vectors(row, packet, configs, helper):
         )
         doc = yaml.safe_load(Path(row["config"]).read_bytes())
         public = row["public_model"]
-        base = {row["config_sha256"]: require_isolated(doc, public)}
+        base = {row["config_sha256"]: doc}
         routes, _ = native.route_vectors(
             {**base, **configs},
             rows,
@@ -116,16 +120,13 @@ def _vectors(row, packet, configs, helper):
             helper,
             public,
             proof["strong"],
-            proof["fast"],
-            native._ingress(doc),
-            behavior=True,
         )
         return routes
 
 
 def _update(parent, packet, policies, candidates, helper, original, anchor, old):
     """Only new references need screening. Confirm model matches on two packets."""
-    proof = packet["tool_policy_replay"]
+    proof = packet["delivery_replay"]
     # An old summary lacking per-candidate metrics requires a one-time rebuild.
     if not (
         candidates.keys() <= old.get("reversions", {}).keys()
@@ -152,10 +153,11 @@ def _update(parent, packet, policies, candidates, helper, original, anchor, old)
             proof["strong"],
             proof["fast"],
             parent["config_sha256"],
-            search=proof.get("tool_search"),
+            search=proof.get("search_options"),
+            rows=packet["requests"],
         )
         subset = {h: policies[h] for refs in matches.values() for h in refs}
-        subset.update({key: inventory[key]["recipe"] for key in matches})
+        subset.update({key: inventory[key]["config"] for key in matches})
         primary = _vectors(parent, packet, subset, helper)
         secondary = _vectors(original, anchor, subset, helper)
         confirmed = _confirm(matches, primary, secondary)
@@ -205,7 +207,7 @@ def compare(
     raw = packet_path.read_bytes()
     packet_sha = digest(raw)
     packet = json.loads(raw)
-    proof = packet.get("tool_policy_replay")
+    proof = packet.get("delivery_replay")
     old = previous if previous and previous.get("status") == "compared" else {}
     if old:
         check(
@@ -250,7 +252,7 @@ def compare(
     anchor_raw = Path(first["path"]).read_bytes()
     check(digest(anchor_raw) == first["sha256"], "initial stage packet changed")
     anchor = json.loads(anchor_raw)
-    prior = anchor.get("tool_policy_replay")
+    prior = anchor.get("delivery_replay")
     if old:
         check(
             prior
@@ -262,14 +264,8 @@ def compare(
         return old or {"status": "exact_only"}
     if not prior:
         return {"status": "missing_anchor"}
-    if any(
-        not p.get("requests")
-        or any(
-            not (row.get("tool_window") or {}).get("committed") for row in p["requests"]
-        )
-        for p in (packet, anchor)
-    ):
-        return old or {"status": "incomplete_windows"}
+    if not all(p.get("requests") for p in (packet, anchor)):
+        return old or {"status": "incomplete_sessions"}
     helper = Path(helper).resolve(strict=True)
     binary = digest(helper.read_bytes())
     check(
@@ -291,9 +287,9 @@ def compare(
     if prior["prefixes_sha256"] == proof["prefixes_sha256"]:
         return {"status": "single_packet"}
     args = [proof[k] for k in keys]
-    policies = {k: require_isolated(doc, args[0]) for k, doc in docs.items()}
-    for recipe in policies.values():
-        tool_policy.validate(recipe, *args[1:])
+    policies = docs
+    for doc in policies.values():
+        require_isolated(doc, args[0])
     candidates = {
         k: proof["routes"][k]
         for k in sorted(set(eligible) & proof["routes"].keys())

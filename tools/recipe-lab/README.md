@@ -13,6 +13,10 @@ propose candidate configs deterministically, evaluate them through the real
 router against a frozen answer bank, and rank the results into an append-only
 ledger - no LLM generation anywhere in the replay tier.
 
+For official templates, see [Optimize a maintained recipe](REFERENCE.md#optimize-a-maintained-recipe).
+It covers model bindings, scoped edits and native session replay before
+allocating a whole-task evaluation.
+
 ## Install
 
 ```bash
@@ -28,8 +32,7 @@ pip install -e '.[dev]'
 | `hash` | frozen dataset identity: sha256 over the raw bytes (A4) |
 | `split` | deterministic group-wise calib / dev / frozen_test split (B) |
 | `collect-replays` | pull `router_replay` records from the router management API and join them against the labeled case list (`--unlabeled` emits raw diagnostic rows) |
-| `audit-tool-windows` | replay the recorded parent in dispatch order and compare its decisions and models with completed requests |
-| `replay-tool-policies` | replay tool triggers, hold limits and exits independently on complete development prefixes and group identical deliveries ([guide](REFERENCE.md#replay-tool-policy-candidates)) |
+| `replay-deliveries` | verify candidate deliveries on complete development sessions with the Router |
 | `compare-continuations` | compare paired development branches on independent checks and verified delivery times ([guide](REFERENCE.md#compare-matched-continuations)) |
 | `signal-evidence` | normalize replay records into one deterministic per-request signal packet (`recipe-lab-signal-evidence-v1`) with explicit coverage exclusions |
 | `attribute` | run the E1 / decision_mismatch / E2 / E3 misroute attribution over labeled records |

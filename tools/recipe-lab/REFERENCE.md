@@ -4,6 +4,48 @@ Use the [project overview](README.md) for a first run and the
 [worked examples](SCENARIOS.md) for complete workflows. This reference
 describes the inputs, output fields and deployment checks for each step.
 
+## Optimize a maintained recipe
+
+Start with a validated `draft`. Keep its `manifest.json`, provider declarations
+and deployed `config.yaml` together. Record the development parent with
+complete replay and dispatch logs. The manifest pins the recipe, style,
+platform and bindings used by the official composer. A missing source
+disables binding and effort edits. A changed source must be drafted again.
+
+Use a private directory for the following files. Prefixes contain actual
+messages, tool arguments and results. Keep them out of reports and source
+control. These commands use a released development measurement.
+
+```bash
+jq '.search_options + {max_candidates: 16}' "$DRAFT/manifest.json" > options.json
+recipe-lab loop --workspace "$WORK" export-replay \
+  --measurement "$PARENT" --output-dir private-dev
+recipe-lab replay-deliveries \
+  --config "$DRAFT/config.yaml" --public-model "$PUBLIC" \
+  --strong "$STRONG" --fast "$FAST" --search-options options.json \
+  --signal-evidence private-dev/signals.json --prefixes private-dev/prefixes.jsonl \
+  --replay-bin "$ROUTER" --output deliveries.json --report coverage.json
+```
+
+Use the Router executable matching the measured deployment. Run with the
+same local signal models and runtime. The inference backends are local
+mocks. Each configuration starts with an empty replay store and receives
+each session in order. This path supports OpenAI chat, isolated memory
+stores and request-parameter plugins. Missing requests, side-effecting
+plugins, a mismatched parent route or a signal error stop the replay.
+An unobserved model outage cannot be inferred from successful replies.
+
+Inspect the unchanged candidates and distinct behaviors in `coverage.json`
+before passing `deliveries.json` as `--signal-evidence` to `loop search-stage`.
+Candidate enumeration interleaves families. Within a family it visits observed
+branches first, then other branches before revisiting a branch. It caps the combined list at
+32 by default (1 to 128). Thresholds use observed scores or token counts.
+Fresh Gate needs an existing calibrated policy and matching observations.
+Edits retain unrelated recipes, aliases and provider settings. Save each
+decision receipt with the resulting deployment. Re-export and replay each
+new parent before searching its children. The development comparison and
+confirmation steps still require independently graded task runs.
+
 ## Deliver a user report
 
 Open `report.md` beside the generated draft's `config.yaml`. It identifies the template, model bindings and static checks. For `suggest-depth` and `run`, use the `report` path in the JSON result. The `loop compare`, `loop decision-summary`, `loop improver-eval` and `loop plan-dev --probe-receipt` commands print the report location to standard error so their standard output remains usable as canonical evidence. Each workspace report has a sibling `evidence.json` that you can use again.
@@ -634,8 +676,7 @@ unique wins on complete rows and recorded label matches on the parent alone.
 Ties and incomplete probability vectors have separate counts. With three or
 more choices a signal confidence floor only filters the winning option. If an
 option never wins, compare the raw probability through a projection or test a
-reworded question on the same inputs. See the
-[agent signal example](examples/agent-signal-ablation/README.md).
+reworded question on the same inputs.
 
 `capture` fetches replays from a live management API and binds them to one
 measurement:
@@ -670,396 +711,6 @@ request starts. This estimate includes client and scheduling delays.
 Cache hits, failed requests, ambiguous order, missing history and overlaps
 leave it absent. Neither this estimate nor `tool_window.revisited` enters
 routing or scoring.
-
-**Audit a recorded tool-turn window.** For a parent with `tool_turn_hold`,
-supply the exact configuration and a complete export of Router replay
-records from the start of each session. Use JSON arrays or JSONL with one
-record per request. Add `--recipe NAME` or `--public-model MODEL` when needed.
-
-```bash
-python -m recipe_lab.cli audit-tool-windows \
-  --config parent.yaml --records replay.jsonl --output window-audit.json
-```
-
-The audit orders committed requests by session and dispatch sequence.
-It applies the Router's observed exits and consumed conditions to the
-parent rules. A hold reuses the model predicted at the opening. Only a new
-served prefix spends a step. The audit checks the recorded action and
-step after prediction, then compares both the decision and the model.
-Inspect `coverage`, `unknown_reasons`, `actions` and the per-request `rows`.
-Use `matched / included` alongside the count of undecidable requests.
-Lifecycle exclusions are reported separately. With scoped parent evidence,
-the Python `search_tree.build` result includes the audit summary in
-`evidence.parent_diagnostics.window_audit`. The `tree`, `state` and `decide`
-commands reject insufficient candidate evidence before printing a result.
-Use `audit-tool-windows` directly to inspect the parent in that case.
-
-This check covers priority routing with one static model per selected
-decision. Missing prefixes, ambiguous order, unsupported selections and
-incomplete receipts can leave requests unknown. Supply records from one
-recipe and revision. The caller must verify the config revision. For
-older captures only, `--legacy-events events.jsonl` accepts the complete
-Router stream of `tool_turn_window_held` and
-`tool_turn_window_stale_escalation` events keyed by `request_id`. Legacy
-mode relies on session IDs, timestamps and turn indices. Missing events
-cannot always be detected. Never use a parent's gates to score a modified
-policy. Stateless candidate replay still reports `stateful_tool_turn_hold`.
-
-### Replay tool policy candidates
-
-Use this opt-in path for a development parent with two static backends, a
-lower-priority fast fallback and positive conversation triggers. Supported
-triggers include repeated tool results or replies, timeouts and failures.
-Use individual leaves or flat AND or OR rules. The replay evaluates the target
-recipe in an isolated local process. It never calls a backend.
-
-[The tool takeover recipe](examples/tool-takeover.yaml) routes marked
-compaction requests to the worker and recovery or finalization requests
-to the stronger model. Each class has its own routing window. Replay
-preserves the caller's header or metadata and checks the selected route.
-A class hint alone cannot establish task submission. See the
-[agent signal](../../website/docs/tutorials/signal/heuristic/agent.md)
-for supported hints. Recovery needs an explicit request class.
-
-The example gives a schema-invalid call one corrective response without
-opening a hold. A new test failure can open a short hold. A successful
-unrelated operation cannot clear an unresolved test. The fast guard
-requires an explicit failure batch with no repair candidate. A single
-unexplained nonzero return is insufficient to open the hard lane. The
-count for `invalid_tool_call` is local to the latest batch, so raising
-its threshold requires more invalid calls in that batch.
-
-For repeated work the example tracks revisits with unchanged results and
-cycles of multiple operations with varying feedback. Both are advisory.
-The threshold edits move both ends of an equality predicate together.
-Search the trigger, its count and the repeat decision's hold independently.
-Calibrate on ordinary exploration and legitimate polling as well as stalls.
-
-Tool edits preserve higher-priority branches bound to a single agent signal
-matching `compaction`, `auxiliary`, `recovery` or `finalization`. They may bind either static
-model and optionally disable tool definitions while preserving tool history.
-Replay includes these calls in model usage and excludes them from main-task
-handoffs. Main decisions can opt into generation limits as described below.
-Other plugins, model-backed signals, dynamic selectors and nested guards
-remain unsupported. Replay measures possible delivery changes. A different
-dispatch cannot establish whether a correction or summary would succeed.
-
-**Tune a generation limit.** [The tool takeover recipe](examples/tool-takeover.yaml)
-inherits the client's budgets. It adds no per-decision caps or provider
-deadline. Existing client, context-window and backend constraints still apply.
-To run a **separate** 4K thinking / 8K total experiment, place the following
-on the chosen static decisions of a copy and measure that copy independently.
-The backend must support vLLM Chat thinking budgets.
-
-```yaml
-plugins:
-  - type: request_params
-    configuration:
-      reasoning_budget_tokens: 4096
-      max_tokens_limit: 8192
-      default_max_tokens: 8192
-```
-
-The total includes reasoning. `max_tokens_limit` clamps an existing output
-bound. `default_max_tokens` fills a missing bound. Neither increases a
-smaller client limit. A provider's `total_timeout` separately bounds the
-whole stream, including useful work after the first token.
-
-To start from an unmodified parent, pass
-`--tool-search examples/generation-search.yaml` to `replay-tool-policies`.
-The optional `generation` section can coexist with `standby` and `structures`.
-It names the editable decisions and the only fields and values to consider.
-For example, to tune just the output cap on one decision, use
-
-```yaml
-generation:
-  decisions: [hard]
-  max_tokens_limit: [8192, 16384, 32768, inherit]
-  max_candidates: 4
-```
-
-Each field accepts up to eight distinct positive integers or `inherit`.
-For an absent field the search tries the listed integers in order. For a
-configured field it tries removal if allowed and the nearest valid lower
-and higher values. Removal drops that key and removes the plugin if empty.
-It restores the caller or backend policy for that field. Other keys remain
-in force. Each proposal changes one field on one decision. The search
-visits each site before its next alternative and caps the entire generation
-inventory at `max_candidates` (default 16, maximum 32), separate from
-`max_extra`. Neither joint routing edits nor combinations of caps are
-generated. Fixed side decisions and mixed plugins stay out of scope.
-Only decisions with vLLM backends can gain a new reasoning cap.
-
-Without this section the original search only adjusts explicitly set
-reasoning and output caps. It halves or doubles one bound and uses a
-midpoint when the other cap would be crossed. Defaults stay fixed.
-
-Replay records the served limits in `cost_accounting.generation` as
-`reasoning_budget_tokens` and `output_limit`. Compare provider-reported
-`cost_accounting.reasoning_tokens` and `completion_tokens` with
-`reasoning_budget_reached`, `truncated` and `no_answer`. A tool call counts
-as output. Missing terminal flags are unknown. The flags record separate
-observations, so hitting a thinking budget need not truncate the answer.
-
-With generation search enabled, native replay binds numeric caller bounds
-from each full Chat prefix to its request. This distinguishes an omitted
-limit from missing evidence. A tighter bound needs recorded consumption
-at or above that bound. Loosening or removing a binding limit needs a
-recorded hit or truncation at the parent limit and room for an increase.
-Unknown or partial usage cannot establish a new exposure. A same-model
-budget edit counts as a policy change without adding or removing strong
-calls. Exposure seconds measure the original calls. Only independent task
-grades and timings can establish gains.
-
-With explicit generation search, `generation.max_uncertain_candidates`
-limits how many edits per parent may compete solely on incomplete evidence
-(default 1, 0 disables probes, at most `max_candidates`). Only a tighter
-effective bound qualifies. Prefer recorded reasoning without an answer,
-then a held stream, then a verified cancellation with unknown progress.
-The declared order breaks ties. An answer already in progress or missing
-usage alone cannot open a probe. The preview reports `generation_probe`
-and `uncertain_generation` separately from observed changes. The allocator
-reserves no evaluations for probes. Uncertain rows contribute no changed
-calls, exposure seconds or predicted savings. The limit does not exclude
-edits supported by other requests with measured usage.
-
-To try a source that the measured parent did not declare, pass
-`--tool-search search.yaml` to `replay-tool-policies`. This optional file
-belongs to Recipe Lab. Leave the deployed parent and its hash intact.
-
-```yaml
-standby: [tool_failure_event, recent_tool_error]
-structures: [operator, branch, pair]
-max_extra: 12
-```
-
-Sources are ordered, distinct members of `TRIGGERS` in
-`recipe_lab/actions/tool_search.py`. New `invalid_tool_call` and
-`unresolved_test_failure` sources start at a count of one. Pattern sources
-start with a single crossing. Other new sources use existence checks.
-Existing sources keep their predicates and
-existing unused signals remain eligible for the regular trigger editor.
-The cap applies to extra candidates before replay (default 16, maximum 32).
-The verified packet carries these options through planning and signatures.
-Omitting the file keeps the original inventory.
-
-The optional `structures` list enables independent alternatives. `operator`
-switches one multi-condition strong rule between AND and OR. A `branch`
-adds a single standby source and a `pair` requires two standby sources
-together. Both insert one new strong decision without a hold, one priority
-above the fast fallback, only if that priority is free. A new branch
-copies the common request parameters from the editable strong decisions.
-With no such decision or with differing budgets, the lab skips new branches
-(`shared_branch_budget: false`). The lab skips used
-or ambiguous sources when building branches. It does not renumber rules.
-Structure edits and standby attachments take turns under the same cap.
-Each candidate changes one rule or adds one branch. There is no product
-with hold lengths or other edits. A promoted branch can be tuned on a
-subsequent stage with new parent evidence.
-
-### Inspect response progress and shadow judgments
-
-From `tools/recipe-lab`, inspect a single model's replay export. Supply a
-provider token total only for exactly the same batch, time window and model.
-
-```bash
-python -m recipe_lab.evidence.stream_progress replay.jsonl \
-  --model premium --first-answer-ms 120000
-```
-
-This offline threshold measures time after the first reasoning delta.
-Late answers and streams still unanswered at the threshold are separate.
-Old records without decoded events remain unknown. Offsets in this report
-start at dispatch. Optional `--generated-tokens` reports the signed gap
-against known completion counts, including partial counts. The gap stays
-at batch level. A cancellation alone cannot identify a client idle timeout.
-
-To preview eligible semantic questions on complete development prefixes,
-build the local extractor once and run the command below.
-
-```bash
-(cd ../../src/semantic-router && go build -o /tmp/replay-tool-progress \
-  ../../tools/recipe-lab/examples/agent-signal-ablation/replay_tool_progress/main.go)
-python -m recipe_lab.evidence.semantic_shadow \
-  --signals signals.json --prefixes prefixes.jsonl --public vllm-sr/auto \
-  --fallback work --progress-bin /tmp/replay-tool-progress
-```
-
-The default preview makes zero model calls. To ask an already running local
-System One server, add `--local-model MODEL --port PORT`. Bound the state
-with `--max-bytes`, the call with `--timeout` in seconds and the accepted
-choice with `--min-confidence`. Use a dedicated main fallback. Only eligible
-OpenAI Chat prefixes are considered. New instructions reuse the repository
-role question and, when a previous plain answer is available, the feedback
-question. Tool review accepts one ambiguous paired result. It skips
-incomplete, schema-invalid, repeated and already classified results.
-The report contains labels and timings without prompts. `would_review`
-counts explicit negative feedback or a tool failure on the fallback.
-It is a hypothesis for review. This command never edits routing, grades,
-replay signatures or promotion evidence.
-
-### Review tool search coverage and generate candidates
-
-Inspect `tool_search` in the replay report for active triggers, unused
-signals, missing sources, the branch priority slot and whether the cap
-truncated generation. The preview has no grades. After `search-stage`,
-`coverage.tool_search` compares eligible edits with the same stage without
-the extensions. A behavior reachable by both counts only once. Review
-`newly_reached_failures` alongside each class's `passed_tasks`,
-`failed_tasks` and `strong_call_delta` before spending evaluation budget.
-These are dispatch changes on fixed development requests, not predicted
-successes or savings.
-
-For unchanged tasks, `coverage.by_task.*.parent_trigger` distinguishes no
-observed strong trigger (`no_match`) from observed leaves whose edits
-didn't move traffic (`matched`), fixed side calls, no strong rule, or
-missing readings (`unknown`). A matching leaf does not imply that its
-decision won. Check `status` for a lack of eligible edits. No conclusion
-about unobserved future requests follows from an unchanged replay.
-
-Use the same `global.router.routing_input` class sources and
-`allow_request_extension_fields` as the measured deployment. Keep metadata
-and opaque extensions in the original request. Unlisted extensions still
-fail decoding. A committed window carries the normalized class header when
-present. Without windows, supply `request_class_header` on that prefix when
-the caller used the configured header. Never include a raw header map.
-
-Build the helper from the same revision as the measured Router. From
-`tools/recipe-lab`, with `$WORK` an absolute workspace path, run
-
-```bash
-(cd ../../src/semantic-router && go build -o "$WORK/replay-tool-windows" \
-  ../../tools/recipe-lab/replay_tool_windows/main.go)
-python -m recipe_lab.cli signal-evidence --records "$WORK/parent.jsonl" \
-  --output "$WORK/signals.json"
-python -m recipe_lab.cli replay-tool-policies --config "$WORK/parent.yaml" \
-  --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" \
-  --signal-evidence "$WORK/signals.json" --prefixes "$WORK/dev-prefixes.jsonl" \
-  --replay-bin "$WORK/replay-tool-windows" --output "$WORK/tool-evidence.json" \
-  --report "$WORK/tool-report.json"
-python recipe_lab/loop.py --workspace "$WORK" decide \
-  --parent "$PARENT" --fast "$FAST" --signal-evidence "$WORK/tool-evidence.json" \
-  > "$WORK/decision.json"
-python recipe_lab/loop.py --workspace "$WORK" propose --base "$PARENT" \
-  --decision-receipt "$WORK/decision.json" --out "$WORK/child.yaml"
-```
-
-Only propose an executable selection. Respect a measurement request or stop.
-Keep the raw prefix file local. Each line contains the full request at one
-dispatch. Set `request_id` to the signal packet's nonempty `replay_id` when
-available, otherwise use its `request_id`. Use `protocol` equal to `openai`
-(default, Chat Completions) or `anthropic` (Messages).
-
-```json
-{"request_id":"r1","protocol":"openai","request":{"model":"chat","messages":[{"role":"user","content":"Check the result"}]}}
-```
-
-Include every dispatch in each session from sequence 1 in order. The
-parent's committed window provides the session and sequence. If the parent
-has no holds, include an opaque `session` and integer `sequence` on each
-line. Use development data only. Keep separate packets for distinct
-parents. The tree requires exact coverage of its measured scope, including
-any additional baseline prefixes. Supply a fresh packet when the scope
-changes. A declaration or pinned manifest may restrict this search to a subset of
-the native inventory on that parent. Unrelated edits and legacy comparisons
-are rejected. Ordinary signal packets retain the stateless checks.
-
-For an enrolled stage, pass the same packet to `search-stage` and
-`signature --signal-evidence`. Save the allocator's selected
-`proposal.space` as the space file. Supply its `proposal.value` to
-`signature --value`, including `apply` for a joint edit. The structural
-signature checks the typed edit, candidate bytes and complete request
-scope against the pinned native replay. Its per-task hit counts refer to
-strong-model deliveries. Added and removed count the two switch directions.
-Use the resulting signature, space and signal packet on the v3 card.
-The scheduler rechecks the signature before assignment. Only measured
-task outcomes contribute to reward.
-
-The helper commits a separate history per candidate and session. It checks
-the parent decision, model and window diagnostics before releasing evidence.
-The report includes single edits and joint step/exit edits. Integer fields
-use adjacent positive values. A hold also has a disabled value, `0`, which
-removes the entire block. This can expose previously suppressed repeats.
-Removing the trigger instead leaves other triggers intact. Changing one
-shared signal's threshold is skipped when it would affect multiple rules.
-
-In `examples/tool-takeover.yaml`, the repeat decision has two independent
-thresholds. Ordinary repeats stay within the current instruction. The
-optional `resumed_tool_repeat` counts earlier identical pairs only when
-the first fresh call after a text interruption returns the same result.
-It cannot identify who wrote the message. Disable that trigger if repeated
-checks across user turns are intentional. With `exit: repair` a different
-observation alone does not release the model. A confirmed recovery can
-release it early, and `steps` bounds the additional calls. Search the
-thresholds, trigger membership, step budget and exit mode independently.
-
-The separate `sweep` decision looks for the same nonempty feedback while
-one argument varies. The first call is the reference. Three changes mean
-four distinct calls. The example sets both `gte` and `lte` to 3 so only
-that count triggers, even with no hold. Recipe Lab moves equal integer
-bounds together and leaves wider ranges alone. A plain `gte` stays a lower
-bound. In an explicit session the Router remembers the dispatched sweep
-trigger for that decision. An overlapping pair with the same instruction,
-argument position and feedback keeps it consumed even if the history slides
-or the hold ends. This cannot extend a hold. A new instruction, changed
-feedback or missing overlap allows fresh evaluation. Without session
-continuity a lower bound can match every later call.
-Tune `tool_turn_hold.steps` separately, including 0 for no follow-up.
-With `exit: progress`, fresh feedback can end the hold early.
-
-To search from an existing policy, include `tool_argument_sweep` in
-`tool_search.standby`. A new declaration starts at three changes. To set
-a different initial count, declare an unused signal in the recipe.
-Polling and bulk acknowledgments can produce the same observation.
-Review fixed-prefix coverage and actual task outcomes before adopting it.
-
-Two optional standby sources use the same threshold edits as the sweep.
-`tool_feedback_plateau` tracks growing arguments with identical output,
-coordinated substitutions with a terse response and near-identical retries
-with a changing identifier. `tool_result_cycle` starts at one after two
-complete copies of an operation and result sequence containing at least
-two different operations. Ordinary polling and repeated searches can
-match either source. Both inspect at most 64 recent calls. They never
-establish that a repair worked. Keep a negative control of useful
-exploration and check where each proposed policy actually changes delivery.
-
-For non-periodic returns to earlier operations, add `tool_revisit_run`
-to the same standby list. With stable full results, A B C B A C produces
-counts 0, 0, 0, 1, 2, 3. A new operation or adjacent duplicate resets the
-count. A changed result for a known operation, recovery or verification
-also clears the remembered operations. The same 64-call limit, threshold
-edits and hold controls apply. Distinct new operations with identical
-acknowledgments do not count. Repeated monitoring can still match.
-
-Use `tool_failure_candidate` in `tool_search.standby` to test excluding
-explicit access and availability errors. A lane with a single unqualified
-`exists` test for `tool_failure_event` gets a replacement candidate when the
-new source is undeclared. The other leaves, operator and hold stay intact.
-This costs one edit under `max_extra`. The original event remains available.
-No candidate can infer a missing status from an error message. If delivery
-never changes on the recorded prefixes, there is no measured saving.
-
-For an existing hold, Recipe Lab also proposes independent edits to
-`retry_steps` from zero (off) up to the remaining budget of `32 - steps`.
-This one-time reserve requires the opening test to remain failed or the
-same operation to fail again within the window. Native replay recomputes
-that evidence from paired calls. A parent audit uses `retry_pending`
-before checking the dispatched step and limit. No reserve is added to a
-served recipe unless an edit enables it.
-
-For each policy, inspect `strong_calls`, `opens`, `holds`, `held_steps`,
-`exits` and the directions of delivery changes. `repeat_on_return` counts
-repetition already visible at handback, including a fresh matching
-result after an interruption. This reports observations regardless of
-the candidate's trigger threshold. `repeat_after_return` counts repeats
-at the next recorded request in the same instruction, when observed.
-`sweep_on_return` and `sweep_after_return` separately count visible argument
-changes with unchanged feedback, independent of the chosen threshold.
-These requests still come from the original execution. Identical model
-sequences share one behavior class for this packet. A new packet can
-separate them. The exploration preview has no measurement history and
-does not authorize a trial. The ledger and allocator govern the next step.
-Only actual graded executions can establish quality and elapsed time.
 
 ### Compare matched continuations
 
@@ -1694,7 +1345,7 @@ Use the same priorities for the entire study. To change them, enroll a new study
 
 **Cross-stage history.** A new stage excludes previously measured configurations
 from exploration, including rejected trials. To compare distinct configurations
-with native tool replay, pass `--replay-bin /path/to/replay_tool_windows` to
+with native replay, pass `--replay-bin /path/to/router` to
 `search-stage` on promotion. Use the executable that produced both packets.
 Recipe Lab checks the model choices on the selected parent's development
 requests first. For possible matches it replays both policies on those requests

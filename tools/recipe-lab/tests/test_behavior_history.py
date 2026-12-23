@@ -31,16 +31,16 @@ def test_missing_helper_or_incompatible_history_preserves_exploration(tmp_path):
     helper.write_bytes(b"new")
     packet = tmp_path / "now.json"
     packet.write_text(
-        json.dumps({"tool_policy_replay": {"helper_sha256": digest(b"new")}})
+        json.dumps({"delivery_replay": {"helper_sha256": digest(b"new")}})
     )
     anchor = tmp_path / "old.json"
     anchor.write_text(
-        json.dumps({"tool_policy_replay": {"helper_sha256": digest(b"old")}})
+        json.dumps({"delivery_replay": {"helper_sha256": digest(b"old")}})
     )
     pin = {"path": str(anchor), "sha256": digest(anchor.read_bytes())}
     args = (None, [{"inputs": {"packet": pin}}], {}, None, packet)
     assert history.compare(*args, None, []) == {"status": "exact_only"}
-    assert history.compare(*args, helper, []) == {"status": "incomplete_windows"}
+    assert history.compare(*args, helper, []) == {"status": "incomplete_sessions"}
     anchor.write_bytes(b"changed")
     with pytest.raises(ValueError, match="packet changed"):
         history.compare(*args, helper, [])
@@ -84,7 +84,7 @@ def test_reopened_root_only_replays_new_references_and_keeps_confirmed_matches(
         p = tmp_path / name
         data = {
             "requests": [{"tool_window": {"committed": True}}] * 4,
-            "tool_policy_replay": {
+            "delivery_replay": {
                 "helper_sha256": digest(b"binary"),
                 "public": "auto",
                 "fast": "a",
@@ -109,7 +109,7 @@ def test_reopened_root_only_replays_new_references_and_keeps_confirmed_matches(
         return {"cases": {}}, archive
 
     def native(row, packet, configs, binary):
-        which = packet["tool_policy_replay"]["prefixes_sha256"]
+        which = packet["delivery_replay"]["prefixes_sha256"]
         replayed.append((which, set(configs)))
         return {
             key: {
@@ -123,11 +123,10 @@ def test_reopened_root_only_replays_new_references_and_keeps_confirmed_matches(
 
     monkeypatch.setattr(history, "references", refs)
     monkeypatch.setattr(history, "require_isolated", lambda doc, *args: doc)
-    monkeypatch.setattr(history.tool_policy, "validate", lambda *args: None)
     monkeypatch.setattr(
         history.native,
         "inventory",
-        lambda *args, **kwargs: {key: {"recipe": {}} for key in masks},
+        lambda *args, **kwargs: {key: {"config": {}} for key in masks},
     )
     monkeypatch.setattr(history, "_vectors", native)
     args = (None, events, {}, parent, tmp_path / "root")

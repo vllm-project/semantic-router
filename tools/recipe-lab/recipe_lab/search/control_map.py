@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.actions import maintained
 from recipe_lab.search.parameter_space import coordinates
 
 SCHEMA = "recipe-lab-control-map-v1"
@@ -29,8 +30,7 @@ FAMILIES = (
     "condition",
     "branch",
     "generation_limit",
-    "tool_limit",
-    "tool_policy",
+    *maintained.ACTIONS,
     "joint",
 )
 DIRECTIONS = (
