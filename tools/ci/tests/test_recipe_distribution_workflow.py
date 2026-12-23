@@ -27,7 +27,7 @@ class RecipeDistributionWorkflowTests(unittest.TestCase):
             (REPO_ROOT / ".github/workflows/recipe-distribution.yml").exists()
         )
         for path in (
-            "config/recipes/built-in/latest/mom-v1/probes.yaml",
+            "recipes/routing/software-engineering/probes.yaml",
             "src/vllm-sr/MANIFEST.in",
             "src/vllm-sr/setup.py",
             "src/vllm-sr/cli/model_catalog.py",

@@ -76,6 +76,13 @@ type Call struct {
 	// nothing yet, such as a role, and then stalls can still be retried or
 	// fall back. Without it the first byte counts.
 	Started func(head []byte) bool
+	// Refusal, when set, reads the first bytes of a successful event stream
+	// for the provider refusing to answer: settled once they carry the
+	// answer's start or the stream's end, refused when the stream ended
+	// refused with none of the answer. A refused call is a failure the
+	// call's Fallback may act on (FailureRefusal), before the client
+	// receives any of it.
+	Refusal func(head []byte) (settled, refused bool)
 }
 
 // Budget bounds the work for one request.
@@ -216,6 +223,9 @@ func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 		}
 		if startSession, ok := session.(ResponseStartSession); ok {
 			plan.Call.Started = startSession.ResponseStarted()
+		}
+		if refusalSession, ok := session.(ResponseRefusalSession); ok {
+			plan.Call.Refusal = refusalSession.ResponseRefusal()
 		}
 		if hintsSession, ok := session.(EarlyHintsSession); ok {
 			plan.EarlyHints = hintsSession.EarlyHints()

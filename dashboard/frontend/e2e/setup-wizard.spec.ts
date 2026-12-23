@@ -223,8 +223,7 @@ test.describe('Setup wizard routing import', () => {
   })
 
   test('imports a remote config and carries it into review', async ({ page }) => {
-    const remoteURL =
-      'https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml'
+    const remoteURL = 'https://recipes.vllm-sr.ai/configs/software-engineering.yaml'
 
     let importPayload: Record<string, unknown> | null = null
     let validatePayload: Record<string, unknown> | null = null
