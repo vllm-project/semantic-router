@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -62,7 +63,7 @@ func TestResponseFallbackRejectsDynamoRequestBeforeSending(t *testing.T) {
 		called = true
 		return nil, http.StatusOK, nil
 	}
-	require.Nil(t, router.maybeExecuteFallback([]byte("unavailable"), ctx))
+	require.Nil(t, router.maybeExecuteFallback([]byte("unavailable"), true, ctx))
 	require.False(t, called, "request must be rejected before transport")
 }
 
@@ -85,7 +86,7 @@ func TestResponseFallbackValidatesDynamoResponse(t *testing.T) {
 					called = true
 					return []byte(`{"id":"fallback","object":"chat.completion","model":"model-fallback-1","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"nvext":{"token_ids":[1]}}`), http.StatusOK, nil
 				}
-				response := router.maybeExecuteFallback([]byte("unavailable"), ctx)
+				response := router.maybeExecuteFallback([]byte("unavailable"), true, ctx)
 				require.True(t, called)
 				if backend == "vllm" {
 					require.Nil(t, response, "forbidden metadata must not become an immediate response or SSE")
@@ -115,15 +116,15 @@ func TestDynamoFallbackStreamPreservesMetadataAfterPolicy(t *testing.T) {
 			ctx.UpstreamStatusCode = http.StatusServiceUnavailable
 			ctx.ExpectStreamingResponse = true
 			ctx.SemanticRequest.Stream = true
-			ctx.HallucinationDetected = true
-			ctx.VSRSelectedDecision = decisionWithHallucinationActions("body", "header")
+
+			ctx.VSRSelectedDecision = responseGuardDecision(groundedGuard(config.ResponseGuardAnnotate, true, ""))
 			router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
 				return []byte(fmt.Sprintf(`{"id":"fallback","object":"chat.completion","model":"model-fallback-1","choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"nvext":{"token_ids":[1,2]}}`, strings.Repeat("x", size))), http.StatusOK, nil
 			}
-			response := router.maybeExecuteFallback([]byte("unavailable"), ctx)
+			response := router.maybeExecuteFallback([]byte("unavailable"), true, ctx)
 			require.NotNil(t, response)
 			wire := string(response.GetImmediateResponse().Body)
-			require.Contains(t, wire, "[Hallucination Warning]")
+			require.Contains(t, wire, "[Unverified Response]")
 			require.Equal(t, 1, strings.Count(wire, `"nvext":{"token_ids":[1,2]}`))
 			require.Contains(t, wire, "data: [DONE]")
 		})

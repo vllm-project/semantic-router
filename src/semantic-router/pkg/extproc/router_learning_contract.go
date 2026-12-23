@@ -21,6 +21,10 @@ const (
 	routerLearningActionHoldCurrent       routerLearningAction = "hold_current"
 	routerLearningActionAllowSwitch       routerLearningAction = "allow_switch"
 	routerLearningActionRescueSwitch      routerLearningAction = "rescue_switch"
+	routerLearningActionReleaseSwitch     routerLearningAction = "release_switch"
+	routerLearningActionHoldDecision      routerLearningAction = "hold_decision"
+	routerLearningActionMoveUp            routerLearningAction = "move_up"
+	routerLearningActionMoveDown          routerLearningAction = "move_down"
 )
 
 type routerLearningMethod string
@@ -43,12 +47,35 @@ type routerLearningDecision struct {
 }
 
 type routerLearningIdentity struct {
-	sessionID          string
-	conversationID     string
+	sessionID      string
+	conversationID string
+	// conversationDerived marks a conversationID the Router took from the
+	// request's conversation start, or a Responses chain's root, because the
+	// client named none; conversationSource says which.
+	conversationDerived bool
+	conversationSource  SessionProvenance
+	// sessionSynthesized marks a sessionID protection.identity.synthesize
+	// took from the conversation of a request that named no session.
+	sessionSynthesized bool
 	memoryKey          string
 	scope              string
 	sessionHeader      string
 	conversationHeader string
+	agentID            string
+	agentHeader        string
+	// sideClass is the request class of a side request, held apart from
+	// the agent it belongs to.
+	sideClass string
+}
+
+// declaredConversationID is the conversation id the client sent, if any. A
+// derived id keys protection but is not the client's identity, so it is
+// never reported or stored as one.
+func (identity routerLearningIdentity) declaredConversationID() string {
+	if identity.conversationDerived {
+		return ""
+	}
+	return identity.conversationID
 }
 
 func firstNonNilSelectionContext(values ...*selection.SelectionContext) *selection.SelectionContext {

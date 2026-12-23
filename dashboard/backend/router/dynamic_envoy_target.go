@@ -9,29 +9,38 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vllm-project/semantic-router/dashboard/backend/handlers"
 	"github.com/vllm-project/semantic-router/dashboard/backend/routercontract"
 )
 
 const maxDynamicEnvoyConfigBytes = 16 << 20
 
 // resolveDynamicEnvoyTarget keeps Dashboard's stable service hostname while
-// following the active runtime's primary listener port. This prevents
-// Playground/chat from retaining the serve-time port after a topology switch.
-func resolveDynamicEnvoyTarget(configuredURL, configPath string) (*url.URL, error) {
+// following the active runtime listener. In standalone mode the Router
+// listener also determines the scheme.
+func resolveDynamicEnvoyTarget(configuredURL string, data []byte) (*url.URL, error) {
 	target, err := parseDynamicEnvoyTarget(configuredURL)
 	if err != nil {
 		return nil, err
 	}
-	data, err := readDynamicRuntimeConfig(configPath)
-	if err != nil {
-		return nil, err
+	standalone := strings.TrimSpace(os.Getenv("VLLM_SR_GATEWAY")) == "standalone"
+	parseListener := routercontract.ParseFirstListenerEndpoint
+	if standalone {
+		parseListener = routercontract.ParsePrimaryListenerEndpoint
 	}
-	port, err := dynamicEnvoyListenerPort(target, data)
+	listener, ok, err := parseListener(data)
+	if err != nil || !ok {
+		return nil, errors.New("runtime listener is unavailable")
+	}
+	port, err := dynamicEnvoyListenerPort(target.Hostname(), listener.Port)
 	if err != nil {
 		return nil, err
 	}
 	clone := *target
 	clone.Host = net.JoinHostPort(target.Hostname(), strconv.Itoa(port))
+	if standalone {
+		clone.Scheme = listener.Scheme
+	}
 	return &clone, nil
 }
 
@@ -64,13 +73,8 @@ func readDynamicRuntimeConfig(configPath string) ([]byte, error) {
 	return data, nil
 }
 
-func dynamicEnvoyListenerPort(target *url.URL, data []byte) (int, error) {
-	listener, ok, err := routercontract.ParseFirstListenerEndpoint(data)
-	if err != nil || !ok {
-		return 0, errors.New("runtime listener is unavailable")
-	}
-	port := listener.Port
-	if !isManagedEnvoyHostname(target.Hostname()) {
+func dynamicEnvoyListenerPort(hostname string, port int) (int, error) {
+	if !isManagedListenerHostname(hostname) {
 		if raw := strings.TrimSpace(os.Getenv("VLLM_SR_PORT_OFFSET")); raw != "" {
 			offset, parseErr := strconv.Atoi(raw)
 			if parseErr != nil || offset < 0 || port+offset > 65535 {
@@ -82,15 +86,11 @@ func dynamicEnvoyListenerPort(target *url.URL, data []byte) (int, error) {
 	return port, nil
 }
 
-func isManagedEnvoyHostname(host string) bool {
-	expected := strings.TrimSpace(os.Getenv("VLLM_SR_ENVOY_CONTAINER_NAME"))
-	if expected == "" {
-		stack := strings.TrimSpace(os.Getenv("VLLM_SR_STACK_NAME"))
-		if stack == "" || stack == "vllm-sr" {
-			expected = "vllm-sr-envoy-container"
-		} else {
-			expected = stack + "-vllm-sr-envoy-container"
-		}
-	}
-	return strings.EqualFold(strings.TrimSpace(host), expected)
+// isManagedListenerHostname reports whether host is the stack container that
+// serves the listeners inside the stack network: Envoy in an extproc stack, the
+// Router in a standalone stack. Those listeners keep their configured ports.
+func isManagedListenerHostname(host string) bool {
+	host = strings.TrimSpace(host)
+	return strings.EqualFold(host, handlers.ManagedContainerName("envoy")) ||
+		strings.EqualFold(host, handlers.ManagedContainerName("router"))
 }

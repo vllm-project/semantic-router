@@ -120,7 +120,6 @@ func TestDynamoBackendBoundaryPrecedesCacheHit(t *testing.T) {
 	}
 	router := dynamoBoundaryTestRouter("vllm")
 	router.Cache = cache
-	router.Config.SemanticCache.Enabled = true
 	ctx := &RequestContext{Headers: map[string]string{}}
 	body := []byte(
 		`{"model":"model-a","messages":[{"role":"user","content":"same request"}],"nvext":{"cache_salt":"client-a"}}`,
@@ -195,7 +194,7 @@ func TestDynamoExtensionRequestsRejectLooperBeforeFanout(t *testing.T) {
 			decision := config.Decision{
 				Name:      "dynamo-looper-route",
 				ModelRefs: []config.ModelRef{{Model: "model-a"}, {Model: "model-b"}},
-				Algorithm: &config.AlgorithmConfig{Type: "confidence"},
+				Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmEscalate},
 			}
 			router := &OpenAIRouter{Config: &config.RouterConfig{
 				Looper:        config.LooperConfig{Endpoint: "http://looper"},
@@ -261,7 +260,6 @@ func TestDynamoRequestExtensionsBypassResponseCacheReadsAndWrites(t *testing.T) 
 			router := &OpenAIRouter{
 				Cache: cache,
 				Config: &config.RouterConfig{
-					SemanticCache: config.SemanticCache{Enabled: true},
 					IntelligentRouting: config.IntelligentRouting{
 						Decisions: []config.Decision{decision},
 					},
@@ -517,7 +515,8 @@ func dynamoBoundaryTestRouter(backendType string) *OpenAIRouter {
 func TestSemanticStreamRejectedTerminalEventIsNotObserved(t *testing.T) {
 	router := dynamoBoundaryTestRouter("vllm")
 	ctx := &RequestContext{
-		SourceFormat: llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
+		UpstreamBodyStreamed: true,
+		SourceFormat:         llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
 		RequestModel: "model-a", UpstreamBackendType: "vllm",
 		TraceContext: context.Background(), SemanticRequest: &llmprotocol.Request{},
 	}

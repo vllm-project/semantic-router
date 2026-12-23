@@ -1,5 +1,7 @@
 ---
+is_mtpe: false
 title: 冻结并运行
+description: 冻结一份固定数据集、目标、采样和限额的 sr-bench 计划，然后运行它。
 translation:
   source_commit: "31fa0fdab6787b3b149894db259af13c8ce42f5a"
   source_file: "docs/benchmarking/sr-bench/plan-and-run.md"

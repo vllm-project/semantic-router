@@ -1,5 +1,7 @@
 ---
+is_mtpe: false
 title: 翻译指南
+description: 如何把文档页翻译成中文、让它与英文原文保持同步，以及如何检查。
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"
   source_file: "docs/community/translation-guide.md"

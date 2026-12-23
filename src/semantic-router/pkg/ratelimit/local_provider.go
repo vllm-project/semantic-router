@@ -1,8 +1,10 @@
 package ratelimit
 
 import (
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -23,6 +25,10 @@ import (
 type LocalLimiter struct {
 	rules   []Rule
 	buckets sync.Map // key → *bucket
+	// pruneEvery is the shortest rule unit, how often expired buckets are
+	// dropped; lastPrune is when they last were, in Unix nanoseconds.
+	pruneEvery time.Duration
+	lastPrune  atomic.Int64
 }
 
 // Rule defines a single rate limit rule.
@@ -48,11 +54,20 @@ type bucket struct {
 	windowEnd time.Time
 	unit      time.Duration
 	limit     int64
+	// pruned marks a bucket dropped from the limiter; the key's next bucket
+	// counts its window.
+	pruned bool
 }
 
 // NewLocalLimiter creates a local limiter with the given rules.
 func NewLocalLimiter(rules []Rule) *LocalLimiter {
-	return &LocalLimiter{rules: rules}
+	l := &LocalLimiter{rules: rules}
+	for _, rule := range rules {
+		if l.pruneEvery == 0 || rule.Unit < l.pruneEvery {
+			l.pruneEvery = rule.Unit
+		}
+	}
+	return l
 }
 
 func (l *LocalLimiter) Name() string {
@@ -63,111 +78,74 @@ func (l *LocalLimiter) Name() string {
 // the request is denied and quota consumed from buckets checked earlier for
 // this request is refunded, so denied requests do not burn budget.
 func (l *LocalLimiter) Check(ctx Context) (*Decision, error) {
+	decision, _ := l.reserve(ctx, false)
+	return decision, nil
+}
+
+type quotaCharge struct {
+	bucket      *bucket
+	cost        int64
+	windowEnd   time.Time
+	modelScoped bool
+}
+
+func (l *LocalLimiter) reserve(ctx Context, modelsOnly bool) (*Decision, []quotaCharge) {
 	now := time.Now()
-
-	var mostRestrictiveRemaining int64 = -1
-	var mostRestrictiveLimit int64 = -1
-	var earliestReset time.Time
-
-	// Quota consumed so far for this request, refunded if a later bucket denies.
-	type consumption struct {
-		b         *bucket
-		cost      int64
-		windowEnd time.Time
-	}
-	var consumed []consumption
-	refundConsumed := func() {
-		for _, c := range consumed {
-			c.b.refund(c.cost, c.windowEnd)
+	l.pruneExpired(now)
+	decision := &Decision{Allowed: true, Remaining: -1, Limit: -1, Provider: l.Name()}
+	var charges []quotaCharge
+	consume := func(ruleIndex int, rule *Rule, kind string, limit, cost int64) bool {
+		key := l.bucketKey(ruleIndex, rule.Name, ctx.UserID, quotaModel(rule, ctx), kind)
+		b := l.lockedBucket(key, limit, rule.Unit)
+		allowed, remaining, resetAt := b.tryConsume(cost, now)
+		b.mu.Unlock()
+		if !allowed {
+			refundQuota(charges)
+			decision.Allowed = false
+			decision.Remaining, decision.Limit = remaining, limit
+			decision.ResetAt, decision.RetryAfter = resetAt, time.Until(resetAt)
+			return false
 		}
+		if cost > 0 {
+			charges = append(charges, quotaCharge{b, cost, resetAt, modelRule(rule)})
+		}
+		if decision.Remaining < 0 || remaining < decision.Remaining {
+			decision.Remaining = remaining
+		}
+		if decision.Limit < 0 || limit < decision.Limit {
+			decision.Limit = limit
+		}
+		if decision.ResetAt.IsZero() || resetAt.Before(decision.ResetAt) {
+			decision.ResetAt = resetAt
+		}
+		return true
 	}
 
 	for i := range l.rules {
 		rule := &l.rules[i]
-		if !l.ruleMatches(rule, ctx) {
+		if !l.ruleMatches(rule, ctx) || modelsOnly && !modelRule(rule) {
 			continue
 		}
-
-		if rule.RequestsPerUnit > 0 {
-			key := l.bucketKey(rule.Name, ctx.UserID, ctx.Model, "rpm")
-			b := l.getOrCreateBucket(key, int64(rule.RequestsPerUnit), rule.Unit)
-			allowed, remaining, resetAt := b.tryConsume(1, now)
-			if !allowed {
-				refundConsumed()
-				return &Decision{
-					Allowed:    false,
-					Remaining:  remaining,
-					Limit:      int64(rule.RequestsPerUnit),
-					ResetAt:    resetAt,
-					RetryAfter: time.Until(resetAt),
-					Provider:   l.Name(),
-				}, nil
-			}
-			consumed = append(consumed, consumption{b: b, cost: 1, windowEnd: resetAt})
-			if mostRestrictiveRemaining < 0 || remaining < mostRestrictiveRemaining {
-				mostRestrictiveRemaining = remaining
-			}
-			if mostRestrictiveLimit < 0 || int64(rule.RequestsPerUnit) < mostRestrictiveLimit {
-				mostRestrictiveLimit = int64(rule.RequestsPerUnit)
-			}
-			if earliestReset.IsZero() || resetAt.Before(earliestReset) {
-				earliestReset = resetAt
-			}
+		if rule.RequestsPerUnit > 0 && !consume(i, rule, "rpm", int64(rule.RequestsPerUnit), 1) {
+			return decision, nil
 		}
-
-		if rule.TokensPerUnit > 0 {
-			key := l.bucketKey(rule.Name, ctx.UserID, ctx.Model, "tpm")
-			b := l.getOrCreateBucket(key, int64(rule.TokensPerUnit), rule.Unit)
-			cost := int64(ctx.TokenCount)
-			if cost <= 0 {
-				cost = 0
-			}
-			allowed, remaining, resetAt := b.tryConsume(cost, now)
-			if !allowed {
-				refundConsumed()
-				return &Decision{
-					Allowed:    false,
-					Remaining:  remaining,
-					Limit:      int64(rule.TokensPerUnit),
-					ResetAt:    resetAt,
-					RetryAfter: time.Until(resetAt),
-					Provider:   l.Name(),
-				}, nil
-			}
-			if cost > 0 {
-				consumed = append(consumed, consumption{b: b, cost: cost, windowEnd: resetAt})
-			}
-			if mostRestrictiveRemaining < 0 || remaining < mostRestrictiveRemaining {
-				mostRestrictiveRemaining = remaining
-			}
-			if mostRestrictiveLimit < 0 || int64(rule.TokensPerUnit) < mostRestrictiveLimit {
-				mostRestrictiveLimit = int64(rule.TokensPerUnit)
-			}
-			if earliestReset.IsZero() || resetAt.Before(earliestReset) {
-				earliestReset = resetAt
-			}
+		if rule.TokensPerUnit > 0 && !consume(i, rule, "tpm", int64(rule.TokensPerUnit), int64(max(0, ctx.TokenCount))) {
+			return decision, nil
 		}
 	}
+	decision.Remaining, decision.Limit = max(0, decision.Remaining), max(0, decision.Limit)
+	return decision, charges
+}
 
-	if mostRestrictiveRemaining < 0 {
-		mostRestrictiveRemaining = 0
+func refundQuota(charges []quotaCharge) {
+	for _, charge := range charges {
+		charge.bucket.refund(charge.cost, charge.windowEnd)
 	}
-	if mostRestrictiveLimit < 0 {
-		mostRestrictiveLimit = 0
-	}
-
-	return &Decision{
-		Allowed:   true,
-		Remaining: mostRestrictiveRemaining,
-		Limit:     mostRestrictiveLimit,
-		ResetAt:   earliestReset,
-		Provider:  l.Name(),
-	}, nil
 }
 
 // Report records actual token usage from LLM responses for TPM rules.
-// This adjusts the token budget based on actual usage rather than the
-// estimated input token count used during Check().
+// This settles the token budget with the provider's input and output counts
+// in place of the estimated input token count charged during Check().
 func (l *LocalLimiter) Report(ctx Context, usage TokenUsage) error {
 	for i := range l.rules {
 		rule := &l.rules[i]
@@ -175,16 +153,24 @@ func (l *LocalLimiter) Report(ctx Context, usage TokenUsage) error {
 			continue
 		}
 
-		key := l.bucketKey(rule.Name, ctx.UserID, ctx.Model, "tpm")
-		b := l.getOrCreateBucket(key, int64(rule.TokensPerUnit), rule.Unit)
+		key := l.bucketKey(i, rule.Name, ctx.UserID, quotaModel(rule, ctx), "tpm")
 
-		// The Check() already consumed estimated input tokens.
-		// Now add the output tokens (the part we didn't know during Check).
-		additionalTokens := int64(usage.OutputTokens)
-		if additionalTokens > 0 {
-			b.consumeOnly(additionalTokens, time.Now())
-			logging.Debugf("Rate limit report: rule=%s user=%s model=%s output_tokens=%d",
-				rule.Name, ctx.UserID, ctx.Model, additionalTokens)
+		// Check() charged the Router's estimate of the input tokens. Settle
+		// that estimate against the provider's count, so an image, a tool
+		// schema or context the Router counted low is charged what it cost,
+		// and one it counted high is refunded, then add the output tokens
+		// that were unknown at Check() time. A response without a prompt
+		// count leaves the estimate as it was charged.
+		delta := int64(usage.OutputTokens)
+		if usage.InputTokens > 0 {
+			delta += int64(usage.InputTokens) - int64(max(0, ctx.TokenCount))
+		}
+		if delta != 0 {
+			b := l.lockedBucket(key, int64(rule.TokensPerUnit), rule.Unit)
+			b.adjust(delta, time.Now(), ctx.AdmittedAt)
+			b.mu.Unlock()
+			logging.Debugf("Rate limit report: rule=%s user=%s model=%s input_tokens=%d estimated_input_tokens=%d output_tokens=%d adjustment=%d",
+				rule.Name, ctx.UserID, ctx.Model, usage.InputTokens, ctx.TokenCount, usage.OutputTokens, delta)
 		}
 	}
 	return nil
@@ -194,7 +180,7 @@ func (l *LocalLimiter) ruleMatches(rule *Rule, ctx Context) bool {
 	if rule.Match.User != "" && rule.Match.User != "*" && rule.Match.User != ctx.UserID {
 		return false
 	}
-	if rule.Match.Model != "" && rule.Match.Model != "*" && rule.Match.Model != ctx.Model {
+	if modelRule(rule) && rule.Match.Model != ctx.Model {
 		return false
 	}
 	if rule.Match.Group != "" && rule.Match.Group != "*" {
@@ -212,8 +198,19 @@ func (l *LocalLimiter) ruleMatches(rule *Rule, ctx Context) bool {
 	return true
 }
 
-func (l *LocalLimiter) bucketKey(ruleName, userID, model, kind string) string {
-	return strings.Join([]string{ruleName, userID, model, kind}, "|")
+func modelRule(rule *Rule) bool {
+	return rule.Match.Model != "" && rule.Match.Model != "*"
+}
+
+func quotaModel(rule *Rule, ctx Context) string {
+	if ctx.RequestModel != "" && !modelRule(rule) {
+		return ctx.RequestModel
+	}
+	return ctx.Model
+}
+
+func (l *LocalLimiter) bucketKey(ruleIndex int, ruleName, userID, model, kind string) string {
+	return strings.Join([]string{strconv.Itoa(ruleIndex), ruleName, userID, model, kind}, "|")
 }
 
 func (l *LocalLimiter) getOrCreateBucket(key string, limit int64, unit time.Duration) *bucket {
@@ -225,38 +222,73 @@ func (l *LocalLimiter) getOrCreateBucket(key string, limit int64, unit time.Dura
 	return actual.(*bucket)
 }
 
-// tryConsume attempts to consume `cost` from the bucket.
-// Returns (allowed, remaining, windowEnd).
-func (b *bucket) tryConsume(cost int64, now time.Time) (bool, int64, time.Time) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+// lockedBucket returns key's bucket, locked. A bucket pruned between the
+// lookup and the lock is no longer key's, so the lookup repeats.
+func (l *LocalLimiter) lockedBucket(key string, limit int64, unit time.Duration) *bucket {
+	for {
+		b := l.getOrCreateBucket(key, limit, unit)
+		b.mu.Lock()
+		if !b.pruned {
+			return b
+		}
+		b.mu.Unlock()
+	}
+}
 
+// pruneExpired drops the buckets whose window has ended, at most once per
+// shortest rule unit. An expired bucket carries nothing into its next
+// window, so no decision changes; without this the limiter keeps one bucket
+// for every user and model it ever saw.
+func (l *LocalLimiter) pruneExpired(now time.Time) {
+	last := l.lastPrune.Load()
+	if now.UnixNano()-last < int64(l.pruneEvery) || !l.lastPrune.CompareAndSwap(last, now.UnixNano()) {
+		return
+	}
+	l.buckets.Range(func(key, value any) bool {
+		b := value.(*bucket)
+		b.mu.Lock()
+		if now.After(b.windowEnd) {
+			b.pruned = true
+			l.buckets.CompareAndDelete(key, b)
+		}
+		b.mu.Unlock()
+		return true
+	})
+}
+
+// tryConsume attempts to consume `cost` from the bucket, whose lock the
+// caller holds. Returns (allowed, remaining, windowEnd).
+func (b *bucket) tryConsume(cost int64, now time.Time) (bool, int64, time.Time) {
 	if now.After(b.windowEnd) {
 		b.count = 0
 		b.windowEnd = now.Add(b.unit)
 	}
 
-	remaining := b.limit - b.count
+	remaining := max(0, b.limit-b.count)
 	if cost > remaining {
 		return false, remaining, b.windowEnd
 	}
 
 	b.count += cost
-	return true, b.limit - b.count, b.windowEnd
+	return true, remaining - cost, b.windowEnd
 }
 
-// consumeOnly decrements the bucket without checking. Used for post-response
-// token reporting where we must track usage even if it goes negative.
-func (b *bucket) consumeOnly(cost int64, now time.Time) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
+// adjust settles the bucket, whose lock the caller holds, with the usage a
+// response reported, without checking: a positive delta is spend the request
+// did not reserve, a negative one is a reservation the response did not use.
+// A reservation is refunded only into the window that holds it, so a request
+// that settles after its window ended credits nothing to the next one. The
+// count never drops below zero.
+func (b *bucket) adjust(delta int64, now, admittedAt time.Time) {
 	if now.After(b.windowEnd) {
 		b.count = 0
 		b.windowEnd = now.Add(b.unit)
 	}
+	if delta < 0 && (admittedAt.IsZero() || admittedAt.Before(b.windowEnd.Add(-b.unit))) {
+		return
+	}
 
-	b.count += cost
+	b.count = max(0, b.count+delta)
 }
 
 // refund returns quota that was consumed earlier for a request that was

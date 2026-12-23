@@ -27,7 +27,7 @@ func (encoder *responsesStreamEncoder) encodeDynamoResponsesLifecycle(event llmp
 	if status == "created" {
 		status = "in_progress"
 	}
-	response := newResponsesResponseWire(event.ResponseID, event.Model, status, 0, encoder.context.PreviousResponseID)
+	response := newResponsesResponseWire(event.ResponseID, event.Model, status, encoder.createdAt, encoder.context.ResponseRender)
 	nvext, err := encodeDynamoResponseNVExt(event.DynamoNVExt, encoder.policy)
 	if err != nil {
 		return nil, err

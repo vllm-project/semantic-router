@@ -1,17 +1,31 @@
 package protocolcodec
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
 func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
 	if err := validateDynamoRequestEnvelope(envelope, llmprotocol.OpenAIResponsesV1, policy); err != nil {
 		return nil, nil, err
 	}
-	if envelope.CanReplay(llmprotocol.OpenAIResponsesV1, request.Generation, policy, false) {
+	hasEncryptedReasoning := false
+	for _, message := range request.Messages {
+		for _, content := range message.Content {
+			hasEncryptedReasoning = hasEncryptedReasoning || llmprotocol.IsResponsesReasoning(content.ReasoningDetail)
+		}
+		if err := requireReasoningRepresentation(llmprotocol.OpenAIResponsesV1, message.Content); err != nil {
+			return nil, nil, err
+		}
+	}
+	// Re-encode encrypted history to materialize content: [] even when the
+	// original client item omitted it.
+	if !hasEncryptedReasoning && envelope.CanReplay(llmprotocol.OpenAIResponsesV1, request.Generation, policy, false) {
 		return append([]byte(nil), envelope.Request...), nil, nil
 	}
 	if llmprotocol.RequiredCapabilities(request).Supports(llmprotocol.CapabilityCacheDirectives) {
@@ -34,6 +48,12 @@ func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope 
 			appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat,
 				"messages[].output_config.effort", "Responses cannot apply Anthropic per-message effort")
 		}
+	}
+	if hasParticipantNames(request) {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Responses has no participant names")
+	}
+	if len(request.Safeguards) > 0 {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "safeguards", "only Anthropic reviews auto mode's classifier context")
 	}
 	if len(request.ContextManagement) > 0 {
 		if err := appendLossy(&diagnostics, policy, request.Trusted.SourceFormat, llmprotocol.OpenAIResponsesV1,
@@ -75,6 +95,12 @@ func validateResponsesEncodableRequest(request llmprotocol.Request) error {
 			nil,
 		)
 	}
+	for _, tool := range request.Tools {
+		if tool.Kind == llmprotocol.ToolKindServer && tool.ServerToolFormat() != llmprotocol.OpenAIResponsesV1 {
+			return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool",
+				"a server tool written for another API cannot reach a Responses backend", nil)
+		}
+	}
 	return nil
 }
 
@@ -83,8 +109,19 @@ func encodeResponsesRequestWire(request llmprotocol.Request) (responsesRequestWi
 		Model: request.Model, Stream: request.Stream, Metadata: request.Metadata,
 		Store: request.Store, AutoStore: request.AutoStore, PreviousResponseID: request.PreviousResponseID,
 		Truncation: request.Truncation, User: request.EndUserID, PromptCacheKey: request.PromptCacheKey,
-		ParallelToolCalls: request.ParallelToolCalls, Temperature: request.Sampling.Temperature,
+		PromptCacheRetention: encodePromptCacheRetention(request.PromptCacheRetention),
+		ParallelToolCalls:    request.ParallelToolCalls, Temperature: request.Sampling.Temperature,
 		TopP: request.Sampling.TopP, MaxOutputTokens: request.Sampling.MaxOutputTokens,
+	}
+	var include []string
+	if request.IncludeEncryptedReasoning {
+		include = append(include, responsesIncludeEncryptedReasoning)
+	}
+	if request.IncludeWebSearchSources {
+		include = append(include, responsesIncludeSearchSources)
+	}
+	if len(include) > 0 {
+		wire.Include, _ = json.Marshal(include)
 	}
 	if request.Stream && request.StreamOptions.IncludeObfuscation != nil {
 		wire.StreamOptions = &responsesStreamOptionsWire{IncludeObfuscation: request.StreamOptions.IncludeObfuscation}
@@ -92,18 +129,22 @@ func encodeResponsesRequestWire(request llmprotocol.Request) (responsesRequestWi
 	if request.ConversationID != "" {
 		wire.Conversation, _ = json.Marshal(request.ConversationID)
 	}
-	if request.ReasoningEffort != "" || request.ReasoningSummary != "" {
+	if request.ReasoningEffort != "" || request.ReasoningSummary != "" || request.ReasoningContext != "" {
 		wire.Reasoning = &responsesReasoningWire{Effort: request.ReasoningEffort}
 		if request.ReasoningSummary != "" {
 			wire.Reasoning.Summary, _ = json.Marshal(request.ReasoningSummary)
+		}
+		if request.ReasoningContext != "" {
+			wire.Reasoning.Context, _ = json.Marshal(request.ReasoningContext)
 		}
 	}
 	items, err := encodeResponsesRequestItems(request)
 	if err != nil {
 		return responsesRequestWire{}, err
 	}
+	restoreResponsesHistoryNamespaces(request, items)
 	wire.Input, _ = json.Marshal(items)
-	wire.Tools = encodeResponsesTools(request.Tools, request.ImageGeneration)
+	wire.Tools = encodeResponsesTools(request)
 	wire.ToolChoice = encodeResponsesToolChoice(request.ToolChoice)
 	wire.Text = encodeResponsesOutputFormat(request.OutputFormat, request.TextVerbosity)
 	return wire, nil
@@ -112,59 +153,63 @@ func encodeResponsesRequestWire(request llmprotocol.Request) (responsesRequestWi
 func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWire, error) {
 	items := make([]responsesItemWire, 0, len(request.Messages))
 	callKinds := make(map[string]llmprotocol.ToolKind)
-	for _, instruction := range request.Instructions {
+	placer := newInputToolItemPlacer(request)
+	items = placer.afterInstructions(items, 0)
+	for index, instruction := range request.Instructions {
 		encoded, err := encodeResponsesMessage(llmprotocol.Message{Role: instruction.Role, Content: instruction.Content}, "input")
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, encoded...)
+		items = placer.afterInstructions(append(items, encoded...), index+1)
 	}
-	for _, message := range request.Messages {
-		for _, content := range message.Content {
-			if content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil {
-				callKinds[content.ToolCall.ID] = content.ToolCall.Kind
-			}
-		}
-		if len(message.Content) == 0 && message.ReasoningEffort != "" {
-			continue
-		}
-		// Chat tool messages do not carry a result kind. A preceding custom
-		// call identifies the correct Responses output variant.
-		message.Content = append([]llmprotocol.Content(nil), message.Content...)
-		for index := range message.Content {
-			content := &message.Content[index]
-			if content.Kind == llmprotocol.ContentToolResult && content.ToolResult != nil && content.ToolResult.Kind == "" {
-				if kind := callKinds[content.ToolResult.CallID]; kind == llmprotocol.ToolKindCustom {
-					copy := *content.ToolResult
-					copy.Kind = kind
-					content.ToolResult = &copy
-				}
-			}
-		}
-		encoded, err := encodeResponsesMessage(message, "input")
-		if err != nil {
+	items = placer.afterMessages(items, 0)
+	for index, message := range request.Messages {
+		var err error
+		if items, err = appendResponsesRequestMessage(items, message, callKinds); err != nil {
 			return nil, err
 		}
-		items = append(items, encoded...)
+		items = placer.afterMessages(items, index+1)
 	}
-	return items, nil
+	return placer.rest(items), nil
 }
 
-func encodeResponsesTools(input []llmprotocol.Tool, imageGeneration *llmprotocol.ImageGenerationOptions) json.RawMessage {
-	if len(input) == 0 && imageGeneration == nil {
+func appendResponsesRequestMessage(items []responsesItemWire, message llmprotocol.Message, callKinds map[string]llmprotocol.ToolKind) ([]responsesItemWire, error) {
+	for _, content := range message.Content {
+		if content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil {
+			callKinds[content.ToolCall.ID] = content.ToolCall.Kind
+		}
+	}
+	if len(message.Content) == 0 && message.ReasoningEffort != "" {
+		return items, nil
+	}
+	// Chat tool messages do not carry a result kind. A preceding custom
+	// call identifies the correct Responses output variant.
+	message.Content = append([]llmprotocol.Content(nil), message.Content...)
+	for index := range message.Content {
+		content := &message.Content[index]
+		if content.Kind == llmprotocol.ContentToolResult && content.ToolResult != nil && content.ToolResult.Kind == "" {
+			if kind := callKinds[content.ToolResult.CallID]; kind == llmprotocol.ToolKindCustom {
+				copy := *content.ToolResult
+				copy.Kind = kind
+				content.ToolResult = &copy
+			}
+		}
+	}
+	encoded, err := encodeResponsesMessage(message, "input")
+	if err != nil {
+		return nil, err
+	}
+	return append(items, encoded...), nil
+}
+
+func encodeResponsesTools(request llmprotocol.Request) json.RawMessage {
+	imageGeneration := request.ImageGeneration
+	if len(request.Tools) == 0 && imageGeneration == nil {
 		return nil
 	}
-	tools := make([]responsesToolWire, 0, len(input)+1)
-	for _, tool := range input {
-		if tool.Kind == llmprotocol.ToolKindCustom {
-			encoded := responsesToolWire{Type: "custom", Name: tool.Name, Description: tool.Description}
-			if tool.CustomFormat != nil {
-				encoded.Format = &responsesCustomToolFormat{Type: "grammar", Syntax: tool.CustomFormat.Syntax, Definition: tool.CustomFormat.Definition}
-			}
-			tools = append(tools, encoded)
-			continue
-		}
-		tools = append(tools, responsesToolWire{Type: "function", Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema, Strict: tool.Strict})
+	tools := encodeResponsesToolList(request)
+	if len(tools) == 0 && imageGeneration == nil {
+		return nil
 	}
 	if imageGeneration != nil {
 		tool := responsesToolWire{
@@ -186,6 +231,17 @@ func encodeResponsesTools(input []llmprotocol.Tool, imageGeneration *llmprotocol
 	}
 	encoded, _ := json.Marshal(tools)
 	return encoded
+}
+
+func encodeResponsesTool(tool llmprotocol.Tool) responsesToolWire {
+	if tool.Kind == llmprotocol.ToolKindCustom {
+		encoded := responsesToolWire{Type: "custom", Name: tool.Name, Description: tool.Description}
+		if tool.CustomFormat != nil {
+			encoded.Format = &responsesCustomToolFormat{Type: "grammar", Syntax: tool.CustomFormat.Syntax, Definition: tool.CustomFormat.Definition}
+		}
+		return encoded
+	}
+	return responsesToolWire{Type: "function", Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema, Strict: tool.Strict}
 }
 
 func encodeResponsesOutputFormat(output llmprotocol.OutputFormat, verbosity string) *responsesTextWire {
@@ -270,6 +326,16 @@ func (state *responsesMessageEncodingState) appendContent(content llmprotocol.Co
 			return err
 		}
 		return state.appendGeneratedImage(content.GeneratedImage)
+	case llmprotocol.ContentServerTool:
+		if err := state.flushPending(); err != nil {
+			return err
+		}
+		if content.ServerToolFormat() != llmprotocol.OpenAIResponsesV1 {
+			return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool_content",
+				"a server tool block written for another API cannot be sent as a Responses item", nil)
+		}
+		state.items = append(state.items, responsesItemWire{raw: content.Raw})
+		return nil
 	default:
 		if err := state.flushReasoning(); err != nil {
 			return err
@@ -328,13 +394,14 @@ func (state *responsesMessageEncodingState) appendToolCall(call *llmprotocol.Too
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool_call", "tool call is invalid", nil)
 	}
 	item := responsesItemWire{
-		Type: "function_call", ID: state.itemID("function_call"),
-		CallID: call.ID, Name: call.Name, Arguments: call.Arguments,
+		Type:   "function_call",
+		CallID: call.ID, Name: call.Name, Namespace: call.Namespace, Arguments: call.Arguments,
 	}
 	if call.Kind == llmprotocol.ToolKindCustom {
 		item.Type, item.Input = "custom_tool_call", call.Arguments
 		item.Arguments = ""
 	}
+	item.ID = state.itemID(item.Type)
 	state.items = append(state.items, item)
 	return nil
 }
@@ -368,6 +435,16 @@ func (state *responsesMessageEncodingState) flushReasoning() error {
 	summaries := make([]map[string]string, 0, len(state.reasoning))
 	texts := make([]map[string]string, 0, len(state.reasoning))
 	for _, content := range state.reasoning {
+		if detail := content.ReasoningDetail; detail != nil {
+			if err := requireReasoningRepresentation(llmprotocol.OpenAIResponsesV1, []llmprotocol.Content{content}); err != nil {
+				return err
+			}
+			item.EncryptedContent, _ = json.Marshal(detail.Data.Value)
+			if detail.ID.Set() {
+				item.ID = detail.ID.Value
+			}
+			continue
+		}
 		if content.Reasoning == llmprotocol.ReasoningScopeSummary {
 			summaries = append(summaries, map[string]string{"type": "summary_text", "text": content.Text})
 		} else {
@@ -379,7 +456,7 @@ func (state *responsesMessageEncodingState) flushReasoning() error {
 	if err != nil {
 		return err
 	}
-	if len(texts) > 0 {
+	if len(texts) > 0 || len(item.EncryptedContent) > 0 {
 		item.Content, err = json.Marshal(texts)
 		if err != nil {
 			return err
@@ -390,11 +467,19 @@ func (state *responsesMessageEncodingState) flushReasoning() error {
 	return nil
 }
 
+// responsesItemID is the id of the wire item at index among those one neutral
+// output item becomes, with the prefix the Responses API gives an item of
+// kind. A client sends the item back with its id, and an OpenAI backend
+// refuses an id whose prefix is not its type's, as one from a Chat backend's
+// answer would be. The neutral item's own id names its first wire item only
+// when it has that prefix, as an OpenAI backend's ids do.
 func responsesItemID(messageID string, index int, kind string) string {
-	if index == 0 && messageID != "" {
+	prefix := responseapi.OutputItemIDPrefix(kind)
+	if index == 0 && strings.HasPrefix(messageID, prefix) {
 		return messageID
 	}
-	return llmprotocol.StableID("responses-item", messageID, fmt.Sprint(index), kind)
+	derived := llmprotocol.StableID("responses-item", messageID, fmt.Sprint(index), kind)
+	return prefix + strings.TrimPrefix(derived, responseapi.ItemIDPrefix)
 }
 
 func (state *responsesMessageEncodingState) itemID(kind string) string {
@@ -412,6 +497,9 @@ func decodeResponsesReasoning(
 	policy llmprotocol.Policy,
 	providerOutput bool,
 ) ([]llmprotocol.Content, error) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, nil
+	}
 	var summaries []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
@@ -442,6 +530,9 @@ func encodeResponsesContent(contents []llmprotocol.Content, direction string) (j
 	for _, content := range contents {
 		switch content.Kind {
 		case llmprotocol.ContentText:
+			if len(content.Raw) > 0 {
+				return nil, errForeignCitations
+			}
 			part := responsesContentWire{Type: direction + "_text", Text: content.Text}
 			if direction == "output" {
 				part.Annotations = responsesAnnotations(content.Citations)
@@ -459,12 +550,22 @@ func encodeResponsesContent(contents []llmprotocol.Content, direction string) (j
 			if content.Data != "" {
 				imageURL = "data:" + content.MediaType + ";base64," + content.Data
 			}
-			parts = append(parts, responsesContentWire{Type: "input_image", ImageURL: imageURL, FileID: content.FileID, Detail: content.Detail})
+			// detail is required on input_image, and auto is the documented default.
+			detail := content.Detail
+			if detail == "" {
+				detail = "auto"
+			}
+			parts = append(parts, responsesContentWire{Type: "input_image", ImageURL: imageURL, FileID: content.FileID, Detail: detail})
 		case llmprotocol.ContentFile:
 			if direction != "input" {
 				return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "file_content_position", "Responses output messages cannot contain input files", nil)
 			}
-			parts = append(parts, responsesContentWire{Type: "input_file", FileURL: content.URL, FileID: content.FileID, FileData: content.Data, Filename: content.Filename, Detail: content.Detail})
+			fileData := ""
+			if content.Data != "" {
+				// Neutral content stores the MIME type separately from Base64 bytes.
+				fileData = "data:" + content.MediaType + ";base64," + content.Data
+			}
+			parts = append(parts, responsesContentWire{Type: "input_file", FileURL: content.URL, FileID: content.FileID, FileData: fileData, Filename: content.Filename, Detail: content.Detail})
 		default:
 			return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "content cannot be encoded as Responses", nil)
 		}

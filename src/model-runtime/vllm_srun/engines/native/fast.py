@@ -30,14 +30,19 @@ four scored panels), so it runs at the published precision by default:
   batches of Index traffic, led to GPU memory access faults. On CUDA the same
   runner also replays Vela 2.0's forest forward (``models/forest.py``) per
   exact forest shape; ROCm keeps forests eager, because an eager forward while
-  a forest graph of eight or more Vela-4B layers is alive faults there.
+  a forest graph of eight or more Vela-4B layers is alive faults there. A
+  split backbone (``vllm_srun.split``) runs one runner per stage
+  (``StageGraphs``), each capturing on its own device and within its budget.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 import types
 from collections.abc import Callable, Hashable
+from contextlib import nullcontext
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import torch
@@ -45,16 +50,30 @@ from torch import nn
 
 from ...accel.kernels import KernelSet
 from .models import Backbone
-from .models.common import attention
+from .models.branch import (
+    Branches,
+    StaticBranches,
+    branch_rule,
+    delta_kernel,
+    is_branches,
+    is_static,
+)
+from .models.common import AllKeys, attention
 from .models.forest import Forest, forest_attention, forest_gated_delta
 from .models.lora import LoRALinear
 from .models.packed import Packed, is_packed, packed_rule
 from .models.qwen3_5 import noncausal_masks
 from .models.tree import Tree, is_tree, suffix_rule
+from .quantized import project
 
 if TYPE_CHECKING:
     from .models.qwen3 import Qwen3Backbone, Qwen3Layer
-    from .models.qwen3_5 import GatedAttention, GatedDeltaNet, Qwen3_5Layer
+    from .models.qwen3_5 import (
+        GatedAttention,
+        GatedDeltaNet,
+        Qwen3_5Backbone,
+        Qwen3_5Layer,
+    )
 
 FUSED_SLOTS: dict[str | None, tuple[str, ...]] = {
     "qwen3": ("add_rmsnorm", "residual_add", "silu_mul", "attn_prep"),
@@ -279,22 +298,28 @@ def _qwen3_5_forward(
     layer: Qwen3_5Layer,
     hidden_states: torch.Tensor,
     rotary: tuple[torch.Tensor, torch.Tensor],
-    full_mask: torch.Tensor | Tree | None,
-    linear_mask: torch.Tensor | Tree | None,
+    full_mask: torch.Tensor | Tree | Branches | StaticBranches | AllKeys | None,
+    linear_mask: torch.Tensor | Tree | Branches | StaticBranches | None,
     kernels: KernelSet,
 ) -> torch.Tensor:
     p = cast(FusedLayer, layer)._fused
     hidden_states = hidden_states.contiguous()
+    # A last layer whose output only these rows are read (``StaticBranches.reading``).
+    rows = getattr(full_mask, "readout", None)
     _, normed = kernels("add_rmsnorm")(hidden_states, None, p["w1_in"], p["eps"])
     if layer.kind == "linear_attention":
-        delta = _gated_delta(layer.linear_attn, p, normed, linear_mask, kernels)
+        delta = _gated_delta(layer.linear_attn, p, normed, linear_mask, kernels, rows)
     else:
-        delta = _gated_attention(layer.self_attn, p, normed, rotary, full_mask, kernels)
+        delta = _gated_attention(
+            layer.self_attn, p, normed, rotary, full_mask, kernels, rows
+        )
+    if rows is not None:
+        hidden_states = hidden_states[:, rows].contiguous()
     hidden, normed = kernels("add_rmsnorm")(
         hidden_states, delta.contiguous(), p["w1_post"], p["eps"]
     )
     mlp = layer.mlp
-    act = kernels("silu_mul")(mlp.gate_proj(normed), mlp.up_proj(normed))
+    act = kernels("silu_mul")(*project(normed, mlp.gate_proj, mlp.up_proj))
     return _residual(kernels, hidden, mlp.down_proj(act))
 
 
@@ -346,7 +371,7 @@ def _qwen3_5_forest(
             stream, delta.contiguous(), p["w1_post"], p["eps"]
         )
         mlp = layer.mlp
-        act = kernels("silu_mul")(mlp.gate_proj(normed_post), mlp.up_proj(normed_post))
+        act = kernels("silu_mul")(*project(normed_post, mlp.gate_proj, mlp.up_proj))
         out.append(_residual(kernels, hidden, mlp.down_proj(act)))
     return out[0], out[1]
 
@@ -361,9 +386,7 @@ def _forest_projection(
     """``forest.project_attention`` through ``attn_prep``; the gate stays a view of the q projection."""
     rows, length, _ = h.shape
     hd = m.head_dim
-    qp = m.q_proj(h).contiguous()
-    kp = m.k_proj(h).contiguous()
-    vp = m.v_proj(h)
+    qp, kp, vp = project(h, m.q_proj, m.k_proj, m.v_proj)
     cos, sin = (t.contiguous() for t in rotary)
     heads = qp.shape[-1] // (2 * hd)
     kv_heads = kp.shape[-1] // hd
@@ -386,10 +409,9 @@ def _tree_gated_delta(
     whose first outputs are dropped)."""
     _, length, _ = normed.shape
     pre, n, window = tree.prefix, len(tree.lengths), m.conv_kernel_size
-    mixed = m.in_proj_qkv(normed)
-    z = m.in_proj_z(normed)
-    b = m.in_proj_b(normed)
-    a = m.in_proj_a(normed)
+    mixed, z, b, a = project(
+        normed, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
+    )
     args = (p["conv_w"], p["A_log"], p["dt_bias"], m.num_k_heads, m.head_k_dim)
 
     def rows(x: torch.Tensor) -> torch.Tensor:
@@ -431,6 +453,61 @@ def _tree_gated_delta(
     return projected
 
 
+def _branch_gated_delta(
+    m: GatedDeltaNet,
+    p: dict[str, Any],
+    normed: torch.Tensor,
+    branches: Branches | StaticBranches,
+    kernels: KernelSet,
+    rows: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """``branch.branch_gated_delta`` with the fused kernels: the gated-delta preparation reads the gapped rows
+    (every block after its state's last inputs) and keeps the packed ones; with ``rows``, the gated norm and
+    output projection of those rows only."""
+    _, length, _ = normed.shape
+    window = m.conv_kernel_size
+    mixed, z, b, a = project(
+        normed, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
+    )
+    prep = kernels("gdn_prep")
+    args = (p["conv_w"], p["A_log"], p["dt_bias"], m.num_k_heads, m.head_k_dim)
+    segments = getattr(prep, "segments", None)
+    if segments is not None and is_static(branches):
+        # The prep's segmented form reads each block's first taps in its state: no gap layout copies.
+        q, k, v, g, beta = segments(
+            mixed.contiguous(),
+            b.contiguous(),
+            a.contiguous(),
+            *args,
+            branches.regions(window),
+        )
+    else:
+        q, k, v, g, beta = (
+            branches.ungapped(x, window)
+            for x in prep(
+                branches.gapped(mixed, window).contiguous(),
+                branches.gapped(b, window).contiguous(),
+                branches.gapped(a, window).contiguous(),
+                *args,
+            )
+        )
+    repeat = m.num_v_heads // m.num_k_heads
+    if repeat > 1:
+        q = q.repeat_interleave(repeat, dim=2)
+        k = k.repeat_interleave(repeat, dim=2)
+    core = branch_rule(delta_kernel(kernels, branches), branches, q, k, v, g, beta)
+    if rows is not None:
+        core, z, length = core[:, rows], z[:, rows], len(rows)
+    out = kernels("gated_rmsnorm")(
+        core.reshape(-1, m.head_v_dim).contiguous(),
+        z.reshape(-1, m.head_v_dim).contiguous(),
+        m.norm.weight,
+        m.norm.variance_epsilon,
+    )
+    projected: torch.Tensor = m.out_proj(out.reshape(1, length, -1))
+    return projected
+
+
 def _packed_gated_delta(
     m: GatedDeltaNet,
     p: dict[str, Any],
@@ -455,6 +532,7 @@ def _packed_gated_delta(
             m.num_k_heads, m.head_k_dim,
         )
     )  # fmt: skip
+    # in_proj_z reads the ungapped rows, so it cannot share in_proj_qkv's quantization here
     z = m.in_proj_z(normed)
     repeat = m.num_v_heads // m.num_k_heads
     if repeat > 1:
@@ -475,8 +553,9 @@ def _gated_delta(
     m: GatedDeltaNet,
     p: dict[str, Any],
     normed: torch.Tensor,
-    mask: torch.Tensor | Tree | Packed | None,
+    mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | None,
     kernels: KernelSet,
+    rows: torch.Tensor | None = None,
 ) -> torch.Tensor:
     conv = kernels.select("causal_conv1d").variant
     if conv is not None and (
@@ -484,18 +563,19 @@ def _gated_delta(
     ):
         # The model's released convolution (a kernel variant) is not what gdn_prep fuses.
         eager: torch.Tensor = m(normed, mask, kernels)
-        return eager
+        return eager if rows is None else eager[:, rows]
     if is_tree(mask):
         return _tree_gated_delta(m, p, normed, mask, kernels)
+    if is_branches(mask):
+        return _branch_gated_delta(m, p, normed, mask, kernels, rows)
     if is_packed(mask):
         return _packed_gated_delta(m, p, normed, mask, kernels)
     if mask is not None:
         normed = (normed * mask[:, :, None]).to(normed.dtype)
     batch, length, _ = normed.shape
-    mixed = m.in_proj_qkv(normed)
-    z = m.in_proj_z(normed)
-    b = m.in_proj_b(normed)
-    a = m.in_proj_a(normed)
+    mixed, z, b, a = project(
+        normed, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
+    )
     q, k, v, g, beta = kernels("gdn_prep")(
         mixed.contiguous(), b.contiguous(), a.contiguous(), p["conv_w"], p["A_log"], p["dt_bias"],
         m.num_k_heads, m.head_k_dim,
@@ -522,14 +602,13 @@ def _gated_attention(
     p: dict[str, Any],
     normed: torch.Tensor,
     rotary: tuple[torch.Tensor, torch.Tensor],
-    mask: torch.Tensor | Tree | None,
+    mask: torch.Tensor | Tree | Branches | StaticBranches | AllKeys | None,
     kernels: KernelSet,
+    rows: torch.Tensor | None = None,
 ) -> torch.Tensor:
     batch, length, _ = normed.shape
     hd = m.head_dim
-    qp = m.q_proj(normed).contiguous()
-    kp = m.k_proj(normed).contiguous()
-    vp = m.v_proj(normed)
+    qp, kp, vp = project(normed, m.q_proj, m.k_proj, m.v_proj)
     cos, sin = (t.contiguous() for t in rotary)
     heads = qp.shape[-1] // (2 * hd)
     kv_heads = kp.shape[-1] // hd
@@ -539,6 +618,8 @@ def _gated_attention(
     v = vp.view(batch, length, kv_heads, hd).transpose(1, 2)
     out = attention(kernels, q, k, v, mask, groups=m.groups, scaling=m.scaling)
     gate = qp.view(batch, length, heads, 2 * hd)[..., hd:]
+    if rows is not None:
+        out, gate = out[:, rows], gate[:, rows]
     gated: torch.Tensor = m.o_proj(kernels("sigmoid_gate")(out, gate))
     return gated
 
@@ -556,9 +637,7 @@ def _qwen3_forward(
     m = layer.self_attn
     batch, length, _ = normed.shape
     hd = m.head_dim
-    qp = m.q_proj(normed).contiguous()
-    kp = m.k_proj(normed).contiguous()
-    vp = m.v_proj(normed)
+    qp, kp, vp = project(normed, m.q_proj, m.k_proj, m.v_proj)
     cos, sin = (t.contiguous() for t in rotary)
     heads = qp.shape[-1] // hd
     kv_heads = kp.shape[-1] // hd
@@ -573,7 +652,7 @@ def _qwen3_forward(
         hidden_states, delta.contiguous(), p["w_post"], p["eps"]
     )
     mlp = layer.mlp
-    act = kernels("silu_mul")(mlp.gate_proj(normed), mlp.up_proj(normed))
+    act = kernels("silu_mul")(*project(normed, mlp.gate_proj, mlp.up_proj))
     return _residual(kernels, hidden, mlp.down_proj(act))
 
 
@@ -657,7 +736,7 @@ class Masks:
 
     def build(
         self, attention_mask: torch.Tensor, padded: bool
-    ) -> dict[str, torch.Tensor | None]:
+    ) -> dict[str, torch.Tensor | AllKeys | None]:
         if not padded:
             return {"full": None, "linear": None}
         length = attention_mask.shape[1]
@@ -687,14 +766,21 @@ class NoncausalMasks(Masks):
     """The masks of a noncausal backbone (``noncausal_masks``) from host-known padding.
 
     Both are read from the attention mask on the device without a read-back, so
-    a graph captures them: the full-attention key mask is always given, and the
-    gated-delta layers get the 2D mask only when the batch is padded.
+    a graph captures them: the full-attention key mask is given to rows of up to
+    ``unmasked_above`` tokens (always when None), and the gated-delta layers get
+    the 2D mask only when the batch is padded. Graphs hold at most
+    ``MAX_GRAPH_TOKENS`` tokens, so a threshold no lower keeps every captured
+    shape and its eager runs on the key mask.
     """
+
+    def __init__(self, unmasked_above: int | None = None):
+        super().__init__()
+        self.unmasked_above = unmasked_above
 
     def build(
         self, attention_mask: torch.Tensor, padded: bool
-    ) -> dict[str, torch.Tensor | None]:
-        full, linear = noncausal_masks(attention_mask, padded)
+    ) -> dict[str, torch.Tensor | AllKeys | None]:
+        full, linear = noncausal_masks(attention_mask, padded, self.unmasked_above)
         return {"full": full, "linear": linear}
 
 
@@ -710,8 +796,12 @@ class Graphs:
         max_graphs: int = MAX_GRAPHS,
         max_tokens: int = MAX_GRAPH_TOKENS,
         max_bytes: int = MAX_GRAPH_BYTES,
+        first_capture_tokens: int = 0,
     ):
+        """A shape of at most ``first_capture_tokens`` tokens is captured the first time it runs,
+        any other the ``capture_after``-th time."""
         self.backbone = backbone
+        self.first_capture_tokens = first_capture_tokens
         self.masks = masks
         self.capture_after = capture_after
         self.max_graphs = max_graphs
@@ -764,7 +854,8 @@ class Graphs:
             if len(self.seen) > 1 << 16:
                 self.seen.clear()
             self.seen[key] = self.seen.get(key, 0) + 1
-            if self.seen[key] < self.capture_after:
+            needed = 1 if tokens <= self.first_capture_tokens else self.capture_after
+            if self.seen[key] < needed:
                 self.stats["eager"] += 1
                 return body(*inputs)
             entry = self._capture(key, inputs, body)
@@ -812,7 +903,8 @@ class Graphs:
             # capture would leave a workspace behind for every graph. A shape captured
             # after an eager use has already compiled and tuned its kernels, so only the
             # stream's first capture (or a first-use capture) runs the forward beforehand.
-            warmups = 0 if self.capture_after > 1 else 1
+            first_use = self.capture_after <= 1 or self.seen.get(key, 0) <= 1
+            warmups = 1 if first_use else 0
             if self.pool is None:
                 self.pool = torch.cuda.graph_pool_handle()
                 self.stream = torch.cuda.Stream()  # type: ignore[no-untyped-call]  # torch leaves Stream's constructor unannotated
@@ -856,3 +948,84 @@ class Graphs:
 
     def receipt(self) -> dict[str, Any]:
         return {**self.stats, "cached": len(self.graphs)}
+
+
+class StageGraphs:
+    """Graphs of a split backbone's padded forward (``vllm_srun.split``), one ``Graphs`` per stage.
+
+    The embeddings and rotary tables run eager on the towers' device. Each
+    stage's layers, their masks and, after the last layer, the final norm are
+    captured per exact padded shape on the stage's device, made current, and
+    charged to that device's budget. A stage whose capture is refused runs
+    eager, as one device does.
+    """
+
+    def __init__(self, backbone: Qwen3_5Backbone, masks: Masks):
+        split = backbone.split
+        assert split is not None, "split the backbone before capturing its stages"
+        self.backbone = backbone
+        self.masks = masks
+        self.stages = [
+            (
+                split.devices[stage],
+                [backbone.layers[index] for index, _ in layers],
+                Graphs(backbone, masks),
+            )
+            for stage, layers in itertools.groupby(
+                enumerate(split.layers), lambda item: item[1]
+            )
+        ]
+
+    def __call__(
+        self, input_ids: torch.Tensor, attention_mask: torch.Tensor, lengths: list[int]
+    ) -> torch.Tensor:
+        rows, length = input_ids.shape
+        padded = any(n != length for n in lengths)
+        hidden = self.backbone.embed_tokens(input_ids)
+        positions = (
+            torch.arange(length, device=hidden.device)
+            .view(1, 1, -1)
+            .expand(4, rows, -1)
+        )
+        cos, sin = self.backbone.rotary_emb(hidden, positions[1:])
+        for device, layers, graphs in self.stages:
+            inputs = tuple(
+                value.to(device) for value in (hidden, cos, sin, attention_mask)
+            )
+            with torch.cuda.device(device) if device.type == "cuda" else nullcontext():
+                hidden = graphs.run(
+                    (rows, length, padded),
+                    inputs,
+                    partial(self._stage, layers, padded),
+                    rows * length,
+                )
+        output: torch.Tensor = hidden.to(input_ids.device)
+        return output
+
+    def _stage(
+        self,
+        layers: list[nn.Module],
+        padded: bool,
+        hidden: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        attention_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        masks = self.masks.build(attention_mask, padded)
+        for layer in layers:
+            hidden = layer(
+                hidden,
+                (cos, sin),
+                masks["full"],
+                masks["linear"],
+                self.backbone.kernels,
+            )
+        if layers[-1] is self.backbone.layers[-1]:
+            hidden = self.backbone.norm(hidden)
+        return hidden
+
+    def receipt(self) -> list[dict[str, Any]]:
+        return [
+            {"device": str(device), **graphs.receipt()}
+            for device, _, graphs in self.stages
+        ]

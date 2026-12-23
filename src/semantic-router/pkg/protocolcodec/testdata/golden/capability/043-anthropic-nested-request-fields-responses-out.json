@@ -19,6 +19,7 @@
             {
               "content": [
                 {
+                  "detail": "auto",
                   "image_url": "data:image/png;base64,aW1hZ2U=",
                   "type": "input_image"
                 }
@@ -75,11 +76,18 @@
     {
       "name": "server_tool_use_metadata",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_content"
-        }
+        "status": "ok",
+        "body": {
+          "input": [],
+          "max_output_tokens": 32,
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "content.server_tool",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {

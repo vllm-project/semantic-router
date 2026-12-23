@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -51,10 +52,10 @@ type dynamoResponseNVExtWire struct {
 	EngineData           json.RawMessage                           `json:"engine_data,omitempty"`
 	StopReason           json.RawMessage                           `json:"stop_reason,omitempty"`
 	DetailedFinishReason *string                                   `json:"detailed_finish_reason,omitempty"`
-	PromptTokenIDs       []uint32                                  `json:"prompt_token_ids,omitempty"`
-	CompletionTokenIDs   []uint32                                  `json:"completion_token_ids,omitempty"`
+	PromptTokenIDs       []uint32                                  `json:"prompt_token_ids,omitzero"`
+	CompletionTokenIDs   []uint32                                  `json:"completion_token_ids,omitzero"`
 	PromptLogprobs       []map[uint32]dynamoPromptLogprobEntryWire `json:"prompt_logprobs,omitempty"`
-	TokenIDs             []uint32                                  `json:"token_ids,omitempty"`
+	TokenIDs             []uint32                                  `json:"token_ids,omitzero"`
 }
 
 type dynamoTimingInfoWire struct {
@@ -222,6 +223,10 @@ func decodeDynamoResponseNVExt(raw json.RawMessage, policy llmprotocol.Policy) (
 			nil,
 		)
 	}
+
+	// Same-format replay can forward the original bytes. Validate the entire extension.
+	policy.RejectUnknownUpstreamFields = true
+	policy.UnknownFields = llmprotocol.UnknownReject
 	var wire dynamoResponseNVExtWire
 	if err := decodeProviderWire(raw, &wire, policy); err != nil {
 		return nil, err
@@ -231,9 +236,9 @@ func decodeDynamoResponseNVExt(raw json.RawMessage, policy llmprotocol.Policy) (
 		EngineData:           append(json.RawMessage(nil), wire.EngineData...),
 		StopReason:           append(json.RawMessage(nil), wire.StopReason...),
 		DetailedFinishReason: wire.DetailedFinishReason,
-		PromptTokenIDs:       append([]uint32(nil), wire.PromptTokenIDs...),
-		CompletionTokenIDs:   append([]uint32(nil), wire.CompletionTokenIDs...),
-		TokenIDs:             append([]uint32(nil), wire.TokenIDs...),
+		PromptTokenIDs:       slices.Clone(wire.PromptTokenIDs),
+		CompletionTokenIDs:   slices.Clone(wire.CompletionTokenIDs),
+		TokenIDs:             slices.Clone(wire.TokenIDs),
 	}
 	if wire.Timing != nil {
 		if wire.Timing.RequestReceivedMS == nil {
@@ -272,9 +277,9 @@ func encodeDynamoResponseNVExt(extension *llmprotocol.DynamoResponseNVExt, polic
 		EngineData:           append(json.RawMessage(nil), extension.EngineData...),
 		StopReason:           append(json.RawMessage(nil), extension.StopReason...),
 		DetailedFinishReason: extension.DetailedFinishReason,
-		PromptTokenIDs:       append([]uint32(nil), extension.PromptTokenIDs...),
-		CompletionTokenIDs:   append([]uint32(nil), extension.CompletionTokenIDs...),
-		TokenIDs:             append([]uint32(nil), extension.TokenIDs...),
+		PromptTokenIDs:       slices.Clone(extension.PromptTokenIDs),
+		CompletionTokenIDs:   slices.Clone(extension.CompletionTokenIDs),
+		TokenIDs:             slices.Clone(extension.TokenIDs),
 	}
 	if extension.Timing != nil {
 		wire.Timing = encodeDynamoTimingInfoWire(extension.Timing)

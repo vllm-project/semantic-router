@@ -32,12 +32,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.25"
+      - uses: ./.github/actions/setup-go-ci
 
       - name: Install conformance dependencies
         run: python -m pip install -r tools/agent/requirements.txt -e src/vllm-sr
+
+      - name: Compose the recipes tree's bundles
+        run: python recipes/tools/build.py bundles
 
       - name: Validate maintained recipe contracts
         # Routing Tools owns the authoring unit tests; this checks the actual assets.
@@ -50,7 +51,6 @@ jobs:
         run: |
           python tools/calibration/recipe/recipe_conformance.py \
             plan-all \
-            --shards 3 \
             --github-output "$GITHUB_OUTPUT"
 
       - name: Publish static coverage summary
@@ -92,6 +92,19 @@ jobs:
 
       - name: Free disk space
         uses: ./.github/actions/free-disk-space
+        with:
+          min-free-gb: "40"
+
+      - name: Add swap for the decision model
+        # d3-mini, the probes' reader, runs in FP32 on CPU and holds about 19 GiB, more than a hosted runner's
+        # 16 GB; without swap the kernel kills it while it loads or answers.
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo fallocate -l 16G /mnt/recipe-conformance.swap
+          sudo chmod 600 /mnt/recipe-conformance.swap
+          sudo mkswap /mnt/recipe-conformance.swap
+          sudo swapon /mnt/recipe-conformance.swap
+          free -m
 
       - uses: actions/setup-python@v5
         with:
@@ -103,7 +116,7 @@ jobs:
           path: models/
           key: >-
             ${{ runner.os }}-recipe-models-v1-${{
-              hashFiles('tools/make/models.mk', 'config/recipes/**/config.yaml')
+              hashFiles('tools/make/models.mk', 'recipes/**/*.yaml')
             }}
           restore-keys: |
             ${{ runner.os }}-recipe-models-v1-
@@ -118,22 +131,20 @@ jobs:
         if: inputs.prebuilt-images
         with:
           images: '["vllm-sr"]'
-      - name: Allocate CPUs for serial long-context probes
-        if: matrix.source == 'built-in-latest' && matrix.recipes == 'mom-v1'
-        run: |
-          # This shard runs one probe at a time, including full-context embeddings.
-          cpu_threads="$(nproc)"
-          printf 'VLLM_SRUN_CPU_THREADS=%s\n' "$cpu_threads" >> "$GITHUB_ENV"
-          printf 'Serial long-context worker threads: %s\n' "$cpu_threads"
+      - name: Compose the recipes tree's bundles
+        run: python recipes/tools/build.py bundles
+
       - name: Run maintained recipe probes
         env:
           RECIPE_CONFORMANCE_RECIPES: ${{ matrix.recipes }}
+          RECIPE_CONFORMANCE_PROBE_SHARD: ${{ matrix.probe_shard }}
           RECIPE_CONFORMANCE_RECIPES_ROOT: ${{ matrix.recipes_root }}
           RECIPE_CONFORMANCE_REPORT_DIR: >-
             ${{ github.workspace }}/.agent-harness/recipe-conformance/${{ matrix.report_dir }}
         run: |
           make recipe-conformance-live-cpu \
             RECIPE_CONFORMANCE_RECIPES="$RECIPE_CONFORMANCE_RECIPES" \
+            RECIPE_CONFORMANCE_PROBE_SHARD="$RECIPE_CONFORMANCE_PROBE_SHARD" \
             RECIPE_CONFORMANCE_RECIPES_ROOT="$RECIPE_CONFORMANCE_RECIPES_ROOT" \
             RECIPE_CONFORMANCE_REPORT_DIR="$RECIPE_CONFORMANCE_REPORT_DIR"
 
@@ -199,6 +210,10 @@ jobs:
 
       - name: Assemble consolidated report
         run: make recipe-conformance-report
+
+      - name: Compose the recipes tree's bundles
+        # The evidence expects every planned probe, which only the bundles list.
+        run: python recipes/tools/build.py bundles
 
       - name: Record complete Preview inventory
         env:

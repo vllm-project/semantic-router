@@ -17,7 +17,8 @@ func TestStreamBoundaryRejectsDynamoPrefixOnDecodeError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			router := dynamoBoundaryTestRouter("vllm")
 			ctx := &RequestContext{
-				SourceFormat: llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
+				UpstreamBodyStreamed: true,
+				SourceFormat:         llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
 				RequestModel: "model-a", UpstreamBackendType: "vllm",
 				TraceContext: context.Background(), SemanticRequest: &llmprotocol.Request{},
 			}
@@ -69,7 +70,8 @@ func TestStreamBoundaryRejectsDynamoPrefixOnDecodeError(t *testing.T) {
 func TestStreamBoundaryRejectionPersistsAcrossResponseBodies(t *testing.T) {
 	router := dynamoBoundaryTestRouter("vllm")
 	ctx := &RequestContext{
-		SourceFormat: llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
+		UpstreamBodyStreamed: true,
+		SourceFormat:         llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
 		RequestModel: "model-a", UpstreamBackendType: "vllm",
 		TraceContext: context.Background(), SemanticRequest: &llmprotocol.Request{},
 	}
@@ -111,7 +113,8 @@ func TestStreamBoundaryRejectionPersistsAcrossResponseBodies(t *testing.T) {
 func TestStreamBoundaryRejectsUnterminatedEventAtEOF(t *testing.T) {
 	router := dynamoBoundaryTestRouter("vllm")
 	ctx := &RequestContext{
-		SourceFormat: llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
+		UpstreamBodyStreamed: true,
+		SourceFormat:         llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
 		RequestModel: "model-a", UpstreamBackendType: "vllm",
 		TraceContext: context.Background(), SemanticRequest: &llmprotocol.Request{},
 	}

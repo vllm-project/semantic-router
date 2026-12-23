@@ -10,6 +10,7 @@ from torch import nn
 
 from ....accel.kernels import KernelSet
 from .bert import BertBackbone
+from .branch import Branches, StaticBranches
 from .clap import ClapAudioBackbone
 from .forest import ForestShape
 from .modernbert import Layout, ModernBertBackbone
@@ -18,6 +19,8 @@ from .qwen3_5 import Qwen3_5Backbone
 from .qwen3_5_vision import Qwen3_5VisionBackbone
 from .siglip import SiglipVisionBackbone
 from .tree import Tree
+from .ultrabert import UltraBertBackbone
+from .ultravbert_vision import UltraVBertVisionTower
 from .whisper import WhisperEncoderBackbone
 
 ARCHITECTURES: dict[str, type[nn.Module]] = {
@@ -28,6 +31,8 @@ ARCHITECTURES: dict[str, type[nn.Module]] = {
     Qwen3_5Backbone.model_type: Qwen3_5Backbone,
     Qwen3_5VisionBackbone.model_type: Qwen3_5VisionBackbone,
     SiglipVisionBackbone.model_type: SiglipVisionBackbone,
+    UltraBertBackbone.model_type: UltraBertBackbone,
+    UltraVBertVisionTower.model_type: UltraVBertVisionTower,
     WhisperEncoderBackbone.model_type: WhisperEncoderBackbone,
 }
 
@@ -74,10 +79,61 @@ class EncoderBackbone(Protocol):
     ) -> dict[int, torch.Tensor]: ...
 
 
+class ImageEncoderBackbone(EncoderBackbone, Protocol):
+    """An encoder whose padded rows read a vision tower's features in place of placeholder tokens (UltraVBERT)."""
+
+    def embed(
+        self,
+        input_ids: torch.Tensor,
+        images: tuple[torch.Tensor, int] | None = None,
+    ) -> torch.Tensor: ...
+
+    def encode(
+        self,
+        input_ids: torch.Tensor,
+        layout: Layout,
+        exits: Sequence[int] = (),
+        normalize_exits: bool = False,
+        inputs_embeds: torch.Tensor | None = None,
+    ) -> dict[int, torch.Tensor]: ...
+
+
 class TreeBackbone(Protocol):
     """A decoder that runs a shared-context request as one packed tree row (``tree.py``)."""
 
     def forward_tree(self, input_ids: torch.Tensor, tree: Tree) -> torch.Tensor: ...
+
+
+class StateOnceBackbone(Protocol):
+    """A decoder with a state-once layout: requests branched from their states (``branch.py``), or rows alone."""
+
+    layout: str
+    state_once: bool
+
+    def embed(
+        self,
+        input_ids: torch.Tensor,
+        images: tuple[torch.Tensor, int] | None = None,
+        videos: tuple[torch.Tensor, int] | None = None,
+        where: torch.Tensor | None = None,
+    ) -> torch.Tensor: ...
+
+    def forward_branches(
+        self,
+        embeds: torch.Tensor,
+        positions: torch.Tensor,
+        branches: Branches | StaticBranches,
+        rows: torch.Tensor | None = None,
+    ) -> torch.Tensor: ...
+
+    def forward_rows(
+        self,
+        embeds: torch.Tensor,
+        attention_mask: torch.Tensor,
+        states: list[int],
+        positions: torch.Tensor,
+        padded: bool,
+    ) -> torch.Tensor: ...
 
 
 class ForestBackbone(Protocol):

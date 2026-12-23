@@ -3,8 +3,8 @@
  *
  * Pure functions that operate on DSL source text to add, update, and delete
  * entities (models, signals, routes, plugins). These work by finding
- * the relevant block in the DSL text using regex-based matching and brace counting,
- * then performing surgical string replacements.
+ * the relevant block in the DSL text using regex-based matching and brace counting
+ * outside strings and comments, then performing surgical string replacements.
  *
  * After each mutation, the caller should call parseAST() to refresh the AST.
  */
@@ -19,6 +19,44 @@ interface BlockSpan {
   start: number  // char index of block start (e.g., "SIGNAL keyword ...")
   end: number    // char index after closing brace + newline
   body: string   // the full block text
+}
+
+/**
+ * Index of the `}` that closes the first `{` at or after `from`, or -1 when that block does not
+ * close. As in the DSL lexer (pkg/dsl/parser.go), braces in strings and # line comments are not
+ * structural. A backslash in a string escapes the next character; an unterminated string runs to
+ * the end of the source.
+ */
+export function findBlockClose(src: string, from: number): number {
+  let depth = 0
+  for (let i = from; i < src.length; i++) {
+    switch (src[i]) {
+      case '"':
+        for (i++; i < src.length && src[i] !== '"'; i++) {
+          if (src[i] === '\\') i++
+        }
+        break
+      case '#':
+        while (i < src.length && src[i] !== '\n') i++
+        break
+      case '{':
+        depth++
+        break
+      case '}':
+        depth--
+        if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+// The block from start through its closing brace at close, with the line breaks after it.
+function blockSpan(src: string, start: number, close: number): BlockSpan {
+  let end = close + 1
+  while (end < src.length && (src[end] === '\n' || src[end] === '\r')) {
+    end++
+  }
+  return { start, end, body: src.slice(start, end) }
 }
 
 /**
@@ -58,37 +96,9 @@ export function findBlock(
   const match = regex.exec(src)
   if (!match) return null
 
-  // Now find the matching closing brace via brace counting
-  const blockStart = match.index
-  let braceCount = 0
-  let blockEnd = blockStart
-  let foundOpenBrace = false
-
   // Start at the header's own brace: header strings may contain braces.
-  for (let i = match.index + match[0].length - 1; i < src.length; i++) {
-    if (src[i] === '{') {
-      braceCount++
-      foundOpenBrace = true
-    } else if (src[i] === '}') {
-      braceCount--
-      if (foundOpenBrace && braceCount === 0) {
-        blockEnd = i + 1
-        // Include trailing newline(s)
-        while (blockEnd < src.length && (src[blockEnd] === '\n' || src[blockEnd] === '\r')) {
-          blockEnd++
-        }
-        break
-      }
-    }
-  }
-
-  if (!foundOpenBrace || braceCount !== 0) return null
-
-  return {
-    start: blockStart,
-    end: blockEnd,
-    body: src.slice(blockStart, blockEnd),
-  }
+  const close = findBlockClose(src, match.index + match[0].length - 1)
+  return close < 0 ? null : blockSpan(src, match.index, close)
 }
 
 // ---------- Model mutations ----------
@@ -205,7 +215,7 @@ function countLeafFields(obj: DSLFieldObject): number {
 
 function serializeValue(value: DSLFieldValue, currentIndent = '  '): string {
   if (typeof value === 'string') return quoteDSLString(value)
-  if (typeof value === 'number') return String(value)
+  if (typeof value === 'number') return formatDslNumber(value)
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (value === null) return 'null'
   if (Array.isArray(value)) {
@@ -539,7 +549,7 @@ function serializeRouteBody(input: RouteInput): string {
       if (m.effort) attrs.push(`effort = ${quoteDSLString(m.effort)}`)
       if (m.lora) attrs.push(`lora = ${quoteDSLString(m.lora)}`)
       if (m.paramSize) attrs.push(`param_size = ${quoteDSLString(m.paramSize)}`)
-      if (m.weight !== undefined) attrs.push(`weight = ${m.weight}`)
+      if (m.weight !== undefined) attrs.push(`weight = ${formatDslNumber(m.weight)}`)
       if (m.reasoningFamily) attrs.push(`reasoning_family = ${quoteDSLString(m.reasoningFamily)}`)
       const attrStr = attrs.length > 0 ? ` (${attrs.join(', ')})` : ''
       return `${quoteDSLString(m.model)}${attrStr}`
@@ -650,7 +660,7 @@ export function serializeBoolExpr(expr: BoolExprNode | null): string {
   const type = expr.type
   switch (type) {
     case 'signal_ref':
-      return `${expr.signalType}(${quoteDSLString(expr.signalName)})`
+      return formatSignalRef(expr.signalType, expr.signalName, expr.fields)
     case 'and':
       return `${serializeBoolExpr(expr.left)} AND ${serializeBoolExpr(expr.right)}`
     case 'or':
@@ -663,6 +673,47 @@ export function serializeBoolExpr(expr: BoolExprNode | null): string {
     default:
       return ''
   }
+}
+
+// The compiler AST and the visual rule tree use the same inline DSL syntax.
+export function formatSignalRef(
+  signalType: string,
+  signalName: string,
+  fields: Record<string, unknown> = {},
+): string {
+  return `${signalType}(${[quoteDSLString(signalName), ...inlineFieldEntries(fields)].join(', ')})`
+}
+
+function inlineFieldEntries(fields: object): string[] {
+  return Object.entries(fields).flatMap(([key, value]) =>
+    value === undefined || value === null ? [] : [`${key}: ${serializeInlineValue(value)}`],
+  )
+}
+
+function serializeInlineValue(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(serializeInlineValue).join(', ')}]`
+  if (typeof value === 'object' && value !== null) {
+    return `{${inlineFieldEntries(value).join(', ')}}`
+  }
+  if (typeof value === 'number') return formatDslNumber(value)
+  return typeof value === 'string' ? quoteDSLString(value) : String(value)
+}
+
+// The DSL lexer has no exponent form (1e-7 is written as 0.0000001) and reads a
+// number without a point as int64, so whole numbers beyond that range keep ".0".
+function formatDslNumber(value: number): string {
+  if (!Number.isFinite(value)) {
+    throw new TypeError(`Cannot serialize a non-finite DSL number: ${value}`)
+  }
+  const [mantissa, exponent] = String(value).split('e')
+  const floatSuffix = Math.abs(value) >= 2 ** 63 ? '.0' : ''
+  if (exponent === undefined) return mantissa + floatSuffix
+  const sign = value < 0 ? '-' : ''
+  const digits = mantissa.replace(/[-.]/g, '')
+  const integerDigits = Number(exponent) + 1
+  return integerDigits > 0
+    ? sign + digits.padEnd(integerDigits, '0') + floatSuffix
+    : `${sign}0.${'0'.repeat(-integerDigits)}${digits}`
 }
 
 function isDSLFieldObject(value: DSLFieldValue): value is DSLFieldObject {
@@ -712,26 +763,8 @@ export function formatDslName(name: string): string {
 }
 
 function findBlockFromIndex(src: string, startIndex: number): BlockSpan | null {
-  let braceCount = 0
-  let blockEnd = startIndex
-  let foundOpenBrace = false
-
-  for (let i = startIndex; i < src.length; i++) {
-    if (src[i] === '{') {
-      braceCount++
-      foundOpenBrace = true
-    } else if (src[i] === '}') {
-      braceCount--
-      if (foundOpenBrace && braceCount === 0) {
-        blockEnd = i + 1
-        while (blockEnd < src.length && (src[blockEnd] === '\n' || src[blockEnd] === '\r')) {
-          blockEnd++
-        }
-        return { start: startIndex, end: blockEnd, body: src.slice(startIndex, blockEnd) }
-      }
-    }
-  }
-  return null
+  const close = findBlockClose(src, startIndex)
+  return close < 0 ? null : blockSpan(src, startIndex, close)
 }
 
 function findFirstNonCommentLine(src: string): number {

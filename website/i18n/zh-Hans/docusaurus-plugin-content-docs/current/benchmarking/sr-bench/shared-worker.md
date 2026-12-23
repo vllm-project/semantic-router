@@ -1,5 +1,7 @@
 ---
+is_mtpe: false
 title: 使用同一个服务
+description: sr-bench 通过一个持久服务运行评测，CLI 和 Dashboard 的 Observe → Evaluations 页面共用它。
 translation:
   source_commit: "31fa0fdab6787b3b149894db259af13c8ce42f5a"
   source_file: "docs/benchmarking/sr-bench/shared-worker.md"

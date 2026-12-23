@@ -52,11 +52,12 @@ TOP_LEVEL_FIELDS = frozenset(
     }
 )
 ROUTING_ASSET_FIELDS = frozenset({"yaml", "dsl"})
-EVALUATION_FIELDS = frozenset({"request_timeout_seconds", "concurrency"})
+EVALUATION_FIELDS = frozenset({"request_timeout_seconds", "concurrency", "shards"})
 ACCEPTANCE_FIELDS = frozenset({"min_probe_pass_rate", "min_decision_pass_rate"})
 DECISION_FIELDS = frozenset(
     {
         "id",
+        "agent",
         "expected_decision",
         "model",
         "expected_recipe",
@@ -80,6 +81,7 @@ DECISION_FIELDS = frozenset(
 VARIANT_FIELDS = frozenset(
     {
         "id",
+        "agent",
         "query",
         "display_prompt",
         "playground",
@@ -105,6 +107,9 @@ PLAYGROUND_FIELDS = frozenset({"enabled", "reason"})
 ROBUSTNESS_FIELDS = frozenset({"min_pass_rate"})
 FIXTURES_FIELDS = frozenset({"images"})
 IMAGE_FIXTURE_FIELDS = frozenset({"description", "media_type", "data_base64", "sha256"})
+# The agent a probe's request belongs to, as a harness would name it; Preview
+# reads it from preview_context.agent.
+AGENT_FIELDS = frozenset({"harness", "role", "type", "request_class"})
 
 
 @dataclass(frozen=True)
@@ -168,6 +173,7 @@ class Probe:
     messages: tuple[dict[str, Any], ...] = ()
     tools: tuple[dict[str, Any], ...] = ()
     tool_choice: str | dict[str, Any] | None = None
+    agent: dict[str, str] | None = None
     expected_alias: str | None = None
     notes: str | None = None
     tags: tuple[str, ...] = ()
@@ -194,6 +200,7 @@ class DecisionDefaults:
     forbidden_signals: tuple[tuple[str, str], ...]
     signal_match: str
     notes: str | None
+    agent: dict[str, str] | None = None
 
 
 def load_grouped_probes(
@@ -299,6 +306,7 @@ def _load_decision_defaults(
             notes=_optional_string(
                 raw_decision.get("notes") or raw_decision.get("objective")
             ),
+            agent=_normalize_agent(raw_decision.get("agent"), f"{label}.agent"),
         ),
         variants,
     )
@@ -386,6 +394,11 @@ def _load_variant(
         messages=messages,
         tools=_normalize_objects(raw_variant.get("tools"), "tools"),
         tool_choice=_normalize_tool_choice(raw_variant.get("tool_choice"), probe_id),
+        agent=(
+            _normalize_agent(raw_variant["agent"], f"{label}.agent")
+            if "agent" in raw_variant
+            else defaults.agent
+        ),
         expected_alias=defaults.expected_alias,
         notes=_optional_string(raw_variant.get("notes")) or defaults.notes,
         tags=_normalize_tags(raw_variant.get("tags")),
@@ -550,6 +563,20 @@ def _normalize_tags(raw_tags: Any) -> tuple[str, ...]:
     if len(normalized) != len(set(normalized)):
         raise ValueError("tags must not contain duplicates")
     return tuple(normalized)
+
+
+def _normalize_agent(raw_agent: Any, label: str) -> dict[str, str] | None:
+    if raw_agent is None:
+        return None
+    if not isinstance(raw_agent, dict) or not raw_agent:
+        raise TypeError(f"{label} must be a non-empty mapping")
+    reject_unknown_fields(raw_agent, AGENT_FIELDS, label)
+    agent = {}
+    for key, value in raw_agent.items():
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise ValueError(f"{label}.{key} must be a non-empty, trimmed string")
+        agent[key] = value
+    return agent
 
 
 def _normalize_tool_choice(

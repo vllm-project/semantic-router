@@ -111,6 +111,9 @@ func TestRedactSensitiveConfigValue(t *testing.T) {
 				},
 			},
 		},
+		"api_keys":        []interface{}{"listener-plain"},
+		"provider_keys":   []interface{}{"not-a-secret"},
+		"max_tokens":      4096,
 		"tokens_per_unit": 100,
 		"token_filter":    "keep",
 		"auth_token":      "auth-token",
@@ -148,6 +151,15 @@ func TestRedactSensitiveConfigValue(t *testing.T) {
 	if referenceRef["client_secret"] != redactedConfigValue {
 		t.Fatalf("environment reference with literal fallback must be redacted, got %v", referenceRef["client_secret"])
 	}
+	if redacted["api_keys"] != redactedConfigValue {
+		t.Fatalf("api_keys = %v, want %q", redacted["api_keys"], redactedConfigValue)
+	}
+	if _, ok := redacted["provider_keys"].([]interface{}); !ok {
+		t.Fatalf("provider_keys should stay a list, got %v", redacted["provider_keys"])
+	}
+	if redacted["max_tokens"] != 4096 {
+		t.Fatalf("max_tokens is a generation limit, not a secret: %v", redacted["max_tokens"])
+	}
 	if redacted["tokens_per_unit"] != 100 {
 		t.Fatalf("tokens_per_unit should not be redacted")
 	}
@@ -158,6 +170,37 @@ func TestRedactSensitiveConfigValue(t *testing.T) {
 		if redacted[key] != redactedConfigValue {
 			t.Fatalf("%s = %v, want %q", key, redacted[key], redactedConfigValue)
 		}
+	}
+}
+
+func TestConfigPatchPreservesEntrypointClientAuthReferences(t *testing.T) {
+	const secret = "management-entrypoint-key-fixture"
+	t.Setenv("FAST_CURRENT", secret)
+	base, err := decodeYAMLDocument([]byte(`version: v0.5
+entrypoints:
+  - model_names: [fast]
+    recipe: default
+    client_auth:
+      type: bearer_api_key
+      api_key_envs: [FAST_CURRENT, FAST_NEXT]
+  - model_names: [public]
+    recipe: default
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := map[string]any{"tag": "revision-two"}
+	merged := mergeConfigDocuments(base, patch)
+	view, err := json.Marshal(redactSensitiveConfigValue(merged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(view), `"client_auth":{"api_key_envs":["FAST_CURRENT","FAST_NEXT"],"type":"bearer_api_key"}`) ||
+		!strings.Contains(string(view), `"tag":"revision-two"`) || strings.Contains(string(view), secret) {
+		t.Fatalf("config view lost key references or resolved a value: %s", view)
+	}
+	if _, err := normalizeRouterConfigDocument(merged); err == nil || !strings.Contains(err.Error(), "entrypoint client authentication is not available yet") {
+		t.Fatalf("a management write must still enforce the publication gate, got %v", err)
 	}
 }
 
@@ -324,6 +367,7 @@ func writeConfigWithPlaintextSecret(t *testing.T, canary string) string {
 	path := filepath.Join(dir, "config.yaml")
 	// Minimal YAML map — handleConfigGet unmarshals generically, no full schema needed.
 	content := "providers:\n  models:\n    - name: demo\n      backend_refs:\n        - api_key: " + canary + "\n          api_key_env: OPENAI_API_KEY\n" +
+		"listeners:\n  - name: http\n    port: 8899\n    api_keys:\n      - " + canary + "\n" +
 		"global:\n  stores:\n    vector_store:\n      llama_stack:\n        endpoint: http://llama-stack:8321\n        auth_token: " + canary + "\n"
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("write config: %v", err)

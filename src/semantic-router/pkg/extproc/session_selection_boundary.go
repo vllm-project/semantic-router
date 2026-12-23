@@ -1,7 +1,9 @@
 package extproc
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -11,6 +13,14 @@ import (
 // A lock cannot authorize an excluded model, and selector fallback must not
 // silently transfer the bound request to a different model. Checks run before
 // selection and after selector filters, before learning records a new owner.
+//
+// One carve-out: an active tool loop is portable by construction (the client
+// resends the full conversation each turn), so its lock binds the loop to the
+// decision state that admitted it. Decision drift is itself a continuity
+// boundary - the drifted decision releases the lock instead of rejecting
+// every candidate and deadlocking the loop, and the transfer is traced as
+// decision_drift rather than silent. Opaque provider state keeps the stricter
+// rule: it stays physically bound to the model that created it.
 func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.SelectionContext, ctx *RequestContext) error {
 	if r == nil || r.Config == nil || selCtx == nil || ctx == nil ||
 		!r.Config.RouterLearning.Enabled || protectionMode(ctx) != config.DecisionAdaptationModeApply {
@@ -33,6 +43,9 @@ func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.Sel
 	if current == "" {
 		return nil
 	}
+	if session.ActiveToolLoop && !session.HasNonPortableContext && selectionDecisionDrift(learningCtx) {
+		return nil
+	}
 	if owner := session.PreviousCandidate; owner != nil {
 		if modelRefInEligibility(*owner, learningCtx.CandidateModels) {
 			return nil
@@ -50,7 +63,48 @@ func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.Sel
 	if owner := session.PreviousCandidate; owner != nil {
 		ownerDescription = fmt.Sprintf("candidate %q (effort=%q, lora=%q)", owner.Model, owner.ReasoningEffort, owner.LoRAName)
 	}
+	// The bound owner is still refused - no model transfers - but prefer the
+	// request budget error that actually excluded it. The caller can shorten
+	// the input, and the client-facing 400 context_length_exceeded (with the
+	// count and window) stops the retry storm a transient 503 feeds. Without
+	// a budget cause the refusal stays the generic fail-closed 503.
+	if budgetErr := r.boundOwnerBudgetError(session, ctx); budgetErr != nil {
+		ctx.VSRSelectionReasoning = budgetErr.Error()
+		return budgetErr
+	}
 	err := fmt.Errorf("%w: %s is bound to %s outside the admitted candidate set", selection.ErrNoEligibleCandidates, boundary, ownerDescription)
 	ctx.VSRSelectionReasoning = err.Error()
 	return err
+}
+
+// boundOwnerBudgetError reports the request budget error that excluded the
+// bound owner from this request's admitted set, when that exclusion is a
+// context or output-limit budget failure. Ownership semantics are unchanged:
+// the request is still refused on the hard boundary, but the surfaced budget
+// error answers with an actionable, non-retryable client error in the existing
+// budget path (400 context_length_exceeded with the count and window) instead
+// of the generic 503 no_eligible_model.
+func (r *OpenAIRouter) boundOwnerBudgetError(session *selection.AgenticSessionContext, ctx *RequestContext) error {
+	if session == nil || ctx == nil || ctx.VSRSelectedDecision == nil || ctx.SemanticRequest == nil {
+		return nil
+	}
+	ownerModel := strings.TrimSpace(session.PreviousModel)
+	if owner := session.PreviousCandidate; owner != nil {
+		ownerModel = strings.TrimSpace(owner.Model)
+	}
+	if ownerModel == "" {
+		return nil
+	}
+	requirements := r.candidateRequirements(ctx)
+	if !selection.CandidateRequirementsEnabled(requirements) {
+		return nil
+	}
+	demand := candidateSelectionDemand(ctx, ctx.VSRSelectedDecision)
+	if err := r.validateModelDemand(requirements, ownerModel, demand); err != nil {
+		var budget *selection.RequestBudgetError
+		if errors.As(err, &budget) {
+			return budget
+		}
+	}
+	return nil
 }

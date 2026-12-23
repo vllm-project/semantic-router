@@ -1,4 +1,7 @@
 ---
+title: 评分
+description: ratings 调用每个候选模型，并为每个成功的模型返回一个 OpenAI 兼容的 choice。
+is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"
   source_file: "docs/tutorials/algorithm/looper/ratings.md"
@@ -32,9 +35,9 @@ translation:
 ```yaml
 algorithm:
   type: ratings
+  on_error: skip
   ratings:
     max_concurrent: 3
-    on_error: skip
 ```
 
 完整示例见：

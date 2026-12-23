@@ -5,6 +5,7 @@ import type { ASTProgram } from '@/types/dsl'
 import {
   chooseDefaultBuilderRoutingScope,
   listBuilderRoutingScopes,
+  listReferenceableSignals,
   mutateBuilderRecipeSource,
   resolveBuilderRoutingScope,
   summarizeBuilderRoutingScopes,
@@ -196,11 +197,80 @@ RECIPE speed {
 }`)
   })
 
+  // As in the DSL lexer (pkg/dsl/parser.go), braces in strings and # comments are not structural.
+  it.each([
+    [
+      'a string',
+      `RECIPE balanced {
+  SIGNAL keyword balanced-keyword {
+    description: "close } here"
+    keywords: ["before"]
+  }
+}
+`,
+    ],
+    [
+      'a comment',
+      `RECIPE balanced {
+  # open { here
+  SIGNAL keyword balanced-keyword {
+    description: "close } here"
+    keywords: ["before"]
+  }
+}
+`,
+    ],
+  ])('applies mutations inside a recipe with a brace in %s', (_, recipe) => {
+    const speed = `RECIPE speed {
+  SIGNAL keyword speed-keyword {
+    keywords: ["unchanged"]
+  }
+}
+`
+
+    const mutated = mutateBuilderRecipeSource(recipe + speed, 'balanced', (program) =>
+      updateSignal(program, 'keyword', 'balanced-keyword', {
+        description: 'close } here',
+        keywords: ['after'],
+      }),
+    )
+
+    expect(mutated).toBe(recipe.replace('"before"', '"after"') + speed)
+  })
+
   it('keeps bindings-only default routing visible and isolates recipe bindings', () => {
-    const binding = { deployment: 'shared', contract: 'embedding.v1', adapter: 'mmbert' }
+    const binding = { deployment: 'shared' }
     const ast: ASTProgram = { ...scopedAst, modelBindings: { embedding: binding } }
     expect(chooseDefaultBuilderRoutingScope(ast)).toBe('global')
     expect(resolveBuilderRoutingScope(ast, 'global')?.modelBindings).toEqual({ embedding: binding })
     expect(resolveBuilderRoutingScope(ast, 'recipe:balanced')?.modelBindings).toBeUndefined()
+  })
+})
+
+describe('listReferenceableSignals', () => {
+  const pos = { Line: 1, Column: 1 }
+
+  it('offers the role an authz binding grants, not the binding name', () => {
+    const available = listReferenceableSignals([
+      { signalType: 'authz', name: 'admins', fields: { role: 'admin' }, pos },
+      { signalType: 'authz', name: 'admin-tokens', fields: { role: 'admin' }, pos },
+    ])
+
+    expect(available).toEqual([{ signalType: 'authz', name: 'admin' }])
+    expect(available.some((signal) => signal.name === 'admins')).toBe(false)
+  })
+
+  it('expands complexity levels and projection outputs', () => {
+    expect(
+      listReferenceableSignals(
+        [{ signalType: 'complexity', name: 'difficulty', fields: {}, pos }],
+        [{ name: 'band', outputs: [{ name: 'band_low' }], pos }],
+      ),
+    ).toEqual([
+      { signalType: 'complexity', name: 'difficulty:easy' },
+      { signalType: 'complexity', name: 'difficulty:medium' },
+      { signalType: 'complexity', name: 'difficulty:hard' },
+      { signalType: 'projection', name: 'band_low' },
+    ])
   })
 })

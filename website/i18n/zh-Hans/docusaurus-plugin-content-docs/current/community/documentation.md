@@ -1,5 +1,7 @@
 ---
+is_mtpe: false
 title: 文档指南
+description: 文档页面该放在哪里、如何围绕读者的任务来写，以及如何预览、检查、生成和翻译它们。
 translation:
   source_commit: "6a387d587e2635de36c7ed5e4c2d513a3ec525a1"
   source_file: "docs/community/documentation.md"
@@ -52,13 +54,36 @@ npm test
 npm run build:en
 ```
 
-从仓库根目录跑与 CI 相同的变更文件路径：
+从仓库根目录运行文档检查，以及与 CI 相同的变更文件路径：
 
 ```bash
+make docs-content-lint
 make check BASE_REF=origin/main
 ```
 
-构建会把内部断链当错误。对流程重要的外部链接也要检查，尤其是下载、图表和上游带版本的指南。
+构建会把内部断链和失效锚点当作错误。对流程重要的外部链接也要检查，尤其是下载、图表和上游带版本的指南。
+
+## 文档检查 {#docs-lint}
+
+`make docs-content-lint` 检查 `website/docs` 下的每个页面，CI 会在每个 pull request 上运行它。每条结果都会给出页面、行号和规则：
+
+| 规则 | 检查什么 | 如何修复 |
+| --- | --- | --- |
+| `length` | 页面超过 2,000 词或 350 行时警告；超过 4,000 词或 700 行时失败。词数只计正文，不计代码块。 | 按任务拆分页面，或把参考材料（如很长的选项列表和完整示例）移到参考页并加链接。 |
+| `smell:process-talk` | 关于改动如何协调的记录，例如 `READY FOR main`。 | 删除，改为描述产品本身。 |
+| `smell:first-person-work` | `we verified`、`I tested` 这类第一人称叙述。 | 直接写出行为或要求。 |
+| `smell:timestamped` | `checked at 14:27` 这类工作日志。 | 描述当前行为；日期属于发布说明。 |
+| `smell:version-notes` | `This was checked with Codex CLI 0.166.0` 这类逐版本的验证记录。 | 在支持表中统一列出受支持的版本，或交给发布说明。 |
+| `smell:pr-history` | 指向 pull request 的链接，以及 `(#1234)` 这样的引用。 | 描述当前行为。只有读者需要了解进展时才链接 issue。 |
+| `smell:test-names` | 用户文档中出现内部测试名，例如 Go 测试函数。 | 描述测试保证的行为；贡献者步骤放到“贡献”部分。 |
+| `smell:source-commit` | 单次运行的凭据，例如某次冒烟测试的源码提交和摘要。 | 把证据留在产生它的测试或 fixture 里。 |
+| `frontmatter:title`、`frontmatter:description` | frontmatter 中缺少 `title` 或 `description` 的页面。 | 两者都加上：页面显示的标题，以及一句用于搜索结果和链接预览的描述。 |
+| `headings` | 多于一个 H1，或标题跳级（如从 H2 直接到 H4）。 | 只保留一个 H1 作为标题，并逐级递减。 |
+| `orphan` | 没有任何侧边栏列出的页面。 | 把它加入 `website/sidebars.ts`，或删除它并添加重定向。 |
+| `link` | 指向不存在的页面或锚点的链接，来源可以是文档页面，也可以是引用 `https://vllm-sr.ai/docs/` 的代码。 | 修正链接。移动或删除页面时，把旧路径加入 `website/docusaurus.config.ts` 的 `movedDocs`；重命名被其他页面引用的标题时，用 `{#old-anchor}` 保留旧锚点。 |
+| `duplicate-title` | 警告：两个页面标题相同。 | 让每个标题说清楚它的页面是做什么的。 |
+
+`tools/docs/docs_lint.yaml` 保存阈值和匹配模式，以及某条规则不适用的页面，例如发布说明、设计提案和生成的参考文档。`tools/docs/docs_lint_allowlist.yaml` 列出留待后续处理的结果，每条都写明原因和负责修复的 issue。请修复页面，而不是新增条目：CI 会拒绝 main 中没有的条目；一旦某条目不再对应任何结果，在删除它之前检查都会失败。
 
 ## 生成参考
 

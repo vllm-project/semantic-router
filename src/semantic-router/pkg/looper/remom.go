@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
 	"sort"
 	"strings"
 	"text/template"
@@ -51,7 +53,6 @@ func getDefaultReMoMConfig() *config.ReMoMAlgorithmConfig {
 		IncludeReasoning:             false,
 		CompactionStrategy:           "full",
 		CompactionTokens:             1000,
-		OnError:                      "skip",
 		ShuffleSeed:                  42,
 		IncludeIntermediateResponses: true,
 	}
@@ -108,16 +109,7 @@ func (l *ReMoMLooper) remomRunOneParallelCall(
 	}
 	defer func() { <-sem }()
 
-	msgCopy := toolFreeLooperRequest(messages)
-	if cfg.Temperature > 0 {
-		msgCopy.Temperature = openai.Float(cfg.Temperature)
-	}
-	if cfg.MaxCompletionTokens != nil {
-		// Algorithm policy takes precedence over caller token fields. Clear the
-		// deprecated field so upstreams never receive conflicting limits.
-		msgCopy.MaxTokens = (openai.ChatCompletionNewParams{}).MaxTokens
-		msgCopy.MaxCompletionTokens = openai.Int(int64(*cfg.MaxCompletionTokens))
-	}
+	msgCopy := prepareReMoMModelRequest(messages, cfg)
 
 	startTime := time.Now()
 	resp, err := l.dispatchModel(
@@ -138,14 +130,31 @@ func (l *ReMoMLooper) remomRunOneParallelCall(
 	return remomParallelResult{resp: resp, err: err, index: idx}
 }
 
+func prepareReMoMModelRequest(
+	messages *openai.ChatCompletionNewParams,
+	cfg *config.ReMoMAlgorithmConfig,
+) *openai.ChatCompletionNewParams {
+	msgCopy := toolFreeLooperRequest(messages)
+	if cfg.Temperature > 0 {
+		msgCopy.Temperature = openai.Float(cfg.Temperature)
+	}
+	if cfg.MaxCompletionTokens != nil {
+		// Algorithm policy takes precedence over caller token fields. Clear the
+		// deprecated field so upstreams never receive conflicting limits.
+		msgCopy.MaxTokens = (openai.ChatCompletionNewParams{}).MaxTokens
+		msgCopy.MaxCompletionTokens = openai.Int(int64(*cfg.MaxCompletionTokens))
+	}
+	return msgCopy
+}
+
 func collectRemomParallelResults(
 	ctx context.Context,
 	numCalls int,
 	minSuccessful int,
 	results <-chan remomParallelResult,
-	cfg *config.ReMoMAlgorithmConfig,
+	onError string,
 ) ([]*ModelResponse, error) {
-	collector := newRemomResultCollector(numCalls, minSuccessful, cfg)
+	collector := newRemomResultCollector(numCalls, minSuccessful, onError)
 
 	for completed := 0; completed < numCalls; completed++ {
 		select {
@@ -170,12 +179,20 @@ type remomResultCollector struct {
 	errs          []error
 }
 
-func newRemomResultCollector(numCalls int, minSuccessful int, cfg *config.ReMoMAlgorithmConfig) *remomResultCollector {
+func newRemomResultCollector(numCalls int, minSuccessful int, onError string) *remomResultCollector {
 	return &remomResultCollector{
 		numCalls:      numCalls,
 		minSuccessful: minSuccessful,
-		onError:       cfg.OnError,
+		onError:       onError,
 	}
+}
+
+// remomOnError is the decision's on_error: skip unless set.
+func remomOnError(req *Request) string {
+	if req.Algorithm != nil && req.Algorithm.OnError != "" {
+		return req.Algorithm.OnError
+	}
+	return config.ReMoMOnErrorSkip
 }
 
 func (c *remomResultCollector) handleResult(res remomParallelResult) ([]*ModelResponse, error, bool) {
@@ -219,7 +236,7 @@ func (c *remomResultCollector) handleContextDone(err error) ([]*ModelResponse, e
 
 func (c *remomResultCollector) finalize() ([]*ModelResponse, error) {
 	if c.usableCount == 0 {
-		return c.responses, fmt.Errorf("all %d model calls failed or returned no usable response: %v", c.numCalls, c.errs)
+		return c.responses, fmt.Errorf("all %d model calls failed or returned no usable response: %w", c.numCalls, errors.Join(c.errs...))
 	}
 	logging.Infof("[ReMoM] Collected %d/%d usable responses", c.usableCount, c.numCalls)
 	return c.responses, nil
@@ -257,6 +274,9 @@ type IntermediateResp struct {
 	// bytes-per-token ratio as CompactedContent; it is not part of the
 	// published intermediate-response payload.
 	Usage TokenUsage `json:"-"`
+	// FinishReason is the backend finish_reason, served with the response
+	// when it is the final one.
+	FinishReason string `json:"-"`
 }
 
 // Default synthesis templates
@@ -298,6 +318,7 @@ type remomScheduleResult struct {
 	totalIterations   int
 	usage             TokenUsage
 	completedFinal    bool
+	currentMessages   *openai.ChatCompletionNewParams
 }
 
 type remomRoundExecution struct {
@@ -315,8 +336,9 @@ func (l *ReMoMLooper) Execute(ctx context.Context, req *Request) (*Response, err
 		cfg = getDefaultReMoMConfig()
 	}
 
-	// Note: ReMoM internally uses non-streaming calls even if client expects streaming
-	// because we need complete responses for synthesis across rounds.
+	// This buffered execution path needs complete responses across every round.
+	// Eligible streaming requests use PrepareStreamingSynthesis instead, which
+	// buffers candidate rounds and leaves the final call for native dispatch.
 	if len(req.ModelRefs) == 0 {
 		return nil, fmt.Errorf("no models configured")
 	}
@@ -332,11 +354,19 @@ func (l *ReMoMLooper) Execute(ctx context.Context, req *Request) (*Response, err
 	originalContent := extractOriginalContent(req.OriginalRequest)
 	originalWithOutputContract := requestTextWithOutputContract(originalContent, req.OriginalRequest, req.OutputContract)
 
-	result, err := l.runReMoMSchedule(ctx, req, cfg, schedule, originalWithOutputContract)
+	result, err := l.runReMoMSchedule(ctx, req, cfg, schedule, originalWithOutputContract, true)
 	if err != nil {
-		return nil, err
+		return nil, newReMoMPartialExecutionError(err, result)
 	}
 
+	return l.formatReMoMScheduleResult(req, cfg, result)
+}
+
+func (l *ReMoMLooper) formatReMoMScheduleResult(
+	req *Request,
+	cfg *config.ReMoMAlgorithmConfig,
+	result *remomScheduleResult,
+) (*Response, error) {
 	finalResponse, err := selectReMoMFinalResponse(result.allRoundResponses, result.completedFinal)
 	if err != nil {
 		return nil, err
@@ -357,6 +387,7 @@ func (l *ReMoMLooper) Execute(ctx context.Context, req *Request) (*Response, err
 		finalModelResp,
 		candidateResponses,
 	)
+	applyFinalOutputContract(req.OutputContractSpec, finalModelResp)
 	finalResponse.Content = finalModelResp.Content
 	if strings.TrimSpace(finalResponse.Content) == "" {
 		return nil, fmt.Errorf("remom produced no assistant content")
@@ -378,6 +409,7 @@ func (l *ReMoMLooper) runReMoMSchedule(
 	cfg *config.ReMoMAlgorithmConfig,
 	schedule []int,
 	originalWithOutputContract string,
+	includesFinalRound bool,
 ) (*remomScheduleResult, error) {
 	var allRoundResponses []RoundResponse
 	modelsUsed := make(map[string]bool)
@@ -393,38 +425,70 @@ func (l *ReMoMLooper) runReMoMSchedule(
 
 		updatedMessages, err := l.prepareReMoMRoundMessages(cfg, originalWithOutputContract, roundIdx, allRoundResponses, currentMessages)
 		if err != nil {
-			return nil, err
+			return newReMoMScheduleResult(
+				allRoundResponses, modelsUsed, totalIterations, usage, false, currentMessages,
+			), err
 		}
 		currentMessages = updatedMessages
 
-		isFinalRound := roundIdx == len(schedule)-1
+		isFinalRound := includesFinalRound && roundIdx == len(schedule)-1
 		roundExecution, err := l.executeReMoMRound(ctx, req, cfg, roundIdx, numCalls, currentMessages, isFinalRound)
 		usage = usage.Add(roundExecution.attemptedResponses...)
 		totalIterations += len(roundExecution.attemptedResponses)
 		trackReMoMModelsUsed(modelsUsed, roundExecution.attemptedResponses)
+		// Caller cancellation is terminal even when on_error: skip kept a usable
+		// response from another call in the same breadth round. The round timeout
+		// uses a child context, so checking the caller context here does not turn an
+		// internal timeout into a terminal request cancellation.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return newReMoMScheduleResult(
+				allRoundResponses, modelsUsed, totalIterations, usage, false, currentMessages,
+			), ctxErr
+		}
 		if err != nil {
-			if canFallbackToPreviousReMoMRound(cfg, allRoundResponses) {
+			if canFallbackToPreviousReMoMRound(remomOnError(req), allRoundResponses) {
 				logging.Warnf("[ReMoM] Round %d failed; using previous round responses as fallback: %v", roundIdx+1, err)
 				break
 			}
-			return nil, err
+			return newReMoMScheduleResult(
+				allRoundResponses, modelsUsed, totalIterations, usage, false, currentMessages,
+			), err
 		}
 
 		allRoundResponses = append(allRoundResponses, roundExecution.round)
 		logging.Infof("[ReMoM] Round %d completed: %d usable responses", roundIdx+1, len(roundExecution.usableResponses))
 	}
 
+	return newReMoMScheduleResult(
+		allRoundResponses,
+		modelsUsed,
+		totalIterations,
+		usage,
+		includesFinalRound && len(allRoundResponses) == len(schedule),
+		currentMessages,
+	), nil
+}
+
+func newReMoMScheduleResult(
+	allRoundResponses []RoundResponse,
+	modelsUsed map[string]bool,
+	totalIterations int,
+	usage TokenUsage,
+	completedFinal bool,
+	currentMessages *openai.ChatCompletionNewParams,
+) *remomScheduleResult {
 	return &remomScheduleResult{
 		allRoundResponses: allRoundResponses,
 		modelsUsed:        modelsUsed,
 		totalIterations:   totalIterations,
 		usage:             usage,
-		completedFinal:    len(allRoundResponses) == len(schedule),
-	}, nil
+		completedFinal:    completedFinal,
+		currentMessages:   currentMessages,
+	}
 }
 
-func canFallbackToPreviousReMoMRound(cfg *config.ReMoMAlgorithmConfig, allRoundResponses []RoundResponse) bool {
-	if cfg.OnError == config.ReMoMOnErrorFail || len(allRoundResponses) == 0 {
+func canFallbackToPreviousReMoMRound(onError string, allRoundResponses []RoundResponse) bool {
+	if onError == config.ReMoMOnErrorFail || len(allRoundResponses) == 0 {
 		return false
 	}
 	lastRound := allRoundResponses[len(allRoundResponses)-1]
@@ -488,13 +552,13 @@ func (l *ReMoMLooper) executeReMoMRound(
 	responses, err := l.executeParallelCalls(ctx, req, cfg, modelCalls, currentMessages)
 	execution.attemptedResponses = responses
 	if err != nil {
-		if cfg.OnError == "fail" {
+		if remomOnError(req) == config.ReMoMOnErrorFail {
 			return execution, fmt.Errorf("round %d failed: %w", roundIdx+1, err)
 		}
 		logging.Warnf("[ReMoM] Round %d had errors but continuing (on_error=skip)", roundIdx+1)
 	}
 	if len(responses) == 0 {
-		return execution, fmt.Errorf("round %d: all model calls failed", roundIdx+1)
+		return execution, fmt.Errorf("round %d: all model calls failed: %w", roundIdx+1, err)
 	}
 
 	responses = usableReMoMResponses(responses)
@@ -544,6 +608,7 @@ func (l *ReMoMLooper) buildReMoMRoundResponse(
 			CompactedContent: l.compactResponse(cfg, synthesisText, bytesPerToken),
 			TokenCount:       estimateTokens(synthesisText, bytesPerToken),
 			Usage:            resp.Usage,
+			FinishReason:     backendFinishReason(resp),
 		})
 	}
 	return roundResp
@@ -582,7 +647,7 @@ func (l *ReMoMLooper) executeParallelCalls(
 		}(i, call)
 	}
 
-	return collectRemomParallelResults(roundCtx, numCalls, minSuccessful, results, cfg)
+	return collectRemomParallelResults(roundCtx, numCalls, minSuccessful, results, remomOnError(req))
 }
 
 // buildSynthesisPrompt builds the synthesis prompt using template
@@ -658,43 +723,67 @@ func (l *ReMoMLooper) sortAndShuffle(cfg *config.ReMoMAlgorithmConfig, responses
 
 // Helper functions
 
-// extractOriginalContent extracts the last user message content
+// systemReminderBlock is the client context coding agents such as Claude Code
+// put next to the user's own words.
+var systemReminderBlock = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
+
+// WithoutSystemReminders is text without its <system-reminder> blocks, or
+// text itself when they are all it holds.
+func WithoutSystemReminders(text string) string {
+	if words := strings.TrimSpace(systemReminderBlock.ReplaceAllString(text, "")); words != "" {
+		return words
+	}
+	return text
+}
+
+// extractOriginalContent returns the question every Looper stage asks about:
+// the user's own words in the last user turn that has some, from its string
+// content or its joined text parts, without <system-reminder> blocks. A turn
+// of reminders only, such as a Claude Code tool-result turn, leaves the
+// question to an earlier turn. When no turn has words of its own, the last
+// turn's reminders are the question.
 func extractOriginalContent(req *openai.ChatCompletionNewParams) string {
 	if req == nil {
 		return ""
 	}
-
-	// Marshal to JSON and parse to extract messages
-	data, err := json.Marshal(req)
-	if err != nil {
-		return ""
-	}
-
-	var reqMap map[string]interface{}
-	if err := json.Unmarshal(data, &reqMap); err != nil {
-		return ""
-	}
-
-	messages, ok := reqMap["messages"].([]interface{})
-	if !ok || len(messages) == 0 {
-		return ""
-	}
-
-	// Find last user message
-	for i := len(messages) - 1; i >= 0; i-- {
-		msg, ok := messages[i].(map[string]interface{})
-		if !ok {
-			continue
-		}
-		role, _ := msg["role"].(string)
-		if role == "user" {
-			if content, ok := msg["content"].(string); ok {
-				return content
+	reminders := ""
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		if user := req.Messages[i].OfUser; user != nil {
+			words, text := userTurnText(user.Content)
+			if words != "" {
+				return words
+			}
+			if reminders == "" {
+				reminders = text
 			}
 		}
 	}
+	return reminders
+}
 
-	return ""
+// userTurnText returns a user turn's text, string content or text parts
+// joined, and the words left once its <system-reminder> blocks are removed.
+// Reminders are removed from the joined text, so one split across parts goes
+// too, and words that are only whitespace are none.
+func userTurnText(content openai.ChatCompletionUserMessageParamContentUnion) (words, text string) {
+	var texts []string
+	if content.OfString.Value != "" {
+		texts = append(texts, content.OfString.Value)
+	}
+	for _, part := range content.OfArrayOfContentParts {
+		if part.OfText != nil && part.OfText.Text != "" {
+			texts = append(texts, part.OfText.Text)
+		}
+	}
+	text = strings.Join(texts, "\n")
+	words = text
+	if systemReminderBlock.MatchString(text) {
+		words = strings.TrimSpace(systemReminderBlock.ReplaceAllString(text, ""))
+	}
+	if strings.TrimSpace(words) == "" {
+		words = ""
+	}
+	return words, text
 }
 
 // cloneMessages creates a deep copy of messages
@@ -741,6 +830,8 @@ func replaceLastMessage(req *openai.ChatCompletionNewParams, newContent string) 
 	if err := json.Unmarshal(modifiedData, &result); err != nil {
 		return req
 	}
+	// Decoding drops a json_schema payload from response_format (#3024).
+	result.ResponseFormat = req.ResponseFormat
 
 	return &result
 }

@@ -33,35 +33,39 @@ type PresetDeltaResponse struct {
 	RecipeURL        string        `json:"recipe_url"`
 }
 
+// The Open Weights style's models, every routing recipe's default, each at the first level that lists it.
+var openWeightsModels = []PresetModel{
+	{Name: "google/gemma-4-e4b-it", Role: "free"},
+	{Name: "qwen/qwen3.6-35b-a3b", Role: "fast"},
+	{Name: "google/gemma-4-26b-a4b-it", Role: "fast"},
+	{Name: "zai/glm-5.3-flash", Role: "general"},
+	{Name: "qwen/qwen3.8-27b", Role: "general"},
+	{Name: "deepseek/deepseek-v4.1-flash", Role: "strong"},
+	{Name: "moonshot/kimi-k2.6", Role: "strong"},
+	{Name: "moonshot/kimi-k3", Role: "max"},
+}
+
+// The routing recipes' default compositions, as recipes.vllm-sr.ai serves them.
 var builtinPresets = []PresetInfo{
 	{
-		ID:      "balance",
-		Label:   "Balance",
-		Summary: "Default trade-off between cost, quality, and safety across five model tiers.",
-		Models: []PresetModel{
-			{Name: "qwen/qwen3.5-rocm", Role: "simple"},
-			{Name: "google/gemini-2.5-flash-lite", Role: "medium"},
-			{Name: "google/gemini-3.1-pro", Role: "complex"},
-			{Name: "openai/gpt5.4", Role: "reasoning"},
-			{Name: "anthropic/claude-opus-4.6", Role: "premium"},
-		},
-		RecipeURL: "https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml",
+		ID:        "software-engineering",
+		Label:     "Software Engineering",
+		Summary:   "Coding agents and developer chat: strong models plan and review, a general model implements, quick questions stay cheap.",
+		Models:    openWeightsModels,
+		RecipeURL: "https://recipes.vllm-sr.ai/configs/software-engineering.yaml",
 	},
 	{
-		ID:      "security",
-		Label:   "Security",
-		Summary: "Privacy-first routing that keeps sensitive requests on local models and restricts cloud egress.",
-		Models: []PresetModel{
-			{Name: "local/private-qwen", Role: "local-private"},
-			{Name: "cloud/frontier-reasoning", Role: "cloud-reasoning"},
-		},
-		RecipeURL: "https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/privacy/config.yaml",
+		ID:        "private-assistant",
+		Label:     "Private Assistant",
+		Summary:   "Personal AI and on-prem teams: everyday and private work stays on the local levels, and only hard or failed work climbs to the strong ones, local or in the cloud.",
+		Models:    openWeightsModels,
+		RecipeURL: "https://recipes.vllm-sr.ai/configs/private-assistant.yaml",
 	},
 }
 
 func PresetsHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}

@@ -40,6 +40,41 @@ func TestDynamoNVExtBufferedChatRoundTrip(t *testing.T) {
 	assertNestedJSONField(t, responseResult.Body, "nvext", "detailed_finish_reason", "eos")
 }
 
+func TestDynamoNVExtPublicStreamStripsOnlyUsage(t *testing.T) {
+	frame := []byte(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"provider-model","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2},"nvext":{"completion_token_ids":[42]}}` + "\n\n")
+	policy := llmprotocol.DefaultPolicy()
+	stream := newDynamoTestStream(t, policy, llmprotocol.OpenAIChatV1)
+	if _, _, _, err := stream.Push(frame); err != nil {
+		t.Fatal(err)
+	}
+	filter := NewBuiltinEngine().NewChatPublicStreamFilter(false)
+	public, err := filter.Push(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := parseSSEFrameAtPosition(public, policy.Limits.SSEFrameBytes, true)
+	if err != nil || !parsed.HasData || bytes.Contains(parsed.Data, []byte(`"usage"`)) {
+		t.Fatalf("expected a public frame without usage, got %q, err = %v", public, err)
+	}
+	assertNestedJSONField(t, parsed.Data, "nvext", "completion_token_ids", []any{42})
+}
+
+func TestDynamoNVExtModelRewritePreservesEmptyTokenIDs(t *testing.T) {
+	engine := NewBuiltinEngine()
+	for _, field := range []string{"completion_token_ids", "prompt_token_ids", "token_ids"} {
+		body := fmt.Appendf(nil, `{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"provider-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"nvext":{"%s":[]}}`, field)
+		result, err := engine.TranslateResponse(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, body, func(response *llmprotocol.Response) error {
+			response.Model = "public-model"
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertJSONField(t, result.Body, "model", "public-model")
+		assertJSONField(t, result.Body, "nvext", map[string]any{field: []any{}})
+	}
+}
+
 func TestDynamoRequestIDAnnotationBypassesChatChunkDecoding(t *testing.T) {
 	stream := newDynamoTestStream(t, llmprotocol.DefaultPolicy(), llmprotocol.OpenAIChatV1)
 	annotation := []byte("event: request_id\n: \"req-123\"\n\n")
@@ -104,7 +139,7 @@ func TestDynamoNVExtBufferedResponsesRoundTrip(t *testing.T) {
 func TestDynamoNVExtBufferedResponsesRejectsUnknownAndCrossFormat(t *testing.T) {
 	engine := NewBuiltinEngine()
 	invalidRequest := []byte(`{"model":"provider-model","input":"hi","nvext":{"future":true}}`)
-	assertErrorCodeContains(t, translateRequestError(engine, llmprotocol.OpenAIResponsesV1, invalidRequest), "invalid_json")
+	assertErrorCodeContains(t, translateRequestError(engine, llmprotocol.OpenAIResponsesV1, invalidRequest), "unknown_parameter")
 
 	validRequest := []byte(`{"model":"provider-model","input":"hi","nvext":{"greed_sampling":true}}`)
 	_, err := engine.TranslateRequest(llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1, validRequest, nil)
@@ -118,7 +153,7 @@ func TestDynamoNVExtBufferedResponsesRejectsUnknownAndCrossFormat(t *testing.T) 
 func TestDynamoNVExtBufferedRejectsUnknownAndCrossFormat(t *testing.T) {
 	engine := NewBuiltinEngine()
 	request := []byte(`{"model":"provider-model","messages":[{"role":"user","content":"hi"}],"nvext":{"future":true}}`)
-	assertErrorCodeContains(t, translateRequestError(engine, llmprotocol.OpenAIChatV1, request), "invalid_json")
+	assertErrorCodeContains(t, translateRequestError(engine, llmprotocol.OpenAIChatV1, request), "unknown_parameter")
 
 	validRequest := []byte(`{"model":"provider-model","messages":[{"role":"user","content":"hi"}],"nvext":{"greed_sampling":true}}`)
 	_, err := engine.TranslateRequest(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, validRequest, nil)
@@ -329,7 +364,7 @@ func finalizeDynamoStream(t *testing.T, stream *StreamEngine) [][]byte {
 }
 
 func translateRequestError(engine *Engine, target llmprotocol.WireFormat, body []byte) error {
-	_, err := engine.TranslateRequest(llmprotocol.OpenAIChatV1, target, body, nil)
+	_, err := engine.TranslateRequest(target, target, body, nil)
 	return err
 }
 

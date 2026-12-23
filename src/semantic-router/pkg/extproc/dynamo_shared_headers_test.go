@@ -82,7 +82,6 @@ func TestSharedHeadersAllowResponseCache(t *testing.T) {
 			}}}
 			cache := &mockStreamingCache{exactHit: true, exactResponse: []byte(exactCacheHitBody)}
 			router := &OpenAIRouter{Cache: cache, Config: &config.RouterConfig{
-				SemanticCache:      config.SemanticCache{Enabled: true},
 				IntelligentRouting: config.IntelligentRouting{Decisions: []config.Decision{decision}},
 			}}
 			ctx := &RequestContext{

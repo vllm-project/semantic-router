@@ -57,7 +57,7 @@ var _ = Describe("LlamaStackBackend search #1", func() {
 })
 
 var _ = Describe("LlamaStackBackend search #2", func() {
-	It("should include ranking_options with rrf ranker for hybrid search", func() {
+	It("should request hybrid mode with the rrf ranker for hybrid search", func() {
 		var receivedBody map[string]interface{}
 
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +79,7 @@ var _ = Describe("LlamaStackBackend search #2", func() {
 		_, err = b.Search(context.Background(), "my-store", nil, 5, 0, filter)
 		Expect(err).NotTo(HaveOccurred())
 
+		Expect(receivedBody["search_mode"]).To(Equal("hybrid"))
 		Expect(receivedBody).To(HaveKey("ranking_options"))
 		opts, ok := receivedBody["ranking_options"].(map[string]interface{})
 		Expect(ok).To(BeTrue())
@@ -109,17 +110,22 @@ var _ = Describe("LlamaStackBackend search #3", func() {
 		_, err = b.Search(context.Background(), "my-store", nil, 5, 0, filter)
 		Expect(err).NotTo(HaveOccurred())
 
+		Expect(receivedBody).NotTo(HaveKey("search_mode"))
 		Expect(receivedBody).NotTo(HaveKey("ranking_options"))
 	})
 })
 
 var _ = Describe("LlamaStackBackend search #4", func() {
-	It("should parse results correctly", func() {
+	It("should preserve all text blocks in each search hit", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			resp := `{
 					"data": [
 						{
-							"content": [{"type": "text", "text": "Kubernetes is a container orchestrator"}],
+							"content": [
+								{"type": "text", "text": "Kubernetes is a container orchestrator"},
+								{"type": "image", "text": "not a text block"},
+								{"type": "text", "text": "It schedules pods"}
+							],
 							"file_id": "file_001",
 							"filename": "k8s.txt",
 							"score": 0.95
@@ -146,7 +152,7 @@ var _ = Describe("LlamaStackBackend search #4", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(results).To(HaveLen(2))
 
-		Expect(results[0].Content).To(Equal("Kubernetes is a container orchestrator"))
+		Expect(results[0].Content).To(Equal("Kubernetes is a container orchestrator\nIt schedules pods"))
 		Expect(results[0].FileID).To(Equal("file_001"))
 		Expect(results[0].Filename).To(Equal("k8s.txt"))
 		Expect(results[0].Score).To(BeNumerically("~", 0.95, 0.001))

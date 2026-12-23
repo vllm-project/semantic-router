@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	htmlentities "html"
 	"log"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/safefetch"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/websearch"
 )
 
 // ========================
@@ -122,6 +124,14 @@ func cleanHTMLContent(html string) (title string, content string) {
 	content = multiNewlinePattern.ReplaceAllString(content, "\n\n")
 	content = strings.TrimSpace(content)
 
+	// Decode character references only after tags are removed, so an escaped
+	// &lt;b&gt; stays text instead of being stripped as a tag.
+	title = htmlentities.UnescapeString(title)
+	content = htmlentities.UnescapeString(content)
+	// &nbsp; decodes to U+00A0, which the whitespace cleanup above does not treat as a space.
+	content = multiWhitespacePattern.ReplaceAllString(strings.ReplaceAll(content, "\u00a0", " "), " ")
+	content = strings.TrimSpace(content)
+
 	return title, content
 }
 
@@ -201,7 +211,7 @@ func fetchWebDirect(targetURL string, timeout time.Duration, maxLength int) (*Op
 	}
 
 	// Set request headers to mimic browser
-	req.Header.Set("User-Agent", getRandomUserAgent())
+	req.Header.Set("User-Agent", websearch.RandomUserAgent())
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 	req.Header.Set("DNT", "1")

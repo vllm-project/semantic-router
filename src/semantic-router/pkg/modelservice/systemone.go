@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice/api"
@@ -111,7 +112,9 @@ func (c *Client) systemOne(ctx context.Context, model string, body json.RawMessa
 		return SystemOneResult{}, exchangeTiming{}, err
 	}
 	started := time.Now()
-	response, err := generated.CreateSystemOneWithBody(ctx, "application/json", bytes.NewReader(encoded))
+	// The decisions surface answers each question in place; the public
+	// /v1/systemone path answers a failed question for the whole request itself.
+	response, err := generated.CreateDecisionsWithBody(ctx, "application/json", bytes.NewReader(encoded))
 	timing := timedExchange(started, response)
 	if err != nil {
 		return SystemOneResult{}, timing, fmt.Errorf("%w: %w", ErrFailed, err)
@@ -129,6 +132,28 @@ func (c *Client) systemOne(ctx context.Context, model string, body json.RawMessa
 	return result, timing, systemOneStatusError(response.StatusCode)
 }
 
+// Runtime-style answers for a refusal that happened before any worker answered.
+var (
+	poolOverloadedAnswer = []byte(`{"error":{"code":"overloaded","message":"every worker of the deployment is busy"}}`)
+	poolNotReadyAnswer   = []byte(`{"error":{"code":"not_ready","message":"the deployment has no ready worker"}}`)
+)
+
+// SystemOneAnswer gives a refusal of the replica pool (every worker full, or
+// none ready) the status and code a worker's own refusal has, 429 overloaded or
+// 503 not_ready, instead of an unspecified failure. Every
+// public System One surface that calls a local deployment answers through it.
+func SystemOneAnswer(result SystemOneResult, err error) (int, []byte, error) {
+	if result.Status == 0 {
+		switch {
+		case errors.Is(err, ErrOverloaded):
+			return http.StatusTooManyRequests, slices.Clone(poolOverloadedAnswer), err
+		case errors.Is(err, ErrUnavailable):
+			return http.StatusServiceUnavailable, slices.Clone(poolNotReadyAnswer), err
+		}
+	}
+	return result.Status, result.Body, err
+}
+
 func systemOneStatusError(status int) error {
 	switch {
 	case status >= 200 && status < 300:
@@ -140,6 +165,6 @@ func systemOneStatusError(status int) error {
 	case status >= 400 && status < 500:
 		return ErrRejected
 	default:
-		return ErrFailed
+		return decisionHTTPError(status, ErrFailed)
 	}
 }

@@ -1,5 +1,7 @@
 ---
+is_mtpe: false
 title: 准备数据和目标
+description: 准备冻结的 sr-bench 题目，并选择评测要运行它们的目标。
 translation:
   source_commit: "31fa0fdab6787b3b149894db259af13c8ce42f5a"
   source_file: "docs/benchmarking/sr-bench/tasks-and-targets.md"

@@ -20,9 +20,13 @@ var signalRoutingContracts = []struct {
 	{profile: "envoy-ai-gateway", testCase: "event-routing"},
 	{profile: "envoy-ai-gateway", testCase: "language-routing"},
 	{profile: "envoy-ai-gateway", testCase: "reask-routing"},
-	{profile: "envoy-ai-gateway", testCase: "action-routing"},
-	{profile: "envoy-ai-gateway", testCase: "llm-classifier-distribution-routing"},
-	{profile: "envoy-ai-gateway", testCase: "sequence-classifier-routing"},
+	{profile: "signal-routing", testCase: "user-feedback-routing"},
+	{profile: "signal-routing", testCase: "fact-check-routing"},
+	{profile: "signal-routing", testCase: "safety-routing"},
+	{profile: "signal-routing", testCase: "systemone-text-state-routing"},
+	{profile: "signal-routing", testCase: "agent-routing"},
+	{profile: "authz-rbac", testCase: "authz-routing"},
+	{profile: "authz-rbac", testCase: "authz-header-spoofing"},
 	{profile: "envoy-ai-gateway", testCase: "context-safety-overlap"},
 }
 

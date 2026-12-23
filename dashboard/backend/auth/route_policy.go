@@ -91,6 +91,24 @@ func (c RouteContract) Describe(method string, operation apicontract.Operation) 
 	panic(fmt.Sprintf("route %q has no %s policy to describe", c.Pattern, method))
 }
 
+// Requiring adds permissions every method of the route needs on top of its
+// own, such as PermRequestContentRead for a route whose answers quote what
+// requests carried.
+func (c RouteContract) Requiring(permissions ...string) RouteContract {
+	policies := append([]RoutePolicy(nil), c.Policies...)
+	for index := range policies {
+		extra := append([]string(nil), policies[index].AdditionalPermissions...)
+		for _, permission := range permissions {
+			if permission != policies[index].Permission && !slices.Contains(extra, permission) {
+				extra = append(extra, permission)
+			}
+		}
+		policies[index].AdditionalPermissions = extra
+	}
+	c.Policies = policies
+	return c
+}
+
 type RouteLookup int
 
 const (

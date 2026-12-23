@@ -24,15 +24,13 @@ describe('formatRoutingMetadataValue', () => {
     ['unified_privacy_pii_strict', 'Privacy PII Strict'],
     ['needs_fact_check', 'Needs Fact Check'],
   ])('humanizes signal %s', (identifier, expected) => {
-    expect(formatRoutingMetadataValue('x-vsr-matched-embeddings', identifier)).toBe(expected)
+    expect(formatRoutingMetadataValue('signal:domain', identifier)).toBe(expected)
   })
 
   it('expands language codes and preserves model identifiers', () => {
-    expect(formatRoutingMetadataValue('x-vsr-matched-language', 'zh')).toBe('Chinese')
-    expect(formatRoutingMetadataValue('x-vsr-matched-Language', 'de')).toBe('German')
-    expect(formatRoutingMetadataValue('x-vsr-selected-algorithm', 'multi_factor')).toBe(
-      'Multi-Factor',
-    )
+    expect(formatRoutingMetadataValue('signal:language', 'zh')).toBe('Chinese')
+    expect(formatRoutingMetadataValue('signal:Language', 'de')).toBe('German')
+    expect(formatRoutingMetadataValue('trace:algorithm', 'multi_factor')).toBe('Multi-Factor')
     expect(formatRoutingMetadataValue('x-vsr-selected-model', 'local/qwen3.5-122b-frontier')).toBe(
       'local/qwen3.5-122b-frontier',
     )
@@ -40,7 +38,7 @@ describe('formatRoutingMetadataValue', () => {
 
   it('humanizes every decision, signal, and projection in the maintained recipe', () => {
     const dsl = readFileSync(
-      new URL('../../../../config/recipes/multi-objective/recipe.dsl', import.meta.url),
+      new URL('../../../../recipes/routing/software-engineering/recipe.dsl', import.meta.url),
       'utf8',
     )
     const decisions = Array.from(dsl.matchAll(/^\s*ROUTE\s+([^\s(]+)/gm), (match) => match[1])
@@ -54,8 +52,8 @@ describe('formatRoutingMetadataValue', () => {
     )
 
     expect(decisions).toHaveLength(21)
-    expect(signals.length).toBeGreaterThan(40)
-    expect(projections).toHaveLength(14)
+    expect(signals).toHaveLength(26)
+    expect(projections).toHaveLength(0)
 
     for (const decision of decisions) {
       expect(formatRoutingMetadataValue('x-vsr-selected-decision', decision)).not.toMatch(
@@ -63,14 +61,12 @@ describe('formatRoutingMetadataValue', () => {
       )
     }
     for (const signal of signals) {
-      expect(formatRoutingMetadataValue(`x-vsr-matched-${signal.type}`, signal.name)).not.toMatch(
+      expect(formatRoutingMetadataValue(`signal:${signal.type}`, signal.name)).not.toMatch(
         /unified_|_/,
       )
     }
     for (const projection of projections) {
-      expect(formatRoutingMetadataValue('x-vsr-matched-projections', projection)).not.toMatch(
-        /unified_|_/,
-      )
+      expect(formatRoutingMetadataValue('signal:projection', projection)).not.toMatch(/unified_|_/)
     }
   })
 })

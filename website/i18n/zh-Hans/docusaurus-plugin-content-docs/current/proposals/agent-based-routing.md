@@ -1,4 +1,5 @@
 ---
+is_mtpe: false
 title: 智能体感知的 Router 契约
 description: 在 Epic #2994 下，关于有界智能体事实、外部运行时交接和所有权边界的设计提案。
 created: 2026-08-29
@@ -15,7 +16,7 @@ translation:
 
 外部智能体运行时通过普通推理使用的同一 OpenAI 兼容网关委托工作。这些请求携带角色、谱系、预算、能力和驻留约束，仅从提示词文本推断是不安全的。Router 必须在选择**逻辑模型**时使用该信息，而又不变成智能体编排器。
 
-[Agent Routing 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md) 将智能体**工作负载路由到模型通道**。[Router Flow](./router-flow-workflows) 编排有界的多**模型**工作流。[会话感知选择](https://github.com/vllm-project/semantic-router/blob/main/src/semantic-router/pkg/selection/session_aware.go) 已在模型切换期间应用工具循环和交接策略。这些都没有定义跨越 Router、网关和外部运行时接缝的版本化、有界事实和交接契约。
+[Agent Routing 配方](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/agent/README.md) 将智能体**工作负载路由到模型通道**。[Router Flow](./router-flow-workflows) 编排有界的多**模型**工作流。[会话感知选择](https://github.com/vllm-project/semantic-router/blob/main/src/semantic-router/pkg/selection/session_aware.go) 已在模型切换期间应用工具循环和交接策略。这些都没有定义跨越 Router、网关和外部运行时接缝的版本化、有界事实和交接契约。
 
 ## 提案 {#proposal}
 
@@ -207,4 +208,4 @@ agentic_facts:
 - [统一配置契约 v0.3](./unified-config-contract-v0-3)
 - [Router Flow 工作流](./router-flow-workflows)
 - [模型执行回退](./model-execution-fallback)
-- [Agent Routing 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md)
+- [Agent Routing 配方](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/agent/README.md)
