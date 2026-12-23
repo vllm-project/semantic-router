@@ -66,9 +66,8 @@ def _write_task(row, task, stream, sequence):
         else:
             # Official records identify the session directly. Never mix
             # different tasks or invent one conversation from unrelated calls.
-            identity = observed[key].get("conversation_id") or observed[key].get(
-                "session_id"
-            )
+            conversation = observed[key].get("conversation_id")
+            identity = observed[key].get("session_id") or conversation
             check(
                 isinstance(identity, str) and identity,
                 "missing development session identity",
@@ -88,6 +87,14 @@ def _write_task(row, task, stream, sequence):
             "protocol": event.get("protocol", "openai"),
             "request": _body(event, observed[key], row["public_model"]),
         }
+        if not window:
+            # Preserve interleaved conversations in session order. An absent
+            # header lets the Router derive the conversation from its start.
+            prefix["conversation"] = (
+                digest(canonical([task, conversation]).encode())
+                if conversation
+                else None
+            )
         if window and "request_class_header" in window:
             prefix["request_class_header"] = window["request_class_header"]
         stream.write(canonical(prefix) + "\n")

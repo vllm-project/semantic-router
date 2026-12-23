@@ -614,3 +614,24 @@ def test_no_partial_export_for_irrecoverable_history(tmp_path, mutate):
     with pytest.raises(ValueError):
         replay_export.export(record(tmp_path, "routed"), out)
     assert not out.exists()
+
+
+def test_replay_export_preserves_optional_conversation_in_session_order(tmp_path):
+    def change(events, rows):
+        with_bodies(events, rows)
+        for item in rows:
+            item.pop("route_diagnostics")
+            item["session_id"] = "private-session"
+            if item["id"] == "s2":
+                item["conversation_id"] = "private-subthread"
+
+    bundle(tmp_path, routed=True, change=change)
+    out = tmp_path / "private"
+    result = replay_export.export(record(tmp_path, "routed"), out)
+    assert result["sessions"] == 1
+    text = (out / "prefixes.jsonl").read_text()
+    assert "private-session" not in text and "private-subthread" not in text
+    first, second = map(json.loads, text.splitlines())
+    assert first["conversation"] is None
+    assert second["conversation"] and second["conversation"] != second["session"]
+    assert first["session"] == second["session"] and second["sequence"] == 2

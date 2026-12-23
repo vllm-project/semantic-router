@@ -266,3 +266,33 @@ def test_real_router_holds_tools_releases_and_replays_candidate(tmp_path):
     parent, child = list(result["delivery_replay"]["routes"].values())
     assert parent["strong_mask"] == "110" and child["strong_mask"] == "000"
     assert parent["behavior"] != child["behavior"]
+
+
+def test_native_replay_isolates_a_container_management_listener():
+    doc, _, _ = bound()
+    source = doc["global"].setdefault("services", {})
+    source["management_api"] = {"bind_address": "0.0.0.0", "port": 8080}
+    local = dr._local_config(doc, PUBLIC, 12421, 3)
+    services = local["global"]["services"]
+    assert services["management_api"] == {"bind_address": "127.0.0.1"}
+    assert services["router_replay"]["store_backend"] == "memory"
+    assert source["management_api"]["bind_address"] == "0.0.0.0"
+
+
+def test_interleaved_session_headers_maintain_scope(tmp_path):
+    doc, _, _ = bound()
+    _, packet, prefixes = inputs(
+        tmp_path, doc, [("plan", STRONG, [{"role": "user", "content": "x"}])] * 4
+    )
+    rows = json.loads(packet.read_text())["requests"]
+    items = list(map(json.loads, prefixes.read_text().splitlines()))
+    for item, conversation in zip(items, [None, "one", "two", "one"], strict=True):
+        item["conversation"] = conversation
+    prefixes.write_text("\n".join(map(json.dumps, items)))
+    (case,), _, _ = dr._sessions(prefixes, rows, PUBLIC)
+    assert [r["conversation"] for r in case["requests"]] == [
+        None,
+        dr.digest(b"one"),
+        dr.digest(b"two"),
+        dr.digest(b"one"),
+    ]

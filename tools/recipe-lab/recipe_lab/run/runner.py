@@ -688,7 +688,7 @@ def _post_messages(
     timeout: float,
     request_id: str | None = None,
     session_identity: str | None = None,
-    conversation_identity: bool = True,
+    conversation_identity: bool | str = True,
     body_fields: dict | None = None,
 ) -> int:
     """Send one recorded request through the router, identity headers on.
@@ -708,7 +708,11 @@ def _post_messages(
     if session_identity:
         headers["x-session-id"] = session_identity
         if conversation_identity:
-            headers["x-conversation-id"] = session_identity
+            headers["x-conversation-id"] = (
+                session_identity
+                if conversation_identity is True
+                else conversation_identity
+            )
     request = urllib.request.Request(
         router_url + "/v1/chat/completions",
         data=body,
@@ -839,7 +843,10 @@ def probe_route_replay(
                     request_timeout,
                     request_id=request_id,
                     session_identity=identity,
-                    conversation_identity=not case.get("session_only_identity"),
+                    conversation_identity=request.get(
+                        "conversation", not case.get("session_only_identity")
+                    )
+                    or False,
                     **(
                         {"body_fields": request["body_fields"]}
                         if "body_fields" in request

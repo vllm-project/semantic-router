@@ -150,7 +150,18 @@ def _sessions(prefixes, rows, public):
             not item.get("request_class_header"),
             "external request classification cannot be reconstructed from a chat body",
         )
-        case["requests"].append({"messages": body["messages"], "body_fields": body})
+        request = {"messages": body["messages"], "body_fields": body}
+        if "conversation" in item:
+            conversation = item["conversation"]
+            check(
+                conversation is None
+                or (isinstance(conversation, str) and conversation),
+                "invalid conversation identity",
+            )
+            request["conversation"] = (
+                digest(conversation.encode()) if conversation else None
+            )
+        case["requests"].append(request)
         order.append((key, f"{case['case_id']}-{step}"))
     check(
         order and not lookup and len(order) == len(rows),
@@ -188,6 +199,9 @@ def _local_config(doc, public, port, count):
             for ref in card["backend_refs"]
         ]
     services = config.setdefault("global", {}).setdefault("services", {})
+    # A container deployment can publish its management listener on all
+    # interfaces. The replay process only needs its own loopback API.
+    services["management_api"] = {"bind_address": "127.0.0.1"}
     services["router_replay"] = {"store_backend": "memory"}
     stores = config["global"].get("stores") or {}
     check(

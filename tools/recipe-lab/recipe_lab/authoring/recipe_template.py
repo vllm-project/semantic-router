@@ -334,12 +334,20 @@ def into_provider_config(
             e.pop("default", None)
     candidate["entrypoints"] = [*entrypoints, *others]
 
-    def fill_missing(target: dict[str, Any], defaults: dict[str, Any]) -> None:
+    def fill_missing(
+        target: dict[str, Any], defaults: dict[str, Any], path: tuple[str, ...] = ()
+    ) -> None:
         for key, value in defaults.items():
             if key not in target:
                 target[key] = copy.deepcopy(value)
-            elif isinstance(target[key], dict) and isinstance(value, dict):
-                fill_missing(target[key], value)
+            elif (
+                path != ("model_catalog", "deployments")
+                and isinstance(target[key], dict)
+                and isinstance(value, dict)
+            ):
+                # Match the Router's whole-entry deployment overrides. A remote
+                # endpoint cannot inherit a local runtime's device or artifact.
+                fill_missing(target[key], value, (*path, key))
 
     fill_missing(candidate.setdefault("global", {}), composed.get("global") or {})
     if not candidate.get("listeners") and composed.get("listeners"):
