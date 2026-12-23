@@ -662,6 +662,8 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	r.settleFallbackCandidateUsage(ctx, attemptDuration)
 	policyPlan.commit()
 	if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+		r.failAnsweredRouterReplay(ctx, http.StatusServiceUnavailable,
+			unavailable.GetImmediateResponse().GetBody(), "response_store_unavailable")
 		return unavailable, evalResult, nil
 	}
 	policyHeaders := policyPlan.headerOptions()
