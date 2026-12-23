@@ -78,17 +78,17 @@ func openCodeParentSession(ctx *RequestContext) (string, string) {
 }
 
 // openCodeSubagentSessions are the session that spawned an OpenCode
-// subagent's session, that child session and the header it came from, all
+// subagent's session, that child session and the headers they came from, all
 // empty for a call of the main session or of any other client. A call whose
 // parent is its own session names no child, as a 2.0.19 or 2.0.20
 // subagent's call does.
-func openCodeSubagentSessions(ctx *RequestContext) (parent, child, childHeader string) {
-	parent, _ = openCodeParentSession(ctx)
+func openCodeSubagentSessions(ctx *RequestContext) (parent, parentHeader, child, childHeader string) {
+	parent, parentHeader = openCodeParentSession(ctx)
 	child, childHeader = openCodeSession(ctx)
 	if parent == "" || child == "" || parent == child {
-		return "", "", ""
+		return "", "", "", ""
 	}
-	return parent, child, childHeader
+	return parent, parentHeader, child, childHeader
 }
 
 // openCodeRequestClass is the class of an OpenCode call: auxiliary for a
