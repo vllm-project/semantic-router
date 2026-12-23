@@ -26,12 +26,13 @@ const (
 // request. A harness can supply its own class or default to main or subagent.
 // Recovery is a single corrective request, independent of the agent's identity.
 const (
-	AgentRequestClassMain       = "main"
-	AgentRequestClassSubagent   = "subagent"
-	AgentRequestClassWorkflow   = "workflow"
-	AgentRequestClassCompaction = "compaction"
-	AgentRequestClassAuxiliary  = "auxiliary"
-	AgentRequestClassRecovery   = "recovery"
+	AgentRequestClassMain         = "main"
+	AgentRequestClassSubagent     = "subagent"
+	AgentRequestClassWorkflow     = "workflow"
+	AgentRequestClassCompaction   = "compaction"
+	AgentRequestClassAuxiliary    = "auxiliary"
+	AgentRequestClassRecovery     = "recovery"
+	AgentRequestClassFinalization = "finalization"
 )
 
 // AgentRule matches the agent a request belongs to, as its harness's headers
@@ -64,8 +65,17 @@ func SupportedAgentHarnesses() []string {
 func SupportedAgentRequestClasses() []string {
 	return []string{
 		AgentRequestClassMain, AgentRequestClassSubagent, AgentRequestClassWorkflow,
-		AgentRequestClassCompaction, AgentRequestClassAuxiliary, AgentRequestClassRecovery,
+		AgentRequestClassCompaction, AgentRequestClassAuxiliary, AgentRequestClassRecovery, AgentRequestClassFinalization,
 	}
+}
+
+// IsAgentSideRequestClass identifies bounded, independent routing windows.
+func IsAgentSideRequestClass(class string) bool {
+	switch class {
+	case AgentRequestClassCompaction, AgentRequestClassAuxiliary, AgentRequestClassRecovery, AgentRequestClassFinalization:
+		return true
+	}
+	return false
 }
 
 // AgentRequestClass accepts only the finite signal vocabulary. Unknown input

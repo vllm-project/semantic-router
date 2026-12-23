@@ -740,6 +740,29 @@ Return `continue` for ordinary progress and `submitted` only on receipt.
 Other events stop the loop. A proxy or opaque subprocess cannot opt in on
 the client's behalf.
 
+To hold time for finishing, reserve at least two turns. Set `reserve_seconds`
+to include checks and explicit delivery within the caller's deadline.
+Both reserves default to zero. For example, a caller with a 100-turn,
+15-minute budget can invoke the following policy.
+
+```python
+from recipe_lab.run.turn_control import run_turns
+
+status = run_turns(execute, steps=100, seconds=900, recovery_limit=1,
+                   reserve_steps=2, reserve_seconds=60)
+```
+
+The work timeout excludes the reserve. Reaching either boundary preempts
+work and pending recovery. Provide an opaque `verified_checkpoint` on
+`Feedback("continue", ...)` only for a complete version the caller can
+retrieve and check. The client receives that last identifier on `verify`.
+Recheck the exact version and return `Feedback("ready", verified_checkpoint=key)`
+to permit a `finalize` callback. Both use the explicit `finalization` class.
+The callback still controls authorization and delivery. No checkpoint is
+automatically restored or sent. Timeouts and unsafe failures stop the loop.
+No verified version returns `unverified`. Progress without a delivery receipt
+at the last handoff returns `unconfirmed`.
+
 The example gives a schema-invalid call one corrective response without
 opening a hold. A new test failure can open a short hold. A successful
 unrelated operation cannot clear an unresolved test. The fast guard
@@ -755,7 +778,7 @@ Search the trigger, its count and the repeat decision's hold independently.
 Calibrate on ordinary exploration and legitimate polling as well as stalls.
 
 Tool edits preserve higher-priority branches bound to a single agent signal
-matching `compaction`, `auxiliary` or `recovery`. They may bind either static
+matching `compaction`, `auxiliary`, `recovery` or `finalization`. They may bind either static
 model and optionally disable tool definitions while preserving tool history.
 Replay includes these calls in model usage and excludes them from main-task
 handoffs. Main decisions can opt into generation limits as described below.

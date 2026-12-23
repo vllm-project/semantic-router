@@ -75,7 +75,8 @@
               "workflow",
               "compaction",
               "auxiliary",
-              "recovery"
+              "recovery",
+              "finalization"
             ]
           },
           "type": "array"

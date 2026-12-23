@@ -21,6 +21,8 @@ func TestRoutingClassHints(t *testing.T) {
 		{" RECOVERY ", "compaction", "recovery"},
 		{"compaction", "recovery", "compaction"},
 		{"", "Recovery", "recovery"},
+		{" Finalization ", "main", "finalization"},
+		{"", "Finalization", "finalization"},
 	} {
 		ctx := &RequestContext{
 			Headers:         map[string]string{"x-purpose": tc.header},
@@ -43,7 +45,7 @@ func TestSideRequestKeepsMainToolWindow(t *testing.T) {
 	doc := strings.Replace(toolTurnWindowConfig(1, "progress"), "    signals:", `    signals:
       agent:
         - name: side
-          request_classes: [compaction, auxiliary]
+          request_classes: [compaction, auxiliary, finalization]
         - name: correction
           request_classes: [recovery]`, 1)
 	doc = strings.Replace(doc, "    decisions:", `    decisions:
@@ -87,6 +89,8 @@ global:
 		{3, "", "compaction", "summarize", "evaluate", 2},
 		{3, "recovery", "", "recover", "evaluate", 1},
 		{3, "", "recovery", "recover", "evaluate", 2},
+		{3, "finalization", "", "summarize", "evaluate", 1},
+		{3, "", "finalization", "summarize", "evaluate", 2},
 		{3, "", "", "escalate", "hold", 2},
 		{4, "", "", "work", "evaluate", 3},
 	} {

@@ -162,6 +162,7 @@ def tool_window(value):
             "compaction",
             "auxiliary",
             "recovery",
+            "finalization",
         ):
             return None
         trace["request_class_header"] = value["request_class_header"]

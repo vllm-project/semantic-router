@@ -64,7 +64,7 @@ recipes:
 | `role` | `main` or `subagent`. |
 | `harness` | `claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity` or `pi`. |
 | `types` | Subagent types, any of which matches. The comparison ignores case. A rule with `types` matches subagents only, so `role: main` is refused with it. |
-| `request_classes` | Matches any listed class among `main`, `subagent`, `workflow`, `compaction`, `auxiliary` and `recovery`. Omit `harness` for client-independent routing. Cursor carries no native class, so this field cannot be combined with `harness: cursor`. |
+| `request_classes` | Matches any listed class among `main`, `subagent`, `workflow`, `compaction`, `auxiliary`, `recovery` and `finalization`. Omit `harness` for client-independent routing. Cursor carries no native class, so this field cannot be combined with `harness: cursor`. |
 
 A rule matches when every field it sets matches, and must set at least one.
 Rule names are unique within a recipe.
@@ -90,10 +90,19 @@ back to native classification. Class values are trimmed and compared without
 case. Use a lowercase header name and ensure the gateway forwards it. Only
 use the hint for routing. It conveys no authorization.
 
-Compaction, auxiliary and recovery calls keep separate tool-turn state within the
+Compaction, auxiliary, recovery and finalization calls keep separate tool-turn state within the
 same recipe and public session. They neither inherit a main task's hold nor
 advance its step counter. A later main call still needs the expected history
 prefix to continue its hold.
+
+### Reserve a final review
+
+Callers that track a step limit or deadline can reserve time for checking
+completed work. Explicitly mark that request with `X-Request-Purpose: finalization`
+or `metadata.request_purpose` set to `finalization` and match it with an agent
+rule using `request_classes: [finalization]`. The router never infers this
+class from the conversation, submits work or treats the hint as a receipt.
+The caller enforces its remaining budget and confirms delivery.
 
 ### Give a correction one stronger response
 

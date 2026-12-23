@@ -58,8 +58,7 @@ func routingSessionComponents(ctx *RequestContext, sessionID string) []string {
 	if agentID := ctx.requestAgentID(); agentID != "" {
 		parts = append(parts, "agent", agentID)
 	}
-	switch class := protectionSideRequestClass(ctx); class {
-	case config.AgentRequestClassCompaction, config.AgentRequestClassAuxiliary, config.AgentRequestClassRecovery:
+	if class := protectionSideRequestClass(ctx); config.IsAgentSideRequestClass(class) {
 		parts = append(parts, "class", class)
 	}
 	return parts

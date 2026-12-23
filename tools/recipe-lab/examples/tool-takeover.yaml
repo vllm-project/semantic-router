@@ -34,6 +34,8 @@ recipes:
           request_classes: [compaction]
         - name: recovery
           request_classes: [recovery]
+        - name: finalization
+          request_classes: [finalization]
       conversation:
         - name: invalid
           feature: {type: count, source: {type: invalid_tool_call}}
@@ -85,6 +87,11 @@ recipes:
       - name: recover
         priority: 400
         rules: {type: agent, name: recovery}
+        modelRefs: [{model: premium}]
+      # Review a checkpoint without consuming the main task's hold.
+      - name: finish
+        priority: 375
+        rules: {type: agent, name: finalization}
         modelRefs: [{model: premium}]
       # Fix an invalid invocation once. The next observation gets a fresh decision.
       - name: correct

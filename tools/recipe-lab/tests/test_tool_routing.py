@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+from recipe_lab.run.turn_control import Feedback, run_turns
 
 
 def prefixes(session, steps):
@@ -44,9 +45,14 @@ def prefixes(session, steps):
 
 
 def replay(config, cases):
-    entries = [json.dumps({"public": "vllm-sr/auto", "configs": [config]})]
+    entries = []
     for index, case in enumerate(cases, 1):
         entries.extend(prefixes(index, case))
+    return replay_entries(config, entries)
+
+
+def replay_entries(config, entries):
+    entries = [json.dumps({"public": "vllm-sr/auto", "configs": [config]}), *entries]
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "result"
         proc = subprocess.run(
@@ -68,6 +74,38 @@ def replay(config, cases):
     os.environ.get("RECIPE_LAB_TOOL_REPLAY_BIN"), "native replay not built"
 )
 class ToolRoutingTest(unittest.TestCase):
+    def test_caller_feedback_to_native_recipe(self):
+        config = yaml.safe_load(
+            (Path(__file__).parents[1] / "examples/tool-takeover.yaml").read_bytes()
+        )
+        responses = iter(
+            [
+                Feedback("repeated_text", True),
+                Feedback("continue"),
+                Feedback("ready", verified_checkpoint="checked"),
+                Feedback("submitted"),
+            ]
+        )
+        entries = []
+        sessions = {}
+
+        def execute(turn):
+            session = sessions.setdefault(turn.request_class, len(sessions) + 1)
+            record = json.loads(next(prefixes(session, [("key", "result")])))
+            if turn.request_class:
+                record["request_class_header"] = turn.request_class
+            if turn.action == "finalize":
+                record["sequence"] = 2
+            entries.append(json.dumps(record))
+            return next(responses)
+
+        status = run_turns(execute, steps=4, seconds=90, reserve_steps=2)
+        self.assertEqual(status, "submitted")
+        rows = replay_entries(config, entries)
+        self.assertEqual(
+            [r["decision"] for r in rows], ["work", "recover", "finish", "finish"]
+        )
+
     def test_operation_cycle_in_example(self):
         config = yaml.safe_load(
             (Path(__file__).parents[1] / "examples/tool-takeover.yaml").read_bytes()

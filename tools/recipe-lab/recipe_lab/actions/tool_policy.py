@@ -85,7 +85,7 @@ def _side_signals(signals):
             set(rule) <= {"name", "description", "request_classes"}
             and isinstance(classes, list)
             and classes
-            and set(classes) <= {"compaction", "auxiliary", "recovery"}
+            and set(classes) <= {"compaction", "auxiliary", "recovery", "finalization"}
             and rule["name"] not in names,
             "expected an unambiguous side request class",
         )

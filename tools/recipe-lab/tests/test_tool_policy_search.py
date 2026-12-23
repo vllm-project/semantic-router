@@ -541,7 +541,7 @@ class PolicyTest(unittest.TestCase):
         candidates = inventory()
         self.assertTrue(candidates)
         for item in candidates.values():
-            self.assertEqual(item["recipe"]["decisions"][:2], recipe["decisions"][:2])
+            self.assertEqual(item["recipe"]["decisions"][:3], recipe["decisions"][:3])
             self.assertEqual(
                 item["recipe"]["signals"]["agent"], recipe["signals"]["agent"]
             )
