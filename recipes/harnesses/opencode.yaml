@@ -1,0 +1,122 @@
+# How OpenCode connects to a Router: a vllm-sr provider in its opencode.json, on Chat Completions. See
+# recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: opencode
+router_id: opencode
+title: OpenCode
+vendor: Anomaly
+homepage: https://opencode.ai
+protocol: chat
+identity: >-
+  Session in x-session-id; a subagent runs in a child session and adds the
+  session that spawned it in x-parent-session-id, its own in
+  x-opencode-session-id from OpenCode 2.x. Known by its User-Agent,
+  opencode/<version>.
+connect:
+  command: vllm-sr connect opencode --check
+  undo: vllm-sr connect opencode --undo
+  launch: vllm-sr connect opencode --launch
+  then: opencode
+docs: https://vllm-sr.ai/docs/installation/agent-harness#opencode
+verified_with: [OpenCode 2.6.6]
+# What OpenCode needs from the Router: connect's configuration check reads it,
+# and the recipes' composer satisfies it.
+router:
+  identity:
+    session: x-session-id
+    # the Router files a subagent's calls under the session that spawned it
+    agent: builtin
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect:
+      status: done
+      note: a vllm-sr provider in opencode.json (OpenCode 2's shape, or 1's), shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[opencode]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#opencode
+        versions: [OpenCode 2.6.6]
+    self-check:
+      status: done
+      note: the probes; --check runs opencode run --format json through the gateway; --launch through OPENCODE_CONFIG_CONTENT, writing nothing.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_launch_runs_the_harness_through_the_gateway_and_writes_nothing[opencode]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#opencode
+        versions: [OpenCode 2.6.6]
+    limits:
+      status: done
+      note: limit.context and limit.output on the model; the entrypoint is the default model, and every call OpenCode made, titles included, named it; its tools run in OpenCode.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_opencode_writes_the_shape_its_version_reads
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#opencode
+        versions: [OpenCode 2.6.6]
+    identity:
+      status: done
+      note: "Its User-Agent, opencode/<version>."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/opencode-2.6.6
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [OpenCode 2.6.6]
+    session:
+      status: done
+      note: "x-session-id."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/opencode-2.6.6
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [OpenCode 2.6.6]
+    subagents:
+      status: done
+      note: "Its own session in x-opencode-session-id (1.x: x-session-id) beside x-parent-session-id."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_catalogs_test.go::TestOpenCodeV2SubagentsClassesAndTurns
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [OpenCode 2.6.6]
+    housekeeping:
+      status: done
+      note: "Its title instructions, and its summary requests in the conversation."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/opencode-2.6.6
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [OpenCode 2.6.6]
+    harness-turns:
+      status: done
+      note: "Background subagent results, system updates, the checkpoint, the note before a user's tool."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/opencode-2.6.6
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns
+        versions: [OpenCode 2.6.6]
+    compaction:
+      status: done
+      note: "The conversation checkpoint goes on with the instruction in flight."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/opencode-2.6.6
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
+        versions: [OpenCode 2.6.6]
+    api:
+      status: done
+      note: connect's probes speak Chat Completions through the gateway, a basic reply then a streamed tool loop with its tool result. The Router translates Chat Completions to Responses and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go).
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[opencode]
+        docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
+        versions: [OpenCode 2.6.6]
+    recipes:
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for OpenCode with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [OpenCode 2.6.6]
+    recording:
+      status: done
+      note: "A real session from the official install, replayed in CI."
+      evidence:
+        test: e2e/testcases/agent_harness_recordings.go::agent-harness-recordings
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [OpenCode 2.6.6]

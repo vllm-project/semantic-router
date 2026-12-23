@@ -31,7 +31,7 @@ global:
 | 节 | 拥有 |
 | --- | --- |
 | `version` | Canonical schema 版本。使用 `v0.5`。 |
-| `listeners` | 公共 Router listener：地址、端口、超时、客户端 API key、模型允许列表、TLS 和信任的身份来源。见 [Listener](#listeners)。 |
+| `listeners` | 公共 Router listener：地址、端口、超时、模型允许列表、TLS 和信任的身份来源。见 [Listener](#listeners)。 |
 | `providers` | 逻辑 provider 模型：后端端点、定价、默认值，以及路由读取的模型事实（`capabilities`、`modalities`、上下文窗口、LoRA 适配器）。 |
 | `evaluation` | 可选的、由运维人员维护的基准定义、带版本的索引 DAG，以及与模型关联的记录。 |
 | `recipes` | 隔离的路由配置：每个配方的信号、投影、决策、strategy、fallback、候选要求、模型绑定和默认插件。 |
@@ -57,7 +57,7 @@ global:
 | `apis` | listener 提供的 API，按 API 名称：`chat_completions`、`responses`、`messages`、`images` 和 `systemone`（`openai` 和 `anthropic` 是 `chat_completions` 和 `messages` 的别名）。其他 API 路径返回 `404`，`detail` 中写明 listener。`systemone` 由 standalone 模式提供；`--gateway extproc` 拒绝提供它的 listener。 | 四个 LLM API，不含 `systemone` |
 | `apis.<api>.prefix` | API 同时对外提供的路径根，正如 AI Gateway 注册某个 provider 的端点：在 `messages` 上设置 `prefix: /anthropic` 时，`/anthropic/v1/messages` 和 `/anthropic/v1/messages/count_tokens` 也按 `/v1/messages` 提供。API 自身的路径仍然可用，上游请求从不携带该前缀。只接受路径段，需带前导斜杠且没有尾随斜杠。 | 无 |
 | `apis.<api>.models` | 某个 API 只接受的请求模型。 | 该类全部模型 |
-| `apis.<api>.unserved_models` | `chat_completions`、`responses` 和 `messages` 如何处理它们不接受、或 Router 不提供的模型请求：`{policy: reject}` 返回 `403 model_not_allowed` 或 `404 model_not_found`；`{policy: route, route_to: <model>}` 会像请求里写了 `route_to` 一样路由，其中 `route_to` 是该 API 中指向某个 entrypoint 的模型。Replay 记录在 `requested_model` 中保留客户端给出的名字，`x-vsr-trace` 同样在 `requested_model` 中。standalone 模式会应用；`--gateway extproc` 会拒绝。见 [Model names the harness picks itself](agent-harness.md#model-names-the-harness-picks-itself)。 | `reject` |
+| `apis.<api>.unserved_models` | `chat_completions`、`responses` 和 `messages` 如何处理它们不接受、或 Router 不提供的模型请求：`{policy: reject}` 返回 `403 model_not_allowed` 或 `404 model_not_found`；`{policy: route, route_to: <model>}` 会像请求里写了 `route_to` 一样路由，其中 `route_to` 是该 API 中指向某个 entrypoint 的模型。Replay 记录在 `requested_model` 中保留客户端给出的名字，`x-vsr-trace` 同样在 `requested_model` 中。standalone 模式会应用；`--gateway extproc` 会拒绝。见 [Model names the harness picks itself](agent-harness-router#model-names-the-harness-picks-itself)。 | `reject` |
 | `apis.systemone.schema` | listener 对客户端使用的 System One schema：`vllm-sr/5.0`，或 `vllm-sr/4.0`（同时接受旧契约的全部请求形式）。见 [System One schema](../system-one/use/schemas.md)。 | `vllm-sr/5.0` |
 | `apis.systemone.max_deadline_ms` | System One 请求等待模型的最长时间。 | 10 分钟 |
 | `apis.systemone.vsr` | 指向该 listener 的 vSR 智能体插件的行为：`redact`、`shield`、`guard`、`check`、`escalate`、`router` 和 `router_turns` 的开关，以及 `router_goal`（`quality`、`balanced` 或 `save`）。listing（`GET /v1/systemone/models`）把它交给插件，这里设置的每个字段优先于插件自己的选项。Dashboard 在 Settings › Router settings › vSR agent plugins 中将每个字段编辑为 Default（省略）、On 或 Off。 | 插件自己的选项 |
@@ -291,9 +291,9 @@ entrypoints:
 | `entrypoints[].model_names` | 公共模型别名。 |
 | `entrypoints[].recipe` | 这些别名进入的配方。 |
 | `entrypoints[].default` | 标记默认的 chat 入口。 |
-| `entrypoints[].review_model` | 同一 API 命名空间内另一个入口的模型名，用于 agent 审批审查。目标入口不能有自己的 `review_model` 或 `memory_model`。见[代我审批](agent-harness)。 |
-| `entrypoints[].memory_model` | 同一 API 命名空间内另一个入口的模型名，用于 agent 记忆的提取与整合。目标入口不能有自己的 `review_model` 或 `memory_model`。见[Codex 记忆](agent-harness)。 |
-| `entrypoints[].allow_lossy_translation` | 允许此 chat 入口的请求接受的有损转换，替代 `global.router.allow_lossy_translation`；`[]` 表示不接受任何损失。见[一个网关服务 Claude Code 和 Codex](agent-harness)。 |
+| `entrypoints[].review_model` | 同一 API 命名空间内另一个入口的模型名，用于 agent 审批审查。目标入口不能有自己的 `review_model` 或 `memory_model`。见[代我审批](agent-harness-features#approve-for-me-reviews)。 |
+| `entrypoints[].memory_model` | 同一 API 命名空间内另一个入口的模型名，用于 agent 记忆的提取与整合。目标入口不能有自己的 `review_model` 或 `memory_model`。见[Codex 记忆](agent-harness-features#codex-memories)。 |
+| `entrypoints[].allow_lossy_translation` | 允许此 chat 入口的请求接受的有损转换，替代 `global.router.allow_lossy_translation`；`[]` 表示不接受任何损失。见[一个网关服务 Claude Code 和 Codex](agent-harness-router#one-gateway-for-claude-code-and-codex)。 |
 | `recipes[]` | 一个配方的策略：信号、投影、决策、算法、插件、缓存、学习和路由状态。 |
 
 Provider、存储和模型目录中的部署可以共享，而不会让策略状态跨越配方边界。具体的 provider 模型名会跳过配方：它绕过信号、决策、插件、缓存、学习和会话路由。

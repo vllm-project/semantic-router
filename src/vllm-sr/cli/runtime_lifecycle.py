@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable
 
+from cli.api_registry import ALIASES
 from cli.consts import (
     DEFAULT_API_PORT,
     DEFAULT_LISTENER_PORT,
@@ -703,6 +704,17 @@ def _routing_disabled(config: dict | None) -> bool:
     ) is False
 
 
+def _chat_listener(listeners):
+    """The first listener serving chat_completions; one without apis serves it."""
+    for listener in listeners:
+        apis = listener.get("apis")
+        if apis is None or any(
+            ALIASES.get(name, name) == "chat_completions" for name in apis
+        ):
+            return listener
+    return None
+
+
 def _published_native_model(listeners):
     """The first listener serving the systemone API, and the first model it names (None for every model)."""
     for listener in listeners:
@@ -754,20 +766,26 @@ def _print_curl_example(
     if _routing_disabled(config):
         _print_native_curl_example(listeners, stack_layout, config)
         return
-    if not listeners:
+    listener = _chat_listener(listeners)
+    if listener is None:
         return
-    first_port = listeners[0].get("port", DEFAULT_LISTENER_PORT)
-    if isinstance(first_port, int):
-        first_port += stack_layout.port_offset
+    port = listener.get("port", DEFAULT_LISTENER_PORT)
+    if isinstance(port, int):
+        port += stack_layout.port_offset
+    scheme = "https" if listener.get("tls") else "http"
 
     echo()
     heading("Try it")
-    echo(f"  curl -v http://localhost:{first_port}/v1/chat/completions \\")
+    model = _example_model(config)
+    needs_key = requires_client_key(config, model)
+    if needs_key:
+        echo("  Set VLLM_SR_API_KEY to a key permitted by this entrypoint.")
+    echo(f"  curl -v {scheme}://localhost:{port}/v1/chat/completions \\")
     echo('    -H "Content-Type: application/json" \\')
-    if requires_client_key(config, _example_model(config)):
+    if needs_key:
         echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '{")
-    model_json = json.dumps(_example_model(config)).replace("'", "'\"'\"'")
+    model_json = json.dumps(model).replace("'", "'\"'\"'")
     echo(f'      "model": {model_json},')
     echo('      "messages": [')
     echo('        {"role": "user", "content": "What is the derivative of x^2?"}')

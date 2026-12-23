@@ -1,6 +1,10 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
+import { harnessMark } from '../components/marks/brandMarks'
+import type { SetupHarness } from '../types/recipeSetup'
 import type { RouterConfig } from './dashboardPageTypes'
+import { harnessInfo } from './insightsHarness'
 import {
   backendModelLogo,
   buildAgentSnippets,
@@ -9,7 +13,32 @@ import {
   listPublicModels,
   normalizeBaseUrl,
   resolveGatewayEndpoint,
+  selectAgentSnippet,
 } from './startSupport'
+
+// GET /api/setup/harnesses as the packaged CLI answers it: recipes/harnesses, in the taxonomy's order.
+const LISTED_HARNESSES: SetupHarness[] = [
+  ['claude-code', 'Claude Code', 'claude_code', "settings.json's env keys and apiKeyHelper"],
+  ['codex', 'Codex CLI', 'codex', 'a vllm-sr profile and provider in config.toml'],
+  ['opencode', 'OpenCode', 'opencode', 'a vllm-sr provider in opencode.json'],
+  [
+    'deepseek-harness',
+    'DeepSeek Harness',
+    'deepseek_harness',
+    "a vllm-sr provider in a profile's cordis.patch.yml",
+  ],
+  ['openclaw', 'OpenClaw', 'openclaw', 'a vllm-sr provider in openclaw.json'],
+  ['antigravity', 'Antigravity', 'antigravity', 'gateway mode in ~/.gemini/config/config.json'],
+  ['pi', 'Pi', 'pi', 'a vllm-sr provider in models.json beside yours'],
+].map(([id, title, routerId, note]) => ({
+  id,
+  title,
+  router_id: routerId,
+  level: 'supported' as const,
+  command: `vllm-sr connect ${id} --check`,
+  note,
+  docs: `https://vllm-sr.ai/docs/installation/agent-harness#${id}`,
+}))
 
 const config = {
   listeners: [
@@ -227,35 +256,68 @@ describe('snippets', () => {
     expect(keyed[1].code).toContain('os.environ["VLLM_SR_API_KEY"]')
   })
 
-  it('takes the agent commands from the agent-harness guide', () => {
-    const [claude, codex, opencode, dsh, agy] = buildAgentSnippets(target)
-    expect(claude.code).toContain('vllm-sr connect claude-code')
-    expect(claude.code).toContain('--base-url http://localhost:8899')
-    expect(claude.code).toContain('--model vllm-sr/balanced')
-    expect(codex.code).toContain('codex --profile vllm-sr')
-    expect(JSON.parse(opencode.code)).toMatchObject({
-      provider: {
-        'vllm-sr': {
-          npm: '@ai-sdk/openai-compatible',
-          options: { baseURL: 'http://localhost:8899/v1' },
-          models: { balanced: { id: 'vllm-sr/balanced' } },
-        },
-      },
-      model: 'vllm-sr/balanced',
+  it('builds one connect command per harness the installed vllm-sr lists, in its order', () => {
+    const snippets = buildAgentSnippets(LISTED_HARNESSES, target)
+    expect(snippets.map((snippet) => snippet.harness)).toEqual(
+      LISTED_HARNESSES.map((harness) => harness.id),
+    )
+    const [claude] = snippets
+    expect(claude).toMatchObject({
+      label: 'Claude Code',
+      routerId: 'claude_code',
+      level: 'supported',
     })
-    expect(dsh.code).toContain('baseURL: http://localhost:8899/v1')
-    expect(dsh.code).toContain('model: vllm-sr/balanced')
-    // agy appends /v1/chat/completions to the gateway URL itself.
-    expect(agy.code).toContain('export AGY_LLM_GATEWAY_URL=http://localhost:8899\n')
-    expect(agy.code).toContain('export AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai')
-    expect(agy.code).toContain('AGY_LLM_GATEWAY_TIER_FLASH=vllm-sr/balanced')
-    expect(agy.code).toContain('agy --model vllm-sr/balanced')
-    expect(agy.code).toContain('AGY_LLM_GATEWAY_API_KEY=none')
+    expect(claude.code).toBe(
+      'vllm-sr connect claude-code --check \\\n  --base-url http://localhost:8899 \\\n  --model vllm-sr/balanced',
+    )
+    expect(claude.note).toBe(LISTED_HARNESSES[0].note)
+    for (const snippet of snippets) {
+      expect(snippet.code).toMatch(new RegExp(`^vllm-sr connect ${snippet.harness} `))
+      expect(snippet.code).toContain('--base-url http://localhost:8899')
+    }
 
-    const auto = buildAgentSnippets({ ...target, model: 'vllm-sr/auto', requiresKey: true })
+    // Nothing is added to what the package lists.
+    expect(buildAgentSnippets([LISTED_HARNESSES[6]], target).map((s) => s.label)).toEqual(['Pi'])
+    expect(buildAgentSnippets([], target)).toEqual([])
+
+    const auto = buildAgentSnippets(LISTED_HARNESSES, {
+      ...target,
+      model: 'vllm-sr/auto',
+      requiresKey: true,
+    })
     expect(auto[0].code).not.toContain('--model')
-    expect(auto[0].code).toContain('export VLLM_SR_API_KEY=<your entrypoint key>')
-    expect(auto[4].code).toContain('export AGY_LLM_GATEWAY_API_KEY="$VLLM_SR_API_KEY"')
+    for (const snippet of auto) {
+      expect(snippet.code).toContain("export VLLM_SR_API_KEY='<your entrypoint key>'")
+    }
+  })
+
+  it('opens the tab a link names, by connect target or Router id', () => {
+    const snippets = buildAgentSnippets(LISTED_HARNESSES, target)
+    expect(selectAgentSnippet(snippets, null)?.harness).toBe('claude-code')
+    expect(selectAgentSnippet(snippets, 'deepseek-harness')?.harness).toBe('deepseek-harness')
+    expect(selectAgentSnippet(snippets, 'deepseek_harness')?.harness).toBe('deepseek-harness')
+    expect(selectAgentSnippet(snippets, 'pi')?.harness).toBe('pi')
+    expect(selectAgentSnippet(snippets, 'zed')?.harness).toBe('claude-code')
+    expect(selectAgentSnippet([], 'pi')).toBeUndefined()
+  })
+
+  it('has a mark for every harness in the recipes’ harness data', () => {
+    const directory = new URL('../../../../recipes/harnesses/', import.meta.url)
+    const files = readdirSync(directory, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.yaml'))
+      .map((entry) => readFileSync(new URL(entry.name, directory), 'utf8'))
+    const harnesses = files.map((text) => ({
+      id: text.match(/^id: (\S+)$/m)?.[1],
+      routerId: text.match(/^router_id: (\S+)$/m)?.[1],
+    }))
+    expect(harnesses.map((harness) => harness.id).sort()).toEqual(
+      LISTED_HARNESSES.map((harness) => harness.id).sort(),
+    )
+    for (const { routerId } of harnesses) {
+      expect(harnessInfo(routerId), routerId).toMatchObject({ known: true })
+      expect(harnessInfo(routerId)?.logo, routerId).toBeTruthy()
+      expect(harnessMark(routerId), routerId).not.toBeNull()
+    }
   })
 })
 

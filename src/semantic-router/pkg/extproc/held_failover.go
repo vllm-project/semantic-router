@@ -44,8 +44,11 @@ func heldFailoverKey(owner string) sessionMemoKey {
 	return sessionMemoKey{scope: owner, id: heldFailoverID}
 }
 
+// readHeldFailover reads the note as the shared state store holds it: the
+// next instruction drops it on whichever Router serves that, and another
+// Router's copy must not outlive the drop.
 func readHeldFailover(key sessionMemoKey, ttl time.Duration, now time.Time) (heldFailover, bool) {
-	entry, ok := routerHeldFailovers.get(key, ttl, now)
+	entry, ok := routerHeldFailovers.getStored(key, ttl, now)
 	if !ok {
 		return heldFailover{}, false
 	}

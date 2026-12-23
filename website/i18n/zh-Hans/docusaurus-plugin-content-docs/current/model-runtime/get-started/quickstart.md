@@ -1,7 +1,8 @@
 ---
-title: 快速开始
+title: 快速开始：Engine 模式
+sidebar_label: 快速开始：Engine 模式
 sidebar_position: 2
-description: 安装模型运行时，运行一个模型，向它发送请求，再让路由器使用它。
+description: 用 vllm-sr serve --engine 单独运行一个决策模型，向它提问，再让路由器使用同一个模型。
 is_mtpe: false
 translation:
   source_commit: "0811a3cb7de0e30e3dc2282233f573d554691bf1"
@@ -12,7 +13,7 @@ translation:
 import Tabs from '@theme/Tabs'
 import TabItem from '@theme/TabItem'
 
-# 快速开始 {#quickstart}
+# 快速开始：Engine 模式 {#quickstart-engine-mode}
 
 大约十分钟内，你将安装 `vllm-sr` CLI，运行一个决策模型，向它提问，然后让 Router 用同一个模型做路由。
 

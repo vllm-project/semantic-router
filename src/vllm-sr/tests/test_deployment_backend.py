@@ -298,6 +298,30 @@ class TestConfigTranslator:
         )
         assert disabled["dependencies"]["observability"]["jaeger"]["enabled"] is False
 
+    def test_observability_defers_to_profile_when_unset(self, tmp_path):
+        config = tmp_path / "config.yaml"
+        config.write_text(yaml.safe_dump({"listeners": []}))
+        profile = {
+            "dependencies": {
+                "observability": {
+                    "jaeger": {"enabled": False},
+                    "prometheus": {"enabled": True},
+                }
+            }
+        }
+
+        deferred = translate_config_to_helm_values(
+            str(config), enable_observability=None, profile_values=profile
+        )["dependencies"]["observability"]
+        assert deferred["jaeger"]["enabled"] is False
+        assert deferred["prometheus"]["enabled"] is True
+        assert deferred["grafana"]["enabled"] is True
+
+        forced = translate_config_to_helm_values(
+            str(config), enable_observability=True, profile_values=profile
+        )["dependencies"]["observability"]
+        assert forced["jaeger"]["enabled"] is True
+
     def test_config_sections_pass_through(self, tmp_path):
         config = tmp_path / "config.yaml"
         config.write_text(

@@ -1,4 +1,6 @@
 ---
+title: API 与可观测性
+description: 整台 Router 的设置：暴露 Router 的 API、指标、追踪、路由回放和花费预算。
 is_mtpe: false
 translation:
   source_commit: "eddfada667fb2fe53fba98f42c02c596d33e6590"
@@ -143,7 +145,7 @@ global:
 
 一旦请求进入预算检查，对它的每个回复都会为该请求最紧的预算带上 `x-vsr-budget-remaining` 和 `x-vsr-budget-scope`（`run` 或 `user/<name>`）：提供方的回复、拒绝，以及 Router 自己的回答，例如 Looper 的回答、所有候选都失败的回退链，或它无法读取的回复。非流式回复报告扣除调用成本后的预算，失败调用的回复报告其预留结束后的预算，流报告其预留之后的预算。Looper 的回答还带有 `x-vsr-cost`，即在每次调用都有价格时其所有调用的价格。Replay 记录在 `cost_accounting.budget` 中保存同样的内容，其中 Looper 请求的记录计入其运行的每次调用，每个跳转的记录只计入它自己的调用。被拒绝的请求是一条 `failed` 记录，`terminal_reason` 为 `budget_exceeded`，记在客户端请求的模型下。参见 [Router API 错误](../../api/router.md#routing-errors)。
 
-各 harness 对拒绝的处理方式（使用 Claude Code 2.1.325、Codex 0.166.0 和 Pi 1.5.2 测得）：
+各 harness 对拒绝的处理方式：
 
 | 拒绝 | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |

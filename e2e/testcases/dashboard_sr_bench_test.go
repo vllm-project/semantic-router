@@ -50,3 +50,75 @@ func TestSrBenchReportRejectsIncompleteOrIncorrectEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestSrBenchCatalogValidation(t *testing.T) {
+	coreIDs := []string{
+		"mmlu-pro",
+		"gpqa-diamond",
+		"hle",
+		"livecodebench",
+		"scicode",
+		"terminal-bench-2.1",
+		"simpleqa-verified",
+		"arc-agi-2",
+		"tau3",
+	}
+
+	makeCatalog := func(ids []string) []map[string]any {
+		benchmarks := make([]map[string]any, 0, len(ids))
+		for _, id := range ids {
+			benchmarks = append(benchmarks, map[string]any{"id": id})
+		}
+		return benchmarks
+	}
+
+	withDiagnostic := append(append([]string{}, coreIDs...), "router-flow-gpqa-evalscope")
+	withPlugin := append(append([]string{}, coreIDs...), "operator-installed-benchmark")
+
+	missingCore := append([]string{}, coreIDs...)
+	missingCore[len(missingCore)-1] = "unknown-benchmark"
+
+	tests := []struct {
+		name       string
+		version    string
+		benchmarks []map[string]any
+		wantErr    bool
+	}{
+		{
+			name:       "all core benchmarks",
+			version:    "sr-bench-1.0",
+			benchmarks: makeCatalog(coreIDs),
+		},
+		{
+			name:       "diagnostic adapter",
+			version:    "sr-bench-1.0",
+			benchmarks: makeCatalog(withDiagnostic),
+		},
+		{
+			name:       "operator-installed adapter",
+			version:    "sr-bench-1.0",
+			benchmarks: makeCatalog(withPlugin),
+		},
+		{
+			name:       "missing core benchmark",
+			version:    "sr-bench-1.0",
+			benchmarks: makeCatalog(missingCore),
+			wantErr:    true,
+		},
+		{
+			name:       "incompatible version",
+			version:    "sr-bench-2.0",
+			benchmarks: makeCatalog(coreIDs),
+			wantErr:    true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateSrBenchCatalog(tt.version, tt.benchmarks)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateSrBenchCatalog() error = %v, wantErr %t", err, tt.wantErr)
+			}
+		})
+	}
+}
