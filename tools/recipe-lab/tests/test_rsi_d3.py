@@ -283,11 +283,12 @@ def test_replay_records_become_evidence_items(tmp_path):
             "route_diagnostics": {"decision": "math"},
             "outcomes": [
                 {"target": "model", "target_ref": "small", "verdict": "good_fit"},
+                {"target": "model", "target_ref": "big", "verdict": "good_fit"},
                 {
+                    "source": "shadow_dispatch",
                     "target": "model",
                     "target_ref": "big",
-                    "verdict": "good_fit",
-                    "source": "shadow_dispatch",
+                    "verdict": "completed",
                     "metadata": {"estimated_cost": "0.01"},
                 },
                 {"target": "route", "verdict": "good_fit"},
@@ -297,7 +298,10 @@ def test_replay_records_become_evidence_items(tmp_path):
             "id": "r2",
             "selected_model": "small",
             "actual_cost": 0.001,
-            "outcomes": [{"target": "model", "verdict": "underpowered"}],
+            "outcomes": [
+                {"target": "model", "verdict": "underpowered"},
+                {"target": "model", "target_ref": "big", "verdict": "good_fit"},
+            ],
         },
         {"id": "r3", "selected_model": "small", "outcomes": []},
     ]
@@ -308,7 +312,9 @@ def test_replay_records_become_evidence_items(tmp_path):
     assert by[("r1", "small")]["served"] and by[("r1", "small")]["correct"]
     assert by[("r1", "small")]["domain"] == "math"
     assert by[("r1", "big")]["cost"] == 0.01 and not by[("r1", "big")]["served"]
+    assert [i["model"] for i in items if i["case_id"] == "r1"] == ["small", "big"]
     assert by[("r2", "small")]["correct"] is False
+    assert ("r2", "big") not in by
     assert not any(i["case_id"] == "r3" for i in items)
 
 

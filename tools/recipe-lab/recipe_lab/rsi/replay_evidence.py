@@ -8,8 +8,9 @@ the offline matrices.
 
 An outcome on the answering model labels the served item (good_fit and
 overprovisioned mean it was right, underpowered and failed that it was not).
-An outcome on another model (shadow dispatch) becomes a counterfactual item
-when it carries its ``estimated_cost``.
+A verdict on another model becomes a counterfactual item with its own
+``estimated_cost``, or with the cost of that model's completed
+``shadow_dispatch`` outcome.
 """
 
 from __future__ import annotations
@@ -40,6 +41,18 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
     if not served:
         return []
     cid, dom, dec = str(rec.get("id")), _domain(rec), _decision(rec)
+    shadow_costs: dict[str, Any] = {}
+    for o in rec.get("outcomes") or []:
+        if (
+            isinstance(o, dict)
+            and o.get("target") == "model"
+            and o.get("source") == "shadow_dispatch"
+            and o.get("verdict") == "completed"
+        ):
+            model = str(o.get("target_ref") or "")
+            cost = (o.get("metadata") or {}).get("estimated_cost")
+            if model and cost is not None:
+                shadow_costs[model] = cost
     items: list[dict[str, Any]] = []
     for o in rec.get("outcomes") or []:
         if not isinstance(o, dict) or o.get("target") != "model":
@@ -52,6 +65,8 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
         cost = rec.get("actual_cost") if is_served else None
         if cost is None:
             cost = (o.get("metadata") or {}).get("estimated_cost")
+        if cost is None and not is_served:
+            cost = shadow_costs.get(model)
         if cost is None:
             continue
         item = {

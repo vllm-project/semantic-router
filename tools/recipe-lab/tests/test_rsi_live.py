@@ -38,14 +38,33 @@ def _write_replay(path, n=1500, explore=0.4, seed=0):
                 seen.append(int(rng.choice([j for j in range(3) if j != served])))
             for j in seen:
                 ok = bool(uni.correct[i, j] >= 0.5)
-                outs.append(
-                    {
-                        "target": "model",
-                        "target_ref": MODELS[j],
-                        "verdict": "good_fit" if ok else "underpowered",
-                        "metadata": {"estimated_cost": PRICE[MODELS[j]]},
-                    }
-                )
+                if j == served:
+                    outs.append(
+                        {
+                            "target": "model",
+                            "target_ref": MODELS[j],
+                            "verdict": "good_fit" if ok else "underpowered",
+                        }
+                    )
+                else:
+                    outs.append(
+                        {
+                            "source": "shadow_dispatch",
+                            "target": "model",
+                            "target_ref": MODELS[j],
+                            "verdict": "completed",
+                            "metadata": {
+                                "estimated_cost": f"{PRICE[MODELS[j]]:g}",
+                            },
+                        }
+                    )
+                    outs.append(
+                        {
+                            "target": "model",
+                            "target_ref": MODELS[j],
+                            "verdict": "good_fit" if ok else "underpowered",
+                        }
+                    )
             rec = {
                 "id": f"r{i}",
                 "decision": "default",
