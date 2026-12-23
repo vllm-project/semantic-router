@@ -95,7 +95,7 @@ def _ports(spec: StartSpec) -> tuple[int, int]:
             listener = int(listeners[0]["port"])
     except (OSError, ValueError, yaml.YAMLError):
         listener = DEFAULT_LISTENER_PORT
-    return listener + spec.port_offset, DEFAULT_API_PORT + spec.port_offset
+    return listener, DEFAULT_API_PORT + spec.port_offset
 
 
 def _pid_alive(pid: int) -> bool:

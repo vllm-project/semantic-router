@@ -4,7 +4,7 @@ vllm-sr does not train adapters. The RSI agent trains on a GPU node, then
 hands a frozen package back to `vllm-sr rsi`.
 
 The signal model is whichever classifier or decision model the router uses.
-Its package must provide `signal_config.json`.
+Its package must provide `signal_config.json` or `vela3_config.json`.
 
 ## Freeze
 
@@ -48,7 +48,7 @@ adapter/
 ```
 
 `predictions.jsonl` is the agent evaluation on the same snapshot, one row per
-record, with `text` and `prediction`.
+record, with `text` and `prediction`. Rows are matched by `text`, in any order.
 
 See `train_example.py` for the command shape. It checks GPU availability and
 the snapshot contract; the agent fills in the actual training loop.

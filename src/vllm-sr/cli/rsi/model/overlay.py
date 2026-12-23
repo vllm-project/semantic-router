@@ -12,7 +12,8 @@ from cli.rsi.digest import file_digest
 from cli.rsi.model.package import load_adapter_package
 
 OVERLAY_DIR = "runtime-model"
-CONFIG_NAME = "signal_config.json"
+CONFIG_NAMES = ("signal_config.json", "vela3_config.json")
+SUMS_NAME = "SHA256SUMS"
 
 
 def overlay_root(workdir: Path) -> Path:
@@ -39,10 +40,11 @@ def bind_runtime_config(
 
 
 def signal_config_path(model_root: Path) -> Path:
-    path = model_root.expanduser().resolve() / CONFIG_NAME
-    if not path.is_file():
-        raise ValueError(f"signal model is missing {CONFIG_NAME}")
-    return path
+    root = model_root.expanduser().resolve()
+    for name in CONFIG_NAMES:
+        if (root / name).is_file():
+            return root / name
+    raise ValueError(f"signal model is missing one of {', '.join(CONFIG_NAMES)}")
 
 
 def adapter_weight_name(model_root: Path, adapter_name: str) -> str:
@@ -62,7 +64,7 @@ def materialize_runtime_model(
     artifact: Path,
     destination: Path,
 ) -> dict[str, Any]:
-    """Copy the frozen package by symlink and replace one adapter weight file."""
+    """Hard-link the frozen package and replace one adapter weight file."""
 
     package = load_adapter_package(artifact)
     root = model_root.expanduser().resolve()
@@ -83,12 +85,13 @@ def materialize_runtime_model(
     digest = file_digest(target)
     if digest != package["sha256"]:
         raise ValueError("overlay adapter digest mismatch")
+    _refresh_sums(dest, weight_name, digest)
     return {
         "runtime_model": str(dest),
         "adapter_file": weight_name,
         "adapter_sha256": digest,
         "source_model": str(root),
-        "signal_config": CONFIG_NAME,
+        "signal_config": signal_config_path(root).name,
     }
 
 
@@ -97,5 +100,28 @@ def _refresh_overlay(model_root: Path, destination: Path) -> None:
         shutil.rmtree(destination)
     destination.mkdir(parents=True, exist_ok=True)
     for item in model_root.iterdir():
-        link = destination / item.name
-        os.symlink(item.resolve(), link, target_is_directory=item.is_dir())
+        # The model runtime refuses local packages that contain links.
+        if item.is_dir():
+            shutil.copytree(item, destination / item.name, copy_function=_link_or_copy)
+        else:
+            _link_or_copy(item, destination / item.name)
+
+
+def _link_or_copy(source: str | Path, destination: str | Path) -> None:
+    resolved = Path(source).resolve()
+    try:
+        os.link(resolved, destination)
+    except OSError:
+        shutil.copy2(resolved, destination)
+
+
+def _refresh_sums(root: Path, weight_name: str, digest: str) -> None:
+    path = root / SUMS_NAME
+    if not path.is_file():
+        return
+    lines = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name = line.partition(" ")[2].strip().lstrip("*")
+        lines.append(f"{digest}  {weight_name}" if name == weight_name else line)
+    path.unlink()  # hard-linked to the frozen package
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -24,8 +24,6 @@ class Ledger:
     def read(self, limit: int = 50) -> list[dict[str, Any]]:
         if not self.path.is_file():
             return []
-        rows = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                rows.append(json.loads(line))
+        with self.path.open(encoding="utf-8") as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
         return rows[-limit:]

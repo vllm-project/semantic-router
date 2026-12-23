@@ -45,16 +45,19 @@ def load_snapshot(path: Path) -> list[dict[str, Any]]:
     if not records_path.is_file():
         raise ValueError("snapshot records.jsonl is missing")
     records = []
-    for line in records_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        item = json.loads(line)
+    for item in read_jsonl(records_path):
         if not isinstance(item, dict):
             raise ValueError("snapshot records must be JSON objects")
         records.append(_normalize_record(item))
     if not records:
         raise ValueError("training snapshot is empty")
     return records
+
+
+def read_jsonl(path: Path) -> list[Any]:
+    """Read rows split on newlines only; prompts may hold U+2028 and similar."""
+    with path.open(encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
 
 
 def _load_records(kind: str, input_path: Path) -> list[dict[str, Any]]:
@@ -115,14 +118,9 @@ def _read_documents(path: Path) -> list[dict[str, Any]]:
             path = nested
         else:
             raise ValueError(f"no records found in {path}")
-    text = path.read_text(encoding="utf-8")
     if path.suffix == ".jsonl":
-        rows = []
-        for line in text.splitlines():
-            if line.strip():
-                rows.append(json.loads(line))
-        return rows
-    payload = json.loads(text)
+        return read_jsonl(path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(payload, list):
         return payload
     if isinstance(payload, dict):

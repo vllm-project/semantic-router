@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-from cli.rsi.model.data import load_snapshot
+from cli.rsi.model.data import load_snapshot, read_jsonl
 from cli.rsi.model.package import load_adapter_package
 
 
@@ -20,9 +19,10 @@ def qualify_adapter(artifact: Path, snapshot: Path) -> dict[str, Any]:
             "from the agent evaluation"
         )
     correct = 0
-    for index, record in enumerate(records):
-        predicted = predictions.get(index) or predictions.get(record["text"])
-        if predicted == record["label"]:
+    for record in records:
+        if record["text"] not in predictions:
+            raise ValueError("predictions.jsonl does not cover every snapshot record")
+        if predictions[record["text"]] == record["label"]:
             correct += 1
     samples = len(records)
     return {
@@ -37,20 +37,16 @@ def qualify_adapter(artifact: Path, snapshot: Path) -> dict[str, Any]:
     }
 
 
-def _load_predictions(path: Path) -> dict[Any, str] | None:
+def _load_predictions(path: Path) -> dict[str, str] | None:
     if not path.is_file():
         return None
-    scored: dict[Any, str] = {}
-    for index, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
-        if not line.strip():
-            continue
-        item = json.loads(line)
+    scored: dict[str, str] = {}
+    for item in read_jsonl(path):
         if not isinstance(item, dict):
             raise ValueError("predictions.jsonl rows must be JSON objects")
-        label = str(item.get("prediction") or item.get("label") or "").strip()
-        if not label:
-            raise ValueError("each prediction row needs prediction or label")
-        if item.get("text"):
-            scored[str(item["text"])] = label
-        scored[index] = label
+        text = str(item.get("text") or "").strip()
+        label = str(item.get("prediction") or "").strip()
+        if not text or not label:
+            raise ValueError("each prediction row needs text and prediction")
+        scored[text] = label
     return scored

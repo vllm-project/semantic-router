@@ -5,7 +5,15 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-SKIP_NAMES = {".git", ".rsi", "__pycache__", ".venv", "node_modules"}
+SKIP_NAMES = {
+    ".git",
+    ".rsi",
+    ".venv",
+    ".vllm-sr",  # router replay state, written next to the config
+    "__pycache__",
+    "node_modules",
+    "router-runtime.json",  # router startup status, written next to the config
+}
 
 
 def file_digest(path: Path) -> str:
