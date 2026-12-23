@@ -37,44 +37,5 @@
   "torch": {
    "rocm:gfx942": "2.13.0+git733fca1"
   }
- },
- "vllm-sr/mobius-1-FP8": {
-  "answers": {
-   "rocm:gfx942": {
-    "difficulty": {
-     "confidence": 0.6357988640666008,
-     "legend": {
-      "0": "Trivial",
-      "1": "Moderate",
-      "2": "Hard"
-     },
-     "probabilities": {
-      "0": 0.1550743132829666,
-      "1": 0.7571992874145508,
-      "2": 0.08772644400596619
-     },
-     "score": 0.9326521754264832,
-     "type": "score"
-    },
-    "domain": {
-     "choice": "code",
-     "confidence": 0.9904452946599358,
-     "probabilities": {
-      "code": 0.9936301964399572,
-      "math": 0.0036097354230317123,
-      "other": 0.002760068137011028
-     },
-     "type": "choice"
-    },
-    "reasoning": {
-     "noul": 0.5819546352376691,
-     "type": "noul"
-    }
-   }
-  },
-  "revision": "7d2f66e09c2ecb1a4562cfaf76fba4500aa62705",
-  "torch": {
-   "rocm:gfx942": "2.13.0+git733fca1"
-  }
  }
 }

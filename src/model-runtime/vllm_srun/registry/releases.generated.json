@@ -41,7 +41,6 @@
   "vllm-sr/d3-ultra": "52ba9e7a00402f9560c7fba8c039608e7ddee7fb",
   "vllm-sr/d3.1-nano": "2235850e24a41221d669e87578e87f845dd3388b",
   "vllm-sr/mobius-1": "b980e3fab7a418d4b44fd6e27b4bc0f5f8aa57f1",
-  "vllm-sr/mobius-1-FP8": "7d2f66e09c2ecb1a4562cfaf76fba4500aa62705",
   "vllm-sr/vela3-fast": "7cbefd4b92b57234bd0ffb9872451e81abcdac79",
   "vllm-sr/vela3-fast-vision": "1e13154c1c2137654c79c4a08b912f0085bf9fe8",
   "vllm-sr/vela3-flash": "af48828de3f9769795d8fc5c42d6cc337a1816b0",

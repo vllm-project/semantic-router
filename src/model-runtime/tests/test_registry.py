@@ -167,7 +167,6 @@ def test_every_family_has_a_table_and_lookups_cover_them():
     assert all(model.family == "decision2" for model in builtin.all_models("decision2"))
     assert {model.repo_id for model in builtin.all_models("mobius")} == {
         "vllm-sr/mobius-1",
-        "vllm-sr/mobius-1-FP8",
     }
     assert {model.repo_id for model in builtin.all_models("vela3_pico")} == {
         "vllm-sr/vela3.1-pico-380m",

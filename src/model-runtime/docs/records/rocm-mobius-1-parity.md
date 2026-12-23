@@ -60,8 +60,7 @@ the engine agrees with itself across its batch settings (99.82% on this
 slice), the largest gap is within the engine's own (0.081), and every
 decision that differs is a near tie. The runtime meets it: 99.82% identical
 decisions, a largest gap of 0.054, and median and 99th percentile gaps within
-0.002 of the floor's. The same bar applies to images, the extensions and the
-FP8 / INT4 packages, each against its own format's engine read.
+0.002 of the floor's. The same bar applies to images and the extensions.
 
 For scale (not this record's subject): the runtime loaded in 33.5 s and
 answered one request at a time in 137 ms median (346 ms mean). The engine read
@@ -268,17 +267,14 @@ choice and yes/no golden answers, not the score. The pin then moved to
 extension packages the family loads (verify, extract, relation, span, box
 and track); its golden answers, read with those packages loaded, equal
 `ab55407e`'s. The pin then moved to `ffa05942`, the release's fix for PDFs
-read as text in its remote code, which loads the same files. The FP8 package,
-`vllm-sr/mobius-1-FP8`, is pinned beside it with golden answers of its own,
-recorded on the same MI300X. The pins are now `b980e3fa` and, for FP8,
-`7d2f66e0`: the release's extract v2, whose package forks as span's does and
-decodes with the decode it registers. Its three files move each identity;
+read as text in its remote code, which loads the same files. The pin is now
+`b980e3fa`, the release's extract v2, whose package forks as span's does and
+decodes with the decode it registers. Its three files move the identity;
 every other file is unchanged, and so are the golden answers.
 
-On 2026-12-23 each pinned package was also fetched by name at its pin and
-loaded on one AMD Instinct MI325X (gfx942) with PyTorch 2.13.0: `mobius-1`
-(identity `8e12d367`) and `mobius-1-FP8` (identity `e16b915c`) each match all 3
-of their golden answers there.
+On 2026-12-23 the package was also fetched by name at its pin and loaded on
+one AMD Instinct MI325X (gfx942) with PyTorch 2.13.0: `mobius-1` (identity
+`8e12d367`) matches all 3 of its golden answers there.
 
 ## Reproduce
 

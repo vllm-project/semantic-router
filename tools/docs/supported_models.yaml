@@ -277,15 +277,4 @@ models:
       verify answers, extract values, name relations, find spans and locate
       things in images and videos.
     api_question_types: [verify, extract, relation, span, box, track]
-    quantized_packages: [vllm-sr/mobius-1-FP8]
     records: [rocm-mobius-1-parity.md, rocm-mobius-1-throughput.md]
-  vllm-sr/mobius-1-FP8:
-    page: mobius-1-fp8
-    title: MOBIUS-1 (30B) in FP8
-    summary: >-
-      MOBIUS-1 (30B) in FP8, built in beside the BF16 package. It holds its
-      weights in about half the memory and answers more requests per GPU, with
-      the same six extension packages.
-    precision: FP8
-    api_question_types: [verify, extract, relation, span, box, track]
-    records: [rocm-mobius-1-throughput.md]

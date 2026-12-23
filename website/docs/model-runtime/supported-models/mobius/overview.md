@@ -25,20 +25,15 @@ vllm-sr serve vllm-sr/mobius-1 -e --platform rocm
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
 | [MOBIUS-1 (30B)](./mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
-| [MOBIUS-1 (30B) in FP8](./mobius-1-fp8) | 28.4B | choice, noul, score, set | — | text, image, video | 48 GiB |
 
 <!-- END GENERATED MODEL TABLE -->
 
-- **mobius-1** holds BF16 weights and an FP32 readout.
-- **mobius-1-FP8** holds FP8 projections and runs on a GPU with FP8 matrix
-  units; its weights take about half the memory.
-
-Both are built in: the runtime pins each revision and the SHA-256 of every
-file it loads, including the vision pack and the extension packages, and
-checks its answers against reference answers recorded for AMD Instinct MI300X
-and MI325X (gfx942) at every load. The runtime agrees with the model's own
-code as closely as that code agrees with itself across its kernel settings
-and batch sizes
+**mobius-1** holds BF16 weights and an FP32 readout. It is built in: the
+runtime pins its revision and the SHA-256 of every file it loads, including
+the vision pack and the extension packages, and checks its answers against
+reference answers recorded for AMD Instinct MI300X and MI325X (gfx942) at
+every load. The runtime agrees with the model's own code as closely as that
+code agrees with itself across its kernel settings and batch sizes
 ([parity record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-parity.md)).
 
 :::note Spans in routing rules
@@ -53,11 +48,11 @@ vela3-fast; each model page shows the configuration.
 Requests stay whole in the batcher: a forward packs whole requests up to
 `--max-num-batched-tokens`, and no forward reads a state twice. 16,384-token
 forwards answer about 3.4 requests a second on one MI300X at one request in
-flight, and FP8 about 4.8
+flight
 ([throughput record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-throughput.md)).
 
-```bash title="FP8, 16,384-token forwards"
-vllm-sr serve vllm-sr/mobius-1-FP8 -e --platform rocm --max-num-batched-tokens 16384 --max-num-seqs 64
+```bash title="16,384-token forwards"
+vllm-sr serve vllm-sr/mobius-1 -e --platform rocm --max-num-batched-tokens 16384 --max-num-seqs 64
 ```
 
 ## Requests: the `mobius/1.0` extension

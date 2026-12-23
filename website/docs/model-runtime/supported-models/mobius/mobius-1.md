@@ -72,10 +72,6 @@ The MOBIUS family loads quantized packages in the
 compressed-tensors format: FP8 (W8A8), int4 (W4A16, GPTQ or AWQ) and NVFP4
 (W4A4). A quantized package is its own model, with its own answers.
 
-Published packages of this model:
-
-- [`vllm-sr/mobius-1-FP8`](https://huggingface.co/vllm-sr/mobius-1-FP8)
-
 [Quantization](model-runtime/quantization/overview.md) compares the formats and
 the hardware each needs.
 

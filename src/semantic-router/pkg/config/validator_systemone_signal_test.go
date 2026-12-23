@@ -562,11 +562,11 @@ func TestSystemOneRuleRefusesInputAudio(t *testing.T) {
 	}
 }
 
-// The catalog lists both MOBIUS-1 packages: a deployment of either answers
-// the family's System One types about text, images and video, and has no span
-// head a pii or hallucination rule could ask.
+// The catalog lists MOBIUS-1: a deployment of it answers the family's System
+// One types about text, images and video, and has no span head a pii or
+// hallucination rule could ask.
 func TestMobiusDeploymentsAnswerWhatTheCatalogLists(t *testing.T) {
-	for _, artifact := range []string{"vllm-sr/mobius-1", "vllm-sr/mobius-1-FP8"} {
+	for _, artifact := range []string{"vllm-sr/mobius-1"} {
 		cfg := &RouterConfig{}
 		cfg.ModelDeployments = map[string]ModelDeployment{"mobius": {Provider: ModelRuntimeProvider, Artifact: artifact}}
 		if types := cfg.DeploymentQuestionTypes("mobius"); !slices.Equal(types, []string{"choice", "noul", "score", "set"}) {

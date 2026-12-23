@@ -39,7 +39,6 @@ translation:
 | 模型 | 参数量 | 回答的问题类型 | Span | 输入 | 显存 |
 | --- | --- | --- | --- | --- | --- |
 | [MOBIUS-1 (30B)](./mobius/mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
-| [MOBIUS-1 (30B) in FP8](./mobius/mobius-1-fp8) | 28.4B | choice, noul, score, set | — | text, image, video | 48 GiB |
 
 ### Decision 3.0
 

@@ -81,8 +81,7 @@
       "date": "2026-12-23",
       "torch": "2.13.0",
       "loaded_by_name_at_pin": {
-        "vllm-sr/mobius-1": {"identity": "8e12d367", "checked": 3, "matched": 3},
-        "vllm-sr/mobius-1-FP8": {"identity": "e16b915c", "checked": 3, "matched": 3}
+        "vllm-sr/mobius-1": {"identity": "8e12d367", "checked": 3, "matched": 3}
       }
     }
   },
