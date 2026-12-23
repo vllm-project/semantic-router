@@ -8,7 +8,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 import torch
 from vllm_srun.accel import npu_fla
-from vllm_srun.accel.kernels import chunk_gated_delta_rule_ref
+from vllm_srun.accel.kernels import causal_conv1d_ref, chunk_gated_delta_rule_ref
 from vllm_srun.accel.npu import NPUAccelerator
 
 
@@ -40,6 +40,15 @@ def fake_flash_gated_delta_rule(query, key, value, g=None, beta=None, scale=None
     if kw.get("output_final_state"):
         state = torch.zeros(batch, heads, k_dim, v_dim, dtype=query.dtype)
     return output, state
+
+
+def fake_conv(x, weight, bias=None, *, activation=None):
+    """A stand-in causal convolution: asserts the op's NLC layout and returns the input."""
+    assert x.ndim == 3 and x.is_contiguous(), "the op reads contiguous [B, T, C]"
+    assert weight.ndim == 2 and weight.is_contiguous(), "the op reads contiguous [W, C]"
+    assert weight.shape[1] == x.shape[-1] and bias is None
+    assert activation in (None, "silu", "swish")
+    return x.clone()
 
 
 MEASURED_DEVICES = (
@@ -359,6 +368,120 @@ def test_gated_delta_heads_expand_only_for_ungrouped_rules():
     assert torch.equal(k, key.repeat_interleave(2, dim=2))
     q, k = gated_delta_heads(grouped, query, key, value)
     assert q is query and k is key
+
+
+def test_conv_uses_the_nlc_view_without_copying(monkeypatch):
+    """The op reads the projection's contiguous [B, T, C] view and returns that layout."""
+    monkeypatch.setattr(npu_fla, "_CACHE", {"conv": fake_conv})
+    monkeypatch.setattr(npu_fla, "_conv_eligible", lambda *args: True)
+    x_nlc = torch.randn(1, 32, 64, dtype=torch.bfloat16)
+    hidden = x_nlc.transpose(1, 2)  # the slot's [B, C, T] view of x_nlc
+    weight = torch.randn(64, 4, dtype=torch.bfloat16)
+    out = npu_fla.causal_conv1d(hidden, weight, activation="silu")
+    assert out.shape == hidden.shape
+    assert out.transpose(1, 2).is_contiguous()
+    assert torch.equal(out.transpose(1, 2), x_nlc)
+
+
+def test_conv_falls_back_when_the_input_is_not_an_nlc_view(monkeypatch):
+    """A contiguous [B, C, T] input is not a transposed view; the reference keeps its contract."""
+    calls = []
+
+    def recording_conv(*args, **kwargs):
+        calls.append(args)
+        return fake_conv(*args, **kwargs)
+
+    monkeypatch.setattr(npu_fla, "_CACHE", {"conv": recording_conv})
+    monkeypatch.setattr(npu_fla, "_conv_eligible", lambda *args: True)
+    hidden = torch.randn(1, 64, 32, dtype=torch.float32)
+    weight = torch.randn(64, 4, dtype=torch.float32)
+    out = npu_fla.causal_conv1d(hidden, weight, activation="silu")
+    expected = causal_conv1d_ref(hidden, weight, activation="silu")
+    assert calls == []
+    assert torch.allclose(out, expected)
+
+
+def test_conv_falls_back_off_the_npu(monkeypatch):
+    """On CPU inputs the reference runs, even with the op loaded."""
+    calls = []
+
+    def recording_conv(*args, **kwargs):
+        calls.append(args)
+        return fake_conv(*args, **kwargs)
+
+    monkeypatch.setattr(npu_fla, "_CACHE", {"conv": recording_conv})
+    hidden = torch.randn(1, 64, 32, dtype=torch.float32)
+    weight = torch.randn(64, 4, dtype=torch.float32)
+    bias = torch.randn(64, dtype=torch.float32)
+    out = npu_fla.causal_conv1d(hidden, weight, bias=bias, activation="silu")
+    expected = causal_conv1d_ref(hidden, weight, bias=bias, activation="silu")
+    assert calls == []
+    assert torch.allclose(out, expected)
+
+
+def test_conv_loader_reads_the_op(monkeypatch):
+    package = ModuleType("fla_npu")
+    ops = ModuleType("fla_npu.ops")
+    ascendc = ModuleType("fla_npu.ops.ascendc")
+    sentinel = lambda *args, **kwargs: None  # noqa: E731
+    ascendc.causal_conv1d_fn = sentinel  # type: ignore[attr-defined]
+    ops.ascendc = ascendc  # type: ignore[attr-defined]
+    package.ops = ops  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fla_npu", package)
+    monkeypatch.setitem(sys.modules, "fla_npu.ops", ops)
+    monkeypatch.setitem(sys.modules, "fla_npu.ops.ascendc", ascendc)
+    assert npu_fla._load_conv() is sentinel
+
+
+def test_conv_loader_without_the_op(monkeypatch):
+    package = ModuleType("fla_npu")
+    monkeypatch.setitem(sys.modules, "fla_npu", package)
+    monkeypatch.delitem(sys.modules, "fla_npu.ops", raising=False)
+    monkeypatch.delitem(sys.modules, "fla_npu.ops.ascendc", raising=False)
+    assert npu_fla._load_conv() is None
+
+
+def test_conv_self_test_reports_a_missing_op(monkeypatch):
+    monkeypatch.setattr(npu_fla, "_CACHE", {"conv": None})
+    assert npu_fla.self_test_conv(0) == "no fla-npu causal_conv1d"
+
+
+def test_conv_self_test_is_inert_without_a_device(monkeypatch):
+    monkeypatch.setattr(torch, "npu", SimpleNamespace(), raising=False)
+    monkeypatch.setattr(npu_fla, "_CACHE", {"conv": fake_conv})
+    assert npu_fla.self_test_conv(0) is None
+
+
+def test_conv_registers_approximate_under_the_same_gate(fake_wrapper, monkeypatch):
+    """On a measured SoC, opted in, the conv slot carries fla-npu and stays dormant without consent."""
+    monkeypatch.setenv("FLA_NPU_APPROXIMATE", "1")
+    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": fake_wrapper, "conv": fake_conv})
+    accelerator = NPUAccelerator()
+    kernels = accelerator.kernels(device("Ascend910_9362"))
+    assert kernels.preferred_source("causal_conv1d") == "fla-npu-ascendc"
+    assert kernels.available["causal_conv1d"][0].exact is False
+    assert kernels.select("causal_conv1d").source == "torch-reference"
+    kernels.allow_approximate = True
+    assert kernels.select("causal_conv1d").source == "fla-npu-ascendc"
+
+
+def test_conv_stays_reference_without_the_op(fake_wrapper, monkeypatch):
+    """An install without the causal convolution op keeps the reference in its slot."""
+    monkeypatch.setenv("FLA_NPU_APPROXIMATE", "1")
+    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": fake_wrapper, "conv": None})
+    accelerator = NPUAccelerator()
+    kernels = accelerator.kernels(DEVICE)
+    assert kernels.preferred_source("causal_conv1d") == "torch-reference"
+    assert kernels.preferred_source("chunk_gated_delta_rule") == "fla-npu-ascendc"
+
+
+def test_conv_stays_off_without_the_opt_in(fake_wrapper, monkeypatch):
+    monkeypatch.delenv("FLA_NPU_APPROXIMATE", raising=False)
+    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": fake_wrapper, "conv": fake_conv})
+    accelerator = NPUAccelerator()
+    kernels = accelerator.kernels(DEVICE)
+    kernels.allow_approximate = True
+    assert kernels.preferred_source("causal_conv1d") == "torch-reference"
 
 
 def test_wrapper_guards_non_bf16_inputs(fake_wrapper, monkeypatch):

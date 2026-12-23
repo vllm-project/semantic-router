@@ -37,6 +37,16 @@ module loads it from the ``FLA_NPU_EXAMPLES`` directory (the fla-npu checkout's
 ``examples/``) or from the installed ``fla_npu`` package, whichever provides
 ``flash_gated_delta_rule``. Other SoCs and installs without it run the
 reference kernels.
+
+The same package's Ascend C causal convolution (``causal_conv1d_fn``)
+registers the ``causal_conv1d`` slot on the same gate: it reads the
+projection's contiguous NLC view directly and returns the output in the same
+layout, dropping the transposes and the padded slice around the reference's
+``F.conv1d``. Measured on Ascend 910_9362 at the served 8192 channels: without
+an activation it is bit-identical to the reference, with ``silu`` it rounds at
+the BF16 floor (max 0.03125, mean 2.8e-4, 75% equal). The wrapper keeps the
+reference path wherever the op cannot run (other devices/dtypes/activations,
+or an input that is not an NLC view of a contiguous tensor).
 """
 
 from __future__ import annotations
@@ -48,7 +58,7 @@ from typing import Any
 
 import torch
 
-from .kernels import chunk_gated_delta_rule_ref
+from .kernels import causal_conv1d_ref, chunk_gated_delta_rule_ref
 
 # SoCs the slot was measured on: registered (approximate) only there -- the
 # rocm.py precedent of exact/approximate only where measured. Keyed by the
@@ -242,3 +252,118 @@ def chunk_gated_delta_rule(
 # The composite op takes grouped key heads directly (the callers' q/k stay at
 # ``k_heads``, see ``kernels.gated_delta_heads``).
 chunk_gated_delta_rule.grouped_heads = True  # type: ignore[attr-defined]
+
+
+def _load_conv() -> Callable[..., Any] | None:
+    """``causal_conv1d_fn`` from the installed fla_npu package, else ``None``."""
+    try:
+        from fla_npu.ops import ascendc  # type: ignore[attr-defined]
+    except Exception:
+        return None
+    return getattr(ascendc, "causal_conv1d_fn", None)
+
+
+def available_conv() -> Callable[..., Any] | None:
+    """The fla-npu Ascend C causal convolution op this install provides, loaded once, else ``None``."""
+    if "conv" not in _CACHE:
+        try:
+            _CACHE["conv"] = _load_conv()
+        except Exception:
+            _CACHE["conv"] = None
+    return _CACHE["conv"]
+
+
+def self_test_conv(device: int | None) -> str | None:
+    """Why the causal convolution slot cannot run on ``device``, or None when it runs."""
+    key = f"conv_self_test:{device}"
+    if key not in _CACHE:
+        _CACHE[key] = _probe_conv(device)
+    return _CACHE[key]
+
+
+def _probe_conv(device: int | None) -> str | None:
+    conv = available_conv()
+    if conv is None:
+        return "no fla-npu causal_conv1d"
+    npu = getattr(torch, "npu", None)
+    available = getattr(npu, "is_available", None)
+    if available is None or not available():
+        return None
+    channels, width, time = 64, 4, 64
+    target = torch.device("npu", device or 0)
+    generator = torch.Generator().manual_seed(0)
+    try:
+        x = torch.randn(1, time, channels, generator=generator).to(
+            target, torch.bfloat16
+        )
+        weight = torch.randn(width, channels, generator=generator).to(
+            target, torch.bfloat16
+        )
+        out = conv(x, weight, None, activation="silu")
+        npu.synchronize(device or 0)
+        if tuple(out.shape) != (1, time, channels):
+            return f"output shape {tuple(out.shape)}"
+        if not bool(torch.isfinite(out.float()).all()):
+            return "non-finite output"
+        return None
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
+
+
+def _conv_eligible(
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
+    bias: torch.Tensor | None,
+    activation: str | None,
+) -> bool:
+    """Whether the fla-npu convolution op can run on these slot inputs."""
+    return (
+        hidden_states.device.type == "npu"
+        and hidden_states.dtype in (torch.bfloat16, torch.float16)
+        and hidden_states.ndim == 3
+        and activation in (None, "silu", "swish")
+        and weight.ndim == 2
+        and weight.shape[0] == hidden_states.shape[1]
+        and weight.shape[1] in (2, 3, 4)
+        and weight.shape[0] % 16 == 0
+        and weight.dtype == hidden_states.dtype
+        and weight.device == hidden_states.device
+        and (
+            bias is None
+            or (
+                bias.dtype == hidden_states.dtype
+                and bias.device == hidden_states.device
+                and bias.shape == (hidden_states.shape[1],)
+            )
+        )
+    )
+
+
+def causal_conv1d(
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
+    bias: torch.Tensor | None = None,
+    activation: str | None = None,
+) -> torch.Tensor:
+    """The fla-npu Ascend C causal convolution on the slot's ``[B, C, T]`` inputs.
+
+    Callers hand over the projection's ``[B, C, T]`` view of a contiguous
+    ``[B, T, C]`` tensor; the op reads that view directly (no transpose copy)
+    and this wrapper returns its ``[B, T, C]`` output as a ``[B, C, T]`` view,
+    so a caller that transposes back gets a contiguous ``[B, T, C]`` result
+    and joins it without another copy. ``weight`` is the slot's ``[C, width]``;
+    the op takes ``[width, C]``. Off the NPU, for other dtypes/activations, or
+    when the input is not such an NLC view, the reference runs unchanged.
+    """
+    conv = available_conv()
+    if conv is None or not _conv_eligible(hidden_states, weight, bias, activation):
+        return causal_conv1d_ref(
+            hidden_states, weight, bias=bias, activation=activation
+        )
+    x = hidden_states.transpose(1, 2)
+    if not x.is_contiguous():
+        return causal_conv1d_ref(
+            hidden_states, weight, bias=bias, activation=activation
+        )
+    out = conv(x, weight.transpose(0, 1).contiguous(), bias, activation=activation)
+    return out.transpose(1, 2)
