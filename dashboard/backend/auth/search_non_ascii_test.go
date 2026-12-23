@@ -170,3 +170,39 @@ func TestListSignupsSearchFindsNonASCIITextAsStored(t *testing.T) {
 		}
 	}
 }
+
+// user_audit_logs lets user_id, method, path, ip, user_agent and extra_json
+// be NULL. unicode_lower() rejects a NULL argument ("argument must be BLOB or
+// TEXT"), so the nullable columns are COALESCEd to ” like user_id; otherwise
+// a query that reaches one of them before its match fails the whole search.
+func TestAuditLogSearchHandlesNullableColumns(t *testing.T) {
+	t.Parallel()
+
+	store, err := NewStore(filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+
+	if _, err := store.db.ExecContext(ctx,
+		`INSERT INTO user_audit_logs(action, resource, path, created_at) VALUES(?,?,?,?)`,
+		"recipe.update", "recipe/x", "/api/recipes/Überblick", 1); err != nil {
+		t.Fatalf("insert audit log: %v", err)
+	}
+	if _, err := store.db.ExecContext(ctx,
+		`INSERT INTO user_audit_logs(action, resource, ip, user_agent, extra_json, created_at) VALUES(?,?,?,?,?,?)`,
+		"recipe.update", "recipe/y", "10.9.8.7", "Console Agent", `{"note":"élan"}`, 2); err != nil {
+		t.Fatalf("insert audit log: %v", err)
+	}
+
+	for _, query := range []string{"api", "überblick", "10.9.8.7", "console agent", "élan"} {
+		logs, total, queryErr := store.QueryAuditLogs(ctx, AuditLogListOptions{Query: query, Limit: 20})
+		if queryErr != nil {
+			t.Fatalf("QueryAuditLogs(%q) error = %v", query, queryErr)
+		}
+		if total != 1 || len(logs) != 1 {
+			t.Fatalf("QueryAuditLogs(%q) = %#v, total %d; want 1", query, logs, total)
+		}
+	}
+}
