@@ -97,7 +97,7 @@ recipes:
 | `tool_failure_candidate` | — | Same count except for explicit access or availability errors. On an already failed result, a complete JSON error envelope can report `error.status` (`UNAUTHENTICATED`, `PERMISSION_DENIED`, `RESOURCE_EXHAUSTED`, `UNAVAILABLE`) or HTTP `error.status_code` (401, 403, 429, 503). An argument error, unknown failure, timeout or failed test stays eligible. Exclusion does not signal recovery. |
 | `tool_repair_failure` | — | Latest failed calls issued after an earlier failure of the same operation. |
 | `tool_failure_recurred` | — | First new foreground failure of the same operation after a confirmed recovery in this instruction. |
-| `tool_timeout` | — | Latest completed results ending in a recognized deadline report, such as `[timed out after 500ms]`. A configured limit does not count. |
+| `tool_timeout` | — | Latest paired foreground results with an explicit deadline failure. A configured limit, exit code or log mention alone does not count. |
 | `tool_failure_recovered` | — | Positive retries of the same failed operation in the latest batch. Test failures require a matching passing summary. |
 | `unresolved_test_failure` | — | Outstanding failed test summaries for distinct operations in this user turn. |
 | `tool_failure_review` | — | One repeated ambiguous result is eligible for local review. |
@@ -112,6 +112,14 @@ To route on images in the request, use an [`input_modality`](./input-modality)
 rule with `modality: image`.
 
 ### Interpreting tool observations {#recover-from-repeated-reads-and-return-after-verification}
+
+For `tool_timeout`, send one complete JSON result, for example
+`{"ok":false,"error":{"code":"deadline_exceeded"}}`. Mark the failure
+with `ok: false`, the protocol's `is_error: true` or the prefix `Error:` followed by a space.
+Report `timed_out: true` or use `timeout`, `timed_out` or `deadline_exceeded`
+in `error.code` or `error.status` (case insensitive). The router checks
+up to 16 KiB and ignores conflicting fields. A terminal report such as
+`[timed out after 500ms]` remains supported.
 
 Use `tool_call_id` to pair each result with its call. A retry needs the same
 tool namespace, kind, name and complete arguments. JSON object key order is

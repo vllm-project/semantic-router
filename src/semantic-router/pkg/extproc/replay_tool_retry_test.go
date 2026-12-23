@@ -16,6 +16,16 @@ func TestReplayToolFailureCandidatePreservesIndependentFailures(t *testing.T) {
 	}
 }
 
+func TestReplayTimeoutNeedsAnObservedFailure(t *testing.T) {
+	step := patternReplay(t, "tool_timeout", 0)
+	if d := step("read", `{"timed_out":true}`); d.Action != "evaluate" {
+		t.Fatalf("ordinary data triggered a timeout: %+v", d)
+	}
+	if d := step("next", `{"ok":false,"timed_out":true}`); d.Action != "open" {
+		t.Fatalf("paired timeout did not open a window: %+v", d)
+	}
+}
+
 func TestReplayToolRetryBoundAndRelease(t *testing.T) {
 	const fail = "1 failed in 0.2s"
 	for _, tc := range []struct {
@@ -26,6 +36,7 @@ func TestReplayToolRetryBoundAndRelease(t *testing.T) {
 		{"disabled", fail, "read", "data", 0, false},
 		{"single error", "Error: missing", "read", "data", 2, false},
 		{"timeout", "[timed out after 5000ms]", "check", "[timed out after 5000ms]", 2, false},
+		{"structured deadline", `{"ok":false,"error":{"status":"DEADLINE_EXCEEDED"}}`, "check", "done", 2, false},
 		{"retry timed out", fail, "check", "[timed out after 5000ms]", 2, false},
 		{"unrelated failure", fail, "other", "Error: unavailable", 2, false},
 		{"fresh retry", "Error: missing", "check", "Error: still missing", 2, false},
