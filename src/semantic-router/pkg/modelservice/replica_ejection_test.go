@@ -304,43 +304,71 @@ func TestReplicaEjectionHoldsAtMaxEjectionPercent(t *testing.T) {
 }
 
 func TestReplicaEjectionConcurrentTimeouts(t *testing.T) {
-	_, pool, replicas := ejectionPool(t, &config.DeploymentOutlierDetection{
+	first, pool, replicas := ejectionPool(t, &config.DeploymentOutlierDetection{
 		ConsecutiveTimeouts: intPtr(2),
 		MaxEjectionPercent:  25,
 	}, "healthy", "a", "b", "c")
-	replicas["healthy"].answer(pool)
 	slow := []string{"a", "b", "c"}
-	for _, name := range slow {
-		replicas[name].timeOut(pool)
-		if replicas[name].ejected() {
-			t.Fatalf("replica %s ejected below the timeout threshold", name)
+	// Overlapping generations share physical replica state, but each pool
+	// has its own classification lock.
+	pools := []*replicaPool{pool}
+	for range len(slow) - 1 {
+		lease, err := first.manager.AcquireDeployments(map[string]config.ModelDeployment{"primary": pool.declaration})
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer lease.Close()
+		pools = append(pools, lease.members["primary"].pool)
 	}
 
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(len(slow))
-	for _, name := range slow {
-		go func() {
-			defer wg.Done()
-			<-start
-			replicas[name].timeOut(pool)
-		}()
-	}
-	close(start)
-	wg.Wait()
-
-	ejected := 0
-	for _, name := range slow {
-		if replicas[name].ejected() {
-			ejected++
+	// Repeat contention with the same pool and across generations. Successful
+	// answers reset the preceding round's timeout streaks and ejections.
+	for round := 1; round <= 200; round++ {
+		for _, name := range slow {
+			replicas[name].answer(pool)
 		}
-	}
-	if ejected != 1 {
-		t.Fatalf("%d of 3 timing-out replicas ejected, want 1", ejected)
-	}
-	if replica := replicas["healthy"].state(pool); !replica.Ready {
-		t.Fatalf("healthy replica unavailable: %+v", replica)
+		dispatched := time.Now()
+		start := make(chan struct{})
+		var ready, wg sync.WaitGroup
+		ready.Add(len(slow))
+		wg.Add(len(slow))
+		for i, name := range slow {
+			view := pool
+			if round%2 == 0 {
+				view = pools[i]
+			}
+			go func() {
+				defer wg.Done()
+				ready.Done()
+				<-start
+				view.recordTimeouts(replicas[name].worker, replicaTimeout, dispatched)
+			}()
+		}
+		ready.Wait()
+
+		// Only the healthy replica answered after this round's dispatch.
+		replicas["healthy"].answer(pool)
+		for _, name := range slow {
+			pool.recordTimeouts(replicas[name].worker, replicaTimeout, dispatched)
+			if replicas[name].ejected() {
+				t.Errorf("round %d: replica %s ejected below the timeout threshold", round, name)
+			}
+		}
+		close(start)
+		wg.Wait()
+
+		ejected := 0
+		for _, name := range slow {
+			if replicas[name].ejected() {
+				ejected++
+			}
+		}
+		if ejected != 1 {
+			t.Fatalf("round %d: %d of 3 timing-out replicas ejected, want 1", round, ejected)
+		}
+		if replica := replicas["healthy"].state(pool); !replica.Ready {
+			t.Fatalf("round %d: healthy replica unavailable: %+v", round, replica)
+		}
 	}
 }
 
