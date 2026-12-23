@@ -1,5 +1,6 @@
 """The release's pure extension functions, verbatim (``vllm-sr/mobius-1`` remote code at ``ab55407e``, the span
-answers of the six-package code that follows it, and extract v2's value decode in ``_value``).
+answers of the six-package code that follows it, extract v2's value decode in ``_value``, and verify's spans
+kept to the target in ``in_target``).
 
 Each definition below is the release's source text byte for byte, under the
 module it comes from (``tests/test_mobius_extensions.py`` checks every
@@ -7,8 +8,8 @@ digest; a method is dedented), so questions expand into branches and
 probabilities decode into answers exactly as the remote code does them. The
 names they call keep the release's aliases: ``V`` is the vendored
 ``mobius_values``, ``P`` the release's ``mobius_prompt`` (``describe``), and
-``A`` and ``SP`` this module, which holds the ``mobius_answers`` and
-``mobius_spans`` functions they use. The file is excluded from formatting
+``A``, ``H``, ``S`` and ``SP`` this module, which holds the ``mobius_answers``,
+``mobius_ext_heads``, ``mobius_ext_score`` and ``mobius_spans`` functions they use. The file is excluded from formatting
 and type checks to stay byte for byte.
 """
 
@@ -211,6 +212,20 @@ def branches(question: dict, gold: dict | None, state: Any) -> list[dict]:
 
 
 # mobius_ext_serve.py
+def in_target(spans: list[list[int]], state: Any, q: dict, body: str) -> list[list[int]]:
+    """verify's spans clipped to the target part's characters, the only ones its training marks
+    (``mobius_ext_heads.target_offsets``); a state without the target as a string keeps them as decoded."""
+    target = q.get("target", "answer")
+    if not isinstance(state, dict) or not isinstance(state.get(target), str):
+        return spans
+    (ts, te), = H.target_offsets(state, target, [(0, len(state[target]))])
+    out = []
+    for s, e in spans:
+        a, b = S.trim(body, max(s, ts), min(e, te))
+        if b > a:
+            out.append([a, b])
+    return out
+
 def _where(start: int, end: int, body: str, locate: Callable | None) -> dict:
     loc = locate(start, end) if locate is not None else None
     return loc if loc is not None else {"text": body[start:end], "start": start, "end": end}
@@ -295,4 +310,4 @@ def _span_part(spans: list[dict], q: dict, prep, state: Any) -> list[dict]:
     return [s for s in spans if inside(s)]
 
 
-A = SP = sys.modules[__name__]
+A = H = S = SP = sys.modules[__name__]

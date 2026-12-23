@@ -594,7 +594,7 @@
       "provider": "vllm-sr",
       "family": "mobius",
       "familyLabel": "MOBIUS",
-      "revision": "b980e3fab7a418d4b44fd6e27b4bc0f5f8aa57f1",
+      "revision": "e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
       "backbone": "muse_glimmer_text",
       "minMemoryGiB": 72,
       "parameters": 28433492480,

@@ -17,7 +17,7 @@ from .common import ORG, BuiltinModel, with_recorded
 MODELS: tuple[BuiltinModel, ...] = (
     BuiltinModel(
         repo_id=f"{ORG}/mobius-1",
-        revision="b980e3fab7a418d4b44fd6e27b4bc0f5f8aa57f1",
+        revision="e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
         family="mobius",
         model_sha256="8e12d367605417b169cba87ae1ce36f107b81bfd8928e887c5c71f262a726424",
         manifest_sha256="",

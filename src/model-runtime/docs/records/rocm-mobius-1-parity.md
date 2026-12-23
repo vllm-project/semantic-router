@@ -154,6 +154,18 @@ the pointer's 0.5, and any change of kernel moves a few of them. Extract's
 rows were read with its first version; the second, pinned now, reads a
 forked state of its own as span's does.
 
+Verify's unsupported spans stay inside the answer, as the release's do
+since `e17c4ecd`. Verify's training marks the answer's words only, but the
+release decoded its pointer over the whole state: on these 300 requests,
+5,319 of the 6,986 spans it returned lay outside the answer. Its
+decode now clips them to the answer's characters and keeps them to the
+answer's strings, as a span question's are kept to the strings it reads,
+and the runtime does the same. Read again with both fixed, the release's
+nouls are unchanged to the bit and its answer spans are the same on all
+300 requests. The runtime keeps 247 of the 300 span lists identical to the
+release's (186 when the context's spans counted) and agrees on 295 of the
+298 decisions.
+
 ## Box
 
 The family answers box questions with the release's box package. A request's
@@ -267,14 +279,19 @@ choice and yes/no golden answers, not the score. The pin then moved to
 extension packages the family loads (verify, extract, relation, span, box
 and track); its golden answers, read with those packages loaded, equal
 `ab55407e`'s. The pin then moved to `ffa05942`, the release's fix for PDFs
-read as text in its remote code, which loads the same files. The pin is now
+read as text in its remote code, which loads the same files. The pin then moved to
 `b980e3fa`, the release's extract v2, whose package forks as span's does and
 decodes with the decode it registers. Its three files move the identity;
-every other file is unchanged, and so are the golden answers.
+every other file is unchanged, and so are the golden answers. The pin is
+now `e17c4ecd`, whose remote code keeps verify's spans inside the answer;
+it loads the same files, so the identity and the golden answers stand.
 
 On 2026-12-23 the package was also fetched by name at its pin and loaded on
 one AMD Instinct MI325X (gfx942) with PyTorch 2.13.0: `mobius-1` (identity
 `8e12d367`) matches all 3 of its golden answers there.
+On 2026-12-24 it was fetched by name at `e17c4ecd` and loaded on one AMD
+Instinct MI300X with PyTorch 2.13.0: the same identity, and all 3 golden
+answers match.
 
 ## Reproduce
 

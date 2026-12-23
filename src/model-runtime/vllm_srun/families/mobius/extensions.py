@@ -377,11 +377,13 @@ class Branch:
 
 @dataclass
 class Encoded:
-    """One type's questions of a request, encoded as ``mobius_ext_encode.encode`` encodes them (no header)."""
+    """One type's questions of a request, encoded as ``mobius_ext_encode.encode`` encodes them (no header), and
+    the state they read."""
 
     branches: list[Branch]
     state_ids: tuple[int, ...]
     text: StateText
+    state: Any = None
 
 
 def plan_of(
@@ -461,7 +463,7 @@ def encode(
                 text.span_chars.append((a - start, b - start))
         if word_targets:
             text.unit_of, text.unit_first = R.word_units(text.body, text.span_chars)
-    return Encoded(branches, head, text)
+    return Encoded(branches, head, text, state)
 
 
 def option_keys(question: Mapping[str, Any]) -> list[str]:
@@ -505,7 +507,16 @@ def predictions(
         elif branch.kind == "unsupported":
             d["p_unsupported_spans"] = p[1]
             on = tok_p and p[1] >= THRESHOLD
-            d["spans"] = R._spans(R.SP, tok_p, text, high, low) if on else []
+            d["spans"] = (
+                R.in_target(
+                    R._spans(R.SP, tok_p, text, high, low),
+                    encoded.state,
+                    items[branch.item],
+                    text.body,
+                )
+                if on
+                else []
+            )
         else:
             d["probs"] = dict(
                 zip(list(items[branch.item]["criteria"]), p, strict=False)
