@@ -11,6 +11,7 @@ from recipe_lab.core.loop_evidence import (
     digest,
     require_isolated,
     sha,
+    submission_receipt,
 )
 from recipe_lab.evidence import decision_summary, execution_usage
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
@@ -641,19 +642,6 @@ def verify_holdout_sources(
         "usage": receipt,
         **({"direct_policy_issue": policy_error} if direct_policy else {}),
     }
-
-
-def submission_receipt(native, grade, correct):
-    """A holdout uses pinned receipts, never the adapter's self-reported status."""
-    evidence = [r["submitted"] for r in (native, grade) if "submitted" in r]
-    if not evidence:
-        return {}
-    check(
-        all(type(v) is bool and v is evidence[0] for v in evidence)
-        and (evidence[0] or not correct),
-        "invalid or conflicting submission receipts",
-    )
-    return {"submitted": evidence[0]}
 
 
 def method_comparison(fixed, policies, baseline, candidate):

@@ -267,6 +267,50 @@ IDs as `planned_tasks` in `dsh/frozen.json` to require exactly that denominator.
 Keep missing runs and infrastructure failures in the experiment's coverage
 report and retry them before recording a complete arm.
 
+### Submission receipts
+
+Endpoint and routed runs use the same terminal evidence. A verified grade
+establishes submission even when the answer is wrong. An unfinished artifact,
+a canceled request or a missing grade cannot establish submission or a
+verified stop. Keep the original `termination` in `result.json`.
+
+For an unsubmitted attempt set `submitted` to `false` in both `result.json`
+and `execution-end.json`. The latter must carry the same `termination` and
+the SHA-256 of the exact result bytes as `result_sha256`. Omit all grader
+fields and `grade/score.json`. Budget stops (`timeout`, `agent_step_limit`,
+`max_tokens`) use this pair. Retain any declared task deadline.
+
+Other stops (`interrupted`, `stopped` or the existing `validation_error_loop`)
+also require an independently verified `unsubmitted.json` from the producer.
+The end receipt pins its bytes as `unsubmitted_proof_sha256` and repeats
+its `classification`. For example, an adapter that verified an explicit
+client stop can supply the following proof.
+
+```json
+{
+  "submitted": false,
+  "termination": "interrupted",
+  "classification": "client_stop",
+  "origin": "client",
+  "result": "unresolved",
+  "result_sha256": "<result digest>",
+  "proof": {"stop.json": "<source digest>"}
+}
+```
+
+Use `client`, `agent`, `policy`, `plugin` or `model` for the observed origin.
+Place each source under `proof/` with its single-component name. The producer
+checks the meaning of the source events. Recipe Lab verifies the source bytes,
+result binding and consistency of the receipts. Producers that seal evidence
+before packaging a result can instead bind `native-evidence.json` through
+`result.native_evidence_sha256`. This manifest maps source identifiers to
+digests. It must cover every proof digest, including the end receipt's
+`native_status_sha256`. The measured `terminal_class` preserves the observed
+cause separately from the runner's raw reason. Neither field issues a retry.
+Missing evidence and infrastructure errors invalidate the measurement.
+
+### Archived native receipts
+
 For an AgentBench task that exhausted its step, time or output budget
 or stopped after repeated invalid tool arguments,
 the frozen case may include an `undelivered` map. Pin the
@@ -304,7 +348,7 @@ as a pair. A later grade requires a new frozen packet.
 `record` stores that result under `posthoc_grade`. For comparisons with
 undelivered tasks, `compare` reports strict passes, budget stops, residual patches,
 reviewed patches and diagnostic passes for each arm under `delivery`.
-An arm with verified validation stops also has an `agent_stops` count.
+An arm with other verified stops also has an `agent_stops` count.
 Only strict delivery counts toward wins, losses, paired timings and advancement.
 Graded submissions still require the complete independent grade.
 

@@ -1330,6 +1330,9 @@ The first call pins the card and enrolls the study. When the status is
 run's binding **before launching the worker**, and writes the same assignment,
 controls hash, boot ID and monotonic start into `execution-start.json` in the
 task run folder. Write the matching `execution-end.json` when the worker exits.
+Use the same [submission receipts](README.md#submission-receipts) for direct
+and routed runs. Keep the runner’s termination separate from the verified
+cause of a stop. A missing result cannot be scored as a delivery failure.
 Give the task and exact configuration to the benchmark's normal runner. Let the
 agent finish under the task's original conditions. Import the independently graded
 run with `record`. For an incremental single-task packet, use the original

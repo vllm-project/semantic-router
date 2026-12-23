@@ -12,24 +12,9 @@ from recipe_lab.evidence.schedule import canonical
 
 def _outcome(files, folder, result, spec):
     score_path = folder / "grade" / "score.json"
-    if result.get("submitted") is False:
-        end = files.json(folder / "execution-end.json")
-        check(
-            not score_path.exists()
-            and result.get("grade") is None
-            and result["termination"] in evidence.AGENT_BUDGET_STOPS
-            and end.get("submitted") is False
-            and end["termination"] == result["termination"]
-            and end["result_sha256"] == files.refs[str(folder / "result.json")],
-            "unverified budget stop or conflicting grade",
-        )
-        return {
-            "correct": False,
-            "passed": 0,
-            "total": len(spec["expected_criteria"]),
-            "failed": [],
-            "grade_status": "not_run_no_submission",
-        }
+    stop = evidence.delivery_outcome(files, folder, result, spec)
+    if stop is not None:
+        return stop
     score = files.json(score_path)
     check(
         score["result_sha256"] == files.refs[str(folder / "result.json")]
@@ -68,9 +53,8 @@ def _episode(files, root, args, config_hash, name, controls, cards):
     check(evidence.is_number(seconds) and seconds > 0, "invalid task duration")
     requests = files.read(folder / "requests.jsonl")
     check(digest(requests) == result["requests_sha256"], "request log changed")
-    for receipt in ("execution-start.json", "execution-end.json"):
-        if (folder / receipt).exists():
-            files.read(folder / receipt)
+    if (folder / "execution-start.json").exists():
+        files.read(folder / "execution-start.json")
     analysis = {}
     if cards:
         check(

@@ -53,6 +53,8 @@ FILTERED_FINISH = {"content_filter"}
 AGENT_BUDGET_STOPS = {"agent_step_limit", "timeout", "max_tokens"}
 VALIDATION_STOP = "validation_error_loop"
 UNDELIVERED_STOPS = AGENT_BUDGET_STOPS | {VALIDATION_STOP}
+# Unlike budget stops, interruptions need an independently pinned proof.
+RECEIPT_STOPS = UNDELIVERED_STOPS | {"interrupted", "stopped"}
 # Match AgentBench's DSH bridge tool-result window and repeat limit.
 VALIDATION_WINDOW = 8
 VALIDATION_REPEAT_LIMIT = 4
@@ -186,7 +188,7 @@ def check_termination(termination, case):
 
 def check_runtime_result(result, case):
     check_termination(result["termination"], case)
-    if result.get("runner_error") or result.get("judge_error"):
+    if any(result.get(k) for k in ("runner_error", "judge_error", "grader_error")):
         raise InvalidExecutionError(
             f"{case}: runner or grader reported an execution error"
         )
@@ -386,19 +388,40 @@ def check_client(folder, public, window):
     )
 
 
+def submission_receipt(native, grade, correct):
+    """Unknown stays unknown. Every explicit receipt must agree with the verdict."""
+    evidence = [r["submitted"] for r in (native, grade) if "submitted" in r]
+    if not evidence:
+        return {}
+    check(
+        all(type(v) is bool and v is evidence[0] for v in evidence)
+        and (evidence[0] or not correct),
+        "invalid or conflicting submission receipts",
+    )
+    return {"submitted": evidence[0]}
+
+
 def submission_fields(case):
     """Project only audited grading or non-delivery receipts, never patch presence."""
     status = case.get("grade_status")
     if status in ("not_run_no_submission", "not_run_residual_patch"):
         check(case["correct"] is False, "unsubmitted work cannot be resolved")
-        return {"submitted": False}
-    if status is None and {"passed", "total", "failed"} <= case.keys():
-        return {"submitted": True}
+        return submission_receipt(case, {"submitted": False}, False)
+    if (
+        status is None
+        and type(case.get("total")) is int
+        and type(case.get("passed")) is int
+        and case["total"] > 0
+        and 0 <= case["passed"] <= case["total"]
+        and isinstance(case.get("failed"), list)
+    ):
+        return submission_receipt(case, {"submitted": True}, case["correct"])
     return {}
 
 
 def _grade_summary(score, expected):
     checks = grade(score, expected)
+    submission_receipt(score, {"submitted": True}, score["correct"])
     return {
         "correct": score["correct"],
         "passed": sum(checks.values()),
@@ -511,10 +534,121 @@ def _validation_loop(task, status, raw):
     )
 
 
-def _undelivered(files, folder, case, spec, result):
-    """Count an evidenced AgentBench stop without inventing a grade."""
+def _stop_proof(files, folder, result, end, result_hash):
+    """Verify the producer's terminal observation without interpreting tool logs."""
+    receipt = folder / "unsubmitted.json"
+    check(receipt.is_file(), "missing non-delivery proof")
+    proof = files.json(receipt)
+    check(
+        isinstance(proof, dict)
+        and files.refs[str(receipt.resolve())] == end.get("unsubmitted_proof_sha256")
+        and proof.get("submitted") is False
+        and proof.get("result") == "unresolved"
+        and proof.get("termination") == result["termination"]
+        and proof.get("classification") == end.get("classification")
+        and proof.get("origin") in ("client", "agent", "policy", "plugin", "model"),
+        "missing or conflicting non-delivery proof",
+    )
+    kind = component(proof.get("classification"))
+    check_termination(kind, folder.parents[1].name)
+    check_runtime_result(proof, folder.parents[1].name)
+    sources = proof.get("proof")
+    check(
+        isinstance(sources, dict)
+        and sources
+        and all(isinstance(value, str) for value in sources.values()),
+        "missing terminal source evidence",
+    )
+    # A producer can bind its proof after packaging the result, or bind the
+    # underlying evidence in the result before issuing the end receipt.
+    if "result_sha256" in proof:
+        check(proof["result_sha256"] == result_hash, "proof belongs to another result")
+    else:
+        manifest = folder / "native-evidence.json"
+        check(manifest.is_file(), "missing terminal source manifest")
+        pins = files.json(manifest)
+        check(
+            files.refs[str(manifest.resolve())] == result.get("native_evidence_sha256")
+            and isinstance(pins, dict)
+            and all(sha(value) for value in pins.values())
+            and set(sources.values()) <= set(pins.values())
+            and end.get("native_status_sha256") in sources.values(),
+            "terminal sources belong to another result",
+        )
+    root = folder.resolve() / "proof"
+    for name, fingerprint in sources.items():
+        path = root / component(name)
+        check(
+            path.is_file()
+            and path.resolve() == path
+            and digest(files.read(path)) == fingerprint,
+            "missing or changed terminal source",
+        )
+    return kind
+
+
+def delivery_outcome(files, folder, result, spec, *, legacy=False):
+    """A completed grade and an audited stop are mutually exclusive."""
+    path = folder / "execution-end.json"
+    end = files.json(path) if path.exists() else {}
+    result_hash = files.refs[str((folder / "result.json").resolve())]
     reason = result["termination"]
-    check(reason in UNDELIVERED_STOPS, "unsupported delivery failure")
+    check(
+        isinstance(end, dict)
+        and end.get("result_sha256", result_hash) == result_hash
+        and end.get("termination", reason) == reason,
+        "execution end belongs to another result or termination",
+    )
+    check_runtime_result(
+        {**end, "termination": end.get("status", reason)}, folder.parents[1].name
+    )
+    flags = submission_receipt(result, end, False)
+    check(
+        "submitted" not in end or "result_sha256" in end,
+        "submission receipt is not bound to a result",
+    )
+    has_proof = (
+        "unsubmitted_proof_sha256" in end or (folder / "unsubmitted.json").exists()
+    )
+    if legacy:
+        check(not has_proof, "ambiguous non-delivery proof formats")
+        submission_receipt(flags, {"submitted": False}, False)
+        return None  # The legacy adapter checks its original pinned artifacts.
+    if flags.get("submitted") is not False:
+        check(not has_proof, "conflicting non-delivery proof on a graded task")
+        return None  # An independently verified grade is still required.
+    check(
+        result.get("submitted") is False
+        and end.get("submitted") is False
+        and end.get("result_sha256") == result_hash
+        and end.get("termination") == reason
+        and reason in RECEIPT_STOPS,
+        "unverified non-delivery or unsupported termination",
+    )
+    _check_ungraded(folder, spec, result)
+    outcome = _unsubmitted()
+    if reason not in AGENT_BUDGET_STOPS or has_proof:
+        outcome["terminal_class"] = _stop_proof(files, folder, result, end, result_hash)
+    return outcome
+
+
+def _unsubmitted():
+    return {
+        "correct": False,
+        "grade_status": "not_run_no_submission",
+        "passed": None,
+        "total": None,
+        "failed": [],
+    }
+
+
+def _check_ungraded(folder, spec, result):
+    if result["termination"] == "timeout" and "author_agent_timeout_s" in spec:
+        deadline = spec["author_agent_timeout_s"]
+        check(
+            is_number(deadline) and result["agent_seconds"] >= deadline > 0,
+            "timeout before the declared agent deadline",
+        )
     criteria = spec["expected_criteria"]
     check(
         isinstance(criteria, list)
@@ -528,6 +662,14 @@ def _undelivered(files, folder, case, spec, result):
         and not (folder / "grade/score.json").exists(),
         "conflicting grade on unsubmitted task",
     )
+
+
+def _undelivered(files, folder, case, spec, result):
+    """Count an evidenced AgentBench stop without inventing a grade."""
+    reason = result["termination"]
+    check(reason in UNDELIVERED_STOPS, "unsupported delivery failure")
+    _check_ungraded(folder, spec, result)
+    criteria = spec["expected_criteria"]
     pins = spec["undelivered"]
     required = {"task-result.json", "dsh-run-status.json", "model.patch"}
     if reason == VALIDATION_STOP:
@@ -567,18 +709,7 @@ def _undelivered(files, folder, case, spec, result):
     )
     if reason == VALIDATION_STOP:
         _validation_loop(task, status, evidence["dsh.stdout.log"])
-    if reason == "timeout":
-        check(
-            result["agent_seconds"] >= spec["author_agent_timeout_s"] > 0,
-            f"{case}: timeout before the declared agent deadline",
-        )
-    outcome = {
-        "correct": False,
-        "grade_status": "not_run_no_submission",
-        "passed": None,
-        "total": None,
-        "failed": [],
-    }
+    outcome = _unsubmitted()
     if patch:
         outcome.update(
             grade_status="not_run_residual_patch", patch_sha256=digest(patch)
@@ -595,7 +726,11 @@ def _episode_grade(files, folder, case, spec, result, protocol):
             and isinstance(spec["undelivered"], dict),
             f"{case}: unsubmitted task needs AgentBench evidence",
         )
+        delivery_outcome(files, folder, result, spec, legacy=True)
         return _undelivered(files, folder, case, spec, result)
+    stop = delivery_outcome(files, folder, result, spec)
+    if stop is not None:
+        return stop
     score = files.json(folder / "grade/score.json")
     check(
         type(result["judge_exit"]) is int
@@ -690,9 +825,8 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
             )
         },
     )
-    for receipt in ("execution-start.json", "execution-end.json"):
-        if (folder / receipt).is_file():
-            files.read(folder / receipt)
+    if (folder / "execution-start.json").is_file():
+        files.read(folder / "execution-start.json")
     analysis = traffic(
         files.read(folder / "requests.jsonl"),
         result,

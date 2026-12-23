@@ -303,7 +303,7 @@ def _compare(row):
             if counts.get("agent_stops"):
                 stops = (
                     f"{budget} attempts exhausted a budget. "
-                    f"{_count(counts['agent_stops'])} stopped on invalid tool calls. "
+                    f"{_count(counts['agent_stops'])} ended without submission for other verified reasons. "
                     f"Stopped attempts left {residual} residual patches."
                 )
             else:

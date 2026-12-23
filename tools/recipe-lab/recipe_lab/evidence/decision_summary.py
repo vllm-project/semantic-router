@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import (
+    RECEIPT_STOPS,
     UNDELIVERED_STOPS,
     check,
     component,
@@ -49,10 +50,21 @@ def requests_and_terminal(row, task):
         "not_run_no_submission",
         "not_run_residual_patch",
     ):
+        stop_matches = result["termination"] in UNDELIVERED_STOPS
+        if "terminal_class" in outcome:
+            end = parse(pinned_episode_file(row, task, "execution-end.json"))
+            proof = pinned_episode_file(row, task, "unsubmitted.json")
+            stop_matches = (
+                result.get("submitted") is False
+                and result["termination"] in RECEIPT_STOPS
+                and digest(proof) == end["unsubmitted_proof_sha256"]
+                and parse(proof)["classification"] == outcome["terminal_class"]
+            )
         agrees = (
             grade is None
             and outcome["correct"] is False
-            and result["termination"] in UNDELIVERED_STOPS
+            and result.get("submitted", False) is False
+            and stop_matches
         )
     elif row.get("format") == "routed":
         # The independent score is bound to the result hash, not embedded in it.
@@ -92,6 +104,8 @@ def requests_and_terminal(row, task):
         "reasoning_tokens": token_count(details, "reasoning_tokens"),
         "upstream_request_limits": None,
     }
+    if "terminal_class" in outcome:
+        terminal["terminal_class"] = outcome["terminal_class"]
     return dispatch, response, terminal
 
 

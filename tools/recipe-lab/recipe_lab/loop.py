@@ -21,7 +21,6 @@ from recipe_lab.actions.window_action import space_mapping
 from recipe_lab.core.loop_evidence import (
     AGENT_BUDGET_STOPS,
     HTTP_OK,
-    VALIDATION_STOP,
     FrozenSplitMismatchError,
     InvalidExecutionError,
     check,
@@ -120,21 +119,29 @@ class Ledger:
         raise ValueError(f"unknown measurement: {ident}")
 
 
+def _terminal_source(path):
+    # Source names belong to the producer. Even a file named frozen.json
+    # is opaque under the episode's proof directory.
+    return path.parent.name == "proof" and path.parent.parent.name == "main"
+
+
 def verify_evidence(row):
     """Check hashes, frozen allocation and recorded runtime evidence."""
     # Check the original allocation before inspecting or returning case outcomes.
     for name, expected in row["evidence"].items():
         path = Path(name)
-        if path.name == "frozen.json":
+        if path.name == "frozen.json" and not _terminal_source(path):
             raw = path.read_bytes()
             check(digest(raw) == expected, f"evidence changed: {path}")
             packet_split(json.loads(raw), row["split"])
     for name, expected in row["evidence"].items():
         path = Path(name)
-        if path.name == "frozen.json":
+        if path.name == "frozen.json" and not _terminal_source(path):
             continue
         raw = path.read_bytes()
         check(digest(raw) == expected, f"evidence changed: {path}")
+        if _terminal_source(path):
+            continue
         if path.name == "result.json" and path.parent.name == "main":
             result = json.loads(raw)
             case = path.parents[2].name
@@ -274,7 +281,7 @@ def delivery_summary(cases):
         "posthoc_graded": len(reviewed),
         "posthoc_passes": sum(score["correct"] for score in reviewed),
     }
-    agent_stops = stops.count(VALIDATION_STOP)
+    agent_stops = len(stops) - counts["budget_stops"]
     if agent_stops:
         counts["agent_stops"] = agent_stops
     return counts

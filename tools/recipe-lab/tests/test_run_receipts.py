@@ -4,8 +4,13 @@ import json
 
 import pytest
 from recipe_lab import loop
-from recipe_lab.core.loop_evidence import digest
-from recipe_lab.evidence import execution_usage, replay_export, schedule
+from recipe_lab.core.loop_evidence import digest, submission_fields
+from recipe_lab.evidence import (
+    decision_summary,
+    execution_usage,
+    replay_export,
+    schedule,
+)
 from recipe_lab.evidence.run_receipts import read_bundle
 from recipe_lab.search import baselines, objectives, search_protocol
 
@@ -360,6 +365,155 @@ def test_budget_stop_and_unknown_usage_are_not_an_invented_grade_or_zero(tmp_pat
     assert (
         row["execution_usage"]["by_model"]["strong"]["output_tokens"]["total"] is None
     )
+
+
+def stopped_bundle(root, *, routed=True, native=False, reason="interrupted", **change):
+    bundle(root, routed=routed, stopped=True)
+    folder = root / "runs/one/trial/main"
+    source = put(folder / "proof/observation.json", {"state": "aborted"})
+    result = json.loads((folder / "result.json").read_bytes())
+    result["termination"] = reason
+    if native:
+        result["native_evidence_sha256"] = put(
+            folder / "native-evidence.json", {"original/stop": source}
+        )
+    fingerprint = put(folder / "result.json", result)
+    proof = {
+        "termination": reason,
+        "submitted": False,
+        "origin": "client",
+        "result": "unresolved",
+        "classification": "work_limit_reached",
+        "proof": {"observation.json": source},
+        **({} if native else {"result_sha256": fingerprint}),
+        **change,
+    }
+    put(
+        folder / "execution-end.json",
+        {
+            "submitted": False,
+            "termination": reason,
+            "classification": "work_limit_reached",
+            "result_sha256": fingerprint,
+            "unsubmitted_proof_sha256": put(folder / "unsubmitted.json", proof),
+            **({"native_status_sha256": source} if native else {}),
+        },
+    )
+    return folder
+
+
+@pytest.mark.parametrize("fmt", ["endpoint", "routed"])
+@pytest.mark.parametrize("native", [True, False])
+def test_verified_stop_is_a_loss_and_preserves_runner_reason(tmp_path, fmt, native):
+    folder = stopped_bundle(tmp_path, routed=fmt == "routed", native=native)
+    row = record(tmp_path, fmt)
+    case = row["cases"]["one"]
+    assert submission_fields(case) == {"submitted": False}
+    assert case["correct"] is False and case["passed"] is None
+    assert case["terminal_class"] == "work_limit_reached"
+    assert case["termination"] == "interrupted"
+    assert loop.delivery_summary(row["cases"])["budget_stops"] == 0
+    if fmt == "routed":
+        _, _, terminal = decision_summary.requests_and_terminal(row, "one")
+        assert terminal["terminal_class"] == case["terminal_class"]
+    loop.verify_evidence(row)
+    put(folder / "proof/observation.json", {"state": "changed"})
+    with pytest.raises(ValueError, match="evidence changed"):
+        loop.verify_evidence(row)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"result_sha256": "9" * 64},
+        {"submitted": True},
+        {"result": "resolved"},
+        {"origin": "infrastructure"},
+        {"termination": "completed"},
+        {"classification": "another_reason"},
+        {"proof": {}},
+        {"proof": {"../result.json": "9" * 64}},
+        {"proof": {"observation.json": "9" * 64}},
+    ],
+)
+def test_stop_proof_must_match_and_be_bound_to_the_result(tmp_path, change):
+    stopped_bundle(tmp_path, **change)
+    with pytest.raises(ValueError):
+        record(tmp_path, "routed")
+
+
+@pytest.mark.parametrize(
+    "file, change",
+    [
+        ("unsubmitted.json", None),
+        ("native-evidence.json", {"foreign": "9" * 64}),
+        ("execution-end.json", {"status": "runner_error"}),
+        ("execution-end.json", {"submitted": 0}),
+        ("execution-end.json", {"result_sha256": "0" * 64}),
+        ("execution-end.json", {"termination": "timeout"}),
+        ("execution-end.json", {"unsubmitted_proof_sha256": "0" * 64}),
+        ("execution-end.json", {"native_status_sha256": "0" * 64}),
+        ("grade/score.json", {"correct": False}),
+    ],
+)
+def test_ambiguous_stops_stay_out_of_scoring(tmp_path, file, change):
+    path = stopped_bundle(tmp_path, native=True) / file
+    if change is None:
+        path.unlink()
+    else:
+        data = json.loads(path.read_bytes()) if path.exists() else {}
+        put(path, {**data, **change})
+    with pytest.raises(ValueError):
+        record(tmp_path, "routed")
+
+
+def test_proof_sources_are_opaque_even_with_reserved_filenames(tmp_path):
+    pins = {
+        name: digest(b"opaque")
+        for name in ("frozen.json", "protocol.json", "requests.jsonl")
+    }
+    folder = stopped_bundle(tmp_path, proof=pins)
+    for name in pins:
+        put(folder / "proof" / name, b"opaque")
+    row = record(tmp_path, "routed")
+    loop.verify_evidence(row)
+    (folder / "proof/frozen.json").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="evidence changed"):
+        loop.verify_evidence(row)
+
+
+def test_stop_readback_rechecks_the_pinned_classification(tmp_path):
+    folder = stopped_bundle(tmp_path, reason="stopped")
+    row = record(tmp_path, "routed")
+    put(folder / "unsubmitted.json", {"classification": "other"})
+    with pytest.raises(ValueError, match="changed unsubmitted"):
+        decision_summary.requests_and_terminal(row, "one")
+
+
+@pytest.mark.parametrize(
+    "reason", ["completed", "runner_error", "model_endpoint_error", "unknown"]
+)
+def test_non_delivery_proof_cannot_override_an_invalid_reason(tmp_path, reason):
+    stopped_bundle(tmp_path, reason=reason)
+    with pytest.raises(ValueError):
+        record(tmp_path, "routed")
+
+
+def test_empty_grade_fields_do_not_establish_submission():
+    assert (
+        submission_fields(
+            {"correct": False, "passed": None, "total": None, "failed": []}
+        )
+        == {}
+    )
+
+
+def test_grade_cannot_override_an_explicit_non_submission(tmp_path):
+    bundle(tmp_path)
+    folder = tmp_path / "runs/one/trial/main"
+    put(folder / "execution-end.json", {"submitted": False})
+    with pytest.raises(ValueError, match="conflicting submission"):
+        record(tmp_path)
 
 
 def test_provider_cancel_needs_matching_client_and_server(tmp_path):
