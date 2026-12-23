@@ -75,6 +75,62 @@ func TestLooperStreamNamesTheLogicalSelectedModel(t *testing.T) {
 	})
 }
 
+func TestLooperSameFormatChatPreservesProviderFrames(t *testing.T) {
+	router, ctx, model := looperSameFormatChatTestContext(t)
+	streamed := bytes.ReplaceAll(
+		extProcStreamFixture(llmprotocol.OpenAIChatV1),
+		[]byte(`"model":"source-model"`),
+		[]byte(`"created":1700000001,"model":"source-model"`),
+	)
+	if mutation := router.handleSemanticStreamingResponseBody(streamed, true, ctx).
+		GetResponseBody().GetResponse().GetBodyMutation(); mutation != nil {
+		streamed = mutation.GetBody()
+	}
+	if !bytes.Contains(streamed, []byte(`"created":1700000001`)) {
+		t.Fatalf("same-format Looper Chat stream dropped provider creation time:\n%s", streamed)
+	}
+	if !bytes.Contains(streamed, []byte(model)) || bytes.Contains(streamed, []byte("source-model")) {
+		t.Fatalf("same-format Looper Chat stream does not name only logical model %q:\n%s", model, streamed)
+	}
+}
+
+func TestLooperSameFormatChatHoldsToolArgumentsUntilFinish(t *testing.T) {
+	router, ctx, model := looperSameFormatChatTestContext(t)
+	first := []byte("data: {\"id\":\"response_1\",\"object\":\"chat.completion.chunk\",\"created\":1700000001,\"model\":\"source-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"city\\\":\"}}]},\"finish_reason\":null}]}\n\n")
+	firstResponse := router.handleSemanticStreamingResponseBody(first, false, ctx)
+	if body := firstResponse.GetResponseBody().GetResponse().GetBodyMutation().GetBody(); len(body) != 0 {
+		t.Fatalf("same-format Looper Chat exposed unfinished tool arguments:\n%s", body)
+	}
+
+	last := []byte("data: {\"id\":\"response_1\",\"object\":\"chat.completion.chunk\",\"created\":1700000001,\"model\":\"source-model\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"Paris\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+	lastResponse := router.handleSemanticStreamingResponseBody(last, true, ctx)
+	body := lastResponse.GetResponseBody().GetResponse().GetBodyMutation().GetBody()
+	for _, want := range [][]byte{[]byte(model), []byte(`"created":1700000001`), []byte(`{\"city\":`), []byte(`\"Paris\"}`)} {
+		if !bytes.Contains(body, want) {
+			t.Fatalf("completed same-format Looper Chat tool stream missing %q:\n%s", want, body)
+		}
+	}
+	if bytes.Contains(body, []byte("source-model")) {
+		t.Fatalf("completed same-format Looper Chat stream exposed provider model:\n%s", body)
+	}
+}
+
+func looperSameFormatChatTestContext(t *testing.T) (*OpenAIRouter, *RequestContext, string) {
+	t.Helper()
+	router, model := routingTestRouterForFormat(llmprotocol.OpenAIChatV1)
+	request := testNeutralRequest(model, "hello")
+	request.Stream = true
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, request)
+	ctx.ExpectStreamingResponse = true
+	if _, err := router.prepareProviderDispatch(request, model, "", false, ctx); err != nil {
+		t.Fatal(err)
+	}
+	ctx.LooperStreamingActive = true
+	ctx.LooperTargetModel = model
+	ctx.RequestModel = model
+	return router, ctx, model
+}
+
 func assertNamesOnlyBackendModel(t *testing.T, path string, body []byte) {
 	t.Helper()
 	if !bytes.Contains(body, []byte("source-model")) || bytes.Contains(body, []byte("provider-model")) || bytes.Contains(body, []byte("target-")) {
