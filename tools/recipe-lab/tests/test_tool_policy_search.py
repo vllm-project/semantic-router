@@ -569,17 +569,19 @@ class PolicyTest(unittest.TestCase):
         doc["global"]["router"]["allow_request_extension_fields"] = ["client_data"]
         self.config.write_text(yaml.safe_dump(doc), encoding="utf-8")
         calls = [
-            ("work", "worker", "b", 1),
-            ("compact", "worker", "a", 1),
-            ("compact", "worker", "a", 2),
-            ("recover", "premium", "c", 1),
-            ("recover", "premium", "c", 2),
-            ("work", "worker", "b", 2),
+            ("work", "worker", "b", 1, None),
+            ("compact", "worker", "a", 1, "compaction"),
+            ("compact", "worker", "a", 2, "compaction"),
+            ("recover", "premium", "c", 1, "recovery"),
+            ("recover", "premium", "c", 2, "recovery"),
+            ("finish", "premium", "d", 1, "finalization"),
+            ("finish", "premium", "d", 2, "finalization"),
+            ("work", "worker", "b", 2, None),
         ]
         p = packet(len(calls))
         entries = []
         for i, row in enumerate(p["requests"]):
-            decision, model, session, sequence = calls[i]
+            decision, model, session, sequence, purpose = calls[i]
             trace = {
                 "version": 1,
                 "active": False,
@@ -601,14 +603,10 @@ class PolicyTest(unittest.TestCase):
                 "messages": [{"role": "user", "content": "same text"}],
                 "client_data": {"opaque": "private payload"},
             }
-            if i == 1:
-                trace["request_class_header"] = "compaction"
-            if i == 2:
-                body["metadata"] = {"request_purpose": "compaction"}
-            if i == 3:
-                trace["request_class_header"] = "recovery"
-            if i == 4:
-                body["metadata"] = {"request_purpose": "recovery"}
+            if purpose and sequence == 1:
+                trace["request_class_header"] = purpose
+            elif purpose:
+                body["metadata"] = {"request_purpose": purpose}
             entries.append({"request_id": row["request_id"], "request": body})
 
         def run():
@@ -629,7 +627,7 @@ class PolicyTest(unittest.TestCase):
         proof = run()
         self.assertNotIn("private payload", json.dumps(proof))
         for route in proof["tool_policy_replay"]["routes"].values():
-            self.assertEqual(route["strong_calls"], 2)
+            self.assertEqual(route["strong_calls"], 4)
             self.assertEqual(route["returns"], 0)
         entries[1]["request_class_header"] = "main"
         with self.assertRaisesRegex(ValueError, "class header mismatch"):
@@ -641,10 +639,10 @@ class PolicyTest(unittest.TestCase):
             decision.pop("tool_turn_hold", None)
         self.config.write_text(yaml.safe_dump(doc), encoding="utf-8")
         for i, row in enumerate(p["requests"]):
-            row.pop("tool_window")
+            hint = row.pop("tool_window").get("request_class_header")
             entries[i].update(session="one", sequence=i + 1)
-        entries[1]["request_class_header"] = "compaction"
-        entries[3]["request_class_header"] = "recovery"
+            if hint:
+                entries[i]["request_class_header"] = hint
         run()
         entries[0]["request"]["unlisted"] = True
         with self.assertRaisesRegex(ValueError, "native tool replay"):

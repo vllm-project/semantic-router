@@ -95,14 +95,12 @@ same recipe and public session. They neither inherit a main task's hold nor
 advance its step counter. A later main call still needs the expected history
 prefix to continue its hold.
 
-### Reserve a final review
+### Route a final review
 
-Callers that track a step limit or deadline can reserve time for checking
-completed work. Explicitly mark that request with `X-Request-Purpose: finalization`
-or `metadata.request_purpose` set to `finalization` and match it with an agent
-rule using `request_classes: [finalization]`. The router never infers this
-class from the conversation, submits work or treats the hint as a receipt.
-The caller enforces its remaining budget and confirms delivery.
+To match `request_classes: [finalization]`, a client must explicitly send
+`X-Request-Purpose: finalization` or set `metadata.request_purpose` to
+`finalization` with the routing input above. This hint selects a route.
+It conveys no permission to submit work and provides no delivery receipt.
 
 ### Give a correction one stronger response
 

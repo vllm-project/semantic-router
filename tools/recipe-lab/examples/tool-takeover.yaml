@@ -88,7 +88,7 @@ recipes:
         priority: 400
         rules: {type: agent, name: recovery}
         modelRefs: [{model: premium}]
-      # Review a checkpoint without consuming the main task's hold.
+      # Route explicitly marked finalization requests outside the main hold.
       - name: finish
         priority: 375
         rules: {type: agent, name: finalization}

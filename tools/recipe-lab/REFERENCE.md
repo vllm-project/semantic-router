@@ -713,55 +713,13 @@ triggers include repeated tool results or replies, timeouts and failures.
 Use individual leaves or flat AND or OR rules. The replay evaluates the target
 recipe in an isolated local process. It never calls a backend.
 
-[One recipe for work, compaction and recovery](examples/tool-takeover.yaml)
-routes a corrective request to the stronger model with tools available. The
-next ordinary request follows the existing work rules. See the
-[agent signal](../../website/docs/tutorials/signal/heuristic/agent.md) for
-explicit hints and the narrow fallback for unmarked recovery requests.
-
-Callers that own the individual turns can use
-[`run_turns`](recipe_lab/run/turn_control.py). Supply a callback that accepts
-one `Turn`, enforces its timeout and returns `Feedback`. Leave the request
-class unset for ordinary work. Pass a nonempty class via the configured
-purpose header or metadata key on that request only.
-
-| Confirmed client event | Action for a fresh `recovery` request |
-| --- | --- |
-| `repeated_text` | `replan` with a different approach |
-| `truncated_tool_arguments` | `split_tool` into smaller actions after discarding the partial arguments |
-| `reasoning_without_answer` | `answer_now` within the remaining time |
-
-Supply `retry_safe=True` only after closing the stream and confirming no tool
-dispatch, partial delivery or external effect. A cancellation, timeout or
-length finish alone cannot establish these events. The caller must construct
-the changed request, never splice streams or execute incomplete arguments.
-`recovery_limit` bounds extra requests across the entire task (default one).
-Return `continue` for ordinary progress and `submitted` only on receipt.
-Other events stop the loop. A proxy or opaque subprocess cannot opt in on
-the client's behalf.
-
-To hold time for finishing, reserve at least two turns. Set `reserve_seconds`
-to include checks and explicit delivery within the caller's deadline.
-Both reserves default to zero. For example, a caller with a 100-turn,
-15-minute budget can invoke the following policy.
-
-```python
-from recipe_lab.run.turn_control import run_turns
-
-status = run_turns(execute, steps=100, seconds=900, recovery_limit=1,
-                   reserve_steps=2, reserve_seconds=60)
-```
-
-The work timeout excludes the reserve. Reaching either boundary preempts
-work and pending recovery. Provide an opaque `verified_checkpoint` on
-`Feedback("continue", ...)` only for a complete version the caller can
-retrieve and check. The client receives that last identifier on `verify`.
-Recheck the exact version and return `Feedback("ready", verified_checkpoint=key)`
-to permit a `finalize` callback. Both use the explicit `finalization` class.
-The callback still controls authorization and delivery. No checkpoint is
-automatically restored or sent. Timeouts and unsafe failures stop the loop.
-No verified version returns `unverified`. Progress without a delivery receipt
-at the last handoff returns `unconfirmed`.
+[The tool takeover recipe](examples/tool-takeover.yaml) routes marked
+compaction requests to the worker and recovery or finalization requests
+to the stronger model. Each class has its own routing window. Replay
+preserves the caller's header or metadata and checks the selected route.
+A class hint alone cannot establish task submission. See the
+[agent signal](../../website/docs/tutorials/signal/heuristic/agent.md)
+for supported hints and the fallback for unmarked recovery requests.
 
 The example gives a schema-invalid call one corrective response without
 opening a hold. A new test failure can open a short hold. A successful
