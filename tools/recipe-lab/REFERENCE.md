@@ -727,6 +727,12 @@ unexplained nonzero return is insufficient to open the hard lane. The
 count for `invalid_tool_call` is local to the latest batch, so raising
 its threshold requires more invalid calls in that batch.
 
+For repeated work the example tracks revisits with unchanged results and
+cycles of multiple operations with varying feedback. Both are advisory.
+The threshold edits move both ends of an equality predicate together.
+Search the trigger, its count and the repeat decision's hold independently.
+Calibrate on ordinary exploration and legitimate polling as well as stalls.
+
 Tool edits preserve higher-priority branches bound to a single agent signal
 matching `compaction`, `auxiliary` or `recovery`. They may bind either static
 model and optionally disable tool definitions while preserving tool history.

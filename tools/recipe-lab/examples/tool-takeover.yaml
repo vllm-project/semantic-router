@@ -52,6 +52,12 @@ recipes:
         - name: resumed
           feature: {type: count, source: {type: resumed_tool_repeat}}
           predicate: {gte: 2}
+        - name: revisit
+          feature: {type: count, source: {type: tool_revisit_run}}
+          predicate: {gte: 2, lte: 2}
+        - name: cycling
+          feature: {type: count, source: {type: tool_operation_cycle}}
+          predicate: {gte: 3, lte: 3}
         - name: sweep
           feature: {type: count, source: {type: tool_argument_sweep}}
           # One crossing after three changes, even if a candidate removes the hold.
@@ -113,6 +119,8 @@ recipes:
           conditions:
             - {type: conversation, name: repeated}
             - {type: conversation, name: resumed}
+            - {type: conversation, name: revisit}
+            - {type: conversation, name: cycling}
         modelRefs: [{model: premium}]
         tool_turn_hold: {steps: 1, exit: repair}
       - name: sweep

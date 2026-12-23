@@ -26,6 +26,7 @@ type ToolProgress struct {
 	ToolArgumentSweep   int  `json:"tool_argument_sweep,omitempty"`
 	ToolFeedbackPlateau int  `json:"tool_feedback_plateau,omitempty"`
 	ToolResultCycle     int  `json:"tool_result_cycle,omitempty"`
+	ToolOperationCycle  int  `json:"tool_operation_cycle,omitempty"`
 	ToolRevisitRun      int  `json:"tool_revisit_run,omitempty"`
 	RepeatedReplies     int  `json:"repeated_replies"`
 	NewTestFailures     int  `json:"new_test_failures"`
@@ -44,7 +45,7 @@ func readsToolProgress(source string) bool {
 	switch source {
 	case "repeated_tool_result", "resumed_tool_repeat", "repeated_assistant_reply", "tool_failure_event", "unresolved_test_failure", "recent_tool_error", "tool_evidence_incomplete",
 		"completed_tool_call", "tool_failure_candidate", "tool_repair_failure", "tool_failure_recurred", "tool_failure_recovered",
-		"tool_failure_review", "tool_timeout", "tool_argument_sweep", "tool_feedback_plateau", "tool_result_cycle", "tool_revisit_run":
+		"tool_failure_review", "tool_timeout", "tool_argument_sweep", "tool_feedback_plateau", "tool_result_cycle", "tool_revisit_run", "tool_operation_cycle":
 		return true
 	}
 	return false

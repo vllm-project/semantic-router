@@ -12,6 +12,7 @@ PATTERNS = (
     "tool_feedback_plateau",
     "tool_result_cycle",
     "tool_revisit_run",
+    "tool_operation_cycle",
 )
 REPEATS = (
     "repeated_tool_result",

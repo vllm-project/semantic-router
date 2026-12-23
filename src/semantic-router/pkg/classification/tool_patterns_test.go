@@ -160,3 +160,73 @@ func TestPlateauAcrossIdenticalInstructionsNeedsFreshCorroboration(t *testing.T)
 		}
 	}
 }
+
+func TestOperationCycleSeparatesFeedbackFromActions(t *testing.T) {
+	var checks llmprotocol.Request
+	for i, op := range []string{"check", "verify", "check", "verify"} {
+		id := strconv.Itoa(i)
+		got := progressRun(&checks, id, op, "1 passed in 0."+id+"s").Progress()
+		if i == 3 && got.ToolOperationCycle != 1 {
+			t.Fatalf("repeated verification with unchanged status: %+v", got)
+		}
+	}
+	for _, sequence := range []string{"ABCABCAB", "ABABAB", "ABACABAC"} {
+		var req llmprotocol.Request
+		for i, op := range sequence {
+			id := strconv.Itoa(i)
+			got := progressRun(&req, id, string(op), "sample-"+id).Progress()
+			if got.ToolResultCycle != 0 || got.ToolRevisitRun != 0 {
+				t.Fatalf("varying feedback matched a stable result: %+v", got)
+			}
+			if i == len(sequence)-1 && got.ToolOperationCycle == 0 {
+				t.Fatalf("missed %s: %+v", sequence, got)
+			}
+		}
+		if p := progressRun(&req, "new", "new", "sample").Progress(); p.ToolOperationCycle != 0 {
+			t.Fatalf("new operation inherited a cycle: %+v", p)
+		}
+	}
+	for _, mode := range []string{"stable", "verify", "recovery", "new instruction", "parallel", "incomplete", "poll", "partial cycle"} {
+		var req llmprotocol.Request
+		for i, op := range []string{"read", "inspect", "read", "inspect"} {
+			output := "snapshot-" + strconv.Itoa(i)
+			switch mode {
+			case "stable":
+				output = op
+			case "verify":
+				if i == 2 {
+					output = "1 passed in 0.1s"
+				}
+			case "recovery":
+				id := strconv.Itoa(i)
+				switch i {
+				case 0:
+					output = "Exit code: 1\nOutput:\nfailed"
+				case 2:
+					output = "Exit code: 0\nOutput:\ndone"
+				}
+				req.Messages = append(req.Messages, evidenceCall(id, "shell", `{"cmd":"`+op+`"}`), evidenceResult(id, output))
+				continue
+			case "poll":
+				op = "read"
+			case "partial cycle":
+				if i == 0 {
+					continue
+				}
+			}
+			progressRun(&req, strconv.Itoa(i), op, output)
+		}
+		m := req.Messages
+		switch mode {
+		case "new instruction":
+			req.Messages = slices.Insert(m, 4, llmprotocol.Message{Role: llmprotocol.RoleUser})
+		case "parallel":
+			m[1], m[2] = m[2], m[1]
+		case "incomplete":
+			req.Messages = m[:len(m)-1]
+		}
+		if p := RequestToolEvidence(&req)().Progress(); p.ToolOperationCycle != 0 {
+			t.Fatalf("%s: %+v", mode, p)
+		}
+	}
+}

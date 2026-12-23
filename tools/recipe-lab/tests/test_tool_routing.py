@@ -68,6 +68,18 @@ def replay(config, cases):
     os.environ.get("RECIPE_LAB_TOOL_REPLAY_BIN"), "native replay not built"
 )
 class ToolRoutingTest(unittest.TestCase):
+    def test_operation_cycle_in_example(self):
+        config = yaml.safe_load(
+            (Path(__file__).parents[1] / "examples/tool-takeover.yaml").read_bytes()
+        )
+        cycle = [(key, f"observation {i}") for i, key in enumerate("abababab")]
+        ordinary = [(key, "observed") for key in "abcadef"]
+        rows = replay(config, [cycle, ordinary])
+        self.assertEqual(
+            [r["decision"] for r in rows],
+            ["work"] * 5 + ["repeat", "repeat", "work"] + ["work"] * 7,
+        )
+
     def test_correction_progress_and_blocked_results(self):
         config = yaml.safe_load(
             (Path(__file__).parents[1] / "examples/tool-takeover.yaml").read_bytes()

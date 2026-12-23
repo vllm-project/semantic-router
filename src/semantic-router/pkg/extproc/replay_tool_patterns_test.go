@@ -107,3 +107,13 @@ func TestReplayToolPatternsConsumeOnlyCurrentRun(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayOperationCycleWaitsForTwoCopiesAndConsumesOnce(t *testing.T) {
+	step := patternReplay(t, "tool_operation_cycle", 0)
+	for i, op := range []string{"a", "b", "a", "b", "a", "b", "a", "c", "a", "c"} {
+		d := step(op, "sample-"+strconv.Itoa(i))
+		if (d.Action == "open") != (i == 3 || i == 9) {
+			t.Fatalf("step %d: %+v", i, d)
+		}
+	}
+}

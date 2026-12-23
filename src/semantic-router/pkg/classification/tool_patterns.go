@@ -22,7 +22,14 @@ func (p *ToolProgress) projectPatterns(calls []*completedCall) {
 			break
 		}
 	}
-	p.ToolResultCycle = resultCycle(calls)
+	p.ToolResultCycle = repeatedCycle(calls, false)
+	// A recovery starts a fresh observation. Repeating an already
+	// successful check is not itself a transition.
+	start := len(calls)
+	for start > 0 && !calls[start-1].recovered {
+		start--
+	}
+	p.ToolOperationCycle = repeatedCycle(calls[start:], true)
 	p.ToolRevisitRun = toolRevisitRun(calls)
 	for i := len(calls) - 1; i > 0; i-- {
 		if !plateauPair(calls[i-1], calls[i]) {
@@ -43,7 +50,7 @@ func toolRevisitRun(calls []*completedCall) int {
 	last := make(map[[sha256.Size]byte][sha256.Size]byte)
 	run := 0
 	for i, item := range calls {
-		if item.recovered || item.view.Outcome == "verified" || item.view.Outcome == "partial_verification" {
+		if madeToolProgress(item) {
 			clear(last)
 			run = 0
 			continue
@@ -62,17 +69,33 @@ func toolRevisitRun(calls []*completedCall) int {
 	return run
 }
 
+func madeToolProgress(item *completedCall) bool {
+	return item.recovered || item.view.Outcome == "verified" || item.view.Outcome == "partial_verification"
+}
+
 // Count one at the second complete copy of a non-constant sequence, then
 // one per additional matching step. A single revisit (A B A) is not a cycle.
-func resultCycle(calls []*completedCall) int {
+// The operation variant needs at least one changed result so an identical
+// cycle cannot independently trigger both sources.
+func repeatedCycle(calls []*completedCall, operations bool) int {
 	n := len(calls)
 	for period := 2; period <= n/2; period++ {
 		i, distinct := n-1, false
-		for i >= period && calls[i].resultKey == calls[i-period].resultKey {
+		changed := false
+		for i >= period {
+			a, b := calls[i], calls[i-period]
+			if operations {
+				if a.operation != b.operation || !sameToolStatus(a, b) || a.view.Outcome != b.view.Outcome || a.failed != b.failed {
+					break
+				}
+			} else if a.resultKey != b.resultKey {
+				break
+			}
+			changed = changed || a.resultKey != b.resultKey
 			distinct = distinct || calls[i].operation != calls[n-1].operation
 			i--
 		}
-		if matched := n - 1 - i; distinct && matched >= period {
+		if matched := n - 1 - i; distinct && matched >= period && (!operations || changed) {
 			return matched - period + 1
 		}
 	}
@@ -80,9 +103,7 @@ func resultCycle(calls []*completedCall) int {
 }
 
 func plateauPair(a, b *completedCall) bool {
-	if !sameToolStatus(a, b) || a.recovered || b.recovered || a.failed != b.failed ||
-		a.view.Outcome == "verified" || b.view.Outcome == "verified" ||
-		a.view.Outcome == "partial_verification" || b.view.Outcome == "partial_verification" {
+	if !sameToolStatus(a, b) || madeToolProgress(a) || madeToolProgress(b) || a.failed != b.failed {
 		return false
 	}
 	if a.outputKey == b.outputKey {
