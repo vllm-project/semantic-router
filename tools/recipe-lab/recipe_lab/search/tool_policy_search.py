@@ -321,9 +321,13 @@ def project(
                 candidate, sha, routes, rows, limits, base, strong, fast, interventions
             )
             ids.append(payload["class_id"])
+            numeric = (
+                name != generation.ACTION
+                or payload["representative"] != generation.INHERIT
+            )
             classes.append(
                 {
-                    **make_class({**payload, "ordered": ordered}),
+                    **make_class({**payload, "ordered": ordered and numeric}),
                     **payload,
                     "untried": True,
                 }

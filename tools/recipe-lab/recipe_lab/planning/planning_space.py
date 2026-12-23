@@ -572,8 +572,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
                     {
                         k: v
                         for k, v in p.get("configuration", {}).items()
-                        if k in {"default_max_tokens", *generation.FIELDS}
-                        and type(v) is int
+                        if k in generation.FIELDS and type(v) is int
                     }
                     for p in plugins
                     if p.get("type") == "request_params"
@@ -1086,7 +1085,9 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             candidate["predicate_scope"] = "conversation_condition"
             candidates.append((state, changed, edit, candidate))
     elif space.get("action") == generation.ACTION:
-        for proposal in generation.proposals(doc, public_model, base_sha):
+        for proposal in generation.proposals(
+            doc, public_model, base_sha, search=space.get("generation_search")
+        ):
             if proposal["space"] == space:
                 value = proposal["value"]
                 changed, edit = generation.apply(doc, space, value, **args)

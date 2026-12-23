@@ -220,7 +220,16 @@ def _materialize(doc, action, raw, value, *, base_sha, public):
 
 def _generation_entries(doc, public, base_sha, spaces, frozen):
     allowed = [space_mapping(raw) for raw in spaces] if frozen else None
-    for item in generation.proposals(doc, public, base_sha):
+    searches = [None] if allowed is None else []
+    for space in allowed or []:
+        search = space.get("generation_search")
+        if space.get("action") == generation.ACTION and search not in searches:
+            searches.append(search)
+    for item in (
+        p
+        for options in searches
+        for p in generation.proposals(doc, public, base_sha, search=options)
+    ):
         space, value = item["space"], item["value"]
         if allowed is None or space in allowed:
             yield (

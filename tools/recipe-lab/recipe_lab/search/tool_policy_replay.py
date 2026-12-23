@@ -49,10 +49,19 @@ def inventory(doc, public, strong, fast, base, *, search=None):
         "unsupported global routing policy",
     )
     _ingress(doc)
+    limits = (search or {}).get("generation")
+    if limits is not None:
+        recipe = require_isolated(doc, public)
+        editable = tool_policy.validate(recipe, strong, fast)
+        fixed = {d["name"] for d in recipe["decisions"]} - {d["name"] for d in editable}
+        check(
+            fixed.isdisjoint(generation.normalize(limits)["decisions"]),
+            "fixed side decisions cannot be targeted by generation search",
+        )
     result = {}
     for proposal in chain(
         tool_policy.proposals(doc, public, strong, fast, base, search=search),
-        generation.proposals(doc, public, base),
+        generation.proposals(doc, public, base, search=limits),
     ):
         child, edit = native_action.apply(
             doc,
@@ -98,7 +107,22 @@ def _isolated(recipe, public, strong, fast, ingress):
     }
 
 
-def _send(pipe, prefixes, rows, public, window):
+def _send(pipe, prefixes, rows, public, window, *, collect_limits=False):
+    def write(row, payload):
+        if collect_limits:
+            observed = row.setdefault("generation", {})
+            check(isinstance(observed, dict), "invalid generation evidence")
+            observed["caller"] = (
+                generation.caller_limits(payload["request"])
+                if payload["protocol"] == "openai"
+                else {}
+            )
+        pipe.write(json.dumps(payload, ensure_ascii=False).encode() + b"\n")
+
+    return visit_prefixes(prefixes, rows, public, window, write)
+
+
+def visit_prefixes(prefixes, rows, public, window, visit):
     """Consume raw requests once in dispatch order, without copying them to disk."""
     lookup = {request_key(row): row for row in rows}
     ordered = []
@@ -157,7 +181,7 @@ def _send(pipe, prefixes, rows, public, window):
                 hint = item.get("request_class_header", "")
             if hint:
                 payload["request_class_header"] = hint
-            pipe.write(json.dumps(payload, ensure_ascii=False).encode() + b"\n")
+            visit(row, payload)
             ordered.append((row, sid, trace))
     check(ordered and not lookup, "incomplete development prefix packet")
     return ordered, manifest.hexdigest()
@@ -295,8 +319,17 @@ def replay(
     configs = {base: recipe, **{k: c["recipe"] for k, c in candidates.items()}}
     helper = Path(replay_bin).resolve(strict=True)
     routes, manifest = route_vectors(
-        configs, rows, prefixes, helper, public, strong, fast, _ingress(doc)
+        configs,
+        rows,
+        prefixes,
+        helper,
+        public,
+        strong,
+        fast,
+        _ingress(doc),
+        collect_limits=bool((options or {}).get("generation")),
     )
+    packet["requests"] = rows
     packet["router_config_sha256"] = base
     proof = {
         "schema": SCHEMA,
@@ -316,7 +349,17 @@ def replay(
 
 
 def route_vectors(
-    configs, rows, prefixes, helper, public, strong, fast, ingress, *, behavior=False
+    configs,
+    rows,
+    prefixes,
+    helper,
+    public,
+    strong,
+    fast,
+    ingress,
+    *,
+    behavior=False,
+    collect_limits=False,
 ):
     """Replay one ordered development packet. The observed policy must come first."""
     recipe = next(iter(configs.values()))
@@ -338,7 +381,14 @@ def route_vectors(
             try:
                 with process.stdin as pipe:
                     pipe.write(json.dumps(header).encode() + b"\n")
-                    ordered, manifest = _send(pipe, prefixes, rows, public, window)
+                    ordered, manifest = _send(
+                        pipe,
+                        prefixes,
+                        rows,
+                        public,
+                        window,
+                        collect_limits=collect_limits,
+                    )
             except BrokenPipeError as error:
                 raise ValueError(
                     "native tool replay rejected configuration or prefix"

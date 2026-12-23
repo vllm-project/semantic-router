@@ -535,7 +535,8 @@ def _edit_space_classes(
                     {
                         "class_id": class_id,
                         "family": family,
-                        "ordered": group["ordered"],
+                        "ordered": group["ordered"]
+                        and edit["after"] != generation.INHERIT,
                         "representative": edit["after"],
                         "editable": True,
                         "direction": "ambiguous",

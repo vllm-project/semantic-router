@@ -719,6 +719,14 @@ next ordinary request follows the existing work rules. See the
 [agent signal](../../website/docs/tutorials/signal/heuristic/agent.md) for
 explicit hints and the narrow fallback for unmarked recovery requests.
 
+The example gives a schema-invalid call one corrective response without
+opening a hold. A new test failure can open a short hold. A successful
+unrelated operation cannot clear an unresolved test. The fast guard
+requires an explicit failure batch with no repair candidate. A single
+unexplained nonzero return is insufficient to open the hard lane. The
+count for `invalid_tool_call` is local to the latest batch, so raising
+its threshold requires more invalid calls in that batch.
+
 Tool edits preserve higher-priority branches bound to a single agent signal
 matching `compaction`, `auxiliary` or `recovery`. They may bind either static
 model and optionally disable tool definitions while preserving tool history.
@@ -728,9 +736,12 @@ Other plugins, model-backed signals, dynamic selectors and nested guards
 remain unsupported. Replay measures possible delivery changes. A different
 dispatch cannot establish whether a correction or summary would succeed.
 
-**Tune a generation limit.** Place a single `request_params` plugin on each
-static decision whose budget the search may change. For example, a main
-decision served by a vLLM Chat backend with thinking budget support can use
+**Tune a generation limit.** [The tool takeover recipe](examples/tool-takeover.yaml)
+inherits the client's budgets. It adds no per-decision caps or provider
+deadline. Existing client, context-window and backend constraints still apply.
+To run a **separate** 4K thinking / 8K total experiment, place the following
+on the chosen static decisions of a copy and measure that copy independently.
+The backend must support vLLM Chat thinking budgets.
 
 ```yaml
 plugins:
@@ -741,12 +752,39 @@ plugins:
       default_max_tokens: 8192
 ```
 
-Use a separately measured development parent with the limits in place.
-The optional positive integer default fills an omitted output limit and stays
-fixed. Only the two explicitly set caps are editable. A step halves or doubles
-one cap, using the midpoint when the other cap would be crossed. No edits
-are added to unconfigured lanes. A decision and field form one ordered
-parameter. Joint routing and budget edits are excluded.
+The total includes reasoning. `max_tokens_limit` clamps an existing output
+bound. `default_max_tokens` fills a missing bound. Neither increases a
+smaller client limit. A provider's `total_timeout` separately bounds the
+whole stream, including useful work after the first token.
+
+To start from an unmodified parent, pass
+`--tool-search examples/generation-search.yaml` to `replay-tool-policies`.
+The optional `generation` section can coexist with `standby` and `structures`.
+It names the editable decisions and the only fields and values to consider.
+For example, to tune just the output cap on one decision, use
+
+```yaml
+generation:
+  decisions: [hard]
+  max_tokens_limit: [8192, 16384, 32768, inherit]
+  max_candidates: 4
+```
+
+Each field accepts up to eight distinct positive integers or `inherit`.
+For an absent field the search tries the listed integers in order. For a
+configured field it tries removal if allowed and the nearest valid lower
+and higher values. Removal drops that key and removes the plugin if empty.
+It restores the caller or backend policy for that field. Other keys remain
+in force. Each proposal changes one field on one decision. The search
+visits each site before its next alternative and caps the entire generation
+inventory at `max_candidates` (default 16, maximum 32), separate from
+`max_extra`. Neither joint routing edits nor combinations of caps are
+generated. Fixed side decisions and mixed plugins stay out of scope.
+Only decisions with vLLM backends can gain a new reasoning cap.
+
+Without this section the original search only adjusts explicitly set
+reasoning and output caps. It halves or doubles one bound and uses a
+midpoint when the other cap would be crossed. Defaults stay fixed.
 
 Replay records the served limits in `cost_accounting.generation` as
 `reasoning_budget_tokens` and `output_limit`. Compare provider-reported
@@ -755,11 +793,13 @@ Replay records the served limits in `cost_accounting.generation` as
 as output. Missing terminal flags are unknown. The flags record separate
 observations, so hitting a thinking budget need not truncate the answer.
 
-Both ordinary and tool-window replay use those observations for exposure.
-A tighter cap counts only where it would lower the served limit and the
-recorded usage has not already finished below it. A looser cap needs a
-recorded hit or truncation at the parent cap. Missing limits give no
-evidence of a change. A same-model budget edit counts as a policy change
+With generation search enabled, native replay binds numeric caller bounds
+from each full Chat prefix to its request. This distinguishes an omitted
+limit from missing evidence. A tighter bound needs recorded consumption
+at or above that bound. Loosening or removing a binding limit needs a
+recorded hit or truncation at the parent limit and room for an increase.
+Unknown or partial usage cannot establish a new exposure. A same-model
+budget edit counts as a policy change
 without adding or removing strong calls. Exposure seconds measure the
 original calls. Only independent task grades and timings can establish gains.
 
@@ -774,8 +814,10 @@ max_extra: 12
 ```
 
 Sources are ordered, distinct members of `TRIGGERS` in
-`recipe_lab/actions/tool_search.py`. The lab appends an `exists` signal only
-to a candidate that uses it. Existing sources keep their predicates and
+`recipe_lab/actions/tool_search.py`. New `invalid_tool_call` and
+`unresolved_test_failure` sources start at a count of one. Pattern sources
+start with a single crossing. Other new sources use existence checks.
+Existing sources keep their predicates and
 existing unused signals remain eligible for the regular trigger editor.
 The cap applies to extra candidates before replay (default 16, maximum 32).
 The verified packet carries these options through planning and signatures.
@@ -785,12 +827,58 @@ The optional `structures` list enables independent alternatives. `operator`
 switches one multi-condition strong rule between AND and OR. A `branch`
 adds a single standby source and a `pair` requires two standby sources
 together. Both insert one new strong decision without a hold, one priority
-above the fast fallback, only if that priority is free. The lab skips used
+above the fast fallback, only if that priority is free. A new branch
+copies the common request parameters from the editable strong decisions.
+With no such decision or with differing budgets, the lab skips new branches
+(`shared_branch_budget: false`). The lab skips used
 or ambiguous sources when building branches. It does not renumber rules.
 Structure edits and standby attachments take turns under the same cap.
 Each candidate changes one rule or adds one branch. There is no product
 with hold lengths or other edits. A promoted branch can be tuned on a
 subsequent stage with new parent evidence.
+
+### Inspect response progress and shadow judgments
+
+From `tools/recipe-lab`, inspect a single model's replay export. Supply a
+provider token total only for exactly the same batch, time window and model.
+
+```bash
+python -m recipe_lab.evidence.stream_progress replay.jsonl \
+  --model premium --first-answer-ms 120000
+```
+
+This offline threshold measures time after the first reasoning delta.
+Late answers and streams still unanswered at the threshold are separate.
+Old records without decoded events remain unknown. Offsets in this report
+start at dispatch. Optional `--generated-tokens` reports the signed gap
+against known completion counts, including partial counts. The gap stays
+at batch level. A cancellation alone cannot identify a client idle timeout.
+
+To preview eligible semantic questions on complete development prefixes,
+build the local extractor once and run the command below.
+
+```bash
+(cd ../../src/semantic-router && go build -o /tmp/replay-tool-progress \
+  ../../tools/recipe-lab/examples/agent-signal-ablation/replay_tool_progress/main.go)
+python -m recipe_lab.evidence.semantic_shadow \
+  --signals signals.json --prefixes prefixes.jsonl --public vllm-sr/auto \
+  --fallback work --progress-bin /tmp/replay-tool-progress
+```
+
+The default preview makes zero model calls. To ask an already running local
+System One server, add `--local-model MODEL --port PORT`. Bound the state
+with `--max-bytes`, the call with `--timeout` in seconds and the accepted
+choice with `--min-confidence`. Use a dedicated main fallback. Only eligible
+OpenAI Chat prefixes are considered. New instructions reuse the repository
+role question and, when a previous plain answer is available, the feedback
+question. Tool review accepts one ambiguous paired result. It skips
+incomplete, schema-invalid, repeated and already classified results.
+The report contains labels and timings without prompts. `would_review`
+counts explicit negative feedback or a tool failure on the fallback.
+It is a hypothesis for review. This command never edits routing, grades,
+replay signatures or promotion evidence.
+
+### Review tool search coverage and generate candidates
 
 Inspect `tool_search` in the replay report for active triggers, unused
 signals, missing sources, the branch priority slot and whether the cap

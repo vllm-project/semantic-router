@@ -244,6 +244,7 @@ def search_profile(recipe, strong, fast, search):
         "unused_signals": sorted(set(signals) - set(uses)),
         "undeclared_sources": sorted(set(TRIGGERS) - set(signals.values())),
         "branch_slot_free": tool_search.branch_slot_free(recipe),
+        "shared_branch_budget": tool_search.shared_budget(lanes),
         "extra_edits": min(limit, len(extra)),
         "limit_reached": len(extra) > limit,
     }
@@ -299,7 +300,7 @@ def proposals(doc, public, strong, fast, base_sha, *, search=None):
             current = pred.get("gte")
             if (
                 uses.count(key) == 1
-                and signal["feature"]["source"]["type"] in REPEATS
+                and signal["feature"]["source"]["type"] in tool_search.COUNT_TRIGGERS
                 and signal["feature"]["type"] == "count"
                 and type(current) is int
                 and current >= 1
@@ -372,7 +373,8 @@ def apply(doc, space, value, *, public_model, config_sha256):
     decisions = recipe["decisions"]
     field, key = space["field"], space["signal"]
     if field in ("branch", "pair"):
-        tool_search.insert_branch(recipe, space)
+        _, lanes, _ = _targets(recipe, space["strong"], space["fast"])
+        tool_search.insert_branch(recipe, space, lanes)
     else:
         decision = next(d for d in decisions if d["name"] == space["decision"])
         _apply_field(recipe, decision, field, key, value)

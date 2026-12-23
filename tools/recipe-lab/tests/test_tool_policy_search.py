@@ -320,7 +320,10 @@ class PolicyTest(unittest.TestCase):
         for item in candidates.values():
             proposal = item["proposal"]
             space = proposal["space"]
-            if space.get("decision") == "repeat":
+            if (
+                space.get("decision") == "repeat"
+                and space["action"] != "generation_limit"
+            ):
                 edits.add((space["field"], space["signal"], proposal["value"]))
         self.assertTrue(
             {
@@ -333,6 +336,97 @@ class PolicyTest(unittest.TestCase):
             }
             <= edits
         )
+
+    def test_tool_budget_inheritance_and_schema_edits(self):
+        doc = yaml.safe_load(
+            (Path(__file__).parents[1] / "examples/tool-takeover.yaml").read_bytes()
+        )
+        recipe = doc["recipes"][0]
+        strong = {
+            d["name"]: d
+            for d in tool_policy.validate(recipe, "premium", "worker")
+            if d["modelRefs"][0]["model"] == "premium"
+        }
+        self.assertEqual(set(strong), {"hard", "correct", "repeat", "sweep"})
+        self.assertNotIn("tool_turn_hold", strong["correct"])
+        self.assertNotIn("plugins", recipe["decisions"][-1])
+        for lane in strong.values():
+            self.assertNotIn("plugins", lane)
+            lane["plugins"] = [
+                {
+                    "type": "request_params",
+                    "configuration": {
+                        "reasoning_budget_tokens": 4096,
+                        "max_tokens_limit": 8192,
+                        "default_max_tokens": 8192,
+                    },
+                }
+            ]
+        options = {"standby": ["tool_result_cycle"], "structures": ["branch"]}
+
+        def proposals():
+            return list(
+                replay.inventory(
+                    doc,
+                    "vllm-sr/auto",
+                    "premium",
+                    "worker",
+                    native_action.config_hash(doc),
+                    search=options,
+                ).values()
+            )
+
+        candidates = proposals()
+        spaces = [c["proposal"]["space"] for c in candidates]
+        caps = {s.get("decision") for s in spaces if s["action"] == "generation_limit"}
+        self.assertEqual(caps, set(strong))
+        edits = {(s.get("signal"), s.get("field")) for s in spaces}
+        self.assertIn(("invalid", "gte"), edits)
+        self.assertIn(("tests", "gte"), edits)
+        self.assertIn(("", "retry_steps"), edits)
+        branches = [
+            c for c in candidates if c["proposal"]["space"].get("field") == "branch"
+        ]
+        self.assertEqual(len(branches), 1)
+        new = branches[0]["recipe"]["decisions"][-2]
+        self.assertEqual(new["plugins"], strong["correct"]["plugins"])
+        self.assertIsNot(new["plugins"], strong["correct"]["plugins"])
+        # PyYAML retains alias identity for shared budgets.
+        strong["sweep"]["plugins"] = strong["correct"]["plugins"]
+        edited = next(
+            c
+            for c in proposals()
+            if c["proposal"]["space"]["action"] == "generation_limit"
+            and c["proposal"]["space"]["decision"] == "sweep"
+        )
+        child = {d["name"]: d for d in edited["recipe"]["decisions"]}
+        self.assertEqual(child["correct"]["plugins"], strong["correct"]["plugins"])
+        self.assertNotEqual(child["sweep"]["plugins"], child["correct"]["plugins"])
+        strong["hard"]["plugins"][0]["configuration"]["reasoning_budget_tokens"] = 1024
+        self.assertFalse(
+            any(c["proposal"]["space"].get("field") == "branch" for c in proposals())
+        )
+        self.assertFalse(
+            tool_policy.search_profile(recipe, "premium", "worker", options)[
+                "shared_branch_budget"
+            ]
+        )
+
+    def test_standby_invalid_tool_call_reuses_native_source(self):
+        options = {"standby": ["invalid_tool_call"], "structures": ["branch"]}
+        inventory = replay.inventory(
+            self.doc, "chat", "large", "small", self.base, search=options
+        )
+        item = next(
+            c
+            for c in inventory.values()
+            if c["proposal"]["space"].get("field") == "branch"
+        )
+        new = item["recipe"]["signals"]["conversation"][-1]
+        self.assertEqual(new["feature"]["source"]["type"], "invalid_tool_call")
+        self.assertEqual(new["predicate"], {"gte": 1})
+        self.assertNotIn("tool_turn_hold", item["recipe"]["decisions"][-2])
+        self.assertEqual(self.doc, document())
 
     def test_sweep_threshold_moves_both_bounds_and_keeps_hold_independent(self):
         example = Path(__file__).parents[1] / "examples/tool-takeover.yaml"
@@ -1083,6 +1177,87 @@ class PolicyTest(unittest.TestCase):
             self.config, self.packet, public="chat", strong="large", fast="small"
         )
         self.assertEqual(len(report["behaviors"]), 4)
+
+    @unittest.skipUnless(
+        os.environ.get("RECIPE_LAB_TOOL_REPLAY_BIN"), "requires native replay binary"
+    )
+    def test_native_generation_search_binds_caller_to_the_correct_request(self):
+        self.doc["recipes"][0]["decisions"][0].pop("tool_turn_hold")
+        self.config.write_text(
+            yaml.safe_dump(self.doc, sort_keys=False), encoding="utf-8"
+        )
+        p = packet(2)
+        prefixes = []
+        for i, row in enumerate(p["requests"]):
+            row["generation"] = {"completion_tokens": 200}
+            request = {
+                "model": "chat",
+                "messages": [{"role": "user", "content": "private payload"}],
+            }
+            if i:
+                request["max_tokens"] = 256
+                row["generation"]["output_limit"] = 256
+            prefixes.append(
+                json.dumps(
+                    {
+                        "request_id": row["request_id"],
+                        "sequence": i + 1,
+                        "session": "one",
+                        "request": request,
+                    }
+                )
+            )
+        self.packet.write_text(json.dumps(p), encoding="utf-8")
+        self.prefixes.write_text("\n".join(prefixes), encoding="utf-8")
+        result = replay.replay(
+            self.config,
+            self.packet,
+            self.prefixes,
+            os.environ["RECIPE_LAB_TOOL_REPLAY_BIN"],
+            "chat",
+            "large",
+            "small",
+            search={
+                "generation": {
+                    "decisions": ["other"],
+                    "max_tokens_limit": [128],
+                    "default_max_tokens": [128],
+                }
+            },
+        )
+        self.assertNotIn("private payload", json.dumps(result))
+        self.packet.write_text(json.dumps(result), encoding="utf-8")
+        preview = search_tree.tool_preview(
+            self.config, self.packet, public="chat", strong="large", fast="small"
+        )
+        changes = {}
+        for item in preview["candidates"]:
+            proposal = item["proposal"]
+            space = proposal["space"]
+            if space["action"] != "generation_limit":
+                continue
+            changed = exposure.changed_requests(
+                self.doc,
+                space["action"],
+                json.dumps(space).encode(),
+                proposal["value"],
+                self.packet,
+                public="chat",
+                strong="large",
+                fast="small",
+                base_sha=digest(self.config.read_bytes()),
+                scope={"req-0": "a", "req-1": "b"},
+            )
+            changes[space["field"]] = [r["request_id"] for r in changed["changed_rows"]]
+        self.assertEqual(
+            changes, {"default_max_tokens": ["req-0"], "max_tokens_limit": ["req-1"]}
+        )
+        result["requests"][0]["generation"]["caller"]["output_limit"] = 256
+        self.packet.write_text(json.dumps(result), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            search_tree.tool_preview(
+                self.config, self.packet, public="chat", strong="large", fast="small"
+            )
 
     @unittest.skipUnless(
         os.environ.get("RECIPE_LAB_TOOL_REPLAY_BIN"), "requires native replay binary"

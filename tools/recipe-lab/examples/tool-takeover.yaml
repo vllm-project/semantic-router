@@ -1,4 +1,5 @@
 # One public model. The caller can tag a side request by header or metadata.
+# Inherit caller budgets. See generation-search.yaml for opt-in experiments.
 version: v0.5
 listeners:
   - name: chat
@@ -34,6 +35,17 @@ recipes:
         - name: recovery
           request_classes: [recovery]
       conversation:
+        - name: invalid
+          feature: {type: count, source: {type: invalid_tool_call}}
+          predicate: {gte: 1}
+        - name: tests
+          feature: {type: count, source: {type: unresolved_test_failure}}
+          predicate: {gte: 1}
+        - name: failure
+          feature: {type: exists, source: {type: tool_failure_event}}
+        - name: no_repair_candidate
+          feature: {type: count, source: {type: tool_failure_candidate}}
+          predicate: {lte: 0}
         - name: repeated
           feature: {type: count, source: {type: repeated_tool_result}}
           predicate: {gte: 1}
@@ -68,6 +80,21 @@ recipes:
         priority: 400
         rules: {type: agent, name: recovery}
         modelRefs: [{model: premium}]
+      # Fix an invalid invocation once. The next observation gets a fresh decision.
+      - name: correct
+        priority: 350
+        rules: {type: conversation, name: invalid}
+        modelRefs: [{model: premium}]
+      # Only a batch whose failures are ALL explicit access/availability
+      # blocks bypasses the retry and repeat lanes. Unknowns stay eligible.
+      - name: blocked
+        priority: 325
+        rules:
+          operator: AND
+          conditions:
+            - {type: conversation, name: failure}
+            - {type: conversation, name: no_repair_candidate}
+        modelRefs: [{model: worker}]
       - name: hard
         priority: 300
         rules:
@@ -76,8 +103,9 @@ recipes:
             - {type: conversation, name: timeout}
             - {type: conversation, name: retry}
             - {type: conversation, name: recurred}
+            - {type: conversation, name: tests}
         modelRefs: [{model: premium}]
-        tool_turn_hold: {steps: 2, exit: progress}
+        tool_turn_hold: {steps: 1, retry_steps: 1, exit: progress}
       - name: repeat
         priority: 200
         rules:

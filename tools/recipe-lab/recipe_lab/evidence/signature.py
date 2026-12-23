@@ -187,6 +187,8 @@ def prefix_receipts(prefixes):
 
 def _declared_value(space, raw):
     action = space["action"]
+    if action == generation.ACTION and raw == generation.INHERIT:
+        return raw
     if action in ("decision_priority", tool_policy.LIMIT, generation.ACTION):
         return int(raw)
     if action in ("projection_boundary", "semantic_cutoff"):

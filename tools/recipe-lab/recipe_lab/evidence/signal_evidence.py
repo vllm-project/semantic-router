@@ -226,7 +226,7 @@ def _generation(record):
     accounting = record.get("cost_accounting")
     if not isinstance(accounting, dict):
         return {}
-    raw = accounting.get("generation")
+    raw = accounting.get("generation", {})
     if not isinstance(raw, dict):
         return {}
     observed = {}
@@ -234,9 +234,12 @@ def _generation(record):
         value = raw.get(field)
         if type(value) is int and value >= (1 if field == "output_limit" else 0):
             observed[field] = value
-    if not observed:
+    if raw and not observed:
         return {}
-    if accounting.get("partial_usage") is not True:
+    if (
+        accounting.get("partial_usage") is not True
+        and record.get("lifecycle_state", "completed") == "completed"
+    ):
         for field in ("reasoning_budget_reached", "truncated", "no_answer"):
             if type(raw.get(field)) is bool:
                 observed[field] = raw[field]
@@ -247,7 +250,7 @@ def _generation(record):
             value = source.get(field)
             if type(value) is int and value >= 0:
                 observed[field] = value
-    return {"generation": observed}
+    return {"generation": observed} if observed else {}
 
 
 def _diagnostic_fields(record):

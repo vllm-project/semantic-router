@@ -98,7 +98,9 @@ def parameter_key(class_id, inventory=None):
     head = parts[0]
     prefix = class_id.rpartition(":")[0]
     if head == generation.ACTION:
-        return prefix if len(parts) == len(generation.CLASS_FIELDS) else None
+        if len(parts) != len(generation.CLASS_FIELDS):
+            return None
+        return class_id if parts[-1] == generation.INHERIT else prefix
     if head in (tool_policy.LIMIT, tool_policy.POLICY):
         return prefix if len(parts) == len(tool_policy.CLASS_FIELDS) else None
     if head == "window":

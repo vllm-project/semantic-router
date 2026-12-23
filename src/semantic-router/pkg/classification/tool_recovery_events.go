@@ -59,6 +59,23 @@ func probeObservation(item *completedCall) toolObservation {
 	return view
 }
 
+// AmbiguousToolResult returns one complete, paired local observation for
+// offline review. Reuse the live probe's eligibility, but never send a
+// clipped excerpt, an earlier retry, or an already classified event.
+func (e *ToolEvidence) AmbiguousToolResult() string {
+	if e == nil || len(e.probe) == 0 || len(e.calls) == 0 {
+		return ""
+	}
+	p := e.progress
+	last := e.last(1)
+	if p.Incomplete || p.NewFailures > 0 || p.RecoveredFailures > 0 ||
+		p.RepeatedToolResults > 0 || p.ResumedToolRepeats > 0 ||
+		last[0].incomplete || e.probe[len(e.probe)-1].Kind != "unclassified_result" {
+		return ""
+	}
+	return renderToolObservations(last)
+}
+
 // A lone candidate is visible immediately. On the next qualifying result the
 // first question reads the same candidate. For an exact retry the router
 // knows the operation identity, so only the new result needs a verdict.

@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 
@@ -14,6 +15,8 @@ import (
 )
 
 func main() {
+	shadow := flag.Bool("shadow", false, "emit only the latest eligible local observation for offline review")
+	flag.Parse()
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 64*1024), 32*1024*1024)
 	encoder := json.NewEncoder(os.Stdout)
@@ -32,6 +35,19 @@ func main() {
 			fail(fmt.Errorf("step %d: %w", row.Step, err))
 		}
 		evidence := classification.RequestToolEvidence(&request)()
+		if *shadow {
+			review := ""
+			if classification.InvalidRecentToolCalls(&request) == 0 {
+				review = evidence.AmbiguousToolResult()
+			}
+			if err := encoder.Encode(struct {
+				Step   int    `json:"step"`
+				Review string `json:"review"`
+			}{row.Step, review}); err != nil {
+				fail(err)
+			}
+			continue
+		}
 		if err := encoder.Encode(struct {
 			Step     int                          `json:"step"`
 			Evidence *classification.ToolEvidence `json:"evidence"`

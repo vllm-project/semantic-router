@@ -46,6 +46,12 @@ def test_generation_evidence_keeps_zero_but_not_content_or_partial_outcomes():
     assert signal_evidence.normalize([row])["requests"][0]["generation"] == limits
     accounting["generation"] = {"output_limit": True, "no_answer": "false"}
     assert "generation" not in signal_evidence.normalize([row])["requests"][0]
+    accounting.pop("generation")
+    accounting.pop("partial_usage")
+    assert signal_evidence.normalize([row])["requests"][0]["generation"] == {
+        "completion_tokens": 512,
+        "reasoning_tokens": 0,
+    }
 
 
 def test_completion_log_and_store_join_the_same_request():

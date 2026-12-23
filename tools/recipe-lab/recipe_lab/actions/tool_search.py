@@ -1,8 +1,10 @@
 """Bounded search options for native tool replay, outside the served recipe."""
 
 from collections import deque
+from copy import deepcopy
 from itertools import combinations
 
+from recipe_lab.actions import generation
 from recipe_lab.core.loop_evidence import check
 
 PATTERNS = (
@@ -17,8 +19,13 @@ REPEATS = (
     "repeated_assistant_reply",
     *PATTERNS,
 )
-TRIGGERS = (
+COUNT_TRIGGERS = (
     *REPEATS,
+    "invalid_tool_call",
+    "unresolved_test_failure",
+)
+TRIGGERS = (
+    *COUNT_TRIGGERS,
     "tool_timeout",
     "tool_repair_failure",
     "tool_failure_recurred",
@@ -27,7 +34,6 @@ TRIGGERS = (
     "tool_failure_event",
     "tool_failure_candidate",
     "recent_tool_error",
-    "unresolved_test_failure",
 )
 MAX_EXTRA = 32
 STRUCTURES = ("operator", "branch", "pair")
@@ -38,7 +44,7 @@ def normalize(options):
         return None
     check(
         isinstance(options, dict)
-        and set(options) <= {"standby", "structures", "max_extra"},
+        and set(options) <= {"standby", "structures", "max_extra", "generation"},
         "unexpected tool search option",
     )
     sources = options.get("standby", [])
@@ -53,7 +59,11 @@ def normalize(options):
         isinstance(structures, list)
         and all(s in STRUCTURES for s in structures)
         and len(structures) == len(set(structures))
-        and (sources or structures == ["operator"]),
+        and (
+            sources
+            or structures == ["operator"]
+            or (not structures and "generation" in options)
+        ),
         "expected distinct tool structures and standby sources for new branches",
     )
     limit = options.get("max_extra", 16)
@@ -61,11 +71,14 @@ def normalize(options):
         type(limit) is int and 1 <= limit <= MAX_EXTRA,
         f"max_extra must be between 1 and {MAX_EXTRA}",
     )
-    return {
+    result = {
         "standby": sources,
         "max_extra": limit,
         **({"structures": structures} if structures else {}),
     }
+    if "generation" in options:
+        result["generation"] = generation.normalize(options["generation"])
+    return result
 
 
 def _available(recipe, uses, sources):
@@ -101,11 +114,18 @@ def branch_slot_free(recipe):
     return min(priorities) + 1 not in priorities
 
 
-def _branches(recipe, pool, field):
+def shared_budget(lanes):
+    """A new branch must not silently bypass or guess the strong lanes' caps."""
+    return bool(lanes) and all(
+        d.get("plugins") == lanes[0].get("plugins") for d in lanes
+    )
+
+
+def _branches(recipe, pool, field, lanes):
     # Insert only in a free slot immediately above the fallback. Never
     # renumber decisions, preempt a guard or inherit an unrelated hold.
     decisions = recipe["decisions"]
-    if not branch_slot_free(recipe):
+    if not branch_slot_free(recipe) or not shared_budget(lanes):
         return
     names = {d["name"] for d in decisions}
     for keys in combinations(pool, 1 if field == "branch" else 2):
@@ -147,7 +167,9 @@ def additions(recipe, lanes, uses, options):
     streams = deque()
     for kind in options.get("structures", []):
         streams.append(
-            _operators(lanes) if kind == "operator" else _branches(recipe, pool, kind)
+            _operators(lanes)
+            if kind == "operator"
+            else _branches(recipe, pool, kind, lanes)
         )
     # The normal editor already proposes every declared, unused trigger.
     streams.append(_attachments(recipe, lanes, pool))
@@ -171,11 +193,14 @@ def declare(recipe, source):
         # signal keeps the user's own starting point instead.
         signal["feature"]["type"] = "count"
         signal["predicate"] = {"gte": 3, "lte": 3}
+    elif source in COUNT_TRIGGERS and source not in REPEATS:
+        signal["feature"]["type"] = "count"
+        signal["predicate"] = {"gte": 1}
     recipe["signals"]["conversation"].append(signal)
     return key
 
 
-def insert_branch(recipe, space):
+def insert_branch(recipe, space, lanes):
     decisions = recipe["decisions"]
     fallback = min(decisions, key=lambda d: d["priority"])
     leaves = [
@@ -189,4 +214,6 @@ def insert_branch(recipe, space):
         "modelRefs": [{"model": space["strong"]}],
         "rules": rules,
     }
+    if lanes and lanes[0].get("plugins"):
+        decision["plugins"] = deepcopy(lanes[0]["plugins"])
     decisions.insert(decisions.index(fallback), decision)
