@@ -71,3 +71,28 @@ func TestResponsesStepBecomesOneMessagesAssistantTurn(t *testing.T) {
 		t.Fatalf("the step was not one assistant turn: roles %v, assistant blocks %v", roles, blocks)
 	}
 }
+
+// Codex and the openai SDK send the items of earlier replies back with their
+// ids. A Chat request defines no id for a message, and a provider that checks
+// its messages, such as Fireworks or Groq, refuses the whole request over one.
+func TestResponsesItemIDsStayOffChatMessages(t *testing.T) {
+	messages := projectResponsesHistoryToChat(t, `[
+		{"type":"message","id":"msg_1","role":"user","content":[{"type":"input_text","text":"Weather in Goa?"}]},
+		{"type":"reasoning","id":"rs_1","summary":[],"content":[{"type":"reasoning_text","text":"look it up"}]},
+		{"type":"message","id":"msg_2","role":"assistant","content":[{"type":"output_text","text":"Let me check."}]},
+		{"type":"function_call","id":"fc_1","call_id":"call_1","name":"get_weather","arguments":"{}"},
+		{"type":"function_call_output","id":"fco_1","call_id":"call_1","output":"31 C"}
+	]`)
+	if len(messages) != 3 {
+		t.Fatalf("messages = %d, want 3: %+v", len(messages), messages)
+	}
+	for index, message := range messages {
+		if message.ID != "" {
+			t.Errorf("messages[%d] carries the item id %q", index, message.ID)
+		}
+	}
+	// The call id is what pairs a call with its result, so it stays.
+	if calls := messages[1].ToolCalls; len(calls) != 1 || calls[0].ID != "call_1" || messages[2].ToolCallID != "call_1" {
+		t.Fatalf("the call lost its id: %+v", messages)
+	}
+}

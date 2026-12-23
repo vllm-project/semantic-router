@@ -20,8 +20,10 @@ const (
 // its own turn, and a model shown turns that end in text without a call ends
 // its own turn the same way. Items join only in turn order, so nothing moves
 // across other content, and only at this projection boundary, so native
-// Responses keeps its item identities. Instruction placement has already been
-// projected before grouping these turns.
+// Responses keeps its item identities. A turn has no item id: Chat and Messages
+// requests define none for a message, and Chat providers such as Fireworks, Groq
+// and Mistral refuse a message with a field they don't define. Instruction
+// placement has already been projected before grouping these turns.
 func responsesAssistantTurns(request llmprotocol.Request) []llmprotocol.Message {
 	if request.Trusted.SourceFormat != llmprotocol.OpenAIResponsesV1 {
 		return request.Messages
@@ -34,6 +36,7 @@ func responsesAssistantTurns(request llmprotocol.Request) []llmprotocol.Message 
 			turns[n-1].Content = append(slices.Clip(turns[n-1].Content), message.Content...)
 			continue
 		}
+		message.ID = ""
 		turns = append(turns, message)
 	}
 	return turns
