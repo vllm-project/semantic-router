@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 常见错误
+description: 找到第一个出错的组件，再修复安装、配置、路由和模型后端中的常见错误。
 sidebar_label: 常见错误
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"

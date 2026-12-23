@@ -79,10 +79,11 @@ func TestRoundRobinWeightedScheduleInterleaves(t *testing.T) {
 }
 
 func TestLeastRequestEqualWeightsKeepsFewerActive(t *testing.T) {
-	endpoints := testEndpoints(1, 1, 1)
+	endpoints := testEndpoints(1, 1, 1, 1)
 	endpoints[0].active.Store(5)
 	endpoints[1].active.Store(2)
 	endpoints[2].active.Store(9)
+	endpoints[3].active.Store(2)
 	set := newHostSet(endpoints)
 	tests := []struct {
 		samples []uint64
@@ -91,8 +92,9 @@ func TestLeastRequestEqualWeightsKeepsFewerActive(t *testing.T) {
 		{samples: []uint64{0, 1}, want: "b"},
 		{samples: []uint64{2, 0}, want: "a"},
 		{samples: []uint64{2, 2}, want: "c"},
-		// Ties keep the first sample.
-		{samples: []uint64{1, 1}, want: "b"},
+		// Ties between distinct hosts keep the first sample in either order.
+		{samples: []uint64{1, 3}, want: "b"},
+		{samples: []uint64{3, 1}, want: "d"},
 	}
 	for _, tt := range tests {
 		b := &leastRequest{rnd: &scriptedRand{values: tt.samples}, choices: leastRequestChoices}
