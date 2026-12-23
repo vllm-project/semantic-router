@@ -96,16 +96,6 @@ func TestEachSubagentRoutesInASessionOfItsOwn(t *testing.T) {
 				want = sessiontelemetry.RoutingSessionKey("agent", "s1", "agent", tc.agent)
 			}
 			require.Equal(t, want, routingSessionStateKey(ctx))
-			for _, class := range []string{config.AgentRequestClassCompaction, config.AgentRequestClassAuxiliary} {
-				ctx.requestClassHint = class
-				parts := []string{"s1"}
-				if tc.agent != "" {
-					parts = append(parts, "agent", tc.agent)
-				}
-				side := sessiontelemetry.RoutingSessionKey("agent", append(parts, "class", class)...)
-				require.Equal(t, side, routingSessionStateKey(ctx))
-				require.NotEqual(t, want, side)
-			}
 		})
 	}
 

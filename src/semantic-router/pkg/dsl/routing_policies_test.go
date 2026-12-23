@@ -247,7 +247,7 @@ func TestRequestParamsDefaultRoundTrip(t *testing.T) {
 	source := `ROUTE bounded {
  PRIORITY 1
  MODEL "local"
- PLUGIN request_params {default_max_tokens: 4096 max_tokens_limit: 8192 reasoning_budget_tokens: 2048}
+ PLUGIN request_params {default_max_tokens: 4096 max_tokens_limit: 8192}
 }`
 	cfg, errs := Compile(source)
 	if len(errs) > 0 {
@@ -262,9 +262,6 @@ func TestRequestParamsDefaultRoundTrip(t *testing.T) {
 		t.Fatal(errs)
 	}
 	want := cfg.Decisions[0].GetRequestParamsConfig()
-	if want.ReasoningBudgetTokens == nil || *want.ReasoningBudgetTokens != 2048 {
-		t.Fatalf("reasoning budget missing: %s", output)
-	}
 	if want.DefaultMaxTokens == nil || want.DefaultMaxTokens.Value != 4096 || !reflect.DeepEqual(want, again.Decisions[0].GetRequestParamsConfig()) {
 		t.Fatalf("request default lost through DSL: %s", output)
 	}

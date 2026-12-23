@@ -22,17 +22,16 @@ const (
 	AgentHarnessPi              = "pi"
 )
 
-// Request classes can be declared by the caller or inferred from the
-// request. A harness can supply its own class or default to main or subagent.
-// Recovery is a single corrective request, independent of the agent's identity.
+// The request classes Claude Code documents for x-claude-code-request-class.
+// OpenCode, Codex, OpenClaw, Antigravity, DeepSeek Harness and Pi send none;
+// the Router gives the calls their built-in prompts mark the auxiliary or
+// compaction class and every other call main or subagent.
 const (
-	AgentRequestClassMain         = "main"
-	AgentRequestClassSubagent     = "subagent"
-	AgentRequestClassWorkflow     = "workflow"
-	AgentRequestClassCompaction   = "compaction"
-	AgentRequestClassAuxiliary    = "auxiliary"
-	AgentRequestClassRecovery     = "recovery"
-	AgentRequestClassFinalization = "finalization"
+	AgentRequestClassMain       = "main"
+	AgentRequestClassSubagent   = "subagent"
+	AgentRequestClassWorkflow   = "workflow"
+	AgentRequestClassCompaction = "compaction"
+	AgentRequestClassAuxiliary  = "auxiliary"
 )
 
 // AgentRule matches the agent a request belongs to, as its harness's headers
@@ -65,30 +64,8 @@ func SupportedAgentHarnesses() []string {
 func SupportedAgentRequestClasses() []string {
 	return []string{
 		AgentRequestClassMain, AgentRequestClassSubagent, AgentRequestClassWorkflow,
-		AgentRequestClassCompaction, AgentRequestClassAuxiliary, AgentRequestClassRecovery, AgentRequestClassFinalization,
+		AgentRequestClassCompaction, AgentRequestClassAuxiliary,
 	}
-}
-
-// IsAgentSideRequestClass identifies bounded, independent routing windows.
-func IsAgentSideRequestClass(class string) bool {
-	switch class {
-	case AgentRequestClassCompaction, AgentRequestClassAuxiliary, AgentRequestClassRecovery, AgentRequestClassFinalization:
-		return true
-	}
-	return false
-}
-
-// AgentRequestClass accepts only the finite signal vocabulary. Unknown input
-// must never become an unbounded session key or a diagnostic field.
-func AgentRequestClass(value string) string {
-	if value == "" || len(value) > 128 {
-		return ""
-	}
-	value = strings.ToLower(strings.TrimSpace(value))
-	if slices.Contains(SupportedAgentRequestClasses(), value) {
-		return value
-	}
-	return ""
 }
 
 func validateAgentContracts(cfg *RouterConfig) (err error) {

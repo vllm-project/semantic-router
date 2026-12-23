@@ -114,8 +114,6 @@ func TestSystemOneRuleFieldErrors(t *testing.T) {
 		mutate func(*RouterConfig)
 		want   string
 	}{
-		"task calls above 32":         {func(cfg *RouterConfig) { cfg.SystemOneRules[0].Input.TaskToolCalls = 33 }, "input.task_tool_calls must be within [0, 32]"},
-		"negative task calls":         {func(cfg *RouterConfig) { cfg.SystemOneRules[0].Input.TaskToolCalls = -1 }, "input.task_tool_calls must be within [0, 32]"},
 		"labels on a noul":            {func(cfg *RouterConfig) { cfg.SystemOneRules[0].Labels = []string{"true"} }, "a noul rule takes none"},
 		"labels on a score":           {func(cfg *RouterConfig) { cfg.SystemOneRules[2].Labels = []string{"1"} }, "a score rule takes none"},
 		"ignore_labels on a choice":   {func(cfg *RouterConfig) { cfg.SystemOneRules[1].IgnoreLabels = []string{"code"} }, "ignore_labels apply only to set and span rules"},

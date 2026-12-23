@@ -405,7 +405,8 @@ func routingMemoryMainTurn(record routerreplay.RoutingRecord) bool {
 		return false
 	}
 	if agent := record.Agent; agent != nil {
-		if agent.RequestClass == config.AgentRequestClassSubagent || config.IsAgentSideRequestClass(agent.RequestClass) {
+		switch agent.RequestClass {
+		case config.AgentRequestClassSubagent, config.AgentRequestClassCompaction, config.AgentRequestClassAuxiliary:
 			return false
 		}
 	}

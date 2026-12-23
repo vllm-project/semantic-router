@@ -174,24 +174,6 @@ func TestRecorderUpdateHallucinationStatusClonesStoredValues(t *testing.T) {
 	}
 }
 
-func TestLogFieldsIncludesSystemOneMatchesWithoutToolWindow(t *testing.T) {
-	record := RoutingRecord{
-		ID: "replay-1", RequestID: "request-1", Decision: "support",
-		Signals: Signal{Decision: []string{"intent:explain", "needs_context"}},
-	}
-	fields := LogFields(record, "router_replay_complete")
-	assertFieldValue(t, fields, "replay_id", record.ID)
-	assertFieldValue(t, fields, "decision", record.Decision)
-	signals, ok := fields["signals"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("missing signal fields: %T", fields["signals"])
-	}
-	assertFieldValue(t, signals, "decision", record.Signals.Decision)
-	if _, ok := fields["tool_window"]; ok {
-		t.Fatal("reporting matches must not create a window")
-	}
-}
-
 func TestLogFieldsIncludesOptionalReplayMetadata(t *testing.T) {
 	promptTokens := 120
 	cachedPromptTokens := 40

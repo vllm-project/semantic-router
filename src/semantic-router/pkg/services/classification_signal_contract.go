@@ -71,8 +71,7 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 	}
 	var traces []decision.DecisionTrace
 	var decisionErr error
-	stateful := classifier.ReadsRequestRepeats() || requiresToolSessionPreview(candidates)
-	if len(candidates) > 0 && !stateful {
+	if len(candidates) > 0 {
 		decisionResult, traces, decisionErr = evaluateIntentDecision(
 			classifier,
 			signals,
@@ -91,15 +90,6 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 	resp.ConfigHash = configHash
 	resp.Recipe = recipeName
 	resp.EvalTrace = traces
-	if stateful {
-		// This endpoint previews a single input. Even a supplied session ID
-		// does not reconstruct the sequence of previously dispatched windows.
-		resp.DecisionResult = nil
-		resp.SelectionStatus = EvalSelectionUnavailable
-		resp.SelectionReason = "Tool routing requires prior session dispatches. Only request signals are shown."
-		resp.SelectionProvenance = &SelectionProvenance{StateDependent: true, Caveat: resp.SelectionReason}
-		return resp, nil
-	}
 	if decisionErr != nil {
 		resp.DecisionError = decisionErr.Error()
 		return resp, decisionErr
@@ -258,13 +248,4 @@ func (s *ClassificationService) evalRoutingScope(modelName string) (*classificat
 		}
 	}
 	return classifier, recipe.Profile.Decisions, recipe.Name, nil
-}
-
-func requiresToolSessionPreview(candidates []config.Decision) bool {
-	for _, d := range candidates {
-		if d.ToolTurnHoldSteps() > 0 {
-			return true
-		}
-	}
-	return false
 }

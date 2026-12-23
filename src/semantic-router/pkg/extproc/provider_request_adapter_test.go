@@ -213,7 +213,7 @@ func TestChatReasoningBudgetRequiresSharedProjectionForUnsupportedProvider(t *te
 	ctx := &RequestContext{VSRSelectedDecision: &decision}
 
 	noBudgetBody := []byte(`{"model":"deepseek-model","messages":[]}`)
-	adapted, err := router.adaptChatReasoningBudget(noBudgetBody, dispatch, 0)
+	adapted, err := router.adaptChatReasoningBudget(noBudgetBody, dispatch)
 	require.NoError(t, err)
 	assert.Equal(t, noBudgetBody, adapted)
 

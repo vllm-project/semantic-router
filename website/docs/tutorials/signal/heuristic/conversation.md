@@ -80,29 +80,9 @@ recipes:
 | `assistant_tool_cycle` | — | Counts `tool` role messages (completed tool results). |
 | `active_tool_loop` | — | Returns 1 when the request tail is actively continuing a tool loop: the last assistant message requests a tool, the last message is a tool result, or the latest user turn directly follows a tool result. A system message inside the conversation, which Claude Code inserts after a tool result or the user's message, is passed over. Older unmatched or completed calls do not keep later turns in the tool loop. |
 | `flow_tool_state` | — | Returns 1 only when the request ends with a Router Flow tool result carrying resumable workflow state. Historical Flow tool results do not match. |
-| `invalid_tool_call` | — | Counts invalid calls in the latest assistant turn of the current instruction. For a tool with required properties, arguments must be a JSON object containing them. A new user instruction clears the count. A tool result keeps it. |
+| `invalid_tool_call` | — | Counts tool calls in the last assistant message whose arguments miss a required property of the named tool's schema, or are not a JSON object at all. |
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
-| `repeated_tool_result` | — | Consecutive repeats after the first completed call with identical tool, arguments, status and nonempty result. Parallel calls do not count. |
-| `tool_argument_sweep` | — | Count changes after the first serial call when one numeric value or whitespace-separated word varies, another stays fixed, and the tool returns identical nonempty feedback and status. Values must be distinct within the current run. Polling can match. Use `count` with `{gte: 3, lte: 3}` for four calls. In an explicit session, overlapping pairs with the same instruction keep the dispatched trigger consumed even after the hold ends. Set additional steps with `tool_turn_hold`. |
-| `tool_feedback_plateau` | — | Count successive low-variation observations. Structured arguments can grow with unchanged feedback, or multiple values can change together with the same terse response. The same operation can also repeat with a single changing identifier in otherwise stable output. A fresh local retry can corroborate prior copies of the same instruction and operation sequence. No previous hold or failure crosses that boundary. |
-| `tool_result_cycle` | — | Count steps in a repeated sequence of distinct operations with identical paired results. The first complete second copy counts as one. For example, A B A scores zero, A B A B scores one and A B A B A scores two. A changed result breaks the cycle. |
-| `resumed_tool_repeat` | — | On the first fresh serial result after a text-only user message, count immediately preceding identical tool, arguments, status and result pairs across text interruptions. No prior failures or holds carry over. A deliberate recheck can also match. |
-| `repeated_assistant_reply` | — | The latest two assistant replies in this instruction match, including paired results for tool calls. |
-| `identical_request_repeat` | — | Consecutive resends of the same decoded request in an explicit session. Transport retries also count. |
-| `completed_tool_call` | — | Unambiguous completed calls in this user turn. |
-| `tool_operation_cycle` | — | Count a repeated sequence of at least two distinct operations even when results vary. The second full copy counts as one, then each further matching step adds one. Identical feedback belongs to the result signals. A recovery or changed outcome breaks the cycle. Repeated successful checks with unchanged status can still match. Only the last 64 complete serial calls under one instruction are eligible. Polling can match, so calibrate the count and hold against normal work. |
-| `tool_revisit_run` | — | Count consecutive switches back to a known operation with the same full result and status. With stable results, A B C B A C counts 0, 0, 0, 1, 2, 3. A fresh operation or adjacent duplicate resets the count. Changed feedback on a known operation, recovery or verification also clears previous observations. Uses at most 64 complete serial calls within one instruction. Useful polling can match. |
-| `tool_failure_event` | — | Failures reported by the latest assistant tool batch. |
-| `tool_failure_candidate` | — | Same count except for explicit access or availability errors. On an already failed result, a complete JSON error envelope can report `error.status` (`UNAUTHENTICATED`, `PERMISSION_DENIED`, `RESOURCE_EXHAUSTED`, `UNAVAILABLE`) or HTTP `error.status_code` (401, 403, 429, 503). An argument error, unknown failure, timeout or failed test stays eligible. Exclusion does not signal recovery. |
-| `tool_repair_failure` | — | Latest failed calls issued after an earlier failure of the same operation. |
-| `tool_failure_recurred` | — | First new foreground failure of the same operation after a confirmed recovery in this instruction. |
-| `tool_timeout` | — | Latest paired foreground results with an explicit deadline failure. A configured limit, exit code or log mention alone does not count. |
-| `tool_failure_recovered` | — | Positive retries of the same failed operation in the latest batch. Test failures require a matching passing summary. |
-| `unresolved_test_failure` | — | Outstanding failed test summaries for distinct operations in this user turn. |
-| `tool_failure_review` | — | One repeated ambiguous result is eligible for local review. |
-| `recent_tool_error` | — | Unrecovered operation errors among the last two completed calls. |
-| `tool_evidence_incomplete` | — | Missing, ambiguous, pending or partially visible tool evidence. |
 | `interrupted_turn` | — | Returns 1 when the user stopped the assistant since it last spoke, as the harness marks it in the conversation. |
 | `repeated_instruction` | — | Returns 1 when the current user instruction repeats the instruction before it. |
 | `turn_index` | — | Zero-based user turn index within the session. Tool continuations (tool results, including tool-result text the client sent as user content) are grouped with the user message that started them, matching the router-replay turn semantics. Resolves to 0 when no user history is visible. |
@@ -110,30 +90,6 @@ recipes:
 
 To route on images in the request, use an [`input_modality`](./input-modality)
 rule with `modality: image`.
-
-### Interpreting tool observations {#recover-from-repeated-reads-and-return-after-verification}
-
-For `tool_timeout`, send one complete JSON result, for example
-`{"ok":false,"error":{"code":"deadline_exceeded"}}`. Mark the failure
-with `ok: false`, the protocol's `is_error: true` or the prefix `Error:` followed by a space.
-Report `timed_out: true` or use `timeout`, `timed_out` or `deadline_exceeded`
-in `error.code` or `error.status` (case insensitive). The router checks
-up to 16 KiB and ignores conflicting fields. A terminal report such as
-`[timed out after 500ms]` remains supported.
-
-Use `tool_call_id` to pair each result with its call. A retry needs the same
-tool namespace, kind, name and complete arguments. JSON object key order is
-irrelevant. A changed selector, working directory or page is a different
-operation. A new user instruction resets paired history. Incomplete evidence
-cannot establish a retry streak. Terminal output markers and standard runner
-summaries are client reports and can be quoted in ordinary output.
-
-Two equal results may be normal polling. Use a repeat threshold appropriate
-for the tools and combine it with explicit failure signals where needed.
-A count of two repeats takes three consecutive observations. A retry with
-plain output does not clear a failure. Leaving the recent error window
-does not prove recovery. The Router does not infer workspace edits,
-pipeline state or task progress from command syntax.
 
 ### Session-position example
 

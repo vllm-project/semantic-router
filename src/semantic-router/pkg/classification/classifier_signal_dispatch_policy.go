@@ -25,7 +25,7 @@ func (c *Classifier) buildPolicySignalDispatchers(
 				c.evaluateConversationSignal(
 					results,
 					mu,
-					c.withToolProgress(convFacts, requestFacts, usedSignals),
+					convFacts,
 					usedSignals,
 				)
 			},
@@ -47,30 +47,10 @@ func (c *Classifier) buildPolicySignalDispatchers(
 			func(ctx context.Context) {
 				c.evaluateSystemOneSignals(ctx, results, mu, systemOneReading{
 					request: textForSignal(systemOneQuestionText), history: priorUserMessages, turns: requestFacts.Turns,
-					toolEvidence: requestFacts.ToolEvidence,
-					toolResults:  toolResultTexts, toolResultsIncomplete: toolResultsIncomplete, images: requestFacts.Images, videos: requestFacts.Videos,
+					toolResults: toolResultTexts, toolResultsIncomplete: toolResultsIncomplete, images: requestFacts.Images, videos: requestFacts.Videos,
 					sessionMemory: requestFacts.SessionMemory,
 				}, usedSignals)
 			},
 		},
 	}
-}
-
-func (c *Classifier) withToolProgress(facts ConversationFacts, request RequestFacts, used map[string]bool) ConversationFacts {
-	for _, rule := range c.Config.ConversationRules {
-		if !signalRuleUsed(used, config.SignalTypeConversation, rule.Name) {
-			continue
-		}
-		if readsToolProgress(rule.Feature.Source.Type) {
-			if request.ToolEvidence == nil {
-				facts.ToolProgress.Incomplete = true
-			} else if evidence := request.ToolEvidence(); evidence != nil {
-				facts.ToolProgress = evidence.Progress()
-			} else {
-				facts.ToolProgress.Incomplete = true
-			}
-			return facts
-		}
-	}
-	return facts
 }

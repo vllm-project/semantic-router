@@ -118,14 +118,6 @@ func codexConversationThread(ctx *RequestContext) (string, string) {
 	return "", ""
 }
 
-// requestClassOverride takes precedence over any class inferred by the harness.
-func requestClassOverride(ctx *RequestContext) string {
-	if ctx.requestClassHint != "" {
-		return ctx.requestClassHint
-	}
-	return boundedHeader(ctx, headers.XClaudeCodeRequestClass)
-}
-
 // protectionSideRequestClass is the class of a side request, such as a
 // compaction or an auxiliary call that names the session's title: any class
 // but main and the subagent classes, whose requests name their agent. Claude
@@ -134,7 +126,7 @@ func requestClassOverride(ctx *RequestContext) string {
 // beside its agent's, so it neither sets nor moves the model that agent is
 // held on, nor becomes the conversation a compaction continues.
 func protectionSideRequestClass(ctx *RequestContext) string {
-	class := requestClassOverride(ctx)
+	class := boundedHeader(ctx, headers.XClaudeCodeRequestClass)
 	if class == "" {
 		class = harnessRequestClass(ctx, requestHarness(ctx), false)
 	}

@@ -42,7 +42,6 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 	if recorder == nil {
 		return
 	}
-	ctx.dispatchLimits = generationLimits(candidate.body, candidate.dispatch.targetFormat)
 	served := routerreplay.ServedModel{
 		Model:           candidate.model,
 		ReasoningMode:   candidate.dispatch.reasoningMode,

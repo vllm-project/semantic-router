@@ -28,7 +28,6 @@ func buildReplayRouteDiagnostics(
 ) *routerreplay.RouteDiagnostics {
 	finalModel := replaySelectedModel(selectedModel)
 	diagnostics := &routerreplay.RouteDiagnostics{
-		ToolWindow:                     replayToolWindow(ctx),
 		Decision:                       decisionName,
 		DecisionTier:                   decisionTier,
 		DecisionPriority:               decisionPriority,

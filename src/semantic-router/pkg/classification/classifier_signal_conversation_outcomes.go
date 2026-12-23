@@ -102,16 +102,6 @@ func (c *TestRunCount) Observe(status TestRunStatus) {
 // is looked for: test runners end their output with it.
 const testSummaryTailLines = 40
 
-// Ignore terminal colors/bold, not cursor movement or arbitrary control text.
-var toolSGR = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
-
-func stripToolFormatting(text string) string {
-	if !strings.ContainsRune(text, '\x1b') {
-		return text
-	}
-	return toolSGR.ReplaceAllString(text, "")
-}
-
 var (
 	// pytest's closing line, framed with "=" or bare under -q:
 	// "==== 2 failed, 10 passed in 0.12s ====", "3 passed in 1.01s".
@@ -136,7 +126,6 @@ var (
 // summary line in the runner's own format counts, and the last one in the
 // result wins, so output that merely mentions failing tests says nothing.
 func TestRunStatusOf(text string) TestRunStatus {
-	text = stripToolFormatting(text)
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	if len(lines) > testSummaryTailLines {
 		lines = lines[len(lines)-testSummaryTailLines:]

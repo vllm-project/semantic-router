@@ -24,7 +24,7 @@ func TestRequestParamsDefaultValidationAndRoundTrip(t *testing.T) {
 			t.Errorf("accepted invalid output default: %s", field)
 		}
 	}
-	cfg, err := ParseRoutingYAMLBytes([]byte(fmt.Sprintf(template, "default_max_tokens: 4096\n              reasoning_budget_tokens: 2048")))
+	cfg, err := ParseRoutingYAMLBytes([]byte(fmt.Sprintf(template, "default_max_tokens: 4096")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,9 +42,6 @@ func TestRequestParamsDefaultValidationAndRoundTrip(t *testing.T) {
 	}
 	if again.Decisions[0].GetRequestParamsConfig().DefaultMaxTokens.Value != 4096 {
 		t.Fatal("canonical export lost output default")
-	}
-	if budget := again.Decisions[0].GetRequestParamsConfig().ReasoningBudgetTokens; budget == nil || *budget != 2048 {
-		t.Fatal("canonical export lost reasoning budget")
 	}
 	legacy, err := ParseRoutingYAMLBytes([]byte(fmt.Sprintf(template, "max_n: 1")))
 	if err != nil {
@@ -76,10 +73,6 @@ func TestRequestParamsRejectsNonPositiveLimits(t *testing.T) {
 	for _, field := range []string{
 		"max_tokens_limit: 0", "max_tokens_limit: -1", "max_n: 0", "max_n: -1",
 		"{max_tokens_limit: 0, default_max_tokens: 10}",
-		"reasoning_budget_tokens: -1", "reasoning_budget_tokens: 0", "reasoning_budget_tokens: 1.5",
-		"{reasoning_budget_tokens: 10, max_tokens_limit: 10}",
-		"{reasoning_budget_tokens: 10, max_tokens_limit: 9}",
-		"{reasoning_budget_tokens: 10, blocked_params: [reasoning_budget_tokens]}",
 	} {
 		configuration := field
 		if strings.HasPrefix(field, "{") {

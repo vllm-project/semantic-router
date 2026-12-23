@@ -45,12 +45,6 @@ type ConversationFacts struct {
 	// JSON object at all. The client resends the history every turn, so the
 	// count needs no session state and reads the same on every replica.
 	InvalidToolCalls int
-	// IdenticalRequestRepeats counts how many times in a row the session has
-	// received this exact request, so a client that resends a request whose
-	// reply it discarded is visible to routing. It needs session state.
-	IdenticalRequestRepeats int
-	// ToolProgress is populated lazily only for rules that read tool evidence.
-	ToolProgress
 	TurnOutcome
 }
 
@@ -132,10 +126,9 @@ func ToolResultStatusOf(format llmprotocol.WireFormat, call *llmprotocol.ToolCal
 
 func runsInBackground(arguments string) bool {
 	var input struct {
-		RunInBackground bool            `json:"run_in_background"`
-		Background      json.RawMessage `json:"background"`
+		RunInBackground bool `json:"run_in_background"`
 	}
-	return json.Unmarshal([]byte(arguments), &input) == nil && (input.RunInBackground || string(input.Background) == "true")
+	return json.Unmarshal([]byte(arguments), &input) == nil && input.RunInBackground
 }
 
 // codexExitStatus reads the header Codex ends with an "Output:" line above a
@@ -271,52 +264,12 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.FailedToolResults
 	case "invalid_tool_call":
 		return facts.InvalidToolCalls
-	case "repeated_assistant_reply":
-		return facts.RepeatedReplies
-	case "identical_request_repeat":
-		return facts.IdenticalRequestRepeats
 	case "failed_test_result":
 		return facts.FailedTestRuns
 	case "interrupted_turn":
 		return conversationBoolCount(facts.InterruptedTurn)
 	case "repeated_instruction":
 		return conversationBoolCount(facts.RepeatedInstruction)
-	case "repeated_tool_result":
-		return facts.RepeatedToolResults
-	case "resumed_tool_repeat":
-		return facts.ResumedToolRepeats
-	case "tool_argument_sweep":
-		return facts.ToolArgumentSweep
-	case "tool_feedback_plateau":
-		return facts.ToolFeedbackPlateau
-	case "tool_result_cycle":
-		return facts.ToolResultCycle
-	case "tool_operation_cycle":
-		return facts.ToolOperationCycle
-	case "tool_revisit_run":
-		return facts.ToolRevisitRun
-	case "tool_failure_event":
-		return facts.NewFailures
-	case "tool_failure_candidate":
-		return facts.NewFailures - facts.BlockedFailures
-	case "completed_tool_call":
-		return facts.CompletedToolCalls
-	case "tool_repair_failure":
-		return facts.RepairFailures
-	case "tool_failure_recurred":
-		return facts.RecurredFailures
-	case "tool_failure_recovered":
-		return facts.RecoveredFailures
-	case "tool_failure_review":
-		return facts.FailureReview
-	case "tool_timeout":
-		return facts.ToolTimeouts
-	case "unresolved_test_failure":
-		return facts.UnresolvedTests
-	case "recent_tool_error":
-		return facts.RecentErrors
-	case "tool_evidence_incomplete":
-		return conversationBoolCount(facts.Incomplete)
 	default:
 		return 0
 	}
@@ -369,12 +322,6 @@ func countMessagesByRole(role string, facts ConversationFacts) int {
 	default:
 		return 0
 	}
-}
-
-// ConversationCountMatches lets callers check the same rule at an earlier
-// observed count without re-evaluating a request or guessing its threshold.
-func ConversationCountMatches(rule config.ConversationRule, count int) bool {
-	return conversationPredicateMatches(rule, float64(count))
 }
 
 func conversationPredicateMatches(rule config.ConversationRule, value float64) bool {

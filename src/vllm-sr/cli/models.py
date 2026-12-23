@@ -62,7 +62,6 @@ RoutingStrategy = Literal["priority", "confidence"]
 DEFAULT_RECIPE_NAME = "default"
 MAX_DECISION_ANNOTATIONS = 32
 MAX_DECISION_ANNOTATION_BYTES = 4096
-MAX_TOOL_TURN_HOLD_STEPS = 32
 # Condition types whose conditions may name one of the rule's options.
 LABELED_CONDITION_TYPES = frozenset(
     surface["type"]
@@ -703,11 +702,7 @@ class AgentRule(BaseModel):
     harness: Optional[str] = None
     types: Optional[List[str]] = None
     request_classes: Optional[
-        List[
-            Literal[
-                "main", "subagent", "workflow", "compaction", "auxiliary", "recovery"
-            ]
-        ]
+        List[Literal["main", "subagent", "workflow", "compaction", "auxiliary"]]
     ] = None
 
     @model_validator(mode="after")
@@ -2060,26 +2055,6 @@ class DecisionFreshGate(BaseModel):
     otherwise: StrictStr
 
 
-class DecisionToolTurnHold(BaseModel):
-    """Bounded tool-result turns after a model decision matches."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    steps: int = Field(ge=1, le=MAX_TOOL_TURN_HOLD_STEPS, strict=True)
-    retry_steps: Optional[int] = Field(
-        default=None, ge=0, le=MAX_TOOL_TURN_HOLD_STEPS - 1, strict=True
-    )
-    exit: Optional[Literal["failure_clear", "repair", "progress"]] = None
-
-    @model_validator(mode="after")
-    def validate_window_limit(self):
-        if self.steps + (self.retry_steps or 0) > MAX_TOOL_TURN_HOLD_STEPS:
-            raise ValueError(
-                f"steps + retry_steps cannot exceed {MAX_TOOL_TURN_HOLD_STEPS}"
-            )
-        return self
-
-
 class DecisionSessionPolicy(BaseModel):
     """A decision's override of protection's session policy."""
 
@@ -2421,7 +2396,6 @@ class Decision(BaseModel):
     plugins: Optional[List[PluginConfig]] = []
     retention: Optional[DecisionRetention] = None
     session_policy: Optional[DecisionSessionPolicy] = None
-    tool_turn_hold: Optional[DecisionToolTurnHold] = None
     output: Optional[DecisionOutput] = None
     annotations: Optional[Dict[str, Any]] = None
 

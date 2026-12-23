@@ -8,7 +8,6 @@ import (
 )
 
 type signalConversationHistory struct {
-	toolEvidence             func() *classification.ToolEvidence
 	currentUserMessage       string
 	priorUserMessages        []string
 	nonUserMessages          []string
@@ -48,8 +47,7 @@ type signalConversationHistory struct {
 	lastUserAfterToolResult   bool
 	failedToolResults         int
 	invalidToolCalls          int
-
-	turnOutcome classification.TurnOutcome
+	turnOutcome               classification.TurnOutcome
 	// turn is what the request shows of the current user turn, and
 	// startsInstruction whether it starts one, for the session's routing
 	// memory.
@@ -120,8 +118,6 @@ func memoryTestResult(status classification.TestRunStatus) string {
 func signalConversationHistoryFromRequest(req *llmprotocol.Request, snapshot *requestSignalSnapshot) signalConversationHistory {
 	history := signalConversationHistoryFromSnapshot(snapshot)
 	if req != nil {
-		history.toolEvidence = classification.RequestToolEvidence(req)
-
 		extraction := extractToolResultTexts(req)
 		history.toolResultTexts = extraction.texts
 		history.toolResultScanIncomplete = extraction.incomplete

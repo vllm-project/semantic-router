@@ -84,25 +84,6 @@ func (r *OpenAIRouter) outputCeiling(window int) int64 {
 	return int64(window) - int64(math.Ceil(float64(window)*r.Config.ContextWindow.EffectiveMargin()))
 }
 
-func providerOutputLimit(body []byte) int64 {
-	for _, field := range upstreamOutputLimitFields {
-		if value := gjson.GetBytes(body, field); value.Type == gjson.Number && value.Int() > 0 {
-			return value.Int()
-		}
-	}
-	return 0
-}
-
-// A render or a final window fit can lower the total after provider adaptation.
-// As in llmprotocol.CapOutputTokens, leave room for at least one answer token.
-func fitProviderReasoningBudget(body []byte, total int64) ([]byte, error) {
-	value := gjson.GetBytes(body, "thinking_token_budget")
-	if total > 0 && value.Type == gjson.Number && value.Int() >= total {
-		return sjson.SetBytes(body, "thinking_token_budget", total-1)
-	}
-	return body, nil
-}
-
 // fitBodyOutputLimit writes request's output limit, and its thinking budget
 // toward Messages, into body, under whichever names its API and provider use.
 func fitBodyOutputLimit(body []byte, request *llmprotocol.Request) ([]byte, error) {
@@ -118,10 +99,7 @@ func fitBodyOutputLimit(body []byte, request *llmprotocol.Request) ([]byte, erro
 	if request.ReasoningBudgetTokens != nil && gjson.GetBytes(body, "thinking.budget_tokens").Exists() {
 		body, err = sjson.SetBytes(body, "thinking.budget_tokens", *request.ReasoningBudgetTokens)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return fitProviderReasoningBudget(body, *request.Sampling.MaxOutputTokens)
+	return body, err
 }
 
 // reportFittedOutputLimit tells the client, in x-vsr-warnings, that its output

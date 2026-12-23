@@ -61,9 +61,6 @@ type RequestFacts struct {
 	// remembers, rendered for this request only; systemone rules that read
 	// input.session_memory read it.
 	SessionMemory string
-
-	// ToolEvidence projects the neutral request only when a rule asks for it.
-	ToolEvidence func() *ToolEvidence `json:"-"`
 }
 
 // InputModalityFacts counts content parts per input modality across the

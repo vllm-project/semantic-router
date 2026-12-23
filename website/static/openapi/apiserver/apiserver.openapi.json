@@ -20817,31 +20817,6 @@
                               "cost_source": {
                                 "type": "string"
                               },
-                              "generation": {
-                                "nullable": true,
-                                "type": "object",
-                                "properties": {
-                                  "no_answer": {
-                                    "nullable": true,
-                                    "type": "boolean"
-                                  },
-                                  "output_limit": {
-                                    "type": "integer"
-                                  },
-                                  "reasoning_budget_reached": {
-                                    "nullable": true,
-                                    "type": "boolean"
-                                  },
-                                  "reasoning_budget_tokens": {
-                                    "nullable": true,
-                                    "type": "integer"
-                                  },
-                                  "truncated": {
-                                    "nullable": true,
-                                    "type": "boolean"
-                                  }
-                                }
-                              },
                               "partial_usage": {
                                 "type": "boolean"
                               },
@@ -23574,36 +23549,13 @@
                                       "duration_ms": {
                                         "type": "number"
                                       },
-                                      "first_answer_ms": {
-                                        "nullable": true,
-                                        "type": "number"
-                                      },
                                       "first_byte_ms": {
-                                        "nullable": true,
-                                        "type": "number"
-                                      },
-                                      "first_event_ms": {
-                                        "nullable": true,
-                                        "type": "number"
-                                      },
-                                      "first_live_release_ms": {
-                                        "nullable": true,
-                                        "type": "number"
-                                      },
-                                      "first_reasoning_ms": {
                                         "nullable": true,
                                         "type": "number"
                                       },
                                       "first_token_ms": {
                                         "nullable": true,
                                         "type": "number"
-                                      },
-                                      "first_tool_item_ms": {
-                                        "nullable": true,
-                                        "type": "number"
-                                      },
-                                      "hold_keepalives": {
-                                        "type": "integer"
                                       },
                                       "outcome": {
                                         "type": "string"
@@ -23618,87 +23570,6 @@
                                     ]
                                   }
                                 }
-                              },
-                              "tool_window": {
-                                "nullable": true,
-                                "type": "object",
-                                "properties": {
-                                  "action": {
-                                    "type": "string"
-                                  },
-                                  "active": {
-                                    "type": "boolean"
-                                  },
-                                  "batch": {
-                                    "type": "string"
-                                  },
-                                  "committed": {
-                                    "type": "boolean"
-                                  },
-                                  "exit": {
-                                    "type": "string"
-                                  },
-                                  "limit": {
-                                    "type": "integer"
-                                  },
-                                  "origin": {
-                                    "type": "string"
-                                  },
-                                  "parent_batch": {
-                                    "type": "string"
-                                  },
-                                  "previous": {
-                                    "type": "string"
-                                  },
-                                  "request_class_header": {
-                                    "type": "string"
-                                  },
-                                  "retry_pending": {
-                                    "type": "boolean"
-                                  },
-                                  "revisited": {
-                                    "type": "boolean"
-                                  },
-                                  "sequence": {
-                                    "type": "integer"
-                                  },
-                                  "session": {
-                                    "type": "string"
-                                  },
-                                  "step": {
-                                    "type": "integer"
-                                  },
-                                  "suppressed": {
-                                    "nullable": true,
-                                    "type": "object",
-                                    "additionalProperties": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "triggers": {
-                                    "nullable": true,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "turn": {
-                                    "type": "integer"
-                                  },
-                                  "version": {
-                                    "type": "integer"
-                                  }
-                                },
-                                "required": [
-                                  "version",
-                                  "sequence",
-                                  "turn",
-                                  "committed",
-                                  "active",
-                                  "action",
-                                  "step",
-                                  "limit"
-                                ]
                               },
                               "upstream_error": {
                                 "nullable": true,
@@ -29345,31 +29216,6 @@
                         "cost_source": {
                           "type": "string"
                         },
-                        "generation": {
-                          "nullable": true,
-                          "type": "object",
-                          "properties": {
-                            "no_answer": {
-                              "nullable": true,
-                              "type": "boolean"
-                            },
-                            "output_limit": {
-                              "type": "integer"
-                            },
-                            "reasoning_budget_reached": {
-                              "nullable": true,
-                              "type": "boolean"
-                            },
-                            "reasoning_budget_tokens": {
-                              "nullable": true,
-                              "type": "integer"
-                            },
-                            "truncated": {
-                              "nullable": true,
-                              "type": "boolean"
-                            }
-                          }
-                        },
                         "partial_usage": {
                           "type": "boolean"
                         },
@@ -32102,36 +31948,13 @@
                                 "duration_ms": {
                                   "type": "number"
                                 },
-                                "first_answer_ms": {
-                                  "nullable": true,
-                                  "type": "number"
-                                },
                                 "first_byte_ms": {
-                                  "nullable": true,
-                                  "type": "number"
-                                },
-                                "first_event_ms": {
-                                  "nullable": true,
-                                  "type": "number"
-                                },
-                                "first_live_release_ms": {
-                                  "nullable": true,
-                                  "type": "number"
-                                },
-                                "first_reasoning_ms": {
                                   "nullable": true,
                                   "type": "number"
                                 },
                                 "first_token_ms": {
                                   "nullable": true,
                                   "type": "number"
-                                },
-                                "first_tool_item_ms": {
-                                  "nullable": true,
-                                  "type": "number"
-                                },
-                                "hold_keepalives": {
-                                  "type": "integer"
                                 },
                                 "outcome": {
                                   "type": "string"
@@ -32146,87 +31969,6 @@
                               ]
                             }
                           }
-                        },
-                        "tool_window": {
-                          "nullable": true,
-                          "type": "object",
-                          "properties": {
-                            "action": {
-                              "type": "string"
-                            },
-                            "active": {
-                              "type": "boolean"
-                            },
-                            "batch": {
-                              "type": "string"
-                            },
-                            "committed": {
-                              "type": "boolean"
-                            },
-                            "exit": {
-                              "type": "string"
-                            },
-                            "limit": {
-                              "type": "integer"
-                            },
-                            "origin": {
-                              "type": "string"
-                            },
-                            "parent_batch": {
-                              "type": "string"
-                            },
-                            "previous": {
-                              "type": "string"
-                            },
-                            "request_class_header": {
-                              "type": "string"
-                            },
-                            "retry_pending": {
-                              "type": "boolean"
-                            },
-                            "revisited": {
-                              "type": "boolean"
-                            },
-                            "sequence": {
-                              "type": "integer"
-                            },
-                            "session": {
-                              "type": "string"
-                            },
-                            "step": {
-                              "type": "integer"
-                            },
-                            "suppressed": {
-                              "nullable": true,
-                              "type": "object",
-                              "additionalProperties": {
-                                "type": "string"
-                              }
-                            },
-                            "triggers": {
-                              "nullable": true,
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            },
-                            "turn": {
-                              "type": "integer"
-                            },
-                            "version": {
-                              "type": "integer"
-                            }
-                          },
-                          "required": [
-                            "version",
-                            "sequence",
-                            "turn",
-                            "committed",
-                            "active",
-                            "action",
-                            "step",
-                            "limit"
-                          ]
                         },
                         "upstream_error": {
                           "nullable": true,
@@ -39408,10 +39150,6 @@
                         "type": "integer"
                       },
                       "max_tokens_limit": {
-                        "nullable": true,
-                        "type": "integer"
-                      },
-                      "reasoning_budget_tokens": {
                         "nullable": true,
                         "type": "integer"
                       }

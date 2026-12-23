@@ -106,9 +106,6 @@ type RequestParamsPluginConfig struct {
 	BlockedParams []string `json:"blocked_params,omitempty" yaml:"blocked_params,omitempty"`
 	// MaxTokensLimit sets the maximum allowed value for max_tokens.
 	MaxTokensLimit *int `json:"max_tokens_limit,omitempty" yaml:"max_tokens_limit,omitempty"`
-	// ReasoningBudgetTokens sets a reasoning ceiling for vLLM Chat targets.
-	// The provider must support thinking budgets. A lower caller budget wins.
-	ReasoningBudgetTokens *int `json:"reasoning_budget_tokens,omitempty" yaml:"reasoning_budget_tokens,omitempty"`
 	// MaxN is the maximum allowed value for n (number of completions).
 	MaxN *int `json:"max_n,omitempty" yaml:"max_n,omitempty"`
 }

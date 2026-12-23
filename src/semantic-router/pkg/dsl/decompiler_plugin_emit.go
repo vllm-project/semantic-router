@@ -122,9 +122,6 @@ func emitRequestParamsPluginConfig(sb *strings.Builder, p *config.DecisionPlugin
 	if cfg.MaxTokensLimit != nil {
 		fmt.Fprintf(sb, "    max_tokens_limit: %d\n", *cfg.MaxTokensLimit)
 	}
-	if cfg.ReasoningBudgetTokens != nil {
-		fmt.Fprintf(sb, "    reasoning_budget_tokens: %d\n", *cfg.ReasoningBudgetTokens)
-	}
 	if cfg.MaxN != nil {
 		fmt.Fprintf(sb, "    max_n: %d\n", *cfg.MaxN)
 	}

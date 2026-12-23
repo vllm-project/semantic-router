@@ -38,21 +38,18 @@ func stageAgenticSessionDecision(
 		}
 	}
 	ctx.pendingSessionDecision = &sessiontelemetry.SessionDecisionParams{
-		SessionID:          ownerKey,
-		UserID:             selCtx.UserID,
-		PreviousModel:      previousModel,
-		SelectedModel:      selectedModelRef.Model,
-		SelectedCandidate:  (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
-		DecisionName:       selectionDecisionStateKey(selCtx),
-		TurnIndex:          ctx.TurnIndex,
-		DecisionTurn:       replayUserTurnIndex(ctx) + 1,
-		ActiveToolLoop:     activeToolLoop,
-		UserTurn:           !activeToolLoop,
-		Released:           released,
-		Policy:             policy,
-		HoldWindow:         stagedToolTurnWindow(selCtx, selectedModelRef, activeToolLoop, ctx),
-		ConsumedSweep:      ctx.consumedSweep,
-		RequestFingerprint: ctx.requestFingerprint,
+		SessionID:         ownerKey,
+		UserID:            selCtx.UserID,
+		PreviousModel:     previousModel,
+		SelectedModel:     selectedModelRef.Model,
+		SelectedCandidate: (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
+		DecisionName:      selectionDecisionStateKey(selCtx),
+		TurnIndex:         ctx.TurnIndex,
+		DecisionTurn:      replayUserTurnIndex(ctx) + 1,
+		ActiveToolLoop:    activeToolLoop,
+		UserTurn:          !activeToolLoop,
+		Released:          released,
+		Policy:            policy,
 	}
 }
 
@@ -65,12 +62,7 @@ func commitAgenticSessionDecision(ctx *RequestContext) error {
 	}
 	if ctx != nil && ctx.pendingSessionDecision != nil {
 		ctx.pendingSessionDecision.Timestamp = time.Now()
-		if d := ctx.toolWindowTrace; d != nil {
-			d.Sequence = sessiontelemetry.RecordSessionDecisionWithSequence(*ctx.pendingSessionDecision)
-			d.Committed = d.Sequence > 0
-		} else {
-			sessiontelemetry.RecordSessionDecision(*ctx.pendingSessionDecision)
-		}
+		sessiontelemetry.RecordSessionDecision(*ctx.pendingSessionDecision)
 		ctx.committedSessionDecision, ctx.pendingSessionDecision = ctx.pendingSessionDecision, nil
 	}
 	return nil

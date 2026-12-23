@@ -70,7 +70,6 @@ type (
 	LooperAttempt                 = store.LooperAttempt
 	LooperDiagnostics             = store.LooperDiagnostics
 	RouteDiagnostics              = store.RouteDiagnostics
-	ToolWindowDiagnostics         = store.ToolWindowDiagnostics
 	PassedOverCandidate           = store.PassedOverCandidate
 	HostedToolExecution           = store.HostedToolExecution
 	DecisionRanking               = store.DecisionRanking
@@ -671,7 +670,6 @@ func logSignalFields(signals Signal) map[string]interface{} {
 		"jailbreak":     signals.Jailbreak,
 		"pii":           signals.PII,
 		"conversation":  signals.Conversation,
-		"decision":      signals.Decision,
 	}
 }
 
@@ -818,12 +816,6 @@ func LogFields(r RoutingRecord, event string) map[string]interface{} {
 	}
 	if len(r.SignalValues) > 0 {
 		fields["signal_values"] = r.SignalValues
-	}
-	if d := r.RouteDiagnostics; d != nil && d.ToolWindow != nil {
-		fields["tool_window"] = d.ToolWindow.Clone()
-		if r.Recipe != "" {
-			fields["recipe"] = r.Recipe
-		}
 	}
 	appendToolTraceLogFields(fields, r.ToolTrace)
 

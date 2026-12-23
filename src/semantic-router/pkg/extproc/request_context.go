@@ -234,9 +234,6 @@ type RequestContext struct {
 	// of the sessionIDHeaders the Router reads in order.
 	SessionIDHeader  string
 	sessionIDHeaders []string
-	// Hints on the original request, before plugins or protocol translation.
-	requestClassHint   string
-	requestClassHeader string
 	// conversationStartID is read through conversationStart, which takes it
 	// once per request.
 	conversationStartID    string
@@ -394,17 +391,10 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
-	// toolTurnHold is the decision and model reused by a held tool or
-	// harness turn, a compacted continuation, or a no-reading fallback.
-	toolTurnHold    *toolTurnHold
-	toolWindowTrace *routerreplay.ToolWindowDiagnostics
-	consumedSweep   sessiontelemetry.ToolSweepReceipt
-	// toolEvidence projects the request's tool evidence on demand, for the
-	// turns a decision's tool_turn_hold records or serves.
-	toolEvidence func() *classification.ToolEvidence
-	// requestFingerprint identifies the request within its session, so a
-	// client that resends it is visible to routing.
-	requestFingerprint string
+	// toolTurnHold is the decision and model a tool-loop continuation, or a
+	// turn the agent's harness wrote, reuses instead of evaluating signals
+	// (hold_decision_on_tool_turns).
+	toolTurnHold *toolTurnHold
 	// compactionContinuity is the conversation a compacted start continues,
 	// resolved once for the request.
 	compactionContinuity *compactionContinuity
@@ -436,7 +426,6 @@ type RequestContext struct {
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
 	dispatchReasoningEffort string
-	dispatchLimits          replayGenerationLimits
 	// clientReasoningEffort is the effort the client's own request set, read
 	// before the Router changed it; "" when it set none. keptClientEffort
 	// records that the request went with it instead of its decision's.

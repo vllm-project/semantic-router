@@ -48,20 +48,20 @@ func routingSessionStateKey(ctx *RequestContext) string {
 	return sessionKey(ctx, ctx.Routing.RecipeName(), routingSessionComponents(ctx, ctx.SessionID)...)
 }
 
-// Each agent keeps its own routing history. A bounded side request within
-// that agent cannot advance its tool window or change its last model.
+// routingSessionComponents are the components of the routing session a
+// request routes in: its session, and the agent inside it that sent the
+// request (requestAgentID). Each subagent thus routes in a session of its own
+// and neither reads nor moves the main conversation's model, as protection
+// holds it under a key of its own. The marker component gives agent keys a
+// component count no session key has.
 func routingSessionComponents(ctx *RequestContext, sessionID string) []string {
-	parts := []string{sessionID}
-	if sessionID == "" || ctx == nil {
-		return parts
+	if sessionID == "" {
+		return []string{sessionID}
 	}
 	if agentID := ctx.requestAgentID(); agentID != "" {
-		parts = append(parts, "agent", agentID)
+		return []string{sessionID, "agent", agentID}
 	}
-	if class := protectionSideRequestClass(ctx); config.IsAgentSideRequestClass(class) {
-		parts = append(parts, "class", class)
-	}
-	return parts
+	return []string{sessionID}
 }
 
 // sessionKey is the routing session key of components, namespaced by the

@@ -64,68 +64,10 @@ recipes:
 | `role` | `main` or `subagent`. |
 | `harness` | `claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity` or `pi`. |
 | `types` | Subagent types, any of which matches. The comparison ignores case. A rule with `types` matches subagents only, so `role: main` is refused with it. |
-| `request_classes` | Matches any listed class among `main`, `subagent`, `workflow`, `compaction`, `auxiliary`, `recovery` and `finalization`. Omit `harness` for client-independent routing. Cursor carries no native class, so this field cannot be combined with `harness: cursor`. |
+| `request_classes` | Request classes, any of which matches: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`. Claude Code sends the class, and the calls of the other harnesses the table below lists get one as it shows; Cursor calls carry none, so `harness: cursor` is refused with it. |
 
 A rule matches when every field it sets matches, and must set at least one.
 Rule names are unique within a recipe.
-
-### Use a caller-provided class
-
-Agents can declare a request class without identifying a specific harness.
-Both input names are optional and disabled by default.
-
-```yaml
-global:
-  router:
-    routing_input:
-      request_class_header: x-request-purpose
-      request_class_metadata_key: request_purpose
-```
-
-For example, a client can send `X-Request-Purpose: compaction` or, on a
-wire format that supports custom metadata, `metadata.request_purpose` set
-to `compaction`. Match it with `request_classes: [compaction]` and omit
-`harness`. A recognized header wins over metadata, then the Router falls
-back to native classification. Class values are trimmed and compared without
-case. Use a lowercase header name and ensure the gateway forwards it. Only
-use the hint for routing. It conveys no authorization.
-
-Compaction, auxiliary, recovery and finalization calls keep separate tool-turn state within the
-same recipe and public session. They neither inherit a main task's hold nor
-advance its step counter. A later main call still needs the expected history
-prefix to continue its hold.
-
-### Route a final review
-
-To match `request_classes: [finalization]`, a client must explicitly send
-`X-Request-Purpose: finalization` or set `metadata.request_purpose` to
-`finalization` with the routing input above. This hint selects a route.
-It conveys no permission to submit work and provides no delivery receipt.
-
-### Give a correction one stronger response
-
-With the routing input above, a client can send `X-Request-Purpose: recovery`
-or set `metadata.request_purpose` to `recovery` for the corrective request
-alone. Add a signal and a decision above your normal work rules, using a
-model from your own provider list. The decision keeps tools available.
-
-```yaml
-signals:
-  agent:
-    - name: correction
-      request_classes: [recovery]
-decisions:
-  - name: recover
-    priority: 400
-    rules: {type: agent, name: correction}
-    modelRefs: [{model: premium}]
-```
-
-A recovery request needs an explicit class. Quoted text, repeated lines
-and stream cancellations cannot establish the purpose of a follow-up.
-The next unmarked request follows the ordinary rules. Recipes that
-previously relied on repeated quotations should send the hint on the
-correction itself.
 
 ### What each harness sends
 

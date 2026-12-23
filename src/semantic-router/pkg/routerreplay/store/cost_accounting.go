@@ -95,8 +95,7 @@ type CostAccounting struct {
 	PartialUsage bool `json:"partial_usage,omitempty"`
 	// ReasoningTokens are the completion tokens the provider's usage says
 	// went to reasoning; absent when it reports none.
-	ReasoningTokens *int                  `json:"reasoning_tokens,omitempty"`
-	Generation      *GenerationAccounting `json:"generation,omitempty"`
+	ReasoningTokens *int `json:"reasoning_tokens,omitempty"`
 	// BaselineSource is how the baseline was chosen. BaselineUnavailable says
 	// why a priced record has no baseline.
 	BaselineSource      string `json:"baseline_source,omitempty"`
@@ -160,38 +159,12 @@ type RouterCallCost struct {
 	UnpricedReasons  map[string]int `json:"unpriced_reasons,omitempty"`
 }
 
-// GenerationAccounting describes one served dispatch, without its payload.
-// Missing flags are unknown, including unfinished responses and aggregate usage.
-type GenerationAccounting struct {
-	OutputLimit            int64 `json:"output_limit,omitempty"`
-	ReasoningBudget        *int  `json:"reasoning_budget_tokens,omitempty"`
-	ReasoningBudgetReached *bool `json:"reasoning_budget_reached,omitempty"`
-	Truncated              *bool `json:"truncated,omitempty"`
-	NoAnswer               *bool `json:"no_answer,omitempty"`
-}
-
-func cloneBoolPtr(v *bool) *bool {
-	if v == nil {
-		return nil
-	}
-	value := *v
-	return &value
-}
-
 func cloneCostAccounting(value *CostAccounting) *CostAccounting {
 	if value == nil {
 		return nil
 	}
 	result := *value
 	result.ReasoningTokens = cloneIntPtr(value.ReasoningTokens)
-	if value.Generation != nil {
-		observed := *value.Generation
-		observed.ReasoningBudget = cloneIntPtr(observed.ReasoningBudget)
-		observed.ReasoningBudgetReached = cloneBoolPtr(observed.ReasoningBudgetReached)
-		observed.Truncated = cloneBoolPtr(observed.Truncated)
-		observed.NoAnswer = cloneBoolPtr(observed.NoAnswer)
-		result.Generation = &observed
-	}
 	if value.RouterCalls != nil {
 		result.RouterCalls = make([]RouterCallCost, len(value.RouterCalls))
 		for i, call := range value.RouterCalls {

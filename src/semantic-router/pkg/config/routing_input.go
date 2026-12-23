@@ -16,7 +16,7 @@ const (
 	MaxRoutingInputStripPatterns = 32
 )
 
-// RoutingInputConfig selects request class hints and the user text that routing reads. Routing signals
+// RoutingInputConfig chooses the user text that routing reads. Routing signals
 // and their conversation facts, the semantic-cache query, tool selection, the
 // RAG query, memory retrieval and storage, the model-selection query, the
 // hallucination check, Replay's prompt and the routing preview use the
@@ -24,11 +24,6 @@ const (
 // content-safety signals keep scanning the text it leaves out. Empty lists
 // route on the last user message that has text.
 type RoutingInputConfig struct {
-	// RequestClassHeader and RequestClassMetadataKey opt in to the same
-	// bounded agent request classes as the agent signal. A recognized header
-	// takes precedence over body metadata. Neither identifies a principal.
-	RequestClassHeader      string `yaml:"request_class_header,omitempty"`
-	RequestClassMetadataKey string `yaml:"request_class_metadata_key,omitempty"`
 	// SkipUserMessagesMatching lists RE2 patterns. A user message whose text
 	// matches one is never routing text and does not count as a user turn.
 	// A pattern matches anywhere in the text unless anchored with ^ and $. A
@@ -56,14 +51,6 @@ type RoutingInputStripBlock struct {
 	End string `yaml:"end" jsonschema:"required,minLength=1,maxLength=256"`
 }
 
-// MetadataRequestClass reads a caller hint only when a key is configured.
-func (c RoutingInputConfig) MetadataRequestClass(metadata map[string]string) string {
-	if c.RequestClassMetadataKey == "" {
-		return ""
-	}
-	return AgentRequestClass(metadata[c.RequestClassMetadataKey])
-}
-
 // Enabled reports whether the configuration can change the routing text.
 func (c RoutingInputConfig) Enabled() bool {
 	return len(c.SkipUserMessagesMatching) > 0 || len(c.StripBlocks) > 0 || len(c.StripMatching) > 0
@@ -72,15 +59,6 @@ func (c RoutingInputConfig) Enabled() bool {
 func validateRoutingInputContracts(cfg *RouterConfig) error {
 	input := cfg.RoutingInput
 	const prefix = "global.router.routing_input"
-	if name := input.RequestClassHeader; name != "" {
-		if strings.ToLower(name) != name || strings.TrimSpace(name) != name ||
-			validateForwardRequestHeaders([]string{name}) != nil {
-			return fmt.Errorf("%s.request_class_header: expected a lowercase, non-reserved client header", prefix)
-		}
-	}
-	if key := input.RequestClassMetadataKey; strings.TrimSpace(key) != key {
-		return fmt.Errorf("%s.request_class_metadata_key: whitespace around the key is not allowed", prefix)
-	}
 	if len(input.SkipUserMessagesMatching) > MaxRoutingInputSkipPatterns {
 		return fmt.Errorf("%s.skip_user_messages_matching: at most %d patterns are allowed, got %d",
 			prefix, MaxRoutingInputSkipPatterns, len(input.SkipUserMessagesMatching))

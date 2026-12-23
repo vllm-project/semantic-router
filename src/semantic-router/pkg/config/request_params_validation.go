@@ -9,20 +9,9 @@ func ValidateRequestParamsPluginConfig(cfg *RequestParamsPluginConfig) error {
 	if cfg == nil {
 		return nil
 	}
-	if budget := cfg.ReasoningBudgetTokens; budget != nil {
-		if *budget <= 0 {
-			return fmt.Errorf("reasoning_budget_tokens must be positive, got %d", *budget)
-		}
-		if cfg.MaxTokensLimit != nil && *budget >= *cfg.MaxTokensLimit {
-			return fmt.Errorf("reasoning_budget_tokens must be less than max_tokens_limit to leave room for the answer")
-		}
-	}
 	// The Router streams the answer exactly when the client asks for a stream,
 	// so stripping stream would answer a stream reader with one JSON body.
 	for _, field := range cfg.BlockedParams {
-		if cfg.ReasoningBudgetTokens != nil && strings.TrimSpace(field) == "reasoning_budget_tokens" {
-			return fmt.Errorf("request_params cannot both block and set reasoning_budget_tokens")
-		}
 		if strings.TrimSpace(field) == "stream" {
 			return fmt.Errorf("blocked_params cannot include stream: the Router streams the answer when the client asks for a stream")
 		}

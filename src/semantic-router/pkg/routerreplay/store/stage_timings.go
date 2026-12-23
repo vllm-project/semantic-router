@@ -38,15 +38,6 @@ type UpstreamTiming struct {
 	StageTiming
 	FirstByteMS  *float64 `json:"first_byte_ms,omitempty"`
 	FirstTokenMS *float64 `json:"first_token_ms,omitempty"`
-	// Event offsets describe what the Router decoded, not client receipt.
-	FirstEventMS     *float64 `json:"first_event_ms,omitempty"`
-	FirstReasoningMS *float64 `json:"first_reasoning_ms,omitempty"`
-	FirstAnswerMS    *float64 `json:"first_answer_ms,omitempty"`
-	FirstToolItemMS  *float64 `json:"first_tool_item_ms,omitempty"`
-	// First nonempty body released during streaming, before terminal settlement.
-	FirstLiveReleaseMS *float64 `json:"first_live_release_ms,omitempty"`
-	// A held stream can send comments while withholding every data frame.
-	HoldKeepalives int `json:"hold_keepalives,omitempty"`
 }
 
 // The routing memory's outcomes.

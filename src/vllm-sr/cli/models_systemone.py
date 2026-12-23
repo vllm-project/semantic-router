@@ -17,7 +17,6 @@ MIN_SYSTEMONE_LABELS = 1
 MAX_SYSTEMONE_LABELS = 255
 MAX_SYSTEMONE_PREVIOUS_TURNS = 32
 MAX_SYSTEMONE_HISTORY_TURNS = 32
-MAX_SYSTEMONE_RECENT_TOOL_CALLS = 32
 # How a state that reads more than the current turn goes: named parts, or one
 # labelled plain text.
 Render = Literal["parts", "text"]
@@ -126,15 +125,6 @@ class SystemOneInput(BaseModel):
     answer: bool = False
     context: bool = False
     tool_results: bool = False
-    recent_tool_calls: int | None = Field(
-        default=None, ge=0, le=MAX_SYSTEMONE_RECENT_TOOL_CALLS
-    )
-    task_tool_calls: int | None = Field(
-        default=None, ge=0, le=MAX_SYSTEMONE_RECENT_TOOL_CALLS
-    )
-    active_tool_failures: bool | None = None
-    tool_failure_review: bool | None = None
-    tool_failure_probe: Literal["initial", "retry"] | None = None
     # Media parts; the answering deployment must declare the input modality.
     image: bool = False
     audio: bool = False
@@ -150,48 +140,6 @@ class SystemOneInput(BaseModel):
     # needs global.router.learning.protection.session_policy.
     session_memory: Literal["segment"] | None = None
 
-    @property
-    def reads_tool_evidence(self) -> bool:
-        return bool(
-            self.recent_tool_calls
-            or self.task_tool_calls
-            or self.active_tool_failures
-            or self.tool_failure_review
-            or self.tool_failure_probe
-        )
-
-    @model_validator(mode="after")
-    def validate_local_failure_input(self):
-        if self.tool_failure_review and self.tool_failure_probe:
-            raise ValueError(
-                "input.tool_failure_probe cannot be combined with tool_failure_review"
-            )
-        if (self.tool_failure_review or self.tool_failure_probe) and (
-            self.request is not False
-            or any(
-                (
-                    self.history,
-                    self.history_turns,
-                    self.previous_turns,
-                    self.answer,
-                    self.context,
-                    self.tool_results,
-                    self.recent_tool_calls,
-                    self.task_tool_calls,
-                    self.active_tool_failures,
-                    self.session_memory,
-                    self.image,
-                    self.audio,
-                    self.video,
-                )
-            )
-        ):
-            raise ValueError(
-                "tool failure input is exclusive: set request: false "
-                "and leave other inputs unset"
-            )
-        return self
-
 
 def turnless_input_error(reads, stage: str | None) -> str | None:
     """What is wrong with an input that leaves the current user turn out."""
@@ -203,11 +151,10 @@ def turnless_input_error(reads, stage: str | None) -> str | None:
         not reads.history
         and not getattr(reads, "history_turns", None)
         and not reads.tool_results
-        and not getattr(reads, "reads_tool_evidence", False)
     ):
         return (
             "input.request: false leaves the current user turn out, so the rule "
-            "reads input.history or input.tool_results, or a paired tool input for systemone"
+            "reads input.history or input.tool_results"
         )
     media = (getattr(reads, key, False) for key in ("image", "audio", "video"))
     if getattr(reads, "previous_turns", 0) > 0 or any(media):
@@ -311,14 +258,6 @@ class SystemOneRule(BaseModel):
                 "grounding context, which a request-stage rule does not have; "
                 "set stage: response, or read the request's tool results with "
                 "input.tool_results"
-            )
-        if reads.reads_tool_evidence and (
-            self.stage == "response"
-            or reads.render == "text"
-            or self.question.type == "span"
-        ):
-            raise ValueError(
-                "paired tool inputs apply to request-stage non-span questions with parts rendering"
             )
         if error := turnless_input_error(reads, self.stage):
             raise ValueError(error)

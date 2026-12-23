@@ -250,39 +250,10 @@ recipes:
 - `render`: how a state that reads more than the current turn goes to the
   model, `parts` (default) or `text`; see
   [Send the conversation as one text](#send-the-conversation-as-one-text).
-- `tool_results` includes the request's tool results.
-- `recent_tool_calls: 2` gives the question the last two completed calls in
-  issue order. The Router pairs each tool's name, target and result by call
-  ID, including when parallel calls finish in reverse order. The accepted
-  range is 0 to 32. A value of 0 disables this input.
-- `active_tool_failures: true` reads errors among the two most recent
-  completed calls and outstanding failed test summaries in this instruction.
-  Only matching positive evidence clears a failure. Use paired inputs with
-  request-stage, non-span questions rendered as parts.
-- `task_tool_calls: 12` samples early and recent paired observations (0 to 32,
-  default 0). About one third of the slots cover early observations. All
-  tools count. A new user instruction resets the window.
-- `tool_failure_review: true` reads one ambiguous result with a repeated
-  operation, repeated output and a local failure hint. The excerpt is bounded
-  to 1,200 bytes plus truncation markers. Set `request: false` and `render: parts`,
-  with no other inputs. Use only request-stage, non-span questions. No
-  eligible result means no model call. The answer cannot clear a known error.
-- `tool_failure_probe: initial` asks about a first ambiguous report without
-  waiting for a repeat. Pair it with `tool_failure_probe: retry` using
-  `initial AND retry` and `on_unknown: no_match` at the root. Both rules
-  need `request: false`, parts rendering, a request-stage non-span question
-  and no other input. Ask whether the result reports an actual failure.
-  The router reconstructs the pair from adjacent completed calls under
-  the current instruction. An exact retry must have the same tool and full
-  arguments. When it reports a possible or explicit failure, `initial`
-  reads the previous report again and `retry` reads only the new result.
-  A different operation starts a new observation even if the output is
-  identical. An ordinary result expires the candidate. Unpaired, overlapping
-  and background calls cannot confirm it. Neither answer clears a recorded
-  tool failure.
+- `tool_results`: the request's tool results.
 - `request: false`: leave the current user turn out, so a request-stage rule
   reads only the earlier user turns or the tool results it names, as its
-  request. It needs history or a tool input, takes no `previous_turns`
+  request. It needs `history` or `tool_results`, takes no `previous_turns`
   or media, and is not asked, so it does not match, while those hold no
   text.
 - `image`: every image the request carries, the earlier turns', tool

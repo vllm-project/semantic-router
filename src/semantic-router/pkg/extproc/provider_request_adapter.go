@@ -39,11 +39,7 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	if err != nil {
 		return body, err
 	}
-	budget := r.dispatchReasoningBudget(ctx)
-	if dispatch == nil || (mutation != nil && mutation.reasoningApplied && !dispatch.useReasoning) || explicitAnthropicReasoningDisabled(ctx, dispatch) {
-		budget = 0
-	}
-	body, err = r.adaptChatReasoningBudget(body, dispatch, budget)
+	body, err = r.adaptChatReasoningBudget(body, dispatch)
 	if err != nil {
 		return nil, err
 	}
@@ -130,22 +126,19 @@ func (r *OpenAIRouter) reportApproximatedReasoningDisplay(ctx *RequestContext, d
 // adaptChatReasoningBudget projects the Router-neutral Chat budget to vLLM's
 // native field. Other providers should have been rejected or projected by the
 // shared request projection before encoding. A null budget is equivalent to
-// an omitted field. Without a route cap, an existing non-null native budget
-// takes precedence. Public Chat ingress rejects native thinking_token_budget.
-func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerDispatch, limit int64) ([]byte, error) {
+// an omitted field. An existing non-null native budget in the provider-bound
+// body takes precedence; public Chat ingress rejects client-supplied
+// thinking_token_budget.
+func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerDispatch) ([]byte, error) {
 	if dispatch == nil || dispatch.targetFormat != llmprotocol.OpenAIChatV1 {
 		return body, nil
 	}
 	neutralBudget := gjson.GetBytes(body, "reasoning_budget_tokens")
-	if neutralBudget.Exists() {
-		var err error
-		body, err = sjson.DeleteBytes(body, "reasoning_budget_tokens")
-		if err != nil {
-			return nil, err
-		}
-	}
-	if neutralBudget.Type == gjson.Null && limit == 0 {
+	if !neutralBudget.Exists() {
 		return body, nil
+	}
+	if neutralBudget.Type == gjson.Null {
+		return sjson.DeleteBytes(body, "reasoning_budget_tokens")
 	}
 
 	providerType := ""
@@ -160,9 +153,6 @@ func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerD
 		}
 	}
 	if providerType != vllmProviderType {
-		if neutralBudget.Type == gjson.Null {
-			return body, nil
-		}
 		field := llmprotocol.LossyFieldReasoningBudget
 		return nil, llmprotocol.NewError(
 			llmprotocol.ErrorUnsupportedFeature,
@@ -173,21 +163,14 @@ func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerD
 	}
 
 	nativeBudget := gjson.GetBytes(body, "thinking_token_budget")
-	if limit > 0 && !chatThinkingDisabled(body) {
-		for _, caller := range []gjson.Result{neutralBudget, nativeBudget} {
-			if caller.Type == gjson.Number && caller.Int() >= 0 {
-				limit = min(limit, caller.Int())
-			}
-		}
-		if total := providerOutputLimit(body); total > 0 {
-			limit = min(limit, total-1)
-		}
-		return sjson.SetBytes(body, "thinking_token_budget", limit)
+	if nativeBudget.Exists() && nativeBudget.Type != gjson.Null {
+		return sjson.DeleteBytes(body, "reasoning_budget_tokens")
 	}
-	if neutralBudget.Type == gjson.Null || nativeBudget.Type != gjson.Null {
-		return body, nil
+	body, err := sjson.SetRawBytes(body, "thinking_token_budget", []byte(neutralBudget.Raw))
+	if err != nil {
+		return nil, err
 	}
-	return sjson.SetRawBytes(body, "thinking_token_budget", []byte(neutralBudget.Raw))
+	return sjson.DeleteBytes(body, "reasoning_budget_tokens")
 }
 
 // reportDroppedReasoningSummary records a Responses summary or reasoning

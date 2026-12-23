@@ -53,11 +53,6 @@ func (c *Compiler) compileRoute(r *RouteDecl) config.Decision {
 	}
 
 	c.compileRouteRetention(r, &decision)
-	if r.toolTurnHoldError != "" {
-		c.addError(r.Pos, "%s", r.toolTurnHoldError)
-	} else {
-		decision.ToolTurnHold = r.ToolTurnHold
-	}
 	c.compileRouteOutput(r, &decision)
 	return decision
 }

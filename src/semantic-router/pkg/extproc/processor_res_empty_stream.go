@@ -65,9 +65,6 @@ func startContentHold(ctx *RequestContext) {
 // the part's own, once the answer arrives, the stream fails or it ends.
 func (hold *contentHold) pass(ctx *RequestContext, response *ext_proc.ProcessingResponse, part []byte, endOfStream bool) *ext_proc.ProcessingResponse {
 	if hold == nil || hold.released {
-		if ctx != nil && !endOfStream && ctx.stages.firstLiveRelease == 0 && ctx.stages.firstEvent != 0 {
-			ctx.markLiveRelease(clientStreamBytes(response, part))
-		}
 		return response
 	}
 	hold.frames = append(hold.frames, clientStreamBytes(response, part)...)
@@ -76,19 +73,7 @@ func (hold *contentHold) pass(ctx *RequestContext, response *ext_proc.Processing
 	}
 	frames := hold.frames
 	hold.frames, hold.released = nil, true
-	if !endOfStream {
-		ctx.markLiveRelease(frames)
-	}
 	return heldStreamPart(frames)
-}
-
-// This boundary sees the body offered to Envoy, never client receipt.
-// Hold-generated comments return above and do not count as a release.
-func (ctx *RequestContext) markLiveRelease(body []byte) {
-	c := &ctx.stages
-	if len(body) > 0 && c.firstEvent != 0 && c.firstLiveRelease == 0 && !c.settled {
-		c.firstLiveRelease = time.Since(ctx.ProcessingStartTime)
-	}
 }
 
 // keepalive is what a held stream sends its client at now: an SSE comment
@@ -107,7 +92,6 @@ func (hold *contentHold) keepalive(ctx *RequestContext, now time.Time) []byte {
 		return nil
 	}
 	hold.quiet = now
-	ctx.stages.holdKeepalives++
 	return holdKeepalive
 }
 

@@ -270,7 +270,6 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 	decision := ctx.VSRSelectedDecision
 	decisionName := dispatch.decisionName
 	useReasoning := dispatch.useReasoning
-	budget := r.dispatchReasoningBudget(ctx)
 	envelope := ctx.ProtocolEnvelope
 	sourceFormat, requestID := ctx.SourceFormat, ctx.RequestID
 	return func(request llmprotocol.Request, target *shadowTarget) ([]byte, error) {
@@ -316,7 +315,7 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 		body, err = r.adaptChatReasoningBudget(body, &providerDispatch{
 			logicalModel: target.logicalModel, backendModel: target.logicalModel,
 			profile: target.profile, targetFormat: target.format,
-		}, budget)
+		})
 		if err != nil {
 			return nil, err
 		}

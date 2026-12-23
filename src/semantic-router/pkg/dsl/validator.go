@@ -604,9 +604,6 @@ func (v *Validator) checkRouteConstraints(r *RouteDecl) {
 	}
 
 	v.checkRouteRetention(r)
-	if r.toolTurnHoldError != "" {
-		v.addDiag(DiagError, r.Pos, r.toolTurnHoldError, nil)
-	}
 	v.checkRouteOutput(r)
 }
 

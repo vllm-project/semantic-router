@@ -221,7 +221,6 @@ func (a *FinalAdmissionDiagnostics) Clone() *FinalAdmissionDiagnostics {
 // and memory outcome in a stable replay-facing shape. Detailed per-candidate
 // learning diagnostics live in the typed Learning block.
 type RouteDiagnostics struct {
-	ToolWindow                     *ToolWindowDiagnostics               `json:"tool_window,omitempty"`
 	Decision                       string                               `json:"decision,omitempty"`
 	DecisionTier                   int                                  `json:"decision_tier,omitempty"`
 	DecisionPriority               int                                  `json:"decision_priority,omitempty"`
@@ -768,7 +767,6 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 		return nil
 	}
 	cloned := *value
-	cloned.ToolWindow = value.ToolWindow.Clone()
 	cloned.FusionQuorum = cloneFusionQuorumDiagnostics(value.FusionQuorum)
 	cloned.SelectionTrace = value.SelectionTrace.Clone()
 	cloned.Looper = cloneLooperDiagnostics(value.Looper)

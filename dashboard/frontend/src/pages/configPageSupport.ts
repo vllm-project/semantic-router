@@ -451,7 +451,7 @@ export interface AgentSignal {
     | 'antigravity'
     | 'pi'
   types?: string[]
-  request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary' | 'recovery'>
+  request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>
 }
 
 export interface InputModalitySignal {

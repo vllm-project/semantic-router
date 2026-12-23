@@ -101,7 +101,6 @@ decision "billing": rules.conditions[1]: NOT requires exactly one child conditio
 | `NOT` | 显式排除或安全防护 | [NOT 决策](./not) |
 | 复合 | `AND`、`OR` 和 `NOT` 的嵌套组合 | [Composite 决策](./composite) |
 | 保留指令 | 决策匹配后的缓存或会话副作用 | [Retention Directives](./retention) |
-| 工具轮次保持 | 在后续工具轮次上继续沿用决策的模型 | [Tool Turn Hold](./tool-turn-hold) |
 
 当 `modelRefs` 包含多个候选时添加[算法](../algorithm/overview)，当路由需要选择后的行为时添加[插件](../plugin/overview)。
 

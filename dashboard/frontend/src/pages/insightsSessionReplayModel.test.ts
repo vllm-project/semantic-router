@@ -43,7 +43,6 @@ describe('session replay requests', () => {
     ])
     expect(requestKindOf({ request_kind: 'session_title' })).toBe('side')
     expect(requestKindOf({ request_class: 'auxiliary' })).toBe('side')
-    expect(requestKindOf({ request_class: 'recovery' })).toBe('side')
     expect(requestKindOf({})).toBe('instruction')
   })
 })

@@ -12,22 +12,6 @@ import (
 // name; a longer value names none.
 const maxAgentTypeBytes = 128
 
-// Read opt-in, caller-supplied routing hints independently of client identity.
-// Keep only the normalized header for replay. Metadata is in the request body.
-func (r *OpenAIRouter) captureRequestClass(ctx *RequestContext) {
-	if r.Config == nil || ctx.requestClassHint != "" {
-		return
-	}
-	input := r.Config.RoutingInput
-	if input.RequestClassHeader != "" {
-		ctx.requestClassHeader = config.AgentRequestClass(boundedHeader(ctx, input.RequestClassHeader))
-		ctx.requestClassHint = ctx.requestClassHeader
-	}
-	if ctx.requestClassHint == "" && ctx.SemanticRequest != nil {
-		ctx.requestClassHint = input.MetadataRequestClass(ctx.SemanticRequest.Metadata)
-	}
-}
-
 // agentFacts is the agent a request belongs to, for the agent signal. A
 // request is a subagent's exactly when protection reads an agent id for it,
 // so a decision on the role holds under the key protection keeps, and the
@@ -47,9 +31,7 @@ func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) 
 	} else if sessionID, _ := protectionSessionID(ctx, cfg); sessionID != "" {
 		facts.Role = config.AgentRoleMain
 	}
-	if ctx.requestClassHint != "" {
-		facts.RequestClass = ctx.requestClassHint
-	} else if class := harnessRequestClass(ctx, facts.Harness, facts.Role == config.AgentRoleSubagent); class != "" {
+	if class := harnessRequestClass(ctx, facts.Harness, facts.Role == config.AgentRoleSubagent); class != "" {
 		facts.RequestClass = class
 	}
 	return facts

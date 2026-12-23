@@ -113,7 +113,7 @@ export interface InsightsAgentIdentity {
   kind?: string
   /** The subagent type the harness names, such as Claude Code's Explore. */
   type?: string
-  /** Request class used by the agent signal, including caller-declared recovery. */
+  /** The request class the agent signal reads: main, subagent, workflow, compaction or auxiliary. */
   request_class?: string
 }
 

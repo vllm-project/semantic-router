@@ -881,18 +881,7 @@ Each record's `route_diagnostics` explains the route:
   - `upstream` runs from the request's dispatch to the end of the response,
     a fallback's attempts included (its outcome times each one). It has
     `first_byte_ms`, when the first response's headers came back, and on a
-    stream `first_token_ms`, both from the record's `timestamp`. Stream
-    offsets also include the first decoded event (`first_event_ms`),
-    nonempty reasoning (`first_reasoning_ms`), answer content including
-    a tool delta (`first_answer_ms`), and completed tool item
-    (`first_tool_item_ms`) when observed. A completed item can still have
-    invalid arguments. `first_live_release_ms` marks the first nonempty
-    response body released to Envoy after decoding an event and before
-    terminal settlement. It can be absent on a single final flush.
-    `hold_keepalives` counts SSE comments emitted while
-    waiting for the first answer. Offsets describe observations at the
-    Router. Client delivery requires separate evidence. A canceled stream
-    can retain its served limits without final usage or terminal flags.
+    stream `first_token_ms`, both from the record's `timestamp`.
   - `memory_load` and `memory_update` appear for sessions the session policy
     keeps a routing memory for. Their `outcome` says how the memory was read
     (`hit`, `miss` or `error`) and written back after the response (`stored`,

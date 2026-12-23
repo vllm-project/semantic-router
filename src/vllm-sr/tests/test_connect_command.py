@@ -3629,12 +3629,10 @@ def test_launch_in_a_new_worktree_branches_from_head_and_tags_every_request(
     result = CliRunner().invoke(main, [*args, "new:fix"])
     assert result.exit_code == 1, result.output
     name = "claude" if harness == "claude-code" else harness
-    # Git versions vary the initial capital and final period of this error.
-    assert re.search(
-        r"git worktree add failed: [aA] branch named 'vllm-sr/fix' already exists\.?,"
-        rf" so {name} was not started\.\n$",
-        result.output,
-    ), result.output
+    assert result.output.endswith(
+        "git worktree add failed: a branch named 'vllm-sr/fix' already exists,"
+        f" so {name} was not started.\n"
+    )
     (tmp_path / "repo-taken").mkdir()
     (tmp_path / "repo-taken" / "kept.txt").write_text("kept\n")
     before = _git_state(repo)

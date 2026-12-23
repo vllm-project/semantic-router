@@ -72,10 +72,6 @@ type Decision struct {
 	// SessionPolicy overrides protection's session policy for the
 	// instructions the decision matches.
 	SessionPolicy *DecisionSessionPolicy `yaml:"session_policy,omitempty" json:"session_policy,omitempty"`
-	// ToolTurnHold keeps the decision, and the model it selected, on the tool
-	// turns that continue the instruction it matched, instead of evaluating
-	// the recipe's signals again on each turn.
-	ToolTurnHold *DecisionToolTurnHold `yaml:"tool_turn_hold,omitempty" json:"tool_turn_hold,omitempty"`
 	// Output says which media the decision's answers carry; OutputContract
 	// and OutputContractSpec shape the text of an answer.
 	Output *DecisionOutput `yaml:"output,omitempty" json:"output,omitempty"`
@@ -112,50 +108,6 @@ type DecisionRetention struct {
 	KeepCurrentModel      *bool  `yaml:"keep_current_model,omitempty" json:"keep_current_model,omitempty"`
 	PreferPrefixRetention *bool  `yaml:"prefer_prefix_retention,omitempty" json:"prefer_prefix_retention,omitempty"`
 	Move                  string `yaml:"move,omitempty" json:"move,omitempty" jsonschema:"enum=up,enum=down,enum=keep,enum=next_model"`
-}
-
-// DecisionToolTurnHold optionally reuses a selected model for a bounded
-// sequence of tool results in one explicitly identified session. It ends
-// when the visible prefix changes, the exit condition is met or the limit
-// is reached. The opening request does not count against the limit.
-type DecisionToolTurnHold struct {
-	// Steps bounds the tool turns, after the one the decision matched, the
-	// decision serves.
-	Steps int `yaml:"steps,omitempty" json:"steps,omitempty" jsonschema:"minimum=1,maximum=32"`
-	// RetrySteps adds a single reserve for a still-open failure of the
-	// opening operation. Steps plus retry_steps cannot exceed 32.
-	RetrySteps int `yaml:"retry_steps,omitempty" json:"retry_steps,omitempty" jsonschema:"minimum=0,maximum=31"`
-	// Exit selects the evidence required to end a hold before its limit.
-	// An omitted exit preserves failure_clear behavior.
-	Exit string `yaml:"exit,omitempty" json:"exit,omitempty" jsonschema:"enum=failure_clear,enum=repair,enum=progress"`
-}
-
-// The values tool_turn_hold.exit accepts.
-const (
-	// ToolTurnHoldExitFailureClear ends a hold when the instruction's failures
-	// clear.
-	ToolTurnHoldExitFailureClear = "failure_clear"
-	// ToolTurnHoldExitRepair requires an observed recovery of the same operation.
-	ToolTurnHoldExitRepair = "repair"
-	// ToolTurnHoldExitProgress distinguishes a stalled loop from a failed operation.
-	ToolTurnHoldExitProgress = "progress"
-)
-
-// ExitMode is when the hold stops serving; failure_clear when unset.
-func (h *DecisionToolTurnHold) ExitMode() string {
-	if h == nil || h.Exit == "" {
-		return ToolTurnHoldExitFailureClear
-	}
-	return h.Exit
-}
-
-// ToolTurnHoldSteps is how many tool turns the decision keeps serving under
-// tool_turn_hold; zero when the decision declares no hold.
-func (d *Decision) ToolTurnHoldSteps() int {
-	if d == nil || d.ToolTurnHold == nil {
-		return 0
-	}
-	return d.ToolTurnHold.Steps
 }
 
 // DecisionSessionPolicy is a decision's override of the session policy.

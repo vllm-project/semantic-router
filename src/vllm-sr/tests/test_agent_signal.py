@@ -131,9 +131,9 @@ def test_agent_rule_accepts_every_harness_the_router_names(harness):
 
 def test_agent_rule_matches_request_classes():
     rule = AgentRule.model_validate(
-        {"name": "side", "request_classes": ["compaction", "auxiliary", "recovery"]}
+        {"name": "housekeeping", "request_classes": ["compaction", "auxiliary"]}
     )
-    assert rule.request_classes == ["compaction", "auxiliary", "recovery"]
+    assert rule.request_classes == ["compaction", "auxiliary"]
 
 
 @pytest.mark.parametrize("harness", ["deepseek_harness", "pi"])

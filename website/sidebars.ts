@@ -138,7 +138,6 @@ const sidebars: SidebarsConfig = {
             'tutorials/decision/not',
             'tutorials/decision/composite',
             'tutorials/decision/retention',
-            'tutorials/decision/tool-turn-hold',
             'tutorials/decision/output',
           ],
         },
