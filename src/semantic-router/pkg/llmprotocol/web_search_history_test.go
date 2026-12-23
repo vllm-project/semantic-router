@@ -82,6 +82,7 @@ func TestDropTranslatedSearchesLeavesOutTheCitationsItWrote(t *testing.T) {
 		{"nothing the Router wrote", []Message{turn(block(use), block(result), text(own), text())}, [][]string{{own}, nil}, searchOnly},
 		{"text written in another format", []Message{turn(block(use), block(result), responsesText)}, [][]string{{written}}, searchOnly},
 		{"a search translated for a Responses client", []Message{turn(responsesCall, text(written))}, [][]string{{written}}, searchOnly},
+		{"both kinds of translated search in one turn", []Message{turn(block(use), block(result), responsesCall, text(written))}, [][]string{nil}, both},
 		{"no translated search", []Message{turn(block(native), text(written, absent, null))}, [][]string{{written, absent, null}}, nil},
 		{"text without its search", []Message{turn(text(written))}, [][]string{{written}}, nil},
 	}

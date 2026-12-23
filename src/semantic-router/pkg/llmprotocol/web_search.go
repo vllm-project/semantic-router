@@ -240,22 +240,30 @@ func DropTranslatedSearches(request *Request) Diagnostics {
 	dropped, uncited := false, false
 	messages := make([]Message, 0, len(request.Messages))
 	for _, message := range request.Messages {
-		translated := slices.ContainsFunc(message.Content, isTranslatedAnthropicSearch)
+		// translated: the message holds a search the Router wrote in
+		// Anthropic's form, the only one it writes citations beside.
+		translated := false
 		contents := make([]Content, 0, len(message.Content))
 		for _, content := range message.Content {
 			if content.Kind == ContentServerTool && isTranslatedSearch(content) {
 				dropped = true
+				translated = translated || content.ServerToolFormat() == AnthropicMessagesV1
 				continue
-			}
-			if translated && content.Kind == ContentText {
-				var removed bool
-				content.Raw, removed = withoutTranslatedCitations(content)
-				uncited = uncited || removed
 			}
 			contents = append(contents, content)
 		}
 		if len(contents) == 0 && len(message.Content) > 0 {
 			continue
+		}
+		if translated {
+			for index := range contents {
+				if contents[index].Kind != ContentText {
+					continue
+				}
+				var removed bool
+				contents[index].Raw, removed = withoutTranslatedCitations(contents[index])
+				uncited = uncited || removed
+			}
 		}
 		message.Content = contents
 		messages = append(messages, message)
@@ -276,12 +284,6 @@ func DropTranslatedSearches(request *Request) Diagnostics {
 		})
 	}
 	return diagnostics
-}
-
-// isTranslatedAnthropicSearch reports whether a block is a search the Router
-// wrote in Anthropic's form for a Messages client.
-func isTranslatedAnthropicSearch(content Content) bool {
-	return content.Kind == ContentServerTool && content.ServerToolFormat() == AnthropicMessagesV1 && isTranslatedSearch(content)
 }
 
 // withoutTranslatedCitations takes out of a text block's Anthropic citations
