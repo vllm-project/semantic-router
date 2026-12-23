@@ -4,12 +4,14 @@ This profile hosts deterministic deployed-path contracts for algorithms whose
 runtime catalog kind is `selector`. Looper coverage remains in the
 `looper` profile.
 
-The first contract covers `static`. A keyword fixture selects a decision with
-two ordered candidate models, then repeated requests prove that the runtime:
+The `static` decision lists two candidates in order. Repeated requests must
+match that decision, report `static` in the trace, and select the first model.
 
-- matched the intended decision;
-- executed the explicitly configured `static` selector;
-- consistently selected the first candidate.
+The `random` decision requires two eligible models. A short prompt exceeds
+the 8-token window of `random-tiny`, so either `random-medium` or
+`random-large` may win. A longer prompt also exceeds the 512-token window
+of `random-medium`. The router must return HTTP 400 with
+`context_length_exceeded` even though `random-large` could serve it alone.
 
 Run the profile from the repository root:
 

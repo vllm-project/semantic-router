@@ -22,6 +22,27 @@ configOverride:
             provider: vllm
             endpoint: provider-mocker.default.svc.cluster.local:8000
             weight: 1
+      - name: random-tiny
+        context_window_size: 8
+        backend_refs:
+          - name: provider-mocker
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+      - name: random-medium
+        context_window_size: 512
+        backend_refs:
+          - name: provider-mocker
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+      - name: random-large
+        context_window_size: 16384
+        backend_refs:
+          - name: provider-mocker
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
   global:
     router:
       strategy: priority
@@ -53,6 +74,20 @@ configOverride:
               use_reasoning: false
             - model: static-second
               use_reasoning: false
+        - name: selector_random
+          priority: 90
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: selector_random_marker
+          algorithm:
+            type: random
+            minimum_candidates: 2
+          modelRefs:
+            - model: random-tiny
+            - model: random-medium
+            - model: random-large
         - name: default_decision
           description: Catch-all route outside selector contract requests
           priority: 1
@@ -68,6 +103,11 @@ configOverride:
             operator: OR
             keywords:
               - selector-static-contract
+            case_sensitive: true
+          - name: selector_random_marker
+            operator: OR
+            keywords:
+              - selector-random-contract
             case_sensitive: true
 resources:
   limits:
