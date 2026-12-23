@@ -129,6 +129,25 @@ configOverride:
               weights: {quality: 1}
               slo:
                 max_cost_per_1m: 0.5
+        - name: mf_at_ceiling
+          priority: 105
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: mf_at_ceiling_marker
+          modelRefs:
+            - model: mf-premium
+            - model: mf-economy
+          algorithm:
+            type: multi_factor
+            multi_factor:
+              quality:
+                index: e2e/operator-quality@1.0.0
+              weights: {quality: 1}
+              slo:
+                max_cost_per_1m: 1
+              on_no_candidates: fail
         - name: mf_fail
           priority: 104
           rules:
@@ -188,6 +207,11 @@ configOverride:
             operator: OR
             keywords:
               - selector-mf-cheapest
+            case_sensitive: true
+          - name: mf_at_ceiling_marker
+            operator: OR
+            keywords:
+              - selector-mf-at-ceiling
             case_sensitive: true
           - name: mf_fail_marker
             operator: OR

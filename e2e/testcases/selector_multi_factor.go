@@ -15,7 +15,7 @@ import (
 func init() {
 	pkgtestcases.Register("selector-multi-factor", pkgtestcases.TestCase{
 		Priority:    pkgtestcases.P0,
-		Description: "Verify multi-factor ranking, cheapest fallback, and strict cost ceiling rejection",
+		Description: "Verify multi-factor ranking, inclusive cost ceiling, cheapest fallback, and strict cost ceiling rejection",
 		Tags:        []string{"selection", "multi-factor", "selector-conformance"},
 		Fn:          testMultiFactorSelector,
 	})
@@ -37,6 +37,7 @@ func testMultiFactorSelector(ctx context.Context, client *kubernetes.Clientset, 
 	}{
 		{"selector-mf-quality", "mf_quality", "mf-premium"},
 		{"selector-mf-cost", "mf_cost", "mf-economy"},
+		{"selector-mf-at-ceiling", "mf_at_ceiling", "mf-economy"},
 		{"selector-mf-cheapest", "mf_cheapest", "mf-economy"},
 	}
 	for _, tc := range cases {
