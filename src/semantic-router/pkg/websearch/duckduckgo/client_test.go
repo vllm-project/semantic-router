@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +83,55 @@ func TestSearchSkipsUnsafeAndInternalLinks(t *testing.T) {
 	}
 	if len(results) != 1 || results[0].URL != "https://safe.example/page" {
 		t.Fatalf("results = %+v, want only the https result", results)
+	}
+}
+
+// Issue #9500: only links whose host is DuckDuckGo are internal. A URL that
+// merely mentions duckduckgo in its path or query is a normal result.
+func TestParsersDropOnlyDuckDuckGoHosts(t *testing.T) {
+	tests := []struct {
+		target string
+		kept   bool
+	}{
+		{"https://example.org/docs/duckduckgo.com", true},
+		{"https://example.org/search?ref=duckduckgo", true},
+		{"https://example.org/#duckduckgo.com", true},
+		{"https://notduckduckgo.com/page", true},
+		{"https://duckduckgo.com.example.org/page", true},
+		{"https://duckduckgo.com/settings", false},
+		{"https://help.duckduckgo.com/privacy", false},
+		{"https://DuckDuckGo.COM./about", false},
+		{"https://duckduckgo.com:443/about", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			redirect := "//duckduckgo.com/l/?uddg=" + url.QueryEscape(tt.target) + "&amp;rut=1"
+			parsers := []struct {
+				name  string
+				parse func() []Result
+			}{
+				{"parseResults direct", func() []Result {
+					return parseResults(`<div class="result__body"><a class="result__a" href="`+tt.target+`">Title</a></div>`, 10, t.Logf)
+				}},
+				{"parseResults redirect", func() []Result {
+					return parseResults(`<div class="result__body"><a class="result__a" href="`+redirect+`">Title</a></div>`, 10, t.Logf)
+				}},
+				// href before class does not match linkPattern, so only the
+				// fallback parser reads this block.
+				{"parseSimpleResults", func() []Result {
+					return parseSimpleResults(`<div class="result__body"><a href="`+redirect+`" class="result__a">Title</a></div>`, 10)
+				}},
+			}
+			for _, p := range parsers {
+				got := p.parse()
+				if tt.kept && (len(got) != 1 || got[0].URL != tt.target) {
+					t.Errorf("%s: results = %+v, want the one result for %s", p.name, got, tt.target)
+				}
+				if !tt.kept && len(got) != 0 {
+					t.Errorf("%s: results = %+v, want the DuckDuckGo link dropped", p.name, got)
+				}
+			}
+		})
 	}
 }
 
