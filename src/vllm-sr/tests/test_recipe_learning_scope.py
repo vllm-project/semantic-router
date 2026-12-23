@@ -31,24 +31,9 @@ def _config() -> dict:
     }
 
 
-@pytest.mark.parametrize("include_default", [False, True])
-def test_recipe_learning_targets_the_recorded_recipe(
-    tmp_path: Path, include_default: bool
-) -> None:
-    config = _config()
-    records = [
-        {
-            "id": "miss",
-            "recipe": "analysis",
-            "decision": "shared",
-            "route_diagnostics": {"decision": "shared", "selected_model": "model-b"},
-        }
-    ]
-    cases = [{"replay_id": "miss", "expected_decision": "focused"}]
-    if include_default:
-        records.append({"id": "hit", "recipe": "default", "decision": "shared"})
-        cases.append({"replay_id": "hit", "expected_decision": "shared"})
-
+def _run_recipe_learning(
+    tmp_path: Path, config: dict, records: list[dict], cases: list[dict]
+) -> tuple[Path, str]:
     replay = tmp_path / "replay.json"
     evaluation = tmp_path / "cases.json"
     source = tmp_path / "config.yaml"
@@ -71,7 +56,48 @@ def test_recipe_learning_targets_the_recorded_recipe(
         ],
     )
     assert result.exit_code == 0, result.output
-    assert "analysis/shared" in result.stdout
+    assert yaml.safe_load(source.read_text()) == config
+    return report, result.stdout
+
+
+@pytest.mark.parametrize("recipe", ["default", "analysis"])
+def test_unnamed_flat_recipe_writes_candidate(tmp_path: Path, recipe: str) -> None:
+    config = {"decisions": [{"name": "shared", "priority": 70}]}
+    report, _ = _run_recipe_learning(
+        tmp_path,
+        config,
+        [{"id": "miss", "recipe": recipe, "decision": "shared"}],
+        [{"replay_id": "miss", "expected_decision": "focused"}],
+    )
+
+    (patch,) = json.loads((report / "recipe_patch.json").read_text())["suggestions"]
+    assert patch["recipe"] == recipe
+    (candidate,) = report.glob("candidate_*.yaml")
+    assert yaml.safe_load(candidate.read_text()) == {
+        "decisions": [{"name": "shared", "priority": 60}]
+    }
+
+
+@pytest.mark.parametrize("include_default", [False, True])
+def test_recipe_learning_targets_the_recorded_recipe(
+    tmp_path: Path, include_default: bool
+) -> None:
+    config = _config()
+    records = [
+        {
+            "id": "miss",
+            "recipe": "analysis",
+            "decision": "shared",
+            "route_diagnostics": {"decision": "shared", "selected_model": "model-b"},
+        }
+    ]
+    cases = [{"replay_id": "miss", "expected_decision": "focused"}]
+    if include_default:
+        records.append({"id": "hit", "recipe": "default", "decision": "shared"})
+        cases.append({"replay_id": "hit", "expected_decision": "shared"})
+
+    report, stdout = _run_recipe_learning(tmp_path, config, records, cases)
+    assert "analysis/shared" in stdout
 
     metrics = json.loads((report / "metrics.json").read_text())
     routes = metrics["per_decision"]
@@ -96,7 +122,6 @@ def test_recipe_learning_targets_the_recorded_recipe(
     expected = deepcopy(config)
     expected["recipes"][1]["decisions"][0]["priority"] = 60
     assert yaml.safe_load(candidate.read_text()) == expected
-    assert yaml.safe_load(source.read_text()) == config
     (experiment,) = json.loads((report / "experiment_results.json").read_text())[
         "candidates"
     ]
@@ -106,18 +131,46 @@ def test_recipe_learning_targets_the_recorded_recipe(
         assert deltas["default/shared"]["route_correctness"] == 0
 
 
-@pytest.mark.parametrize("recipe", ["missing", ""])
-def test_unresolved_recipe_keeps_only_the_suggestion(recipe: str) -> None:
+@pytest.mark.parametrize(
+    ("config", "recipe"),
+    [
+        pytest.param(_config(), "missing", id="unknown-recipe"),
+        pytest.param(_config(), "", id="ambiguous-replay"),
+        pytest.param(
+            {"name": "analysis", "decisions": [{"name": "shared"}]},
+            "default",
+            id="different-flat-name",
+        ),
+        pytest.param(
+            {"recipes": [{"decisions": [{"name": "shared"}]}]},
+            "default",
+            id="unnamed-list-entry",
+        ),
+        pytest.param(
+            {"decisions": [{"name": "shared"}, {"name": "shared"}]},
+            "default",
+            id="duplicate-flat-decision",
+        ),
+    ],
+)
+def test_unresolved_recipe_keeps_only_the_suggestion(
+    tmp_path: Path, config: dict, recipe: str
+) -> None:
     record = {"id": "miss", "decision": "shared"}
     if recipe:
         record["recipe"] = recipe
-    artifact = build_recipe_learning_artifact(
-        [record], {"miss": EvalCase(expected_decision="focused")}, _config()
+    report, _ = _run_recipe_learning(
+        tmp_path,
+        config,
+        [record],
+        [{"replay_id": "miss", "expected_decision": "focused"}],
     )
+    artifact = json.loads((report / "summary.json").read_text())
     (candidate,) = artifact["candidate_recipes"]
     assert candidate["recipe"] is None
     assert candidate["note"]
     assert artifact["recipe_patch"]["suggestions"]
+    assert not list(report.glob("candidate_*.yaml"))
 
 
 def test_model_outcomes_and_adaptation_patches_are_recipe_local() -> None:
