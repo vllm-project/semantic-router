@@ -1,3 +1,8 @@
+---
+title: Ratings
+description: ratings calls every candidate model and returns one OpenAI-compatible choice per successful model. max_concurrent limits parallel work; it does not limit the total number of candidates executed.
+---
+
 # Ratings
 
 ## Overview

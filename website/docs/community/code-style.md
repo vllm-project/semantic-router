@@ -1,3 +1,8 @@
+---
+title: Code Style and Quality
+description: Run the repository's formatters and static checks, the same ones CI runs, before you open a pull request.
+---
+
 # Code Style and Quality
 
 Formatting and static checks are enforced by repository configuration. Use the

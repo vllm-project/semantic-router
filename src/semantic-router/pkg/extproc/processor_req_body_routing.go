@@ -241,7 +241,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		return nil, fmt.Errorf("resolve backend for model %q: %w", backendModel, err)
 	}
 	if !found {
-		return nil, fmt.Errorf("model %q has no configured backend", backendModel)
+		return nil, &modelNotReadyError{model: backendModel}
 	}
 	profile, err := r.Config.GetProviderProfileForEndpoint(backendName)
 	if err != nil {
@@ -449,10 +449,13 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	observations := ctx.projectionObservations
 	ctx.projectionObservations = nil
 	if err == nil || isDispatchBudgetError(err) || prepared != nil {
-		captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
+		r.captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
 	}
 	if err != nil {
 		if isDispatchBudgetError(err) || errors.Is(err, selection.ErrNoEligibleCandidates) && admission.ExcludedCandidates > 0 {
+			if isFinalContextOverflow(err) {
+				ctx.releaseModelQuota()
+			}
 			return r.respondSelectionRejected(ctx, firstNonEmpty(dispatch.entrypoint, primary), err), nil
 		}
 		return nil, err

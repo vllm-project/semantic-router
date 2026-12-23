@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 训练 Vela Embedding
+description: Vela Embedding 为 Router 的召回功能查找候选：响应缓存、记忆和 RAG。
 sidebar_label: Embedding
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

@@ -72,8 +72,7 @@ deployments.
 
 ## Run the NPU runtime in a container
 
-There is no dedicated NPU image (decided in
-[#4827](https://github.com/vllm-project/semantic-router/pull/4827)). The
+There is no dedicated NPU image. The
 validated path runs the runtime inside the arm64 `vllm-sr` (CPU) image with
 the host CANN mounted. Three things the CPU image does not ship are required:
 

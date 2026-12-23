@@ -1,3 +1,8 @@
+---
+title: Session Routing Memory
+description: "Protection's session policy keeps a routing memory of each agent session: the tasks the session has worked on, a record of each instruction and how its answer went, and the models whose prompt cache is still warm."
+---
+
 # Session Routing Memory
 
 ## Overview
@@ -9,10 +14,11 @@ model reads a summary of it through a `systemone` rule's
 `input.session_memory`, so a question such as `continuity` can see the tasks
 before the previous instruction and how the last one went.
 
-In `mode: observe`, the only mode so far, the policy changes no routing. It
-records what each instruction's questions answered, scores what it could do
-from the step the session holds, and records that choice in Replay, for the
-rules that read the memory and for later analysis.
+In `mode: observe`, the default, the policy changes no routing. It records
+what each instruction's questions answered, scores what it could do from the
+step the session holds, and records that choice in Replay, for the rules that
+read the memory and for later analysis. In `mode: apply` it also routes each
+instruction to the step it chooses; see [Apply Mode](#apply-mode).
 
 The memory holds labels, counts and hashes. It never holds what a user wrote.
 
@@ -203,7 +209,14 @@ harness compacted it, gets a line with its labels only.
   `global.router.learning.state_store.backend: redis`, or `global.stores.redis`,
   every Router reads the memory another one wrote, under a key that is a hash
   of the session's.
-- **Store traffic.** One read per request, and one write per instruction and
+  - A request reads the store's memory, or the Router's own copy when that one
+    is later: it holds more instructions, or as many and more responses to the
+    last, as when the Router's last write to the store failed.
+  - A write that finds a later memory in the store, such as the usage of a slow
+    response after another Router served the next request, is dropped
+    (`newer_kept` in Replay), and the Router keeps the store's memory.
+- **Store traffic.** A request reads the memory once when it arrives, and each
+  update reads it again before its write: one update per instruction and one
   per response.
 
 ## The Policy in Observe Mode
@@ -240,6 +253,16 @@ matched decision's `session_policy.value_usd` when it sets one:
   cold, relative to `keep`. The harness's static prefix, its system prompt and
   tools, counts as warm: about 21,800 tokens for Claude Code and 10,000 for
   OpenClaw.
+  - A step of the held model at another effort is cold after the static
+    prefix when the model is reached over Anthropic Messages
+    (`api_format: messages`) and the Router sets the effort. Anthropic renders
+    the thinking configuration and the effort into the prompt, so a change
+    misses the cached conversation. On Claude Opus 5, Sonnet 5, Fable 5,
+    Mythos 5 and earlier models it can miss the system prompt and tools too,
+    which this cost leaves out.
+  - On any other API, or when the Router leaves the client's reasoning and
+    effort as sent, the policy counts another effort on the held model as
+    warm.
 - `latency` is the first-byte cost of the cold part.
 - `friction` is $0.02 for another model of the same API format and $0.05 for
   another format.

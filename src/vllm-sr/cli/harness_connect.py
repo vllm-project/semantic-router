@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from cli import harness_toml
 
 PROVIDER = "vllm-sr"
@@ -57,12 +59,20 @@ class Change:
     permissions/deny, nested from the top), json (keys of a JSON file whose other
     keys are not the command's; a key with / in it names a nested one, such as
     providers/vllm-sr), toml (entries of a TOML file, as harness_toml reads
-    them) or file (the whole file, held as the one value under "file").
+    them), yaml-entries (keys inside the entries of a YAML list of entries named
+    by id, such as llm-pi-ai/config/providers/vllm-sr, as DeepSeek Harness's
+    profile patch holds them) or file (the whole file, held as the one value
+    under "file").
     """
 
     path: Path
     kind: str
     values: dict[str, str]
+    # the file holds a key, so it is made readable by its owner only
+    private: bool = False
+    # values the file holds that the preview shows as the key's label, never as
+    # they are, wherever they appear
+    secrets: tuple[str, ...] = ()
 
     def old_text(self) -> str:
         return read(self.path) or ""
@@ -83,6 +93,8 @@ class Change:
             return json.dumps(held, indent=2) + "\n" if held else ""
         if self.kind == "toml":
             return harness_toml.set_values(old, values)
+        if self.kind == "yaml-entries":
+            return set_yaml_entries(old, values)
         return values.get("file", old) or ""
 
     def raw(self, text: str) -> dict[str, Any]:
@@ -103,6 +115,12 @@ class Change:
             return {key: _at(held, key.split("/")) for key in self.values}
         if self.kind == "toml":
             return harness_toml.values(text, self.values)
+        if self.kind == "yaml-entries":
+            entries = {e.get("id"): e for e in _yaml_entries(text)[1]}
+            return {
+                key: _at(entries.get(key.split("/")[0]) or {}, key.split("/")[1:])
+                for key in self.values
+            }
         return {"file": text or None}
 
     def diff(self, old: str | None, new: str, key_label: str) -> str:
@@ -113,7 +131,10 @@ class Change:
         label = str(self.path)
         before, old = (label if old is not None else "/dev/null"), old or ""
         if self.kind != "toml":
-            texts = (self.shown(text, key_label) for text in (old, new))
+            texts = (
+                self._masked(self.shown(text, key_label), key_label)
+                for text in (old, new)
+            )
             a, b = (text.splitlines(keepends=True) for text in texts)
             return "".join(difflib.unified_diff(a, b, before, label))
         mine = {
@@ -128,21 +149,32 @@ class Change:
             body = line[1:].rstrip("\r\n")
             if line[0] in "+-":
                 shown = body if body in mine or not body.strip() else NOT_SHOWN
-                diff[index] = line[0] + hide_secrets(shown + "\n")
+                diff[index] = line[0] + hide_secrets(shown + "\n", cut=False)
         return "".join(diff)
+
+    def _masked(self, text: str, key_label: str) -> str:
+        for secret in self.secrets:
+            if secret:
+                text = text.replace(secret, key_label or "<hidden>")
+        return text
 
     def shown(self, text: str, key_label: str) -> str:
         """The part of text the command owns, for display, with no key in it, for
         every kind but toml, whose lines diff shows."""
         if self.kind == "file":
             return hide_secrets(text)
-        if self.kind == "json":
+        if self.kind in ("json", "yaml-entries"):
             shown: dict[str, Any] = {}
             for key, value in self.raw(text).items():
                 path = key.split("/")
                 if value is not None:
                     _put(shown, path, _hidden(value, self.values[key], path[-1]))
-            return json.dumps(shown, indent=2) + "\n" if shown else ""
+            if not shown:
+                return ""
+            if self.kind == "yaml-entries":
+                entries = [{"id": name, **held} for name, held in shown.items()]
+                return yaml.safe_dump(entries, sort_keys=False)
+            return json.dumps(shown, indent=2) + "\n"
         held = {k: v for k, v in self.raw(text).items() if v is not None}
         if held.get(TOKEN_KEY):
             written = held[TOKEN_KEY] == self.values[TOKEN_KEY]
@@ -213,9 +245,10 @@ def _hidden(value: Any, ours: Any, name: str) -> Any:
     return value
 
 
-def hide_secrets(text: str) -> str:
+def hide_secrets(text: str, cut: bool = True) -> str:
     """A whole file as shown: a line that sets a credential, or a bearer header,
-    keeps its name and loses its value, and a long line is cut short."""
+    keeps its name and loses its value, and a long line is cut short unless cut
+    is False."""
     lines = []
     for line in text.splitlines(keepends=True):
         found = SETTING_LINE.match(line)
@@ -225,7 +258,7 @@ def hide_secrets(text: str) -> str:
             if SECRET_NAME.search(name) or "bearer " in value.lower():
                 shown = f'{found.group(1)}"<hidden>"{found.group(4)}'
         body = shown.rstrip("\n")
-        if len(body) > SHOWN_LINE:
+        if cut and len(body) > SHOWN_LINE:
             cut = len(body) - SHOWN_LINE
             shown = f"{body[:SHOWN_LINE]}... ({cut:,} more characters)\n"
         lines.append(shown)
@@ -324,6 +357,67 @@ def claude_denial_owned(path: Path) -> bool:
     entry = item.get("keys", {}).get(CLAUDE_DENY) or {}
     before, written = entry.get("before") or [], entry.get("written") or []
     return all(tool in written and tool not in before for tool in CLAUDE_DENIED_TOOLS)
+
+
+def _yaml_comment(line: str) -> bool:
+    """Whether a YAML line holds a comment: a # at its start or after a blank,
+    outside a quoted scalar. A # in a block scalar's text counts too, which
+    refuses a file connect could have kept rather than lose a comment."""
+    quote = None
+    for index, char in enumerate(line):
+        before = line[index - 1] if index else " "
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"" and before in " \t:-[{,":
+            quote = char
+        elif char == "#" and before in " \t":
+            return True
+    return False
+
+
+def _yaml_entries(text: str) -> tuple[str, list[dict]]:
+    """A YAML list of entries: the comment lines it opens with, kept as they are,
+    and its entries. A comment anywhere else would be lost on rewriting, and a
+    tag such as !!js cannot be read back as written, so either is refused."""
+    lines = text.splitlines(keepends=True)
+    head = 0
+    while head < len(lines) and (
+        not lines[head].strip() or lines[head].lstrip().startswith("#")
+    ):
+        head += 1
+    header, body = "".join(lines[:head]), "".join(lines[head:])
+    if any(_yaml_comment(line) for line in lines[head:]):
+        raise ValueError("it holds comments below its opening ones")
+    try:
+        entries = yaml.safe_load(body) if body.strip() else []
+    except yaml.YAMLError as exc:
+        raise ValueError(f"it is not plain YAML: {str(exc).splitlines()[0]}") from exc
+    entries = [] if entries is None else entries
+    if not isinstance(entries, list) or not all(
+        isinstance(e, dict) and isinstance(e.get("id"), str) for e in entries
+    ):
+        raise ValueError("it is not a list of entries, each with an id")
+    return header, entries
+
+
+def set_yaml_entries(text: str, values: dict[str, Any]) -> str:
+    """Set (or, for None, remove) keys inside the entries named by each key's
+    first part, adding an entry that is missing and dropping one left with its
+    id alone; every other entry and key stays as it was."""
+    header, entries = _yaml_entries(text)
+    for key, value in values.items():
+        name, *path = key.split("/")
+        entry = next((e for e in entries if e["id"] == name), None)
+        if entry is None:
+            if value is None:
+                continue
+            entry = {"id": name}
+            entries.append(entry)
+        _put(entry, path, value)
+    entries = [e for e in entries if set(e) != {"id"}]
+    body = yaml.safe_dump(entries, sort_keys=False) if entries else "[]\n"
+    return header + body
 
 
 def set_json_env(text: str, values: dict[str, Any]) -> str:
@@ -901,7 +995,8 @@ def apply_changes(
             entry = item["keys"].setdefault(key, {"before": before[key]})
             entry["written"] = written[key]
         # Claude Code's settings now hold the key, so they are made private too
-        writes.append((change.path, new, change.kind == "json-env", old))
+        private = change.kind == "json-env" or change.private
+        writes.append((change.path, new, private, old))
     record_text = json.dumps(record, indent=2) + "\n"
     writes.append((manifest_path, record_text, True, held))
     _write_all(writes)

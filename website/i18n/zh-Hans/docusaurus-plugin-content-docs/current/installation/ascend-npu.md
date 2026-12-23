@@ -64,7 +64,7 @@ reference kernels）；它是显式引擎参数，`--dtype auto` 保持各模型
 
 ## 在容器中运行 NPU 运行时
 
-没有专门的 NPU 镜像（[#4827](https://github.com/vllm-project/semantic-router/pull/4827) 中的结论）。
+没有专门的 NPU 镜像。
 经过验证的路径是：在 arm64 `vllm-sr`（CPU）镜像内运行运行时，并挂载宿主机的
 CANN。需要补齐 CPU 镜像不带的三样东西：
 
