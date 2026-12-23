@@ -93,9 +93,10 @@ class BuildRowsTest(unittest.TestCase):
 class EndToEndTest(unittest.TestCase):
     def test_rows_feed_policy_eval(self):
         # The large model helps on items 0 and 1, and the boundary score ranks them first.
-        with tempfile.TemporaryDirectory() as d:
-            d = Path(d)
-            small = [item(f"i{n}", 0 if n < 2 else 1, "gsm8k") for n in range(10)]
+        rescued = 2
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            small = [item(f"i{n}", 0 if n < rescued else 1, "gsm8k") for n in range(10)]
             large = [item(f"i{n}", 1, "gsm8k") for n in range(10)]
             for name, recs in (("small", small), ("large", large)):
                 (d / f"{name}.jsonl").write_text(

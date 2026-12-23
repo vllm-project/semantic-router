@@ -35,6 +35,9 @@ from __future__ import annotations
 import argparse
 import json
 
+# A pair: the small and the large model.
+PAIR = 2
+
 
 def read_outcomes(path):
     """Map id to outcome record from a JSONL file, rejecting a repeated id or a bad `ok`."""
@@ -72,9 +75,9 @@ def build_rows(
     if not ids:
         raise ValueError(f"no items in group {group!r}")
     if cost == "share":
-        costs = {i: (0.0, 1.0) for i in ids}
+        costs = dict.fromkeys(ids, (0.0, 1.0))
     elif cost == "tokens":
-        if not params or len(params) != 2:
+        if not params or len(params) != PAIR:
             raise ValueError("--cost tokens needs --params SMALL,LARGE")
         for i in ids:
             for r in (small[i], large[i]):
@@ -120,7 +123,7 @@ def main(argv=None):
     )
     a = ap.parse_args(argv)
     names = tuple(a.names.split(","))
-    if len(names) != 2 or names[0] == names[1]:
+    if len(names) != PAIR or names[0] == names[1]:
         ap.error("--names takes two different names")
     params = [float(p) for p in a.params.split(",")] if a.params else None
     rows = build_rows(
