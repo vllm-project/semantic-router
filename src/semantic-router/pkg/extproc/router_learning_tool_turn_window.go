@@ -200,6 +200,8 @@ func consumedToolSignals(ctx *RequestContext, batch string) map[string]bool {
 			stale[key] = repeats >= 0 || p.NewFailures == 0
 		case "failed_test_result", "unresolved_test_failure":
 			stale[key] = repeats >= 0 || p.NewTestFailures == 0
+		case "invalid_tool_call":
+			stale[key] = same
 		case "tool_failure_event", "tool_failure_candidate", "tool_timeout", "tool_failure_recurred":
 			stale[key] = repeats >= 0
 		case "tool_repair_failure":

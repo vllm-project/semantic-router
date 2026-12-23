@@ -86,6 +86,24 @@ func TestInvalidRecentToolCalls(t *testing.T) {
 			want: 0,
 		},
 		{
+			name:  "new instruction after an invalid call",
+			tools: validityTestTools(),
+			messages: []llmprotocol.Message{
+				assistantToolCallMessage(&llmprotocol.ToolCall{ID: "a", Name: "bash", Arguments: "{}"}),
+				{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Give me an overview."}}},
+			},
+			want: 0,
+		},
+		{
+			name:  "a Messages tool result remains in the same instruction",
+			tools: validityTestTools(),
+			messages: []llmprotocol.Message{
+				assistantToolCallMessage(&llmprotocol.ToolCall{ID: "a", Name: "bash", Arguments: "{}"}),
+				{Role: llmprotocol.RoleUser, WithToolResults: true, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolResult}}},
+			},
+			want: 1,
+		},
+		{
 			name:  "invalid call in an earlier turn only",
 			tools: validityTestTools(),
 			messages: []llmprotocol.Message{

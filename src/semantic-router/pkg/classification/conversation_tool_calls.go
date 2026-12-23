@@ -6,8 +6,9 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// InvalidRecentToolCalls returns how many tool calls the request's last
-// assistant turn carries that violate the schema of the tool they name:
+// InvalidRecentToolCalls counts schema violations in the last assistant
+// turn of the current instruction. Tool results remain in that instruction.
+// The violations it detects are
 // arguments that are not a JSON object, or that miss a required property. A
 // small model can keep emitting such calls late in a session until the client
 // harness terminates the conversation on its validation loop, so the router
@@ -17,6 +18,14 @@ import (
 // on every replica.
 func InvalidRecentToolCalls(request *llmprotocol.Request) int {
 	if request == nil || len(request.Tools) == 0 {
+		return 0
+	}
+	messages := currentToolTurn(request.Messages)
+	last := len(messages) - 1
+	for last >= 0 && messages[last].Role != llmprotocol.RoleAssistant {
+		last--
+	}
+	if last < 0 {
 		return 0
 	}
 	required := make(map[string][]string, len(request.Tools))
@@ -33,23 +42,13 @@ func InvalidRecentToolCalls(request *llmprotocol.Request) int {
 	if len(required) == 0 {
 		return 0
 	}
-	last := -1
-	for index := len(request.Messages) - 1; index >= 0; index-- {
-		if request.Messages[index].Role == llmprotocol.RoleAssistant {
-			last = index
-			break
-		}
-	}
-	if last < 0 {
-		return 0
-	}
 	// Adjacent assistant messages are one turn: a Responses input carries each
 	// function_call item as its own message, and the codec joins them when it
 	// projects the turn. Counting only the last message would miss the calls
 	// of the items before it.
 	invalid := 0
-	for index := last; index >= 0 && request.Messages[index].Role == llmprotocol.RoleAssistant; index-- {
-		for _, content := range request.Messages[index].Content {
+	for index := last; index >= 0 && messages[index].Role == llmprotocol.RoleAssistant; index-- {
+		for _, content := range messages[index].Content {
 			if content.Kind != llmprotocol.ContentToolCall || content.ToolCall == nil {
 				continue
 			}

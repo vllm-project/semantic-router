@@ -80,7 +80,7 @@ recipes:
 | `assistant_tool_cycle` | — | Counts `tool` role messages (completed tool results). |
 | `active_tool_loop` | — | Returns 1 when the request tail is actively continuing a tool loop: the last assistant message requests a tool, the last message is a tool result, or the latest user turn directly follows a tool result. A system message inside the conversation, which Claude Code inserts after a tool result or the user's message, is passed over. Older unmatched or completed calls do not keep later turns in the tool loop. |
 | `flow_tool_state` | — | Returns 1 only when the request ends with a Router Flow tool result carrying resumable workflow state. Historical Flow tool results do not match. |
-| `invalid_tool_call` | — | Counts tool calls in the last assistant message whose arguments miss a required property of the named tool's schema, or are not a JSON object at all. |
+| `invalid_tool_call` | — | Counts invalid calls in the latest assistant turn of the current instruction. For a tool with required properties, arguments must be a JSON object containing them. A new user instruction clears the count. A tool result keeps it. |
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
 | `repeated_tool_result` | — | Consecutive repeats after the first completed call with identical tool, arguments, status and nonempty result. Parallel calls do not count. |

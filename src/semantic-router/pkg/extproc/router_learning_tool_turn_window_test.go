@@ -152,6 +152,12 @@ func routeWindowLoop(t *testing.T, router *OpenAIRouter, steps ...claudeCodeStep
 
 func routeWindowBody(t *testing.T, router *OpenAIRouter, body []byte) string {
 	t.Helper()
+	model, _ := routeWindowDispatch(t, router, body)
+	return model
+}
+
+func routeWindowDispatch(t *testing.T, router *OpenAIRouter, body []byte) (string, *RequestContext) {
+	t.Helper()
 	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.AnthropicMessagesV1, body)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +170,53 @@ func routeWindowBody(t *testing.T, router *OpenAIRouter, body []byte) string {
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return model
+	return model, ctx
+}
+
+func TestToolTurnWindowBudgetsFollowTheDeliveredDecision(t *testing.T) {
+	doc := strings.Replace(toolTurnWindowConfig(1, config.ToolTurnHoldExitFailureClear),
+		"        tool_turn_hold:", `        plugins:
+          - type: request_params
+            configuration: {reasoning_budget_tokens: 4096, max_tokens_limit: 8192, default_max_tokens: 8192}
+        tool_turn_hold:`, 1)
+	router := toolTurnWindowRouterFromConfig(t, doc)
+	steps := []claudeCodeStep{readPassed, readPassed, bashFailed, editApplied}
+	for i, want := range []int64{8192, 6144, 16384} {
+		body := mustToolLoopJSON(t, map[string]any{
+			"model": "vllm-sr/auto", "max_tokens": []int{16384, 6144, 16384}[i],
+			"messages": claudeCodeMessages(steps[:i+2]),
+		})
+		model, ctx := routeWindowDispatch(t, router, body)
+		req := ctx.SemanticRequest
+		omitted := *req
+		omitted.Sampling.MaxOutputTokens = nil
+		if _, err := router.applyDispatchRequestParams(&omitted, ctx); err != nil {
+			t.Fatal(err)
+		}
+		if i != 2 && (omitted.Sampling.MaxOutputTokens == nil || *omitted.Sampling.MaxOutputTokens != 8192) {
+			t.Fatal("missing strong default when caller omitted the limit")
+		}
+		if i == 2 && omitted.Sampling.MaxOutputTokens != nil {
+			t.Fatal("strong default leaked to worker")
+		}
+		if _, err := router.applyDispatchRequestParams(req, ctx); err != nil {
+			t.Fatal(err)
+		}
+		if req.Sampling.MaxOutputTokens == nil || *req.Sampling.MaxOutputTokens != want {
+			t.Fatalf("turn %d: unexpected output limit, want %d", i, want)
+		}
+		if i == 2 {
+			if model != "worker" || router.dispatchReasoningBudget(ctx) != 0 {
+				t.Fatal("strong budget leaked after handback")
+			}
+			continue
+		}
+		dispatch := &providerDispatch{targetFormat: llmprotocol.OpenAIChatV1, backendModel: model}
+		wire, err := router.adaptChatReasoningBudget([]byte(`{}`), dispatch, router.dispatchReasoningBudget(ctx))
+		if err != nil || model != "premium" || !strings.Contains(string(wire), `"thinking_token_budget":4096`) {
+			t.Fatalf("turn %d: %s wire=%s err=%v", i, model, wire, err)
+		}
+	}
 }
 
 // A decision's tool_turn_hold keeps the model the escalation selected on the
