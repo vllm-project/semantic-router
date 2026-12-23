@@ -358,23 +358,43 @@ requests.
 
 The packages above were made from `d3`. The `d3-turbo` packages are scored
 here on the typed decisions and on Box and Track, since Box and Track are the
-readouts quantization moves first.
+readouts quantization moves first. Every row is **card-reported**: it is copied
+from the package's Hugging Face card at the revision named below, and was not
+run for this record. The NVFP4 row in particular is not the #8361 run; keep its
+device and provenance with it.
 
-- **Baseline:** `vllm-sr/d3-turbo` v1.1 at revision `17a01e22` (BF16, 52.2 GB).
-- **Device:** one AMD Instinct MI300X, ROCm 7.2, PyTorch 2.12; each package
-  against BF16 on the same card.
+### Provenance
+
+- **Baseline:** `vllm-sr/d3-turbo` v1.1. The FP8 and INT4 cards name revision
+  `17a01e22`; the NVFP4 card names `689b3af1`, the built-in revision. The public
+  commit [`17a01e22`](https://huggingface.co/vllm-sr/d3-turbo/commit/17a01e225d5e37d649b95f329512c7805bf32ed0)
+  has `689b3af1` as its parent and adds only the Typed Decisions
+  evaluation-results file, so the weight files did not change. That is a
+  metadata and diff check, not a fresh inference run or a hash of downloaded
+  weights. Both revisions are kept in the rows below.
 - **Typed decisions:** the test split of `tasksource/tasksource-jev-typed-decisions`
   at revision `28c39125`, 14,031 requests.
-- **Box and Track set:** TODO pin the source and revision. The cards report
-  these numbers on `vllm-sr/d3-perf-bench`, which is private to the project.
+- **Box:** d3-turbo's own BoxSet-test, 5,836 items. **Track:** 96 TrackSet-test
+  clips of at most 60 s (2,690 moments at 1 update per second, 5,377 at 2).
+- **Source: unavailable.** No public, immutable revision of the Box and Track
+  sets could be established, and the cards name none. `vllm-sr/d3-perf-bench`
+  is a private fixed set for timing; whether it overlaps the Box and Track sets
+  is not established, so it is not cited as their source. The package and card
+  revisions below are pinned; the dataset revision is not, and the
+  reproducibility of these rows stays open.
 
-| Package | Repository | Recipe | Weights file |
-| --- | --- | --- | --- |
-| FP8 | `vllm-sr/d3-turbo-FP8` | W8A8 E4M3, per output channel, no calibration | 31.9 GB |
-| INT4 | `vllm-sr/d3-turbo-INT4` | W4A16, AWQ smoothing then GPTQ, asymmetric, group 64 | 16.6 GB |
-| NVFP4 | none published | | |
+| Package | Repository | Card revision | Baseline | Recipe | Weights file |
+| --- | --- | --- | --- | --- | --- |
+| FP8 | `vllm-sr/d3-turbo-FP8` | `9e4aa526` | `17a01e22` | W8A8 E4M3, per output channel, no calibration | 31.9 GB |
+| INT4 | `vllm-sr/d3-turbo-INT4` | not pinned | `17a01e22` | W4A16, AWQ smoothing then GPTQ, asymmetric, group 64 | 16.6 GB |
+| NVFP4 | `vllm-sr/d3-turbo-NVFP4` | `e2ba8520` | `689b3af1` | W4A4, AWQ smoothing then GPTQ, FP4 E2M1 in groups of 16 with E4M3 block scales under an FP32 global scale; calibrated on 384 requests | 17.2 GB |
 
-### Typed decisions
+### FP8 and INT4 on an MI300X
+
+One AMD Instinct MI300X, ROCm 7.2, PyTorch 2.12; each package against BF16 on
+the same card.
+
+Typed decisions:
 
 | Package | Choice accuracy | Yes / No accuracy | Score accuracy | Agreement |
 | --- | --- | --- | --- | --- |
@@ -382,7 +402,7 @@ readouts quantization moves first.
 | FP8 | 82.37% | 88.62% | 73.01% | 98.83% (164 changed) |
 | INT4 | 82.29% | 88.48% | 73.75% | Choice 97.36%, Yes / No 98.10%, Score 95.96% |
 
-### Box
+Box:
 
 | Package | Accuracy at IoU 0.5 | Accuracy at IoU 0.75 | Mean IoU | Confidence AUROC |
 | --- | --- | --- | --- | --- |
@@ -390,9 +410,7 @@ readouts quantization moves first.
 | FP8 | 0.8948 | 0.7887 | 0.8113 | 0.9621 |
 | INT4 | 0.8852 | 0.7546 | | 0.9628 |
 
-### Track
-
-Success AUC / accuracy at IoU 0.5 at the time asked / presence F1.
+Track, as success AUC / accuracy at IoU 0.5 at the time asked / presence F1:
 
 | Package | 1 update per second | 2 updates per second |
 | --- | --- | --- |
@@ -400,11 +418,47 @@ Success AUC / accuracy at IoU 0.5 at the time asked / presence F1.
 | FP8 | 0.792 / 0.894 / 0.969 | 0.804 / 0.901 / 0.965 |
 | INT4 | 0.778 / | 0.782 / |
 
+### NVFP4 on a Blackwell GPU
+
+NVFP4 needs a Blackwell GPU, so its card measured it, with its own BF16
+baseline, on one NVIDIA RTX PRO 6000 Blackwell Workstation Edition (driver
+595.99.02, PyTorch 2.14.1+cu130, the model runtime from main at `e38f1fe7`,
+measured 2026-10-22). Its BF16 numbers differ slightly from the MI300X ones
+above, so rows are compared only within their own device.
+
+Typed decisions (overall 547 of 14,031 answers changed, 96.10% agreement):
+
+| Type | Requests | Agreement | Changed | BF16 accuracy | NVFP4 accuracy |
+| --- | --- | --- | --- | --- | --- |
+| Choice | 11,033 | 96.06% | 435 | 82.29% | 82.19% |
+| Yes / No | 2,057 | 97.47% | 52 | 88.38% | 88.09% |
+| Score | 941 | 93.62% | 60 | 73.01% | 73.75% |
+
+Box:
+
+| Package | Accuracy at IoU 0.5 | Accuracy at IoU 0.75 | Mean IoU | Confidence AUROC |
+| --- | --- | --- | --- | --- |
+| BF16 | 0.8965 | 0.7959 | 0.8155 | 0.9597 |
+| NVFP4 | 0.8806 | 0.7443 | 0.7856 | 0.9590 |
+
+Track, as success AUC / accuracy at IoU 0.5 at the time asked / presence F1
+(clips sent as 4 fps JPEG frames muxed into Matroska without re-encoding):
+
+| Package | 1 update per second | 2 updates per second |
+| --- | --- | --- |
+| BF16 | 0.792 / 0.887 / 0.966 | 0.807 / 0.899 / 0.966 |
+| NVFP4 | 0.773 / 0.882 / 0.969 | 0.790 / 0.892 / 0.969 |
+
 ### Open rows
 
-- NVFP4: no `d3-turbo` package exists, and NVFP4 needs a Blackwell GPU, so its
-  BF16 baseline must run on that card.
-- INT4 mean IoU and its Track at-time accuracy and presence F1.
+- A public, immutable Box and Track source, its revision, and the scorer and
+  protocol, or a published reproducible snapshot. Until then the source is
+  unavailable and these rows cannot be reproduced.
+- FP8 and NVFP4 are pinned to the card revisions above; the INT4 numbers were
+  read from its card without a pinned revision, and its mean IoU and Track
+  at-time accuracy and presence F1 are not given.
+- A run of these rows by this record's own runtime, on one card per package,
+  in place of card-reported numbers.
 - The October INT4 package at group 128 (0.436 Box accuracy at IoU 0.5 against
   0.896 for BF16) is not the group-64 package above; name its revision or
   retire the number.
