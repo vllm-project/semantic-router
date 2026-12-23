@@ -502,5 +502,5 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
-    except CrossValidationError as exc:
+    except ValueError as exc:
         raise SystemExit(str(exc)) from None

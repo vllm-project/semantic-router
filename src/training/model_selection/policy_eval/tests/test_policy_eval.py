@@ -290,7 +290,7 @@ class ReadScoresTest(unittest.TestCase):
         path.write_text("".join(json.dumps(r) + "\n" for r in records))
         return path
 
-    def test_cli_requires_two_distinct_tasks_after_score_filtering(self):
+    def test_cli_reports_empty_or_single_task_score_matches(self):
         rows = [
             row(rid, task, cheap=(0, 0.01), strong=(1, 0.20))
             for rid, task in (("a", "x"), ("b", "x"), ("c", "y"))
@@ -300,17 +300,24 @@ class ReadScoresTest(unittest.TestCase):
             script = Path(__file__).resolve().parents[1] / "policy_eval.py"
             out = Path(tmp) / "report.json"
             args = ["--rows", path, "--cheap", "cheap", "--strong", "strong"]
-            for flag, ids in (("--scores", ["a", "b"]), ("--boundary-scores", ["x"])):
+            no_rows = "no rows carry every requested model and score"
+            one_task = "at least two distinct tasks"
+            for flag, ids, message in (
+                ("--scores", ["unmatched"], no_rows),
+                ("--boundary-scores", ["unmatched"], no_rows),
+                ("--scores", ["a", "b"], one_task),
+                ("--boundary-scores", ["x"], one_task),
+            ):
                 scores = self.write(
                     tmp, "scores.jsonl", *({"id": k, "score": 0.5} for k in ids)
                 )
-                with self.subTest(flag):
+                with self.subTest(flag=flag, ids=ids):
                     cmd = [sys.executable, script, *args, flag, scores, "--json", out]
                     result = subprocess.run(
                         cmd, capture_output=True, text=True, check=False
                     )
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("at least two distinct tasks", result.stderr)
+                    self.assertIn(message, result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
                     self.assertEqual(result.stdout, "")
                     self.assertFalse(out.exists())
