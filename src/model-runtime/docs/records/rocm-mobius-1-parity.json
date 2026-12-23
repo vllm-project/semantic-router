@@ -79,10 +79,10 @@
     "rocm:gfx942": {"checked": 3, "matched": 3},
     "mi325x": {
       "date": "2026-12-23",
-      "torch": "2.12.0",
+      "torch": "2.13.0",
       "loaded_by_name_at_pin": {
-        "vllm-sr/mobius-1": {"identity": "72d3e485", "checked": 3, "matched": 3},
-        "vllm-sr/mobius-1-FP8": {"identity": "bb1995dd", "checked": 3, "matched": 3}
+        "vllm-sr/mobius-1": {"identity": "8e12d367", "checked": 3, "matched": 3},
+        "vllm-sr/mobius-1-FP8": {"identity": "e16b915c", "checked": 3, "matched": 3}
       }
     }
   },

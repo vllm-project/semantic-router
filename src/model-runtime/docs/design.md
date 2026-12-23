@@ -737,7 +737,7 @@ Before any model code runs, the family verifies the package:
 | `vela3` | `vllm-sr/vela3-fast` | `7cbefd4b` |
 | `vela3_pico` | `vllm-sr/vela3.1-pico-{380m, 150m}` | 380m `a79cbf66`, 150m `dad77ad7` (the `v1.0` tags; [record](records/vela31-pico-parity.md)) |
 | `multimodal_embedding` | `vllm-sr/Vela-1.0-Omni-{Nano, Mini}` | Nano `2ff2d663`, Mini `801bae3a` (the published weights, section 8.5) |
-| `mobius` | `vllm-sr/mobius-1`, `vllm-sr/mobius-1-FP8` | BF16 `ffa05942`, FP8 `7df02305` ([record](records/rocm-mobius-1-parity.md)) |
+| `mobius` | `vllm-sr/mobius-1`, `vllm-sr/mobius-1-FP8` | BF16 `b980e3fa`, FP8 `7d2f66e0` ([record](records/rocm-mobius-1-parity.md)) |
 
 Each family names its table (`ModelFamily.builtin_table`); the built-in
 families keep theirs in `registry/tables/<family>.py`, with the full

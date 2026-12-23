@@ -111,7 +111,8 @@ A 14-second video read in 2.3 s on the runtime and 3.1 s on the remote code.
 
 The family answers verify, extract, relation and span questions with the
 release's extension packages: branch-only adapters at their questions' rows
-(span's also at its forked state's rows from layer 52 up), and the packages'
+(span's, and extract's since its second version, also at their forked states'
+rows from layer 52 up), and the packages'
 pointer heads over the state's rows. The release reads each type in its own
 pass of up to 16 questions, under the kernels its packages were measured with.
 The runtime reads every type and the core in one forward, so the two cannot be
@@ -150,7 +151,9 @@ Every decision that differs is a near tie: verify's closer side is within
 two verify flips include the runtime's first. Both sides keep 184 of the
 unsupported-span lists identical to the release's. 19 of the 35 extract
 questions that differ are the same on both rows: long texts hold tokens near
-the pointer's 0.5, and any change of kernel moves a few of them.
+the pointer's 0.5, and any change of kernel moves a few of them. Extract's
+rows were read with its first version; the second, pinned now, reads a
+forked state of its own as span's does.
 
 ## Box
 
@@ -264,14 +267,17 @@ choice and yes/no golden answers, not the score. The pin then moved to
 `76755262`, the six-extension release, whose identity also holds the
 extension packages the family loads (verify, extract, relation, span, box
 and track); its golden answers, read with those packages loaded, equal
-`ab55407e`'s. The pin is now `ffa05942`, the release's fix for PDFs read as
-text in its remote code, which loads the same files. The FP8 package,
-`vllm-sr/mobius-1-FP8` at `7df02305`, is pinned beside it with golden answers
-of its own, recorded on the same MI300X.
+`ab55407e`'s. The pin then moved to `ffa05942`, the release's fix for PDFs
+read as text in its remote code, which loads the same files. The FP8 package,
+`vllm-sr/mobius-1-FP8`, is pinned beside it with golden answers of its own,
+recorded on the same MI300X. The pins are now `b980e3fa` and, for FP8,
+`7d2f66e0`: the release's extract v2, whose package forks as span's does and
+decodes with the decode it registers. Its three files move each identity;
+every other file is unchanged, and so are the golden answers.
 
 On 2026-12-23 each pinned package was also fetched by name at its pin and
-loaded on one AMD Instinct MI325X (gfx942) with PyTorch 2.12.0: `mobius-1`
-(identity `72d3e485`) and `mobius-1-FP8` (identity `bb1995dd`) each match all 3
+loaded on one AMD Instinct MI325X (gfx942) with PyTorch 2.13.0: `mobius-1`
+(identity `8e12d367`) and `mobius-1-FP8` (identity `e16b915c`) each match all 3
 of their golden answers there.
 
 ## Reproduce

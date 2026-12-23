@@ -17,7 +17,7 @@ MOBIUS-1 (30B) in FP8, built in beside the BF16 package. It holds its weights in
 
 | Property | Value |
 | --- | --- |
-| Repository | [`vllm-sr/mobius-1-FP8`](https://huggingface.co/vllm-sr/mobius-1-FP8), pinned at `7df023054fe3` |
+| Repository | [`vllm-sr/mobius-1-FP8`](https://huggingface.co/vllm-sr/mobius-1-FP8), pinned at `7d2f66e09c2e` |
 | Family | [MOBIUS](model-runtime/supported-models/mobius/overview.md) |
 | Parameters | 28.4B loaded |
 | Backbone | Muse Glimmer 1.5 text |
