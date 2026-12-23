@@ -17,7 +17,7 @@ MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a 
 
 | Property | Value |
 | --- | --- |
-| Repository | [`vllm-sr/mobius-1`](https://huggingface.co/vllm-sr/mobius-1), pinned at `b980e3fab7a4` |
+| Repository | [`vllm-sr/mobius-1`](https://huggingface.co/vllm-sr/mobius-1), pinned at `e17c4ecd996d` |
 | Family | [MOBIUS](model-runtime/supported-models/mobius/overview.md) |
 | Parameters | 28.4B loaded |
 | Backbone | Muse Glimmer 1.5 text |
