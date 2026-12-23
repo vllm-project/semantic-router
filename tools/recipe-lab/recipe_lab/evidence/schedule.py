@@ -20,6 +20,7 @@ from recipe_lab.core.loop_evidence import (
     digest,
     packet_split,
     sha,
+    submission_fields,
 )
 from recipe_lab.evidence import execution_usage
 from recipe_lab.evidence.signature import signature
@@ -550,6 +551,7 @@ def measurements_for(ledger, attempt, parent, config_hash):
     return {
         "valid": True,
         "strict": case["correct"],
+        **submission_fields(case),
         "seconds": case["seconds"],
         "timing_source": (
             "agent_seconds" if row.get("format") == "routed" else "dsh_agent_seconds"
@@ -1076,6 +1078,8 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
         item = collect(ledger, attempt, parent, report)
         # Keep pre-accounting frozen attempts byte-for-byte replayable.
         previous = old or physical.get(item["episode_sha256"])
+        if previous is not None and "submitted" not in previous:
+            item.pop("submitted", None)
         if previous is not None and "usage" not in previous:
             item.pop("usage", None)
             item.pop("termination", None)

@@ -1616,7 +1616,7 @@ the card's minimum detectable effect are unscored.
 #### Configure the order of qualified policies
 
 V3 supports an optional study-wide `ranking` object. This example requires
-at least the reference's pass count and fewer actual and penalized seconds.
+at least the reference's pass and submission counts, plus fewer actual and penalized seconds.
 The strong-request guard allows up to the reference's usage. Different
 baselines may declare different constraints.
 
@@ -1624,12 +1624,12 @@ baselines may declare different constraints.
 {
   "objectives": {
     "delivery": {
-      "guards": [{"metric": "resolved"}, {"metric": "strong_requests"}],
+      "guards": [{"metric": "resolved"}, {"metric": "submitted"}, {"metric": "strong_requests"}],
       "improve_all": [{"metric": "seconds"}, {"metric": "penalized_seconds"}]
     }
   },
   "ranking": {
-    "priorities": ["resolved", "penalized_seconds", "strong_requests"],
+    "priorities": ["resolved", "submitted", "penalized_seconds", "strong_requests"],
     "time_tolerance_seconds": 0
   }
 }
@@ -1638,19 +1638,36 @@ baselines may declare different constraints.
 Reference `delivery` by name from a baseline. Enrollment pins this order
 for the seed and every trial. The best qualified policy is required at
 freeze, including in fixed-root studies. Priorities run left to right.
-Maximize `resolved` and minimize each resource. With a positive time
+Maximize `resolved` and `submitted` and minimize each resource. With a positive time
 tolerance, retain contenders within that many seconds of the fastest
 remaining time and compare the next priority. Exact scores break remaining
 ties, then enrollment order. This tolerance compares candidates independently
 of a card's minimum detectable effect against its reference.
 
-Selecting `penalized_seconds` defaults to quality first, then penalized
+Use `submitted` for the number of formally delivered task-repeat cells.
+An independently graded wrong answer counts as delivered. A budget stop
+without submission, including a residual artifact with a post-hoc grade,
+does not. Invalid retries add time but never another submission. A paired
+`lost_submissions` guard counts previously submitted cells now missing,
+even if newly delivered cells offset the loss. It accepts an absolute
+tolerance only. Holdout adapters declaring these objectives must supply
+a boolean `submitted` in the pinned native or grade receipt. Disagreement
+invalidates the receipts. Missing submission evidence leaves the metric
+unknown. A pass count alone cannot certify delivery on failed tasks.
+
+A submission priority needs a guard or required improvement just like a
+resource priority. With complete receipts, each paired comparison reports
+both `lost` and `recovered` under `submission_changes` even if the net
+change is zero. The example ranks equal pass counts by deliveries before
+time. Remove the priority to enforce the guard alone, or omit both for the
+original comparison. Selecting `penalized_seconds` defaults to quality first,
+then submissions when required, then penalized
 time, then any required `amount`, `strong_requests` and `requests`.
 Keep raw `seconds` as a constraint in these studies. A resource priority
 needs a guard or required improvement supplying its value, with one currency
 for `amount` and one consistent fallback for failure budgets. `resolved`
 and raw `seconds` are available directly from the cohort. Pair-dependent
-`lost_passes` and `joint_success_seconds` cannot rank policies. Studies
+`lost_passes`, `lost_submissions` and `joint_success_seconds` cannot rank policies. Studies
 without either new option retain the previous scoring and ranking rules.
 
 In ranked studies the first priority that distinguishes a policy from

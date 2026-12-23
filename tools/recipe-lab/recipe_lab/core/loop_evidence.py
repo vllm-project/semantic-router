@@ -386,6 +386,17 @@ def check_client(folder, public, window):
     )
 
 
+def submission_fields(case):
+    """Project only audited grading or non-delivery receipts, never patch presence."""
+    status = case.get("grade_status")
+    if status in ("not_run_no_submission", "not_run_residual_patch"):
+        check(case["correct"] is False, "unsubmitted work cannot be resolved")
+        return {"submitted": False}
+    if status is None and {"passed", "total", "failed"} <= case.keys():
+        return {"submitted": True}
+    return {}
+
+
 def _grade_summary(score, expected):
     checks = grade(score, expected)
     return {

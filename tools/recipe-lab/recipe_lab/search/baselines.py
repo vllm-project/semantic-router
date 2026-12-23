@@ -10,6 +10,7 @@ from recipe_lab.core.loop_evidence import (
     digest,
     require_isolated,
     sha,
+    submission_fields,
 )
 from recipe_lab.evidence.schedule import canonical, episode_ids
 from recipe_lab.search import objectives, parent_comparison, portfolio, stability
@@ -314,6 +315,7 @@ def measurement_attempts(row, tasks=None):
             "repeat": 1,
             "controls_sha256": digest(canonical(case["controls"]).encode()),
             **objectives.time_budget(case["controls"]),
+            **submission_fields(case),
             "strict": case["correct"],
             "seconds": case["seconds"],
             "usage": case.get("usage"),

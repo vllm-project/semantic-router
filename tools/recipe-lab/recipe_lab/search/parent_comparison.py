@@ -44,7 +44,7 @@ def local_feedback(enrollment, parent, candidate, fixed):
 
         def rank(side):
             return [
-                r[side] if r["metric"] == objectives.QUALITY else -r[side]
+                r[side] if r["metric"] in objectives.MAXIMIZE else -r[side]
                 for r in values
             ]
 

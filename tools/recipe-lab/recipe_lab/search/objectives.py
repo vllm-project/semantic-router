@@ -6,13 +6,17 @@ from recipe_lab.core.loop_evidence import check, is_number
 from recipe_lab.evidence import execution_usage
 
 QUALITY = "resolved"
+SUBMITTED = "submitted"
+MAXIMIZE = (QUALITY, SUBMITTED)
+PAIRED_LOSSES = {"lost_passes": "strict", "lost_submissions": SUBMITTED}
 JOINT_TIME = "joint_success_seconds"
 PENALIZED_TIME = "penalized_seconds"
 METRICS = {
     QUALITY,
     JOINT_TIME,
     PENALIZED_TIME,
-    "lost_passes",
+    SUBMITTED,
+    *PAIRED_LOSSES,
     "seconds",
     "requests",
     "strong_requests",
@@ -79,8 +83,8 @@ def objective(name, definitions):
                 "metric scale must be absolute or relative",
             )
             check(
-                metric != "lost_passes" or rule.get("scale") != "relative",
-                "lost_passes has no relative reference; use an absolute guard or resolved",
+                metric not in PAIRED_LOSSES or rule.get("scale") != "relative",
+                f"{metric} has no relative reference; use an absolute guard",
             )
             seen.add(metric)
             bound = rule.get(margin, 0)
@@ -99,8 +103,8 @@ def objective(name, definitions):
             else:
                 check("currency" not in rule, "currency is only applicable to amount")
             check(
-                metric != "lost_passes" or key == "guards",
-                "lost_passes is a paired guard",
+                metric not in PAIRED_LOSSES or key == "guards",
+                f"{metric} is a paired guard",
             )
             result[key].append({**rule, margin: bound})
     return result
@@ -153,10 +157,20 @@ def _values(reference, candidate, left, right, rule, strong):
         return _penalized(
             reference, candidate, left, right, rule.get("failure_seconds")
         )
-    if metric == "lost_passes":
-        return 0, sum(
-            row["strict"] and not right[k]["strict"] for k, row in left.items()
-        )
+    if metric in (SUBMITTED, "lost_submissions"):
+        for rows in (left, right):
+            for row in rows.values():
+                if type(row.get(SUBMITTED)) is not bool or (
+                    row["strict"] and not row[SUBMITTED]
+                ):
+                    return None, None
+        if metric == SUBMITTED:
+            return tuple(
+                sum(r[SUBMITTED] for r in rows.values()) for rows in (left, right)
+            )
+    if metric in PAIRED_LOSSES:
+        field = PAIRED_LOSSES[metric]
+        return 0, sum(row[field] and not right[k][field] for k, row in left.items())
     if metric == QUALITY:
         return sum(r["strict"] for r in left.values()), sum(
             r["strict"] for r in right.values()
@@ -217,12 +231,24 @@ def assess(goal, reference, candidate, strong, *, same_policy=False):
             "status": "insufficient_evidence",
             "reason": "different task or execution controls",
         }
-    return assess_values(
+    result = assess_values(
         goal,
         len(keys),
         lambda rule: _values(reference, candidate, left, right, rule, strong),
         same_policy=same_policy,
     )
+    if any(
+        rule["metric"] in (SUBMITTED, "lost_submissions")
+        and rule["candidate"] is not None
+        for rule in rules(result)
+    ):
+        result["submission_changes"] = {
+            "lost": sum(left[k][SUBMITTED] and not right[k][SUBMITTED] for k in keys),
+            "recovered": sum(
+                right[k][SUBMITTED] and not left[k][SUBMITTED] for k in keys
+            ),
+        }
+    return result
 
 
 def assess_values(goal, cells, read, *, same_policy=False):
@@ -237,7 +263,7 @@ def assess_values(goal, cells, read, *, same_policy=False):
             a, b = read(rule)
             gain = passed = None
             if a is not None and b is not None:
-                gain = b - a if metric == QUALITY else a - b
+                gain = b - a if metric in MAXIMIZE else a - b
                 factor = abs(a) if rule.get("scale") == "relative" else 1
                 passed = (
                     gain >= -rule["tolerance"] * factor
@@ -290,12 +316,14 @@ def rank(attempts, feedback=None, policy=None):
             if metric == JOINT_TIME:
                 metric = "seconds"
             if metric not in values:
-                values[metric] = -rule["candidate"]
+                values[metric] = (
+                    rule["candidate"] if metric in MAXIMIZE else -rule["candidate"]
+                )
             order.append(metric)
     # Keep ties stable even when a JSON writer reorders baseline identifiers.
     order = [
         key
-        for key in (QUALITY, "seconds", "amount", "strong_requests", "requests")
+        for key in (*MAXIMIZE, "seconds", "amount", "strong_requests", "requests")
         if key in order
     ]
     return [values[key] for key in dict.fromkeys([*order, QUALITY, "seconds"])]
@@ -308,7 +336,7 @@ def rank_values(values, feedback, policy):
             metric = rule["metric"]
             if metric not in priorities or rule["candidate"] is None:
                 continue
-            score = rule["candidate"] if metric == QUALITY else -rule["candidate"]
+            score = rule["candidate"] if metric in MAXIMIZE else -rule["candidate"]
             check(
                 values.setdefault(metric, score) == score,
                 "inconsistent candidate values across baseline objectives",
@@ -323,7 +351,7 @@ def reward(feedback):
     def gain(rule):
         if not rule["passed"]:
             return 0.0
-        if rule["metric"] == QUALITY:
+        if rule["metric"] in MAXIMIZE:
             return 1.0
         return min(1.0, rule["gain"] / rule["reference"]) if rule["reference"] else 0.0
 
@@ -351,7 +379,7 @@ def _ranked_credit(feedback, policy, mde_seconds):
             return 0.0
         if gain == 0:
             continue
-        if metric == QUALITY:
+        if metric in MAXIMIZE:
             return 1.0
         if metric in ("seconds", PENALIZED_TIME) and mde_seconds and gain < mde_seconds:
             return None

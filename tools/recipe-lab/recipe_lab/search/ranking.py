@@ -27,7 +27,10 @@ def resolve(protocol, baselines):
     if "ranking" not in protocol and not penalties:
         return None  # Preserve the policy and preflight hashes of older studies.
     check(len(penalties) <= 1, "use one failure budget across objectives")
-    default = [objectives.QUALITY, objectives.PENALIZED_TIME]
+    default = [objectives.QUALITY]
+    if objectives.SUBMITTED in available:
+        default.append(objectives.SUBMITTED)
+    default.append(objectives.PENALIZED_TIME)
     default.extend(metric for metric in RESOURCES if metric in available)
     spec = protocol.get("ranking", {"priorities": default})
     check(
@@ -37,7 +40,7 @@ def resolve(protocol, baselines):
     )
     order = spec.get("priorities")
     allowed = {objectives.QUALITY, "seconds"} | (
-        available & {objectives.PENALIZED_TIME, *RESOURCES}
+        available & {objectives.SUBMITTED, objectives.PENALIZED_TIME, *RESOURCES}
     )
     check(
         isinstance(order, list)
