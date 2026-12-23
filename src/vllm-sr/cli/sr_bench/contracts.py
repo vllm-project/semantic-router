@@ -650,13 +650,18 @@ def plan(manifest, *, policy=None):
     if m.get("adapter_versions", versions) != versions:
         raise ValueError("Frozen adapter versions differ from installed adapters")
     m["adapter_versions"] = versions
-    result_kinds = {
-        c["benchmark"]: get_adapter(c["benchmark"]).result_kind
-        for c in cases
-        if get_adapter(c["benchmark"]).result_kind != BINARY_RESULT
-    }
+    result_kinds = {name: get_adapter(name).result_kind for name in versions}
+    if all(kind == BINARY_RESULT for kind in result_kinds.values()):
+        result_kinds = {}
     if m.get("result_kinds", result_kinds) != result_kinds:
-        raise ValueError("Frozen result kinds differ from installed adapters")
+        sparse = {
+            name: kind for name, kind in result_kinds.items() if kind != BINARY_RESULT
+        }
+        if m["result_kinds"] != sparse:
+            raise ValueError("Frozen result kinds differ from installed adapters")
+        # Reopening a previously reviewed sparse plan must not change its identity.
+        if "plan_sha256" in m and m["plan_sha256"] == plan_digest(m):
+            result_kinds = sparse
     if result_kinds:
         m["result_kinds"] = result_kinds
     else:

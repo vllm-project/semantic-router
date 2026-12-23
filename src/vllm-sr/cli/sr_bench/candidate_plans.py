@@ -2,6 +2,7 @@
 
 import copy
 
+from .grading import BINARY_RESULT
 from .native_output import model_limits
 from .store import TERMINAL
 from .target_contracts import auxiliary_bindings, effective_auxiliary_targets
@@ -83,7 +84,14 @@ def validate_candidate_protocol(baseline, candidate):
         "output_policy",
     ):
         default = {} if key == "benchmark_options" else None
-        if candidate.get(key, default) != source.get(key, default):
+        expected = source.get(key, default)
+        actual = candidate.get(key, default)
+        if key == "result_kinds" and isinstance(expected, dict) and actual != expected:
+            # New candidates spell out binary kinds that older baselines left implicit.
+            expected = (
+                dict.fromkeys(source["adapter_versions"], BINARY_RESULT) | expected
+            )
+        if actual != expected:
             raise ValueError(
                 f"Baseline protocol changed ({key}); prepare a new baseline before comparing this configuration"
             )

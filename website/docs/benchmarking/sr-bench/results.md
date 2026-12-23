@@ -224,6 +224,8 @@ to equal prompt tokens. Duplicate fields must agree, including aliases for promp
 and output token counts and cache writes across both token-detail objects.
 Each count is used once.
 The root `usage.cached_tokens` field remains unqualified legacy evidence.
+An absent cached-token field is missing evidence. A field set to `null` is
+present but malformed, even when another alias reports a valid count.
 
 Malformed, conflicting, incomplete and unqualified observations carry distinct
 reasons. Earlier malformed/conflicting/unqualified events remain in `event_issues`
@@ -273,6 +275,11 @@ jq -e '.status == "completed" and
   ([.benchmarks[] | select(.result_kind == "cache-observation-v1")] |
    length > 0 and all(.[]; .cache_observation.validation.status == "pass"))' report.json
 ```
+
+For new plans that include a non-binary benchmark, `result_kinds` in the frozen
+manifest and report provenance lists every benchmark, including binary ones.
+Binary-only plans still omit the field. In older plans, an omitted benchmark
+has the binary result kind.
 
 Cache and mixed cohorts have no combined quality, Wilson interval or published
 sr-bench score. Their `fault_summary` counts faulted and unfaulted tasks, but

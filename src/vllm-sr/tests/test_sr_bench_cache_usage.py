@@ -179,6 +179,11 @@ def test_conflicting_cache_evidence_never_selects_a_convenient_alias(
         {"completion_tokens": -1, "prompt_cache_hit_tokens": 40},
         {
             "prompt_tokens": 100,
+            "prompt_cache_hit_tokens": 40,
+            "cache_read_input_tokens": None,
+        },
+        {
+            "prompt_tokens": 100,
             "completion_tokens": 5,
             "prompt_cache_hit_tokens": 40,
             "prompt_cache_miss_tokens": "60",

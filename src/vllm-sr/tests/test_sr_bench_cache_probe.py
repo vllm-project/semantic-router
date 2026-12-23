@@ -18,6 +18,8 @@ from typing import Any
 import pytest
 from cli.sr_bench import cache_probe
 from cli.sr_bench.adapters import get_adapter
+from cli.sr_bench.candidate_plans import validate_candidate_protocol
+from cli.sr_bench.canonical import plan_digest
 from cli.sr_bench.contracts import BENCHMARK_WEIGHTS, SESSION_AWARE, plan
 from cli.sr_bench.datasets import DatasetReader
 from cli.sr_bench.grading import CACHE_OBSERVATION_RESULT, validate_result
@@ -494,7 +496,11 @@ def test_explicit_null_preserves_the_existing_transport_contract(
     probe = json.loads(result.stdout)["summary"]["targets"][0]["cache_observation"]
     assert probe["cached_tokens"] is None
     assert probe["cached_prompt_ratio"] is None
-    assert probe["repeats"][0]["provider_cache_observation"]["field_present"] is False
+    observation = probe["repeats"][0]["provider_cache_observation"]
+    assert observation["field_present"] is True
+    assert observation["qualification"] == "malformed"
+    path = f"{parent}.{key}" if parent else key
+    assert observation["values"] == {"usage." + path: None}
     if exit_code:
         assert probe["repeats"][0]["error"] == "Invalid token usage buckets"
         assert probe["undispatched_repeats"] == 5
@@ -766,10 +772,14 @@ def test_stream_snapshots_and_duplicate_aliases_are_not_added(
     assert call["provider_cache_observation"]["usage"]["output_tokens"] == 3
 
 
+@pytest.mark.parametrize("invalid_count", ["40", None], ids=["string", "null"])
 def test_later_valid_event_does_not_hide_an_invalid_alias(
-    tmp_path: Path, provider: Provider, service: Server
+    tmp_path: Path, provider: Provider, service: Server, invalid_count: str | None
 ) -> None:
-    provider.usage_events = [usage(source="deepseek", cached="40"), usage(cached=40)]
+    provider.usage_events = [
+        {**usage(cached=None), "prompt_cache_hit_tokens": invalid_count},
+        usage(cached=40),
+    ]
     value = document(root=tmp_path, provider=provider, repeats=1)
     value["benchmark_options"] = {
         cache_probe.BENCHMARK_ID: {"thresholds": {"min_cached_prompt_ratio": 0.1}}
@@ -980,6 +990,17 @@ def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
     report = json.loads(result.stdout)
     target = report["summary"]["targets"][0]
     assert target["result_kind"] == "mixed"
+    kinds = {cache_probe.BENCHMARK_ID: CACHE_OBSERVATION_RESULT, "mmlu-pro": "binary"}
+    frozen = service.store.get(report["run_id"])["manifest"]
+    assert frozen["result_kinds"] == kinds
+    assert report["provenance"]["result_kinds"] == kinds
+    legacy = {
+        **frozen,
+        "result_kinds": {cache_probe.BENCHMARK_ID: CACHE_OBSERVATION_RESULT},
+    }
+    legacy["plan_sha256"] = plan_digest(legacy)
+    assert plan(legacy) == legacy
+    validate_candidate_protocol({"manifest": legacy}, frozen)
     assert target["scored"] == target["observed"] == 1
     assert target["complete"] is True
     assert "cache_observation" not in target

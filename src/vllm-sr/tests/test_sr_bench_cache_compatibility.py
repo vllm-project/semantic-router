@@ -596,6 +596,7 @@ def test_direct_only_and_mixed_runs_do_not_claim_a_native_router_pair(
         "conflicting_cache",
         "malformed_cache",
         "null_cache",
+        "null_cache_alias",
         "zero_prompt",
         "prompt_aliases",
         "output_aliases",
@@ -614,6 +615,8 @@ def test_unsupported_usage_never_becomes_complete_compatibility(
             raw = usage(source="deepseek", cached="40")
         elif problem == "null_cache":
             raw["prompt_tokens_details"]["cached_tokens"] = None
+        elif problem == "null_cache_alias":
+            raw["input_tokens_details"] = {"cached_tokens": None}
         elif problem == "zero_prompt":
             raw.update(prompt_tokens=0, prompt_tokens_details={"cached_tokens": 0})
         elif problem == "prompt_aliases":
@@ -643,10 +646,20 @@ def test_unsupported_usage_never_becomes_complete_compatibility(
             "conflicting_cache",
             "malformed_cache",
             "null_cache",
+            "null_cache_alias",
             "zero_prompt",
             "snapshot_drift",
         }:
             assert export["router"]["cached_prompt_ratio"] is None
+        if problem == "null_cache_alias":
+            turn = export["router"]["turns"][0]
+            observation = turn["provider_cache_observation"]
+            assert observation["qualification"] == "malformed"
+            assert turn["cached_token_field_present"] is True
+            assert observation["values"] == {
+                "usage.prompt_tokens_details.cached_tokens": 40,
+                "usage.input_tokens_details.cached_tokens": None,
+            }
         if problem == "prompt_aliases":
             assert export["router"]["prompt_tokens"] is None
         if problem == "output_aliases":

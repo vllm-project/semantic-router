@@ -137,13 +137,12 @@ class _Snapshot:
             return cls({}, None, {}, ("malformed", "invalid_usage_object"))
 
         fields = {
-            "usage." + path: v
-            for path, v in _fields(raw, CACHE_READ_PATHS).items()
-            if v is not None
+            "usage." + path: value
+            for path, value in _fields(raw, CACHE_READ_PATHS).items()
         }
         hits = list(fields.values())
         # A billing alias can contradict a verified read, but cannot establish it.
-        if raw.get("cache_read_input_tokens") is not None:
+        if "cache_read_input_tokens" in raw:
             hits.append(raw["cache_read_input_tokens"])
         hit, hit_issue = _agreed_count(hits)
         missed = raw.get("prompt_cache_miss_tokens")
