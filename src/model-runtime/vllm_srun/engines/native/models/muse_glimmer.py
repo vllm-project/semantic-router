@@ -28,6 +28,7 @@ adds, output gate and SiLU product in them, the eager ops' bits.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any
 
 import torch
@@ -150,7 +151,10 @@ class PackedAttention:
         groups: dict[int, tuple[list[int], list[int], list[int], list[int]]] = {}
         base = self.split
         for owner, start, stop in zip(
-            branches.owners, branches.cu_blocks_host[:-1], branches.cu_blocks_host[1:]
+            branches.owners,
+            branches.cu_blocks_host[:-1],
+            branches.cu_blocks_host[1:],
+            strict=True,
         ):
             state = range(starts[owner], starts[owner + 1])
             rows = range(base + start, base + stop)
@@ -614,7 +618,7 @@ class MuseGlimmerBackbone(nn.Module):
         flat = positions.reshape(-1, positions.shape[-1])[0]
         cos, sin = self.rotary(flat, x.dtype)
         bidirectional = self.layout == PREFIX_BIDIR
-        states = list(zip(branches.cu_states_host[:-1], branches.cu_states_host[1:]))
+        states = list(pairwise(branches.cu_states_host))
         base = branches.state_tokens
         blocks = [
             (owner, base + start, base + stop)
@@ -622,6 +626,7 @@ class MuseGlimmerBackbone(nn.Module):
                 branches.owners,
                 branches.cu_blocks_host[:-1],
                 branches.cu_blocks_host[1:],
+                strict=True,
             )
         ]
         packed = (
@@ -647,8 +652,8 @@ class MuseGlimmerBackbone(nn.Module):
         """Each row alone (its first ``states[r]`` tokens its state, the rest one block), right-padded rows."""
         out = torch.zeros_like(embeds)
         lengths: Sequence[int] = attention_mask.sum(1).tolist()
-        for row, (length, state) in enumerate(zip(lengths, states)):
-            length = int(length)
+        for row, (count, state) in enumerate(zip(lengths, states, strict=True)):
+            length = int(count)
             layout = Branches(
                 [state], [length - state], [0], self.layout, embeds.device
             )

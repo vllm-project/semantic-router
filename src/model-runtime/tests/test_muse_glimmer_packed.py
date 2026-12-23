@@ -3,9 +3,10 @@ the fused element-wise kernels against the eager ops."""
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 import torch
-
 from vllm_srun.engines.native.models.branch import CAUSAL, PREFIX_BIDIR, Branches
 from vllm_srun.engines.native.models.muse_glimmer import (
     FUSED,
@@ -57,18 +58,26 @@ def test_packed_attention_answers_as_each_segment(layout: str) -> None:
     k = _unit(total, 2, generator)
     v = _unit(total, 2, generator)
     bidirectional = layout == PREFIX_BIDIR
-    states = list(zip(branches.cu_states_host[:-1], branches.cu_states_host[1:]))
+    states = list(pairwise(branches.cu_states_host))
     base = branches.state_tokens
     blocks = [
         (owner, base + start, base + stop)
         for owner, start, stop in zip(
-            branches.owners, branches.cu_blocks_host[:-1], branches.cu_blocks_host[1:]
+            branches.owners,
+            branches.cu_blocks_host[:-1],
+            branches.cu_blocks_host[1:],
+            strict=True,
         )
     ]
     for index in range(len(CONFIG["layer_types"])):
         attn = Attention(CONFIG, index)
 
-        def each(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+        def each(
+            q: torch.Tensor,
+            k: torch.Tensor,
+            v: torch.Tensor,
+            attn: Attention = attn,
+        ) -> torch.Tensor:
             out = torch.empty_like(q)
             for a, b in states:
                 out[a:b] = attn.state(q[a:b], k[a:b], v[a:b], bidirectional)

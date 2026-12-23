@@ -7,7 +7,6 @@ import math
 from pathlib import Path
 
 import pytest
-
 from vllm_srun.accel.cpu import on_device_thread
 from vllm_srun.config import EngineArgs, ModelConfig, ServeConfig
 from vllm_srun.plugins.base import BranchBatch, Job

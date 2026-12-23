@@ -34,9 +34,9 @@ from ...errors import (
     DEADLINE_EXCEEDED,
     INVALID_QUESTION,
     PackageError,
+    QuestionError,
     RequestError,
     question_error,
-    QuestionError,
     with_reason,
 )
 from ...errors import MediaError as RuntimeMediaError
@@ -83,6 +83,8 @@ FORMAT = "d4-code-readout-v1"
 LAYOUTS = ("prefix_bidir", "causal")
 # The state plus its longest question block; the state plus every block of a request.
 MAX_POSITIONS = 65_536
+# The readout's answer codes, one token each.
+CODE_COUNT = 255
 MAX_TOKENS = 98_304
 PREFIX = "model.language_model."
 CONFIG_FILES = (
@@ -197,8 +199,8 @@ def _decision_config(root: Path) -> dict[str, Any]:
     codes = decision.get("codes")
     if (
         not isinstance(codes, list)
-        or len(codes) != 255
-        or len(decision.get("code_token_ids") or []) != 255
+        or len(codes) != CODE_COUNT
+        or len(decision.get("code_token_ids") or []) != CODE_COUNT
     ):
         raise PackageError("decision_config.json needs 255 codes and their token IDs")
     return cast(dict[str, Any], decision)
@@ -1223,20 +1225,17 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                 request_plan.body,
                 request_plan.locate,
             )
-            for name, answer_, spans_, threshold in zip(
+            for name, answer_, found_, threshold in zip(
                 group.names, got, found, levels, strict=True
             ):
                 if name in request_plan.complete_inputs:
                     answer_["input_coverage"] = "complete"
                 answered[name] = answer_
-                if (
-                    spans_ is not None
-                    and group.kind == "span"
-                    and request_plan.span_part
-                ):
-                    spans_ = request_plan.span_part(spans_, name)
-                if spans_ is not None:
-                    spans[name] = spans_
+                kept = found_
+                if kept is not None and group.kind == "span" and request_plan.span_part:
+                    kept = request_plan.span_part(kept, name)
+                if kept is not None:
+                    spans[name] = kept
                 if threshold is not None:
                     thresholds[name] = threshold
         for name, answer_ in self._finish_boxes(request_plan, results, expired).items():
@@ -1341,7 +1340,8 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                 if any("noul" not in noul for noul in nouls):
                     continue
                 probabilities = {
-                    label: noul["noul"] for label, noul in zip(labels, nouls)
+                    label: noul["noul"]
+                    for label, noul in zip(labels, nouls, strict=True)
                 }
                 selected = [
                     label for label in labels if probabilities[label] > threshold

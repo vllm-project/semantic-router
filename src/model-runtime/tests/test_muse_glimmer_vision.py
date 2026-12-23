@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 import torch
-
 from vllm_srun.engines.native.models.muse_glimmer_vision import (
     MuseGlimmerVisionBackbone,
     interpolation,
@@ -128,4 +129,4 @@ def test_windows_cover_every_patch_once() -> None:
     order, bounds = windows(GRIDS, 4)
     assert sorted(order.tolist()) == list(range(sum(h * w for _, h, w in GRIDS)))
     assert bounds[0] == 0 and bounds[-1] == len(order)
-    assert all(b > a for a, b in zip(bounds, bounds[1:]))
+    assert all(b > a for a, b in pairwise(bounds))

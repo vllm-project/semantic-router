@@ -17,7 +17,6 @@ import numpy as np
 import pytest
 import torch
 from PIL import Image
-
 from vllm_srun.accel.cpu import on_device_thread
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.families.mobius import mobius_box_release, mobius_boxes, mobius_media

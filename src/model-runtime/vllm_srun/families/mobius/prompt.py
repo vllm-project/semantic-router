@@ -146,7 +146,7 @@ def header(questions: Sequence[dict[str, Any]]) -> list[str]:
         lines.append(
             f"{number}. {describe(question.get('instructions') or DEFAULT_INSTRUCTIONS)}"
         )
-    return lines + [""]
+    return [*lines, ""]
 
 
 def user_text(
@@ -166,7 +166,7 @@ def user_text(
         "",
         "Options:",
     ]
-    body += [f"{code}: {text}" for code, text in zip(codes, texts)]
+    body += [f"{code}: {text}" for code, text in zip(codes, texts, strict=False)]
     return "\n".join([*body, "", REPLY])
 
 

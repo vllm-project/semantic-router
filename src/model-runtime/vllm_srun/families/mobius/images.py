@@ -122,7 +122,7 @@ def resize(image: torch.Tensor, height: int, width: int) -> torch.Tensor:
     out = F.interpolate(
         image, size=[height, width], mode="lanczos", align_corners=False, antialias=True
     )
-    return out.reshape(shape[:-3] + (channels, height, width))
+    return out.reshape((*shape[:-3], channels, height, width))
 
 
 @dataclass(frozen=True)

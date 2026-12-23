@@ -14,7 +14,6 @@ import numpy as np
 import pytest
 import torch
 from PIL import Image
-
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.families.mobius.images import lanczos_available
 from vllm_srun.families.mobius.prompt import BOS, IMAGE, IMAGE_END, IMAGE_START

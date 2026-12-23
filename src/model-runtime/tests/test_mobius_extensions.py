@@ -17,7 +17,6 @@ import pytest
 import torch
 import torch.nn.functional as F
 from safetensors.torch import load_file
-
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.engines.native.models.branch_lora import BranchLinear, Route
 from vllm_srun.errors import PackageError
@@ -679,7 +678,7 @@ WRITTEN_NUMBERS = [
     ("Summe €1.250,00 fällig", "€1.250,", "de", "€1.250,00", "1250.00"),
     ("Pay USD 1,250 now", "1,", "en", "1,250", "1250"),
     ("Net -1,250.50 this month", "-1,", "en", "-1,250.50", "-1250.50"),
-    ("Net −1,250 this month", "1,", "en", "−1,250", "-1250"),
+    ("Net \u22121,250 this month", "1,", "en", "\u22121,250", "-1250"),
     ("Discount (1,000.00) applied", "(1,000", "en", "(1,000.00)", "-1000.00"),
     ("A rate of 12.5% a year", "12.", "en", "12.5%", "12.5"),
     ("Growth of 1,250% in a year", "1,250", "en", "1,250%", "1250"),

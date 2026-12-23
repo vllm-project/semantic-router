@@ -63,7 +63,7 @@ def answer(
             "type": "choice",
             "choice": keys[most_likely(p)],
             "confidence": choice_confidence(p),
-            "probabilities": dict(zip(keys, p)),
+            "probabilities": dict(zip(keys, p, strict=False)),
         }
     if kind == "score":
         return {

@@ -25,6 +25,7 @@ import re
 import threading
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any, cast
 
 import torch
 import torch.nn.functional as F
@@ -84,11 +85,11 @@ class BranchLinear(nn.Module):
 
     @property
     def in_features(self) -> int:
-        return int(getattr(self.base, "in_features"))
+        return int(cast(Any, self.base).in_features)
 
     @property
     def out_features(self) -> int:
-        return int(getattr(self.base, "out_features"))
+        return int(cast(Any, self.base).out_features)
 
     def add(self, name: str, a: torch.Tensor, b: torch.Tensor, scaling: float) -> None:
         self.factors[name] = (a.float(), b.float(), float(scaling))

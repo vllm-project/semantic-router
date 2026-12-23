@@ -70,6 +70,8 @@ FILES = ("extension.json", "adapter.safetensors", "heads.safetensors")
 HEADS = ("readout.weight", "pointer.U", "pointer.V", "pointer.s", "pointer.b")
 # ``mobius_ext_serve.predict_request``'s threshold: span and value decoding without a package decode.
 THRESHOLD = 0.5
+# A box calibration knot: [raw, calibrated].
+KNOT_SIZE = 2
 NEG_INF = -1e9
 
 
@@ -205,7 +207,7 @@ def _check_boxes(name: str, spec: Mapping[str, Any]) -> None:
         isinstance(knots, list)
         and all(
             isinstance(knot, list)
-            and len(knot) == 2
+            and len(knot) == KNOT_SIZE
             and all(isinstance(v, (int, float)) for v in knot)
             for knot in knots
         )
@@ -502,10 +504,12 @@ def predictions(
             d["p_supported"] = p[1]
         elif branch.kind == "unsupported":
             d["p_unsupported_spans"] = p[1]
-            on = tok_p and p[1] >= 0.5
+            on = tok_p and p[1] >= THRESHOLD
             d["spans"] = R._spans(R.SP, tok_p, text, high, low) if on else []
         else:
-            d["probs"] = dict(zip(list(items[branch.item]["criteria"]), p))
+            d["probs"] = dict(
+                zip(list(items[branch.item]["criteria"]), p, strict=False)
+            )
     out = {}
     for index, d in preds.items():
         probs = d.pop("_probs", None)

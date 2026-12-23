@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import pytest
 import torch
-
 from vllm_srun.engines.native.models.branch import Branches
 from vllm_srun.engines.native.models.muse_glimmer import MuseGlimmerBackbone
 
@@ -67,10 +66,7 @@ def masks(state: int, block: int, layout: str, window: int) -> dict[str, torch.T
     total = state + block
     q = torch.arange(total)[:, None]
     k = torch.arange(total)[None, :]
-    if layout == "prefix_bidir":
-        full = (k < state) | (q >= state)
-    else:
-        full = k <= q
+    full = (k < state) | (q >= state) if layout == "prefix_bidir" else k <= q
     sliding = (k <= q) & (k > q - window)
     zero = torch.tensor(0.0, dtype=torch.float64)
     blocked = torch.tensor(torch.finfo(torch.float64).min, dtype=torch.float64)
@@ -117,7 +113,7 @@ def test_branches_match_each_row_alone(layout: str) -> None:
     positions = [torch.arange(len(s)) for s in states]
     positions += [
         torch.arange(len(states[o]), len(states[o]) + len(b))
-        for o, b in zip(owners, blocks)
+        for o, b in zip(owners, blocks, strict=True)
     ]
     with torch.no_grad():
         hidden = native.forward_branches(
@@ -125,7 +121,7 @@ def test_branches_match_each_row_alone(layout: str) -> None:
         )[0]
         offset = sum(len(s) for s in states)
         state_offsets = [0, len(states[0])]
-        for owner, block in zip(owners, blocks):
+        for owner, block in zip(owners, blocks, strict=True):
             row = reference_row(
                 reference, states[owner] + block, len(states[owner]), layout
             )

@@ -12,6 +12,7 @@ itself: one SDPA call per segment, as the remote code runs the tower.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -26,6 +27,8 @@ MODEL_TYPE = "muse_glimmer_vision"
 # The encoder layers' norms; ln_pre and ln_post read the config's layer_norm_eps.
 LAYER_NORM_EPS = 1e-5
 LAYER_TYPES = ("window_attention", "full_attention")
+# The index ``windows`` pads a grid with, which no patch has.
+PAD = -100
 
 
 def taps(
@@ -97,15 +100,15 @@ def windows(
         grid = torch.arange(t * h * w).reshape(t, h, w)
         pad_h, pad_w = size - h % size, size - w % size
         rows, cols = (h + pad_h) // size, (w + pad_w) // size
-        padded = F.pad(grid, (0, pad_w, 0, pad_h), "constant", -100)
+        padded = F.pad(grid, (0, pad_w, 0, pad_h), "constant", PAD)
         padded = padded.reshape(t, rows, size, cols, size).permute(0, 1, 3, 2, 4)
         padded = padded.reshape(t, rows * cols, size, size)
-        lengths = (padded != -100).sum([2, 3]).reshape(-1)
+        lengths = (padded != PAD).sum([2, 3]).reshape(-1)
         flat = padded.reshape(-1)
-        index.append(flat[flat != -100] + offset)
+        index.append(flat[flat != PAD] + offset)
         bounds.extend((lengths.cumsum(0) + bounds[-1]).tolist())
         offset += t * h * w
-    unique = bounds[:1] + [b for a, b in zip(bounds, bounds[1:]) if b != a]
+    unique = bounds[:1] + [b for a, b in pairwise(bounds) if b != a]
     return torch.cat(index), unique
 
 
@@ -174,6 +177,7 @@ class Attention(nn.Module):
                 torch.split(q, lengths, dim=2),
                 torch.split(k, lengths, dim=2),
                 torch.split(v, lengths, dim=2),
+                strict=True,
             )
         ]
         out: torch.Tensor = self.proj(
@@ -300,8 +304,8 @@ class VisionModel(nn.Module):
         hidden = hidden[order, :]
         cos, sin = self.rotary(positions(grids).to(device)[order, :], hidden.dtype)
         full = [h * w for t, h, w in grids for _ in range(t)]
-        windowed = [b - a for a, b in zip(window_bounds, window_bounds[1:])]
-        for kind, layer in zip(self.layer_types, self.layers):
+        windowed = [b - a for a, b in pairwise(window_bounds)]
+        for kind, layer in zip(self.layer_types, self.layers, strict=True):
             hidden = layer(
                 hidden, full if kind == "full_attention" else windowed, cos, sin
             )

@@ -41,7 +41,33 @@ SPECIALS = (
 )
 IMAGE_SPECIALS = ("<|image_start|>", "<|image_end|>")
 SKIPPED = frozenset(
-    "BQ BZ CJ CQ CZ DQ DZ EJ EY FJ FQ FV FZ GJ GK GQ GZ HJ IY JF JG JH JL JN JQ".split()
+    [
+        "BQ",
+        "BZ",
+        "CJ",
+        "CQ",
+        "CZ",
+        "DQ",
+        "DZ",
+        "EJ",
+        "EY",
+        "FJ",
+        "FQ",
+        "FV",
+        "FZ",
+        "GJ",
+        "GK",
+        "GQ",
+        "GZ",
+        "HJ",
+        "IY",
+        "JF",
+        "JG",
+        "JH",
+        "JL",
+        "JN",
+        "JQ",
+    ]
 )
 # A tiny vision tower: grids that are not multiples of its 4-patch window are cut at the borders.
 VISION = {
@@ -193,7 +219,7 @@ def write_fixture(
     save(tensors, root / shard)
     (root / "model.safetensors.index.json").write_text(
         json.dumps(
-            {"metadata": {}, "weight_map": {name: shard for name in sorted(tensors)}},
+            {"metadata": {}, "weight_map": dict.fromkeys(sorted(tensors), shard)},
             indent=1,
         )
     )

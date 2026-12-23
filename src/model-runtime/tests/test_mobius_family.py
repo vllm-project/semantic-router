@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 import torch
-
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.errors import PackageError
 from vllm_srun.families.mobius import mobius_media
@@ -150,7 +149,7 @@ def test_branched_answers_equal_each_question_alone(
 ) -> None:
     """A request's questions branched from one state answer as the same rows run alone under the mask."""
     model = runtime.lookup(None).model
-    status, body = call(runtime, {"state": STATE, "questions": QUESTIONS})
+    _, body = call(runtime, {"state": STATE, "questions": QUESTIONS})
     plan = model.plan(STATE, QUESTIONS)
     engine = model.engine_model
     for item in plan.items:
