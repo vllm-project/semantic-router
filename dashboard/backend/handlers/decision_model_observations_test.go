@@ -198,7 +198,7 @@ func TestDecisionObservationsReadRouteDiagnosticsDecisionModelAndAllSignals(t *t
 	if got := byModel["vela3-1-pico-380m"]; got != (decisionModelCalls{Model: "vela3-1-pico-380m", Calls: 2, Requests: 1, Failed: 0, TimedOut: 0}) {
 		t.Errorf("decision_model call mismatch: %+v", got)
 	}
-	if got := byModel["vela-2.0-0.8b"]; got != (decisionModelCalls{Model: "vela-2.0-0.8b", Calls: 1, Requests: 1, Failed: 1, TimedOut: 1}) {
+	if got := byModel["vela-2.0-0.8b"]; got != (decisionModelCalls{Model: "vela-2.0-0.8b", Calls: 0, Requests: 1, Failed: 1, TimedOut: 1}) {
 		t.Errorf("signal_deployments fallback mismatch: %+v", got)
 	}
 
@@ -217,5 +217,102 @@ func TestDecisionObservationsReadRouteDiagnosticsDecisionModelAndAllSignals(t *t
 	}
 	if _, exists := answers["domain=unasked"]; exists {
 		t.Errorf("unasked record should not contribute answers: %v", answers)
+	}
+}
+
+func TestDecisionObservationsUnpricedCallsNotDoubleCounted(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-23T10:00:00Z",
+			"cost_accounting": {
+				"router_calls": [
+					{"model": "vela3-1-pico-380m", "kind": "decision_model", "calls": 1, "unpriced_calls": 1}
+				]
+			}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if len(observed.Models) != 1 || observed.Models[0] != (decisionModelCalls{Model: "vela3-1-pico-380m", Calls: 1, Requests: 1}) {
+		t.Fatalf("expected unpriced measured call to be counted once, got %+v", observed.Models)
+	}
+}
+
+func TestDecisionObservationsSignalDeploymentsKeepAttributionWithoutFabricatingCallCount(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-23T10:00:00Z",
+			"route_diagnostics": {
+				"signal_deployments": {
+					"domain:math": "cpu-backup",
+					"complexity:hard": "cpu-backup"
+				}
+			}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Requests != 1 {
+		t.Fatalf("expected 1 request, got %d", observed.Requests)
+	}
+	if len(observed.Models) != 1 || observed.Models[0] != (decisionModelCalls{Model: "cpu-backup", Calls: 0, Requests: 1}) {
+		t.Fatalf("expected attribution with unknown call count (Calls: 0, Requests: 1), got %+v", observed.Models)
+	}
+}
+
+func TestDecisionObservationsIgnorePreInvocationSignalDiagnostics(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-23T10:00:00Z",
+			"signals": {"pii": ["unknown"]},
+			"route_diagnostics": {
+				"signal_errors": {"pii:unknown": "systemone_unreadable_tool_result"}
+			}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Requests != 0 || observed.Failed != 0 || len(observed.Questions) != 0 || len(observed.Answers) != 0 {
+		t.Fatalf("pre-invocation diagnostic should not count as model invocation: %+v", observed)
+	}
+}
+
+func TestDecisionObservationsExcludeFailClosedPolicyMatchesFromModelAnswers(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-23T10:00:00Z",
+			"signals": {
+				"jailbreak": ["attack"],
+				"domain": ["math"]
+			},
+			"signal_error_matches": {"jailbreak:attack": true},
+			"route_diagnostics": {
+				"signal_errors": {"jailbreak:attack": "systemone_unavailable"},
+				"signal_deployments": {"domain:math": "vela3-1-pico-380m"}
+			}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Requests != 1 || observed.Failed != 1 {
+		t.Fatalf("expected 1 failed request, got %+v", observed)
+	}
+	answers := map[string]int{}
+	for _, a := range observed.Answers {
+		answers[a.Question+"="+a.Answer] = a.Count
+	}
+	if _, exists := answers["jailbreak=attack"]; exists {
+		t.Errorf("fail-closed policy match should not be counted as a model answer: %v", answers)
+	}
+	if answers["domain=math"] != 1 {
+		t.Errorf("genuine model answer should still be counted: %v", answers)
 	}
 }

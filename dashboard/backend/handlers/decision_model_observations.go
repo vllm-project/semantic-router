@@ -102,10 +102,12 @@ type observedReplayRecord struct {
 		PII          []string `json:"pii"`
 		Decision     []string `json:"decision"`
 	} `json:"signals"`
-	SignalErrors     map[string]string `json:"signal_errors"`
-	RouteDiagnostics *struct {
-		SignalErrors      map[string]string `json:"signal_errors"`
-		SignalDeployments map[string]string `json:"signal_deployments"`
+	SignalErrors       map[string]string `json:"signal_errors"`
+	SignalErrorMatches map[string]bool   `json:"signal_error_matches"`
+	RouteDiagnostics   *struct {
+		SignalErrors       map[string]string `json:"signal_errors"`
+		SignalErrorMatches map[string]bool   `json:"signal_error_matches"`
+		SignalDeployments  map[string]string `json:"signal_deployments"`
 	} `json:"route_diagnostics"`
 	CostAccounting *struct {
 		RouterCalls []struct {
@@ -119,6 +121,32 @@ type observedReplayRecord struct {
 
 func isDecisionCallKind(kind string) bool {
 	return kind == systemOneCallKind || kind == decisionModelCallKind
+}
+
+func isPreInvocationSignalError(reason string) bool {
+	switch reason {
+	case "scan_budget_exceeded", "input_coverage_unknown", "max_length_exceeded", "partial_scan",
+		"unreadable_tool_result", "unreadable_user_content", "unreadable_image", "unreadable_video":
+		return true
+	}
+	return false
+}
+
+func (r observedReplayRecord) effectiveSignalErrorMatches() map[string]bool {
+	if r.RouteDiagnostics != nil && len(r.RouteDiagnostics.SignalErrorMatches) > 0 {
+		if len(r.SignalErrorMatches) == 0 {
+			return r.RouteDiagnostics.SignalErrorMatches
+		}
+		merged := make(map[string]bool, len(r.SignalErrorMatches)+len(r.RouteDiagnostics.SignalErrorMatches))
+		for k, v := range r.SignalErrorMatches {
+			merged[k] = v
+		}
+		for k, v := range r.RouteDiagnostics.SignalErrorMatches {
+			merged[k] = v
+		}
+		return merged
+	}
+	return r.SignalErrorMatches
 }
 
 func (r observedReplayRecord) effectiveSignalErrors() map[string]string {
@@ -264,7 +292,11 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 					entry = &decisionModelCalls{Model: call.Model}
 					models[call.Model] = entry
 				}
-				entry.Calls += call.Calls + call.UnpricedCalls
+				calls := call.Calls
+				if calls == 0 {
+					calls = call.UnpricedCalls
+				}
+				entry.Calls += calls
 				if !counted[call.Model] {
 					entry.Requests++
 					counted[call.Model] = true
@@ -283,7 +315,6 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 					entry = &decisionModelCalls{Model: deployment}
 					models[deployment] = entry
 				}
-				entry.Calls++
 				if !counted[deployment] {
 					entry.Requests++
 					counted[deployment] = true
@@ -295,8 +326,11 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 			if !strings.HasPrefix(value, systemOneErrorPrefix) {
 				continue
 			}
-			asked, failed = true, true
 			reason := strings.TrimPrefix(value, systemOneErrorPrefix)
+			if isPreInvocationSignalError(reason) {
+				continue
+			}
+			asked, failed = true, true
 			entry := questions[key]
 			if entry == nil {
 				entry = &decisionQuestionErrors{Question: key, Reasons: map[string]int{}}
@@ -310,6 +344,7 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 			}
 		}
 		if asked {
+			policyMatches := record.effectiveSignalErrorMatches()
 			for _, group := range []struct {
 				question string
 				labels   []string
@@ -325,10 +360,16 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 				{"pii", record.Signals.PII},
 			} {
 				for _, label := range group.labels {
+					if policyMatches[group.question+":"+label] {
+						continue
+					}
 					answers[[2]string{group.question, label}]++
 				}
 			}
 			for _, label := range record.Signals.Decision {
+				if policyMatches[label] || policyMatches["decision:"+label] {
+					continue
+				}
 				if q, a, ok := strings.Cut(label, ":"); ok && q != "" && a != "" {
 					answers[[2]string{q, a}]++
 				} else {
@@ -357,7 +398,15 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 	for _, entry := range models {
 		observed.Models = append(observed.Models, *entry)
 	}
-	sort.Slice(observed.Models, func(i, j int) bool { return observed.Models[i].Calls > observed.Models[j].Calls })
+	sort.Slice(observed.Models, func(i, j int) bool {
+		if observed.Models[i].Calls != observed.Models[j].Calls {
+			return observed.Models[i].Calls > observed.Models[j].Calls
+		}
+		if observed.Models[i].Requests != observed.Models[j].Requests {
+			return observed.Models[i].Requests > observed.Models[j].Requests
+		}
+		return observed.Models[i].Model < observed.Models[j].Model
+	})
 	for _, entry := range questions {
 		observed.Questions = append(observed.Questions, *entry)
 	}
