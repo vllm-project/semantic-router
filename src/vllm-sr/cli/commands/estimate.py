@@ -52,14 +52,15 @@ def labels(replay: Path | None, plugin_events: Path | None, as_json: bool) -> No
         "llm_labels": len(payload["llm"]),
         "plugin_tool_labels": payload["plugin_tool_labels"],
         "plugin_timed_tool_labels": payload["plugin_timed_tool_labels"],
+        "replay_tool_feature_labels": payload.get("replay_tool_feature_labels", 0),
     }
     if as_json:
         click.echo(json.dumps({**summary, "labels": payload}, ensure_ascii=False))
         return
     click.echo(
-        "llm={llm_labels} plugin_tool={plugin_tool_labels} timed_tool={plugin_timed_tool_labels}".format(
-            **summary
-        )
+        "llm={llm_labels} plugin_tool={plugin_tool_labels} "
+        "timed_tool={plugin_timed_tool_labels} "
+        "replay_tool_features={replay_tool_feature_labels}".format(**summary)
     )
 
 

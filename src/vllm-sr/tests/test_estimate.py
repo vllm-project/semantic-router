@@ -11,6 +11,7 @@ from cli.estimate.labels import (
     acquire_labels,
     labels_from_plugin_batch,
     labels_from_replay_record,
+    tool_features_from_replay_record,
 )
 from cli.estimate.predictor import ObserveEstimator
 from cli.main import main
@@ -147,6 +148,119 @@ def test_refit_clears_previous_regressors():
     assert estimator.llm_time_model is None
     estimate = estimator.predict(_llm_rows(4)[0])
     assert estimate["output_length"] >= 0
+
+
+DEFAULT_REPLAY = {
+    "id": "rec-default",
+    "session_id": "sess-codex",
+    "agent": {"harness": "codex", "request_class": "main"},
+    "selected_model": "backend-a",
+    "prompt_tokens": 100,
+    "cached_prompt_tokens": 40,
+    "completion_tokens": 24,
+    "duration_ms": 300,
+    "turn_index": 1,
+    "turn_kind": "tool",
+    "reasoning_effort": "low",
+    "tool_trace": {
+        "tool_names": ["exec_command"],
+        "offered_tools": ["exec_command", "write_stdin"],
+        "steps": [
+            {
+                "type": "assistant_tool_call",
+                "source": "request",
+                "role": "assistant",
+                "tool_name": "exec_command",
+                "tool_call_id": "call_1",
+            },
+            {
+                "type": "client_tool_result",
+                "source": "request",
+                "role": "tool",
+                "tool_call_id": "call_1",
+                "status": "succeeded",
+            },
+        ],
+    },
+}
+
+RAW_REPLAY = {
+    **DEFAULT_REPLAY,
+    "id": "rec-raw",
+    "prompt": "run pwd",
+    "tool_trace": {
+        "tool_names": ["exec_command"],
+        "offered_tools": ["exec_command", "write_stdin"],
+        "steps": [
+            {
+                "type": "user_input",
+                "source": "request",
+                "role": "user",
+                "text": "run pwd",
+            },
+            {
+                "type": "assistant_tool_call",
+                "source": "stream",
+                "role": "assistant",
+                "tool_name": "exec_command",
+                "tool_call_id": "call_1",
+                "arguments": '{"cmd":"pwd","workdir":"/tmp/work"}',
+                "raw_arguments": '{"cmd":"pwd","workdir":"/tmp/work"}',
+            },
+            {
+                "type": "client_tool_result",
+                "source": "request",
+                "role": "tool",
+                "tool_call_id": "call_1",
+                "status": "succeeded",
+                "output": " /tmp/work\n",
+            },
+        ],
+    },
+}
+
+
+def test_default_replay_keeps_structure_without_raw_text():
+    label = labels_from_replay_record(DEFAULT_REPLAY)
+    assert label is not None
+    assert label["turn_index"] == 1
+    assert label["turn_kind"] == "tool"
+    assert label["reasoning_effort"] == "low"
+    assert label["in_tool_loop"] is True
+    assert label["last_tool_name"] == "exec_command"
+    assert label["n_offered_tools"] == 2
+    assert label["n_tool_results"] == 1
+    assert label.get("had_tool_call") is None
+    assert label.get("last_len") is None
+    assert label.get("cmd_chars") is None
+    dumped = json.dumps(label)
+    assert "arguments" not in dumped
+    assert "run pwd" not in dumped
+    assert tool_features_from_replay_record(DEFAULT_REPLAY) == []
+
+
+def test_raw_replay_derives_text_and_command_sizes_without_keeping_text():
+    label = labels_from_replay_record(RAW_REPLAY)
+    assert label is not None
+    assert label["user_len"] == len("run pwd")
+    assert label["last_tool_chars"] == len(" /tmp/work\n")
+    assert label["n_messages"] >= 2
+    assert label.get("had_tool_call") is True
+    dumped = json.dumps(label)
+    assert "run pwd" not in dumped
+    assert "pwd" not in dumped
+    assert "/tmp/work" not in dumped
+    features = tool_features_from_replay_record(RAW_REPLAY)
+    assert len(features) == 1
+    assert features[0]["cmd_chars"] == len("pwd")
+    assert features[0]["tool_call_id"] == "call_1"
+    feature_dump = json.dumps(features)
+    assert "pwd" not in feature_dump
+    assert "arguments" not in feature_dump
+    payload = acquire_labels([RAW_REPLAY], [CODEX_BATCH])
+    assert payload["tool"][0]["exec_ms"] == 1250.0
+    assert payload["tool"][0]["cmd_chars"] == len("pwd")
+    assert "pwd" not in json.dumps(payload["tool"])
 
 
 def test_replay_and_plugin_labels_join_on_session():

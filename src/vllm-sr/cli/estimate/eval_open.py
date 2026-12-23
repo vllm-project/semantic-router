@@ -38,6 +38,18 @@ def prepare_llm(rows: list[dict]) -> list[dict]:
     for row in rows:
         item = dict(row)
         session = str(item.get("session_id") or "")
+        if item.get("last_len") is None and item.get("last_text") is not None:
+            item["last_len"] = len(item.get("last_text") or "")
+        if item.get("user_len") is None and item.get("user_text") is not None:
+            item["user_len"] = len(item.get("user_text") or "")
+        if item.get("text_len") is None and (
+            item.get("last_len") is not None or item.get("user_len") is not None
+        ):
+            item["text_len"] = float(
+                (item.get("last_len") or 0) + (item.get("user_len") or 0)
+            )
+        if item.get("turn_index") is None and item.get("llm_index") is not None:
+            item["turn_index"] = item.get("llm_index")
         if item.get("prev_completion") is None and session in last:
             item["prev_completion"] = last[session]
         if item.get("completion_tokens") is not None and session:

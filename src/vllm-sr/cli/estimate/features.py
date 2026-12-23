@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-CAT_FIELDS = ("harness", "model", "request_class")
+CAT_FIELDS = (
+    "harness",
+    "model",
+    "request_class",
+    "turn_kind",
+    "reasoning_effort",
+    "last_tool_name",
+)
 NUM_FIELDS = (
     "in_tool_loop",
     "first_turn",
@@ -20,6 +27,8 @@ NUM_FIELDS = (
     "text_len",
     "newly_append_tokens",
     "n_user_messages",
+    "n_offered_tools",
+    "n_trace_steps",
 )
 
 
@@ -68,6 +77,8 @@ def feature_row(row: dict, maps: dict[str, dict[str, int]]) -> list[float]:
             _num(row, "text_len"),
             _num(row, "newly_append_tokens", max(0.0, prompt - cached)),
             _num(row, "n_user_messages"),
+            _num(row, "n_offered_tools"),
+            _num(row, "n_trace_steps"),
         ]
     )
     return values
