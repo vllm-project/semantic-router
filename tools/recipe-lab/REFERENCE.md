@@ -27,6 +27,14 @@ recipe-lab replay-deliveries \
   --replay-bin "$ROUTER" --output deliveries.json --report coverage.json
 ```
 
+Include the non-secret client `user_agent` in each dispatch if the Router
+recognizes the client. For an older run with a known, uniform public identity,
+pass `--user-agent "$MEASURED_USER_AGENT"` to `export-replay`. The private export
+marks a declared value and rejects one that conflicts with a recorded value.
+Only this header is accepted in addition to the scoped replay identities.
+The Router must reproduce the client and request class. Other client-specific
+inputs may still be required for a matching replay. Never pass credentials.
+
 Use the Router executable matching the measured deployment. Run with the
 same local signal models and runtime. The inference backends are local
 mocks. Each configuration starts with an empty replay store and receives

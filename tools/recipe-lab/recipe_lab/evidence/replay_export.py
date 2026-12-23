@@ -10,6 +10,8 @@ from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.decision_summary import pinned_episode_file
 from recipe_lab.evidence.schedule import canonical
 
+MAX_USER_AGENT_BYTES = 512
+
 
 def _body(dispatch, replay, public):
     check(
@@ -40,7 +42,20 @@ def _body(dispatch, replay, public):
     return request
 
 
-def _write_task(row, task, stream, sequence):
+def replay_user_agent(value):
+    """One bounded client identifier only. Never accept a generic header map."""
+    check(
+        isinstance(value, str)
+        and value.strip()
+        and value.isascii()
+        and value.isprintable()
+        and len(value) <= MAX_USER_AGENT_BYTES,
+        "invalid replay User-Agent",
+    )
+    return value
+
+
+def _write_task(row, task, stream, sequence, user_agent):
     raw = pinned_episode_file(row, task, "router-replay.jsonl")
     records = [json.loads(line) for line in raw.splitlines()]
     calls = row["cases"][task]["usage"]["calls"]
@@ -83,11 +98,23 @@ def _write_task(row, task, stream, sequence):
             if conversation
             else None
         )
+        observed_agent = event.get("user_agent")
+        if observed_agent is not None:
+            check(
+                user_agent is None or observed_agent == user_agent,
+                "User-Agent override contradicts dispatch evidence",
+            )
+        agent = observed_agent if observed_agent is not None else user_agent
+        if agent is not None:
+            prefix["user_agent"] = replay_user_agent(agent)
+            prefix["user_agent_source"] = (
+                "dispatch" if observed_agent is not None else "declared"
+            )
         stream.write(canonical(prefix) + "\n")
     return packet["requests"]
 
 
-def export(row, destination):
+def export(row, destination, *, user_agent=None):
     """Publish a private, complete pair or nothing. Caller verifies the ledger release."""
     check(
         row["split"] == "dev" and row.get("format") == "routed",
@@ -105,7 +132,7 @@ def export(row, destination):
             "x", encoding="utf-8", newline="\n"
         ) as stream:
             for task in sorted(row["cases"]):
-                rows.extend(_write_task(row, task, stream, sequence))
+                rows.extend(_write_task(row, task, stream, sequence, user_agent))
         ids = {r["request_id"] for r in rows}
         check(len(ids) == len(rows), "duplicate development request")
         rows.sort(key=lambda r: r["request_id"])

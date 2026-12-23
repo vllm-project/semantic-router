@@ -625,3 +625,27 @@ def test_replay_export_preserves_optional_conversation_in_session_order(tmp_path
     assert first["conversation"] is None
     assert second["conversation"] and second["conversation"] != second["session"]
     assert first["session"] == second["session"] and second["sequence"] == 2
+
+
+def test_export_retains_measured_client_and_marks_declared_fallback(tmp_path):
+    def change(events, rows):
+        with_bodies(events, rows)
+        events[0]["user_agent"] = "example/1"
+        for row in rows:
+            row["agent"] = {"harness": "sample", "request_class": "main"}
+
+    bundle(tmp_path, routed=True, change=change)
+    measurement = record(tmp_path, "routed")
+    out = tmp_path / "private"
+    with pytest.raises(ValueError, match="contradicts dispatch"):
+        replay_export.export(measurement, out, user_agent="other/2")
+    assert not out.exists()
+    replay_export.export(measurement, out, user_agent="example/1")
+    rows = list(map(json.loads, (out / "prefixes.jsonl").read_text().splitlines()))
+    assert [(s["user_agent"], s["user_agent_source"]) for s in rows] == [
+        ("example/1", "dispatch"),
+        ("example/1", "declared"),
+    ]
+    text = (out / "signals.json").read_text()
+    assert "example/1" not in text and "sample" not in text
+    assert all(s["client_sha256"] for s in json.loads(text)["requests"])

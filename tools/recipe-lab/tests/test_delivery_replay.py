@@ -296,3 +296,50 @@ def test_interleaved_session_headers_maintain_scope(tmp_path):
         dr.digest(b"two"),
         dr.digest(b"one"),
     ]
+
+
+def test_replay_preserves_client_on_wire_and_checks_observed_identity(
+    tmp_path, monkeypatch
+):
+    import urllib.request
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from recipe_lab.run import runner
+
+    doc, _, _ = bound()
+    _, packet, prefixes = inputs(
+        tmp_path, doc, [("plan", STRONG, [{"role": "user", "content": "x"}])]
+    )
+    rows = json.loads(packet.read_text())["requests"]
+    item = {**json.loads(prefixes.read_text()), "user_agent": "example-cli/2.1"}
+    prefixes.write_text(json.dumps(item))
+    (case,), _, _ = dr._sessions(prefixes, rows, PUBLIC)
+    request = case["requests"][0]
+    sent = []
+
+    def transmit(req, timeout):
+        sent.append(req)
+        return nullcontext(SimpleNamespace(status=200, read=lambda _: b""))
+
+    monkeypatch.setattr(urllib.request, "urlopen", transmit)
+    runner._post_messages("http://127.0.0.1", PUBLIC, timeout=1, **request)
+    assert sent[0].get_header("User-agent") == "example-cli/2.1"
+    assert "user_agent" not in json.loads(sent[0].data)
+
+    record = {**rows[0], "agent": {"harness": "example", "request_class": "main"}}
+    rows[0]["client_sha256"] = signal_evidence.client_fingerprint(record)
+    dr._vector(doc, PUBLIC, rows, {"r0000": record}, STRONG)
+    for agent in (None, {"harness": "example", "request_class": "auxiliary"}):
+        with pytest.raises(ValueError, match="client or request class"):
+            dr._vector(doc, PUBLIC, rows, {"r0000": {**record, "agent": agent}}, STRONG)
+
+
+@pytest.mark.parametrize(
+    "agent", ["", "  ", "app/1\r\nX-Other: bad", "x" * 513, {"raw": "map"}]
+)
+def test_replay_rejects_invalid_client_identifier(agent):
+    from recipe_lab.evidence.replay_export import replay_user_agent
+
+    with pytest.raises(ValueError, match="invalid replay User-Agent"):
+        replay_user_agent(agent)

@@ -13,7 +13,12 @@ import yaml
 
 from recipe_lab.actions import generation, maintained, native_action
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
-from recipe_lab.evidence.signal_evidence import load_packet, request_key
+from recipe_lab.evidence.replay_export import replay_user_agent
+from recipe_lab.evidence.signal_evidence import (
+    client_fingerprint,
+    load_packet,
+    request_key,
+)
 from recipe_lab.planning.planning_space import build_space, native_edits
 from recipe_lab.run import runner
 from recipe_lab.search import exposure, parameter_space
@@ -161,6 +166,8 @@ def _sessions(prefixes, rows, public):
             request["conversation"] = (
                 digest(conversation.encode()) if conversation else None
             )
+        if "user_agent" in item:
+            request["user_agent"] = replay_user_agent(item["user_agent"])
         case["requests"].append(request)
         order.append((key, f"{case['case_id']}-{step}"))
     check(
@@ -281,16 +288,26 @@ def _vector(doc, public, rows, records, strong, parent=None):
             not (record.get("route_diagnostics") or {}).get("signal_errors"),
             "native signal evaluation failed",
         )
+        if "client_sha256" in row:
+            check(
+                row["client_sha256"] == client_fingerprint(record),
+                "native replay client or request class differs; verify the measured User-Agent and routing context",
+            )
         if parent is None:
             check(
                 model == row["selected_model"]
                 and name == row["decision"]
                 and all(
                     row.get(k) == record.get(k)
-                    for k in ("reasoning_mode", "reasoning_effort", "ladder_move")
+                    for k in (
+                        "reasoning_mode",
+                        "reasoning_effort",
+                        "ladder_move",
+                        "turn_kind",
+                    )
                     if row.get(k)
                 ),
-                "native replay disagrees with the development parent",
+                f"native replay disagrees with the development parent at request {len(routes) + 1}",
             )
         lane = lanes[name]
         routes.append(model)

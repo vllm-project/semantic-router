@@ -218,6 +218,16 @@ def _incomplete_progress(record):
     return {"generation_progress": state}
 
 
+def client_fingerprint(record):
+    """Match the Router's client and request class without copying raw headers."""
+    agent = record.get("agent")
+    if isinstance(agent, dict) and agent.get("harness"):
+        return digest(
+            json.dumps([agent["harness"], agent.get("request_class")]).encode()
+        )
+    return None
+
+
 def _diagnostic_fields(record):
     """Keep trace references and observed input stage without copying prompt text."""
     diagnostics = record.get("route_diagnostics") or {}
@@ -242,6 +252,8 @@ def _diagnostic_fields(record):
             )
             if k in gate and isinstance(gate[k], (float, int, str, bool))
         }
+    if identity := client_fingerprint(record):
+        extra["client_sha256"] = identity
     session = record.get("session_id") or record.get("conversation_id")
     if isinstance(session, str) and session:
         extra["session_sha256"] = digest(session.encode())

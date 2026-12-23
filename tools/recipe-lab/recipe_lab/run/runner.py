@@ -689,6 +689,7 @@ def _post_messages(
     request_id: str | None = None,
     session_identity: str | None = None,
     conversation_identity: bool | str = True,
+    user_agent: str | None = None,
     body_fields: dict | None = None,
 ) -> int:
     """Send one recorded request through the router, identity headers on.
@@ -705,6 +706,10 @@ def _post_messages(
     headers = {"Content-Type": "application/json"}
     if request_id:
         headers["x-request-id"] = request_id
+    if user_agent is not None:
+        from recipe_lab.evidence.replay_export import replay_user_agent  # noqa: PLC0415
+
+        headers["User-Agent"] = replay_user_agent(user_agent)
     if session_identity:
         headers["x-session-id"] = session_identity
         if conversation_identity:
@@ -843,6 +848,11 @@ def probe_route_replay(
                     request_timeout,
                     request_id=request_id,
                     session_identity=identity,
+                    **(
+                        {"user_agent": request["user_agent"]}
+                        if "user_agent" in request
+                        else {}
+                    ),
                     conversation_identity=request.get(
                         "conversation", not case.get("session_only_identity")
                     )

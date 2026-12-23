@@ -670,6 +670,10 @@ def build_parser(*, prog=None):
     )
     export.add_argument("--measurement", required=True)
     export.add_argument("--output-dir", type=Path, required=True)
+    export.add_argument(
+        "--user-agent",
+        help="declared public User-Agent from the measured client for missing dispatch headers",
+    )
     export.add_argument("--schedule-card", type=Path, action="append", default=[])
     nxt = subs.add_parser(
         "next", help="export development attribution and relevant cases as JSON"
@@ -923,7 +927,9 @@ def main(argv=None, *, prog=None):
             check(row["split"] == "dev", "only development requests may be exported")
             check_visible([row], released_assignments(ledger, args.schedule_card))
             verify(row)
-            result = replay_export.export(row, args.output_dir)
+            result = replay_export.export(
+                row, args.output_dir, user_agent=args.user_agent
+            )
         elif args.cmd == "next":
             result = next_context(ledger, args.symptom, args.schedule_card)
             if args.memory == "selective":
