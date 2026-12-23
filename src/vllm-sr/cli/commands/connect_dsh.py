@@ -59,6 +59,7 @@ def deepseek_harness(
             f" once (dsh {profile}), which makes the profile, then run this again."
         )
     gateway, doc = base._gateway(router_config, base_url)
+    base._caller_login("deepseek-harness", doc, model)
     base._start_router(gateway, router_config, base_url, serve, dry_run)
     token, from_env = hc.token_from(env, api_key_env)
     base._require_key(doc, base_url, from_env, api_key_env, False)
