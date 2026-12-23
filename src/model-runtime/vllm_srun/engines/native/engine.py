@@ -56,7 +56,7 @@ from .models.branch import (
     static_layout,
 )
 from .models.branch_lora import Route, attach_branch
-from .models.common import RMS_NORMS
+from .models.common import RMS_NORMS, GatedMLP, fuse_swiglu
 from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
 from .models.lora import attach, fold_scaling
@@ -275,6 +275,12 @@ class NativeEngineModel(EngineModel):
         add_normalize = (
             self.kernels("add_rms_norm") if self.kernels.has("add_rms_norm") else None
         )
+        swiglu = self.kernels("swiglu") if self.kernels.has("swiglu") else None
+        if swiglu is not None and not self.gated:
+            for module in self.stacks().values():
+                for mlp in module.modules():
+                    if isinstance(mlp, GatedMLP):
+                        fuse_swiglu(mlp, swiglu)
         for module in (
             *self.stacks().values(),
             *self.reduced.values(),

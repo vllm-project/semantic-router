@@ -149,11 +149,64 @@ class GatedMLP(nn.Module):
         self.gate_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
         self.up_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
         self.down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
+        self.gate_up_proj: nn.Linear | None = None
+        self.swiglu: Callable[[torch.Tensor], torch.Tensor | None] | None = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.gate_up_proj is not None and self.swiglu is not None:
+            packed = self.gate_up_proj(x)
+            activated = self.swiglu(packed)
+            if activated is None:
+                gate, up = packed.split(packed.shape[-1] // 2, dim=-1)
+                activated = F.silu(gate) * up
+            out: torch.Tensor = self.down_proj(activated)
+            return out
         gate, up = project(x, self.gate_proj, self.up_proj)
-        out: torch.Tensor = self.down_proj(F.silu(gate) * up)
+        out = self.down_proj(F.silu(gate) * up)
         return out
+
+
+def fuse_swiglu(
+    mlp: GatedMLP, swiglu: Callable[[torch.Tensor], torch.Tensor | None]
+) -> bool:
+    """Pack ``gate_proj`` and ``up_proj`` into one linear and bind the fused SwiGLU op.
+
+    Only plain BF16/FP16 ``nn.Linear`` pairs are merged: a quantized layer or a
+    LoRA-wrapped ``GatedLinear`` keeps its own path. The original projections stay
+    in place (state_dict and adapters keep their names); the merged weight is a
+    load-time copy. Returns whether the module was fused.
+    """
+    if mlp.gate_up_proj is not None:
+        return False
+    gate, up = mlp.gate_proj, mlp.up_proj
+    if type(gate) is not nn.Linear or type(up) is not nn.Linear:
+        return False
+    if gate.bias is not None or up.bias is not None:
+        return False
+    if gate.weight.dtype not in (torch.bfloat16, torch.float16):
+        return False
+    if (
+        gate.weight.dtype != up.weight.dtype
+        or gate.weight.device != up.weight.device
+        or gate.in_features != up.in_features
+    ):
+        return False
+    merged = nn.Linear(
+        gate.in_features,
+        gate.out_features + up.out_features,
+        bias=False,
+        device=gate.weight.device,
+        dtype=gate.weight.dtype,
+    )
+    with torch.no_grad():
+        merged.weight.copy_(torch.cat([gate.weight, up.weight], dim=0))
+    mlp.gate_up_proj = merged
+    mlp.swiglu = swiglu
+    # The merged weight holds the same parameters as the two originals; drop them
+    # so the loaded parameter count (and memory) stays the base package's.
+    del mlp.gate_proj
+    del mlp.up_proj
+    return True
 
 
 def rotate_half(x: torch.Tensor) -> torch.Tensor:

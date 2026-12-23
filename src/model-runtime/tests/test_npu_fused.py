@@ -314,6 +314,32 @@ def fake_add_rms_norm_cast(x1, x2, gamma, eps):
     return normed.float(), normed, None, summed
 
 
+def fake_swiglu(x, dim=-1):
+    """``npu_swiglu``: ``swish(A) * B`` over the two halves of ``x`` along ``dim``."""
+    a, b = x.chunk(2, dim=dim)
+    return torch.nn.functional.silu(a) * b
+
+
+def test_swiglu_slot_passes_dim_and_returns_none_off_the_npu(monkeypatch):
+    """The SwiGLU slot calls the op with dim=-1; off the NPU it declines."""
+    seen = []
+
+    def recording(x, dim=-1):
+        seen.append(dim)
+        return fake_swiglu(x, dim=dim)
+
+    monkeypatch.setattr(
+        npu_fused, "_torch_npu", lambda: SimpleNamespace(npu_swiglu=recording)
+    )
+    monkeypatch.setattr(npu_fused, "_usable", lambda module, x: True)
+    x = torch.randn(3, 512, dtype=torch.bfloat16)
+    out = npu_fused.swiglu(x)
+    assert out is not None and out.shape == (3, 256)
+    assert seen == [-1]
+    monkeypatch.setattr(npu_fused, "_usable", lambda module, x: False)
+    assert npu_fused.swiglu(x) is None
+
+
 def test_rms_norm_weighted_slot_passes_gamma_and_epsilon(monkeypatch):
     """The weighted slot passes the module's gamma to the op and returns its output."""
     calls = []
@@ -462,6 +488,7 @@ def test_the_approximate_slot_needs_a_measured_soc_and_the_opt_in(monkeypatch):
         SimpleNamespace(
             npu_rms_norm=fake_rms_norm,
             npu_add_rms_norm_cast=fake_add_rms_norm_cast,
+            npu_swiglu=fake_swiglu,
             __version__="2.10.0.test",
         ),
     )
@@ -475,6 +502,7 @@ def test_the_approximate_slot_needs_a_measured_soc_and_the_opt_in(monkeypatch):
         "rms_norm",
         "rms_norm_weighted",
         "add_rms_norm",
+        "swiglu",
     }
     assert npu_fused.approximate("ascend910b") == {}
 
@@ -487,6 +515,7 @@ def test_the_approximate_slot_stays_reference_without_its_consent(monkeypatch):
         SimpleNamespace(
             npu_rms_norm=fake_rms_norm,
             npu_add_rms_norm_cast=fake_add_rms_norm_cast,
+            npu_swiglu=fake_swiglu,
             __version__="2.10.0.test",
         ),
     )
@@ -499,7 +528,9 @@ def test_the_approximate_slot_stays_reference_without_its_consent(monkeypatch):
     assert kernels.select("rms_norm").source == "torch-reference"
     assert kernels.has("rms_norm_weighted") is False
     assert kernels.has("add_rms_norm") is False
+    assert kernels.has("swiglu") is False
     kernels.consent(True)
     assert kernels.select("rms_norm").source == "torch-npu-fused"
     assert kernels.select("rms_norm_weighted").source == "torch-npu-fused"
     assert kernels.select("add_rms_norm").source == "torch-npu-fused"
+    assert kernels.select("swiglu").source == "torch-npu-fused"

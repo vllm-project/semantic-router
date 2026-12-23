@@ -9,9 +9,11 @@ from vllm_srun.accel.cuda import CUDAAccelerator
 from vllm_srun.accel.kernels import INVARIANT, rms_norm_ref
 from vllm_srun.accel.rocm import ROCmAccelerator
 from vllm_srun.engines.native.models.common import (
+    GatedMLP,
     GatedRMSNorm,
     RMSNorm,
     ZeroCenteredRMSNorm,
+    fuse_swiglu,
 )
 
 EPS = 1e-6
@@ -125,6 +127,37 @@ def test_add_fuses_residual_and_norm_when_bound():
         fallback_sum, fallback_norm = module.add(x, residual)
     assert torch.equal(fallback_sum, residual + x)
     assert torch.equal(fallback_norm, module(fallback_sum))
+
+
+def test_swiglu_fusion_packs_the_projections_and_falls_back():
+    """``fuse_swiglu`` merges gate/up into one linear and uses the bound op when it answers."""
+    generator = torch.Generator().manual_seed(0)
+    mlp = GatedMLP(32, 64).to(torch.bfloat16)
+    x = torch.randn(4, 32, generator=generator).to(torch.bfloat16)
+    with torch.no_grad():
+        mlp.gate_proj.weight.normal_(generator=generator)
+        mlp.up_proj.weight.normal_(generator=generator)
+        mlp.down_proj.weight.normal_(generator=generator)
+    with torch.no_grad():
+        expected = mlp(x)
+
+    calls = []
+
+    def swiglu(packed):
+        calls.append(packed.shape)
+        gate, up = packed.split(packed.shape[-1] // 2, dim=-1)
+        return torch.nn.functional.silu(gate) * up
+
+    assert fuse_swiglu(mlp, swiglu) is True
+    assert fuse_swiglu(mlp, swiglu) is False
+    with torch.no_grad():
+        got = mlp(x)
+    assert calls == [(4, 128)]
+    torch.testing.assert_close(got, expected, atol=2e-2, rtol=2e-2)
+    mlp.swiglu = lambda packed: None
+    with torch.no_grad():
+        fallback = mlp(x)
+    torch.testing.assert_close(fallback, expected, atol=2e-2, rtol=2e-2)
 
 
 @pytest.mark.gpu

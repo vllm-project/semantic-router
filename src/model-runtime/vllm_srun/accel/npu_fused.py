@@ -30,6 +30,7 @@ WRAPPERS: dict[str, tuple[str, ...]] = {
     "rms_norm": ("npu_rms_norm",),
     "rms_norm_weighted": ("npu_rms_norm",),
     "add_rms_norm": ("npu_add_rms_norm_cast",),
+    "swiglu": ("npu_swiglu",),
 }
 
 # SoCs the exactness of these wrappers was measured on (the rocm.py precedent:
@@ -43,7 +44,9 @@ MEASURED_EXACT = frozenset({"ascend950dt"})
 # on top of the family's ``DtypePolicy.approximate_kernels`` consent, because
 # they change answers (the engine-argument rule of the model runtime's
 # AGENTS.md).
-APPROXIMATE_SLOTS = frozenset({"rms_norm", "rms_norm_weighted", "add_rms_norm"})
+APPROXIMATE_SLOTS = frozenset(
+    {"rms_norm", "rms_norm_weighted", "add_rms_norm", "swiglu"}
+)
 MEASURED_APPROXIMATE_SLOTS = frozenset({"ascend910_93"})
 _OPT_IN = "NPU_FUSED_APPROXIMATE"
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -192,6 +195,7 @@ def _wrappers() -> dict[str, Any]:
         "rms_norm": rms_norm,
         "rms_norm_weighted": rms_norm_weighted,
         "add_rms_norm": add_rms_norm,
+        "swiglu": swiglu,
     }
 
 
@@ -338,6 +342,20 @@ def add_rms_norm(
         residual, x, _gamma_for(gamma, residual), eps
     )
     return summed, y2
+
+
+def swiglu(x: torch.Tensor) -> torch.Tensor | None:
+    """The fused SwiGLU op over a packed ``[..., 2*I]`` tensor: ``swish(A) * B``.
+
+    ``None`` when the op cannot run on this input (device/dtype/alignment), so
+    the module keeps its eager ``silu(gate) * up`` path.
+    """
+    module = _torch_npu()
+    if not _usable(module, x) or x.shape[-1] % 2:
+        return None
+    if not x.is_contiguous():
+        x = x.contiguous()
+    return module.npu_swiglu(x, dim=-1)
 
 
 def rotary_half(
