@@ -107,6 +107,28 @@ class ResponseApiBackendTest(unittest.TestCase):
                 self.assertIn("Response API supports memory or redis", result.stderr)
                 self.assertIn(backend, result.stderr)
 
+    def test_disabled_response_api_ignores_unsupported_store_backend(self):
+        for backend in ("milvus", "qdrant"):
+            with self.subTest(backend=backend):
+                result = helm(
+                    {
+                        "config": {
+                            "global": {
+                                "services": {
+                                    "response_api": {
+                                        "enabled": False,
+                                        "store_backend": backend,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                response_api = response_api_config(result)
+                self.assertEqual(response_api.get("store_backend"), backend)
+                self.assertNotIn("milvus", response_api)
+
     def test_removed_response_api_milvus_values_fail_at_render(self):
         for payload in (
             {"enabled": True, "host": "milvus.example"},
