@@ -134,3 +134,47 @@ func gatedGuardAnswers(asked *[]string) nativeRoutingDecider {
 		return modelservice.Response{Answers: answers}, nil
 	}
 }
+
+// A recipe may guard both the tool results a turn reads and the answer it
+// gives. The held turn then runs both guards: a planted instruction in a tool
+// result ends the hold, and after a clean one the response_guard still reads
+// its condition of the request.
+func TestAHeldToolTurnRunsBothKindsOfGuard(t *testing.T) {
+	yaml := strings.NewReplacer("    signals:\n", `    signals:
+      jailbreak:
+        - {name: injected, input: {tool_results: true}}
+`, "    decisions:\n", `    decisions:
+      - name: guard
+        priority: 1000
+        rules: {type: jailbreak, name: injected}
+        plugins:
+          - type: fast_response
+            configuration: {message: This request was blocked by the security policy.}
+`).Replace(gatedGuardConfig("{enabled: true, hold_decision_on_tool_turns: true}", "{type: fact_check, name: needs_fact_check}"))
+	var asked []string
+	answers, jailbreak := gatedGuardAnswers(&asked), "preset:"+presets.Jailbreak
+	router, _ := guardedAgentRouter(t, yaml)
+	router.Classifier.SetDecisionDecider(nativeRoutingDecider(func(ctx context.Context, model string, request modelservice.Request) (modelservice.Response, error) {
+		response, err := answers(ctx, model, request)
+		if _, ok := response.Answers[jailbreak]; ok {
+			choice, text := "benign", request.State
+			for _, part := range request.Parts {
+				text += "\n" + part
+			}
+			if strings.Contains(text, plantedInstruction) {
+				choice = "jailbreak"
+			}
+			response.Answers[jailbreak] = modelservice.Answer{Type: "choice", Choice: choice, Probabilities: map[string]float64{choice: 1}, InputCoverage: "complete"}
+		}
+		return response, err
+	}))
+	clean := []map[string]any{agentUserText("Plan the regulated migration."), agentToolCall("r1", "Read"), agentToolResult("r1", "The tower is 330 meters tall.")}
+	routeAgentTurn(t, router, "s1", clean[:1])
+	turn := routeAgentTurn(t, router, "s1", clean)
+	assertHeld(t, turn)
+	require.NotNil(t, router.runResponseGuard(turn.ctx, "The tower is 450 meters tall.").blocking(), "the response_guard did not read its request condition")
+
+	planted, err := routeGuardedTurn(t, router, "s1", append(clean, agentToolCall("r2", "WebFetch"), agentToolResult("r2", plantedInstruction)))
+	require.NoError(t, err)
+	assertGuarded(t, planted)
+}
