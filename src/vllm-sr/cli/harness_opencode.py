@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,10 @@ from cli import harness_connect as hc
 
 PROVIDER = hc.PROVIDER
 FILE = "opencode.json"
+STORED_KEY = (
+    f"OpenCode holds a credential of its own for {PROVIDER}, which it sends in"
+    " place of the key opencode.json names"
+)
 # OpenCode's Chat Completions runtime for an OpenAI-compatible endpoint
 PACKAGE = "@opencode/ai/providers/openai-compatible"
 NPM = "@ai-sdk/openai-compatible"
@@ -43,6 +49,44 @@ PROVIDERS_SINCE = 2
 def config_dir(env: dict[str, str]) -> Path:
     base = env.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base) / "opencode"
+
+
+def data_dir(env: dict[str, str]) -> Path:
+    base = env.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "opencode"
+
+
+def database(env: dict[str, str]) -> Path:
+    """The database a release of OpenCode reads: $OPENCODE_DB (relative to its
+    data directory), else opencode.db there."""
+    named = Path(env.get("OPENCODE_DB") or "opencode.db")
+    return named if named.is_absolute() else data_dir(env) / named
+
+
+def stored_key(env: dict[str, str]) -> bool:
+    """Whether OpenCode holds a credential for PROVIDER, which it sends before
+    the provider's key: a row of OpenCode 2's credential table, or, while no
+    database has that table yet (OpenCode 1, or 2 before it imports the file),
+    an entry of auth.json. Only whether one is there is read, never its value."""
+    db = database(env)
+    try:
+        with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credential'"
+            ).fetchone():
+                return bool(
+                    conn.execute(
+                        "SELECT 1 FROM credential WHERE integration_id = ? LIMIT 1",
+                        [PROVIDER],
+                    ).fetchone()
+                )
+    except sqlite3.Error:
+        pass
+    try:
+        auth = json.loads(hc.read(data_dir(env) / "auth.json") or "{}")
+    except (ValueError, TypeError):
+        return False
+    return isinstance(auth, dict) and PROVIDER in auth
 
 
 def major(env: dict[str, str]) -> int:

@@ -13,6 +13,7 @@ import (
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/configprojection"
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/dsl"
 )
 
 // deployMu ensures only one deploy operation at a time
@@ -454,6 +455,7 @@ func mergeDeployPayload(currentData []byte, req DeployRequest) ([]byte, error) {
 // replaced as one unit; in merge mode an omitted list remains untouched and a
 // supplied recipe keeps the fields of the base recipe of its name it omits.
 func mergeDSLOwnedNodes(baseRoot, fragmentRoot *yaml.Node, mode DeployMode) error {
+	preserveBaseRecipeFields(baseRoot, fragmentRoot)
 	preserveBaseDecisionFields(baseRoot, fragmentRoot)
 	if mode == DeployModeReplace && mappingValueNode(fragmentRoot, "recipes") == nil {
 		return fmt.Errorf("compiled routing fragment must contain recipes")
@@ -512,7 +514,9 @@ func mergeFragmentModelFacts(baseRoot, fragmentRoot *yaml.Node) error {
 	}
 	base := sequenceItemsByName(models)
 	for _, model := range sequenceItems(models) {
-		for _, field := range routerconfig.ModelFactFields() {
+		// The DSL owns only the MODEL-block facts; facts the grammar cannot
+		// state stay on the base provider model through a replace deploy.
+		for _, field := range dsl.ExpressibleModelFactFields() {
 			deleteMappingValueNode(model, field)
 		}
 	}
