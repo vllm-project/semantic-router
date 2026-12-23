@@ -23574,13 +23574,36 @@
                                       "duration_ms": {
                                         "type": "number"
                                       },
+                                      "first_answer_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
                                       "first_byte_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "first_event_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "first_live_release_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "first_reasoning_ms": {
                                         "nullable": true,
                                         "type": "number"
                                       },
                                       "first_token_ms": {
                                         "nullable": true,
                                         "type": "number"
+                                      },
+                                      "first_tool_item_ms": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "hold_keepalives": {
+                                        "type": "integer"
                                       },
                                       "outcome": {
                                         "type": "string"
@@ -32079,13 +32102,36 @@
                                 "duration_ms": {
                                   "type": "number"
                                 },
+                                "first_answer_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
                                 "first_byte_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
+                                "first_event_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
+                                "first_live_release_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
+                                "first_reasoning_ms": {
                                   "nullable": true,
                                   "type": "number"
                                 },
                                 "first_token_ms": {
                                   "nullable": true,
                                   "type": "number"
+                                },
+                                "first_tool_item_ms": {
+                                  "nullable": true,
+                                  "type": "number"
+                                },
+                                "hold_keepalives": {
+                                  "type": "integer"
                                 },
                                 "outcome": {
                                   "type": "string"

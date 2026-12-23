@@ -3,6 +3,7 @@ package extproc
 import (
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
@@ -37,8 +38,11 @@ type stageClock struct {
 	// recorded is when the request's Replay record was written, which
 	// Replay's offsets count from; dispatched is when the request went
 	// upstream, and firstByte when the first response's headers came back.
-	recorded, dispatched, firstByte          time.Duration
-	recordedSet, dispatchedSet, firstByteSet bool
+	recorded, dispatched, firstByte                        time.Duration
+	recordedSet, dispatchedSet, firstByteSet               bool
+	firstEvent, firstReasoning, firstAnswer, firstToolItem time.Duration
+	firstLiveRelease                                       time.Duration
+	holdKeepalives                                         int
 	// settled is whether the stages timed after the record was written were
 	// added to it.
 	settled bool
@@ -68,6 +72,47 @@ func (ctx *RequestContext) markFirstByte() {
 		return
 	}
 	ctx.stages.firstByte, ctx.stages.firstByteSet = time.Since(ctx.ProcessingStartTime), true
+}
+
+// Observe the same neutral events as the stream reducer. A tool item ending
+// is a protocol milestone, not proof that its arguments pass validation.
+func (ctx *RequestContext) observeStreamTimings(events []llmprotocol.Event) {
+	c := &ctx.stages
+	if !c.dispatchedSet || len(events) == 0 || c.settled {
+		return
+	}
+	var now time.Duration
+	mark := func(dst *time.Duration) {
+		if *dst == 0 {
+			if now == 0 {
+				now = time.Since(ctx.ProcessingStartTime)
+			}
+			*dst = now
+		}
+	}
+	mark(&c.firstEvent)
+	for _, event := range events {
+		if event.Type == llmprotocol.EventOutputItemCompleted && ctx.SemanticStreamState != nil {
+			if item := ctx.SemanticStreamState.items[event.ItemIndex]; item != nil && item.toolCall != nil {
+				mark(&c.firstToolItem)
+			}
+		}
+		if c.firstAnswer == 0 && streamEventCarriesAnswer(event) {
+			mark(&c.firstAnswer)
+		}
+		if c.firstReasoning == 0 && (event.Type == llmprotocol.EventReasoningDelta ||
+			event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning) && streamEventCarriesContent(event) {
+			mark(&c.firstReasoning)
+		}
+	}
+}
+
+func (clock *stageClock) streamOffset(d time.Duration) *float64 {
+	if d == 0 {
+		return nil
+	}
+	offset := clock.offsetMS(d)
+	return &offset
 }
 
 // stampReplayStages dates the record now and adds the stages timed so far,
@@ -113,6 +158,12 @@ func settleReplayStages(ctx *RequestContext, recorder *routerreplay.Recorder) {
 			firstToken := clock.offsetMS(time.Duration(ctx.TTFTSeconds * float64(time.Second)))
 			upstream.FirstTokenMS = &firstToken
 		}
+		upstream.FirstEventMS = clock.streamOffset(clock.firstEvent)
+		upstream.FirstReasoningMS = clock.streamOffset(clock.firstReasoning)
+		upstream.FirstAnswerMS = clock.streamOffset(clock.firstAnswer)
+		upstream.FirstToolItemMS = clock.streamOffset(clock.firstToolItem)
+		upstream.FirstLiveReleaseMS = clock.streamOffset(clock.firstLiveRelease)
+		upstream.HoldKeepalives = clock.holdKeepalives
 		timings.Upstream = upstream
 	}
 	if timings == (routerreplay.StageTimings{}) {

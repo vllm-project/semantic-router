@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,7 +11,9 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
@@ -78,8 +81,86 @@ func TestReplayTimesAStreamsFirstToken(t *testing.T) {
 	require.NotNil(t, upstream)
 	require.NotNil(t, upstream.FirstByteMS)
 	require.NotNil(t, upstream.FirstTokenMS)
+	require.NotNil(t, upstream.FirstEventMS)
+	require.NotNil(t, upstream.FirstAnswerMS)
+	require.GreaterOrEqual(t, *upstream.FirstAnswerMS, *upstream.FirstEventMS)
+	require.Nil(t, upstream.FirstReasoningMS)
 	require.GreaterOrEqual(t, *upstream.FirstTokenMS, *upstream.FirstByteMS)
 	require.GreaterOrEqual(t, upstream.StartMS+upstream.DurationMS, *upstream.FirstTokenMS)
+}
+
+func TestCanceledBeforeFirstStreamPartKeepsServedLimits(t *testing.T) {
+	ctx := &RequestContext{Headers: map[string]string{}, ProcessingStartTime: time.Now(), IsStreamingResponse: true}
+	r := startAnsweredReplay(t, ctx)
+	ctx.dispatchLimits = generationLimits([]byte(`{"max_tokens":100}`), llmprotocol.OpenAIChatV1)
+	ctx.markDispatched()
+	ctx.markFirstByte()
+	_ = r.handleProcessReceiveError(ctx, context.Canceled)
+	rec, ok := r.ReplayRecorder.GetRecord(ctx.RouterReplayID)
+	require.True(t, ok)
+	require.Nil(t, rec.CompletionTokens)
+	require.Nil(t, rec.ActualCost)
+	require.NotNil(t, rec.CostAccounting)
+	require.NotNil(t, rec.CostAccounting.Generation)
+	require.EqualValues(t, 100, rec.CostAccounting.Generation.OutputLimit)
+	require.Nil(t, rec.RouteDiagnostics.StageTimings.Upstream.FirstEventMS)
+}
+
+func TestCanceledReasoningKeepsLimitsAndMilestonesWithoutUsage(t *testing.T) {
+	ctx := &RequestContext{
+		Headers: map[string]string{}, ProcessingStartTime: time.Now(),
+		IsStreamingResponse: true, SemanticStreamState: &semanticResponseStreamState{
+			usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+			items: make(map[int]*semanticStreamItem),
+		},
+	}
+	r := startAnsweredReplay(t, ctx)
+	ctx.dispatchLimits = generationLimits([]byte(`{"max_tokens":100,"thinking_token_budget":40}`), llmprotocol.OpenAIChatV1)
+	ctx.markDispatched()
+	ctx.markFirstByte()
+	observeProtocolStream(ctx, []llmprotocol.Event{{Type: llmprotocol.EventReasoningDelta, Delta: "thought"}}, nil)
+	h := contentHold{quiet: time.Now().Add(-2 * holdKeepaliveInterval)}
+	require.Equal(t, holdKeepalive, clientStreamBytes(h.pass(ctx, heldStreamPart([]byte("held")), nil, false), nil))
+	_ = r.handleProcessReceiveError(ctx, context.Canceled)
+	rec, ok := r.ReplayRecorder.GetRecord(ctx.RouterReplayID)
+	require.True(t, ok)
+	require.Equal(t, "client_canceled", rec.TerminalReason)
+	require.Nil(t, rec.CompletionTokens)
+	require.Nil(t, rec.ActualCost)
+	require.NotNil(t, rec.CostAccounting)
+	require.Equal(t, store.UnpricedNoUsage, rec.CostAccounting.UnpricedReason)
+	g := rec.CostAccounting.Generation
+	require.NotNil(t, g)
+	require.EqualValues(t, 100, g.OutputLimit)
+	require.Equal(t, 40, *g.ReasoningBudget)
+	require.Nil(t, g.Truncated)
+	require.Nil(t, g.NoAnswer)
+	require.Nil(t, g.ReasoningBudgetReached)
+	up := rec.RouteDiagnostics.StageTimings.Upstream
+	require.NotNil(t, up.FirstReasoningMS)
+	require.Nil(t, up.FirstAnswerMS)
+	require.Nil(t, up.FirstToolItemMS)
+	require.Nil(t, up.FirstLiveReleaseMS)
+	require.Equal(t, 1, up.HoldKeepalives)
+}
+
+func TestReplayTimesToolDeltaReleaseAndCompletionSeparately(t *testing.T) {
+	ctx := &RequestContext{ProcessingStartTime: time.Now(), SemanticStreamState: &semanticResponseStreamState{
+		items: make(map[int]*semanticStreamItem),
+	}}
+	ctx.markDispatched()
+	h := &contentHold{}
+	observeProtocolStream(ctx, []llmprotocol.Event{{Type: llmprotocol.EventReasoningDelta, Delta: "reason"}}, nil)
+	h.pass(ctx, heldStreamPart([]byte("held")), nil, false)
+	require.Zero(t, ctx.stages.firstLiveRelease)
+	observeProtocolStream(ctx, []llmprotocol.Event{{Type: llmprotocol.EventToolCallDelta, ToolCall: &llmprotocol.ToolCall{Name: "lookup"}}}, nil)
+	require.Positive(t, ctx.stages.firstAnswer)
+	require.Zero(t, ctx.stages.firstToolItem)
+	part := h.pass(ctx, heldStreamPart([]byte("call")), nil, false)
+	require.Equal(t, "heldcall", string(clientStreamBytes(part, nil)))
+	require.GreaterOrEqual(t, ctx.stages.firstLiveRelease, ctx.stages.firstAnswer)
+	observeProtocolStream(ctx, []llmprotocol.Event{{Type: llmprotocol.EventOutputItemCompleted}}, nil)
+	require.GreaterOrEqual(t, ctx.stages.firstToolItem, ctx.stages.firstLiveRelease)
 }
 
 // Timing a stage, the dispatch and the first byte allocates nothing.

@@ -285,6 +285,7 @@ func observeProtocolStream(
 	recordProtocolDiagnostics(ctx, diagnostics)
 	ctx.protocolDiagnosticsReported = len(ctx.ProtocolDiagnostics)
 	ctx.SemanticStreamState.observe(events)
+	ctx.observeStreamTimings(events)
 }
 
 func estimateAbortedLooperOutputTokens(state *semanticResponseStreamState) int {
