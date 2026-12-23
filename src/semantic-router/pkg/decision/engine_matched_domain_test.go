@@ -11,6 +11,7 @@ func TestMatchedDomainName(t *testing.T) {
 		{[]string{"domain:stem:physics"}, "stem"},
 		{[]string{"Domain:math"}, "math"},
 		{[]string{"DOMAIN:stem:physics"}, "stem"},
+		{[]string{" domain :math"}, "math"},
 		{[]string{"keyword:urgent", "domain:law"}, "law"},
 		{[]string{"keyword:domain", "systemone:domainish:x"}, ""},
 		{nil, ""},
