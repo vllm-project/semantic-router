@@ -1,1 +1,1 @@
-"""Live coding-agent lane: Claude Code on Harbor tasks through the Router."""
+"""Live coding-agent lane: Claude Code and Codex CLI on Harbor tasks through the Router."""
