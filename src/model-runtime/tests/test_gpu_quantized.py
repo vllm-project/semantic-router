@@ -365,6 +365,28 @@ def test_later_calls_launch_the_compiled_kernel_and_write_the_same_bytes(device)
     assert torch.equal(later[1], first[1])
 
 
+def test_a_kernel_cached_from_smaller_tensors_quantizes_a_larger_one(device):
+    """Triton compiles a tensor of 2**31 bytes or more apart (AMD reads a smaller one with 32-bit buffer offsets), so
+    after small calls cache their direct launch, a larger call's rows past 2**31 bytes still quantize as they do alone.
+    """
+    from vllm_srun.accel import triton_fp8
+    from vllm_srun.engines.native.quantized import float8_format
+
+    dtype = float8_format(device)
+    if dtype is None:
+        pytest.skip("needs FP8 matrix units")
+    columns = 4096
+    small = torch.randn(64, columns, device=device, dtype=torch.bfloat16)
+    triton_fp8.quantize_rows(small, dtype)
+    triton_fp8.quantize_rows(small, dtype)
+    rows = 2**31 // (columns * small.element_size()) + 1024
+    x = torch.randn(rows, columns, device=device, dtype=torch.bfloat16)
+    q, scale = triton_fp8.quantize_rows(x, dtype)
+    want_q, want_scale = triton_fp8.quantize_rows(x[-1024:].contiguous(), dtype)
+    assert torch.equal(scale[-1024:], want_scale)
+    assert torch.equal(q[-1024:].view(torch.uint8), want_q.view(torch.uint8))
+
+
 def test_a_triton_without_knobs_launches_through_the_jit(device, monkeypatch):
     import triton
     from vllm_srun.accel import triton_fp8

@@ -64,8 +64,10 @@ def quantize_rows(
     fmax = torch.finfo(dtype).max
     inverse_fmax = (torch.tensor(1.0) / torch.tensor(fmax)).item()
     args = (x, q, scale, cols, x.stride(0), q.stride(0), fmax, inverse_fmax)
-    # every argument Triton specializes on: integer values and pointer alignment
-    key = (x.device, x.dtype, dtype, cols, x.stride(0), x.data_ptr() % 16)
+    # every argument Triton specializes on: integer values, pointer alignment and each tensor's
+    # 2**31-byte class (on AMD it reads a smaller tensor with 32-bit buffer offsets)
+    large = tuple(t.numel() * t.element_size() >= 2**31 for t in (x, q, scale))
+    key = (x.device, x.dtype, dtype, cols, x.stride(0), x.data_ptr() % 16, large)
     kernel = _launches.get(key)
     # Triton before 3.4 has no knobs; its launches take the JIT path only
     knobs = getattr(triton, "knobs", None)
