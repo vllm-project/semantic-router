@@ -533,7 +533,19 @@ func TestRedactContextRecoveryToolCallsDoesNotExposeKey(t *testing.T) {
 	}
 }
 
-func TestHandleResponseBodySameFormatChatRecoverySetsBodyMutation(t *testing.T) {
+func TestHandleResponseBodyContextRecovery(t *testing.T) {
+	for _, client := range []llmprotocol.WireFormat{
+		llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1,
+	} {
+		t.Run(string(client), func(t *testing.T) {
+			t.Run("recover", func(t *testing.T) { checkRecoveryReply(t, client, true) })
+			t.Run("redact", func(t *testing.T) { checkRecoveryReply(t, client, false) })
+		})
+	}
+}
+
+func checkRecoveryReply(t *testing.T, client llmprotocol.WireFormat, issued bool) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(
 		writer http.ResponseWriter,
 		request *http.Request,
@@ -543,6 +555,7 @@ func TestHandleResponseBodySameFormatChatRecoverySetsBodyMutation(t *testing.T) 
 		_, _ = writer.Write([]byte(`{
 			"id":"followup",
 			"model":"model",
+			"prompt_filter_results":[],
 			"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25},
 			"choices":[{"index":0,"message":{"role":"assistant","content":"final answer"},"finish_reason":"stop"}]
 		}`))
@@ -575,9 +588,14 @@ func TestHandleResponseBodySameFormatChatRecoverySetsBodyMutation(t *testing.T) 
 		VSRSelectedDecision:            decision,
 		ContextCompressionRecoveryKeys: []string{"key-1"},
 		Headers:                        map[string]string{"x-authz-user-id": "user-1"},
-		SourceFormat:                   llmprotocol.OpenAIChatV1,
+		SourceFormat:                   client,
 		TargetFormat:                   llmprotocol.OpenAIChatV1,
 		SemanticRequest:                testNeutralRequest("model", "question"),
+	}
+	want := "final answer"
+	if !issued {
+		ctx.ContextCompressionRecoveryKeys = []string{"different-key"}
+		want = "could not be retrieved"
 	}
 	scope := router.contextCompressionScope(ctx)
 	router.CompressionRecovery.(*recoveryStoreStub).entries = map[string]contextcompression.RecoveryEntry{
@@ -589,6 +607,7 @@ func TestHandleResponseBodySameFormatChatRecoverySetsBodyMutation(t *testing.T) 
 	}
 	upstream := []byte(`{
 		"id":"initial","object":"chat.completion","created":1,"model":"model",
+		"prompt_filter_results":[],
 		"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13},
 		"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{
 			"id":"retrieve-1",
@@ -602,75 +621,30 @@ func TestHandleResponseBodySameFormatChatRecoverySetsBodyMutation(t *testing.T) 
 	if err != nil {
 		t.Fatalf("handleResponseBody() error = %v", err)
 	}
-	assertSameFormatChatBodyMutation(t, response, upstream, "final answer", "vsr_context_retrieve")
-}
-
-func TestHandleResponseBodySameFormatChatRedactionSetsBodyMutation(t *testing.T) {
-	decision := &config.Decision{
-		Name: "recoverable",
-		Plugins: []config.DecisionPlugin{{
-			Type: config.DecisionPluginContext,
-			Configuration: compressPayload(map[string]interface{}{
-				"recovery": map[string]interface{}{
-					"enabled": true,
-					"store":   "redis",
-				},
-			}),
-		}},
-	}
-	router := &OpenAIRouter{
-		Config:              &config.RouterConfig{},
-		CompressionRecovery: &recoveryStoreStub{},
-	}
-	ctx := &RequestContext{
-		RequestID:                      "request",
-		VSRSelectedDecision:            decision,
-		ContextCompressionRecoveryKeys: []string{"issued-key"},
-		Headers:                        map[string]string{"x-authz-user-id": "user"},
-		SourceFormat:                   llmprotocol.OpenAIChatV1,
-		TargetFormat:                   llmprotocol.OpenAIChatV1,
-		SemanticRequest:                testNeutralRequest("model", "question"),
-	}
-	upstream := []byte(`{
-		"id":"initial","object":"chat.completion","created":1,"model":"model",
-		"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{
-			"id":"retrieve",
-			"type":"function",
-			"function":{"name":"vsr_context_retrieve","arguments":"{\"key\":\"secret-key\"}"}
-		}]}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}
-	}`)
-	response, err := router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{
-		ResponseBody: &ext_proc.HttpBody{Body: upstream, EndOfStream: true},
-	}, ctx)
-	if err != nil {
-		t.Fatalf("handleResponseBody() error = %v", err)
-	}
-	assertSameFormatChatBodyMutation(t, response, upstream, "could not be retrieved", "secret-key", "vsr_context_retrieve")
-}
-
-func assertSameFormatChatBodyMutation(
-	t *testing.T,
-	response *ext_proc.ProcessingResponse,
-	upstream []byte,
-	wantContains string,
-	wantAbsent ...string,
-) {
-	t.Helper()
 	if response.GetImmediateResponse() != nil {
 		t.Fatalf("response was replaced with an error: %+v", response.GetImmediateResponse())
 	}
 	common := response.GetResponseBody().GetResponse()
 	got := common.GetBodyMutation().GetBody()
 	if len(got) == 0 {
-		t.Fatal("same-format Chat did not set BodyMutation")
+		t.Fatal("recovery did not set BodyMutation")
 	}
 	if string(got) == string(upstream) {
 		t.Fatalf("BodyMutation retained the upstream tool-call body: %s", got)
 	}
-	if !strings.Contains(string(got), wantContains) {
-		t.Fatalf("BodyMutation omitted %q: %s", wantContains, got)
+	var reply map[string]json.RawMessage
+	if err := json.Unmarshal(got, &reply); err != nil {
+		t.Fatal(err)
 	}
-	for _, absent := range wantAbsent {
+	field := map[llmprotocol.WireFormat]string{
+		llmprotocol.OpenAIChatV1:        "choices",
+		llmprotocol.AnthropicMessagesV1: "content",
+		llmprotocol.OpenAIResponsesV1:   "output",
+	}[client]
+	if !strings.Contains(string(reply[field]), want) {
+		t.Fatalf("BodyMutation omitted %q: %s", want, got)
+	}
+	for _, absent := range []string{"key-1", contextcompression.RetrieveToolName} {
 		if strings.Contains(string(got), absent) {
 			t.Fatalf("BodyMutation leaked %q: %s", absent, got)
 		}
