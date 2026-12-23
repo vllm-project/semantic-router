@@ -1,0 +1,528 @@
+# Probes for recipe conformance (schema v1). build.py bundles composes the recipe with its default style and the
+# reader below, the decision model the expectations are written against, and points routing_assets at the bundle.
+# The probes check the recipe's rules; they don't grade decision models. See recipes/SCHEMA.md.
+schema_version: v1
+name: information-technology
+description: 'Routing probes for the information-technology recipe: one request per decision, written against d3-mini on a
+  CPU, their reader.'
+reader:
+  decision_model: vllm-sr/d3-mini
+  platform: cpu
+router_eval_endpoint: /api/v1/routing/preview
+evaluation:
+  request_timeout_seconds: 1200
+  concurrency: 1
+  shards: 1
+acceptance:
+  min_probe_pass_rate: 100.0
+  min_decision_pass_rate: 100.0
+coverage:
+  min_signal_assertion_percent: 100.0
+  min_projection_assertion_percent: 100.0
+  min_algorithm_assertion_percent: 100.0
+  min_plugin_assertion_percent: 0.0
+  required_request_shapes:
+  - messages
+  - tools
+  min_tag_pass_rate:
+    language: 100.0
+    multi_turn: 100.0
+    tools: 100.0
+  min_tag_counts:
+    language: 21
+    multi_turn: 21
+    tools: 2
+fixtures:
+  images:
+    architecture:
+      description: A small diagram of a client, the Router and two backends, used to send an image with a request.
+      media_type: image/png
+      sha256: sha256:76f8c378648b27757ac72a7ea00f32cc76d4a4240c6e84002a182a0c2de5fde3
+      data_base64: iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAIAAACoK28rAAACUklEQVR42u3dsU7rMBSAYR6ic5+EJ+G9GVmYkBA7WxkqRZaPcxqSqond71eGS2oqAl8t1+GKl4s0UC++BQJaAloCWgJaQEtAS0BLQEtAC2gJaAloCWgJaAEtAS0BLQEt/Rv0+fWtx2P1N6LT633aq14D+uP70tex8Uf7+fvV47Hxqi8/790dQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw306XS+HtOHFaZpwDSseaYc3xxzBNDllxRPTh+WD1WfteTM0UCXX1s8OXemeqh6nulMMmYH0E2ITVJxZES/ZOTuoCPWm2fyfy95dHfQkd3yM03i5Wsgf57dQOcEb4JuviQeDzqOfAbQzateDXo50HJM36DnFirVAmOXGboanC85VoOOz7PvkiNedbLkyBcPcfZNnqcaPNQMfZwlRzk+ztA52S0z9B01r1hyVFf9sBn6oEuOjWvoQ4Euf7rNJcf2GXpuybHvm8Lyqh+zhj4W6OYux5I9jZu7HEd4U3j9rHwNHXc5mmeSJUf+Mnj8m8LpqpcsFeKyoe9djo72obcc/e5Db/rPeW6sDHZjJc7Qz3BjJc7QQI8AurmGHh50cw0NdPeg53Y5xgY9t8sBdN+gk33ogUEn+9BAdww6v1M4Kuj8TiHQftvOb9sBDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EAD7S/2uepx/k6h1GNAC2gJaAloCWgBLQEtAS0BLQEtoCWgJaAloCWgBbQEtAS0dN/+AM+GJ8ptsLncAAAAAElFTkSuQmCC
+decisions:
+- id: titles
+  expected_recipe: information-technology
+  expected_decision: titles
+  expected_algorithm: static
+  expected_signals:
+    agent:
+    - titles-agent
+    context:
+    - titles-context
+  objective: A harness's session-title request goes to the free level.
+  variants:
+  - id: titles_auxiliary
+    agent:
+      harness: claude_code
+      request_class: auxiliary
+    messages:
+    - role: user
+      content: Write a title of five words or fewer for a conversation about how to roll out single sign-on to the laptops.
+    tags:
+    - language:en
+    - agent
+- id: housekeeping
+  expected_recipe: information-technology
+  expected_decision: housekeeping
+  expected_algorithm: static
+  expected_signals:
+    agent:
+    - housekeeping-agent
+  objective: A harness's compaction request goes to the fast level.
+  variants:
+  - id: housekeeping_compaction
+    agent:
+      harness: claude_code
+      request_class: compaction
+    messages:
+    - role: user
+      content: 'Plan how we roll out single sign-on to our 300 laptops: the identity provider, the pilot group and the rollback.'
+    - role: assistant
+      content: 'Here is a plan: connect the identity provider, enroll a pilot group of 20, watch the sign-in logs for a week,
+        then roll out by department with a rollback per group.'
+    - role: user
+      content: Summarize the conversation so far so it can be continued in a new context.
+    tags:
+    - language:en
+    - agent
+    - multi_turn
+- id: escalate
+  expected_recipe: information-technology
+  expected_decision: escalate
+  expected_algorithm: static
+  expected_signals:
+    keywords:
+    - cue-wrong
+    user_feedback:
+    - feedback-wrong-answer
+    turn_relation:
+    - relation-continue-reask-shift-return
+    systemone:
+    - feedback:negative-explicit
+    - continuity:continues
+  objective: Saying the answer is wrong moves the session up a step.
+  variants:
+  - id: escalate_wrong
+    messages:
+    - role: user
+      content: 'Plan how we roll out single sign-on to our 300 laptops: the identity provider, the pilot group and the rollback.'
+    - role: assistant
+      content: 'Here is a plan: connect the identity provider, enroll a pilot group of 20, watch the sign-in logs for a week,
+        then roll out by department with a rollback per group.'
+    - role: user
+      content: 'That''s wrong: the pilot group can''t sign in because the identity provider has no device certificates yet.
+        Fix it.'
+    tags:
+    - language:en
+    - multi_turn
+- id: faster
+  expected_recipe: information-technology
+  expected_decision: faster
+  expected_algorithm: static
+  expected_signals:
+    keywords:
+    - cue-speed
+    systemone:
+    - pace:faster
+  objective: An explicit ask for speed moves the session down a step.
+  variants:
+  - id: faster_quickly
+    messages:
+    - role: user
+      content: 'Plan how we roll out single sign-on to our 300 laptops: the identity provider, the pilot group and the rollback.'
+    - role: assistant
+      content: 'Here is a plan: connect the identity provider, enroll a pilot group of 20, watch the sign-in logs for a week,
+        then roll out by department with a rollback per group.'
+    - role: user
+      content: 'Just the answer, quickly: which group goes first? One line.'
+    tags:
+    - language:en
+    - multi_turn
+- id: another-approach
+  expected_recipe: information-technology
+  expected_decision: another-approach
+  expected_algorithm: static
+  expected_signals:
+    keywords:
+    - cue-wrong
+    user_feedback:
+    - feedback-want-different
+  objective: Asking for a different approach moves to the next model on the same step.
+  variants:
+  - id: another_approach
+    messages:
+    - role: user
+      content: 'Plan how we roll out single sign-on to our 300 laptops: the identity provider, the pilot group and the rollback.'
+    - role: assistant
+      content: 'Here is a plan: connect the identity provider, enroll a pilot group of 20, watch the sign-in logs for a week,
+        then roll out by department with a rollback per group.'
+    - role: user
+      content: 'Try another approach: do it without a pilot group.'
+    tags:
+    - language:en
+    - multi_turn
+- id: deeper
+  expected_recipe: information-technology
+  expected_decision: deeper
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - pace:deeper
+  objective: An explicit ask for more careful reasoning moves the session up a step.
+  variants:
+  - id: deeper_think_harder
+    messages:
+    - role: user
+      content: 'Plan how we roll out single sign-on to our 300 laptops: the identity provider, the pilot group and the rollback.'
+    - role: assistant
+      content: 'Here is a plan: connect the identity provider, enroll a pilot group of 20, watch the sign-in logs for a week,
+        then roll out by department with a rollback per group.'
+    - role: user
+      content: Think harder about what could break and double-check your reasoning before you answer.
+    tags:
+    - language:en
+    - multi_turn
+- id: keep-satisfied
+  expected_recipe: information-technology
+  expected_decision: keep-satisfied
+  expected_algorithm: static
+  expected_signals:
+    keywords:
+    - cue-satisfied
+  forbidden_signals:
+    keywords:
+    - cue-wrong
+    - cue-side
+    - cue-speed
+    turn_relation:
+    - relation-shift-return
+    systemone:
+    - role-change
+  objective: Approval that continues the same kind of work keeps the session where it is.
+  variants:
+  - id: keep_satisfied
+    messages:
+    - role: user
+      content: Write the script that joins a laptop to the domain.
+    - role: assistant
+      content: 'Done: the script joins the laptop and moves it to the right OU.'
+    - role: user
+      content: Perfect, that works. Go on.
+    tags:
+    - language:en
+    - multi_turn
+- id: escalate-reask
+  expected_recipe: information-technology
+  expected_decision: escalate-reask
+  expected_algorithm: static
+  expected_signals:
+    keywords:
+    - cue-reask
+    turn_relation:
+    - relation-reask
+  objective: Asking for the same thing again moves the session up a step.
+  variants:
+  - id: escalate_reask
+    messages:
+    - role: user
+      content: 'Plan how we roll out single sign-on to our 300 laptops: the identity provider, the pilot group and the rollback.'
+    - role: assistant
+      content: 'Here is a plan: connect the identity provider, enroll a pilot group of 20, watch the sign-in logs for a week,
+        then roll out by department with a rollback per group.'
+    - role: user
+      content: Go through that once more.
+    tags:
+    - language:en
+    - multi_turn
+- id: keep-clarify
+  expected_recipe: information-technology
+  expected_decision: keep-clarify
+  expected_algorithm: static
+  expected_signals:
+    user_feedback:
+    - feedback-need-clarification
+    turn_relation:
+    - relation-continue-reask-shift
+  objective: A question about the last answer keeps the session where it is.
+  variants:
+  - id: keep_clarify
+    messages:
+    - role: user
+      content: 'Plan how we roll out single sign-on to our 300 laptops: the identity provider, the pilot group and the rollback.'
+    - role: assistant
+      content: 'Here is a plan: connect the identity provider, enroll a pilot group of 20, watch the sign-in logs for a week,
+        then roll out by department with a rollback per group.'
+    - role: user
+      content: What do you mean by a rollback per group?
+    tags:
+    - language:en
+    - multi_turn
+- id: keep
+  expected_recipe: information-technology
+  expected_decision: keep
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - same-kind
+    turn_relation:
+    - relation-continue
+  objective: The next step of the same kind of work keeps the session where it is.
+  variants:
+  - id: keep_same_work
+    messages:
+    - role: user
+      content: Write the script that joins a laptop to the domain.
+    - role: assistant
+      content: 'Done: the script joins the laptop and moves it to the right OU.'
+    - role: user
+      content: Also make the same script set the time zone.
+    tags:
+    - language:en
+    - multi_turn
+- id: plan-hard
+  expected_recipe: information-technology
+  expected_decision: plan-hard
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - role:plan
+    - complexity:hard
+  objective: Hard planning or design starts on its own level and effort.
+  variants:
+  - id: plan_hard
+    messages:
+    - role: user
+      content: 'Design a zero-trust network for our three offices and two clouds: device posture, identity-aware proxies,
+        segmentation, and how we prove no path bypasses the policy.'
+    tags:
+    - language:en
+- id: plan
+  expected_recipe: information-technology
+  expected_decision: plan
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - role:plan
+  objective: Planning starts on its own level and effort.
+  variants:
+  - id: plan
+    messages:
+    - role: user
+      content: Plan how we move the team's shared drive to the new folder structure next week.
+    tools:
+    - type: function
+      function:
+        name: read_file
+        description: Read a file from the workspace.
+        parameters:
+          type: object
+          properties:
+            path:
+              type: string
+          required:
+          - path
+    - type: function
+      function:
+        name: run_command
+        description: Run a shell command in the workspace.
+        parameters:
+          type: object
+          properties:
+            command:
+              type: string
+          required:
+          - command
+    tags:
+    - language:en
+    - tools
+- id: review-hard
+  expected_recipe: information-technology
+  expected_decision: review-hard
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - role:judge
+    - complexity:hard
+  objective: A hard review starts on its own level and effort.
+  variants:
+  - id: review_hard
+    messages:
+    - role: user
+      content: 'Review our incident timeline for last week''s ransomware attempt: the initial access, the lateral movement,
+        each control that failed, and whether our containment steps closed every path.'
+    tags:
+    - language:en
+- id: review
+  expected_recipe: information-technology
+  expected_decision: review
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - role:judge
+  objective: A review starts on its own level and effort.
+  variants:
+  - id: review
+    messages:
+    - role: user
+      content: 'Review this firewall rule: allow any source to port 3389 on the jump host.'
+    tags:
+    - language:en
+- id: implement-hard
+  expected_recipe: information-technology
+  expected_decision: implement-hard
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - role:work
+    - complexity:hard
+  objective: Hard work starts on its own level and effort.
+  variants:
+  - id: implement_hard
+    messages:
+    - role: user
+      content: Implement an automated disaster-recovery failover for our Active Directory, DNS and file services across two
+        sites, with replication checks and a tested failback.
+    tags:
+    - language:en
+- id: pictures-free
+  expected_recipe: information-technology
+  expected_decision: pictures-free
+  expected_algorithm: static
+  expected_signals:
+    input_modality:
+    - images
+    context:
+    - pictures-free-context
+    systemone:
+    - role:ask
+    - complexity:easy
+  objective: A simple question about a picture, in a short context, goes to the free vision models.
+  variants:
+  - id: pictures_free
+    messages:
+    - role: user
+      content:
+      - type: text
+        text: What is the label of the middle box in this picture?
+      - type: image_fixture
+        fixture: architecture
+    tags:
+    - language:en
+    - image
+- id: pictures
+  expected_recipe: information-technology
+  expected_decision: pictures
+  expected_algorithm: static
+  expected_signals:
+    input_modality:
+    - images
+  objective: Other requests with a picture go to the vision models.
+  variants:
+  - id: pictures
+    messages:
+    - role: user
+      content:
+      - type: text
+        text: Write the alt text for this diagram for our docs page.
+      - type: image_fixture
+        fixture: architecture
+    tags:
+    - language:en
+    - image
+- id: quick-free
+  expected_recipe: information-technology
+  expected_decision: quick-free
+  expected_algorithm: static
+  expected_signals:
+    context:
+    - quick-free-context
+    systemone:
+    - role:ask
+    - complexity:easy
+  objective: A simple question in a short context goes to the free level.
+  variants:
+  - id: quick_free
+    messages:
+    - role: user
+      content: Which port does SSH use?
+    tags:
+    - language:en
+- id: quick-medium
+  expected_recipe: information-technology
+  expected_decision: quick-medium
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - role:ask
+  objective: A question that needs some reasoning goes to its own level.
+  variants:
+  - id: quick_medium
+    messages:
+    - role: user
+      content: Why does DNS caching make a changed record take hours to show up for some users?
+    tags:
+    - language:en
+- id: quick
+  expected_recipe: information-technology
+  expected_decision: quick
+  expected_algorithm: static
+  expected_signals:
+    systemone:
+    - role:ask
+  objective: A simple question in a long context goes to the quick level.
+  variants:
+  - id: quick_long_context
+    generated_text:
+      message_index: 0
+      content_index: 1
+      target_text_bytes: 80000
+      text: 'The --version flag prints the version and exits. The --help flag lists every command and its flags.
+
+        '
+    messages:
+    - role: user
+      content:
+      - type: text
+        text: 'Which flag prints the version? Here is the README of the command-line tool we use:
+
+          '
+    tags:
+    - language:en
+    - stress:long-input
+- id: implement
+  expected_recipe: information-technology
+  expected_decision: implement
+  expected_algorithm: static
+  objective: Any other work starts on the default level.
+  variants:
+  - id: implement
+    messages:
+    - role: user
+      content: Write a PowerShell script that lists the local administrators on each machine in this OU.
+    tools:
+    - type: function
+      function:
+        name: read_file
+        description: Read a file from the workspace.
+        parameters:
+          type: object
+          properties:
+            path:
+              type: string
+          required:
+          - path
+    - type: function
+      function:
+        name: run_command
+        description: Run a shell command in the workspace.
+        parameters:
+          type: object
+          properties:
+            command:
+              type: string
+          required:
+          - command
+    tags:
+    - language:en
+    - tools
+    - fallback

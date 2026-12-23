@@ -51,6 +51,14 @@ questions about images, or for more images, use a Decision 3.0 size on a GPU.
 [Supported models](../supported-models/overview.md) has a page per model with
 its memory, question types and a deployment snippet.
 
+For text-only questions and spans, Vela 3.1 offers
+[vela3.1-fast](../supported-models/vela-3/vela3-1-fast.md) and two smaller
+CPU options, [vela3.1-pico-150m](../supported-models/vela-3/vela3-1-pico-150m.md)
+(2 GiB minimum device memory) and
+[vela3.1-pico-380m](../supported-models/vela-3/vela3-1-pico-380m.md)
+(3 GiB). All three are opt-in. For built-in questions without an explicit
+predicate, they use 0.5 and report `uncalibrated_preset`.
+
 :::warning
 Decision 1.0, 2.0 and 3.0 answer no span questions. When one of them is the
 default judgment deployment, bind `pii` and `hallucination` to a span-capable

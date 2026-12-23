@@ -256,6 +256,13 @@ type Tool struct {
 	// RawFormat is the wire format Raw is written in. Empty is Anthropic
 	// Messages, whose server tools were the first carried.
 	RawFormat WireFormat `json:",omitempty"`
+	// InputItem is the 1-based index in Request.InputToolItems of the
+	// additional_tools item that declared the tool, 0 for a top-level tool.
+	InputItem int `json:",omitempty"`
+	// Replaced is the top-level definition of the same name that this later
+	// one takes the place of, which a backend that receives the items in place
+	// still receives among the top-level tools.
+	Replaced *Tool `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -370,6 +377,10 @@ type Request struct {
 	// ReasoningSummary asks a Responses provider for a reasoning summary: auto,
 	// concise or detailed. Chat Completions and Messages cannot carry it.
 	ReasoningSummary string
+	// ReasoningContext tells a Responses provider which turns' reasoning the
+	// model reads: auto, current_turn or all_turns. Chat Completions and
+	// Messages cannot carry it.
+	ReasoningContext string
 	// IncludeEncryptedReasoning requests Responses encrypted continuation state.
 	IncludeEncryptedReasoning bool
 	// IncludeWebSearchSources asks a Responses provider for the sources each
@@ -424,6 +435,22 @@ type Request struct {
 	// namespace under that namespace again, to a Responses backend that reads
 	// namespaces. A backend projection sets it; no wire carries it.
 	KeepToolNamespaces bool
+	// InputToolItems are the additional_tools items of a Responses input, as
+	// sent. Their tools are among Tools as well, marked with InputItem, so
+	// every backend and routing signal sees them. A Responses backend that
+	// keeps namespaces receives the items themselves, in place.
+	InputToolItems []InputToolItem
+}
+
+// InputToolItem is a Responses additional_tools input item as sent, and where
+// it stood: after Instructions instruction blocks when no message came before
+// it, else after Messages messages.
+type InputToolItem struct {
+	Raw          json.RawMessage
+	Instructions int
+	Messages     int
+	// Names are the flat names of the tools the item declares.
+	Names []string
 }
 
 type StopReason string

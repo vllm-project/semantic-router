@@ -1,5 +1,6 @@
 ---
 title: Plan and run
+description: Freeze an sr-bench plan that fixes the dataset, targets, sampling and limits, then run it.
 ---
 
 # Plan and run

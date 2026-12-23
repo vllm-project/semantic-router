@@ -17,9 +17,9 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: package:bytedance
+  logo: package:volcengine
   monogram: S
-  monochrome: true
+  monochrome: false
   featured: true
 conformance:
   status: unverified
