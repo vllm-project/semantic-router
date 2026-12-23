@@ -714,6 +714,7 @@ class TestCLITargetRouting:
         monkeypatch.setattr(
             "cli.runtime_lifecycle.container_status_strict", lambda _name: "not found"
         )
+        monkeypatch.setenv("HF_ENDPOINT", "https://host.example")
         built = []
         config_path = tmp_path / "config.yaml"
         config_path.write_text(
@@ -748,6 +749,94 @@ class TestCLITargetRouting:
         assert result.exit_code == 0, result.output
         assert built == ["docker"]
         assert backend.deploy.call_args.kwargs["pull_policy"] == expected_policy
+        assert (
+            backend.deploy.call_args.kwargs["env_vars"]["HF_ENDPOINT"]
+            == "https://host.example"
+        )
+
+    @pytest.mark.parametrize(
+        ("profile_endpoint", "host_endpoint", "legacy_field"),
+        [
+            ("https://profile.example", "https://host.example", None),
+            ("https://profile.example", "https://profile.example", None),
+            (None, "https://host.example", None),
+            ("", "https://host.example", None),
+            (None, "https://host.example", "env"),
+            ("", "https://host.example", "extraEnv"),
+            ("https://profile.example", "https://host.example", "env"),
+            ("https://profile.example", "https://host.example", "extraEnv"),
+            (None, None, None),
+            ("https://profile.example", None, None),
+        ],
+    )
+    def test_serve_kubernetes_model_download_endpoint(
+        self, monkeypatch, tmp_path, profile_endpoint, host_endpoint, legacy_field
+    ):
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(
+            "version: v0.5\nlisteners:\n  - name: http\n    address: 0.0.0.0\n    port: 8899\n",
+            encoding="utf-8",
+        )
+        profile = {}
+        if profile_endpoint is not None:
+            profile["modelDownload"] = {"hfEndpoint": profile_endpoint}
+        legacy = {
+            "name": "HF_ENDPOINT",
+            "valueFrom": {"configMapKeyRef": {"name": "mirror", "key": "url"}},
+        }
+        if legacy_field:
+            profile[legacy_field] = [legacy]
+        (tmp_path / "values-mirror.yaml").write_text(
+            yaml.safe_dump(profile), encoding="utf-8"
+        )
+        captured = {}
+
+        def capture_helm_values(_backend, values_path, **_kwargs):
+            captured.update(
+                yaml.safe_load(Path(values_path).read_text(encoding="utf-8"))
+            )
+
+        if host_endpoint is None:
+            monkeypatch.delenv("HF_ENDPOINT", raising=False)
+        else:
+            monkeypatch.setenv("HF_ENDPOINT", host_endpoint)
+        monkeypatch.setenv("SR_LOG_LEVEL", "debug")
+        monkeypatch.setattr(K8sBackend, "_require_tool", lambda *_args: None)
+        monkeypatch.setattr(K8sBackend, "_deploy_helm_values", capture_helm_values)
+        monkeypatch.setattr(
+            K8sBackend,
+            "_validate_preserved_config_credentials",
+            lambda *_args, **_kwargs: None,
+        )
+        result = CliRunner().invoke(
+            main,
+            [
+                "serve",
+                "--target",
+                "kubernetes",
+                "--platform",
+                "cpu",
+                "--config",
+                str(config_path),
+                "--chart-dir",
+                str(tmp_path),
+                "--profile",
+                "mirror",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert captured.get("modelDownload", {}).get("hfEndpoint") == profile_endpoint
+        entries = captured.get("env", []) + captured.get("extraEnv", [])
+        endpoints = [entry for entry in entries if entry["name"] == "HF_ENDPOINT"]
+        if legacy_field:
+            # Explicit conflicting values must survive translation so Helm rejects them.
+            assert endpoints == [legacy]
+            assert legacy in captured[legacy_field]
+        elif profile_endpoint or host_endpoint is None:
+            assert endpoints == []
+        else:
+            assert endpoints == [{"name": "HF_ENDPOINT", "value": host_endpoint}]
+        assert {"name": "SR_LOG_LEVEL", "value": "debug"} in entries
 
     @pytest.mark.parametrize("profile_policy", [None, "IfNotPresent", "Never"])
     def test_serve_kubernetes_preserves_helm_pull_policy(

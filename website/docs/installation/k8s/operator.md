@@ -352,14 +352,26 @@ modelDownload:
   hfEndpoint: https://your-approved-hugging-face-mirror.example
 ```
 
+For an existing release, edit its complete override values file (the same file
+used to manage the release), keeping settings such as the image registry and
+gateway. Remove any legacy `HF_ENDPOINT` entry from `env` and `extraEnv` before
+adding the value above. If the original overrides are unavailable, retrieve
+the current user-supplied values with `helm get values my-router -n <namespace> -o yaml`
+and keep them in a private local file. Use the complete, migrated file for the
+upgrade, not just a new `--set` or `--reuse-values`:
+
 ```bash
 helm upgrade --install my-router deploy/helm/semantic-router \
-  --set modelDownload.hfEndpoint=https://your-approved-hugging-face-mirror.example
+  --namespace vllm-semantic-router-system \
+  -f router-values.yaml
 ```
 
-Once `modelDownload.hfEndpoint` is set, do not also add `HF_ENDPOINT` to `env`
-or `extraEnv`: the chart rejects the release so a pod never carries two entries
-for the same name.
+Use the release's actual namespace and render the chart with the same values
+file before upgrading. Once `modelDownload.hfEndpoint` is set, do not also add
+`HF_ENDPOINT` to `env` or `extraEnv`: the chart rejects the release so a pod
+never carries two entries for the same name. When using `vllm-sr serve --target
+kubernetes`, a nonempty value in the Helm profile takes precedence over an
+automatically inherited host `HF_ENDPOINT`.
 
 An Operator-managed Router takes the same setting through the custom resource,
 where `spec.env` is the Router container environment and no chart value applies:
