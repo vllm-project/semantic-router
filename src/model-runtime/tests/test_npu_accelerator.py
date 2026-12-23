@@ -66,9 +66,10 @@ def test_kernel_target_is_the_cann_soc_version():
         ("Ascend910_9362", "ascend910_93"),
         ("Ascend950DT_9572", "ascend950dt"),
         ("Ascend910B1", "ascend910b"),
+        ("Ascend910B2", "ascend910b"),
     ):
         assert accelerator.kernel_target(SimpleNamespace(name=name)) == soc
-    assert accelerator.kernel_target(SimpleNamespace(name="Ascend910B2")) is None
+    assert accelerator.kernel_target(SimpleNamespace(name="Ascend910B4")) is None
 
 
 def test_capabilities_and_reference_kernels(fake_npu):
