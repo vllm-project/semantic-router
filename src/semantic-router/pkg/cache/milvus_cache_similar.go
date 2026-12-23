@@ -115,7 +115,6 @@ func (c *MilvusCache) LookupSimilarWithThreshold(ctx context.Context, model stri
 // LookupSimilar returns the entries most similar to query, with their
 // responses, from one search.
 func (c *MilvusCache) LookupSimilar(ctx context.Context, model string, query string, bounds SimilarityBounds) (SimilarEntries, error) {
-
 	start := time.Now()
 
 	if !c.enabled {
