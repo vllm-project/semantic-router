@@ -719,7 +719,7 @@ to the stronger model. Each class has its own routing window. Replay
 preserves the caller's header or metadata and checks the selected route.
 A class hint alone cannot establish task submission. See the
 [agent signal](../../website/docs/tutorials/signal/heuristic/agent.md)
-for supported hints and the fallback for unmarked recovery requests.
+for supported hints. Recovery needs an explicit request class.
 
 The example gives a schema-invalid call one corrective response without
 opening a hold. A new test failure can open a short hold. A successful

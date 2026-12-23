@@ -32,7 +32,6 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 
 	// Preview and offline replay can enter here without the transport decoder.
 	r.captureRequestClass(ctx)
-	r.inferRecoveryClass(ctx)
 	signalInput := r.prepareSignalEvaluationInput(history)
 	ctx.toolEvidence = history.toolEvidence
 	if explicitToolSession(ctx) && r.classifierForRequest(ctx).ReadsRequestRepeats() {

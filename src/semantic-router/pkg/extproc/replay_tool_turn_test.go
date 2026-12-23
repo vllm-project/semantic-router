@@ -140,7 +140,8 @@ global:
 	checkRecoveryWithNativeClasses(t, toolTurnWindowRouterFromConfig(t, doc+input), messages[:5])
 	for _, tc := range []struct{ session, policy, header, first string }{
 		{"legacy", ordinary, "", "worker"},
-		{"correction", doc, "", "premium"},
+		{"quoted repetition", doc, "", "worker"},
+		{"correction", doc, "recovery", "premium"},
 		{"explicit", doc, "main", "worker"},
 	} {
 		r := toolTurnWindowRouterFromConfig(t, tc.policy+input)
@@ -150,8 +151,12 @@ global:
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, model, trace, err := r.ReplayToolTurnWithClass(req.Model, tc.session, strconv.Itoa(i), &req, tc.header)
-			if err != nil || model != want || trace == nil || trace.RequestClassHeader != tc.header || trace.Action != "evaluate" {
+			header := tc.header
+			if i != 0 {
+				header = ""
+			}
+			_, model, trace, err := r.ReplayToolTurnWithClass(req.Model, tc.session, strconv.Itoa(i), &req, header)
+			if err != nil || model != want || trace == nil || trace.RequestClassHeader != header || trace.Action != "evaluate" {
 				t.Fatalf("%s step %d: model=%s trace=%+v err=%v", tc.session, i, model, trace, err)
 			}
 		}
@@ -170,14 +175,14 @@ func checkRecoveryWithNativeClasses(t *testing.T, r *OpenAIRouter, messages []ma
 		source  string
 		want    string
 	}{
-		{map[string]string{"session-id": "session"}, "", "recovery"},
+		{map[string]string{"session-id": "session"}, "", "main"},
 		{map[string]string{"session-id": "session"}, codexThreadSourceTitle, "auxiliary"},
 		{map[string]string{"x-claude-code-session-id": "session", "x-claude-code-request-class": "main"}, "", "main"},
 	} {
 		ctx := &RequestContext{Headers: tc.headers, SemanticRequest: &req}
 		ctx.AgentTurn.ThreadSource = tc.source
 		r.resolveEntrypointForRequest(req.Model, ctx)
-		r.inferRecoveryClass(ctx)
+		r.captureRequestClass(ctx)
 		if got := agentFacts(ctx, r.Config.RouterLearning.Protection).RequestClass; got != tc.want {
 			t.Errorf("request class = %q, want %q", got, tc.want)
 		}

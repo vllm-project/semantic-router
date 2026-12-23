@@ -121,21 +121,11 @@ decisions:
     modelRefs: [{model: premium}]
 ```
 
-When no class is declared, a recipe naming `recovery` also recognizes a
-narrow pattern in the current history. The check preserves native side
-requests such as summaries and can refine a default main or subagent
-classification without changing the agent's role. A tool call and its result must
-immediately precede a text-only assistant response that repeats a substantial
-line at least three times. The next text-only user message must quote the
-start of that line, at least 24 characters including eight letters or digits.
-The check reads at most 16 KiB of answer and 4 KiB of
-follow-up, and skips longer messages. Cancellation alone, a repeated tool
-result or an unrelated follow-up cannot trigger this inference.
-
-This repetition check is a routing heuristic. Mark a
-normal follow-up explicitly as `main` if it intentionally quotes repeated
-material. A declared class takes precedence. The next tool result or new
-instruction is evaluated on its own evidence.
+A recovery request needs an explicit class. Quoted text, repeated lines
+and stream cancellations cannot establish the purpose of a follow-up.
+The next unmarked request follows the ordinary rules. Recipes that
+previously relied on repeated quotations should send the hint on the
+correction itself.
 
 ### What each harness sends
 
