@@ -3,7 +3,9 @@ package selection
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,8 +49,7 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	filtered := *input
 	filtered.CandidateModels = make([]config.ModelRef, 0, len(input.CandidateModels))
 	models := make(map[string]runtimemetrics.Model, len(input.CandidateModels))
-	peerQueues := make([]uint64, 0, len(input.CandidateModels))
-	sampledPools := make(map[string]bool)
+	peerQueues := make(map[string]uint64)
 	for _, candidate := range input.CandidateModels {
 		id := candidate.Model
 		if mapped := s.config.RuntimeModelIDs[id]; mapped != "" {
@@ -58,11 +59,9 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 		if !ok || model.HealthyReplicas <= 0 {
 			continue
 		}
-		// Aliases and reasoning efforts share the served pool's queue.
-		// Sample it once, but keep every candidate for scoring.
-		if q := model.Pressure.QueuedRequests; q != nil && !sampledPools[id] {
-			peerQueues = append(peerQueues, *q)
-			sampledPools[id] = true
+		// Aliases and reasoning efforts share one queue sample per pool.
+		if q := model.Pressure.QueuedRequests; q != nil {
+			peerQueues[id] = *q
 		}
 		// Keep immediate feedback for this SR process between fleet refreshes.
 		// Local and fleet counters overlap, so summing would double-count.
@@ -79,7 +78,9 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	}
 
 	demand := requestDemand(input, s.config.ExpectedOutputTokens)
-	admitted, admitDiag := admitCandidates(filtered.CandidateModels, models, demand, peerQueues)
+	admitted, admitDiag := admitCandidates(
+		filtered.CandidateModels, models, demand, slices.Collect(maps.Values(peerQueues)),
+	)
 	if len(admitted) == 0 {
 		return nil, nil, "", fmt.Errorf("%w: runtime metrics admit excluded every healthy candidate", ErrNoEligibleCandidates)
 	}
