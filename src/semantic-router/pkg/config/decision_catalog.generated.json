@@ -496,6 +496,36 @@
       "span_heads": [
         "router"
       ]
+    },
+    {
+      "id": "vllm-sr/mobius-1",
+      "family": "mobius",
+      "question_types": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ]
+    },
+    {
+      "id": "vllm-sr/mobius-1-FP8",
+      "family": "mobius",
+      "question_types": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ]
     }
   ]
 }

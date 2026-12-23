@@ -589,6 +589,54 @@
       "summary": "A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads a request's input once and answers every question from that reading."
     },
     {
+      "id": "vllm-sr/mobius-1",
+      "name": "mobius-1",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "ffa059427b0429af393bdd7aeee318f9cd5fe792",
+      "backbone": "muse_glimmer_text",
+      "minMemoryGiB": 72,
+      "parameters": 28433492480,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and answers every question from that reading, with calibrated probabilities, and its six extension packages verify answers, extract values, name relations, find spans and locate things in images and videos."
+    },
+    {
+      "id": "vllm-sr/mobius-1-FP8",
+      "name": "mobius-1-FP8",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "7df023054fe346833dfdc1e23a40281e712a69dc",
+      "backbone": "muse_glimmer_text",
+      "minMemoryGiB": 48,
+      "parameters": 28433492480,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 (30B) in FP8, built in beside the BF16 package. It holds its weights in about half the memory and answers more requests per GPU, with the same six extension packages."
+    },
+    {
       "id": "vllm-sr/vela3-fast",
       "name": "vela3-fast",
       "provider": "vllm-sr",

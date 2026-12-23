@@ -276,7 +276,8 @@ class MobiusFamily(ModelFamily):
         return {
             "surfaces": sorted(cls.surfaces),
             "formats": [FORMAT],
-            "question_types": ["noul", "choice", "score", "set"],
+            "question_types": ["choice", "noul", "score", "set"],
+            "modalities": ["text", "image", "video"],
         }
 
     def detect(self, package: PackageRef) -> bool:
