@@ -128,6 +128,7 @@ func TestChatHeldOpeningDeltaIsReleasedOnEveryExit(t *testing.T) {
 		{"tool call next", []string{opening, choice(`{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"f","arguments":"{}"}}]}`, `"tool_calls"`), done}, "| thinking:Short. text:Hello tool | completed |", nil},
 		{"finish only next", []string{opening, choice(`{}`, `"stop"`), done}, "| thinking:Short. text:Hello | completed |", nil},
 		{"empty delta keeps the hold", []string{opening, choice(`{"content":""}`, "null"), reasoningNext, done}, "| | text:Hello thinking:Short. thinking: again. | completed |", nil},
+		{"empty reasoning beside the answer holds nothing", []string{choice(`{"role":"assistant","reasoning_content":"","content":"Hello"}`, "null"), choice(`{"content":" there"}`, `"stop"`), done}, "text:Hello | text: there | completed |", nil},
 		{"empty delta with usage keeps the hold", []string{opening, frame(`"choices":[{"index":0,"delta":{},"finish_reason":null}],` + usage), reasoningNext, done}, "| usage | text:Hello thinking:Short. thinking: again. | completed |", nil},
 		{"usage alone keeps the hold", []string{opening, frame(`"choices":[],` + usage), reasoningNext, done}, "| usage | text:Hello thinking:Short. thinking: again. | completed |", nil},
 		{"done without a finish", []string{opening, done}, "| thinking:Short. text:Hello error:stream_item_incomplete", nil},
