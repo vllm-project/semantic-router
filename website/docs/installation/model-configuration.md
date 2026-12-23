@@ -489,7 +489,10 @@ global:
   `tokenizer` or a wider band. Only answers of the provider the request was
   first sent to are compared, for prompts of 1,000 reported tokens or more. A
   request is left out when its provider adds to the prompt or cuts it: with a
-  conversation it holds, with tools of its own, or with `truncation: auto`.
+  conversation it holds, with tools of its own, with context edits, or with
+  `truncation: auto`. So is one the Router sent with another prompt than it
+  counted, such as `tool_choice: none`, which a Chat Completions backend
+  receives without its tools.
 - **Without a count.** A request with media is never refused for its length.
   Its token estimate still steers it away from a candidate whose window looks
   too small, and when it rules out every candidate, the widest ones stay.

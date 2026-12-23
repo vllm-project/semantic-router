@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,10 @@ func TestPromptCountRatioComparesARequestWithItsOwnUsage(t *testing.T) {
 		return metric.GetHistogram()
 	}
 	buffered, streamed := router.reportNonStreamingUsage, router.reportSemanticStreamingUsage
+	dispatch := func(ctx *RequestContext) {
+		_, err := router.encodeDispatchRequest(ctx)
+		require.NoError(t, err)
+	}
 	for _, tc := range []struct {
 		name     string
 		report   func(*RequestContext, time.Duration, responseUsageMetrics)
@@ -33,17 +38,33 @@ func TestPromptCountRatioComparesARequestWithItsOwnUsage(t *testing.T) {
 		change   func(*RequestContext)
 		compared uint64
 	}{
-		{"a buffered answer", buffered, 1000, nil, 1},
-		{"a streamed answer", streamed, 1000, nil, 1},
+		{"a buffered answer", buffered, 1000, dispatch, 1},
+		{"a streamed answer", streamed, 1000, dispatch, 1},
 		{"a short prompt", buffered, 999, nil, 0},
 		{"a fallback's answer", buffered, 1000, func(ctx *RequestContext) { ctx.ResponsePath = headers.ResponsePathFallback }, 0},
 		{"a streaming Looper", streamed, 1000, func(ctx *RequestContext) { ctx.LooperStreamingActive = true }, 0},
 		{"a structured output pass", buffered, 1000, func(ctx *RequestContext) { ctx.structuredOutputPass = &structuredOutputPass{answered: true} }, 0},
+		{"an output format held back", buffered, 1000, func(ctx *RequestContext) {
+			ctx.SemanticRequest.OutputFormat.Schema = json.RawMessage(`{"type":"object"}`)
+			ctx.structuredOutputPass = &structuredOutputPass{}
+			dispatch(ctx)
+		}, 0},
+		{"tools a Chat backend does not get", buffered, 1000, func(ctx *RequestContext) {
+			ctx.SemanticRequest.Tools = []llmprotocol.Tool{{Name: "lookup"}}
+			ctx.SemanticRequest.ToolChoice.Mode = llmprotocol.ToolChoiceNone
+			dispatch(ctx)
+		}, 0},
 		{"a conversation the provider holds", buffered, 1000, func(ctx *RequestContext) { ctx.SemanticRequest.PreviousResponseID = "resp_1" }, 0},
 		{"a tool the provider runs", buffered, 1000, func(ctx *RequestContext) {
 			ctx.SemanticRequest.Tools = []llmprotocol.Tool{{Kind: llmprotocol.ToolKindServer, Name: "web_search"}}
 		}, 0},
 		{"a prompt the provider may cut", buffered, 1000, func(ctx *RequestContext) { ctx.SemanticRequest.Truncation = llmprotocol.TruncationAuto }, 0},
+		{"context edits", buffered, 1000, func(ctx *RequestContext) {
+			ctx.SemanticRequest.ContextManagement = json.RawMessage(`{"edits":[{"type":"clear_tool_uses_20250919"}]}`)
+		}, 0},
+		{"context edits that keep everything", buffered, 1000, func(ctx *RequestContext) {
+			ctx.SemanticRequest.ContextManagement = json.RawMessage(`{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`)
+		}, 1},
 		{"a request never sent", buffered, 1000, func(ctx *RequestContext) { ctx.RequestDemandSnapshots = ctx.RequestDemandSnapshots[:1] }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
