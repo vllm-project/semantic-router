@@ -49,7 +49,7 @@ Repository = "https://github.com/vllm-project/semantic-router"
 Issues = "https://github.com/vllm-project/semantic-router/issues"
 
 [tool.setuptools]
-packages = ["cli", "cli.commands", "cli.templates", "cli.model_assets", "cli.harness_assets", "cli.recipe_assets", "cli.sr_bench", "cli.config_schema", "cli.proposal_assets"]
+packages = ["cli", "cli.commands", "cli.rsi", "cli.rsi.model", "cli.templates", "cli.model_assets", "cli.harness_assets", "cli.recipe_assets", "cli.sr_bench", "cli.config_schema", "cli.proposal_assets"]
 include-package-data = false
 
 [tool.setuptools.cmdclass]
@@ -62,6 +62,8 @@ sdist = "build_support.SDist"
 "cli.harness_assets" = ["harnesses.json"]
 "cli.recipe_assets" = ["recipes/**/*.yaml", "recipes/tools/compose.py", "config/**/*.yaml"]
 "cli.proposal_assets" = ["**/*.yaml"]
+"cli.rsi" = ["*.md"]
+"cli.rsi.model" = ["reference/*.md", "reference/*.py"]
 
 
 [tool.pytest.ini_options]
