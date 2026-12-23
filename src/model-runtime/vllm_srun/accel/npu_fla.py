@@ -96,7 +96,10 @@ def _load_wrapper() -> Callable[..., Any] | None:
         )
 
         return flash_gated_delta_rule
-    except ImportError:
+    except Exception:
+        # ImportError without fla_npu; an installed package whose CANN
+        # libraries do not load also counts as unavailable (the examples path
+        # or None answer instead).
         pass
     path = os.environ.get("FLA_NPU_EXAMPLES")
     if not path:
@@ -160,10 +163,10 @@ def _probe(device: int | None) -> str | None:
         return torch.rand(*shape, generator=generator).to(target, torch.bfloat16)
 
     try:
-        query = randn(batch, time, heads, dim)
-        key = randn(batch, time, key_heads, dim).repeat_interleave(
-            heads // key_heads, dim=2
-        )
+        # The served GDN shape: grouped key heads (16) over value heads (32),
+        # the unexpanded form the slot now runs (the wrapper's GVA path).
+        query = randn(batch, time, key_heads, dim)
+        key = randn(batch, time, key_heads, dim)
         value = randn(batch, time, heads, dim)
         g = -rand(batch, time, heads)
         beta = rand(batch, time, heads)
@@ -197,9 +200,19 @@ def chunk_gated_delta_rule(
     ``[B, H, K, V]`` as the reference's). The kernel is bf16-only — other
     dtypes fall back to the reference so the slot never breaks an fp32/fp16
     backbone.
+
+    ``grouped_heads``: the composite Ascend C op takes fewer key heads than
+    value heads directly (GVA); passing the unexpanded q/k is bit-identical to
+    the repeated q/k at the served 16/32 heads on Ascend 910_9362 and skips
+    the repeat, the extra normalize/copy and the duplicated kernel reads. The
+    reference fallback expands them itself.
     """
     wrapper = available_wrapper()
     if wrapper is None or query.dtype != torch.bfloat16:
+        repeat = value.shape[2] // query.shape[2]
+        if repeat > 1:
+            query = query.repeat_interleave(repeat, dim=2)
+            key = key.repeat_interleave(repeat, dim=2)
         return chunk_gated_delta_rule_ref(
             query,
             key,
@@ -224,3 +237,8 @@ def chunk_gated_delta_rule(
     output = out[0].to(query.dtype)
     state = out[1] if output_final_state else None
     return output, state
+
+
+# The composite op takes grouped key heads directly (the callers' q/k stay at
+# ``k_heads``, see ``kernels.gated_delta_heads``).
+chunk_gated_delta_rule.grouped_heads = True  # type: ignore[attr-defined]

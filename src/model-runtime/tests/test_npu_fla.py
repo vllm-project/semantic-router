@@ -25,16 +25,20 @@ def fake_flash_gated_delta_rule(query, key, value, g=None, beta=None, scale=None
 
     The real wrapper reads [B, H, T, D] projections and returns the output
     already in [B, T, H, D] (its internal layout handling), with the recurrent
-    state in [B, H, K, V].
+    state in [B, H, K, V]. Query and key may carry grouped heads (the GVA path).
     """
     assert (
-        query.shape[2] == value.shape[2] and query.shape[1] == key.shape[1]
+        query.shape[2] == value.shape[2]
+        and query.shape[1] == key.shape[1]
+        and value.shape[1] % query.shape[1] == 0
     ), "the wrapper reads the head-major (NTD) projections: [B, H, T, D]"
-    batch, heads, time, dim = query.shape
-    output = torch.zeros(batch, time, heads, dim, dtype=query.dtype)
+    batch, k_heads, time, k_dim = query.shape
+    heads = value.shape[1]
+    v_dim = value.shape[-1]
+    output = torch.zeros(batch, time, heads, v_dim, dtype=query.dtype)
     state = None
     if kw.get("output_final_state"):
-        state = torch.zeros(batch, heads, query.shape[-1], dim, dtype=query.dtype)
+        state = torch.zeros(batch, heads, k_dim, v_dim, dtype=query.dtype)
     return output, state
 
 
@@ -277,6 +281,84 @@ def test_tree_and_branch_layouts_stay_on_the_padded_path(fake_wrapper, monkeypat
     kernels = accelerator.kernels(DEVICE)
     kernels.allow_approximate = True
     assert varlen(kernels("chunk_gated_delta_rule")) is False
+
+
+def test_grouped_value_heads_pass_unexpanded(fake_wrapper, monkeypatch):
+    """Key heads below value heads reach the wrapper unexpanded (the GVA path)."""
+    monkeypatch.setattr(npu_fla, "_CACHE", {})
+    torch.manual_seed(0)
+    batch, time, k_heads, v_heads, dim = 1, 96, 16, 32, 128
+    query = torch.randn(batch, time, k_heads, dim, dtype=torch.bfloat16)
+    key = torch.randn(batch, time, k_heads, dim, dtype=torch.bfloat16)
+    value = torch.randn(batch, time, v_heads, dim, dtype=torch.bfloat16)
+    g = torch.randn(batch, time, v_heads, dtype=torch.bfloat16)
+    beta = torch.randn(batch, time, v_heads, dtype=torch.bfloat16)
+    received: dict[str, object] = {}
+
+    def recording_wrapper(q, k, v, g=None, beta=None, scale=None, **kw):
+        received["q_heads"] = q.shape[1]
+        received["k_heads"] = k.shape[1]
+        received["v_heads"] = v.shape[1]
+        return fake_flash_gated_delta_rule(q, k, v, g=g, beta=beta, scale=scale, **kw)
+
+    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": recording_wrapper})
+    output, state = npu_fla.chunk_gated_delta_rule(
+        query, key, value, g, beta, output_final_state=True
+    )
+    assert npu_fla.chunk_gated_delta_rule.grouped_heads is True
+    assert received == {"q_heads": k_heads, "k_heads": k_heads, "v_heads": v_heads}
+    assert output.shape == (batch, time, v_heads, dim)
+    assert state is not None and state.shape[1] == v_heads
+
+
+def test_non_bf16_fallback_expands_grouped_heads(fake_wrapper, monkeypatch):
+    """The reference fallback receives expanded q/k, like the released callers pass it."""
+    calls = []
+
+    def counting_wrapper(*args, **kw):
+        calls.append(args)
+        return fake_flash_gated_delta_rule(*args, **kw)
+
+    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": counting_wrapper})
+    torch.manual_seed(0)
+    batch, time, k_heads, v_heads, dim = 1, 96, 16, 32, 128
+    query = torch.randn(batch, time, k_heads, dim, dtype=torch.float32)
+    key = torch.randn(batch, time, k_heads, dim, dtype=torch.float32)
+    value = torch.randn(batch, time, v_heads, dim, dtype=torch.float32)
+    g = torch.randn(batch, time, v_heads)
+    beta = torch.randn(batch, time, v_heads)
+    expected, _ = chunk_gated_delta_rule_ref(
+        query.repeat_interleave(2, dim=2),
+        key.repeat_interleave(2, dim=2),
+        value,
+        g,
+        beta,
+    )
+    got, _ = npu_fla.chunk_gated_delta_rule(query, key, value, g, beta)
+    assert torch.allclose(got, expected, equal_nan=True)
+    assert calls == []
+
+
+def test_gated_delta_heads_expand_only_for_ungrouped_rules():
+    """The helper repeats q/k for the released kernels and keeps a grouped kernel's unexpanded."""
+    from vllm_srun.accel.kernels import gated_delta_heads
+
+    query = torch.randn(1, 8, 2, 4)
+    key = torch.randn(1, 8, 2, 4)
+    value = torch.randn(1, 8, 4, 4)
+
+    def plain(*args, **kwargs):
+        return None
+
+    def grouped(*args, **kwargs):
+        return None
+
+    grouped.grouped_heads = True  # type: ignore[attr-defined]
+    q, k = gated_delta_heads(plain, query, key, value)
+    assert torch.equal(q, query.repeat_interleave(2, dim=2))
+    assert torch.equal(k, key.repeat_interleave(2, dim=2))
+    q, k = gated_delta_heads(grouped, query, key, value)
+    assert q is query and k is key
 
 
 def test_wrapper_guards_non_bf16_inputs(fake_wrapper, monkeypatch):

@@ -24,6 +24,7 @@ import torch
 import torch.nn.functional as F
 from torch.nn.attention.bias import causal_lower_right
 
+from ....accel.kernels import gated_delta_heads
 from .common import apply_partial_rotary
 
 if TYPE_CHECKING:
@@ -95,6 +96,8 @@ def forest_gated_delta(
     conv_prefix = F.silu(conv_prefix).transpose(1, 2)
     conv_blocks = F.silu(conv_blocks).transpose(1, 2)
 
+    rule = kernels("chunk_gated_delta_rule")
+
     def split(
         x: torch.Tensor, n: int, length: int
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -102,10 +105,7 @@ def forest_gated_delta(
         query = query.reshape(n, length, -1, m.head_k_dim)
         key = key.reshape(n, length, -1, m.head_k_dim)
         value = value.reshape(n, length, -1, m.head_v_dim)
-        repeat = m.num_v_heads // m.num_k_heads
-        if repeat > 1:
-            query = query.repeat_interleave(repeat, dim=2)
-            key = key.repeat_interleave(repeat, dim=2)
+        query, key = gated_delta_heads(rule, query, key, value)
         return query, key, value
 
     def gates(h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -122,7 +122,6 @@ def forest_gated_delta(
     qb, kb, vb = split(conv_blocks, count, block_width)
     gp, bp = gates(prefix)
     gb, bb = gates(blocks)
-    rule = kernels("chunk_gated_delta_rule")
     out_prefix, state = rule(
         cast(qp), cast(kp), cast(vp), gp.contiguous(), cast(bp), initial_state=None,
         output_final_state=True, use_qk_l2norm_in_kernel=True,

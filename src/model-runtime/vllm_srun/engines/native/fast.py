@@ -48,7 +48,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 import torch
 from torch import nn
 
-from ...accel.kernels import KernelSet
+from ...accel.kernels import KernelSet, gated_delta_heads
 from .models import Backbone
 from .models.branch import (
     Branches,
@@ -433,10 +433,9 @@ def _tree_gated_delta(
     sq, sk, sv, sg, sbeta = (
         packed(x) for x in prep(rows(mixed), rows(b), rows(a), *args)
     )
-    repeat = m.num_v_heads // m.num_k_heads
-    if repeat > 1:
-        hq, hk, sq, sk = (x.repeat_interleave(repeat, dim=2) for x in (hq, hk, sq, sk))
     rule = kernels("chunk_gated_delta_rule")
+    hq, hk = gated_delta_heads(rule, hq, hk, hv)
+    sq, sk = gated_delta_heads(rule, sq, sk, sv)
     out_prefix, state = rule(
         hq, hk, hv, g=hg, beta=hbeta, initial_state=None, output_final_state=True, use_qk_l2norm_in_kernel=True,
     )  # fmt: skip
@@ -491,11 +490,9 @@ def _branch_gated_delta(
                 *args,
             )
         )
-    repeat = m.num_v_heads // m.num_k_heads
-    if repeat > 1:
-        q = q.repeat_interleave(repeat, dim=2)
-        k = k.repeat_interleave(repeat, dim=2)
-    core = branch_rule(delta_kernel(kernels, branches), branches, q, k, v, g, beta)
+    rule = delta_kernel(kernels, branches)
+    q, k = gated_delta_heads(rule, q, k, v)
+    core = branch_rule(rule, branches, q, k, v, g, beta)
     if rows is not None:
         core, z, length = core[:, rows], z[:, rows], len(rows)
     out = kernels("gated_rmsnorm")(
@@ -534,11 +531,9 @@ def _packed_gated_delta(
     )  # fmt: skip
     # in_proj_z reads the ungapped rows, so it cannot share in_proj_qkv's quantization here
     z = m.in_proj_z(normed)
-    repeat = m.num_v_heads // m.num_k_heads
-    if repeat > 1:
-        q = q.repeat_interleave(repeat, dim=2)
-        k = k.repeat_interleave(repeat, dim=2)
-    core = packed_rule(kernels("chunk_gated_delta_rule"), packed, q, k, v, g, beta)
+    rule = kernels("chunk_gated_delta_rule")
+    q, k = gated_delta_heads(rule, q, k, v)
+    core = packed_rule(rule, packed, q, k, v, g, beta)
     out = kernels("gated_rmsnorm")(
         core.reshape(-1, m.head_v_dim).contiguous(),
         z.reshape(-1, m.head_v_dim).contiguous(),
@@ -580,11 +575,9 @@ def _gated_delta(
         mixed.contiguous(), b.contiguous(), a.contiguous(), p["conv_w"], p["A_log"], p["dt_bias"],
         m.num_k_heads, m.head_k_dim,
     )  # fmt: skip
-    repeat = m.num_v_heads // m.num_k_heads
-    if repeat > 1:
-        q = q.repeat_interleave(repeat, dim=2)
-        k = k.repeat_interleave(repeat, dim=2)
-    core, _ = kernels("chunk_gated_delta_rule")(
+    rule = kernels("chunk_gated_delta_rule")
+    q, k = gated_delta_heads(rule, q, k, v)
+    core, _ = rule(
         q, k, v, g=g, beta=beta, initial_state=None, output_final_state=False, use_qk_l2norm_in_kernel=True,
     )  # fmt: skip
     out = kernels("gated_rmsnorm")(
