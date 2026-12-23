@@ -72,6 +72,7 @@ func buildReplayRouteDiagnostics(
 		DecisionRanking:                replayDecisionRanking(ctx.VSRDecisionDiagnostics.Ranking),
 		Retention:                      ctx.RetentionOutcome.Clone(),
 		PassedOver:                     replayPassOvers(ctx),
+		HostedToolExecutor:             replayHostedToolExecution(ctx),
 	}
 	if ctx.preparedDispatchReceipt != nil {
 		receipt := *ctx.preparedDispatchReceipt

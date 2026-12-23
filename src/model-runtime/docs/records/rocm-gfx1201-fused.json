@@ -1,0 +1,146 @@
+{
+ "date": "2026-12-04",
+ "issue": 7967,
+ "device": "AMD Radeon RX 9070 XT (gfx1201), one GPU",
+ "base": "2f6e7e831",
+ "systems": {
+  "windows": {
+   "os": "Windows 11",
+   "python": "3.13",
+   "torch": "2.16.0a0+rocm10.3.0a20261201",
+   "triton": "triton-windows 3.8.0.post29",
+   "fla": "0.5.2",
+   "causal_conv1d": null,
+   "gpu_tests": {
+    "passed": 51,
+    "failed": 0,
+    "skipped": 46
+   },
+   "add_rmsnorm_mismatching_rows": [],
+   "golden": {
+    "status": "matched",
+    "checked": 5,
+    "matched": 5,
+    "reference": "rocm"
+   },
+   "golden_checked": "one start per arm",
+   "d3_edge": {
+    "main": {
+     "short_ms": 8.79,
+     "tokens_200_ms": 14.78,
+     "tokens_1k_ms": 39.29,
+     "tokens_1k_rps16": 26.6,
+     "runs": 2
+    },
+    "fla": {
+     "short_ms": 6.73,
+     "tokens_200_ms": 9.72,
+     "tokens_1k_ms": 23.95,
+     "tokens_1k_rps16": 46.1,
+     "runs": 2
+    },
+    "fla_fused": {
+     "short_ms": 5.72,
+     "tokens_200_ms": 8.58,
+     "tokens_1k_ms": 19.43,
+     "tokens_1k_rps16": 58.3,
+     "runs": 3
+    }
+   }
+  },
+  "linux": {
+   "os": "WSL2 Ubuntu 24.04.5, kernel 6.18.58.1, librocdxg 1.2.2",
+   "python": "3.12",
+   "torch": "2.16.0a0+rocm10.3.0a20261201",
+   "triton": "3.8.0+gita3c5afb7.rocm10.3.0a20261027",
+   "fla": "0.5.2",
+   "causal_conv1d": null,
+   "gpu_tests": {
+    "passed": 51,
+    "failed": 0,
+    "skipped": 46
+   },
+   "add_rmsnorm_mismatching_rows": [],
+   "golden": {
+    "status": "matched",
+    "checked": 5,
+    "matched": 5,
+    "reference": "rocm"
+   },
+   "golden_checked": "every start",
+   "d3_edge": {
+    "main": {
+     "short_ms": 12.96,
+     "tokens_200_ms": 20.15,
+     "tokens_1k_ms": 42.85,
+     "tokens_1k_rps16": 25.8,
+     "runs": 2,
+     "golden_every_start": true
+    },
+    "fla": {
+     "short_ms": 9.31,
+     "tokens_200_ms": 12.59,
+     "tokens_1k_ms": 27.78,
+     "tokens_1k_rps16": 41.8,
+     "runs": 2,
+     "golden_every_start": true
+    },
+    "fla_fused": {
+     "short_ms": 7.79,
+     "tokens_200_ms": 10.77,
+     "tokens_1k_ms": 22.19,
+     "tokens_1k_rps16": 55.5,
+     "runs": 2,
+     "golden_every_start": true
+    }
+   }
+  }
+ },
+ "fused_equals_fla_answers": {
+  "windows": true,
+  "linux": true
+ },
+ "gpu_tests": [
+  "tests/test_gpu_fast_path.py",
+  "tests/test_gpu_encoder_kernels.py",
+  "tests/test_gpu_state_once.py",
+  "tests/test_gpu_quantized.py"
+ ],
+ "skips": {
+  "gated_delta_prep_default_conv": 9,
+  "fp8_matrix_units": 7,
+  "nvfp4": 27,
+  "gfx942_only": 1,
+  "cuda_only": 2
+ },
+ "default_conv_gated_delta_prep": {
+  "causal_conv1d": "1.7.0 built on Linux for gfx1201 with rocm-sdk-devel 10.3.0a20261201 (HIP 7.18, AMD clang 24), -std=c++20",
+  "builds": {
+   "default_flags": {
+    "convolution": "fused multiply-adds",
+    "gpu_tests_with_prep": {
+     "passed": 55,
+     "failed": 5,
+     "skipped": 37
+    }
+   },
+   "ffp_contract_off": {
+    "convolution": "every product and sum rounded",
+    "gpu_tests_with_prep": {
+     "passed": 60,
+     "failed": 0,
+     "skipped": 37
+    }
+   }
+  },
+  "registered_on": [
+   "gfx942"
+  ],
+  "gfx1201_gpu_tests_after_gating": {
+   "passed": 51,
+   "failed": 0,
+   "skipped": 46,
+   "with_either_build": true
+  }
+ }
+}

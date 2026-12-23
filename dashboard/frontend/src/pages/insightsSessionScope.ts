@@ -78,13 +78,14 @@ export function useSessionScope(value: string): SessionScope {
   useEffect(() => {
     if (direct || known) return undefined
     let current = true
-    lookUpSession(raw)
-      .then((matches) => {
-        if (current) setState((previous) => ({ ...previous, raw, matches }))
+    const settle = (matches: RunSummary[]) => {
+      if (!current) return
+      setState((previous) => {
+        if (previous.raw !== raw) return { raw, matches }
+        return { ...previous, matches }
       })
-      .catch(() => {
-        if (current) setState((previous) => ({ ...previous, raw, matches: [] }))
-      })
+    }
+    lookUpSession(raw).then(settle, () => settle([]))
     return () => {
       current = false
     }

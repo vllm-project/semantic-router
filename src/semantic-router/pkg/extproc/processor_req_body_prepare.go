@@ -35,7 +35,7 @@ func (r *OpenAIRouter) extractRequestSignalSnapshot(
 	captureOriginalContextHistory(ctx)
 	snapshot := extractSemanticRequestSignalsWith(ctx.SemanticRequest, r.routingInputSelector())
 	ctx.RoutingInput = snapshot.RoutingInput
-	captureOriginalRequestDemand(ctx, ctx.SemanticRequest, snapshot)
+	r.captureOriginalRequestDemand(ctx, ctx.SemanticRequest, snapshot)
 	if snapshot.Stream {
 		logging.ComponentDebugEvent("extproc", "stream_parameter_detected", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -126,7 +126,7 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 	ctx.InflightToken = inflight.Begin(selectedModel)
 	checkRateLimit := r.applyRateLimit
 	if r.RateLimiter != nil && selectedModel != originalModel && ctx.Routing.SelectedRecipe() != nil &&
-		!r.routeExecutesLooper(ctx) && len(ctx.VSREligibleModelRefs) > 1 && !finalModelLocked(ctx) {
+		!r.routeExecutesLooper(ctx) && len(ctx.VSREligibleModelRefs) > 0 {
 		checkRateLimit = r.reserveRateLimit
 	}
 	if resp := checkRateLimit(ctx, selectedModel); resp != nil {
