@@ -14,12 +14,10 @@ from __future__ import annotations
 
 import json
 import math
-import re
-from datetime import datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 
-from recipe_lab.core.loop_evidence import check
+from recipe_lab.core.loop_evidence import check, digest
 
 SCHEMA = "recipe-lab-signal-evidence-v1"
 
@@ -134,95 +132,6 @@ def _provider_bound_demand(diagnostics):
     return fields
 
 
-def tool_window(value):
-    """Validate the versioned, payload-free dispatch trace. Never copy free text."""
-    if (
-        not isinstance(value, dict)
-        or type(value.get("version")) is not int
-        or value["version"] != 1
-    ):
-        return None
-    if type(value.get("committed")) is not bool:
-        return None
-    if not value["committed"]:
-        return {"version": 1, "committed": False}
-    if type(value.get("active")) is not bool or value.get("action") not in (
-        "evaluate",
-        "open",
-        "hold",
-        "protection",
-    ):
-        return None
-    trace = {k: value[k] for k in ("version", "active", "committed", "action")}
-    if "request_class_header" in value:
-        if value["request_class_header"] not in (
-            "main",
-            "subagent",
-            "workflow",
-            "compaction",
-            "auxiliary",
-            "recovery",
-            "finalization",
-        ):
-            return None
-        trace["request_class_header"] = value["request_class_header"]
-    for field in ("sequence", "turn", "step", "limit"):
-        num = value.get(field)
-        minimum = 1 if field in ("turn", "sequence") else 0
-        if type(num) is not int or num < minimum:
-            return None
-        trace[field] = num
-    for field in ("session", "batch", "previous", "origin"):
-        digest = value.get(field)
-        if field != "session" and field not in value:
-            continue
-        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
-            return None
-        trace[field] = digest
-    # Optional observations cannot invalidate a previously replayable dispatch.
-    parent = value.get("parent_batch")
-    if isinstance(parent, str) and re.fullmatch("[0-9a-f]{64}", parent):
-        trace["parent_batch"] = parent
-        if value.get("revisited") is True:
-            trace["revisited"] = True
-    if value.get("retry_pending") is True:
-        trace["retry_pending"] = True
-    if "exit" in value:
-        if value["exit"] not in (
-            "instruction",
-            "prefix",
-            "limit",
-            "recovered",
-            "changed_feedback",
-            "timeout_alternative",
-            "retry_end",
-        ):
-            return None
-        trace["exit"] = value["exit"]
-    suppressed = value.get("suppressed", {})
-    triggers = value.get("triggers", [])
-    if not isinstance(suppressed, dict) or not isinstance(triggers, list):
-        return None
-    for key in triggers:
-        if not isinstance(key, str) or not re.fullmatch(
-            r"[\w.-]+:[\w.-]+(?::[\w.-]+)?", key
-        ):
-            return None
-    for key in suppressed:
-        if not isinstance(key, str) or not re.fullmatch(
-            r"(?:conversation|systemone):[\w.-]+", key
-        ):
-            return None
-    if any(
-        v not in ("same_batch", "same_run", "no_new_failure")
-        for v in suppressed.values()
-    ):
-        return None
-    trace["suppressed"] = dict(suppressed)
-    trace["triggers"] = list(triggers)
-    return trace
-
-
 def _generation(record):
     """Carry only observed scalar limits and terminal evidence from the served call."""
     accounting = record.get("cost_accounting")
@@ -333,9 +242,9 @@ def _diagnostic_fields(record):
             )
             if k in gate and isinstance(gate[k], (float, int, str, bool))
         }
-    trace = tool_window(diagnostics.get("tool_window", record.get("tool_window")))
-    if trace is not None:
-        extra["tool_window"] = trace
+    session = record.get("session_id") or record.get("conversation_id")
+    if isinstance(session, str) and session:
+        extra["session_sha256"] = digest(session.encode())
     method = record.get("selection_method") or diagnostics.get("selection_method")
     if isinstance(method, str) and method:
         extra["selection_method"] = method
@@ -403,63 +312,9 @@ def _replay_id(record):
     return next(iter(identities), None)
 
 
-def _start_time(record):
-    stamp = record.get("timestamp")
-    if not isinstance(stamp, str) or "T" not in stamp:
-        return None
-    if record.get("from_cache") or record.get("lifecycle_state") != "completed":
-        return None
-    status = record.get("response_status")
-    if status is not None and (
-        type(status) is not int
-        or not HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES
-    ):
-        return None
-    try:
-        return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def _record_tool_waits(rows, starts):
-    """Estimate client-side gaps after routing. Never produce a signal or a cost."""
-    indexed = {}
-    for row in rows:
-        trace = row.get("tool_window", {})
-        if trace.get("committed"):
-            key = trace["session"], trace["sequence"]
-            indexed[key] = row if key not in indexed else None
-    for (session, seq), row in indexed.items():
-        prior = indexed.get((session, seq - 1))
-        if not row or not prior:
-            continue
-        cur, prev = row["tool_window"], prior["tool_window"]
-        if (
-            not cur["active"]
-            or not prev["active"]
-            or cur["turn"] != prev["turn"]
-            or not cur.get("batch")
-            or not prev.get("batch")
-            or cur["batch"] == prev["batch"]
-            or cur.get("parent_batch") != prev["batch"]
-        ):
-            continue
-        start = starts.get(row["request_id"])
-        before = starts.get(prior["request_id"])
-        if not start or not before:
-            continue
-        try:
-            elapsed = (start - before) // timedelta(milliseconds=1)
-        except TypeError:  # Mixed offset-aware and local timestamps.
-            continue
-        if elapsed >= prior["duration_ms"]:
-            row["tool_wait_ms"] = elapsed - prior["duration_ms"]
-
-
 def normalize(records, *, client_canceled=frozenset()):
     """Return one packet with the observed routing facts per request."""
     rows, excluded, seen = [], {}, set()
-    starts = {}
     for record in records:
         if not isinstance(record, dict):
             raise ValueError("replay record must be an object")
@@ -501,9 +356,6 @@ def normalize(records, *, client_canceled=frozenset()):
                 **_diagnostic_fields(record),
             }
         )
-        if "tool_window" in rows[-1]:
-            starts[request_id] = _start_time(record)
-    _record_tool_waits(rows, starts)
     rows.sort(key=lambda row: row["request_id"])
     return {
         "schema": SCHEMA,

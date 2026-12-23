@@ -38,4 +38,6 @@ def requires_router(recipe, doc=None):
         return "router_learning"
     if any(d.get("retention") for d in recipe.get("decisions", [])):
         return "session_retention"
+    if any(d.get("session_policy") for d in recipe.get("decisions", [])):
+        return "native_session_policy"
     return None

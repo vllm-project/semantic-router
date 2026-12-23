@@ -20,20 +20,16 @@ def _traffic(models, *, sessions=None):
             "selected_model": model,
         }
         if sessions:
-            session, seq = sessions[i]
-            row["tool_window"] = {
-                "version": 1,
-                "committed": True,
-                "active": True,
-                "action": "evaluate",
-                "session": session * 64,
-                "sequence": seq,
-                "turn": 1,
-                "step": 0,
-                "limit": 0,
-            }
+            row["session_sha256"] = sessions[i][0] * 64
         rows.append(row)
         calls.append({"model": model, "replay_id": key})
+    if sessions:
+        calls = [
+            call
+            for _, call in sorted(
+                zip(sessions, calls, strict=True), key=lambda pair: pair[0]
+            )
+        ]
     parent = {
         "split": "dev",
         "config_sha256": "a" * 64,
@@ -115,9 +111,11 @@ def test_first_policy_change_uses_call_order_and_distinguishes_effort():
     assert low["group"] != high["group"]
 
 
-@pytest.mark.parametrize("seq", [0, 1, 3])
-def test_invalid_sequence_never_falls_back_to_packet_order(seq):
-    parent, scope, rows = _traffic(["small"] * 2, sessions=[("a", 1), ("a", seq)])
+@pytest.mark.parametrize("order", [[], [0, 0], [1]])
+def test_invalid_sequence_never_falls_back_to_packet_order(order):
+    parent, scope, rows = _traffic(["small"] * 2, sessions=[("a", 1), ("a", 2)])
+    usage = parent["cases"]["case"]["usage"]
+    usage["calls"] = [usage["calls"][i] for i in order]
     observer = Interventions(parent, scope)
     _observe(observer, rows, "a", {0: "large"})
     assert not observer.profiles

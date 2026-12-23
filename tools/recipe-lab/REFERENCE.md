@@ -703,14 +703,10 @@ Pass the packet explicitly to `tree`/`state`/`decide`. Missing projection scores
 or undecidable edited routes leave signatures partial and block structural
 certification.
 
-**Observe tool-loop waits.** When normalizing completed SR records,
-Recipe Lab records `tool_wait_ms` only for adjacent committed dispatches
-in the same session and instruction with a matching serial `parent_batch`.
-It subtracts the previous request duration from the interval between
-request starts. This estimate includes client and scheduling delays.
-Cache hits, failed requests, ambiguous order, missing history and overlaps
-leave it absent. Neither this estimate nor `tool_window.revisited` enters
-routing or scoring.
+Session coverage uses the Router's hashed session identifiers and the order
+of the parent's verified dispatches. Call gaps and duplicate identifiers
+leave first-intervention coverage unknown. The private replay stream retains
+whether each call declared a conversation, without copying its identifier.
 
 ### Compare matched continuations
 

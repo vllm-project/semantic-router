@@ -264,8 +264,8 @@ def _partition(
             and node.get("changed_requests") is None
             and tree["evidence"].get("signal_evidence_sha256") is not None
         ):
-            if node.get("reason") == "stateful_tool_turn_hold":
-                reason = "stateful_tool_turn_hold"
+            if node.get("reason") and node.get("unknown_routes"):
+                reason = node["reason"]
             elif node["family"] == "condition":
                 reason = "condition_signal_not_recorded"
             else:

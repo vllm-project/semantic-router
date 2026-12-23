@@ -266,17 +266,11 @@ def stateful_reason(recipe, row):
     reason = requires_router(recipe)
     if reason:
         return reason
-    if any(
-        decision.get("tool_turn_hold") is not None
-        for decision in recipe.get("decisions") or []
-    ):
-        return "stateful_tool_turn_hold"
-    if row.get("selection_method") in (
+    if row.get("ladder_move") or row.get("selection_method") in (
         "hold_decision",
-        "tool_turn_hold",
-        "tool_turn_hold_window",
+        "retention_move",
     ):
-        return "stateful_tool_turn_hold"
+        return "native_session_policy"
     return None
 
 

@@ -350,92 +350,27 @@ class LoopTest(unittest.TestCase):
             {"B-upstream": 1},
         )
 
-    def no_submission(
-        self,
-        reason="agent_step_limit",
-        *,
-        residual=b"",
-        posthoc=None,
-        validation_events=None,
-        **overrides,
-    ):
-        root = self.root / "fixed/dsh"
-        folder = root / "runs/task/fixed/main"
-        seconds = 100 if reason == "timeout" else 12.5
-        task = {
-            "instance_id": "task",
-            "outcome": "failed",
-            "termination_reason": reason,
-            "duration_seconds": seconds,
-            "has_patch": bool(residual),
-            "patch_bytes": len(residual),
-            **overrides,
-        }
-        status = {
-            "termination_reason": reason,
-            "timed_out": reason == "timeout",
-            "patch": "exported" if residual else "no_changes",
-        }
-        (folder / "model.patch").write_bytes(residual)
-        names = ["task-result.json", "dsh-run-status.json", "model.patch"]
-        if validation_events is not None:
-            task["session_id"] = "run"
-            task["topology"] = {
-                "session_id": "run",
-                "agent_ids": ["lead-id"],
-                "agent_roles": {"lead-id": "lead"},
-            }
-            status["exit_code"] = 1
-            status["failure"] = {
-                "reason": reason,
-                "session_id": "lead-id",
-                "message": self.validation_message,
-            }
-            (folder / "dsh.stdout.log").write_text(
-                "\n".join(map(json.dumps, validation_events)), encoding="utf-8"
-            )
-            names.append("dsh.stdout.log")
-        put(folder / "task-result.json", task)
-        put(folder / "dsh-run-status.json", status)
-        if posthoc is not None:
-            report = b'{"verifier": "independent"}'
-            (folder / "posthoc-report.json").write_bytes(report)
-            put(
-                folder / "posthoc.json",
-                {
-                    "instance_id": "task",
-                    "patch_sha256": digest(residual),
-                    "judge_exit": 0,
-                    "report_sha256": digest(report),
-                    "score": {
-                        "correct": True,
-                        "criteria": [{"name": "delivered", "passed": True}],
-                    },
-                    **posthoc,
-                },
-            )
-            names.extend(["posthoc.json", "posthoc-report.json"])
+    def no_submission(self, reason="agent_step_limit", **overrides):
+        folder = self.root / "fixed/dsh/runs/task/fixed/main"
         (folder / "grade/score.json").unlink(missing_ok=True)
         result = get(folder / "result.json")
         for key in ("grade", "judge_exit", "judge_sha256"):
             result.pop(key, None)
-        put(
-            folder / "result.json",
-            dict(result, termination=reason, agent_seconds=seconds),
+        result.update(
+            termination=reason,
+            submitted=False,
+            agent_seconds=100 if reason == "timeout" else 12.5,
         )
-        frozen = root / "frozen.json"
-        packet = get(frozen)
-        packet["planned_tasks"] = ["task"]
-        packet["cases"]["task"]["undelivered"] = {
-            name: digest((folder / name).read_bytes()) for name in names
-        }
-        put(frozen, packet)
-        for arm in ("fixed", "draft"):
-            proto = self.root / arm / "dsh/runs/task" / arm / "main/protocol.json"
-            data = get(proto)
-            if arm == "fixed":
-                data["verified_task_packet_sha256"] = digest(frozen.read_bytes())
-            put(proto, dict(data, framework="agentbench"))
+        result.update(overrides)
+        put(folder / "result.json", result)
+        put(
+            folder / "execution-end.json",
+            {
+                "termination": reason,
+                "submitted": False,
+                "result_sha256": digest((folder / "result.json").read_bytes()),
+            },
+        )
         return folder
 
     def test_unsubmitted_budget_stop_counts_as_a_loss_without_a_judge(self):
@@ -457,167 +392,37 @@ class LoopTest(unittest.TestCase):
         comparison = self.cli("compare", "--baseline", base, "--candidate", candidate)
         self.assertEqual(comparison["wins"], ["task"])
         self.assertEqual(comparison["jointly_correct"], {})
-        (folder / "model.patch").write_bytes(b"changed")
+        put(folder / "execution-end.json", {"submitted": True})
         with self.assertRaises(ValueError):
             loop.verify(row)
         with self.assertRaises(SystemExit):
             self.record("fixed")
 
-    validation_message = (
-        "Repeated invalid tool call read: invalid arguments: missing path"
-    )
-
-    def validation_events(self, *, result_count=8):
-        events = [{"type": "session", "sessionId": "lead-id"}]
-        error = "Error: invalid arguments: missing path"
-        for i in range(result_count):
-            invalid = i in (1, 3, 5, 7)
-            events.append({"type": "tool_call", "callId": str(i), "tool": "read"})
-            events.append(
-                {
-                    "type": "tool_result",
-                    "callId": str(i),
-                    "status": "error" if invalid else "completed",
-                    "result": error if invalid else "ok",
-                }
-            )
-        events.append(
-            {
-                "type": "status",
-                "phase": "turn_end",
-                "reason": {
-                    "kind": "error",
-                    "error": {"message": self.validation_message},
-                },
-            }
-        )
-        return events
-
-    def test_validation_stop_keeps_strict_loss_and_separate_diagnostic(self):
-        folder = self.no_submission(
-            "validation_error_loop",
-            validation_events=self.validation_events(),
-            residual=b"fix",
-            posthoc={},
-        )
-        base = self.record("fixed")
-        row = loop.Ledger(self.workspace).measure(base)
-        case = row["cases"]["task"]
-        self.assertFalse(case["correct"])
-        self.assertTrue(case["posthoc_grade"]["correct"])
-        _, _, terminal = requests_and_terminal(row, "task")
-        self.assertEqual(terminal["termination"], "validation_error_loop")
-        candidate = self.record("draft", "--based-on", base)
-        comparison = self.cli("compare", "--baseline", base, "--candidate", candidate)
-        self.assertEqual(comparison["wins"], ["task"])
-        counts = comparison["delivery"]["baseline"]
-        self.assertEqual(counts["agent_stops"], 1)
-        self.assertEqual(counts["budget_stops"], 0)
-        self.assertEqual(counts["posthoc_passes"], 1)
-        (folder / "dsh.stdout.log").write_bytes(b"changed")
-        with self.assertRaises(ValueError):
-            loop.verify(row)
-
-    def test_validation_stop_requires_pinned_matching_session_and_repeated_errors(self):
-        self.no_submission("validation_error_loop")
-        with self.assertRaises(SystemExit):
-            self.record("fixed")
-        for index, change in (
-            (0, {"sessionId": "other"}),
-            (3, {"tool": "other"}),
-            (4, {"callId": "unknown"}),
-            (4, {"result": "Error: unrelated"}),
-            (-1, {"reason": {"kind": "stop"}}),
+    def test_stop_must_agree_with_a_pinned_terminal_receipt(self):
+        folder = self.no_submission()
+        receipt = folder / "execution-end.json"
+        end = get(receipt)
+        for conflict in (
+            {"submitted": True},
+            {"result_sha256": "a" * 64},
+            {"termination": "timeout"},
         ):
-            with self.subTest(change=change):
-                events = self.validation_events()
-                events[index].update(change)
-                self.no_submission("validation_error_loop", validation_events=events)
-                with self.assertRaises(SystemExit):
-                    self.record("fixed")
-
-    def test_validation_stop_without_patch_requires_the_bridge_window(self):
-        # Two extra successes push the first error outside the final window.
-        self.no_submission(
-            "validation_error_loop",
-            validation_events=self.validation_events(result_count=10),
-        )
-        with self.assertRaises(SystemExit):
-            self.record("fixed")
-        self.no_submission(
-            "validation_error_loop", validation_events=self.validation_events()
-        )
-        row = loop.Ledger(self.workspace).measure(self.record("fixed"))
-        self.assertEqual(row["cases"]["task"]["grade_status"], "not_run_no_submission")
-
-    def test_residual_patch_can_be_recorded_without_a_verdict(self):
-        self.no_submission(residual=b"unfinished")
-        row = loop.Ledger(self.workspace).measure(self.record("fixed"))
-        case = row["cases"]["task"]
-        self.assertEqual(case["grade_status"], "not_run_residual_patch")
-        self.assertEqual(case["patch_sha256"], digest(b"unfinished"))
-        self.assertFalse(case["correct"])
-        self.assertNotIn("posthoc_grade", case)
-
-    def test_posthoc_success_preserves_the_delivery_failure(self):
-        folder = self.no_submission("max_tokens", residual=b"fix", posthoc={})
-        base = self.record("fixed")
-        row = loop.Ledger(self.workspace).measure(base)
-        case = row["cases"]["task"]
-        self.assertFalse(case["correct"])
-        self.assertIsNone(case["passed"])
-        self.assertIsNone(case["total"])
-        self.assertEqual(
-            case["posthoc_grade"],
-            {"correct": True, "passed": 1, "total": 1, "failed": []},
-        )
-        _, _, terminal = requests_and_terminal(row, "task")
-        self.assertEqual(terminal["termination"], "max_tokens")
-        candidate = self.record("draft", "--based-on", base)
-        comparison = self.cli("compare", "--baseline", base, "--candidate", candidate)
-        self.assertEqual(comparison["wins"], ["task"])
-        self.assertEqual(comparison["jointly_correct"], {})
-        self.assertEqual(
-            comparison["delivery"]["baseline"],
-            {
-                "tasks": 1,
-                "strict_passes": 0,
-                "budget_stops": 1,
-                "residual_patches": 1,
-                "posthoc_graded": 1,
-                "posthoc_passes": 1,
-            },
-        )
-        (folder / "posthoc-report.json").write_bytes(b"changed")
-        with self.assertRaises(ValueError):
-            loop.verify(row)
+            put(receipt, {**end, **conflict})
+            with self.assertRaises(SystemExit):
+                self.record("fixed")
+        receipt.unlink()
         with self.assertRaises(SystemExit):
             self.record("fixed")
 
-    def test_failed_posthoc_grade_and_missing_report(self):
-        score = {"correct": False, "criteria": [{"name": "delivered", "passed": False}]}
-        folder = self.no_submission(residual=b"unfinished", posthoc={"score": score})
-        row = loop.Ledger(self.workspace).measure(self.record("fixed"))
-        diagnostic = row["cases"]["task"]["posthoc_grade"]
-        self.assertFalse(diagnostic["correct"])
-        self.assertEqual(diagnostic["failed"], ["delivered"])
-        (folder / "posthoc-report.json").unlink()
+    def test_stop_rejects_client_specific_inference_and_conflicting_grade(self):
+        folder = self.no_submission("validation_error_loop")
+        (folder / "dsh.stdout.log").write_text("Repeated invalid tool call")
         with self.assertRaises(SystemExit):
             self.record("fixed")
-
-    def test_posthoc_requires_a_matching_patch_report_and_complete_grade(self):
-        for residual, posthoc in (
-            (b"", {}),
-            (b"fix", {"instance_id": "other"}),
-            (b"fix", {"patch_sha256": digest(b"other")}),
-            (b"fix", {"report_sha256": digest(b"other")}),
-            (b"fix", {"judge_exit": 1}),
-            (b"fix", {"score": {"correct": True, "criteria": []}}),
-        ):
-            with self.subTest(residual=residual, posthoc=posthoc):
-                self.no_submission(residual=residual, posthoc=posthoc)
-                with self.assertRaises(SystemExit):
-                    self.record("fixed")
+        self.no_submission()
+        put(folder / "grade/score.json", {"correct": True})
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
 
     def test_unsubmitted_timeout_and_invalid_execution(self):
         self.no_submission("timeout")
@@ -625,9 +430,9 @@ class LoopTest(unittest.TestCase):
         for reason, overrides in (
             ("agent_startup_timeout", {}),
             ("harness_error", {}),
-            ("timeout", {"error": "cleanup failed"}),
-            ("agent_step_limit", {"has_patch": True}),
-            ("max_tokens", {"residual": b"fix", "patch_bytes": 1}),
+            ("timeout", {"agent_seconds": 3}),
+            ("agent_step_limit", {"runner_error": "cleanup failed"}),
+            ("max_tokens", {"judge_error": True}),
         ):
             self.no_submission(reason, **overrides)
             with self.assertRaises(SystemExit):

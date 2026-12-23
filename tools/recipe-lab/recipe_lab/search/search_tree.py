@@ -1773,7 +1773,7 @@ def build(
             sufficient = False
             reason = (inventory.get("validation") or {}).get(
                 "reason"
-            ) or "stateful_tool_turn_hold"
+            ) or "native_replay_required"
         exposure_summary["sufficient"] = sufficient
         exposure_summary["insufficient_reason"] = reason
     else:

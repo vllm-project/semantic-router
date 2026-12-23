@@ -268,22 +268,13 @@ def check_visible(rows, released):
 
 
 def delivery_summary(cases):
-    """Keep diagnostic patch grades separate from the paired delivery objective."""
+    """Summarize verified delivery outcomes, independent of the producing agent."""
     outcomes = list(cases.values())
-    residual = [
-        case
-        for case in outcomes
-        if case.get("grade_status") == "not_run_residual_patch"
-    ]
-    reviewed = [case["posthoc_grade"] for case in residual if "posthoc_grade" in case]
     stops = [case["termination"] for case in outcomes if "grade_status" in case]
     counts = {
         "tasks": len(outcomes),
         "strict_passes": sum(case["correct"] for case in outcomes),
         "budget_stops": sum(reason in AGENT_BUDGET_STOPS for reason in stops),
-        "residual_patches": len(residual),
-        "posthoc_graded": len(reviewed),
-        "posthoc_passes": sum(score["correct"] for score in reviewed),
     }
     agent_stops = len(stops) - counts["budget_stops"]
     if agent_stops:

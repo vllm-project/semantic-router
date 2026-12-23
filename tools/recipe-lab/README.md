@@ -312,48 +312,13 @@ digests. It must cover every proof digest, including the end receipt's
 cause separately from the runner's raw reason. Neither field issues a retry.
 Missing evidence and infrastructure errors invalidate the measurement.
 
-### Archived native receipts
-
-For an AgentBench task that exhausted its step, time or output budget
-or stopped after repeated invalid tool arguments,
-the frozen case may include an `undelivered` map. Pin the
-SHA-256 of each native receipt copied into the episode's `main/` directory:
-`task-result.json` (the original task result), `dsh-run-status.json` and
-`model.patch`. Keep the usual prompt, image, expected criteria, declared
-timeouts, binding and request evidence. Set the normalized result's
-`termination` to the matching `agent_step_limit`, `timeout`, `max_tokens` or
-`validation_error_loop` and retain the measured duration. Omit judge fields
-and the independent grade file.
-The importer requires a failed task, matching native stop evidence,
-matching patch presence, byte count and export status, successful request
-receipts and, for timeout, elapsed time at least the declared agent deadline.
-
-For `validation_error_loop`, also copy and pin `dsh.stdout.log`. Recipe Lab
-supports the single-lead DSH invalid-argument failure. The session, bridge
-failure and final turn error must agree. The log must link tool calls to
-results by ID and show the same tool and argument error at least four times
-in the last eight results. Keep other validation failures in the coverage
-report until their evidence can be verified.
-
-Each stop counts as a strict delivery failure with null test counts. An empty
-patch has `grade_status: not_run_no_submission`. An exported patch has
-`grade_status: not_run_residual_patch` and a `patch_sha256`.
-
-To attach an independent diagnostic grade for an exported patch, pin two
-additional files in the same map. Save the original verifier report as
-`posthoc-report.json`. In `posthoc.json` supply `instance_id`, `patch_sha256`,
-`judge_exit` (zero), `report_sha256` and `score` (the usual `correct` and
-`criteria` against the planned tests). The adapter verifies the native
-verdict and converts its report to that score. Recipe Lab checks the hashes,
-task identity, exit status and complete criteria. Both files are optional
-as a pair. A later grade requires a new frozen packet.
-
-`record` stores that result under `posthoc_grade`. For comparisons with
-undelivered tasks, `compare` reports strict passes, budget stops, residual patches,
-reviewed patches and diagnostic passes for each arm under `delivery`.
-An arm with other verified stops also has an `agent_stops` count.
-Only strict delivery counts toward wins, losses, paired timings and advancement.
-Graded submissions still require the complete independent grade.
+The same result and execution-end contract applies to archived runs.
+Convert client-specific logs in the external adapter before import. The
+reader rejects the experimental `undelivered` map. Re-export the evidence
+without changing the original frozen bundle. A residual patch or a later
+diagnostic grade cannot turn an unsubmitted attempt into a strict pass.
+`compare` reports strict passes, exhausted budgets and other verified
+stops. Graded submissions require the complete independent grade.
 
 `next` exports development attribution with related casebook references and, with
 `--memory selective`, the three-part agent context (ancestor path, Pareto

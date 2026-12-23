@@ -836,9 +836,9 @@ def test_plan_space_attaches_exposure_only_with_the_flag(tmp_path):
     assert exposure["evaluated_requests"] == 2
 
 
-def test_hold_window_cannot_be_pruned_as_zero_exposure(tmp_path):
+def test_retention_cannot_be_pruned_as_zero_exposure(tmp_path):
     doc = fixture()
-    doc["recipes"][0]["decisions"][0]["tool_turn_hold"] = {"steps": 1}
+    doc["recipes"][0]["decisions"][0]["retention"] = {"move": "up"}
     result = annotate(
         doc,
         build_space(doc, **ARGS),
@@ -856,4 +856,4 @@ def test_hold_window_cannot_be_pruned_as_zero_exposure(tmp_path):
         assert entry["partial"] and entry["unreplayable"]
         assert entry["changed_requests"] is None
         assert entry["signature"] is None
-        assert entry["reason"] == "stateful_tool_turn_hold"
+        assert entry["reason"] == "session_retention"

@@ -630,7 +630,7 @@ class AllocatorTest(unittest.TestCase):
 
     def test_window_state_is_reported_as_unknown_and_never_inert(self):
         item = cls("trigger", "window:1:8", 8, ordered=True, exposure=None)
-        item.update(reason="stateful_tool_turn_hold", unknown_routes=2, partial=True)
+        item.update(reason="native_session_policy", unknown_routes=2, partial=True)
         evidence = tree([item])
         evidence["evidence"].update(
             signal_evidence_sha256="a" * 64,

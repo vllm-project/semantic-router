@@ -928,7 +928,7 @@ def annotate(
                 keep_observed_count=action != rule_branch_action.ACTION,
             )
         if stateful or rule_replay.stateful_reason(child, {}):
-            summary["reason"] = native_reason or "stateful_tool_turn_hold"
+            summary["reason"] = native_reason or "native_replay_required"
             summary["unreplayable"] = True
             summary["partial"] = True
             # A partial signature cannot establish equivalent or zero exposure.
@@ -1164,7 +1164,7 @@ def changed_requests(
         _mark_partial(summary, "some requests could not be replayed")
     if stateful or rule_replay.stateful_reason(child, {}):
         summary.update(
-            reason=native_reason or "stateful_tool_turn_hold",
+            reason=native_reason or "native_replay_required",
             unreplayable=True,
             partial=True,
             signature=None,

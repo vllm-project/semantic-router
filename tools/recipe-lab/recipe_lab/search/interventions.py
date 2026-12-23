@@ -1,11 +1,12 @@
 """Observe the first changed delivery on each fixed development stream."""
 
 import json
+import re
 from collections import Counter, defaultdict
 
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.evidence import execution_usage
-from recipe_lab.evidence.signal_evidence import request_key, tool_window
+from recipe_lab.evidence.signal_evidence import request_key
 from recipe_lab.search import prefix_prior, rule_replay
 
 
@@ -14,7 +15,7 @@ def _hash(value):
 
 
 def _streams(cases, scope, rows):
-    """Use committed sequence numbers or the ordered calls of a measured case."""
+    """Use measured call order within each session, never packet order."""
     lookup = {request_key(row): row for row in rows}
     if (
         len(lookup) != len(rows)
@@ -22,34 +23,27 @@ def _streams(cases, scope, rows):
         or set(scope.values()) != cases.keys()
     ):
         return None
-    streams = defaultdict(dict)
+    streams = defaultdict(list)
     by_task = defaultdict(set)
     for key, task in scope.items():
         by_task[task].add(key)
     for task, keys in by_task.items():
         calls = (cases[task].get("usage") or {}).get("calls") or []
         ordered = [call.get("replay_id") for call in calls]
-        if any("tool_window" in lookup[key] for key in keys):
-            for key in keys:
-                trace = tool_window(lookup[key].get("tool_window"))
-                if not trace or not trace["committed"]:
-                    return None
-                stream = streams[task, trace["session"]]
-                if trace["sequence"] in stream:
-                    return None
-                stream[trace["sequence"]] = key
-        elif len(keys) == 1:
-            streams[task, ""][1] = next(iter(keys))
-        elif len(ordered) == len(keys) and set(ordered) == keys:
-            streams[task, ""] = dict(enumerate(ordered, 1))
-        else:
+        if not ordered and len(keys) == 1:
+            ordered = list(keys)
+        if len(ordered) != len(keys) or set(ordered) != keys:
             return None
-    result = {}
-    for stream, positions in sorted(streams.items()):
-        if set(positions) != set(range(1, len(positions) + 1)):
+        sessions = [lookup[key].get("session_sha256", "") for key in ordered]
+        if any(sessions) and not all(sessions):
             return None
-        result[stream] = [lookup[positions[i]] for i in range(1, len(positions) + 1)]
-    return result
+        for key, session in zip(ordered, sessions, strict=True):
+            if not isinstance(session, str) or (
+                session and not re.fullmatch("[a-f0-9]{64}", session)
+            ):
+                return None
+            streams[task, session].append(lookup[key])
+    return dict(sorted(streams.items()))
 
 
 def _calls(cases, scope):

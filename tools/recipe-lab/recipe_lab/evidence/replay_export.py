@@ -59,26 +59,15 @@ def _write_task(row, task, stream, sequence):
     for event, call in zip(dispatch, calls, strict=True):
         key = call["replay_id"]
         check(event["request_id"] == call["request_id"], "mismatched request identity")
-        window = signals[key].get("tool_window")
-        if window:
-            check(window["committed"], "expected committed development tool window")
-            session = window["session"]
-        else:
-            # Official records identify the session directly. Never mix
-            # different tasks or invent one conversation from unrelated calls.
-            conversation = observed[key].get("conversation_id")
-            identity = observed[key].get("session_id") or conversation
-            check(
-                isinstance(identity, str) and identity,
-                "missing development session identity",
-            )
-            session = digest(canonical([task, identity]).encode())
+        session_hash = signals[key].get("session_sha256")
+        check(session_hash, "missing development session identity")
+        session = digest(canonical([task, session_hash]).encode())
+        conversation = observed[key].get("conversation_id")
+        check(
+            conversation is None or isinstance(conversation, str),
+            "invalid conversation identity",
+        )
         sequence[session] += 1
-        if window:
-            check(
-                window["sequence"] == sequence[session],
-                "gap in development tool window",
-            )
         prefix = {
             "split": "dev",
             "request_id": key,
@@ -87,16 +76,13 @@ def _write_task(row, task, stream, sequence):
             "protocol": event.get("protocol", "openai"),
             "request": _body(event, observed[key], row["public_model"]),
         }
-        if not window:
-            # Preserve interleaved conversations in session order. An absent
-            # header lets the Router derive the conversation from its start.
-            prefix["conversation"] = (
-                digest(canonical([task, conversation]).encode())
-                if conversation
-                else None
-            )
-        if window and "request_class_header" in window:
-            prefix["request_class_header"] = window["request_class_header"]
+        # Preserve interleaved conversations in session order. An absent
+        # header lets the Router derive the conversation from its start.
+        prefix["conversation"] = (
+            digest(canonical([task, digest(conversation.encode())]).encode())
+            if conversation
+            else None
+        )
         stream.write(canonical(prefix) + "\n")
     return packet["requests"]
 

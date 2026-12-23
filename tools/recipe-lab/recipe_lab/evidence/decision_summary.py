@@ -5,8 +5,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import (
+    AGENT_BUDGET_STOPS,
     RECEIPT_STOPS,
-    UNDELIVERED_STOPS,
     check,
     component,
     digest,
@@ -50,7 +50,7 @@ def requests_and_terminal(row, task):
         "not_run_no_submission",
         "not_run_residual_patch",
     ):
-        stop_matches = result["termination"] in UNDELIVERED_STOPS
+        stop_matches = result["termination"] in AGENT_BUDGET_STOPS
         if "terminal_class" in outcome:
             end = parse(pinned_episode_file(row, task, "execution-end.json"))
             proof = pinned_episode_file(row, task, "unsubmitted.json")

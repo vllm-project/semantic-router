@@ -83,7 +83,7 @@ def test_reopened_root_only_replays_new_references_and_keeps_confirmed_matches(
     def event(name):
         p = tmp_path / name
         data = {
-            "requests": [{"tool_window": {"committed": True}}] * 4,
+            "requests": [{"ladder_move": "hold"}] * 4,
             "delivery_replay": {
                 "helper_sha256": digest(b"binary"),
                 "public": "auto",

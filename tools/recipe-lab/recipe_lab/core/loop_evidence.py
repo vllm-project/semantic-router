@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 import re
-from collections import Counter, deque
+from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -51,13 +51,8 @@ OUTPUT_LIMIT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 TRUNCATED_FINISH = {"length"}
 FILTERED_FINISH = {"content_filter"}
 AGENT_BUDGET_STOPS = {"agent_step_limit", "timeout", "max_tokens"}
-VALIDATION_STOP = "validation_error_loop"
-UNDELIVERED_STOPS = AGENT_BUDGET_STOPS | {VALIDATION_STOP}
-# Unlike budget stops, interruptions need an independently pinned proof.
-RECEIPT_STOPS = UNDELIVERED_STOPS | {"interrupted", "stopped"}
-# Match AgentBench's DSH bridge tool-result window and repeat limit.
-VALIDATION_WINDOW = 8
-VALIDATION_REPEAT_LIMIT = 4
+# Other non-delivery reasons require a source-bound producer receipt.
+RECEIPT_STOPS = AGENT_BUDGET_STOPS | {"interrupted", "stopped", "validation_error_loop"}
 
 
 def call_evidence(request, reply):
@@ -439,110 +434,6 @@ def _grade_summary(score, expected):
     }
 
 
-def _posthoc_grade(evidence, case, criteria):
-    receipt = json.loads(evidence["posthoc.json"])
-    report = evidence["posthoc-report.json"]
-    check(
-        isinstance(receipt, dict)
-        and receipt.get("instance_id") == case
-        and receipt.get("patch_sha256") == digest(evidence["model.patch"])
-        and type(receipt.get("judge_exit")) is int
-        and receipt["judge_exit"] == 0
-        and report.strip()
-        and receipt.get("report_sha256") == digest(report)
-        and isinstance(receipt.get("score"), dict),
-        f"{case}: invalid posthoc grade evidence",
-    )
-    return _grade_summary(receipt["score"], criteria)
-
-
-def _validation_events(raw, session, expected_tool, error):
-    """Match the DSH bridge's four identical errors within eight tool results."""
-    pending = {}
-    seen = set()
-    recent = deque(maxlen=VALIDATION_WINDOW)
-    started = False
-    terminal = None
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
-        event = json.loads(line)
-        check(isinstance(event, dict), "invalid DSH event")
-        kind = event["type"]
-        if not started:
-            check(
-                kind == "session" and event.get("sessionId") == session,
-                "wrong DSH session",
-            )
-            started = True
-            continue
-        check(kind != "session", "multiple DSH sessions")
-        if kind == "tool_call":
-            key = event.get("callId")
-            check(
-                isinstance(key, str) and key and key not in seen,
-                "missing or duplicate tool call ID",
-            )
-            seen.add(key)
-            pending[key] = event["tool"]
-            terminal = None
-        elif kind == "tool_result":
-            tool = pending.pop(event.get("callId"), None)
-            check(tool, "unpaired tool result")
-            matches = (
-                tool == expected_tool
-                and event.get("status") == "error"
-                and event.get("result") == "Error: " + error
-            )
-            recent.append(matches)
-            terminal = None
-        elif kind == "status" and event.get("phase") == "turn_end":
-            terminal = event.get("reason")
-    check(
-        not pending and sum(recent) >= VALIDATION_REPEAT_LIMIT,
-        "validation stop lacks repeated matching DSH errors",
-    )
-    return terminal
-
-
-def _validation_loop(task, status, raw):
-    """Require a single lead agent and matching native and terminal failures."""
-    failure = status.get("failure")
-    topology = task.get("topology")
-    check(
-        isinstance(failure, dict) and isinstance(topology, dict),
-        "missing DSH failure or topology",
-    )
-    session = failure.get("session_id")
-    check(
-        type(status.get("exit_code")) is int
-        and status["exit_code"] == 1
-        and failure.get("reason") == VALIDATION_STOP
-        and isinstance(session, str)
-        and session
-        and topology.get("agent_ids") == [session]
-        and topology.get("agent_roles") == {session: "lead"}
-        and isinstance(task.get("session_id"), str)
-        and task["session_id"]
-        and topology.get("session_id") == task["session_id"],
-        "validation stop lacks a matching DSH failure",
-    )
-    message = failure.get("message")
-    check(isinstance(message, str), "missing validation failure message")
-    match = re.fullmatch(
-        r"Repeated invalid tool call ([^:]+): (invalid arguments: .+)", message
-    )
-    check(match, "unsupported validation failure")
-    terminal = _validation_events(raw, session, *match.groups())
-    check(
-        isinstance(terminal, dict)
-        and terminal.get("kind") == "error"
-        and isinstance(terminal.get("error"), dict)
-        and terminal["error"].get("message") == message,
-        "validation stop lacks matching terminal event",
-    )
-
-
 def _stop_proof(files, folder, result, end, result_hash):
     """Verify the producer's terminal observation without interpreting tool logs."""
     receipt = folder / "unsubmitted.json"
@@ -596,8 +487,12 @@ def _stop_proof(files, folder, result, end, result_hash):
     return kind
 
 
-def delivery_outcome(files, folder, result, spec, *, legacy=False):
+def delivery_outcome(files, folder, result, spec):
     """A completed grade and an audited stop are mutually exclusive."""
+    check(
+        "undelivered" not in spec,
+        "use result and execution-end receipts for non-delivery",
+    )
     path = folder / "execution-end.json"
     end = files.json(path) if path.exists() else {}
     result_hash = files.refs[str((folder / "result.json").resolve())]
@@ -619,10 +514,6 @@ def delivery_outcome(files, folder, result, spec, *, legacy=False):
     has_proof = (
         "unsubmitted_proof_sha256" in end or (folder / "unsubmitted.json").exists()
     )
-    if legacy:
-        check(not has_proof, "ambiguous non-delivery proof formats")
-        submission_receipt(flags, {"submitted": False}, False)
-        return None  # The legacy adapter checks its original pinned artifacts.
     if flags.get("submitted") is not False:
         check(not has_proof, "conflicting non-delivery proof on a graded task")
         return None  # An independently verified grade is still required.
@@ -673,70 +564,7 @@ def _check_ungraded(folder, spec, result):
     )
 
 
-def _undelivered(files, folder, case, spec, result):
-    """Count an evidenced AgentBench stop without inventing a grade."""
-    reason = result["termination"]
-    check(reason in UNDELIVERED_STOPS, "unsupported delivery failure")
-    _check_ungraded(folder, spec, result)
-    criteria = spec["expected_criteria"]
-    pins = spec["undelivered"]
-    required = {"task-result.json", "dsh-run-status.json", "model.patch"}
-    if reason == VALIDATION_STOP:
-        required.add("dsh.stdout.log")
-    diagnostic = {"posthoc.json", "posthoc-report.json"}
-    present = {name for name in diagnostic if (folder / name).exists()}
-    check(
-        (not present or present == diagnostic) and set(pins) == required | present,
-        f"{case}: incomplete or unpinned stop evidence",
-    )
-    evidence = {}
-    for name in sorted(pins):
-        raw = files.read(folder / name)
-        check(
-            digest(raw) == pins[name],
-            f"{case}: unsubmitted task evidence mismatch for {name}",
-        )
-        evidence[name] = raw
-    task = json.loads(evidence["task-result.json"])
-    status = json.loads(evidence["dsh-run-status.json"])
-    patch = evidence["model.patch"]
-    check(
-        task.get("instance_id") == case
-        and task.get("outcome") == "failed"
-        and task.get("termination_reason") == status.get("termination_reason") == reason
-        and is_number(task.get("duration_seconds"))
-        and task["duration_seconds"] == result["agent_seconds"]
-        and not task.get("error")
-        and not status.get("error")
-        and status.get("timed_out") is (reason == "timeout")
-        and status.get("patch") == ("exported" if patch else "no_changes")
-        and task.get("has_patch") is bool(patch)
-        and type(task.get("patch_bytes")) is int
-        and task["patch_bytes"] == len(patch)
-        and (patch or not present),
-        f"{case}: missing or conflicting stop evidence",
-    )
-    if reason == VALIDATION_STOP:
-        _validation_loop(task, status, evidence["dsh.stdout.log"])
-    outcome = _unsubmitted()
-    if patch:
-        outcome.update(
-            grade_status="not_run_residual_patch", patch_sha256=digest(patch)
-        )
-    if present:
-        outcome["posthoc_grade"] = _posthoc_grade(evidence, case, criteria)
-    return outcome
-
-
-def _episode_grade(files, folder, case, spec, result, protocol):
-    if "undelivered" in spec:
-        check(
-            protocol["framework"] == "agentbench"
-            and isinstance(spec["undelivered"], dict),
-            f"{case}: unsubmitted task needs AgentBench evidence",
-        )
-        delivery_outcome(files, folder, result, spec, legacy=True)
-        return _undelivered(files, folder, case, spec, result)
+def _episode_grade(files, folder, spec, result):
     stop = delivery_outcome(files, folder, result, spec)
     if stop is not None:
         return stop
@@ -842,14 +670,15 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
         public,
         cards,
         strong,
-        require_complete="undelivered" in spec,
+        require_complete=result.get("submitted") is False
+        and result["termination"] in AGENT_BUDGET_STOPS,
     )
     return dict(
         active_sha256=active,
         controls=controls,
         seconds=result["agent_seconds"],
         termination=result["termination"],
-        **_episode_grade(files, folder, name, spec, result, protocol),
+        **_episode_grade(files, folder, spec, result),
         **analysis,
     )
 

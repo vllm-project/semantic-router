@@ -542,20 +542,7 @@ def with_bodies(events, rows):
                 "messages": [{"role": "user", "content": "private payload"}],
             }
         )
-        window = {
-            "version": 1,
-            "committed": True,
-            "session": "a" * 64,
-            "turn": 1,
-            "active": False,
-            "sequence": n + 1,
-            "action": "evaluate",
-            "step": 0,
-            "limit": 0,
-        }
-        if n:
-            window["request_class_header"] = "compaction"
-        row["route_diagnostics"] = {"tool_window": window}
+        row["session_id"] = "session-private"
         events[2 * n]["body_sha256_sent"] = digest(body.encode())
         if n:
             events[2 * n]["request_body"] = body
@@ -585,7 +572,11 @@ def test_replay_export_binds_bodies_without_disclosing_them_in_the_ledger(tmp_pa
     assert "private payload" not in json.dumps([packet, row])
     prefixes = list(map(json.loads, (out / "prefixes.jsonl").read_bytes().splitlines()))
     assert [p["request_id"] for p in prefixes] == ["s1", "s2"]
-    assert prefixes[1]["request_class_header"] == "compaction"
+    assert (
+        prefixes[1]["sequence"] == 2
+        and prefixes[1]["session"] == prefixes[0]["session"]
+    )
+    assert "session-private" not in json.dumps([prefixes, packet])
     assert "private payload" in json.dumps(prefixes)
     assert "request_class_header" not in prefixes[0]
     with pytest.raises(ValueError, match="fresh"):
@@ -600,8 +591,8 @@ def test_replay_export_binds_bodies_without_disclosing_them_in_the_ledger(tmp_pa
         lambda e, r: e[2].pop("request_body"),
         lambda e, r: e[2].update(body_sha256_sent="e" * 64),
         lambda e, r: r[0].update(request_body_truncated=True),
-        lambda e, r: r[0]["route_diagnostics"]["tool_window"].update(sequence=10),
-        lambda e, r: r[0]["route_diagnostics"]["tool_window"].update(committed=False),
+        lambda e, r: r[0].pop("session_id"),
+        lambda e, r: r[0].update(conversation_id=42),
     ],
 )
 def test_no_partial_export_for_irrecoverable_history(tmp_path, mutate):
@@ -620,7 +611,6 @@ def test_replay_export_preserves_optional_conversation_in_session_order(tmp_path
     def change(events, rows):
         with_bodies(events, rows)
         for item in rows:
-            item.pop("route_diagnostics")
             item["session_id"] = "private-session"
             if item["id"] == "s2":
                 item["conversation_id"] = "private-subthread"
