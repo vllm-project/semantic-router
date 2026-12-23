@@ -49,6 +49,22 @@ class ChartCRDTest(unittest.TestCase):
         files = [yaml.safe_load(content) for content in crd_files(CHART_CRDS).values()]
         self.assertCountEqual(shown, files)
 
+    def test_make_upgrade_applies_crds_before_helm_upgrade(self):
+        result = subprocess.run(
+            ["make", "-n", "helm-upgrade-version", "CHART_VERSION=1.2.3"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            raise AssertionError(result.stderr)
+        lines = result.stdout.splitlines()
+        apply = next(i for i, line in enumerate(lines) if "helm show crds" in line)
+        upgrade = next(i for i, line in enumerate(lines) if "helm upgrade" in line)
+        self.assertLess(apply, upgrade)
+        self.assertIn('--version "1.2.3"', lines[apply])
+
 
 if __name__ == "__main__":
     unittest.main()

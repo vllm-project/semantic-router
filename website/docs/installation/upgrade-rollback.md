@@ -101,8 +101,8 @@ Helm installs the chart's `crds/` directory only on the first install and
 never on `helm upgrade` or `helm rollback`. Without the CRD step above, the
 upgraded Router runs against the old IntelligentPool and IntelligentRoute
 schema: the API server drops or rejects fields and plugin types that the old
-schema does not know. Run the `helm show crds` step on every upgrade, also
-before `make helm-upgrade-version`, which does not apply them. When you upgrade
+schema does not know. Run the `helm show crds` step on every upgrade.
+`make helm-upgrade-version` runs it before the upgrade. When you upgrade
 to the chart in a source checkout instead, apply that chart's CRDs:
 
 ```bash
