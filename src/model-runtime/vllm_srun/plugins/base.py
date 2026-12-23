@@ -1067,11 +1067,17 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     idle, instead of handing each batch to the CPU device thread, which saves a
     thread wake-up each way. On any other device each batch still runs through
     the accelerator's ``execute`` (a GPU's device lock).
+
+    ``reads_assets`` says ``plan_surface`` reads a decisions request's
+    ``assets`` as the client sent them, with its own asset types, members and
+    limits: the runtime then leaves them unchecked (``assets.prepare`` reads
+    image assets only).
     """
 
     info: ModelInfo
     engine_model: EngineModel
     device_thread: ClassVar[bool] = True
+    reads_assets: ClassVar[bool] = False
     shared_context_default: ClassVar[bool] = False
     merges_shared_batches: ClassVar[bool] = False
     splits_forwards: ClassVar[bool] = False

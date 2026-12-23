@@ -401,7 +401,7 @@ A served model batches and computes as its engine arguments say (`EngineArgs`,
 | `batch_window_ms` | 2.0 | How long the scheduler collects requests after the first, before it plans the queue |
 | `layer_yield_tokens` | 0 (off) | A batch of more tokens than this pauses between its backbone layers and runs the waiting batches expected to finish before it (`scheduler/yielding.py`) |
 | `dtype` | `auto` | The precision the backbone computes in; `auto` is the one the model was published in, except Decision 3.0's FP32 on CPUs without their own BF16 references |
-| `enable_shared_context` | the family's | Shared-context trees for multi-question decision requests; on by default only where the family's records show no accuracy loss (Decision 2.0, and state-once Decision 3.0 packages, whose requests always branch from their state: there it only decides whether whole requests share forwards) |
+| `enable_shared_context` | the family's | Shared-context trees for multi-question decision requests; on by default only where the family's records show no accuracy loss (Decision 2.0, and state-once Decision 3.0 and MOBIUS-1 packages, whose requests always branch from their state: there it only decides whether whole requests share forwards) |
 
 Limits left unset take the device's memory class (`scheduler/calibration.py`:
 32,768 tokens and 256 rows at 160 GB and more, 16,384 / 128 from 64 GB,
@@ -737,6 +737,7 @@ Before any model code runs, the family verifies the package:
 | `vela3` | `vllm-sr/vela3-fast` | `7cbefd4b` |
 | `vela3_pico` | `vllm-sr/vela3.1-pico-{380m, 150m}` | 380m `a79cbf66`, 150m `dad77ad7` (the `v1.0` tags; [record](records/vela31-pico-parity.md)) |
 | `multimodal_embedding` | `vllm-sr/Vela-1.0-Omni-{Nano, Mini}` | Nano `2ff2d663`, Mini `801bae3a` (the published weights, section 8.5) |
+| `mobius` | `vllm-sr/mobius-1`, `vllm-sr/mobius-1-FP8` | BF16 `ffa05942`, FP8 `7df02305` ([record](records/rocm-mobius-1-parity.md)) |
 
 Each family names its table (`ModelFamily.builtin_table`); the built-in
 families keep theirs in `registry/tables/<family>.py`, with the full

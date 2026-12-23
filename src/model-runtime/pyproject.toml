@@ -56,6 +56,8 @@ multimodal = [
   "pillow>=10.4",
   # Videos decode with OpenCV's FFmpeg, as the Decision 3.0 runtime decodes them.
   "opencv-python-headless>=5.0.0.93,<5.1",
+  # The mobius family renders PDF pages and reads their text with the pdfium its release pins.
+  "pypdfium2==5.16.0",
 ]
 
 [project.scripts]
@@ -65,6 +67,7 @@ vllm-srun = "vllm_srun.cli:main"
 decision1 = "vllm_srun.families.decision1.family:Decision1Family"
 decision2 = "vllm_srun.families.decision2.family:Decision2Family"
 decision3 = "vllm_srun.families.decision3.family:Decision3Family"
+mobius = "vllm_srun.families.mobius.family:MobiusFamily"
 multimodal_embedding = "vllm_srun.families.multimodal_embedding.family:MultimodalEmbeddingFamily"
 task_heads = "vllm_srun.families.task_heads.family:TaskHeadsFamily"
 vela2 = "vllm_srun.families.vela2.family:Vela2Family"
@@ -120,6 +123,18 @@ files = [
 strict = true
 follow_imports = "silent"
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The release's extension decoders, vendored byte for byte: read for types, not reported.
+module = [
+  "vllm_srun.families.mobius.mobius_values",
+  "vllm_srun.families.mobius.mobius_ext_spandecode",
+  "vllm_srun.families.mobius.mobius_ext_release",
+  "vllm_srun.families.mobius.mobius_boxes",
+  "vllm_srun.families.mobius.mobius_ordinal",
+  "vllm_srun.families.mobius.mobius_box_release",
+]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

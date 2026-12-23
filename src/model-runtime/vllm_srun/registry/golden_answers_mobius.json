@@ -1,0 +1,80 @@
+{
+ "vllm-sr/mobius-1": {
+  "answers": {
+   "rocm:gfx942": {
+    "difficulty": {
+     "confidence": 0.6227964535355568,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.1644260436296463,
+      "1": 0.7485309839248657,
+      "2": 0.08704298734664917
+     },
+     "score": 0.9226169586181641,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9903191699151717,
+     "probabilities": {
+      "code": 0.9935461132767811,
+      "math": 0.0037185794141943217,
+      "other": 0.002735307309024579
+     },
+     "type": "choice"
+    },
+    "reasoning": {
+     "noul": 0.5819838279808784,
+     "type": "noul"
+    }
+   }
+  },
+  "revision": "ffa059427b0429af393bdd7aeee318f9cd5fe792",
+  "torch": {
+   "rocm:gfx942": "2.13.0+git733fca1"
+  }
+ },
+ "vllm-sr/mobius-1-FP8": {
+  "answers": {
+   "rocm:gfx942": {
+    "difficulty": {
+     "confidence": 0.6357988640666008,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.1550743132829666,
+      "1": 0.7571992874145508,
+      "2": 0.08772644400596619
+     },
+     "score": 0.9326521754264832,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9904452946599358,
+     "probabilities": {
+      "code": 0.9936301964399572,
+      "math": 0.0036097354230317123,
+      "other": 0.002760068137011028
+     },
+     "type": "choice"
+    },
+    "reasoning": {
+     "noul": 0.5819546352376691,
+     "type": "noul"
+    }
+   }
+  },
+  "revision": "7df023054fe346833dfdc1e23a40281e712a69dc",
+  "torch": {
+   "rocm:gfx942": "2.13.0+git733fca1"
+  }
+ }
+}
