@@ -39,7 +39,6 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
   useCopy,
 } from '../ui'
 import ConfigPageResolutionFlow from './ConfigPageResolutionFlow'
@@ -225,8 +224,7 @@ export default function ConfigPageEntrypointSheet({
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuItem
                 onSelect={() => {
-                  copy(name)
-                  toast.success('Model name copied')
+                  void copy(name, { success: 'Model name copied' })
                 }}
               >
                 <Copy />

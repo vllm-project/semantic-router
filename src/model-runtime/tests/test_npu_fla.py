@@ -38,7 +38,12 @@ def fake_flash_gated_delta_rule(query, key, value, g=None, beta=None, scale=None
     return output, state
 
 
-MEASURED_DEVICES = ("Ascend950DT_9572", "Ascend910B1", "Ascend910_9362")
+MEASURED_DEVICES = (
+    "Ascend950DT_9572",
+    "Ascend910B1",
+    "Ascend910B2",
+    "Ascend910_9362",
+)
 
 
 @pytest.fixture
@@ -97,14 +102,14 @@ def test_chunk_selects_under_consent(fake_wrapper, monkeypatch, name):
 
 
 @pytest.mark.parametrize(
-    "name", ["Ascend910B2", "Ascend910_9999", "Ascend910", "AscendNPU"]
+    "name", ["Ascend910B4", "Ascend910_9999", "Ascend910", "AscendNPU"]
 )
 def test_chunk_stays_reference_on_unmeasured_socs(fake_wrapper, monkeypatch, name):
     """Only the SoCs with a record register it: sibling and unrecorded variants never do.
 
-    ``Ascend910B2`` shares the ``Ascend910B`` family prefix with the measured
-    ``Ascend910B1``; ``Ascend910_9999`` shares the 910B3-class shape with
-    ``Ascend910_9362`` without a record.
+    ``Ascend910B4`` shares the ``Ascend910B`` family prefix with the measured
+    ``Ascend910B1`` and ``Ascend910B2``; ``Ascend910_9999`` shares the 910B3-class
+    shape with ``Ascend910_9362`` without a record.
     """
     monkeypatch.setenv("FLA_NPU_APPROXIMATE", "1")
     accelerator = NPUAccelerator()

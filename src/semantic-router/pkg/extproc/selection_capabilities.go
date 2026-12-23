@@ -154,6 +154,9 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		// auto routing does too when it is the only reason no candidate qualified.
 		if onlyUnsupported && unsupported != nil {
 			if refusal := r.hostedToolRouteRefusal(ctx, request, input.DecisionName, considered); refusal != nil {
+				if executors := r.hostedToolExecutorRefs(ctx, request, requirements); len(executors) > 0 {
+					return hostedToolExecutorSelection(ctx, input, executors, request), nil
+				}
 				return nil, refusal
 			}
 			return nil, unsupported

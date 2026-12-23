@@ -129,6 +129,36 @@ def test_runtime_example_retains_automatic_model_for_default_routing(capsys):
     assert '"model": "vllm-sr/auto"' in capsys.readouterr().out
 
 
+def test_runtime_example_matches_what_its_listener_serves(capsys):
+    runtime_lifecycle._print_curl_example(
+        [
+            {"name": "messages", "port": 8800, "apis": {"messages": {}}},
+            {
+                "name": "secure",
+                "port": 8899,
+                "tls": {"cert_file": "c.pem", "key_file": "k.pem"},
+                "apis": {"openai": {}},
+                "api_keys": ["secret-do-not-print"],
+            },
+        ],
+        resolve_runtime_stack(),
+    )
+    output = capsys.readouterr().out
+    assert "curl -v https://localhost:8899/v1/chat/completions" in output
+    assert "Set VLLM_SR_API_KEY to a key permitted by this listener." in output
+    assert '-H "Authorization: Bearer $VLLM_SR_API_KEY"' in output
+    assert "8800" not in output and "secret-do-not-print" not in output
+
+
+def test_runtime_example_is_left_out_when_no_listener_serves_chat(capsys):
+    runtime_lifecycle._print_curl_example(
+        [{"port": 8899, "apis": {"messages": {}, "responses": {}}}],
+        resolve_runtime_stack(),
+    )
+    output = capsys.readouterr().out
+    assert "Try it" not in output and "curl" not in output
+
+
 @pytest.mark.parametrize("quiet_engine", [False, True])
 @pytest.mark.parametrize("dashboard_disabled", [False, True])
 @pytest.mark.parametrize("port_offset", [0, 200])

@@ -66,7 +66,7 @@ func completionAlertThreshold(t *testing.T, rules string) float64 {
 	}
 	value := strings.TrimSpace(expression[1])
 	if strings.HasPrefix(value, "{{") {
-		match := regexp.MustCompile(`"completionLatencyP95Seconds" \| default ([0-9.]+)`).FindStringSubmatch(value)
+		match := regexp.MustCompile(`"completionLatencyP95Seconds" "default" ([0-9.]+)`).FindStringSubmatch(value)
 		if len(match) != 2 {
 			t.Fatal("completion latency alert has no explicit default threshold")
 		}

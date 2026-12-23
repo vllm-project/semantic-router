@@ -565,8 +565,9 @@ def _static_regions(l2norm_fwd: Any) -> Any:
 
     FLA's gate cumulative sum and intra-chunk solve treat every chunk alone, so
     they run once over both regions' chunks (the layout's combined offsets and
-    chunk index); the recurrence runs per region, the second from the first's
-    final states of each segment's ``owner``, and the output per region. Every
+    chunk index). The query and key L2 norms run per region, since FLA tunes
+    them per row count; so do the recurrence, the second region's from the
+    first's final states of each segment's ``owner``, and the output. Every
     chunk computes what the region's own call computes. None where this FLA's
     forward has other stages.
     """
@@ -592,8 +593,11 @@ def _static_regions(l2norm_fwd: Any) -> Any:
         return None
 
     def regions(query, key, value, g, beta, split, combined, first, second, owner):
-        q, _ = l2norm_fwd(query.contiguous())
-        k, _ = l2norm_fwd(key.contiguous())
+        # FLA's l2norm autotunes per bucket of its row count, so one call over both
+        # regions can take another configuration, and summation order, than either.
+        halves = (slice(0, split), slice(split, None))
+        q = torch.cat([l2norm_fwd(query[:, r].contiguous())[0] for r in halves], 1)
+        k = torch.cat([l2norm_fwd(key[:, r].contiguous())[0] for r in halves], 1)
         v = value.contiguous()
         g = cumsum(
             g.contiguous(), chunk_size=CHUNK, scale=fla_chunk.RCP_LN2,
