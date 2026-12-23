@@ -338,6 +338,10 @@ def test_controls_preserve_false_and_effort_levels(
         ),
         (condition_pair(session_mode="session_aware"), "must share session_mode"),
         (condition_pair("NR", kind="mom", config_hash="a" * 64), "duplicate"),
+        (
+            {"targets": [{**template()["targets"][0], "base_url": None}]},
+            "base_url",
+        ),
     ],
 )
 def test_invalid_compiler_controls_fail_before_source_or_runtime(
@@ -408,6 +412,14 @@ def test_target_kind_and_config_hash_do_not_split_an_endpoint_and_model(
 ) -> None:
     first, second = _template(condition_pair(mode, kind="mom", config_hash="a" * 64))
     assert first["group"] == second["group"]
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:1/v1/", "http://127.0.0.1:1/v1//"])
+def test_a_trailing_slash_does_not_make_another_endpoint(url: str) -> None:
+    first, second = _template(condition_pair("NR_REASONING", base_url=url))
+    assert first["group"] == second["group"]
+    with pytest.raises(ValueError, match="duplicate"):
+        _template(condition_pair("NR", base_url=url))
 
 
 @pytest.mark.parametrize("seed", [True, -1, 2**32])

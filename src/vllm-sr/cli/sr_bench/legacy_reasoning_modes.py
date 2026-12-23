@@ -23,6 +23,7 @@ from .legacy_reasoning import (
     inspect_runtime,
     worker_request,
 )
+from .transport import chat_endpoint
 
 FIELD: str = "legacy_reasoning_conditions"
 PROTOCOL: str = "bench-reasoning-conditions-v1"
@@ -104,8 +105,11 @@ def _without_controls(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _group(target: dict[str, Any]) -> str:
-    """One endpoint and model is one group, whatever the target kind or config hash."""
-    return digest({key: target.get(key) for key in ("model", "base_url")})
+    """One endpoint and model is one group, whatever the target kind or URL spelling."""
+    base_url = target.get("base_url")
+    # Plan validation, which runs later, rejects a missing or malformed URL.
+    endpoint = chat_endpoint(base_url) if isinstance(base_url, str) else base_url
+    return digest({"endpoint": endpoint, "model": target.get("model")})
 
 
 def _execution_settings(target: dict[str, Any]) -> dict[str, Any]:

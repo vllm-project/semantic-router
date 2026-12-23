@@ -86,6 +86,7 @@ class ConditionTarget(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(body)
+        self.server.request_paths.append(self.path)
         self.server.request_headers.append(
             {key.lower(): value for key, value in self.headers.items()}
         )
@@ -165,6 +166,7 @@ class ConditionTarget(BaseHTTPRequestHandler):
 def target() -> Any:
     server = ThreadingHTTPServer(("127.0.0.1", 0), ConditionTarget)
     server.requests = []
+    server.request_paths = []
     server.request_headers = []
     server.answer = "Answer: A"
     server.fail = False
@@ -971,6 +973,24 @@ def test_one_endpoint_and_model_is_one_comparison_across_target_kinds(
     store = Store(tmp_path)
     run = _run(compiled, store)
     assert run["status"] == "completed", store.results(run["id"])
+    deltas = make_report(store, run["id"])[FIELD]["plain_quality_deltas"]
+    assert [row["target_id"] for row in deltas] == ["condition-1"]
+
+
+def test_a_trailing_slash_keeps_one_comparison_on_one_chat_endpoint(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    source = template(target, ("NR", "NR_REASONING"))
+    source["targets"][1]["base_url"] += "/"
+    compiled = export_manifest(
+        manifest=source, dataset="mmlu", source_bundle=bundle, samples_per_category=1
+    )
+    conditions = compiled[FIELD]["conditions"]
+    assert conditions[0]["group"] == conditions[1]["group"]
+    store = Store(tmp_path)
+    run = _run(compiled, store)
+    assert run["status"] == "completed", store.results(run["id"])
+    assert set(target.request_paths) == {"/v1/chat/completions"}
     deltas = make_report(store, run["id"])[FIELD]["plain_quality_deltas"]
     assert [row["target_id"] for row in deltas] == ["condition-1"]
 
