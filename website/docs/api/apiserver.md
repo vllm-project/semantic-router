@@ -343,6 +343,13 @@ Recipe operations use the same canonical document:
 | `PUT` | `/api/v1/config/recipes/{name}` | Create or replace one recipe |
 | `DELETE` | `/api/v1/config/recipes/{name}` | Delete an unreferenced named recipe |
 
+A recipe `PUT` with `entrypoints` changes only the public names of the recipe's
+entrypoint. The mapping keeps its other fields: `api`, `client_auth`,
+`review_model`, `memory_model`, `allow_lossy_translation` and
+`reasoning_effort_policy`. Sending the names the recipe already has changes no
+mapping. A recipe with several mappings whose fields differ cannot be renamed
+this way (`400 INVALID_RECIPE`); change those mappings through `/api/v1/config`.
+
 Every config mutation, including rollback and Recipe `PUT`/`DELETE`, requires
 the exact current `ETag` in `If-Match`. The Router does not accept unguarded
 writes. A mutation response and `GET /api/v1/config/hash` use the same explicit
