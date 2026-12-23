@@ -56,12 +56,22 @@ type Decision struct {
 	Adaptations        DecisionAdaptationsConfig  `yaml:"adaptations,omitempty"`
 	Reliability        *DecisionReliability       `yaml:"reliability,omitempty" json:"reliability,omitempty"`
 	Fallback           *fallback.FallbackOverride `yaml:"fallback,omitempty" json:"fallback,omitempty"`
+	// HostedToolExecutors replaces its recipe's, or global.router's,
+	// hosted_tool_executors for the decision. Unset, those apply; an empty
+	// list names no executor.
+	HostedToolExecutors *[]string `yaml:"hosted_tool_executors,omitempty" json:"hosted_tool_executors,omitempty"`
+	// OnRefusal replaces its recipe's on_refusal for the decision: pass or
+	// switch_vendor (OnRefusalOf).
+	OnRefusal string `yaml:"on_refusal,omitempty" json:"on_refusal,omitempty" jsonschema:"enum=pass,enum=switch_vendor"`
 	// Plugins are the decision's effective plugins: its own layered over its
 	// recipe's and global.plugins (DeclaredPlugins are its own).
 	Plugins             []DecisionPlugin           `yaml:"plugins,omitempty"`
 	CandidateIterations []CandidateIterationConfig `yaml:"candidateIterations,omitempty"`
 	// Retention says what the Router keeps of the decision's answers.
 	Retention *DecisionRetention `yaml:"retention,omitempty" json:"retention,omitempty"`
+	// SessionPolicy overrides protection's session policy for the
+	// instructions the decision matches.
+	SessionPolicy *DecisionSessionPolicy `yaml:"session_policy,omitempty" json:"session_policy,omitempty"`
 	// Output says which media the decision's answers carry; OutputContract
 	// and OutputContractSpec shape the text of an answer.
 	Output *DecisionOutput `yaml:"output,omitempty" json:"output,omitempty"`
@@ -83,11 +93,12 @@ type Decision struct {
 //
 // Runtime consumes Drop (response-cache, memory, and Responses-object write
 // suppression), TTLTurns (per-entry cache TTL bound), KeepCurrentModel
-// (protection keeps the model its key holds, under either scope, when that
-// model is a candidate), and Move (the decision routes to the rung of its
-// modelRefs ladder above, below or at the model protection holds). Drop does
-// not delete existing objects or disable explicit history reads, telemetry,
-// or backend-side persistence. PreferPrefixRetention is only reported; its
+// (protection keeps the model its key holds, at the reasoning setting it
+// holds, under either scope, when that model is a candidate), and Move (the
+// decision routes to the step of its modelRefs ladder above, below or at the
+// step protection holds, or to the next model). Drop does not delete
+// existing objects or disable explicit history reads, telemetry, or
+// backend-side persistence. PreferPrefixRetention is only reported; its
 // session-aware scoring bias and KV-cache eviction integration are follow-up
 // work. All set fields are also observed via log + trace attributes and
 // reported in the retention member of x-vsr-trace (issues #1747, #2009).
@@ -96,14 +107,65 @@ type DecisionRetention struct {
 	TTLTurns              *int   `yaml:"ttl_turns,omitempty" json:"ttl_turns,omitempty"`
 	KeepCurrentModel      *bool  `yaml:"keep_current_model,omitempty" json:"keep_current_model,omitempty"`
 	PreferPrefixRetention *bool  `yaml:"prefer_prefix_retention,omitempty" json:"prefer_prefix_retention,omitempty"`
-	Move                  string `yaml:"move,omitempty" json:"move,omitempty" jsonschema:"enum=up,enum=down,enum=keep"`
+	Move                  string `yaml:"move,omitempty" json:"move,omitempty" jsonschema:"enum=up,enum=down,enum=keep,enum=next_model"`
 }
 
-// The moves of retention.move along a decision's ladder (ModelRef.Rung).
+// DecisionSessionPolicy is a decision's override of the session policy.
+type DecisionSessionPolicy struct {
+	// ValueUSD is what an instruction the decision matches is worth when it
+	// is solved first time; without it the policy's value_usd applies.
+	ValueUSD *float64 `yaml:"value_usd,omitempty" json:"value_usd,omitempty" jsonschema:"minimum=0"`
+	// FreshGate turns the session policy's fresh gate on for the decision.
+	FreshGate *DecisionFreshGate `yaml:"fresh_gate,omitempty" json:"fresh_gate,omitempty"`
+	// Mode is the session policy's mode for the instructions the decision
+	// matches, observe or apply; without it the policy's mode applies.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty" jsonschema:"enum=observe,enum=apply"`
+}
+
+// SessionPolicyModeOf is the session policy's mode for the instructions a
+// decision matches: its own, else the policy's.
+func SessionPolicyModeOf(decision *Decision, policy SessionPolicy) string {
+	if decision != nil && decision.SessionPolicy != nil && decision.SessionPolicy.Mode != "" {
+		return decision.SessionPolicy.Mode
+	}
+	return policy.Mode
+}
+
+// DecisionFreshGate is the fresh gate on a decision: a new task the gate
+// passes starts on Model, every other new task the decision matches on
+// Otherwise, and a move up from Model goes to Otherwise. Both are models of
+// the decision's ladder. Observe records what the gate would do; apply
+// routes by it.
+type DecisionFreshGate struct {
+	Mode      string `yaml:"mode" json:"mode" jsonschema:"enum=observe,enum=apply"`
+	Model     string `yaml:"model" json:"model"`
+	Otherwise string `yaml:"otherwise" json:"otherwise"`
+}
+
+// The fresh gate's modes.
 const (
-	RetentionMoveUp   = "up"
-	RetentionMoveDown = "down"
-	RetentionMoveKeep = "keep"
+	FreshGateModeObserve = "observe"
+	FreshGateModeApply   = "apply"
+)
+
+// FreshGateOf is the fresh gate a decision turns on, nil without one.
+func FreshGateOf(decision *Decision) *DecisionFreshGate {
+	if decision == nil || decision.SessionPolicy == nil {
+		return nil
+	}
+	return decision.SessionPolicy.FreshGate
+}
+
+// The moves of retention.move along a decision's ladder (ModelRef.Rung),
+// whose steps are a model at a reasoning setting: up and down to the next
+// step, which raises or lowers the effort on the same model before it
+// changes model, keep to stay on the held step, and next_model to the
+// nearest rung above with another model, or, at the top, below.
+const (
+	RetentionMoveUp        = "up"
+	RetentionMoveDown      = "down"
+	RetentionMoveKeep      = "keep"
+	RetentionMoveNextModel = "next_model"
 )
 
 // Moves reports whether the decision moves along its ladder.

@@ -80,7 +80,7 @@ func TestStatusCollectorsRequireRoutingReadiness(t *testing.T) {
 						status = collectManagedStackStatus(context.Background(), runtimePath, StackState{}, server.URL+test.suffix, server.URL, provider)
 					} else {
 						var observed bool
-						status, observed = collectDirectStatus(context.Background(), runtimePath, server.URL+test.suffix, server.URL, provider)
+						status, observed = collectDirectStatus(context.Background(), runtimePath, server.URL+test.suffix, server.URL, routingTarget{}, provider)
 						if !observed {
 							t.Fatal("live Router process was not observed")
 						}

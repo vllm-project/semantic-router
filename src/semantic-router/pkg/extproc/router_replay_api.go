@@ -24,8 +24,8 @@ const (
 
 // routerReplayHarnesses are the values a harness filter lists.
 var routerReplayHarnesses = []string{
-	store.HarnessClaudeCode, store.HarnessCodex, store.HarnessOpenCode, store.HarnessDeepSeekHarness,
-	store.HarnessCursor, store.HarnessOpenClaw, store.HarnessAPIClient,
+	store.HarnessClaudeCode, store.HarnessCodex, store.HarnessOpenCode, store.HarnessDeepSeekHarness, store.HarnessPi,
+	store.HarnessCursor, store.HarnessOpenClaw, store.HarnessAntigravity, store.HarnessCopilotCLI, store.HarnessAPIClient,
 }
 
 type routerReplayFilters struct {
@@ -81,11 +81,14 @@ type routerReplayListResponse = routerreplay.ListResponse
 // handleRouterReplayAPI serves read-only endpoints for router replay records.
 // Reads end with ctx: a caller that leaves stops the storage queries it began.
 func (r *OpenAIRouter) handleRouterReplayAPI(ctx context.Context, method string, path string) *ext_proc.ProcessingResponse {
+	normalizedPath, rawQuery := splitRouterReplayRequestPath(path)
+	if normalizedPath == routingMemoryAPIBasePath || strings.HasPrefix(normalizedPath, routingMemoryAPIBasePath+"/") {
+		return r.handleRoutingMemoryAPI(ctx, method, normalizedPath, rawQuery)
+	}
 	if !r.hasRouterReplayRecorders() {
 		return nil
 	}
 
-	normalizedPath, rawQuery := splitRouterReplayRequestPath(path)
 	if !isRouterReplayPath(normalizedPath) {
 		return nil
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 )
 
 // retryableDecisionError distinguishes a transport or HTTP 5xx failure from
@@ -18,7 +20,8 @@ func (e retryableDecisionError) Unwrap() error { return e.error }
 func CanFailOverDecision(err error) bool {
 	var retryable retryableDecisionError
 	return !errors.Is(err, context.Canceled) && (errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, ErrUnavailable) || errors.Is(err, ErrOverloaded) || errors.As(err, &retryable))
+		errors.Is(err, ErrUnavailable) || errors.Is(err, ErrOverloaded) || errors.As(err, &retryable) ||
+		errors.Is(err, connector.ErrOverloaded) || errors.Is(err, connector.ErrBreakerOpen))
 }
 
 func decisionHTTPError(status int, err error) error {

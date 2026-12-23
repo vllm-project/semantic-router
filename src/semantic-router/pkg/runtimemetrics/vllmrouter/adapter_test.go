@@ -98,3 +98,17 @@ func TestRegistryBuildsRegisteredAdapterAndSharesDefaultOptions(t *testing.T) {
 		t.Fatalf("registered adapter did not observe the fleet: %+v %v", got, err)
 	}
 }
+
+func TestMetricsBaseKeepsEscapedSegment(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.RequestURI
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	router := &VLLMRouter{URL: server.URL + "/gateway/tenant%2Fblue", Client: server.Client()}
+	_, _ = router.Snapshot(context.Background())
+	if got != "/gateway/tenant%2Fblue/workers" {
+		t.Fatalf("request target = %q", got)
+	}
+}

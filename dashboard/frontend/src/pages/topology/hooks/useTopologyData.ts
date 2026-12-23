@@ -1,6 +1,6 @@
 // topology/hooks/useTopologyData.ts - Data fetching and parsing hook
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { ParsedTopology, ConfigData } from '../types'
 import { parseConfigToTopology } from '../utils/topologyParser'
 import { fetchTopologyConfig } from '../utils/api'
@@ -39,7 +39,10 @@ export function useTopologyData(): UseTopologyDataResult {
       const config = await fetchTopologyConfig()
       if (!mountedRef.current || requestId !== requestIdRef.current) return
       setRawConfig(config)
-      const scopes = listRoutingScopes(config as RoutingScopedConfigLike)
+      const scopes = listRoutingScopes(
+        config as RoutingScopedConfigLike,
+        config.default_recipe?.name,
+      )
       const nextScopeId = scopes[0]?.id ?? ''
       setSelectedScopeId((current) =>
         scopes.some((scope) => scope.id === current) ? current : nextScopeId,
@@ -76,16 +79,13 @@ export function useTopologyData(): UseTopologyDataResult {
     }
   }, [fetchData])
 
-  const scopes = listRoutingScopes(rawConfig as RoutingScopedConfigLike | null)
-  const defaultRecipe = scopes.find((scope) => scope.id === rawConfig?.default_recipe?.name)
-  // A top-level scope represents the configured default recipe. Keep its
-  // authored bindings instead of the editor's synthetic model.
-  // Only an authored default recipe's bindings replace the editor's synthetic
-  // one; an empty list would hide the entrypoint the Router serves.
-  const routingScopes = scopes.map((scope) =>
-    scope.source === 'routing' && defaultRecipe && defaultRecipe !== scope && defaultRecipe.entrypointModelNames.length > 0
-      ? { ...scope, entrypointModelNames: defaultRecipe.entrypointModelNames }
-      : scope,
+  const routingScopes = useMemo(
+    () =>
+      listRoutingScopes(
+        rawConfig as RoutingScopedConfigLike | null,
+        rawConfig?.default_recipe?.name,
+      ),
+    [rawConfig],
   )
 
   return {

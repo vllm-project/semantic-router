@@ -5,6 +5,7 @@ import json
 import math
 import re
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from vllm_srun.families.image_decode import MAX_IMAGE_BYTES
 from vllm_srun.plugins.base import PackageRef
 from vllm_srun.registry.tables.common import REGISTRY_DIR
 from vllm_srun.registry.tables.decision3 import DECISION3_MODELS
+from vllm_srun.scheduler import yielding
 from vllm_srun.testing.decision3 import write_fixture
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -710,7 +712,14 @@ FLA_KERNELS = {
 def test_every_model_records_goldens_and_kernel_choices(model):
     expected = {*CPU_REFERENCES, "rocm"}
     devices = {"rocm:gfx942"}
-    if model.repo_id == "vllm-sr/d3-edge":
+    bf16 = {
+        "cpu:x86_64:avx512:bf16_native:amd",
+        "cpu:x86_64:avx512:bf16_native:amd:zentorch",
+        "cpu:x86_64:avx2:bf16_emulated",
+    }
+    if model.repo_id == "vllm-sr/d3.1-nano":
+        expected, bf16 = {"cpu", "rocm:gfx942"}, set()
+    elif model.repo_id == "vllm-sr/d3-edge":
         expected.add("cuda:sm_89")
         devices.add("cuda:sm_89")
     elif model.repo_id == "vllm-sr/d3-ultra":
@@ -732,11 +741,7 @@ def test_every_model_records_goldens_and_kernel_choices(model):
     from vllm_srun.supervision.readiness import recorded_at
 
     goldens = builtin.golden(model.model_sha256, "decisions", {})
-    assert recorded_at(goldens, "bfloat16") == {
-        "cpu:x86_64:avx512:bf16_native:amd",
-        "cpu:x86_64:avx512:bf16_native:amd:zentorch",
-        "cpu:x86_64:avx2:bf16_emulated",
-    }
+    assert recorded_at(goldens, "bfloat16") == bf16
     assert set(model.kernel_choices) == devices
     for device in devices:
         choices = model.kernel_choices[device]
@@ -773,7 +778,8 @@ def test_cpu_references_are_recorded_with_the_pinned_pytorch():
                 stale.append(f"{model.repo_id} {key}: {version}")
         # A key naming a kernel library also records the library's version.
         kernels = recorded[model.repo_id].get("kernels", {})
-        assert kernels.get(ZENTORCH_BF16, {}).get("zentorch"), model.repo_id
+        if ZENTORCH_BF16 in model.golden_answers:
+            assert kernels.get(ZENTORCH_BF16, {}).get("zentorch"), model.repo_id
     assert not stale, f"CPU references not recorded with PyTorch {pinned}: {stale}"
 
 
@@ -895,6 +901,39 @@ def test_coalesced_batches_mix_requests_and_read_their_images_in_one_call(
         exact[6:],
     ]
     assert sorted(calls) == [(3, False), (6, False)]
+
+
+def test_a_coalesced_pass_that_paused_samples_its_own_time(d3_runtime, monkeypatch):
+    from vllm_srun.families.decision3 import family
+
+    model = d3_runtime.lookup(None).model
+    items = list(model.plan("Merge two sorted lists.", QUESTIONS).items)
+    now = [0.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: now[0])
+    text_pass = model._text_pass
+
+    def pausing(rows):
+        now[0] += 2.0  # its own layers before the pause
+        yielding.between_layers(lambda: now.__setitem__(0, now[0] + 1.0))
+        return text_pass(rows)
+
+    def other_work(settle):
+        settle()  # the launched layer: still the pass's own time
+        now[0] += 100.0
+        return True
+
+    monkeypatch.setattr(model, "_text_pass", pausing)
+    tokens = sum(len(item.ids) for item in items)
+    saved = dict(model._token_seconds)
+    try:
+        before = model._token_seconds["text"]
+        with yielding.yielding(other_work):
+            model.run_approximate(items)
+        assert model._token_seconds["text"] == pytest.approx(
+            before + family.COST_SMOOTHING * (3.0 / tokens - before)
+        )
+    finally:
+        model._token_seconds = saved
 
 
 def test_coalesced_forwards_follow_the_measured_cost_per_token_of_their_lane(

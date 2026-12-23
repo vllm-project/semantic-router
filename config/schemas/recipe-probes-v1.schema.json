@@ -267,12 +267,25 @@
         }
       }
     },
+    "agent": {
+      "type": "object",
+      "description": "The agent the probe's request belongs to, as a harness would name it; Preview reads it from preview_context.agent.",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "harness": {"enum": ["claude_code", "codex", "opencode", "deepseek_harness", "openclaw", "antigravity"]},
+        "role": {"enum": ["main", "subagent"]},
+        "type": {"type": "string", "minLength": 1, "maxLength": 128},
+        "request_class": {"enum": ["main", "subagent", "workflow", "compaction", "auxiliary"]}
+      }
+    },
     "variant": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id"],
       "properties": {
         "id": {"type": "string", "minLength": 1},
+        "agent": {"$ref": "#/$defs/agent"},
         "expected_selection_status": {"$ref": "#/$defs/selectionStatus"},
         "query": {"type": "string", "minLength": 1},
         "display_prompt": {"type": "string", "minLength": 1, "maxLength": 2000},
@@ -327,6 +340,7 @@
       "required": ["id", "expected_decision", "variants"],
       "properties": {
         "id": {"type": "string", "minLength": 1},
+        "agent": {"$ref": "#/$defs/agent"},
         "expected_decision": {"type": "string", "minLength": 1},
         "model": {"type": "string", "minLength": 1},
         "expected_recipe": {"type": "string", "minLength": 1},

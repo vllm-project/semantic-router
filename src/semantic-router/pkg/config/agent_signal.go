@@ -18,12 +18,15 @@ const (
 	AgentHarnessDeepSeekHarness = "deepseek_harness"
 	AgentHarnessCursor          = "cursor"
 	AgentHarnessOpenClaw        = "openclaw"
+	AgentHarnessAntigravity     = "antigravity"
+	AgentHarnessPi              = "pi"
+	AgentHarnessCopilotCLI      = "copilot_cli"
 )
 
 // The request classes Claude Code documents for x-claude-code-request-class.
-// OpenCode, Codex and OpenClaw send none; the Router gives the calls their
-// built-in prompts mark the auxiliary or compaction class and every other
-// call main or subagent.
+// OpenCode, Codex, OpenClaw, Antigravity, DeepSeek Harness and Pi send none;
+// the Router gives the calls their built-in prompts mark the auxiliary or
+// compaction class and every other call main or subagent.
 const (
 	AgentRequestClassMain       = "main"
 	AgentRequestClassSubagent   = "subagent"
@@ -53,7 +56,8 @@ func SupportedAgentRoles() []string { return []string{AgentRoleMain, AgentRoleSu
 func SupportedAgentHarnesses() []string {
 	return []string{
 		AgentHarnessClaudeCode, AgentHarnessCodex, AgentHarnessOpenCode, AgentHarnessDeepSeekHarness,
-		AgentHarnessCursor, AgentHarnessOpenClaw,
+		AgentHarnessCursor, AgentHarnessOpenClaw, AgentHarnessAntigravity,
+		AgentHarnessPi, AgentHarnessCopilotCLI,
 	}
 }
 
@@ -113,9 +117,7 @@ func ValidateAgentRuleContract(rule AgentRule) error {
 
 func validateAgentRequestClasses(rule AgentRule) error {
 	if len(rule.RequestClasses) > 0 {
-		switch rule.Harness {
-		case AgentHarnessDeepSeekHarness:
-			return fmt.Errorf("request_classes cannot go with harness deepseek_harness: DeepSeek Harness calls carry no request class")
+		switch rule.Harness { //nolint:gocritic // singleCaseSwitch: one case, with its own message, per harness whose calls carry no class
 		case AgentHarnessCursor:
 			return fmt.Errorf("request_classes cannot go with harness cursor: Cursor calls carry no request class")
 		}

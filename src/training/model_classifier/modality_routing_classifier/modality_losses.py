@@ -1,9 +1,15 @@
 """Loss functions for the modality-routing trainer."""
 
+import os
+import sys
 from dataclasses import dataclass
 
 import torch
-import torch.nn.functional as F  # noqa: N812  (PyTorch convention)
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.dirname(_THIS_DIR))  # teacher_kl
+
+from teacher_kl import teacher_kl  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -39,10 +45,12 @@ def distillation_loss(
     Returns:
         alpha * soft_loss + (1 - alpha) * hard_loss.
     """
-    temp = settings.temperature
-    soft_loss = F.kl_div(
-        F.log_softmax(student_logits / temp, dim=-1),
-        F.softmax(teacher_logits / temp, dim=-1),
-        reduction="batchmean",
-    ) * (temp**2)
+    # This loss has never rejected non-finite logits, so the shared KL must not either.
+    soft_loss = teacher_kl(
+        student_logits,
+        teacher_logits,
+        temperature=settings.temperature,
+        normalizer=student_logits.shape[0],
+        check_finite=False,
+    )
     return settings.alpha * soft_loss + (1 - settings.alpha) * hard_loss

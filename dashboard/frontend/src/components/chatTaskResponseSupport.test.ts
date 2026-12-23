@@ -118,6 +118,49 @@ describe('consumePlaygroundResponseBody', () => {
     )
   })
 
+  it('accepts a stream that completes with a finish_reason and [DONE]', async () => {
+    const apply = vi.fn()
+    const response = eventStreamResponse([
+      '{"choices":[{"index":0,"delta":{"content":"first"}}]}',
+      '{"choices":[{"index":0,"delta":{"content":" second"}}]}',
+      '{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
+      '[DONE]',
+    ])
+
+    await expect(consumePlaygroundResponseBody(response, apply)).resolves.toBeUndefined()
+    expect(apply).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    ['between events', ['{"choices":[{"index":0,"delta":{"content":"first"}}]}']],
+    [
+      'mid-JSON',
+      [
+        '{"choices":[{"index":0,"delta":{"content":"first"}}]}',
+        '{"choices":[{"index":0,"delta":{"content":" second"',
+      ],
+    ],
+  ])(
+    'rejects a stream that closes %s before a completion signal but keeps the received text',
+    async (_label, events) => {
+      const apply = vi.fn()
+
+      await expect(
+        consumePlaygroundResponseBody(eventStreamResponse(events), apply),
+      ).rejects.toMatchObject({
+        productMessage: 'The model service returned an incomplete response. Try again.',
+        technicalDetails:
+          'The response stream ended before a completion signal (finish_reason or [DONE]).',
+      })
+      expect(apply).toHaveBeenCalledWith(
+        expect.objectContaining({
+          choices: [expect.objectContaining({ content: 'first' })],
+        }),
+        true,
+      )
+    },
+  )
+
   it('stops a stream when the service emits an error payload', async () => {
     const response = eventStreamResponse(['{"error":{"message":"stream worker disconnected"}}'])
 
