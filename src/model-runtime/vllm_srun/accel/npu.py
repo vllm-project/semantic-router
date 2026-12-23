@@ -143,7 +143,8 @@ class NPUAccelerator(Accelerator):
         if soc is not None and npu_fla.measured(soc) and npu_fla.opted_in():
             problem = (
                 "no fla-npu wrapper"
-                if npu_fla.available_wrapper() is None
+                if npu_fla.available_direct() is None
+                and npu_fla.available_wrapper() is None
                 else npu_fla.self_test(device.index)
             )
             if problem is None:

@@ -47,6 +47,22 @@ an activation it is bit-identical to the reference, with ``silu`` it rounds at
 the BF16 floor (max 0.03125, mean 2.8e-4, 75% equal). The wrapper keeps the
 reference path wherever the op cannot run (other devices/dtypes/activations,
 or an input that is not an NLC view of a contiguous tensor).
+
+The chunk slot prefers the package's direct composite op
+(``fla_npu.ops.ascendc.chunk_gated_delta_rule_fwd``) when it is available: the
+Ascend C descriptors carry strides, so the model's ``[B, T, H, D]`` projection
+slices reach the op as zero-copy head-major views, and the q/k L2 normalize
+runs through ``torch_npu.npu_rms_norm`` (gamma ``D**-0.5``, eps ``1e-6 / D``)
+instead of the wrapper's torch normalize chain. The op's in-kernel l2norm
+flag is rejected by the CANN 9.1.0 workspace check (``161002``) on this SoC,
+so the normalize stays a separate fused op; the chunk stays at
+``chunk_size=64`` (128 moved the 60-request label-diff noul/score leaves by up
+to 0.063, while 64 stays within 0.018 with zero flips). Measured on Ascend
+910_9362 at the served 16/32 heads: the L2 normalize differs from
+``F.normalize`` at the BF16 rounding floor (max 0.001953, mean 9.8e-5), and
+the direct chain is ~3-5% faster per state segment than the wrapper path at
+16k and ~5% at 32k. An install with only the wrapper keeps the wrapper path;
+non-bf16, unaligned or unsupported shapes run the reference.
 """
 
 from __future__ import annotations
@@ -86,6 +102,17 @@ _CACHE: dict[str, Any] = {}
 # 128) at one chunk, bf16, B=1 -- the shape the records' kernels were
 # measured at (B, T, v_heads, k_heads, head_dim).
 _PROBE = (1, 64, 32, 16, 128)
+
+# The direct composite op's guards and knobs. K is fixed at 128 by the op,
+# V is 128 or 256, GVA repeats 1-4 key heads per value head, and the L2
+# normalize's row width is the 16-aligned head dim.
+_L2_EPS = 1e-6
+_DIRECT_CHUNK_SIZE = 64
+_DIRECT_RANK = 4
+_DIRECT_K_DIM = 128
+_DIRECT_V_DIMS = (128, 256)
+_DIRECT_MAX_GROUP = 4
+_DIRECT_ALIGN = 16
 
 
 def measured(soc: str) -> bool:
@@ -140,6 +167,164 @@ def available_wrapper() -> Callable[..., Any] | None:
     return _CACHE["wrapper"]
 
 
+def _load_direct() -> Callable[..., Any] | None:
+    """The package's direct ``chunk_gated_delta_rule_fwd`` composite op, else ``None``."""
+    try:
+        from fla_npu.ops import ascendc  # type: ignore[attr-defined]
+    except Exception:
+        return None
+    return getattr(ascendc, "chunk_gated_delta_rule_fwd", None)
+
+
+def available_direct() -> Callable[..., Any] | None:
+    """The direct Ascend C chunk composite this install provides, loaded once, else ``None``."""
+    if "direct" not in _CACHE:
+        try:
+            _CACHE["direct"] = _load_direct()
+        except Exception:
+            _CACHE["direct"] = None
+    return _CACHE["direct"]
+
+
+def _l2_module() -> Any:
+    """``torch_npu`` when its fused RMSNorm op is available, else ``None``."""
+    try:
+        import torch_npu  # noqa: F401
+    except Exception:
+        return None
+    import sys
+
+    module = sys.modules.get("torch_npu")
+    return module if hasattr(module, "npu_rms_norm") else None
+
+
+def _l2_gamma(x: torch.Tensor) -> torch.Tensor:
+    """A cached ``D**-0.5`` gamma for the fused L2 normalize of ``x``'s last dim."""
+    key = (str(x.device), x.dtype, x.shape[-1])
+    gamma = _CACHE.get(key)
+    if gamma is None:
+        gamma = torch.full(
+            (x.shape[-1],), x.shape[-1] ** -0.5, dtype=x.dtype, device=x.device
+        )
+        _CACHE[key] = gamma
+    return gamma
+
+
+def _l2_normalize(x: torch.Tensor) -> torch.Tensor | None:
+    """L2-normalize the last dim through ``npu_rms_norm`` (gamma ``D**-0.5``, eps ``1e-6/D``).
+
+    ``npu_rms_norm(x, gamma, eps)`` computes ``x * gamma * rsqrt(mean(x**2) + eps)``;
+    with ``gamma = D**-0.5`` and ``eps = 1e-6 / D`` this is
+    ``x / sqrt(sum(x**2) + 1e-6)``, the wrapper's ``F.normalize`` target at the
+    BF16 rounding floor. ``None`` when the op or a 16-aligned row width is
+    missing, so the caller keeps the wrapper path.
+    """
+    module = _l2_module()
+    if module is None or x.dtype != torch.bfloat16:
+        return None
+    dim = x.shape[-1]
+    if dim <= 0 or dim % _DIRECT_ALIGN != 0:
+        return None
+    return module.npu_rms_norm(x, _l2_gamma(x), _L2_EPS / dim)[0]
+
+
+def _direct_eligible(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    g: torch.Tensor,
+    beta: torch.Tensor,
+    initial_state: torch.Tensor | None,
+) -> bool:
+    """Whether the direct composite op accepts these slot inputs."""
+    if query.device.type != "npu" or query.dtype != torch.bfloat16:
+        return False
+    if key.device != query.device or value.device != query.device:
+        return False
+    if key.dtype != query.dtype or value.dtype != query.dtype:
+        return False
+    if (
+        query.ndim != _DIRECT_RANK
+        or key.ndim != _DIRECT_RANK
+        or value.ndim != _DIRECT_RANK
+    ):
+        return False
+    batch, tokens, k_heads, k_dim = query.shape
+    if key.shape != query.shape or k_dim != _DIRECT_K_DIM:
+        return False
+    v_heads = value.shape[2]
+    if (
+        value.shape[0] != batch
+        or value.shape[1] != tokens
+        or value.shape[3] not in _DIRECT_V_DIMS
+    ):
+        return False
+    if k_heads <= 0 or v_heads % k_heads != 0 or v_heads // k_heads > _DIRECT_MAX_GROUP:
+        return False
+    if tuple(g.shape) != (batch, tokens, v_heads) or tuple(beta.shape) != (
+        batch,
+        tokens,
+        v_heads,
+    ):
+        return False
+    if g.device != query.device or beta.device != query.device:
+        return False
+    if g.dtype not in (torch.bfloat16, torch.float32) or beta.dtype not in (
+        torch.bfloat16,
+        torch.float32,
+    ):
+        return False
+    if initial_state is None:
+        return True
+    return initial_state.device == query.device and tuple(initial_state.shape) == (
+        batch,
+        v_heads,
+        k_dim,
+        value.shape[3],
+    )
+
+
+def _direct_chunk(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    g: torch.Tensor,
+    beta: torch.Tensor,
+    initial_state: torch.Tensor | None,
+    output_final_state: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None] | None:
+    """The direct composite op: fused L2 normalize, head-major strided views, chunk 64.
+
+    The L2 normalize outputs contiguous ``[B, H, T, D]``; the value keeps its
+    zero-copy head-major view (the Ascend C descriptors carry strides), and the
+    op returns ``[B, T, H, V]`` with the state in ``[B, H, K, V]``.
+    """
+    direct = available_direct()
+    if direct is None or not _direct_eligible(
+        query, key, value, g, beta, initial_state
+    ):
+        return None
+    query_b = _l2_normalize(query.transpose(1, 2))
+    key_b = _l2_normalize(key.transpose(1, 2))
+    if query_b is None or key_b is None:
+        return None
+    out = direct(
+        query_b,
+        key_b,
+        value.transpose(1, 2),
+        g,
+        beta,
+        initial_state=initial_state,
+        output_final_state=output_final_state,
+        chunk_size=_DIRECT_CHUNK_SIZE,
+        scale=query.shape[-1] ** -0.5,
+        use_qk_l2norm_in_kernel=False,
+        layout="BNSD",
+        disable_recompute=True,
+    )
+    return out[0], (out[1] if output_final_state else None)
+
+
 def self_test(device: int | None) -> str | None:
     """Why the slot cannot run on ``device``, or None when it runs (cached per device).
 
@@ -155,7 +340,7 @@ def self_test(device: int | None) -> str | None:
 
 
 def _probe(device: int | None) -> str | None:
-    if available_wrapper() is None:
+    if available_direct() is None and available_wrapper() is None:
         return "no fla-npu wrapper"
     npu = getattr(torch, "npu", None)
     available = getattr(npu, "is_available", None)
@@ -174,13 +359,16 @@ def _probe(device: int | None) -> str | None:
 
     try:
         # The served GDN shape: grouped key heads (16) over value heads (32),
-        # the unexpanded form the slot now runs (the wrapper's GVA path).
+        # the unexpanded form the slot now runs (the wrapper's GVA path), with
+        # the L2 normalize the callers request so the direct path is exercised.
         query = randn(batch, time, key_heads, dim)
         key = randn(batch, time, key_heads, dim)
         value = randn(batch, time, heads, dim)
         g = -rand(batch, time, heads)
         beta = rand(batch, time, heads)
-        output, _ = chunk_gated_delta_rule(query, key, value, g, beta)
+        output, _ = chunk_gated_delta_rule(
+            query, key, value, g, beta, use_qk_l2norm_in_kernel=True
+        )
         npu.synchronize(device or 0)
         if tuple(output.shape) != (batch, time, heads, dim):
             return f"output shape {tuple(output.shape)}"
@@ -217,6 +405,12 @@ def chunk_gated_delta_rule(
     the repeat, the extra normalize/copy and the duplicated kernel reads. The
     reference fallback expands them itself.
     """
+    if query.dtype == torch.bfloat16 and use_qk_l2norm_in_kernel:
+        direct = _direct_chunk(
+            query, key, value, g, beta, initial_state, output_final_state
+        )
+        if direct is not None:
+            return direct
     wrapper = available_wrapper()
     if wrapper is None or query.dtype != torch.bfloat16:
         repeat = value.shape[2] // query.shape[2]

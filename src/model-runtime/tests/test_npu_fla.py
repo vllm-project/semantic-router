@@ -207,8 +207,8 @@ def test_wrapper_loader_with_a_missing_examples_file(tmp_path, monkeypatch):
 
 
 def test_self_test_reports_a_missing_wrapper(monkeypatch):
-    """Without a wrapper there is nothing to probe: the reason names the wrapper."""
-    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": None})
+    """Without a wrapper or direct op there is nothing to probe: the reason names the wrapper."""
+    monkeypatch.setattr(npu_fla, "_CACHE", {"wrapper": None, "direct": None})
     assert npu_fla.self_test(0) == "no fla-npu wrapper"
 
 
@@ -511,3 +511,144 @@ def test_wrapper_guards_non_bf16_inputs(fake_wrapper, monkeypatch):
     # degenerate random inputs the eager triangular solve can produce)
     assert torch.allclose(got, expected, equal_nan=True)
     assert calls == []
+
+
+def test_direct_loader_reads_the_op(monkeypatch):
+    package = ModuleType("fla_npu")
+    ops = ModuleType("fla_npu.ops")
+    ascendc = ModuleType("fla_npu.ops.ascendc")
+    sentinel = lambda *args, **kwargs: None  # noqa: E731
+    ascendc.chunk_gated_delta_rule_fwd = sentinel  # type: ignore[attr-defined]
+    ops.ascendc = ascendc  # type: ignore[attr-defined]
+    package.ops = ops  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fla_npu", package)
+    monkeypatch.setitem(sys.modules, "fla_npu.ops", ops)
+    monkeypatch.setitem(sys.modules, "fla_npu.ops.ascendc", ascendc)
+    assert npu_fla._load_direct() is sentinel
+
+
+def test_direct_loader_without_the_op(monkeypatch):
+    package = ModuleType("fla_npu")
+    monkeypatch.setitem(sys.modules, "fla_npu", package)
+    monkeypatch.delitem(sys.modules, "fla_npu.ops", raising=False)
+    monkeypatch.delitem(sys.modules, "fla_npu.ops.ascendc", raising=False)
+    assert npu_fla._load_direct() is None
+
+
+def test_direct_chunk_runs_the_composite_op_with_fused_l2norm(monkeypatch):
+    """The direct path normalizes via npu_rms_norm, keeps head-major views, and calls chunk 64."""
+    torch.manual_seed(0)
+    batch, time, k_heads, v_heads, dim = 1, 8, 16, 32, 128
+    query = torch.randn(batch, time, k_heads, dim, dtype=torch.bfloat16)
+    key = torch.randn(batch, time, k_heads, dim, dtype=torch.bfloat16)
+    value = torch.randn(batch, time, v_heads, dim, dtype=torch.bfloat16)
+    g = torch.randn(batch, time, v_heads)
+    beta = torch.randn(batch, time, v_heads, dtype=torch.bfloat16)
+    state = torch.randn(batch, v_heads, dim, dim, dtype=torch.bfloat16)
+    received: dict[str, object] = {}
+    rms_calls: list[tuple[torch.Tensor, float]] = []
+
+    def fake_rms_norm(x, gamma, eps):
+        rms_calls.append((gamma.clone(), eps))
+        return x * gamma, None
+
+    def fake_direct(q, k, v, g, beta, **kw):
+        received["q_shape"] = tuple(q.shape)
+        received["k_shape"] = tuple(k.shape)
+        received["v_shape"] = tuple(v.shape)
+        received.update(kw)
+        output = torch.zeros(batch, time, v_heads, dim, dtype=q.dtype)
+        final = state if kw.get("output_final_state") else None
+        return output, final
+
+    monkeypatch.setattr(npu_fla, "_CACHE", {"direct": fake_direct})
+    monkeypatch.setattr(npu_fla, "_direct_eligible", lambda *args: True)
+    monkeypatch.setattr(
+        npu_fla, "_l2_module", lambda: SimpleNamespace(npu_rms_norm=fake_rms_norm)
+    )
+    output, final = npu_fla.chunk_gated_delta_rule(
+        query,
+        key,
+        value,
+        g,
+        beta,
+        initial_state=state,
+        output_final_state=True,
+        use_qk_l2norm_in_kernel=True,
+    )
+    assert output.shape == (batch, time, v_heads, dim)
+    assert final is state
+    assert received["q_shape"] == (batch, k_heads, time, dim)
+    assert received["k_shape"] == (batch, k_heads, time, dim)
+    assert received["v_shape"] == (batch, v_heads, time, dim)
+    assert received["layout"] == "BNSD"
+    assert received["chunk_size"] == 64
+    assert received["use_qk_l2norm_in_kernel"] is False
+    assert received["disable_recompute"] is True
+    assert received["initial_state"] is state
+    assert received["output_final_state"] is True
+    assert received["scale"] == dim**-0.5
+    assert len(rms_calls) == 2
+    for gamma, eps in rms_calls:
+        assert gamma.shape == (dim,)
+        assert torch.allclose(gamma.float(), torch.full((dim,), dim**-0.5), atol=1e-2)
+        assert eps == pytest.approx(1e-6 / dim)
+
+
+def test_direct_path_requires_the_l2norm_flag(fake_wrapper, monkeypatch):
+    """Without use_qk_l2norm_in_kernel the wrapper path stays in charge."""
+    calls: list[tuple] = []
+
+    def fake_direct(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("direct path must not run without the l2norm flag")
+
+    monkeypatch.setattr(
+        npu_fla, "_CACHE", {"direct": fake_direct, "wrapper": fake_wrapper}
+    )
+    monkeypatch.setattr(npu_fla, "_direct_eligible", lambda *args: True)
+    torch.manual_seed(0)
+    batch, time, heads, dim = 1, 8, 32, 128
+    query = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    key = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    value = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    g = torch.randn(batch, time, heads)
+    beta = torch.randn(batch, time, heads)
+    output, _ = npu_fla.chunk_gated_delta_rule(
+        query, key, value, g, beta, use_qk_l2norm_in_kernel=False
+    )
+    assert output.shape == (batch, time, heads, dim)
+    assert calls == []
+
+
+def test_direct_path_falls_back_when_l2norm_is_unavailable(fake_wrapper, monkeypatch):
+    """No npu_rms_norm: the wrapper path answers instead of the direct op."""
+    direct_calls: list[tuple] = []
+    wrapper_calls: list[tuple] = []
+
+    def fake_direct(*args, **kwargs):
+        direct_calls.append(args)
+        raise AssertionError("direct path must not run without npu_rms_norm")
+
+    def recording_wrapper(q, k, v, g=None, beta=None, scale=None, **kw):
+        wrapper_calls.append((q, k, v))
+        return fake_flash_gated_delta_rule(q, k, v, g=g, beta=beta, scale=scale, **kw)
+
+    monkeypatch.setattr(
+        npu_fla, "_CACHE", {"direct": fake_direct, "wrapper": recording_wrapper}
+    )
+    monkeypatch.setattr(npu_fla, "_direct_eligible", lambda *args: True)
+    monkeypatch.setattr(npu_fla, "_l2_module", lambda: None)
+    torch.manual_seed(0)
+    batch, time, heads, dim = 1, 8, 32, 128
+    query = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    key = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    value = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    g = torch.randn(batch, time, heads)
+    beta = torch.randn(batch, time, heads)
+    output, _ = npu_fla.chunk_gated_delta_rule(
+        query, key, value, g, beta, use_qk_l2norm_in_kernel=True
+    )
+    assert output.shape == (batch, time, heads, dim)
+    assert direct_calls == []
+    assert len(wrapper_calls) == 1
