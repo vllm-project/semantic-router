@@ -419,6 +419,11 @@ def test_conv_falls_back_off_the_npu(monkeypatch):
     assert torch.allclose(out, expected)
 
 
+def test_conv_marks_the_nlc_layout():
+    """The branch convolution skips the vendor tiling split for an NLC kernel."""
+    assert npu_fla.causal_conv1d.channels_last is True
+
+
 def test_conv_loader_reads_the_op(monkeypatch):
     package = ModuleType("fla_npu")
     ops = ModuleType("fla_npu.ops")

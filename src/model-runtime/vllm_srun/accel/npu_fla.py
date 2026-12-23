@@ -367,3 +367,8 @@ def causal_conv1d(
         )
     out = conv(x, weight.transpose(0, 1).contiguous(), bias, activation=activation)
     return out.transpose(1, 2)
+
+
+# The op reads and returns NLC layout: the branch convolution joins outputs in
+# that layout without a transpose copy and long runs need no vendor-tiling split.
+causal_conv1d.channels_last = True  # type: ignore[attr-defined]

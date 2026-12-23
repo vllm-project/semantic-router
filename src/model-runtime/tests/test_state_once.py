@@ -318,6 +318,24 @@ def test_a_long_state_run_convolves_in_chunks_with_the_whole_run_result(monkeypa
         assert torch.allclose(got, want, atol=1e-6)
 
 
+def test_a_channels_last_convolution_keeps_long_runs_whole(monkeypatch):
+    """An NLC convolution has no slow long-run tiling: it skips the chunk split and join."""
+    from vllm_srun.engines.native.models import branch as branch_module
+
+    monkeypatch.setattr(branch_module, "CONV_CHUNK_ROWS", 4)
+    calls = []
+
+    def nlc_conv(value):
+        calls.append(value.shape[-1])
+        return value
+
+    nlc_conv.channels_last = True  # type: ignore[attr-defined]
+    run = torch.randn(1, 7, 3)
+    out = branch_module._convolve_run(nlc_conv, run, 4)
+    assert out.shape == run.shape
+    assert calls == [7]
+
+
 def test_a_run_longer_than_two_chunks_convolves_whole(monkeypatch):
     """Runs past two chunks keep the whole-run call (the vendor tiling is fast there)."""
     from vllm_srun.engines.native.models import branch as branch_module

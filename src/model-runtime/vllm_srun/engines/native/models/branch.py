@@ -134,7 +134,14 @@ def _convolve_run(
     outputs only serve that lead and are dropped.
     """
     length = run.shape[1]
-    if length <= CONV_CHUNK_ROWS or length > 2 * CONV_CHUNK_ROWS:
+    # A ``channels_last`` convolution (fla-npu's NLC op) has no slow tiling on
+    # long runs and keeps its output in the transposed view, so it skips the
+    # split and its join altogether.
+    if (
+        length <= CONV_CHUNK_ROWS
+        or length > 2 * CONV_CHUNK_ROWS
+        or getattr(conv, "channels_last", False)
+    ):
         return conv(run.transpose(1, 2)).transpose(1, 2)
     lead = window - 1
     # The chunks stay in the convolution's ``[1, C, T]`` layout and join along
@@ -1061,16 +1068,17 @@ def branch_gated_delta(
     )
     z = z.reshape(1, length, -1, m.head_v_dim)
     conv = kernels("causal_conv1d")
-    mixed = branches.convolved(
-        mixed,
-        window,
-        lambda value: conv(
+
+    def run_conv(value: torch.Tensor) -> torch.Tensor:
+        return conv(
             value,
             m.conv1d.weight.squeeze(1),
             m.conv1d.bias,
             activation=m.activation,
-        ),
-    )
+        )
+
+    run_conv.channels_last = getattr(conv, "channels_last", False)  # type: ignore[attr-defined]
+    mixed = branches.convolved(mixed, window, run_conv)
     query, key, value = torch.split(mixed, [m.key_dim, m.key_dim, m.value_dim], dim=-1)
     query = query.reshape(1, length, -1, m.head_k_dim)
     key = key.reshape(1, length, -1, m.head_k_dim)
