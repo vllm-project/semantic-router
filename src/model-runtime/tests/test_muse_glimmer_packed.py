@@ -16,10 +16,13 @@ from vllm_srun.engines.native.models.muse_glimmer import (
     PackedAttention,
 )
 
-pytestmark = pytest.mark.skipif(
-    not (torch.cuda.is_available() and WINDOWED),
-    reason="needs a GPU and PyTorch's windowed flash attention",
-)
+pytestmark = [
+    pytest.mark.gpu,
+    pytest.mark.skipif(
+        not (torch.cuda.is_available() and WINDOWED),
+        reason="needs a GPU and PyTorch's windowed flash attention",
+    ),
+]
 
 WINDOW = 64
 # MOBIUS-1's attention shape: the flash kernel picks its tiles by it.
