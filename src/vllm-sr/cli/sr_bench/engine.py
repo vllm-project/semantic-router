@@ -18,7 +18,7 @@ from cli.routing_preview import build_preview_request, case_request_fields
 
 from .activity import CallActivity
 from .adapters import get_adapter
-from .contracts import SESSION_AWARE, digest, plan, planned_cells
+from .contracts import SESSION_AWARE, digest, plan, planned_cells, runtime_manifest
 from .failures import failure_reason, failure_summary
 from .fault_contract import fault_matches_schedule
 from .grading import BINARY_RESULT, frozen_result_kind, validate_result
@@ -385,7 +385,9 @@ class Engine:
             if created:
                 cancel = threading.Event()
                 worker = threading.Thread(
-                    target=self._run, args=(run["id"], frozen, cancel), daemon=True
+                    target=self._run,
+                    args=(run["id"], runtime_manifest(frozen), cancel),
+                    daemon=True,
                 )
                 with self.lock:
                     self.cancels[run["id"]] = cancel

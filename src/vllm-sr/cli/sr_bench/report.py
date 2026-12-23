@@ -16,7 +16,7 @@ from typing import Any
 from . import VERSION, cache_probe_compatibility
 from .accounting import cache_neutral_cost, correction_metadata, effective_calls
 from .cache_usage import CACHE_REPORTING_STATES, final_cache_observation
-from .contracts import BENCHMARK_WEIGHTS, STATELESS, planned_cells
+from .contracts import BENCHMARK_WEIGHTS, STATELESS, planned_cells, runtime_manifest
 from .failures import first_saved_failure
 from .grading import (
     BINARY_RESULT,
@@ -990,7 +990,7 @@ def cache_observation_report(
 
 def make_report(store, run_id):
     run = store.get(run_id)
-    manifest = run["manifest"]
+    manifest = runtime_manifest(run["manifest"])
     results = store.results(run_id)
     calls = effective_calls(store, run_id, summary=True)
     calls = [

@@ -18,10 +18,14 @@ CACHE_READ_PATHS: tuple[tuple[str, ...], ...] = (
     ("cached_tokens",),
     ("prompt_cache_hit_tokens",),
 )
-_WRITE_PATHS: tuple[tuple[str, ...], ...] = (
-    ("cache_creation_input_tokens",),
+_HIT_FIELDS = (
+    *(".".join(path) for path in CACHE_READ_PATHS),
+    "cache_read_input_tokens",
+)
+_WRITE_FIELDS = (
+    "cache_creation_input_tokens",
     *(
-        (details, key)
+        f"{details}.{key}"
         for details in ("prompt_tokens_details", "input_tokens_details")
         for key in (
             "cache_write_tokens",
@@ -32,12 +36,14 @@ _WRITE_PATHS: tuple[tuple[str, ...], ...] = (
 )
 
 
-def _fields(raw: dict[str, Any], paths: tuple[tuple[str, ...], ...]) -> dict[str, Any]:
+def _fields(raw: dict[str, Any], *paths: str) -> dict[str, Any]:
+    """Return reported count fields, including explicit nulls but not absent paths."""
     fields = {}
     for path in paths:
-        source = raw if len(path) == 1 else raw.get(path[0])
-        if isinstance(source, dict) and path[-1] in source:
-            fields[".".join(path)] = source[path[-1]]
+        parent, _, key = path.rpartition(".")
+        source = raw.get(parent) if parent else raw
+        if isinstance(source, dict) and key in source:
+            fields[path] = source[key]
     return fields
 
 
@@ -58,10 +64,10 @@ def reported_token_counts(raw: object) -> tuple[int | None, int | None, str | No
     if not isinstance(raw, dict):
         return None, None, None
     prompt, prompt_issue = _agreed_count(
-        raw[k] for k in ("prompt_tokens", "input_tokens") if k in raw
+        _fields(raw, "prompt_tokens", "input_tokens").values()
     )
     output, output_issue = _agreed_count(
-        raw[k] for k in ("completion_tokens", "output_tokens") if k in raw
+        _fields(raw, "completion_tokens", "output_tokens").values()
     )
     issue = (
         "malformed"
@@ -80,7 +86,7 @@ def reported_cache_write_tokens(raw: object) -> tuple[int | None, str | None]:
         for name in ("prompt_tokens_details", "input_tokens_details")
     ):
         return None, "malformed"
-    return _agreed_count(_fields(raw, _WRITE_PATHS).values())
+    return _agreed_count(_fields(raw, *_WRITE_FIELDS).values())
 
 
 def _bucket_problem(counts: dict[str, int]) -> tuple[str, str] | None:
@@ -136,17 +142,17 @@ class _Snapshot:
         if not isinstance(raw, dict):
             return cls({}, None, {}, ("malformed", "invalid_usage_object"))
 
+        hits = _fields(raw, *_HIT_FIELDS)
+        hit, hit_issue = _agreed_count(hits.values())
+        # A billing alias can contradict a verified read, but cannot establish it.
         fields = {
             "usage." + path: value
-            for path, value in _fields(raw, CACHE_READ_PATHS).items()
+            for path, value in hits.items()
+            if path != "cache_read_input_tokens"
         }
-        hits = list(fields.values())
-        # A billing alias can contradict a verified read, but cannot establish it.
-        if "cache_read_input_tokens" in raw:
-            hits.append(raw["cache_read_input_tokens"])
-        hit, hit_issue = _agreed_count(hits)
-        missed = raw.get("prompt_cache_miss_tokens")
-        miss, miss_issue = _agreed_count(() if missed is None else (missed,))
+        miss, miss_issue = _agreed_count(
+            _fields(raw, "prompt_cache_miss_tokens").values()
+        )
         write, write_issue = reported_cache_write_tokens(raw)
         prompt, output, count_issue = reported_token_counts(raw)
         buckets = {

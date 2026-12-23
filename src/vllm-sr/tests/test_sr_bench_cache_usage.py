@@ -21,6 +21,50 @@ from test_sr_bench import Target, manifest, wait_run
 from test_sr_bench import target as target  # noqa: PLC0414 - pytest fixture re-export
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "prompt_tokens",
+        "input_tokens",
+        "completion_tokens",
+        "output_tokens",
+        "cached_tokens",
+        "prompt_cache_hit_tokens",
+        "cache_read_input_tokens",
+        "prompt_cache_miss_tokens",
+        "cache_creation_input_tokens",
+        *(
+            f"{details}.{field}"
+            for details in ("prompt_tokens_details", "input_tokens_details")
+            for field in (
+                "cached_tokens",
+                "cache_write_tokens",
+                "cache_creation_tokens",
+                "created_cache_tokens",
+            )
+        ),
+    ],
+)
+def test_null_count_is_not_an_omitted_count(path: str) -> None:
+    raw: dict[str, Any] = {
+        "prompt_tokens": 100,
+        "input_tokens": 100,
+        "completion_tokens": 3,
+        "output_tokens": 3,
+        "prompt_cache_hit_tokens": 40,
+        "prompt_tokens_details": {"cached_tokens": 40},
+    }
+    parent, _, key = path.rpartition(".")
+    fields = raw.setdefault(parent, {}) if parent else raw
+    fields.pop(key, None)
+    assert observe_cache_usage(raw)["qualification"] == "qualified"
+
+    fields[key] = None
+    observation = observe_cache_usage(raw)
+    assert observation["qualification"] == "malformed"
+    assert observation["usage"] is None
+
+
 @pytest.mark.parametrize("layout", ["single", "split", "intermediate"])
 @pytest.mark.parametrize("initial_write", [None, 10])
 def test_prompt_bucket_agreement_across_usage_snapshots(

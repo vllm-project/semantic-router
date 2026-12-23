@@ -258,6 +258,11 @@ def _cache_write_snapshot(**counts: int) -> dict[str, Any]:
             "qualified",
         ),
         (
+            {**usage(source="deepseek"), "prompt_cache_miss_tokens": 60},
+            {**usage(cached=None), "prompt_cache_miss_tokens": None},
+            "malformed",
+        ),
+        (
             _cache_write_snapshot(prompt_tokens=100),
             {"completion_tokens": 3},
             "qualified",
@@ -272,6 +277,7 @@ def _cache_write_snapshot(**counts: int) -> dict[str, Any]:
         "matching-writes",
         "miss-drift",
         "matching-misses",
+        "null-misses",
         "completion-only",
     ],
 )

@@ -971,10 +971,8 @@ def test_preparation_and_copy_only_discovery_do_not_need_bench(
     assert discovered.stdout.strip() == CACHE_OBSERVATION_RESULT
 
 
-def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
-    tmp_path: Path, provider: Provider, service: Server
-) -> None:
-    value = plan(document(root=tmp_path, provider=provider, repeats=1))
+def _mixed_cache_document(root: Path, provider: Provider) -> dict[str, Any]:
+    value = plan(document(root=root, provider=provider, repeats=1))
     for key in ("dataset", "adapter_versions", "plan_sha256"):
         value.pop(key)
     value["cases"].append(
@@ -985,6 +983,42 @@ def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
             "answer": "A",
         }
     )
+    return value
+
+
+def test_legacy_mixed_plan_round_trip(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    full = plan(_mixed_cache_document(tmp_path, provider))
+    legacy = {
+        **full,
+        "result_kinds": {cache_probe.BENCHMARK_ID: CACHE_OBSERVATION_RESULT},
+    }
+    legacy["plan_sha256"] = plan_digest(legacy)
+    assert plan(legacy) == legacy
+    validate_candidate_protocol({"manifest": legacy}, full)
+
+    started = run_cli(service=service, value=legacy)
+    assert started.returncode == 0, started.stderr
+    run_id = json.loads(started.stdout)["run_id"]
+    reread = benchmark_cli(service=service, args=["report", run_id])
+    assert reread.returncode == 0, reread.stderr
+    report = json.loads(reread.stdout)
+    target = report["summary"]["targets"][0]
+    assert target["result_kind"] == "mixed"
+    assert target["scored"] == target["observed"] == 1
+    assert report["provenance"]["plan_sha256"] == legacy["plan_sha256"]
+    kinds = {cache_probe.BENCHMARK_ID: CACHE_OBSERVATION_RESULT, "mmlu-pro": "binary"}
+    assert report["provenance"]["result_kinds"] == kinds
+    (summary,) = service.store.list(summary=True)
+    assert summary["manifest"]["result_kinds"] == kinds
+    assert service.store.get(run_id)["manifest"] == legacy
+
+
+def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    value = _mixed_cache_document(tmp_path, provider)
     result = run_cli(service=service, value=value)
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
@@ -994,13 +1028,6 @@ def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
     frozen = service.store.get(report["run_id"])["manifest"]
     assert frozen["result_kinds"] == kinds
     assert report["provenance"]["result_kinds"] == kinds
-    legacy = {
-        **frozen,
-        "result_kinds": {cache_probe.BENCHMARK_ID: CACHE_OBSERVATION_RESULT},
-    }
-    legacy["plan_sha256"] = plan_digest(legacy)
-    assert plan(legacy) == legacy
-    validate_candidate_protocol({"manifest": legacy}, frozen)
     assert target["scored"] == target["observed"] == 1
     assert target["complete"] is True
     assert "cache_observation" not in target

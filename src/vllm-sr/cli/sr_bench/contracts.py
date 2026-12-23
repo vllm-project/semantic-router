@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import yaml
@@ -116,6 +117,24 @@ def compact_manifest(manifest):
     if not isinstance(manifest, dict) or "dataset" not in manifest:
         return manifest
     return {key: value for key, value in manifest.items() if key != "cases"}
+
+
+def runtime_manifest(frozen: dict[str, Any]) -> dict[str, Any]:
+    """Resolve implicit binary kinds for consumers, leaving the reviewed input intact."""
+    declared = frozen.get("result_kinds", {})
+    if not isinstance(declared, dict):
+        raise ValueError("Frozen result kinds must be an object")
+    if not declared:
+        return frozen
+    benchmarks = frozen.get("adapter_versions") or {
+        case["benchmark"] for case in frozen["cases"]
+    }
+    if all(name in declared for name in benchmarks):
+        return frozen
+    return {
+        **frozen,
+        "result_kinds": dict.fromkeys(benchmarks, BINARY_RESULT) | declared,
+    }
 
 
 def catalog():

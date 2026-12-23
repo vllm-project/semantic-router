@@ -224,8 +224,9 @@ to equal prompt tokens. Duplicate fields must agree, including aliases for promp
 and output token counts and cache writes across both token-detail objects.
 Each count is used once.
 The root `usage.cached_tokens` field remains unqualified legacy evidence.
-An absent cached-token field is missing evidence. A field set to `null` is
-present but malformed, even when another alias reports a valid count.
+An omitted count supplies no evidence. Any prompt, completion, hit, miss or write
+count explicitly set to `null` is malformed, even when another alias reports a
+valid count. This includes counts in either token-detail object.
 
 Malformed, conflicting, incomplete and unqualified observations carry distinct
 reasons. Earlier malformed/conflicting/unqualified events remain in `event_issues`
@@ -278,8 +279,9 @@ jq -e '.status == "completed" and
 
 For new plans that include a non-binary benchmark, `result_kinds` in the frozen
 manifest and report provenance lists every benchmark, including binary ones.
-Binary-only plans still omit the field. In older plans, an omitted benchmark
-has the binary result kind.
+Binary-only plans still omit the field. Workers, run summaries and reports expand
+implicit binary kinds when loading older mixed plans. The saved manifest retains
+the exact declarations and digest that were reviewed.
 
 Cache and mixed cohorts have no combined quality, Wilson interval or published
 sr-bench score. Their `fault_summary` counts faulted and unfaulted tasks, but
