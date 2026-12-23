@@ -253,7 +253,7 @@ func catalogProtocolForAPIFormat(apiFormat string) string {
 		return "anthropic/messages@1"
 	case APIFormatChatCompletions:
 		return "openai/chat-completions@1"
-	case APIFormatImages:
+	case APIFormatImages, APIFormatImageEdits:
 		return "openai/images@1"
 	case APIFormatSpeech:
 		return "openai/audio-speech@1"

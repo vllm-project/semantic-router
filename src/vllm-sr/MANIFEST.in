@@ -9,6 +9,8 @@ recursive-include cli/templates *.yaml
 recursive-include cli/templates *.json
 recursive-include cli/templates *.ini
 recursive-include cli/model_assets *.yaml *.md *.dsl
+include cli/harness_assets/harnesses.json
+recursive-include cli/recipe_assets *.yaml compose.py
 
 # Include requirements
 include requirements.txt

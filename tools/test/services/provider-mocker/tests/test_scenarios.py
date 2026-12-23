@@ -92,6 +92,10 @@ def test_memory_rewrite_only_adds_relevant_context(query, expected):
         ("Compare the panel responses", "fusion-one-call-answer"),
         ("Synthesize a final answer directly", "fusion-none-answer"),
         ("Structured analysis:", "fusion-separate-answer"),
+        (
+            "Original Problem: test\nReference Responses:\nReference 1: candidate",
+            "remom-synthesized-answer",
+        ),
     ],
 )
 async def test_looper_judge_branches_and_observation(prompt, expected):
@@ -310,6 +314,38 @@ async def test_demo_toolcall_roundtrip_and_creative_bypass():
         ).json()
         assert "tool_calls" not in creative["choices"][0]["message"]
         assert "Bits flow like water" in creative["choices"][0]["message"]["content"]
+
+
+async def test_demo_toolcall_streams_its_tool_call_and_the_answer_after_it():
+    async with client_for("toolcall") as client:
+        request = body(
+            "What time is it? Use the tool.",
+            tools=[{"type": "function", "function": {"name": "get_time"}}],
+        )
+        request["stream"] = True
+        first = await client.post("/v1/chat/completions", json=request)
+        chunks = [
+            json.loads(line[6:])
+            for line in first.text.splitlines()
+            if line.startswith("data: {")
+        ]
+        call = chunks[0]["choices"][0]["delta"]["tool_calls"][0]
+        assert call["function"]["name"] == "web_search" and call["index"] == 0
+        assert chunks[-1]["choices"][0]["finish_reason"] == "tool_calls"
+        assert first.text.rstrip().endswith("data: [DONE]")
+        request["messages"] += [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {key: value for key, value in call.items() if key != "index"}
+                ],
+            },
+            {"role": "tool", "tool_call_id": call["id"], "content": "12:00"},
+        ]
+        second = await client.post("/v1/chat/completions", json=request)
+        assert '"finish_reason":"stop"' in second.text
+        assert second.text.rstrip().endswith("data: [DONE]")
 
 
 @pytest.mark.parametrize(

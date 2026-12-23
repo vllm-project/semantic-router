@@ -3,7 +3,7 @@ import type { ModelBindings } from './modelBindings'
 import type { CanonicalGlobalConfig, ModelPricing } from './configPageGlobalTypes'
 import type { Endpoint } from '../components/EndpointsEditor'
 import bundledCatalog from '../modelCatalogMetadata'
-import type { Listener, SafetySignal, SystemOneSignal } from '../types/config'
+import type { EntrypointClientAuth, Listener, SafetySignal, SystemOneSignal } from '../types/config'
 import type { BuiltInModelCatalog, CatalogBenchmark, CatalogIndex } from '../types/modelCatalog'
 export { BACKEND_ENGINES, PROVIDER_LB_POLICIES } from '../generated/routerConfigContract'
 export type { BackendEngine, ProviderLBPolicy } from '../generated/routerConfigContract'
@@ -318,6 +318,7 @@ export interface RoutingConfig {
 }
 
 export interface EntrypointConfig {
+  client_auth?: EntrypointClientAuth
   /** Another entrypoint model used for agent approval reviews. */
   review_model?: string
   /** Another entrypoint model used for agent memory extraction and consolidation. */
@@ -456,7 +457,16 @@ export interface AgentSignal {
   name: string
   description?: string
   role?: 'main' | 'subagent'
-  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw' | 'antigravity'
+  harness?:
+    | 'claude_code'
+    | 'codex'
+    | 'opencode'
+    | 'deepseek_harness'
+    | 'cursor'
+    | 'openclaw'
+    | 'antigravity'
+    | 'pi'
+    | 'copilot_cli'
   types?: string[]
   request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>
 }

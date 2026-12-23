@@ -36,11 +36,14 @@ var routingFailures = []routingFailure{
 	routingFailureContextLength,
 	routingFailureDecisionUnresolved,
 	routingFailureNoEligibleModel,
+	routingFailureModelNotReady,
 }
 
 // workflowEntrypointConfig exposes a workflow recipe explicitly. Its unmatched
 // request exercises no_route; the small backend context window separately
-// lets a default recipe request outgrow all available candidates.
+// lets a default recipe request outgrow all available candidates. The setup
+// recipe routes to a model with no backend yet, as a recipe's models are
+// before its setup binds them.
 const workflowEntrypointConfig = `
 version: v0.5
 listeners:
@@ -57,6 +60,8 @@ providers:
           protocol: http
           provider: vllm
       context_window_size: 64
+    - name: unbound-model
+      context_window_size: 200000
 recipes:
   - name: default
     signals:
@@ -95,12 +100,23 @@ recipes:
             roles:
               - name: worker
                 models: [gpt-oss]
+  - name: setup
+    decisions:
+      - name: setup_route
+        priority: 10
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: unbound-model
 entrypoints:
   - model_names: [vllm-sr/auto]
     recipe: default
     default: true
   - model_names: [team/workflow]
     recipe: workflow
+  - model_names: [team/setup]
+    recipe: setup
 global:
   integrations:
     looper:
@@ -116,6 +132,9 @@ type routingFailureCase struct {
 	failure routingFailure
 	// event is the log line that keeps the Router's own reason.
 	event string
+	// errorType is the error's type in the client's envelope,
+	// invalid_request_error when empty.
+	errorType string
 }
 
 func routingFailureCases() []routingFailureCase {
@@ -152,6 +171,38 @@ func routingFailureCases() []routingFailureCase {
 				window: 64, tokens: routerCountOf(strings.Repeat("Summarize these meeting notes carefully. ", 40)),
 			}, llmprotocol.OpenAIChatV1),
 			event: "context_window_exceeded",
+		},
+		// A model with no backend yet, on each API, streamed or not, and named
+		// by the client rather than routed to.
+		{
+			name: "model-without-backend", path: "/v1/chat/completions",
+			body:    `{"model":"team/setup","messages":[{"role":"user","content":"Hello there."}]}`,
+			failure: routingFailureModelNotReady, event: "model_not_ready", errorType: "server_error",
+		},
+		{
+			name: "model-without-backend-streamed", path: "/v1/chat/completions",
+			body:    `{"model":"team/setup","stream":true,"messages":[{"role":"user","content":"Hello there."}]}`,
+			failure: routingFailureModelNotReady, event: "model_not_ready", errorType: "server_error",
+		},
+		{
+			name: "model-without-backend-responses", path: "/v1/responses",
+			body:    `{"model":"team/setup","store":false,"input":"Hello there."}`,
+			failure: routingFailureModelNotReady, event: "model_not_ready", errorType: "server_error",
+		},
+		{
+			name: "model-without-backend-messages", path: "/v1/messages",
+			body:    `{"model":"team/setup","max_tokens":16,"messages":[{"role":"user","content":"Hello there."}]}`,
+			failure: routingFailureModelNotReady, event: "model_not_ready", errorType: "api_error",
+		},
+		{
+			name: "model-without-backend-messages-streamed", path: "/v1/messages",
+			body:    `{"model":"team/setup","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"Hello there."}]}`,
+			failure: routingFailureModelNotReady, event: "model_not_ready", errorType: "api_error",
+		},
+		{
+			name: "named-model-without-backend", path: "/v1/chat/completions",
+			body:    `{"model":"unbound-model","messages":[{"role":"user","content":"Hello there."}]}`,
+			failure: routingFailureModelNotReady, event: "model_not_ready", errorType: "server_error",
 		},
 	}
 }
@@ -218,8 +269,12 @@ func assertRoutingFailureBody(t *testing.T, c routingFailureCase, response *pari
 	if err := json.Unmarshal(response.Body, &body); err != nil {
 		t.Fatalf("the error body is not JSON: %v: %s", err, response.Body)
 	}
-	if body.Error.Type != "invalid_request_error" || body.Error.Message != c.failure.message {
-		t.Fatalf("error = %+v, want an invalid_request_error saying %q", body.Error, c.failure.message)
+	errorType := c.errorType
+	if errorType == "" {
+		errorType = "invalid_request_error"
+	}
+	if body.Error.Type != errorType || body.Error.Message != c.failure.message {
+		t.Fatalf("error = %+v, want a %s saying %q", body.Error, errorType, c.failure.message)
 	}
 	if c.path == "/v1/messages" {
 		// Anthropic's error envelope has no code field.

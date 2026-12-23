@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modeldownload"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/startupstatus"
 )
@@ -150,7 +152,16 @@ func runRouterProcess(ctx context.Context, opts runtimeOptions) (runErr error) {
 	shutdownTracing = initializeTracing(cfg)
 	initializeWindowedMetricsIfEnabled(cfg)
 
-	metricsServer = startMetricsServerIfEnabled(cfg, opts.metricsBind, opts.metricsPort)
+	// Keep serving process metrics while the router is warming. The circuit
+	// collector starts reporting once a serving generation exists.
+	var metricsRouter atomic.Pointer[extproc.Server]
+	breakers := metrics.NewSystemOneBreakerCollector(func() map[string]string {
+		if server := metricsRouter.Load(); server != nil {
+			return server.SystemOneBreakerStates()
+		}
+		return nil
+	})
+	metricsServer = startMetricsServerIfEnabled(cfg, opts.metricsBind, opts.metricsPort, breakers)
 	startProfilingServerIfEnabled(cfg, opts, &shutdownHooks)
 
 	err = initializeRuntimeDependencies(cfg, startupWriter, &shutdownHooks, runtimeRegistry)
@@ -169,6 +180,7 @@ func runRouterProcess(ctx context.Context, opts runtimeOptions) (runErr error) {
 		return recordStartupError(startupWriter, "create ExtProc server", err)
 	}
 
+	metricsRouter.Store(routerServer)
 	embeddingRuntime := routerServer.EmbeddingRuntimeState()
 	logStartupSummary(cfg, opts, embeddingRuntime.AnyReady)
 	servingLifecycle, err = runRouterServing(ctx, cfg, opts, routerServer, startupWriter)

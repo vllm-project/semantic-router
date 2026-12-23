@@ -245,6 +245,13 @@ providers:
         completion_per_1m: 3.4
       external_model_ids:
         internal: qwen3-32b
+      # A Messages request whose client marked no prompt-cache breakpoint, as
+      # a Chat Completions or Responses client never does, gets the Router's:
+      # the end of the tools and system prompt, the end of the conversation
+      # and the end of the previous user turn. ttl is 5m (the default) or 1h.
+      prompt_cache:
+        automatic: true
+        ttl: 5m
       backend_refs:
         - name: large-primary
           provider: anthropic-compatible
@@ -334,7 +341,7 @@ providers:
       tags: [multimodal, image]
     # Catalog-backed models do not need a handwritten routing.modelCards entry.
     - name: built-in-catalog-example
-      catalog: vllm-sr/mom-v1-lite
+      catalog: vllm-sr/private-assistant
 
     # A native alias names a deployment instead of a second endpoint and key:
     # a model_runtime deployment, or a systemone deployment whose remote API
@@ -400,6 +407,19 @@ entrypoints:
 recipes:
   - name: default
     strategy: priority
+    # Replaces global.router.hosted_tool_executors for this recipe's decisions.
+    hosted_tool_executors: [qwen3-32b]
+    # An instruction whose request_kind the decision model could not read (its
+    # call failed, or no option reached the threshold) keeps the session's
+    # model and effort instead of the catch-all decision; a session that holds
+    # none starts on this step of static_business_route.
+    no_reading:
+      action: hold
+      rules: [request_kind]
+      start: {decision: static_business_route, model: qwen3-32b, reasoning_effort: low}
+    # A provider's refusal goes once to the decision's next candidate from
+    # another vendor; a decision can set its own.
+    on_refusal: switch_vendor
 
     signals:
       keywords:
@@ -1140,6 +1160,8 @@ recipes:
         description: Static fallback for standard business traffic.
         priority: 200
         tier: 2
+        # Business answers keep a provider's refusal as it was sent.
+        on_refusal: pass
         output_contract: Preserve any explicit user-requested output format exactly.
         annotations:
           policy_class: business
@@ -2010,6 +2032,9 @@ recipes:
       - name: content_privacy_route
         description: Route requests the content-risk question marks as a privacy risk.
         priority: 126
+        # No hosted tool executor: a search call this route's models cannot
+        # run is answered as unavailable, so its query stays on the route.
+        hosted_tool_executors: []
         rules:
           operator: AND
           on_unknown: fail_request
@@ -2515,7 +2540,7 @@ global:
         half_open_probes: 1
         # Open only on a streak from at least this many sessions; a session
         # failing alone is backed off by itself. 1 counts every failure.
-        min_distinct_sessions: 1
+        min_distinct_sessions: 2
       # Client request headers a fallback attempt the Router sends itself
       # copies, when the client sent them, over a backend's static header of
       # the same name. Credential, framing and identity headers and the
@@ -2561,9 +2586,21 @@ global:
     # runs neither vendor's, so the model answers without searching; a
     # Responses backend of the openai provider or of a model whose capabilities
     # list server_tools, and a Messages backend of an Anthropic provider, run
-    # either. Empty keeps every lossy translation failing closed.
+    # either. A request whose only tool is the search goes to a model that runs
+    # it and is never sent without it. tools.custom.format sends a Messages
+    # backend a custom tool with a grammar, such as Codex's apply_patch, as a
+    # function with one string input, the grammar in that input's description,
+    # which the model reads but Messages cannot enforce; a custom tool without
+    # a grammar needs no entry. Empty keeps every lossy translation failing
+    # closed.
     allow_lossy_translation: []
     allow_request_extension_fields: []
+    # The models, in order of preference, that answer a request made for a
+    # hosted tool, such as Claude Code's WebSearch call, when no candidate of
+    # its decision runs the tool: the first that runs it, as written or as the
+    # other vendor's web search. A recipe's or a decision's list replaces it;
+    # an empty one names none, and a search is then answered as unavailable.
+    hosted_tool_executors: [qwen3-32b]
     # The most tools a request may declare; one that declares more is refused
     # before routing with the count and the limit. Defaults to 512, the fewest
     # a major provider takes (Gemini on Vertex AI); at most 4096.

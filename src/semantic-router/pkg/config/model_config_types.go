@@ -144,6 +144,9 @@ type ModelParams struct {
 	// empty counts them with the tokenizer of HubRepo, else with the proxy
 	// tokenizer.
 	Tokenizer string `yaml:"tokenizer,omitempty"`
+	// PromptCache is how the Router marks prompt-cache breakpoints in the
+	// requests it sends the model.
+	PromptCache ModelPromptCache `yaml:"prompt_cache,omitempty"`
 	// HubRepo is the Hugging Face repo the model comes from: the
 	// open-weights source of its catalog card, else the id a self-hosted
 	// engine serves it under. Empty when it has neither.

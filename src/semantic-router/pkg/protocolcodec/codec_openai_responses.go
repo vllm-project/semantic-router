@@ -142,6 +142,13 @@ type responsesItemWire struct {
 	EncryptedContent json.RawMessage `json:"encrypted_content,omitempty"`
 	Result           *string         `json:"result,omitempty"`
 	Action           json.RawMessage `json:"action,omitempty"`
+	// The settings an image generation item reports beside its result. A
+	// history item reaches the backend without them, as the API takes it.
+	Background    json.RawMessage `json:"background,omitempty"`
+	OutputFormat  json.RawMessage `json:"output_format,omitempty"`
+	Quality       json.RawMessage `json:"quality,omitempty"`
+	RevisedPrompt json.RawMessage `json:"revised_prompt,omitempty"`
+	Size          json.RawMessage `json:"size,omitempty"`
 	// raw is a hosted tool's item as written, which it encodes as.
 	raw json.RawMessage
 }
@@ -250,7 +257,7 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	}); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
-	diagnostics, err := decodeResponsesDroppedFields(wire, policy)
+	diagnostics, droppedClientMetadata, err := decodeResponsesDroppedFields(wire, policy)
 	if err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
@@ -284,6 +291,9 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if err := decodeResponsesTools(wire.Tools, &request, policy, &diagnostics); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
+	if err := decodeResponsesInputItemTools(&request, policy, &diagnostics); err != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
+	}
 	if err := decodeResponsesRequestOptions(wire, &request, policy); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
@@ -291,31 +301,35 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if !request.ToolNameOrigins.Flattened() {
 		request.ToolNameOrigins = nil
 	}
-	if len(dropped) > 0 {
+	if len(dropped) > 0 || droppedClientMetadata {
 		request.Generation++
 	}
-	// Flattening a namespace or dropping a no-op value advances
-	// request.Generation, which retires the replay claim on source bytes that
-	// still carry them.
+	// Flattening a namespace or dropping a no-op value or client metadata
+	// advances request.Generation, which retires the replay claim on source
+	// bytes that still carry them.
 	envelope := requestEnvelope(llmprotocol.OpenAIResponsesV1, body, sourceGeneration, policy)
 	envelope.ResponseRender.RequestEcho = responsesRequestEcho(wire)
 	return request, envelope, diagnostics, nil
 }
 
-// decodeResponsesDroppedFields reports client telemetry that is not model input.
-func decodeResponsesDroppedFields(wire responsesRequestWire, policy llmprotocol.Policy) (llmprotocol.Diagnostics, error) {
+// decodeResponsesDroppedFields reports client telemetry that is not model
+// input, and whether the request carried any.
+func decodeResponsesDroppedFields(wire responsesRequestWire, policy llmprotocol.Policy) (llmprotocol.Diagnostics, bool, error) {
 	var diagnostics llmprotocol.Diagnostics
 	_, err := decodeResponsesInclude(wire.Include, policy)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	dropped := false
 	if len(wire.ClientMetadata) > 0 {
+		dropped = true
 		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, "client_metadata", "client telemetry is not model input")
 	}
 	if bytes.Contains(wire.Input, []byte(`"`+codexItemMetadataField+`"`)) {
+		dropped = true
 		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, "input[]."+codexItemMetadataField, "client metadata is not model input")
 	}
-	return diagnostics, nil
+	return diagnostics, dropped, nil
 }
 
 func decodeResponsesInclude(raw json.RawMessage, policy llmprotocol.Policy) ([]string, error) {
@@ -363,10 +377,14 @@ func decodeResponsesReasoningRequest(reasoning *responsesReasoningWire, request 
 	request.ReasoningEffort = reasoning.Effort
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"reasoning.mode":             reasoning.Mode,
-		"reasoning.context":          reasoning.Context,
 		"reasoning.generate_summary": reasoning.GenerateSummary,
 	}); err != nil {
 		return err
+	}
+	if len(reasoning.Context) > 0 && !bytes.Equal(bytes.TrimSpace(reasoning.Context), []byte("null")) {
+		if err := json.Unmarshal(reasoning.Context, &request.ReasoningContext); err != nil || request.ReasoningContext == "" {
+			return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_reasoning_context", "reasoning context must be auto, current_turn, or all_turns", err)
+		}
 	}
 	if len(reasoning.Summary) == 0 || bytes.Equal(bytes.TrimSpace(reasoning.Summary), []byte("null")) {
 		return nil

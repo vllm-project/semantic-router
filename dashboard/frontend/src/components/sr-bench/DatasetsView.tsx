@@ -12,7 +12,7 @@ import {
   InputGroup,
   StatusDot,
   Tooltip,
-  toast,
+  copyTextWithFeedback,
   type Column,
 } from '../../ui'
 import BenchPagination from './BenchPagination'
@@ -340,8 +340,7 @@ export default function DatasetsView({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => {
-                    void navigator.clipboard?.writeText(row.id).catch(() => undefined)
-                    toast.success('Dataset ID copied')
+                    void copyTextWithFeedback(row.id, 'Dataset ID copied')
                   }}
                 >
                   <Copy aria-hidden="true" /> Copy dataset ID

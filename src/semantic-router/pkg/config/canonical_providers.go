@@ -79,8 +79,11 @@ type CanonicalProviderModel struct {
 	// cl100k_base), or a path to a tokenizer.json. Omitted, it is the repo
 	// the model comes from, if any; else
 	// global.router.context_window.proxy_tokenizer counts.
-	Tokenizer  string `yaml:"tokenizer,omitempty"`
-	ModelFacts `yaml:",inline"`
+	Tokenizer string `yaml:"tokenizer,omitempty"`
+	// PromptCache is how the Router marks prompt-cache breakpoints in the
+	// requests it sends the model.
+	PromptCache ModelPromptCache `yaml:"prompt_cache,omitempty"`
+	ModelFacts  `yaml:",inline"`
 }
 
 // ModelFactFields are the keys of the facts a providers.models[] entry states.

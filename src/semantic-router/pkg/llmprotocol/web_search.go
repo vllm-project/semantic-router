@@ -111,6 +111,36 @@ func searchLocation(fields map[string]json.RawMessage) map[string]string {
 	return location
 }
 
+// ServerToolPurpose reports whether a request is made for its server tools:
+// they are its only tools, as in Claude Code's WebSearch call, or its
+// tool_choice names one. Such a request never reaches a backend without them,
+// since its answer would be made up.
+func ServerToolPurpose(request Request) bool {
+	server, only := false, true
+	for _, tool := range request.Tools {
+		if tool.Kind != ToolKindServer {
+			only = false
+			continue
+		}
+		server = true
+		if request.ToolChoice.Mode == ToolChoiceNamed && request.ToolChoice.Name == tool.Name {
+			return true
+		}
+	}
+	return server && only
+}
+
+// WebSearchHint is what a refused web search says about LossyFieldWebSearchTool:
+// the setting that accepts the loss, or, for a request made for the search,
+// that the setting never drops it there.
+func WebSearchHint(purpose bool) string {
+	if purpose {
+		return "; " + LossyFieldWebSearchTool + " in allow_lossy_translation never drops a tool the request is made for" +
+			" (its only tool, or the one its tool_choice forces), since the answer would be made up"
+	}
+	return OptInHint(LossyFieldWebSearchTool)
+}
+
 // ProjectServerTools sends a backend the server tools it runs, which runs
 // tells by the wire format a tool is written in:
 //   - a tool the backend runs reaches it as written;
@@ -118,7 +148,8 @@ func searchLocation(fields map[string]json.RawMessage) map[string]string {
 //     that tool, and a Responses backend is asked for each search's sources,
 //     which a Messages client receives as its results;
 //   - a web search tool the backend runs in neither form is left out when the
-//     operator accepts LossyFieldWebSearchTool;
+//     operator accepts LossyFieldWebSearchTool, unless the request is made for
+//     it (ServerToolPurpose);
 //   - refuse refuses any other tool, or keeps it for a later check by
 //     returning nil.
 func ProjectServerTools(
@@ -132,6 +163,7 @@ func ProjectServerTools(
 	projected := request
 	tools := make([]Tool, 0, len(request.Tools))
 	changed := false
+	purpose := ServerToolPurpose(request)
 	for _, tool := range request.Tools {
 		if tool.Kind != ToolKindServer || runs(tool.ServerToolFormat()) {
 			tools = append(tools, tool)
@@ -146,7 +178,7 @@ func ProjectServerTools(
 			})
 			continue
 		}
-		if IsWebSearchTool(tool) && slices.Contains(accepted, LossyFieldWebSearchTool) {
+		if IsWebSearchTool(tool) && !purpose && slices.Contains(accepted, LossyFieldWebSearchTool) {
 			changed = true
 			diagnostics = append(diagnostics, Diagnostic{
 				Source: request.Trusted.SourceFormat, Target: target, Field: LossyFieldWebSearchTool, Action: DiagnosticDropped,

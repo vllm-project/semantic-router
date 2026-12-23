@@ -65,6 +65,7 @@ func applyEffectiveModelRegistry(
 			params.UnsupportedCapabilities = append([]string(nil), params.AuthoredModel.UnsupportedCapabilities...)
 			params.MaxTools = params.AuthoredModel.MaxTools
 			params.Tokenizer = params.AuthoredModel.Tokenizer
+			params.PromptCache = params.AuthoredModel.PromptCache
 		}
 		if model.BindingDefaults.Protocol != "" {
 			apiFormat, err := apiFormatForProtocol(model.BindingDefaults.Protocol)
@@ -77,6 +78,12 @@ func applyEffectiveModelRegistry(
 			if err := appendEffectiveProviderBinding(cfg, model, bindingIndex, provider, &params); err != nil {
 				return err
 			}
+		}
+		if params.AuthoredModel != nil && CanonicalAPIFormat(strings.ToLower(strings.TrimSpace(params.AuthoredModel.APIFormat))) == APIFormatImageEdits {
+			params.APIFormat = APIFormatImageEdits
+		}
+		if params.APIFormat == APIFormatSpeech && !slices.Contains(params.Capabilities, "speech_generation") {
+			params.Capabilities = append(params.Capabilities, "speech_generation")
 		}
 		cfg.ModelConfig[model.Alias] = params
 	}
@@ -484,6 +491,8 @@ func apiFormatForProtocol(protocol string) (string, error) {
 		return APIFormatMessages, nil
 	case "openai/images@1":
 		return APIFormatImages, nil
+	case "openai/image-edits@1":
+		return APIFormatImageEdits, nil
 	case "openai/audio-speech@1":
 		return APIFormatSpeech, nil
 	default:

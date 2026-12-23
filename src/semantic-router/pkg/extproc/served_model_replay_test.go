@@ -247,6 +247,12 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "empty-model":
 		writeEmptyAnthropicAnswer(w, body["stream"] == true)
 		return
+	case "refuse-model", "refuse-late-model":
+		writeAnthropicRefusal(w, body["stream"] == true, model == "refuse-late-model")
+		return
+	case "wrapped-error-model":
+		writeGatewayWrappedRefusal(w)
+		return
 	case "slow-model", "cut-model":
 		writeStalledAnthropicStream(w, r, model == "cut-model")
 		return
@@ -266,12 +272,18 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "search-gpt", "plain-responses":
 		writeResponsesSearchAnswer(w, r, body, model)
 		return
+	case "image-gpt":
+		writeGatewayImageAnswer(w, body)
+		return
+	case "reason-gpt", "continuity-gpt":
+		writeReasoningSearchAnswer(w, r, body, model)
+		return
 	case "search-claude":
 		writeAnthropicSearchAnswer(w, r, body)
 		return
-	case "chat-only":
+	case "chat-only", "gemini-chat":
 		if body["stream"] == true {
-			writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from chat-only"}`})
+			writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from ` + model + `"}`})
 			return
 		}
 	case "filtered-model", "filtered-late-model", "filtered-thinking-model":
