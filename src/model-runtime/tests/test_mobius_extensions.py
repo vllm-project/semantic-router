@@ -32,7 +32,8 @@ from .test_mobius_images import pdf
 
 # The release's remote code at vllm-sr/mobius-1@ab55407e: three files whole, and each definition copied from the others
 # (answers_of and MobiusModel._span_part from the six-package code that adds span answers, which changes no other;
-# mobius_ext_valuedecode.py and _value from extract v2's decode).
+# mobius_ext_valuedecode.py and _value from extract v2's decode; in_target from the code that keeps verify's
+# spans to the answer).
 VENDORED_FILES = {
     "mobius_values.py": "35a5cb934ce6713d7f3bdbc611813fce487466aad0a6da47c0669d4aa4c2be3d",
     "mobius_ext_spandecode.py": "2b6ccd5e2bb56c45e62ae192de1e59b57edeb52066517180f52ca13c45390bc4",
@@ -57,6 +58,7 @@ VENDORED_DEFINITIONS = {
     "RELATION_PROMPT": "e96c21ac63c4b67ad7e6a5addf1304d71853a8bc2051e6aaa35327cd390c32a9",
     "target_offsets": "3793988fc2eb007384b4a5d2ab147e5ba7069e9c0b6180046c4e8df2a590e6c4",
     "branches": "f67216468cd9e4a791b1231ec490ffb79427bf58729e20325fa181640ce03c6d",
+    "in_target": "b112147eafb083b2aecc07af272792c5a903f19ac3ccf6803863b8debe7d3c92",
     "_where": "6b7fd7756104550e5500e5af04e30d1bf2853024a38fb46eec5fdf4b42b2bde2",
     "answers_of": "88accbf8b75f97f835e220ae297c8d9bcffbd2513c915fc40633adaa7f690f26",
     "word_units": "8934820442bd77b2ca2bf9c72d0b0d97ca9235df11f53d51f488bf281dffe169",
@@ -437,6 +439,42 @@ def test_a_pdf_read_as_text_keeps_its_amounts_whole(runtime: Runtime) -> None:
         model.control_tokens,
     )
     assert images.errors["total"]["reason"] == "no_text"
+
+
+def test_verify_marks_words_of_the_answer_only(runtime: Runtime) -> None:
+    """The spec's grounding example, read with every state token unsupported: verify's spans are the answer's
+    characters only, as its training marks them, never the context's."""
+    state = {
+        "context": "Marie Curie was born in Warsaw in 1867 and moved to Paris in 1891.",
+        "answer": "Curie was born in Paris in 1867.",
+    }
+    roles = {"context": "context", "answer": "answer"}
+    questions = {"grounded": {"type": "verify"}}
+    model = runtime.lookup(None).model
+    prepared = mobius_media.prepare(state, questions, None, roles, model.control_tokens)
+    plan = model._plan(prepared, questions, state)
+    (group,) = plan.extensions
+    every = [1.0] * len(group.encoded.text.span_pos)
+    reads = [
+        ([0.1, 0.9], every if branch.pointer else None)
+        for branch in group.encoded.branches
+    ]
+    preds = ext.predictions(group.kind, group.questions, group.encoded, reads, None)
+    _, spans, _ = ext.answers(
+        group.kind, group.questions, preds, plan.body, plan.locate
+    )
+    answer = state["answer"]
+    assert spans == [
+        [
+            {
+                "label": "unsupported",
+                "text": answer,
+                "start": 0,
+                "end": len(answer),
+                "key": "answer",
+            }
+        ]
+    ]
 
 
 def test_extension_questions_fail_alone(

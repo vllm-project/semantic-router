@@ -603,7 +603,7 @@ class MobiusPlan(RequestPlan["MobiusItem"]):
     # The extensions' state text, and its map back to the request's strings (when it is the state's text).
     body: str = ""
     locate: Callable[[int, int], dict[str, Any] | None] | None = None
-    # A span question's spans kept to the parts it reads (``MobiusModel._span_part``), by question name.
+    # A span or verify question's spans kept to the parts it reads (``MobiusModel._span_part``), by question name.
     span_part: Callable[[list[dict[str, Any]], str], list[dict[str, Any]]] | None = None
 
 
@@ -980,7 +980,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
             for item in items
             if item.extension is not None
         )
-        if "span" in asked:
+        if "span" in asked or "verify" in asked:
             plan.span_part = lambda spans, name: ext.span_part(
                 spans, prepared.questions[name], prepared, state
             )
@@ -1232,7 +1232,11 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                     answer_["input_coverage"] = "complete"
                 answered[name] = answer_
                 kept = found_
-                if kept is not None and group.kind == "span" and request_plan.span_part:
+                if (
+                    kept is not None
+                    and group.kind in ("span", "verify")
+                    and request_plan.span_part
+                ):
                     kept = request_plan.span_part(kept, name)
                 if kept is not None:
                     spans[name] = kept

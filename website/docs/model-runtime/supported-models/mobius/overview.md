@@ -91,7 +91,7 @@ and a PDF's reads its text layer.
 | Type | Fields | Answer |
 | --- | --- | --- |
 | `extract` | `instructions` (the field to find), `value` (`text`, `number` or `date`), `locale`, `over` | `found` (P(the value is stated)), `value` (normalized), `text`, `start`, `end`, and `unit` or `ambiguous` where they apply |
-| `verify` | `threshold` | `noul`: P(the `answer` part is supported by the `context` part); the unsupported spans under `spans` |
+| `verify` | `threshold` | `noul`: P(the `answer` part is supported by the `context` part); the answer's unsupported spans under `spans`, never the context's |
 | `relation` | `head`, `tail`: a mention's text, or `{text, start, end, key}`; `over` | `relation` (one of the package's relation types, or `none`), `confidence`, `probabilities` |
 
 A `span` or `extract` answer on a PDF's text names where it is: `asset`,
