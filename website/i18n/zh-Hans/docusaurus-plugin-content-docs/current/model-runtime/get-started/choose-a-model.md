@@ -35,7 +35,7 @@ translation:
 | 家族 | 规格 | 回答 | 针对内置问题训练过 | 运行于 |
 | --- | --- | --- | --- | --- |
 | [Vela 3.0](../supported-models/vela-3/overview.md) | vela3-fast（每个问题 0.4B）、lite 0.8B、mini 4B、flash 9B、turbo 27B | choice、noul、span；较大的规格还回答 score 并读取图像 | 是 | CPU（vela3-fast）或 GPU |
-| [Decision 3.0](../supported-models/decision-3/overview.md) | edge 0.6B 到 d3 27B，d3-turbo 和 d3-ultra 27B | 关于文本、图像和视频的 choice、noul、score | 否（零样本） | CPU（CPU 镜像）或 GPU |
+| [Decision 3.0](../supported-models/decision-3/overview.md) | edge 0.6B 到 d3 27B，d3-turbo 和 d3-ultra 27B | 关于文本、图像和视频的 choice、noul、score | 否（零样本） | CPU（所有规格，使用 CPU 镜像）或 GPU |
 | [Vela 2.0](../supported-models/vela-2/overview.md) | 0.3B、0.8B、4B、9B | choice、noul、score、set、span | 是 | CPU（0.3B）或 GPU |
 | [Decision 2.0](../supported-models/decision-2/overview.md) | Kai 0.6B 到 Vega 27B | choice、noul、score | 否（零样本） | CPU（Kai）或 GPU |
 | [Decision 1.0](../supported-models/decision-1/overview.md) | Kai、Lex、Route 0.6B 到 Lux 9B | choice、noul、score | 否（零样本） | CPU（0.6B）或 GPU |

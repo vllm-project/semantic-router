@@ -22,7 +22,7 @@ translation:
 | 家族 | 用途 | Span | 运行于 |
 | --- | --- | --- | --- |
 | [MOBIUS](./mobius/overview) | MOBIUS-1（30B）：只读一遍输入，回答你关于文本、图像、PDF 和视频的问题；扩展包在 System One API 上做核实、抽取、关系判断、span 查找和定位 | 否（仅 API 上的带标签 span） | GPU |
-| [Decision 3.0](./decision-3/overview.md) | 零样本回答你关于文本、图像和视频的问题，0.6B 到 27B | 否 | CPU（CPU 镜像）或 GPU |
+| [Decision 3.0](./decision-3/overview.md) | 零样本回答你关于文本、图像和视频的问题，0.6B 到 27B | 否 | CPU（所有规格，使用 CPU 镜像）或 GPU |
 | [Decision 2.0](./decision-2/overview.md) | 零样本回答你关于文本的问题，0.6B 到 27B | 否 | CPU（Kai-0.6B）或 GPU |
 | [Decision 1.0](./decision-1/overview.md) | 第一代决策模型，0.6B 到 9B 的编码器和解码器 | 否 | CPU（0.6B）或 GPU |
 | [Vela 3.0](./vela-3/overview.md) | Router 自己的模型：针对内置问题训练过，支持 span；默认模型 | 是 | CPU（vela3-fast）或 GPU |
