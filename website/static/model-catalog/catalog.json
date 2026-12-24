@@ -41899,18 +41899,20 @@
       "reasoning_effort": "unspecified",
       "status": "available",
       "subject": {
-        "document_preparation": "LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload limits permit",
-        "grading": "Each rubric criterion judged independently; all criteria must pass",
-        "implementation": "Artificial Analysis",
-        "judge": "GPT-5.6 Luna (medium)",
-        "max_turns": 1,
-        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "agent_harness": "Stirrup",
+        "document_input": "Original PDF",
+        "document_preparation": "Agent extracts text, runs OCR, or renders pages with tools in the sandbox",
+        "grading": "Majority verdict per criterion across five agentic judge sessions; all criteria must pass for all-pass",
+        "image_viewing_tool": "Available to models supporting image input",
+        "judge": "GPT-6 Luna (medium)",
+        "judge_sessions_per_attempt": 5,
+        "methodology_source": "https://artificialanalysis.ai/evaluations/gdp-pdf",
         "repeats": 5,
         "run_kind": "independent",
+        "sandbox_network_access": false,
         "source_model": "Step 5",
         "source_model_slug": "step-5",
-        "task_count": 100,
-        "tool_policy": "no_tools"
+        "task_count": 100
       }
     },
     {
@@ -189759,6 +189761,7 @@
         "tools",
         "structured_output",
         "vision",
+        "video",
         "long_context"
       ],
       "description": "StepFun flagship multimodal model for agentic software engineering, knowledge work, and long-running tool use.",

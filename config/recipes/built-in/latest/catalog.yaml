@@ -11948,6 +11948,7 @@ models:
   - tools
   - structured_output
   - vision
+  - video
   - long_context
   modalities:
     input:
@@ -46351,16 +46352,17 @@ evaluations:
     source_model: Step 5
     source_model_slug: step-5
     run_kind: independent
-    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
-    implementation: Artificial Analysis
+    methodology_source: https://artificialanalysis.ai/evaluations/gdp-pdf
+    agent_harness: Stirrup
     task_count: 100
     repeats: 5
-    tool_policy: no_tools
-    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
-      limits permit
-    max_turns: 1
-    judge: GPT-5.6 Luna (medium)
-    grading: Each rubric criterion judged independently; all criteria must pass
+    document_input: Original PDF
+    document_preparation: Agent extracts text, runs OCR, or renders pages with tools in the sandbox
+    image_viewing_tool: Available to models supporting image input
+    sandbox_network_access: false
+    judge: GPT-6 Luna (medium)
+    judge_sessions_per_attempt: 5
+    grading: Majority verdict per criterion across five agentic judge sessions; all criteria must pass for all-pass
   metrics:
     all_pass: 0.332
   status: available

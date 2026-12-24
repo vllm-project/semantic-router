@@ -978,6 +978,46 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             {"score": 0},
         )
 
+    def test_step_5_public_catalog_preserves_video_and_gdp_v11_methodology(self) -> None:
+        _, resources, _ = catalog.load_and_validate()
+        public = json.loads(catalog.WEBSITE_OUTPUT.read_text(encoding="utf-8"))
+        for snapshot in (resources, public):
+            models = {model["id"]: model for model in snapshot["models"]}
+            step_5 = models["stepfun/step-5"]
+            self.assertIn("video", step_5["capabilities"])
+            self.assertIn("video", step_5["modalities"]["input"])
+
+            evaluations = {
+                evaluation["id"]: evaluation for evaluation in snapshot["evaluations"]
+            }
+            gdp = evaluations["independent/step-5-unspecified-gdp-pdf@1.1.0"]
+            self.assertEqual(gdp["benchmark"], "artificial-analysis/gdp-pdf@1.1.0")
+            self.assertEqual(
+                gdp["subject"],
+                {
+                    "source_model": "Step 5",
+                    "source_model_slug": "step-5",
+                    "run_kind": "independent",
+                    "methodology_source": "https://artificialanalysis.ai/evaluations/gdp-pdf",
+                    "agent_harness": "Stirrup",
+                    "task_count": 100,
+                    "repeats": 5,
+                    "document_input": "Original PDF",
+                    "document_preparation": (
+                        "Agent extracts text, runs OCR, or renders pages with tools "
+                        "in the sandbox"
+                    ),
+                    "image_viewing_tool": "Available to models supporting image input",
+                    "sandbox_network_access": False,
+                    "judge": "GPT-6 Luna (medium)",
+                    "judge_sessions_per_attempt": 5,
+                    "grading": (
+                        "Majority verdict per criterion across five agentic judge sessions; "
+                        "all criteria must pass for all-pass"
+                    ),
+                },
+            )
+
     def test_catalog_inventory_is_bound_and_includes_provider_baseline(self) -> None:
         _, resources, _ = catalog.load_and_validate()
         physical_models = {
