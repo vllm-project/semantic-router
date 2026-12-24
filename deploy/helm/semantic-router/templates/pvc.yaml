@@ -11,7 +11,7 @@ Helm would refuse to take it over. */}}
 {{- $namespace := include "semantic-router.namespace" . }}
 {{- $claim := lookup "v1" "PersistentVolumeClaim" $namespace (include "semantic-router.pvcName" .) }}
 {{- $owner := dig "metadata" "annotations" dict $claim }}
-{{- $managedClaim = and (eq (get $owner "meta.helm.sh/release-name") .Release.Name) (eq (get $owner "meta.helm.sh/release-namespace") $namespace) }}
+{{- $managedClaim = and (eq (get $owner "meta.helm.sh/release-name") .Release.Name) (eq (get $owner "meta.helm.sh/release-namespace") .Release.Namespace) }}
 {{- end }}
 {{- end }}
 {{- if $managedClaim }}

@@ -63,6 +63,7 @@ def lookup_kubeconfig(
     *,
     claim_name: str = EXTERNAL_CLAIM,
     claim_annotations: dict | None = None,
+    claim_namespace: str = "default",
     config_map: dict | None = None,
 ) -> Iterator[Path]:
     """Expose discovery and the live objects read by Helm during an upgrade."""
@@ -106,7 +107,9 @@ def lookup_kubeconfig(
     }
     deployment_name = f"{RELEASE}-semantic-router"
     deployment_path = f"/apis/apps/v1/namespaces/default/deployments/{deployment_name}"
-    claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{claim_name}"
+    claim_path = (
+        f"/api/v1/namespaces/{claim_namespace}/persistentvolumeclaims/{claim_name}"
+    )
     config_path = f"/api/v1/namespaces/default/configmaps/{deployment_name}-config"
 
     class KubernetesAPI(BaseHTTPRequestHandler):
@@ -134,7 +137,7 @@ def lookup_kubeconfig(
                     "kind": "PersistentVolumeClaim",
                     "metadata": {
                         "name": claim_name,
-                        "namespace": "default",
+                        "namespace": claim_namespace,
                         "annotations": claim_annotations or {},
                     },
                     "spec": {
@@ -565,3 +568,35 @@ class ModelClaimCustomMountTest(unittest.TestCase):
                     self.assertEqual(
                         rendered_claims(CUSTOM_MODELS_MOUNT, *args), expected
                     )
+
+    def test_upgrade_with_global_namespace_checks_the_release_namespace(self) -> None:
+        # Helm records the release namespace on the claim, even when
+        # global.namespace places the chart's objects somewhere else.
+        values = {**CUSTOM_MODELS_MOUNT, "global": {"namespace": "team-east"}}
+        cases = {
+            "this release": ("default", [MANAGED_CLAIM]),
+            "same-named release in team-east": ("team-east", []),
+        }
+        with TemporaryDirectory() as directory:
+            for case, (release_namespace, expected) in cases.items():
+                owner = {
+                    "meta.helm.sh/release-name": RELEASE,
+                    "meta.helm.sh/release-namespace": release_namespace,
+                }
+                with (
+                    self.subTest(case),
+                    lookup_kubeconfig(
+                        Path(directory),
+                        "ReadWriteOnce",
+                        claim_name=MANAGED_CLAIM,
+                        claim_annotations=owner,
+                        claim_namespace="team-east",
+                    ) as config,
+                ):
+                    args = (
+                        "--is-upgrade",
+                        "--dry-run=server",
+                        "--kubeconfig",
+                        str(config),
+                    )
+                    self.assertEqual(rendered_claims(values, *args), expected)
