@@ -28,7 +28,8 @@ func dispatchUpstream(dispatch *providerDispatch) routerreplay.UpstreamAttributi
 
 // recordReplayUpstream records in Replay the backend whose reply the request
 // read and what the reply said about who answered. A Looper answer spans
-// several calls, so its record names none of them.
+// several calls, so its record names none of them; each hop is a request of
+// its own, whose record names the backend that answered it.
 func (r *OpenAIRouter) recordReplayUpstream(ctx *RequestContext, reported llmprotocol.ReportedIdentity) {
 	if ctx == nil || ctx.replayUpstream == (routerreplay.UpstreamAttribution{}) || ctx.LooperStreamingActive {
 		return

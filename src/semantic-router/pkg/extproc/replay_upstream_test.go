@@ -14,6 +14,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
 // One model per backend kind: Ollama serving its own model, OpenRouter
@@ -238,4 +239,29 @@ func TestReplayNamesWhoAnsweredTheSecondCallThatReplacedTheAnswer(t *testing.T) 
 			"reported":{"model":"provider-model","provider":"Second Provider"}}`, upstream, "stream=%v", stream)
 		require.NotContains(t, answer, "Provider")
 	}
+}
+
+// A Looper hop is one call with a record of its own, which names the backend
+// that answered the hop. The Looper's answer spans its hops and names none.
+func TestReplayNamesTheBackendThatAnsweredALooperHop(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(replayUpstreamConfig))
+	require.NoError(t, err)
+	recorder := routerreplay.NewRecorder(store.NewMemoryStore(10, 0))
+	t.Cleanup(func() { _ = recorder.Close() })
+	router := &OpenAIRouter{Config: cfg, CredentialResolver: newTestCredentialResolver(cfg), ReplayRecorder: recorder}
+	client := routingTestContext(llmprotocol.OpenAIChatV1, nil)
+	hop := router.newRoutingSession(routing.WithHop(router.withReplayRunParent(t.Context(), client), routing.Hop{Decision: "all"}), nil).ctx
+	hop.SourceFormat, hop.RequestID = llmprotocol.OpenAIChatV1, "hop-request"
+	_, immediate := router.prepareProtocolRequest([]byte(`{"model":"local-qwen","messages":[{"role":"user","content":"hello"}]}`), hop)
+	require.Nil(t, immediate)
+	_, err = router.prepareProviderDispatch(hop.SemanticRequest, "local-qwen", "", false, hop)
+	require.NoError(t, err)
+	hop.RouterReplayPluginConfig = &config.RouterReplayPluginConfig{Enabled: true}
+	router.startLooperInternalReplay(hop, "local-qwen", "all")
+	hop.UpstreamStatusCode = 200
+	router.handleNonStreamingResponseBody([]byte(ollamaReply), hop, 0, false)
+
+	record, upstream := replayUpstreamOf(t, recorder, hop)
+	require.Equal(t, client.RequestID, record.ParentRequestID)
+	require.JSONEq(t, `{"backend":"local-qwen_ollama","provider":"ollama","model":"qwen3:8b","reported":{"model":"qwen3:8b"}}`, upstream)
 }
