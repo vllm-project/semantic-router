@@ -408,7 +408,7 @@ Box:
 | --- | --- | --- | --- | --- |
 | BF16 | 0.8962 | 0.7939 | 0.8152 | 0.9610 |
 | FP8 | 0.8948 | 0.7887 | 0.8113 | 0.9621 |
-| INT4 | 0.8852 | 0.7546 | | 0.9628 |
+| INT4 | 0.8852 | 0.7546 | 0.7929 | 0.9628 |
 
 Track, as success AUC / accuracy at IoU 0.5 at the time asked / presence F1:
 
@@ -416,7 +416,7 @@ Track, as success AUC / accuracy at IoU 0.5 at the time asked / presence F1:
 | --- | --- | --- |
 | BF16 | 0.796 / 0.893 / 0.969 | 0.807 / 0.902 / 0.966 |
 | FP8 | 0.792 / 0.894 / 0.969 | 0.804 / 0.901 / 0.965 |
-| INT4 | 0.778 / | 0.782 / |
+| INT4 | 0.778 / 0.881 / 0.967 | 0.782 / 0.881 / 0.963 |
 
 ### NVFP4 on a Blackwell GPU
 
@@ -455,8 +455,8 @@ Track, as success AUC / accuracy at IoU 0.5 at the time asked / presence F1
   protocol, or a published reproducible snapshot. Until then the source is
   unavailable and these rows cannot be reproduced.
 - FP8 and NVFP4 are pinned to the card revisions above; the INT4 numbers were
-  read from its card without a pinned revision, and its mean IoU and Track
-  at-time accuracy and presence F1 are not given.
+  read from its card as retrieved on 2026-10-27, without a pinned card
+  revision, so they should be re-read once a revision is named.
 - A run of these rows by this record's own runtime, on one card per package,
   in place of card-reported numbers.
 - The October INT4 package at group 128 (0.436 Box accuracy at IoU 0.5 against
