@@ -16,6 +16,14 @@ CLIENT_MATRIX_ROUTER_IMAGE ?=
 CLIENT_MATRIX_ROW ?=
 # Where test-client-matrix also writes its JSON report, for CI evidence.
 CLIENT_MATRIX_REPORT ?=
+# The staged vllm-sr wheel test-client-matrix-release checks, the tag its
+# Router image was built for (v<wheel version> by default), the release it
+# compares with (auto: the last stable one on PyPI, a version, or none), and
+# where it writes the reports and the comparison.
+CLIENT_MATRIX_WHEEL ?=
+CLIENT_MATRIX_RELEASE_TAG ?=
+CLIENT_MATRIX_BASELINE ?= auto
+CLIENT_MATRIX_RELEASE_DIR ?= $(CURDIR)/.agent-harness/client-matrix-release
 # The pinned openai package needs Node 22 or newer: the host's when it has one,
 # otherwise the repository's pinned Node.
 CLIENT_MATRIX_HOST_NODE = $(shell node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 22 ? 1 : 0)' >/dev/null 2>&1 && dirname "$$(command -v node)")
@@ -41,7 +49,20 @@ test-client-matrix: $(if $(CLIENT_MATRIX_ROUTER_IMAGE),,build-router) client-mat
 		CLIENT_MATRIX_ROUTER_IMAGE="$(CLIENT_MATRIX_ROUTER_IMAGE)" \
 		CLIENT_MATRIX_NODE="$(CLIENT_MATRIX_NODE_BIN)/node" \
 		CLIENT_MATRIX_REPORT="$(if $(CLIENT_MATRIX_REPORT),$(abspath $(CLIENT_MATRIX_REPORT)))" \
-		"$(CLIENT_MATRIX_PYTHON)" -m pytest -v -p no:cacheprovider test_client_matrix.py \
+		"$(CLIENT_MATRIX_PYTHON)" -m pytest -v -p no:cacheprovider test_client_matrix.py test_release_matrix.py \
 		$(if $(CLIENT_MATRIX_ROW),-k '$(CLIENT_MATRIX_ROW)')
 
-.PHONY: client-matrix-install test-client-matrix
+test-client-matrix-release: client-matrix-install ## Run the client matrix against the Router image a staged vllm-sr wheel starts and against the last stable release's
+	@$(LOG_TARGET)
+	@test -n "$(CLIENT_MATRIX_WHEEL)" || { echo "Set CLIENT_MATRIX_WHEEL to the staged vllm-sr wheel" >&2; exit 2; }
+	@cd $(CLIENT_MATRIX_DIR) && \
+		CLIENT_MATRIX_NODE="$(CLIENT_MATRIX_NODE_BIN)/node" \
+		"$(CLIENT_MATRIX_PYTHON)" release_matrix.py \
+		--wheel "$(abspath $(CLIENT_MATRIX_WHEEL))" \
+		$(if $(CLIENT_MATRIX_ROUTER_IMAGE),--image "$(CLIENT_MATRIX_ROUTER_IMAGE)") \
+		$(if $(CLIENT_MATRIX_RELEASE_TAG),--tag "$(CLIENT_MATRIX_RELEASE_TAG)") \
+		$(if $(CLIENT_MATRIX_ROW),--row '$(CLIENT_MATRIX_ROW)') \
+		--baseline "$(CLIENT_MATRIX_BASELINE)" \
+		--output "$(abspath $(CLIENT_MATRIX_RELEASE_DIR))"
+
+.PHONY: client-matrix-install test-client-matrix test-client-matrix-release

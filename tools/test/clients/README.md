@@ -97,8 +97,62 @@ image ID, repository digests and platform.
 The **Client Matrix** component contract runs `make test-client-matrix` on pull
 requests that change this directory or the Router paths a client's answer goes
 through: `llmprotocol`, `protocolcodec`, `gateway`, `upstream` and the native
-gateway. Its receipt lists each row and control as its own case, and the JSON
-report and the Router log are in the job's component evidence.
+gateway. Its receipt lists each row and control as its own case, beside the
+release check's unit tests, and the JSON report and the Router log are in the
+job's component evidence.
+
+## Release check
+
+A release candidate is checked as people install it: the staged `vllm-sr`
+wheel and the Router image it starts. The Release workflow's **Check Clients
+Against the Staged Release** job runs after the wheel and the images are built
+and before any publisher, which waits for it:
+
+```bash
+make test-client-matrix-release CLIENT_MATRIX_WHEEL=<staged wheel> \
+  CLIENT_MATRIX_ROUTER_IMAGE=<the staged Router image, as loaded> CLIENT_MATRIX_RELEASE_TAG=<tag>
+```
+
+`release_matrix.py` installs the wheel on its own and asks it which Router image
+it starts, `ghcr.io/vllm-project/semantic-router/vllm-sr:<tag>` for a release.
+A wheel that starts any other image fails the check without running a row.
+The matrix then runs that image, and again the image the last stable release's
+wheel starts: the highest stable `vllm-sr` on PyPI below the candidate, unless
+`CLIENT_MATRIX_BASELINE` names a version or `none`. Both runs use the same
+pinned clients on the same captures, so a row compares only with the same row
+run by the same client version. The comparison marks each row and control
+`unchanged`, `regressed`, `fixed` or `not_compared`, with a reason when the
+baseline did not run it or ran another client version.
+
+`CLIENT_MATRIX_RELEASE_DIR` receives both reports with their Router and pytest
+logs, `client-matrix-release.json` and `client-matrix-release.md`. The job
+writes the Markdown into its summary, and the GitHub Release attaches both
+files. A candidate row or control without the result it must have fails the
+check. A baseline that cannot run, such as one whose image cannot be pulled,
+is reported as not compared and never fails the candidate.
+
+Live canaries stay out of this check. Every row is replayed and no row reaches
+a live backend; the comparison reports the live canaries as not run, which is
+not a pass, and repeats each backend's catalog verification date unchanged,
+because a replayed pass cannot renew it.
+
+### Reproduce a release candidate row
+
+A broken row's summary names the row and the command to rerun it. The staged
+Router image is the run's `ci-image-vllm-sr` artifact, kept for three days: an
+OCI archive with an image per platform. Load yours under the name the wheel
+starts:
+
+```bash
+gh run download <run ID> --repo vllm-project/semantic-router --name ci-image-vllm-sr --dir vllm-sr-image
+skopeo copy --override-os linux --override-arch arm64 oci-archive:vllm-sr-image/image.tar \
+  docker-daemon:ghcr.io/vllm-project/semantic-router/vllm-sr:<tag>
+make test-client-matrix CLIENT_MATRIX_ROUTER_IMAGE=ghcr.io/vllm-project/semantic-router/vllm-sr:<tag> \
+  CLIENT_MATRIX_ROW='<row>'
+```
+
+Use `--override-arch amd64` on an x86-64 host. Once the release is published,
+`docker pull` of the same name replaces the first two commands.
 
 ## Change a pin or add a client
 

@@ -446,6 +446,7 @@ def validate_release_publishers(release: WorkflowLike, errors: list[str]) -> Non
         "images",
         "helm-build",
         "python-build",
+        "client-matrix",
         "docker",
         "helm",
         "pypi",
@@ -454,7 +455,13 @@ def validate_release_publishers(release: WorkflowLike, errors: list[str]) -> Non
     if set(release.jobs) != expected_jobs:
         errors.append(
             ".github/workflows/release.yml: publish graph must contain only "
-            "version validation, artifact builds, and publishers"
+            "version validation, artifact builds, the client matrix check of "
+            "the staged artifacts, and publishers"
+        )
+    if not {"images", "python-build"} <= needs(release.jobs.get("client-matrix", {})):
+        errors.append(
+            ".github/workflows/release.yml: client-matrix must check the staged "
+            "wheel and the Router image built beside it"
         )
     builder = release.jobs.get("images", {})
     if (
@@ -518,6 +525,13 @@ def validate_release_publishers(release: WorkflowLike, errors: list[str]) -> Non
                     f".github/workflows/release.yml: '{job_id}' must wait for "
                     f"successful {prebuild}"
                 )
+        if "client-matrix" not in needs(
+            job
+        ) or "needs.client-matrix.result == 'success'" not in job.get("if", ""):
+            errors.append(
+                f".github/workflows/release.yml: '{job_id}' must wait for the "
+                "client matrix to pass on the staged release"
+            )
     pypi_job = release.jobs.get("pypi", {})
     if pypi_job.get("with", {}).get("prebuilt-dist") is not True or pypi_job.get(
         "with", {}

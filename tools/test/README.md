@@ -3,7 +3,8 @@
 - `services/`: the shared mock provider and the tiny-model runner used by E2E
   profiles and local development;
 - `clients/`: pinned OpenAI clients run through the Router against replayed
-  provider captures, one result per client, backend and operation;
+  provider captures, one result per client, backend and operation, and through
+  a staged release's Router image beside the last stable release's;
 - `smoke/`: directly runnable API and local-stack checks, including the Milvus
   installation smoke;
 - `soak/`: local stack orchestration for the soak runner in `e2e/cmd/soak`.
