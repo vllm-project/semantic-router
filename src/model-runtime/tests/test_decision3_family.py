@@ -977,10 +977,10 @@ def test_plan_tokenizes_shared_state_once_with_exact_token_ids(
 
     monkeypatch.setattr(model.prompts, "read_batch", spy_read_batch)
     plan = model.plan(state, QUESTIONS)
-    assert len(seen) == 1
-    assert len(seen[0]) == 1 + len(QUESTIONS)
+    assert len(seen) == 2
+    assert len(seen[0]) == 1 and len(seen[1]) == len(QUESTIONS)
     # Only the shared state_block prompt contains the request state text.
-    assert sum(state in "".join(parts) for parts in seen[0]) == 1
+    assert sum(state in "".join(parts) for batch in seen for parts in batch) == 1
     read, _ = model._read(QUESTIONS)
     header = model._header(read, None)
     for item, (_, _, instructions, _, texts, _) in zip(plan.items, read, strict=True):
@@ -1006,8 +1006,18 @@ def test_plan_tokenizes_shared_state_once_with_exact_token_ids(
         )
         assert item.ids == model._expand(whole.ids, req_media)
 
-    # Combined length > room is refused even when state_block and question_block each fit alone.
+    # An over-cap state refuses every question before tokenizing any question block.
     head_len = len(model.prompts.encode(prompt.state_block(state)).ids)
+    seen.clear()
+    monkeypatch.setattr(model, "question_cap", lambda: (head_len - 1, False))
+    over_state = model.plan(state, QUESTIONS)
+    assert not over_state.items
+    assert all(
+        over_state.errors[qid]["error"] == "max_length_exceeded" for qid in QUESTIONS
+    )
+    assert len(seen) == 1 and len(seen[0]) == 1
+
+    # Combined length > room is refused even when state_block and question_block each fit alone.
     max_q_len = max(
         len(
             model.prompts.encode(

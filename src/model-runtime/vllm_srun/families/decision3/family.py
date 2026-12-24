@@ -815,44 +815,42 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         # A prompt holds one placeholder token for each image and video, where
         # its length counts their visual tokens.
         room = self.question_cap()[0] - visual + images + videos
-        if rendered:
-            state_read, *encodings = self.prompts.read_batch(
-                [head, *(entry[-1] for entry in rendered)], room
-            )
+        state_read = self.prompts.read_batch([head], room)[0] if rendered else None
+        if state_read is None:
+            for question_id, kind, _, _, _ in rendered:
+                errors[question_id] = question_error(kind, self.over_cap())
         else:
-            state_read, encodings = None, []
-        head_ids: list[int] | None = None
-        if state_read is not None:
             self._cache_state_encoding(state, header, images, videos, state_read)
             head_ids = (
                 self._expand(list(state_read.ids), media)
                 if media
                 else list(state_read.ids)
             )
-        for (question_id, kind, keys, descriptions, _), encoding in zip(
-            rendered, encodings, strict=True
-        ):
-            if (
-                head_ids is None
-                or state_read is None
-                or encoding is None
-                or len(state_read.ids) + len(encoding.ids) > room
-            ):
-                errors[question_id] = question_error(kind, self.over_cap())
-                continue
-            ids = head_ids + list(encoding.ids)
-            tokens += len(ids)
-            items.append(
-                Item(
-                    question_id,
-                    kind,
-                    ids,
-                    keys,
-                    descriptions,
-                    media,
-                    temperature=temperature,
-                )
+            remaining = room - len(state_read.ids)
+            encodings = (
+                self.prompts.read_batch([entry[-1] for entry in rendered], remaining)
+                if remaining > 0
+                else [None] * len(rendered)
             )
+            for (question_id, kind, keys, descriptions, _), encoding in zip(
+                rendered, encodings, strict=True
+            ):
+                if encoding is None:
+                    errors[question_id] = question_error(kind, self.over_cap())
+                    continue
+                ids = head_ids + list(encoding.ids)
+                tokens += len(ids)
+                items.append(
+                    Item(
+                        question_id,
+                        kind,
+                        ids,
+                        keys,
+                        descriptions,
+                        media,
+                        temperature=temperature,
+                    )
+                )
         return RequestPlan(
             question_ids=list(questions),
             items=items,
