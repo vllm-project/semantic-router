@@ -678,6 +678,9 @@ recipes:
   standalone mode a stream that ends refused before its answer starts. The
   request's history goes to that model as to any other, so thinking another
   vendor's model signed is projected as for a fallback.
+- **An answer starts with its reasoning.** Until then the client receives
+  nothing, so the Router waits no longer than the model's first thinking block
+  or reasoning item, even one whose text the provider leaves out.
 - **After a stream's answer has started,** the client already holds part of
   it. Under protection's key, the instruction's next turn, such as the
   continuation Claude Code sends once, goes to the held decision's candidate
