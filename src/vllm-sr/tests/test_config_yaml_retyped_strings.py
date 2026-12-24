@@ -170,3 +170,37 @@ def test_token_count_alias_behavior_is_unchanged():
     rule = data["recipes"][0]["signals"]["context"][0]
     assert (rule["min_tokens"], rule["description"]) == ("83", "83")
     assert found == []
+
+
+def test_plain_token_counts_are_not_reported(tmp_path, caplog):
+    # Context band token counts take yaml.v2's rendering on purpose: the Router
+    # reads min_tokens: 0o17 as 15, a valid count, while a quoted "0o17" is not
+    # a valid count. Suggesting quotes here would break a working config.
+    text = (
+        "version: v0.5\n"
+        "listeners:\n"
+        "  - {name: http-8899, address: 0.0.0.0, port: 8899}\n"
+        "providers:\n"
+        "  defaults: {model: demo-model}\n"
+        "  models:\n"
+        "    - name: demo-model\n"
+        "      backend_refs: [{endpoint: 127.0.0.1:8000}]\n"
+        "recipes:\n"
+        "  - name: default\n"
+        "    signals:\n"
+        "      context:\n"
+        "        - name: probe\n"
+        "          min_tokens: 0o17\n"
+        "          max_tokens: 1e3\n"
+        "    decisions:\n"
+        "      - name: default-route\n"
+        "        description: fallback\n"
+        "        priority: 100\n"
+        "        rules: {operator: AND, conditions: []}\n"
+        "        modelRefs: [{model: demo-model}]\n"
+    )
+    config = _parse(tmp_path, text, caplog)
+
+    band = config.default_recipe.signals.context[0]
+    assert (band.min_tokens, band.max_tokens) == ("15", "1000")
+    assert "the Router reads plain" not in caplog.text

@@ -75,9 +75,13 @@ def safe_load_router_config(
         if node is None:
             return None
         node = type_numbers_like_router(node, loader)
+        # Scan after the token counts are typed: a plain token count such as
+        # 0o17 already holds the text the Router parses, and quoting it would
+        # make the count invalid.
+        node = type_token_counts_like_router(node, loader)
         if retyped_strings is not None:
             retyped_strings.extend(find_retyped_string_scalars(node, loader))
-        return loader.construct_document(type_token_counts_like_router(node, loader))
+        return loader.construct_document(node)
     finally:
         loader.dispose()
 
