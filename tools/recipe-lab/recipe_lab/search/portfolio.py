@@ -65,6 +65,14 @@ def describe(enrollment, events, closed, summary):
             r["status"] != "advance"
             or result["protected_losses"]
             or result["relation"] == "unknown"
+            or (
+                "promotion" in enrollment
+                and (
+                    result["relation"] != "better"
+                    or result.get("promotion_guards") != "met"
+                    or r.get("promotion_acceptance") != "met"
+                )
+            )
         ):
             continue
         improves = result["relation"] == "better"

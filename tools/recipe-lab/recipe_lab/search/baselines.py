@@ -475,7 +475,12 @@ def development_context(
     result = {"baseline_feedback": feedback}
     if scheduled and "stability" in enrollment:
         result["sample"] = stability.sample(
-            candidate, references, enrollment["baselines"], parent_cells
+            candidate,
+            references,
+            enrollment["baselines"],
+            parent_cells,
+            promotion=enrollment.get("promotion"),
+            parent_sha=parent.get("config_sha256"),
         )
     if "ranking" in enrollment:
         result["ranking"] = enrollment["ranking"]
@@ -487,7 +492,7 @@ def development_context(
     if (
         enrollment.get("cohort_evaluation")
         and enrollment.get("stage_transitions")
-        and result["baseline_acceptance"] == "not_met"
+        and (result["baseline_acceptance"] == "not_met" or "promotion" in enrollment)
     ):
         # A smaller step towards all objectives may seed a later stage. Only
         # the original fixed thresholds can qualify a policy for freezing.

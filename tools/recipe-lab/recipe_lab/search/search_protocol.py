@@ -23,7 +23,13 @@ from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
 from recipe_lab.planning.planning_space import native_edits, window_targets
 from recipe_lab.planning.target_dev import prompt_identities
-from recipe_lab.search import baselines, qualification, ranking, stability
+from recipe_lab.search import (
+    baselines,
+    parent_comparison,
+    qualification,
+    ranking,
+    stability,
+)
 from recipe_lab.search.parameter_space import ACTION_FAMILY
 from recipe_lab.search.parameter_space import edit_class as _class_id
 
@@ -364,6 +370,7 @@ def preflight(ledger, args, *, exploration=None):
                     "ranking",
                     "stability",
                     "parent_selection",
+                    "promotion",
                     "stage_transitions",
                     "protected_tasks",
                     "parent_evaluation",
@@ -678,6 +685,14 @@ def preflight(ledger, args, *, exploration=None):
         policy = ranking.resolve(protocol, declared["baselines"])
         if policy:
             declared["ranking"] = policy
+        if "promotion" in protocol:
+            check(
+                policy and protocol.get("parent_selection") == "portfolio",
+                "promotion requires a ranked staged portfolio",
+            )
+            declared["promotion"] = parent_comparison.resolve(
+                protocol["promotion"], declared["baselines"]
+            )
         if "stability" in protocol:
             check(
                 staged

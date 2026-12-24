@@ -105,6 +105,7 @@ def enroll(ledger, args):
             {
                 "baselines": report["baselines"],
                 **({"ranking": report["ranking"]} if "ranking" in report else {}),
+                **({"promotion": report["promotion"]} if "promotion" in report else {}),
                 **({"stability": report["stability"]} if "stability" in report else {}),
                 **(
                     {"parent_selection": report["parent_selection"]}
@@ -237,6 +238,7 @@ def load_enrollment(ledger, report):
         check(
             enrollment["baselines"] == report["baselines"]
             and enrollment.get("ranking") == report.get("ranking")
+            and enrollment.get("promotion") == report.get("promotion")
             and enrollment.get("stability") == report.get("stability")
             and enrollment.get("parent_selection") == report.get("parent_selection")
             and enrollment.get("max_concurrency") == report.get("max_concurrency")
@@ -322,7 +324,8 @@ def bind_cohort(ledger, card):
             "strict_parents": [
                 item["policy_sha256"]
                 for item in enrollment["baselines"].values()
-                if item["source"]["kind"] not in ("direct_model", "provider_endpoint")
+                if "promotion" not in enrollment
+                and item["source"]["kind"] not in ("direct_model", "provider_endpoint")
                 and any(
                     rule["metric"] == "lost_passes" and not rule["tolerance"]
                     for rule in item["objective"]["guards"]
@@ -552,6 +555,7 @@ def after_trial(
     baseline_acceptance=None,
     feedback=None,
     sample=None,
+    promotion=None,
 ):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
@@ -573,6 +577,8 @@ def after_trial(
             receipt = dict(start, status=status, spent_episodes=spent)
             if sample is not None:
                 receipt["sample"] = sample
+            if "promotion" in enrollment and promotion is not None:
+                receipt["promotion_acceptance"] = promotion["status"]
             ranked = True
             if (
                 enrollment.get("cohort_evaluation")

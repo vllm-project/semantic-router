@@ -73,6 +73,34 @@ def test_fixed_usage_improvement_does_not_become_a_parent_constraint():
     )
 
 
+def test_promotion_guards_and_costs_apply_only_when_declared():
+    setup = study()
+    setup["baselines"]["ref"]["source"] = {"kind": "initial_parent"}
+    fixed = {"ref": {"status": "not_met", "guards": [{"passed": False}]}}
+
+    def decision(metric, inherit=(), tolerance=0, seconds=12):
+        setup["promotion"] = parent_comparison.resolve(
+            {
+                "guards": [{"metric": metric, "tolerance": tolerance}],
+                "inherit_guards_from": list(inherit),
+            },
+            setup["baselines"],
+        )
+        local = parent_comparison.local_feedback(
+            setup, [episode(10, False)], [episode(seconds)], fixed
+        )
+        return objectives.development_result(fixed, staged=True, local=local)[::2]
+
+    assert decision("resolved") == ("advance", 0)
+    assert decision("resolved", ["ref"]) == ("drop", -1)
+    assert decision("seconds") == ("drop", -1)
+    assert decision("seconds", tolerance=2) == ("advance", 0)
+    assert decision("strong_requests") == ("defer", None)
+    for bad in (["missing"], ["ref", "ref"]):
+        with pytest.raises(ValueError, match="distinct declared baselines"):
+            decision("resolved", bad)
+
+
 def test_unqualified_seed_has_measured_rank_only_for_portfolio(monkeypatch):
     setup = study()
     setup["initial_parent_sha256"] = "origin"

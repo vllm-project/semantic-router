@@ -1378,6 +1378,31 @@ time to improve alongside penalized time keeps a delivery constraint without
 rewarding shorter failed attempts. Local-only advancement still earns zero.
 Use the same priorities for the entire study. To change them, enroll a new study.
 
+**Separate promotion gates.** A ranked v3 portfolio may declare an independent
+`promotion` policy. For example, given a fixed baseline named `origin`:
+
+```yaml
+promotion:
+  guards:
+    - {metric: resolved}
+    - {metric: submitted}
+    - {metric: strong_requests, scale: relative, tolerance: 0.25}
+  inherit_guards_from: [origin]
+```
+
+The required `guards` list (possibly empty) uses the existing objective syntax
+against the immediate parent. The optional list names fixed baselines whose
+guards also apply against their original references. All declared baselines
+still govern final acceptance. Without this block existing studies retain
+their previous guards. Protected tasks always veto regressions.
+
+An improving step under the enrolled ranking may open a sibling branch with
+zero credit and no final rank. The portfolio checks the latest observation and
+task-balanced evidence, pooling local guards only for the same parent.
+Global qualification alone does not force expansion. Check `local_feedback`,
+`baseline_acceptance` and `parent_search.comparisons` separately. A new policy
+requires a new enrollment.
+
 **Cross-stage history.** A new stage excludes previously measured configurations
 from exploration, including rejected trials. To compare distinct configurations
 with native replay, pass `--replay-bin /path/to/router` to

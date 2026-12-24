@@ -1,6 +1,28 @@
 """Assess a measured edit against its immediate parent independently of freezing."""
 
+from recipe_lab.core.loop_evidence import check
 from recipe_lab.search import objectives, ranking, stability
+
+
+def resolve(spec, baselines):
+    """Opt in to a separate expansion contract. Never infer a baseline by name."""
+    check(
+        isinstance(spec, dict)
+        and set(spec) <= {"guards", "inherit_guards_from"}
+        and "guards" in spec,
+        "promotion requires immediate-parent guards",
+    )
+    inherit = spec.get("inherit_guards_from", [])
+    check(
+        isinstance(inherit, list)
+        and all(isinstance(k, str) and k in baselines for k in inherit)
+        and len(set(inherit)) == len(inherit),
+        "inherit_guards_from must name distinct declared baselines",
+    )
+    goal = objectives.objective(
+        "promotion", {"promotion": {"guards": spec["guards"]}}, guards_only=True
+    )
+    return {"guards": goal["guards"], "inherit_guards_from": inherit}
 
 
 def _relation(policy, parent, candidate, protected_losses):
@@ -36,9 +58,16 @@ def local_feedback(enrollment, parent, candidate, fixed):
             for metric in policy["priorities"]
         ],
     }
+    promotion = enrollment.get("promotion")
+    if promotion:
+        goal["guards"] = promotion["guards"]
     report = objectives.assess(
         goal, parent, candidate, next(iter(goals))["strong_model"]
     )
+    inherited = {key: b.get("guards", []) for key, b in fixed.items()}
+    if promotion:
+        inherited = {key: inherited[key] for key in promotion["inherit_guards_from"]}
+        report["inherited_guards"] = inherited
     values = report.get("improve_any", [])
     if values and all(r["gain"] is not None for r in values):
 
@@ -51,13 +80,41 @@ def local_feedback(enrollment, parent, candidate, fixed):
         relation = _relation(policy, rank("reference"), rank("candidate"), [])
         guards = [
             *report["guards"],
-            *(r for b in fixed.values() for r in b.get("guards", [])),
+            *(r for group in inherited.values() for r in group),
         ]
+        if promotion:
+            report["guard_status"] = guard_status(guards)
         eligible = relation == "better" and all(r["passed"] for r in guards)
         report.update(relation=relation, status="met" if eligible else "not_met")
+        if report.get("guard_status") == "insufficient_evidence":
+            report["status"] = "insufficient_evidence"
     else:
         report["status"] = "insufficient_evidence"
     return {"immediate_parent": report}
+
+
+def guard_status(guards):
+    if any(r["passed"] is None for r in guards):
+        return "insufficient_evidence"
+    return "met" if all(r["passed"] for r in guards) else "not_met"
+
+
+def _promotion_status(enrollment, parent, cells):
+    """Pool absolute floors across all trials, local pairs only within this edge."""
+    policy = enrollment["promotion"]
+    guards = []
+    for key in policy["inherit_guards_from"]:
+        rules = enrollment["baselines"][key]["objective"]["guards"]
+        guards.extend(stability.assess_guards(cells, key, rules))
+
+    pairs = [
+        [c for c in group if c.get("promotion_parent") == parent] for group in cells
+    ]
+    if policy["guards"]:
+        if not all(pairs):
+            return "insufficient_evidence"
+        guards.extend(stability.assess_guards(pairs, None, policy["guards"]))
+    return guard_status(guards)
 
 
 def repeat_impact(enrollment, comparison, observations, best, *, can_expand):
@@ -74,8 +131,19 @@ def repeat_impact(enrollment, comparison, observations, best, *, can_expand):
         return {"observations": count, "changes": [], "reason": "protected_loss"}
 
     def improves(cells, *, fresh):
+        separate = "promotion" in enrollment
+        if (
+            separate
+            and _promotion_status(enrollment, comparison["parent_sha256"], cells)
+            != "met"
+        ):
+            return False
         rank = stability.evaluate(
-            enrollment, key, cells, require_qualified=False, require_guards=fresh
+            enrollment,
+            key,
+            cells,
+            require_qualified=False,
+            require_guards=fresh and not separate,
         )
         return _relation(order, comparison["parent_rank"], rank, []) == "better"
 
@@ -96,7 +164,10 @@ def repeat_impact(enrollment, comparison, observations, best, *, can_expand):
         # A local-only result still needs to clear the declared guards.
         if (
             can_expand
-            and comparison["relation"] in ("worse", "tie")
+            and (
+                comparison["relation"] in ("worse", "tie")
+                or comparison.get("promotion_guards") == "not_met"
+            )
             and improves(fresh, fresh=True)
             and improves(pooled, fresh=False)
         ):
@@ -155,6 +226,10 @@ def compare(enrollment, closed, stage, slot):
         protected_losses=losses,
         relation=relation,
     )
+    if "promotion" in enrollment:
+        report["promotion_guards"] = _promotion_status(
+            enrollment, parent, [groups[candidate][t] for t in tasks]
+        )
     if relation != "unknown" and len(tasks) > 1:
         report["omissions"] = {
             task: _relation(

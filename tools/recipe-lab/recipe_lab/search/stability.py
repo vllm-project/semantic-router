@@ -143,12 +143,22 @@ def _historical_sample(ledger, controls, initial, archive, slot, record):
     }
 
 
-def sample(candidate, references, baselines, parent=(), *, initial=False):
+def sample(
+    candidate,
+    references,
+    baselines,
+    parent=(),
+    *,
+    initial=False,
+    promotion=None,
+    parent_sha=None,
+):
     """Retain scalar observations only, with every physical attempt bound once."""
     by_task = defaultdict(list)
     for row in candidate:
         by_task[row["task"]].append(row)
     refs = {k: {row["task"]: row for row in rows} for k, rows in references.items()}
+    immediate = {row["task"]: row for row in parent}
     cells = {}
     for task, attempts in sorted(by_task.items()):
         valid = [r for r in attempts if type(r.get("strict")) is bool]
@@ -174,6 +184,18 @@ def sample(candidate, references, baselines, parent=(), *, initial=False):
                 rule["metric"]: [rule["reference"], rule["candidate"]]
                 for rule in objectives.rules(comparison)
             }
+        if promotion:
+            local = objectives.assess(
+                {"id": "immediate_parent", "guards": promotion["guards"]},
+                [immediate[task]],
+                attempts,
+                next(iter(baselines.values()))["strong_model"],
+            )
+            check(local.get("paired_cells") == 1, "inconsistent promotion controls")
+            cell["promotion_parent"] = parent_sha
+            cell["promotion_pairs"] = {
+                r["metric"]: [r["reference"], r["candidate"]] for r in local["guards"]
+            }
         cells[task] = cell
     for ref in parent:
         if ref.get("strict") and not cells[ref["task"]]["resolved"]:
@@ -185,7 +207,8 @@ def _totals(cells, key, metric):
     totals = [[], []]
     for observations in cells:
         for cell in observations:
-            pair = cell["pairs"][key][metric]
+            pairs = cell["promotion_pairs"] if key is None else cell["pairs"][key]
+            pair = pairs[metric]
             if None in pair:
                 if metric == objectives.JOINT_TIME:
                     continue
@@ -193,6 +216,14 @@ def _totals(cells, key, metric):
             for dest, value in zip(totals, pair, strict=True):
                 dest.append(value / len(observations))
     return tuple(math.fsum(group) if group else None for group in totals)
+
+
+def assess_guards(cells, key, rules):
+    return objectives.assess_values(
+        {"id": "promotion", "guards": rules},
+        len(cells),
+        lambda rule: _totals(cells, key, rule["metric"]),
+    )["guards"]
 
 
 def evaluate(

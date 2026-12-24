@@ -896,6 +896,67 @@ def test_local_advance_can_seed_a_stage_without_displacing_the_qualified_best(
     )
 
 
+def test_portfolio_local_step_opens_branch_without_qualifying(trial):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    control = external_baseline(trial, "reference", 11, 1)
+    _, _, enrolled = enroll(
+        trial,
+        parent_selection="portfolio",
+        ranking={"priorities": ["resolved", "seconds"]},
+        promotion={
+            "guards": [{"metric": "resolved"}],
+            "inherit_guards_from": ["origin"],
+        },
+        baselines=[
+            {
+                "id": "origin",
+                "source": {"kind": "initial_parent"},
+                "objective": "speed",
+            },
+            {**control, "objective": "speed"},
+        ],
+        objectives={
+            "speed": {
+                "guards": [{"metric": "seconds"}],
+                "improve_all": [{"metric": "seconds"}],
+            }
+        },
+    )
+    stage = ["search-stage", "--study", STUDY]
+    first = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    card, _, packet = build_card(root, trial, first, evidence, "stage-one")
+    result = run_card(trial, card, baselines=enrolled["baselines"])
+    assert result["status"] == "advance" and result["objective_reward"] == 0
+    assert result["baseline_acceptance"] == "not_met"
+    assert not result["baseline_feedback"]["reference"]["guards"][0]["passed"]
+    summary = cli("decision-summary", "--card", card)
+    assert summary["local_feedback"] == result["local_feedback"]
+    assert summary["local_feedback"]["immediate_parent"]["guard_status"] == "met"
+    ready = cli(*stage, "--decide")
+    assert ready["status"] == "prepare_parent"
+    assert ready["best"]["rank"] is None
+    second = cli(
+        *stage,
+        "--from-stage",
+        first["stage_sha256"],
+        "--promote",
+        card,
+        "--parent",
+        trial.run.record("draft"),
+        "--fast",
+        "B",
+        "--signal-evidence",
+        packet,
+    )
+    assert len(second["parent_search"]["branches"]) == 2
+    assert second["best"] == first["best"]
+
+
 def external_baseline(trial, name, priority, seconds):
     root = trial.root / name
     shutil.copytree(trial.root / "fixed", root)

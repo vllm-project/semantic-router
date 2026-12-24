@@ -35,14 +35,14 @@ BUILTINS = {
 }
 
 
-def objective(name, definitions):
+def objective(name, definitions, *, guards_only=False):
     check(isinstance(name, str) and name in definitions, "unknown baseline objective")
     spec = definitions[name]
     check(
         isinstance(spec, dict)
         and "guards" in spec
         and set(spec) <= {"guards", "improve_any", "improve_all"}
-        and ("improve_any" in spec or "improve_all" in spec),
+        and (guards_only or "improve_any" in spec or "improve_all" in spec),
         "declare objective guards and improve_any or improve_all",
     )
     result = {"id": name}
@@ -421,6 +421,13 @@ def development_result(feedback, *, staged, local, mde_seconds=None, policy=None
         return "advance", "declared baseline objectives met", reward(feedback)
     if staged and local and acceptance(local) == "met":
         return "advance", "local progress only; fixed objectives not met", 0.0
+    step = (local or {}).get("immediate_parent", {})
+    if staged and "inherited_guards" in step:
+        if step["status"] == "insufficient_evidence":
+            return "defer", "incomplete promotion evidence", None
+        if step["guard_status"] != "met":
+            return "drop", "promotion guard failed", -1.0
+        return "revise", "no local improvement", 0.0
     if any(
         rule["passed"] is False
         for comparison in feedback.values()

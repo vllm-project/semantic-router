@@ -1224,6 +1224,7 @@ def schedule(ledger, args):
             baseline_acceptance=context.get("baseline_acceptance"),
             feedback=context.get("baseline_feedback"),
             sample=context.get("sample"),
+            promotion=context.get("local_feedback", {}).get("immediate_parent"),
         )
         return {
             "study": card["study"],
