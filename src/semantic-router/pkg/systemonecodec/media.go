@@ -115,8 +115,8 @@ func placeMedia(state systemoneprotocol.Value, images, videos []string, existing
 // server reads a request: a state that is an array of the placeholders of
 // image assets, then of video assets, then exactly one other item has that
 // item as its state, and the images and videos (as data URLs) in front of
-// it. The other assets stay where their placeholders are. ok is false for
-// any other state, which keeps every asset.
+// it. The other assets, a PDF among them, stay where their placeholders are.
+// ok is false for any other state, which keeps every asset.
 func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Member) (systemoneprotocol.Value, []string, []string, []systemoneprotocol.Member, bool, error) {
 	items := state.Items()
 	if state.Kind() != systemoneprotocol.KindArray || len(items) < 2 {
@@ -139,7 +139,7 @@ func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Memb
 		if kind == "" {
 			kind = "image"
 		}
-		if kind == "image" && len(videos) > 0 {
+		if (kind != "image" && kind != "video") || (kind == "image" && len(videos) > 0) {
 			break
 		}
 		url, err := assetDataURL(kind, asset)
@@ -224,7 +224,7 @@ func DecodesVideo(url string) bool {
 }
 
 // assetDataURL is an image or video asset as the data URL vllm-sr/4.0 and the
-// internal form carry.
+// internal form carry. An asset without a format has the one its bytes give.
 func assetDataURL(kind string, asset systemoneprotocol.Value) (string, error) {
 	data := textOf(mustGet(asset, "data_base64"))
 	if data == "" {
@@ -232,22 +232,27 @@ func assetDataURL(kind string, asset systemoneprotocol.Value) (string, error) {
 	}
 	format := strings.ToLower(textOf(mustGet(asset, "format")))
 	if kind == "video" {
+		if format == "" {
+			format = sniffVideo(data)
+		}
 		for _, known := range videoFormats {
 			if known.format == format {
 				return "data:" + known.mime + ";base64," + data, nil
 			}
 		}
-		return "", fmt.Errorf("a video asset needs its format: mp4, webm, mov, mkv or ts")
+		return "", fmt.Errorf("a video asset's format is mp4, webm, mov, mkv or ts")
 	}
 	switch format {
 	case "png":
 		return "data:image/png;base64," + data, nil
 	case "jpg", "jpeg":
 		return "data:image/jpeg;base64," + data, nil
+	case "webp":
+		return "data:image/webp;base64," + data, nil
 	case "":
 		return "data:" + sniffImage(data) + ";base64," + data, nil
 	}
-	return "", fmt.Errorf("an image asset's format is png, jpg or jpeg")
+	return "", fmt.Errorf("an image asset's format is png, jpg, jpeg or webp")
 }
 
 // sniffImage is the MIME type the leading bytes of a base64 image give.
@@ -266,6 +271,37 @@ func sniffImage(data string) string {
 		return "image/webp"
 	}
 	return "image/png"
+}
+
+// quickTimeAtoms are the atoms a QuickTime file without an ftyp atom starts with.
+var quickTimeAtoms = map[string]bool{"moov": true, "mdat": true, "wide": true, "free": true, "skip": true, "pnot": true}
+
+// sniffVideo is the format the leading bytes of a base64 video give, or ""
+// for bytes no videoFormats container starts with. An MPEG transport stream
+// is known by the sync byte that starts each 188-byte packet.
+func sniffVideo(data string) string {
+	head := data
+	if len(head) > 256 {
+		head = head[:256]
+	}
+	raw, _ := base64.StdEncoding.DecodeString(head[:len(head)/4*4])
+	switch {
+	case len(raw) >= 12 && string(raw[4:8]) == "ftyp":
+		if string(raw[8:12]) == "qt  " {
+			return "mov"
+		}
+		return "mp4"
+	case len(raw) >= 8 && quickTimeAtoms[string(raw[4:8])]:
+		return "mov"
+	case len(raw) >= 4 && string(raw[:4]) == "\x1a\x45\xdf\xa3":
+		if strings.Contains(string(raw), "webm") {
+			return "webm"
+		}
+		return "mkv"
+	case len(raw) > 188 && raw[0] == 0x47 && raw[188] == 0x47:
+		return "ts"
+	}
+	return ""
 }
 
 func splitDataURL(url string) (string, string, error) {
