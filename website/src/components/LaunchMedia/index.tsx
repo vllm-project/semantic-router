@@ -253,27 +253,27 @@ function GallerySlide({ src, alt, width, height, title, text }: Slide) {
  * and a peek on a phone), snaps to each slide, and steps a page at a time from the arrows or the dots. */
 export function Gallery({ items, label }: { items: Slide[], label: string }) {
   const track = useRef<HTMLDivElement>(null)
-  const [paging, setPaging] = useState({ page: 0, pages: 1, perView: 1 })
+  const [paging, setPaging] = useState({ page: 0, pages: 1, pageSize: 1 })
 
   const measure = () => {
     const element = track.current
     const slide = element?.firstElementChild as HTMLElement | null
     if (!element || !slide) return null
     const gap = parseFloat(getComputedStyle(element).columnGap) || 0
-    const perView = Math.max(1, Math.floor((element.clientWidth + gap + 1) / (slide.offsetWidth + gap)))
-    return { element, perView, pageWidth: perView * (slide.offsetWidth + gap) }
+    const pageSize = Math.max(1, Math.floor((element.clientWidth + gap + 1) / (slide.offsetWidth + gap)))
+    return { element, pageSize, pageWidth: pageSize * (slide.offsetWidth + gap) }
   }
 
   useEffect(() => {
     const update = () => {
       const m = measure()
       if (!m) return
-      const pages = Math.ceil(items.length / m.perView)
+      const pages = Math.ceil(items.length / m.pageSize)
       const atEnd = m.element.scrollLeft + m.element.clientWidth >= m.element.scrollWidth - 2
       const page = atEnd ? pages - 1 : Math.min(pages - 1, Math.round(m.element.scrollLeft / m.pageWidth))
-      setPaging(current => (current.page === page && current.pages === pages && current.perView === m.perView
+      setPaging(current => (current.page === page && current.pages === pages && current.pageSize === m.pageSize
         ? current
-        : { page, pages, perView: m.perView }))
+        : { page, pages, pageSize: m.pageSize }))
     }
     const element = track.current
     update()
@@ -292,7 +292,7 @@ export function Gallery({ items, label }: { items: Slide[], label: string }) {
     m.element.scrollTo({ left: page * m.pageWidth, behavior: reduced ? 'auto' : 'smooth' })
   }
 
-  const { page, pages, perView } = paging
+  const { page, pages, pageSize } = paging
 
   return (
     <div className={clsx(styles.gallery, WIDE)}>
@@ -302,8 +302,8 @@ export function Gallery({ items, label }: { items: Slide[], label: string }) {
       <div className={styles.galleryControls}>
         <div className={styles.galleryDots}>
           {Array.from({ length: pages }, (_, index) => {
-            const first = index * perView + 1
-            const last = Math.min(items.length, first + perView - 1)
+            const first = index * pageSize + 1
+            const last = Math.min(items.length, first + pageSize - 1)
             return (
               <button
                 key={index}
