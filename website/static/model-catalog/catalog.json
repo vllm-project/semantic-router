@@ -1009,6 +1009,31 @@
     },
     {
       "default_profile": "independent-agent",
+      "display_name": "GDP.pdf v1.1",
+      "domain": "document_reasoning",
+      "id": "artificial-analysis/gdp-pdf@1.1.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "all_pass",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Artificial Analysis all-pass rate over 100 tasks, with the model working as an agent on the original PDF. Version 1.1 rewrites 40 criteria across 11 tasks and changes the run and judge setup; scores are not directly comparable with v1.0.",
+          "display_name": "Independent agent run",
+          "id": "independent-agent"
+        }
+      ],
+      "source": "https://artificialanalysis.ai/evaluations/gdp-pdf"
+    },
+    {
+      "default_profile": "independent-agent",
       "display_name": "Briefcase",
       "domain": "knowledge_work",
       "id": "artificial-analysis/briefcase@1.0.0",
@@ -23812,6 +23837,346 @@
         "run_kind": "independent",
         "source_kind": "official_cross-vendor_comparison",
         "source_model": "MiniMax-2.7 230B-A10B"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/gdp-pdf@1.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-flash",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-flash-max-gdp-pdf@1.1.0",
+      "metrics": {
+        "all_pass": 0.478
+      },
+      "model": "mistral/mistral-5-flash",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_harness": "Stirrup",
+        "grading": "Five agentic judge sessions per attempt; majority verdict per criterion; all criteria must pass",
+        "internet_access": false,
+        "judge": "GPT-6 Luna (medium)",
+        "max_turns": 100,
+        "methodology_source": "https://artificialanalysis.ai/evaluations/gdp-pdf",
+        "repeats": 5,
+        "run_kind": "independent",
+        "source_model": "Mistral 5 Flash (Max)",
+        "source_model_slug": "mistral-5-0-flash",
+        "task_count": 100
+      }
+    },
+    {
+      "benchmark": "harbor/terminal-bench@4.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-flash",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-flash-max-terminal-bench@4.1.0",
+      "metrics": {
+        "resolved": 0.444444444444444
+      },
+      "model": "mistral/mistral-5-flash",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_harness": "mini-swe-agent",
+        "max_steps": 500,
+        "methodology_source": "https://artificialanalysis.ai/evaluations/terminalbench-4-1",
+        "repeats": 3,
+        "run_kind": "independent",
+        "scoring": "pass@1",
+        "source_model": "Mistral 5 Flash (Max)",
+        "source_model_slug": "mistral-5-0-flash",
+        "task_count": 66
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/briefcase@1.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-flash",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-flash-max-briefcase@1.1.0",
+      "metrics": {
+        "elo": 1672.71,
+        "elo_lower": 1661.42,
+        "elo_upper": 1685.27
+      },
+      "model": "mistral/mistral-5-flash",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_harness": "Stirrup",
+        "confidence_interval": 0.95,
+        "internet_access": false,
+        "max_turns": 500,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "pairwise_judge_panel": [
+          "Claude Opus 5 (high)",
+          "GPT-5.6 Sol (medium)",
+          "Gemini 3.8 Flash (high)"
+        ],
+        "rating_method": "Crowd-BT",
+        "rubric_judge_panel": [
+          "Claude Opus 4.8 (max)",
+          "GPT-5.5 (high)",
+          "Gemini 3.1 Pro Preview (high)"
+        ],
+        "run_kind": "independent",
+        "sandbox": "E2B",
+        "scenario_count": 4,
+        "source_model": "Mistral 5 Flash (Max)",
+        "source_model_slug": "mistral-5-0-flash",
+        "task_count": 91,
+        "task_execution": "Independent run per task"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/omniscience@1.1.0",
+      "benchmark_profile": "independent-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-flash",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-flash-max-omniscience@1.1.0",
+      "metrics": {
+        "accuracy": 0.36733333333333335,
+        "hallucination_rate": 0.45100105374077976,
+        "net_score": 8.2
+      },
+      "model": "mistral/mistral-5-flash",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "judge": "GPT-5.6 Luna (medium)",
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "run_kind": "independent",
+        "sample_count": 3000,
+        "source_model": "Mistral 5 Flash (Max)",
+        "source_model_slug": "mistral-5-0-flash",
+        "topic_count": 42
+      }
+    },
+    {
+      "benchmark": "cais/hle-diamond@1.0.0",
+      "benchmark_profile": "independent-full-1000-no-tools",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-flash",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-flash-max-hle-diamond@1.0.0",
+      "metrics": {
+        "accuracy": 0.327
+      },
+      "model": "mistral/mistral-5-flash",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "image_questions": 272,
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "judge": "GPT-5.6 Luna (medium)",
+        "knowledge_questions": 500,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "reasoning_questions": 500,
+        "repeats": 1,
+        "run_kind": "independent",
+        "sample_count": 1000,
+        "scoring": "pass@1",
+        "source_model": "Mistral 5 Flash (Max)",
+        "source_model_slug": "mistral-5-0-flash",
+        "tool_policy": "no_tools"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/gdp-pdf@1.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-nano",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-nano-max-gdp-pdf@1.1.0",
+      "metrics": {
+        "all_pass": 0.456
+      },
+      "model": "mistral/mistral-5-nano",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_harness": "Stirrup",
+        "grading": "Five agentic judge sessions per attempt; majority verdict per criterion; all criteria must pass",
+        "internet_access": false,
+        "judge": "GPT-6 Luna (medium)",
+        "max_turns": 100,
+        "methodology_source": "https://artificialanalysis.ai/evaluations/gdp-pdf",
+        "repeats": 5,
+        "run_kind": "independent",
+        "source_model": "Mistral 5 Nano (Max)",
+        "source_model_slug": "mistral-5-0-nano",
+        "task_count": 100
+      }
+    },
+    {
+      "benchmark": "harbor/terminal-bench@4.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-nano",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-nano-max-terminal-bench@4.1.0",
+      "metrics": {
+        "resolved": 0.328282828282828
+      },
+      "model": "mistral/mistral-5-nano",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_harness": "mini-swe-agent",
+        "max_steps": 500,
+        "methodology_source": "https://artificialanalysis.ai/evaluations/terminalbench-4-1",
+        "repeats": 3,
+        "run_kind": "independent",
+        "scoring": "pass@1",
+        "source_model": "Mistral 5 Nano (Max)",
+        "source_model_slug": "mistral-5-0-nano",
+        "task_count": 66
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/briefcase@1.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-nano",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-nano-max-briefcase@1.1.0",
+      "metrics": {
+        "elo": 1590.17,
+        "elo_lower": 1580.26,
+        "elo_upper": 1601.04
+      },
+      "model": "mistral/mistral-5-nano",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_harness": "Stirrup",
+        "confidence_interval": 0.95,
+        "internet_access": false,
+        "max_turns": 500,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "pairwise_judge_panel": [
+          "Claude Opus 5 (high)",
+          "GPT-5.6 Sol (medium)",
+          "Gemini 3.8 Flash (high)"
+        ],
+        "rating_method": "Crowd-BT",
+        "rubric_judge_panel": [
+          "Claude Opus 4.8 (max)",
+          "GPT-5.5 (high)",
+          "Gemini 3.1 Pro Preview (high)"
+        ],
+        "run_kind": "independent",
+        "sandbox": "E2B",
+        "scenario_count": 4,
+        "source_model": "Mistral 5 Nano (Max)",
+        "source_model_slug": "mistral-5-0-nano",
+        "task_count": 91,
+        "task_execution": "Independent run per task"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/omniscience@1.1.0",
+      "benchmark_profile": "independent-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-nano",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-nano-max-omniscience@1.1.0",
+      "metrics": {
+        "accuracy": 0.19666666666666666,
+        "hallucination_rate": 0.17634854771784234,
+        "net_score": 5.5
+      },
+      "model": "mistral/mistral-5-nano",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "judge": "GPT-5.6 Luna (medium)",
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "run_kind": "independent",
+        "sample_count": 3000,
+        "source_model": "Mistral 5 Nano (Max)",
+        "source_model_slug": "mistral-5-0-nano",
+        "topic_count": 42
+      }
+    },
+    {
+      "benchmark": "cais/hle-diamond@1.0.0",
+      "benchmark_profile": "independent-full-1000-no-tools",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/mistral-5-0-nano",
+        "verification": "imported"
+      },
+      "id": "independent/mistral-5-nano-max-hle-diamond@1.0.0",
+      "metrics": {
+        "accuracy": 0.246
+      },
+      "model": "mistral/mistral-5-nano",
+      "observed_at": "2026-12-23",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "image_questions": 272,
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "judge": "GPT-5.6 Luna (medium)",
+        "knowledge_questions": 500,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "reasoning_questions": 500,
+        "repeats": 1,
+        "run_kind": "independent",
+        "sample_count": 1000,
+        "scoring": "pass@1",
+        "source_model": "Mistral 5 Nano (Max)",
+        "source_model_slug": "mistral-5-0-nano",
+        "tool_policy": "no_tools"
       }
     },
     {
@@ -113244,6 +113609,1596 @@
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "mistral/mistral-5-flash",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "mistral/mistral-5-nano",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
       "model": "mistral/mistral-large-4",
       "provenance": [],
       "reasoning_effort": "low",
@@ -188424,6 +190379,119 @@
         "vision",
         "long_context"
       ],
+      "description": "Open-weight multimodal MoE model with always-on configurable reasoning for agentic and coding work.",
+      "display_name": "Mistral 5 Flash",
+      "distribution": {
+        "license": "Mistral 5 Ecosystem Open-Weight License",
+        "source": "https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview",
+        "type": "open_weights"
+      },
+      "family": "mistral-5",
+      "id": "mistral/mistral-5-flash",
+      "kind": "physical",
+      "lifecycle": "experimental",
+      "limits": {
+        "context_window_size": 1048576,
+        "max_output_tokens": 262144
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "422B (24B active)",
+      "presentation": {
+        "logo": "package:mistral",
+        "monochrome": false,
+        "monogram": "M"
+      },
+      "publisher": "Mistral AI",
+      "reasoning_family": "mistral-5",
+      "released_at": "2026-12-17",
+      "revision": "5941d164b2d55751022d52304750b9878eafac29",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "moe",
+        "preview"
+      ],
+      "verification": {
+        "authority": "Mistral AI",
+        "source": "https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview/blob/5941d164b2d55751022d52304750b9878eafac29/README.md",
+        "status": "claimed",
+        "verified_at": "2026-12-23"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "structured_output",
+        "vision",
+        "long_context"
+      ],
+      "description": "Compact open-weight multimodal MoE model with always-on configurable reasoning for high-volume and agentic work.",
+      "display_name": "Mistral 5 Nano",
+      "distribution": {
+        "license": "Mistral 5 Ecosystem Open-Weight License",
+        "source": "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
+        "type": "open_weights"
+      },
+      "family": "mistral-5",
+      "id": "mistral/mistral-5-nano",
+      "kind": "physical",
+      "lifecycle": "experimental",
+      "limits": {
+        "context_window_size": 1048576,
+        "max_output_tokens": 262144
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "95B (7B active)",
+      "presentation": {
+        "logo": "package:mistral",
+        "monochrome": false,
+        "monogram": "M"
+      },
+      "publisher": "Mistral AI",
+      "reasoning_family": "mistral-5",
+      "released_at": "2026-12-17",
+      "revision": "001e8a39c5a0559a4da5683056bcc5547f0a2a18",
+      "tags": [
+        "open_weights",
+        "multimodal",
+        "moe",
+        "preview",
+        "efficient"
+      ],
+      "verification": {
+        "authority": "Mistral AI",
+        "source": "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/001e8a39c5a0559a4da5683056bcc5547f0a2a18/README.md",
+        "status": "claimed",
+        "verified_at": "2026-12-23"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "structured_output",
+        "vision",
+        "long_context"
+      ],
       "description": "Open-weight 1T multimodal MoE model with always-on configurable reasoning for coding, agents, and long-context workflows.",
       "display_name": "Mistral Large 4",
       "distribution": {
@@ -197403,6 +199471,48 @@
       "id": "mistral",
       "models": [
         {
+          "catalog": "mistral/mistral-5-flash",
+          "id": "mistral-5-0-flash",
+          "lifecycle": "experimental",
+          "pricing": {
+            "cached_input_per_1m": 0.025,
+            "completion_per_1m": 0.6,
+            "currency": "USD",
+            "prompt_per_1m": 0.21
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_transport": "top_level_effort",
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://docs.mistral.ai/resources/release-notes/2026-12-17-mistral-5-nano-and-flash-public-preview",
+            "status": "claimed",
+            "verified_at": "2026-12-23"
+          }
+        },
+        {
+          "catalog": "mistral/mistral-5-nano",
+          "id": "mistral-5-0-nano",
+          "lifecycle": "experimental",
+          "pricing": {
+            "cached_input_per_1m": 0.0125,
+            "completion_per_1m": 0.3,
+            "currency": "USD",
+            "prompt_per_1m": 0.105
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_transport": "top_level_effort",
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://docs.mistral.ai/resources/release-notes/2026-12-17-mistral-5-nano-and-flash-public-preview",
+            "status": "claimed",
+            "verified_at": "2026-12-23"
+          }
+        },
+        {
           "catalog": "mistral/mistral-large-4",
           "id": "mistral-large-4-0",
           "lifecycle": "active",
@@ -202606,6 +204716,21 @@
       "modes": [
         "enabled",
         "disabled"
+      ],
+      "parameter": "reasoning_effort",
+      "type": "reasoning_effort"
+    },
+    {
+      "default": "high",
+      "default_mode": "enabled",
+      "id": "mistral-5",
+      "levels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "modes": [
+        "enabled"
       ],
       "parameter": "reasoning_effort",
       "type": "reasoning_effort"

@@ -266,6 +266,46 @@ comparisons show only benchmark profiles with enough models to compare. These
 versioned benchmarks do not replace Intelligence 1.0, and the scores are not
 local Router reproductions.
 
+## Mistral 5 Nano and Flash
+
+`mistral` maps `mistral/mistral-5-nano` to `mistral-5-0-nano` and
+`mistral/mistral-5-flash` to `mistral-5-0-flash` on Chat Completions. Both are
+in [public preview](https://docs.mistral.ai/resources/release-notes/2026-12-17-mistral-5-nano-and-flash-public-preview).
+
+Both models always reason. Set `use_reasoning: true` and choose `low`, `high`,
+or `max` with `reasoning_effort`; the default is `high`. The Router rejects any
+other level and `use_reasoning: false`.
+
+```yaml
+version: v0.5
+providers:
+  models:
+    - name: flash
+      catalog: mistral/mistral-5-flash
+      backend_refs:
+        - name: primary
+          provider: mistral
+          auth: {api_key_env: MISTRAL_API_KEY}
+recipes:
+  - name: default
+    decisions:
+      - name: flash_max
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: flash
+            use_reasoning: true
+            reasoning_effort: max
+```
+
+The cards record text and image input, a 1,048,576-token context window, a
+262,144-token output limit, and Mistral's list prices. The five imported
+[Artificial Analysis](https://artificialanalysis.ai/models/mistral-5-0-flash)
+records per model are `max` runs; `low` and `high` stay unmeasured. GDP.pdf uses
+v1.1, whose scores are not directly comparable with v1.0.
+
 ## Muse Wonder and Muse Ember
 
 Bind `meta/muse-wonder-1.0` or `meta/muse-ember-1.0` to the `meta` Provider.
