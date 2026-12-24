@@ -1613,6 +1613,14 @@ class Runtime:
         with self._planning_lock:
             return any(received < opened for received in self._planning.values())
 
+    def _reads_assets(self, body: dict[str, Any]) -> bool:
+        """Whether the model a decisions request names reads its assets itself (``LoadedModel.reads_assets``)."""
+        try:
+            served = self.lookup(body.get("model"))
+        except RuntimeServiceError:
+            return False
+        return served.model is not None and served.model.reads_assets
+
     def _planned(self) -> None:
         """The current call's requests are planned: batching windows stop waiting for it."""
         call = _CALL.get()
@@ -1634,7 +1642,11 @@ class Runtime:
         for surface, sent in requests:
             body = sent
             try:
-                if surface == "decisions" and isinstance(sent, dict):
+                if (
+                    surface == "decisions"
+                    and isinstance(sent, dict)
+                    and not self._reads_assets(sent)
+                ):
                     # Assets are checked once for the whole request: every one must be
                     # used somewhere in it, whichever of its states uses it.
                     body = assetlib.prepare(sent, self.config.max_request_bytes)

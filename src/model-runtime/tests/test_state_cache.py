@@ -141,6 +141,37 @@ def test_cached_readouts_match_packed_branch(tmp_path, layout):
         uncached.stop()
 
 
+def test_warm_cache_does_not_bypass_state_reads_or_adapter_routing(tmp_path):
+    package = write_fixture(tmp_path / "fixture", "prefix_causal", seed=31)
+    runtime = start(package, 4 << 20)
+    try:
+        model = native_model(runtime)
+        states, blocks, owners = [[1, 2, 3]], [[4, 5]], [0]
+        batch = BranchBatch(states, blocks, owners)
+        expected = model.branch(batch)
+        warm = model.branch_reads(batch)
+        torch.testing.assert_close(warm.blocks, expected, atol=FP32_TOLERANCE, rtol=0)
+        assert warm.states == [None]
+        before = model.receipt()["state_cache"]
+        assert before["hits"] == 1
+
+        batch.state_reads = [(0, 2)]
+        result = model.branch_reads(batch)
+        assert result.states[0] is not None and result.states[0].shape[0] == 2
+        torch.testing.assert_close(result.blocks, expected, atol=FP32_TOLERANCE, rtol=0)
+        batch.state_reads = None
+        batch.adapters = ["missing"]
+        with pytest.raises(ValueError, match="no branch adapter"):
+            model.branch(batch)
+        batch.adapters = None
+        batch.forks = [("missing", 0)]
+        with pytest.raises(ValueError, match="no branch adapter"):
+            model.branch(batch)
+        assert model.receipt()["state_cache"] == before
+    finally:
+        runtime.stop()
+
+
 def test_header_v1_refuses_state_cache_only_when_enabled(tmp_path):
     package = write_fixture(tmp_path / "fixture", "ultra", seed=31)
     with pytest.raises(ValueError, match="header-v1"):
