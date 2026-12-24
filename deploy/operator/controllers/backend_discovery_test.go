@@ -98,6 +98,15 @@ func TestGenerateConfigYAMLUsesKServePredictorService(t *testing.T) {
 			wantProtocol: "http",
 		},
 		{
+			name: "HTTPS named port keeps TLS over a declared HTTP port",
+			ports: []corev1.ServicePort{
+				{Name: "http", Protocol: corev1.ProtocolTCP, Port: 80, AppProtocol: ptr.To("http")},
+				{Name: "https", Protocol: corev1.ProtocolTCP, Port: 8443},
+			},
+			wantEndpoint: "inference-model-predictor.test.svc.cluster.local:8443",
+			wantProtocol: "https",
+		},
+		{
 			name: "HTTP after other protocols",
 			ports: []corev1.ServicePort{
 				{Name: "dns", Protocol: corev1.ProtocolUDP, Port: 443},
@@ -265,6 +274,16 @@ func TestDiscoverLlamaStackBackendSelectsInferencePort(t *testing.T) {
 			wantProtocol: "http",
 		},
 		"unnamed single port": {ports: []corev1.ServicePort{{Port: 8321}}, wantPort: 8321, wantProtocol: "http"},
+		"named http beats https inferred from 8443": {
+			ports:        []corev1.ServicePort{{Name: "http", Port: 8321}, {Name: "metrics", Port: 8443}},
+			wantPort:     8321,
+			wantProtocol: "http",
+		},
+		"named http beats https inferred from 8443 listed first": {
+			ports:        []corev1.ServicePort{{Name: "metrics", Port: 8443}, {Name: "http", Port: 8321}},
+			wantPort:     8321,
+			wantProtocol: "http",
+		},
 		"declared http beats https inferred from 8443": {
 			ports:        []corev1.ServicePort{httpPort, {Name: "metrics", Port: 8443}},
 			wantPort:     8321,

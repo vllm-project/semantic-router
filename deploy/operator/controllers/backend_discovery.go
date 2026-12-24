@@ -129,7 +129,7 @@ func discoverKServeBackend(ctx context.Context, c client.Client, namespace strin
 	if err := c.Get(ctx, predictorKey, predictor); err != nil {
 		return nil, fmt.Errorf("failed to get KServe predictor Service %s: %w", predictorKey, err)
 	}
-	port, protocol := serviceHTTPPort(predictor)
+	port, protocol := kservePredictorPort(predictor)
 	if port == 0 {
 		return nil, fmt.Errorf("KServe predictor Service %s has no HTTP or HTTPS port", predictorKey)
 	}
@@ -152,19 +152,54 @@ func discoverKServeBackend(ctx context.Context, c client.Client, namespace strin
 	return endpoint, nil
 }
 
-// serviceHTTPPort picks the Service port that serves inference traffic. A
-// protocol declared through appProtocol outranks one inferred from the port
-// name or a well-known port number, so an explicit appProtocol: http port wins
-// over a metrics port that only looks like HTTPS because it is 8443. Within the
-// same kind of evidence HTTPS beats HTTP, and the first TCP port with an
-// unknown protocol is the last resort. A port of another declared
+// kservePredictorPort picks the KServe predictor Service port: the first HTTPS
+// port, else the first HTTP port, else the first TCP port whose protocol is
+// unknown. Any HTTPS port wins over HTTP, however each protocol was found, so
+// a predictor that exposes both keeps using TLS. A port of another declared
 // protocol, such as gRPC, or a non-TCP port is never selected. It returns 0
 // when no port qualifies.
-func serviceHTTPPort(service *corev1.Service) (int32, string) {
-	// Candidates in priority order: appProtocol https, appProtocol http,
-	// inferred https, inferred http, unknown.
-	var candidates [5]int32
-	protocols := [5]string{"https", "http", "https", "http", "http"}
+func kservePredictorPort(service *corev1.Service) (int32, string) {
+	var httpPort, fallbackPort int32
+	for _, port := range service.Spec.Ports {
+		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
+			continue
+		}
+		protocol, _ := kservePortProtocol(port, service.Name)
+		switch protocol {
+		case "https":
+			// Keep using TLS when the predictor exposes both HTTPS and HTTP.
+			return port.Port, "https"
+		case "http":
+			if httpPort == 0 {
+				httpPort = port.Port
+			}
+		case "":
+			if fallbackPort == 0 {
+				fallbackPort = port.Port
+			}
+		}
+	}
+	if httpPort != 0 {
+		return httpPort, "http"
+	}
+	return fallbackPort, "http"
+}
+
+// llamaStackServicePort picks the Llama Stack Service port that serves inference traffic. A
+// protocol from appProtocol outranks one from the port name, which outranks
+// one guessed from a well-known port number, so a port named http wins over a
+// metrics port that only looks like HTTPS because it is 8443. Within the same
+// kind of evidence HTTPS beats HTTP, and the first TCP port with an unknown
+// protocol is the last resort. A port of another declared protocol, such as
+// gRPC, or a non-TCP port is never selected. It returns 0 when no port
+// qualifies.
+func llamaStackServicePort(service *corev1.Service) (int32, string) {
+	// Candidates in priority order: declared https, declared http, named https,
+	// named http, https by port number, http by port number, unknown. A protocol
+	// from appProtocol or the port name outranks one guessed from a well-known
+	// port number, so a port named http wins over a metrics port on 8443.
+	var candidates [7]int32
+	protocols := [7]string{"https", "http", "https", "http", "https", "http", "http"}
 	for _, port := range service.Spec.Ports {
 		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
 			continue
@@ -173,17 +208,21 @@ func serviceHTTPPort(service *corev1.Service) (int32, string) {
 		rank := -1
 		switch protocol {
 		case "https":
-			rank = 2
-		case "http":
-			rank = 3
-		case "":
 			rank = 4
+		case "http":
+			rank = 5
+		case "":
+			rank = 6
 		}
 		if rank < 0 {
 			continue
 		}
-		if declared && rank < 4 {
-			rank -= 2
+		if rank < 6 {
+			if declared {
+				rank -= 4
+			} else if portNamedProtocol(port, service.Name) {
+				rank -= 2
+			}
 		}
 		if candidates[rank] == 0 {
 			candidates[rank] = port.Port
@@ -195,6 +234,16 @@ func serviceHTTPPort(service *corev1.Service) (int32, string) {
 		}
 	}
 	return 0, "http"
+}
+
+// portNamedProtocol reports whether the port name, rather than its number,
+// identifies the protocol.
+func portNamedProtocol(port corev1.ServicePort, serviceName string) bool {
+	if port.Name == serviceName {
+		return false
+	}
+	prefix, _, _ := strings.Cut(port.Name, "-")
+	return prefix == "http" || prefix == "https" || prefix == "grpc"
 }
 
 // kservePortProtocol returns the protocol of a Service port and whether it is
@@ -256,7 +305,7 @@ func discoverLlamaStackBackend(ctx context.Context, c client.Client, namespace s
 
 	// Prefer the port that declares HTTP(S) over Spec.Ports order, so a
 	// metrics port listed first is not used as the inference endpoint.
-	port, protocol := serviceHTTPPort(&service)
+	port, protocol := llamaStackServicePort(&service)
 	if port == 0 {
 		return nil, fmt.Errorf("service %s has no HTTP or HTTPS port", service.Name)
 	}
