@@ -1,0 +1,184 @@
+---
+slug: mobius-1-0-one-read-every-decision
+title: "MOBIUS 1.0: one read, every decision"
+description: "Open foundation decision models. Ask anything about a text, an image, a video or a PDF: MOBIUS reads it once and answers every question together, each answer with its probability, without generating a word."
+authors: [Xunzhuo]
+tags: [mobius, decision-models, multimodal, extraction, vision, semantic-router]
+image: /img/blog/mobius-1/social.jpg
+featured: true
+layout: launch
+hide_table_of_contents: true
+dek: "Open foundation decision models: one read of a text, an image, a video or a PDF, and every question answered together."
+launch_actions:
+  - label: Try it in the Space
+    href: https://huggingface.co/spaces/vllm-sr/mobius-1
+    primary: true
+  - label: Free API
+    href: https://app.vllm-sr.ai
+  - label: Model card
+    href: https://huggingface.co/vllm-sr/mobius-1
+---
+
+import { ArticleFigure } from '@site/src/components/ArticleMedia';
+import { CodeTabs, Explorer, FeatureGrid, Gallery, LaunchHero, LaunchNumbers, LinkCards, Stepper } from '@site/src/components/LaunchMedia';
+import { FIRST_CALL } from '@site/src/data/mobiusLaunch';
+
+<LaunchHero
+  poster="/img/blog/mobius-1/hero.jpg"
+  webm="/videos/mobius-1/hero-loop.webm"
+  mp4="/videos/mobius-1/hero-loop.mp4"
+  width={2400} height={1350}
+  alt="MOBIUS-1: One read. Every decision."
+/>
+
+Ask anything about a text, an image, a video or a PDF. MOBIUS reads it once and answers all your questions together, every answer with its probability, without generating a word. Pick an option, say yes or no, give a score, pull out a field, mark every name, check an answer against its source, find the thing you describe in a picture, follow it through a video. It's all in one call, from one read.
+
+It's built for systems that decide: routers, agents, guardrails and pipelines that need many answers about the same input, fast, and in a shape code can use. MOBIUS 1.0 is open under Apache-2.0, in BF16, FP8 and INT4.
+
+<!-- truncate -->
+
+<LaunchNumbers
+  stats={[
+    { value: '333 ms', label: 'Eight questions, one read' },
+    { value: '1.5 s', label: '128 questions, one read' },
+    { value: '9', label: 'Question types' },
+    { value: '0.03', label: 'Expected calibration error' },
+  ]}
+  chartTitle="Median latency per request"
+  bars={[
+    { label: 'One question', value: 299, display: '299 ms' },
+    { label: 'Eight questions', value: 333, display: '333 ms' },
+    { label: '128 questions', value: 1500, display: '1.5 s' },
+  ]}
+  ticks={[
+    { value: 0, label: '0' },
+    { value: 500, label: '0.5 s' },
+    { value: 1000, label: '1 s' },
+    { value: 1500, label: '1.5 s' },
+  ]}
+  note="A 2,000-token text, BF16 on one AMD Instinct MI325X."
+  source="https://huggingface.co/vllm-sr/mobius-1"
+/>
+
+## Highlights
+
+<FeatureGrid items={[
+  { icon: 'read', title: 'One read, every decision', text: 'Ask 1 to 128 questions about one input. Eight cost barely more than one, because the input is read only once.' },
+  { icon: 'types', title: 'Nine question types', text: 'Choice, yes/no, score, extract, span, verify, relation, box and track.' },
+  { icon: 'inputs', title: 'Any input', text: 'Text or JSON, images, video and PDFs, with each PDF page read as an image together with its text layer.' },
+  { icon: 'calibrated', title: 'Calibrated', text: 'An expected calibration error of 0.03, so a 0.9 means about nine times in ten.' },
+  { icon: 'extensible', title: 'Extensible', text: "Six extensions plug into a frozen core, and the core's own answers stay exactly the same." },
+  { icon: 'words', title: 'Plain words', text: 'Describe the options, labels or fields in your own words, with no fine-tuning, no prompt templates and no output parsing.' },
+]} />
+
+<ArticleFigure
+  src="/img/blog/mobius-1/one-read-light.jpg"
+  width={1920} height={1008}
+  alt="One read: text, images, video and PDF, each read once; every answer comes out with its probability."
+>
+  Text, images, video and PDF: each is read once, and every answer comes out with its probability.
+</ArticleFigure>
+
+## What it can do
+
+Nine question types, in six cards from the model card. Click a card to open it larger.
+
+<Gallery
+  label="What it can do"
+  items={[
+    { src: '/img/blog/mobius-1/card-decisions-light.jpg', width: 1920, height: 1200, title: 'Decide.', text: 'Choices, yes/no and scores, all answered together.', alt: 'Decisions: choice, yes/no and score questions answered together, each with its probability.' },
+    { src: '/img/blog/mobius-1/card-extract-light.jpg', width: 1920, height: 1200, title: 'Extract.', text: "A field's value, normalized, with where it was found.", alt: "Extract: a field's value, normalized, with where it was found." },
+    { src: '/img/blog/mobius-1/card-span-light.jpg', width: 1920, height: 1200, title: 'Span.', text: 'Every mention of the labels you name.', alt: 'Span: every mention of the labels you name, marked in the text.' },
+    { src: '/img/blog/mobius-1/card-verify-light.jpg', width: 1920, height: 1200, title: 'Verify.', text: 'An answer checked against its source.', alt: 'Verify: an answer checked against its source, with the unsupported words marked.' },
+    { src: '/img/blog/mobius-1/card-relation-light.jpg', width: 1920, height: 1200, title: 'Relation.', text: 'How two entities relate, one of 96 types.', alt: 'Relation: the relation between two entities, one of 96 types.' },
+    { src: '/img/blog/mobius-1/card-box-track-light.jpg', width: 1920, height: 1200, title: 'Box and track.', text: 'The thing you describe, in a picture or through a video.', alt: 'Box and track: the thing you describe, boxed in an image and followed through a video.' },
+  ]}
+/>
+
+## How it works
+
+<Stepper
+  label="How it works"
+  steps={[
+    { title: 'The architecture', src: '/img/blog/mobius-1/architecture-light.jpg', width: 2176, height: 1340, alt: 'The MOBIUS architecture: a request (text, image, video, PDF and questions) goes through the tokenizer and vision encoder into the frozen decision core. The core reads the input once, in both directions, and reads each question at its readout position through one readout matrix into a typed answer. Extensions branch off the frozen core with their own adapters and heads', text: 'MOBIUS reads the whole input once, attending in both directions over it, and reads each core decision at its own readout position through one readout matrix.' },
+    { title: 'One read, many questions', src: '/img/blog/mobius-1/architecture-one-read-light.jpg', width: 1920, height: 1200, alt: "One read, many questions: input tokens read each other in both directions; each question block reads the whole input and itself, never another block; a block's last token is its readout position", text: 'Each question block reads the whole input and itself, never another block. So one read answers every core question, and a core question adds a few tokens, not another pass.' },
+    { title: 'Extensions on a frozen core', src: '/img/blog/mobius-1/architecture-extensions-light.jpg', width: 1920, height: 1120, alt: "Extensions on a frozen core: every row gets the frozen W x, and the extension's own question rows add B A x. Span and extract, which each replay the whole input in a pass of their own, add B A x on the input rows too; the other four leave the input rows frozen", text: "The extensions are branches on the frozen core, each with its own adapter and heads. An adapter acts on its extension's question rows, and span's and extract's on the input's rows too. Their questions are read in a second pass, after the core's, so the core's answers stay exactly the same." },
+    { title: 'Pointer and box heads', src: '/img/blog/mobius-1/architecture-heads-light.jpg', width: 1920, height: 1120, alt: 'Pointer and box heads, schematic: the pointer head scores each input feature against the adapted question to find values and spans, the frozen features for verify and their own adapted features for span and extract; the box head reads each of four edges over 128 ordinal bins', text: 'Extract, span and verify point into the input: a pointer head scores the input features against the adapted question. A box is four edge markers, each read as 128 ordinal bins, and a track is a box per moment of the video.' },
+  ]}
+/>
+
+## See it in action
+
+A taste of what one read can answer, in seven scenes. Try your own in the [Space](https://huggingface.co/spaces/vllm-sr/mobius-1) or with the [free API](https://app.vllm-sr.ai).
+
+<Explorer
+  label="Scenes"
+  note="The scenes and their answers are illustrative."
+  scenes={[
+    { id: 'decide', label: 'Decide', kind: 'Image', src: '/img/blog/mobius-1/action-decide.jpg', alt: 'Three climbers below a steep snow face, with three questions about it: is the line safe to ski (yes, 0.97), which way down (the north couloir, 0.91), and the avalanche risk (2 of 5). The skier on the face is boxed.', input: [{ text: 'Three climbers below a steep snow face, with a skier on it.' }], answers: [
+      { ask: 'Is the line safe to ski?', type: 'yes/no', value: 'yes', p: 0.97 },
+      { ask: 'Which way down?', type: 'choice', value: 'north couloir', p: 0.91 },
+      { ask: 'Avalanche risk', type: 'score', value: '2 of 5', note: 'expected 1.8' },
+    ] },
+    { id: 'extract', label: 'Extract', kind: 'PDF', src: '/img/blog/mobius-1/action-extract.jpg', alt: 'An invoice on a desk: the total due, 42.50, and the due date, 2026-12-31, read from 31 Dec 2026, with the total boxed on the page.', input: [{ text: 'An invoice.' }], answers: [
+      { ask: 'What is the total due?', type: 'extract · number', value: '42.50', p: 1, note: 'normalized, with where it was found' },
+      { ask: 'When is it due?', type: 'extract · date', value: '2026-12-31', note: 'read from "31 Dec 2026"' },
+    ] },
+    { id: 'span', label: 'Span', kind: 'Text', src: '/img/blog/mobius-1/action-span.jpg', alt: 'An order over a container port at night, with the product, the place, the date and the order number each marked in the text.', input: [{ text: 'Ship two Aurora X2 headphones to the Lisbon warehouse by 14 March, order 55-0193.' }], question: 'Find every product, place, date and order number.', answers: [
+      { ask: 'product', type: 'span', value: 'Aurora X2 headphones', p: 0.94 },
+      { ask: 'location', type: 'span', value: 'Lisbon', p: 0.91 },
+      { ask: 'date', type: 'span', value: '14 March', p: 0.98 },
+      { ask: 'order', type: 'span', value: '55-0193', p: 0.99 },
+    ] },
+    { id: 'verify', label: 'Verify', kind: 'Text', src: '/img/blog/mobius-1/action-verify.jpg', alt: 'An answer about Apollo 11 checked against its source: not supported, with the words “all three” marked as the unsupported part.', input: [
+      { label: 'Source', text: 'Apollo 11 launched on 16 July 1969. Neil Armstrong and Buzz Aldrin landed in the lunar module Eagle on 20 July, while Michael Collins stayed in lunar orbit aboard the command module Columbia.' },
+      { label: 'Answer', text: 'Apollo 11 landed in 1969, and all three astronauts walked on the Moon.' },
+    ], answers: [
+      { ask: 'Is the answer backed by its source?', type: 'verify', value: 'not supported', p: 0.99, note: 'unsupported: "all three"' },
+    ] },
+    { id: 'relation', label: 'Relation', kind: 'Text', src: '/img/blog/mobius-1/action-relation.jpg', alt: 'How Aurora X2 relates to Northwind Audio: manufacturer, one of 96 relation types, or none when nothing links them.', input: [{ text: 'Northwind Audio, based in Lisbon, makes the Aurora X2 headphones.' }], answers: [
+      { ask: 'How is Aurora X2 related to Northwind Audio?', type: 'relation', value: 'manufacturer', p: 0.99, note: 'one of 96 types, or none when nothing links them' },
+    ] },
+    { id: 'box', label: 'Box', kind: 'Image', src: '/img/blog/mobius-1/action-box.jpg', alt: 'A rocket engine on a test stand: the engine bell and the shock diamonds in its exhaust, each boxed with its own confidence.', input: [{ text: 'A rocket engine firing on a test stand.' }], answers: [
+      { ask: 'Find the engine bell', type: 'box', value: 'boxed', p: 0.99 },
+      { ask: 'Find the shock diamonds', type: 'box', value: 'boxed', p: 0.97 },
+    ] },
+    { id: 'track', label: 'Track', kind: 'Video', src: '/img/blog/mobius-1/action-track.jpg', alt: 'A car on a winding mountain road at dusk, followed through a video with a box at every moment.', input: [{ text: 'A car on a winding mountain road at dusk.' }], answers: [
+      { ask: 'Follow the car', type: 'track', value: 'a box at every moment', p: 0.98, note: 'twice a second; 0.98 at 12.5 s' },
+    ] },
+  ]}
+/>
+
+## Where it fits
+
+<ArticleFigure
+  src="/img/blog/mobius-1/scenarios-light.jpg"
+  width={1920} height={572}
+  alt="Where MOBIUS fits: model routing, agents and tool use, computer use, guardrails, evaluation and reward signals, grounding for RAG, document intelligence, knowledge graphs, privacy and compliance, vision and video, search and ranking, data curation."
+/>
+
+MOBIUS fits wherever a system has to decide quickly. It can route a request to the right model, check an agent's next step, guard a conversation, score an answer, ground a RAG reply, file a document, or mark personal data before it leaves. On [app.vllm-sr.ai](https://app.vllm-sr.ai), our voice agent Möbi already routes every turn with one MOBIUS read.
+
+## Get started
+
+Get a free key at [app.vllm-sr.ai](https://app.vllm-sr.ai) and ask your first questions:
+
+<CodeTabs {...FIRST_CALL} />
+
+<LinkCards items={[
+  { icon: 'space', title: 'Try it in the Space', text: 'Every question type, no key', href: 'https://huggingface.co/spaces/vllm-sr/mobius-1' },
+  { icon: 'weights', title: 'Get the weights', text: 'Three formats, Apache-2.0', href: 'https://huggingface.co/collections/vllm-sr/mobius-10' },
+  { icon: 'serve', title: 'Serve with vLLM-SR', text: 'The recipe for your cluster', href: 'https://recipes.vllm-sr.ai/e/mobius-1/' },
+  { icon: 'card', title: 'Read the model card', text: 'Results and every detail', href: 'https://huggingface.co/vllm-sr/mobius-1' },
+]} />
+
+## Citation
+
+```bibtex
+@misc{mobius1_2026,
+  title        = {{MOBIUS 1.0}: Open Foundation Decision Models},
+  author       = {{The MOBIUS Team}},
+  year         = {2026},
+  howpublished = {\url{https://huggingface.co/vllm-sr/mobius-1}}
+}
+```

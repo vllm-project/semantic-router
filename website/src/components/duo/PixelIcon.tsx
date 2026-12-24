@@ -35,7 +35,7 @@ export default function PixelIcon({ name, size = 24, className }: {
           y={y * 5 + 0.5}
           width={4}
           height={4}
-          fill={ch === '*' ? 'var(--ember, #d9441f)' : 'currentColor'}
+          fill={ch === '*' ? 'var(--ember, #2462e8)' : 'currentColor'}
         />,
       )
     }
