@@ -30,7 +30,7 @@ from cli.sr_bench.legacy_reasoning import (
 )
 from cli.sr_bench.legacy_reasoning_export import export_manifest
 from cli.sr_bench.report import make_report
-from cli.sr_bench.service import Server
+from cli.sr_bench.service import Handler, Server
 from cli.sr_bench.setup import harness_paths
 from cli.sr_bench.store import TERMINAL, Store
 from click.testing import CliRunner
@@ -818,7 +818,8 @@ def test_inline_export_fits_frozen_run_request_or_refuses_output(
     del template["cases"]
     draft = export_manifest(manifest=template, dataset="gsm8k", source_bundle=bundle)
     frozen = plan(draft)
-    body = {"manifest": frozen, "idempotency_key": None}
+    key = "\u754c"
+    body = {"manifest": frozen, "idempotency_key": key}
     wire_length = int(
         requests.Request("POST", "http://localhost", json=body)
         .prepare()
@@ -853,30 +854,42 @@ def test_inline_export_fits_frozen_run_request_or_refuses_output(
     monkeypatch.setattr(
         server.engine, "_run", lambda run_id, *_: store.status(run_id, "completed")
     )
+    posts: list[int] = []
+    post = Handler.do_POST
+
+    def record_post(handler: Handler) -> None:
+        posts.append(int(handler.headers["Content-Length"]))
+        post(handler)
+
+    monkeypatch.setattr(Handler, "do_POST", record_post)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        submitted = runner.invoke(
-            benchmark,
-            [
-                "--url",
-                f"http://127.0.0.1:{server.server_port}",
-                "--store",
-                str(store.root),
-                "--no-autostart",
-                "run",
-                "--detach",
-                "--manifest",
-                str(frozen_path),
-            ],
-        )
+        args = [
+            "--url",
+            f"http://127.0.0.1:{server.server_port}",
+            "--store",
+            str(store.root),
+            "--no-autostart",
+            "run",
+            "--detach",
+            "--manifest",
+            str(frozen_path),
+            "--idempotency-key",
+        ]
+        submitted = runner.invoke(benchmark, [*args, key])
         assert submitted.exit_code == 0, submitted.output[-500:]
+        too_large = runner.invoke(benchmark, [*args, key + "x"])
+        assert too_large.exit_code == 1
+        assert "8 MiB" in too_large.output
+        assert posts == [maximum]
     finally:
         server.shutdown()
         server.server_close()
         thread.join()
 
-    template["name"] += "x"
+    # Without a key the envelope contains null instead of the escaped string.
+    template["name"] += "x" * (len(json.dumps(key)) - len("null") + 1)
     template_path.write_text(json.dumps(template))
     oversized = tmp_path / "oversized.json"
     rejected = subprocess.run(
@@ -936,3 +949,29 @@ def test_local_acquisition_failures_are_not_native_empty_success(
         match=r"Missing local native source|no records|Duplicate native source",
     ):
         export_manifest(manifest={}, dataset="gpqa-main", source_bundle=bundle)
+
+
+def test_bundle_source_paths_remain_in_the_bundle(tmp_path: Path) -> None:
+    bundle = source_bundle(directory=tmp_path)
+    data = json.loads(bundle.read_text())
+    source = next(entry for entry in data["sources"] if entry["dataset"] == "gsm8k")
+    original = tmp_path / source["path"]
+    parts = tmp_path / "partitions"
+    parts.mkdir()
+    records = original.rename(parts / original.name)
+    source["path"] = str(records.relative_to(tmp_path))
+    bundle.write_text(json.dumps(data))
+    exported = export_manifest(manifest={}, dataset="gsm8k", source_bundle=bundle)
+    assert exported["cases"]
+
+    alias = tmp_path / "alias"
+    alias.symlink_to(parts, target_is_directory=True)
+    for filename in (
+        str(records),
+        f"partitions/../{source['path']}",
+        f"alias/{records.name}",
+    ):
+        source["path"] = filename
+        bundle.write_text(json.dumps(data))
+        with pytest.raises(ValueError, match="Source path must"):
+            export_manifest(manifest={}, dataset="gsm8k", source_bundle=bundle)

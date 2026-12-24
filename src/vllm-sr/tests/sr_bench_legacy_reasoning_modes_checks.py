@@ -18,8 +18,9 @@ from cli.sr_bench.canonical import digest
 from cli.sr_bench.contracts import (
     DEFAULT_LIMITS,
     MAX_REQUEST_BODY_BYTES,
+    encode_request_body,
     plan,
-    run_request_bytes,
+    run_request_body,
 )
 from cli.sr_bench.engine import Engine
 from cli.sr_bench.legacy_mmlu import grade_answer, normalize_records
@@ -1492,7 +1493,8 @@ def test_a_plain_only_export_with_long_explanations_runs_through_the_service(
     assert run.returncode == 0, run.stderr
     assert len(target.requests) == 32
     # The export measures exactly the request the service reads.
-    assert sizes == [run_request_bytes(json.loads(frozen.read_text()))]
+    body = run_request_body(json.loads(frozen.read_text()))
+    assert sizes == [len(encode_request_body(body))]
     assert sizes[0] <= MAX_REQUEST_BODY_BYTES
 
 
@@ -1509,5 +1511,5 @@ def test_an_export_the_service_would_reject_fails_before_it_is_written(
     frozen = tmp_path / "conditions.json"
     exported = export_conditions(sources, source_template, frozen)
     assert exported.returncode != 0
-    assert str(MAX_REQUEST_BODY_BYTES) in exported.stderr
+    assert "8 MiB" in exported.stderr
     assert not frozen.exists()

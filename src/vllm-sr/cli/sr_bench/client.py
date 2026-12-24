@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 import requests
 
 from . import VERSION
+from .contracts import encode_request_body
 from .service import DEFAULT_STORE, DEFAULT_URL, PREFIX, service_credentials
 
 
@@ -132,13 +133,19 @@ class Client:
         raise ValueError(message)
 
     def request(self, method, path, body=None):
+        payload = encode_request_body(body) if body is not None else None
+        headers = (
+            {**self.headers, "Content-Type": "application/json"}
+            if payload is not None
+            else self.headers
+        )
         self.ensure()
         try:
             response = requests.request(
                 method,
                 self.url + PREFIX + path,
-                headers=self.headers,
-                json=body,
+                headers=headers,
+                data=payload,
                 timeout=30,
             )
         except requests.RequestException as exc:

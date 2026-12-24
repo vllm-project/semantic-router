@@ -299,11 +299,13 @@ import or install the native reasoning dependencies. Override its location with
 `SR_BENCH_LEGACY_REASONING_ROOT` and `SR_BENCH_LEGACY_REASONING_PYTHON` when needed.
 
 Supply authorized local JSONL records in the native source schema. A bundle
-maps the native dataset, configuration and split to each file. Paths are relative
-to the bundle. Each entry needs a declared revision; the exporter also hashes
-the exact file bytes. It records local provenance, not a verified upstream
-download. Gated datasets still require the operator's access approval and source
-records. The exporter never attempts a network fallback.
+maps the native dataset, configuration and split to each file. Use regular JSONL
+files in the bundle directory or its subdirectories. Absolute paths, `..`
+components and symbolic links are not accepted. Each entry needs a declared
+revision; the exporter also hashes the exact file bytes. It records local
+provenance, not a verified upstream download. Gated datasets still require the
+operator's access approval and source records. The exporter never attempts a
+network fallback.
 
 For a synthetic GSM8K fixture, save this as `gsm8k.jsonl`:
 
@@ -352,8 +354,9 @@ within the native export bounds of 64 MiB of source/output data and 50,000
 cases. The service accepts at most 8 MiB per request. Before writing the file,
 the exporter checks both the draft and frozen inline run requests as the CLI
 encodes them, including JSON escaping. If either is too large, select fewer
-samples or categories. An optional `--idempotency-key` also counts toward the
-request limit. The exporter never truncates cases.
+samples or categories. At submission the CLI checks the complete encoded request,
+including any `--idempotency-key`, before contacting the service. The exporter
+never truncates cases.
 
 Native IDs, source digests, selection parameters, protocol and dependency lock
 are frozen in the manifest. Some native IDs are assigned after sampling, so

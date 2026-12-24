@@ -26,7 +26,7 @@ from reasoning.router_reason_bench_multi_dataset import (
 
 from . import legacy_reasoning_explicit_cot as xc
 from .canonical import digest
-from .dataset_io import MAX_ROWS, bounded_lines, read_small
+from .dataset_io import MAX_ROWS, bundle_source_lines, read_small
 from .harness_worker import call
 from .legacy_mmlu import PROTOCOL as MMLU_PROTOCOL
 from .legacy_reasoning import (
@@ -111,11 +111,12 @@ def load_selection(
             entry = entries.get((path, name, split))
             if entry is None:
                 raise ValueError(f"Missing local native source: {path}/{name}/{split}")
-            source_path = bundle_path.parent / entry["path"]
             checksum = hashlib.sha256()
             records: list[dict[str, Any]] = []
-            for line in bounded_lines(
-                source_path, maximum=MAX_EXPORT_BYTES - total_bytes
+            for line in bundle_source_lines(
+                bundle_path.parent,
+                Path(entry["path"]),
+                maximum=MAX_EXPORT_BYTES - total_bytes,
             ):
                 checksum.update(line)
                 total_bytes += len(line)

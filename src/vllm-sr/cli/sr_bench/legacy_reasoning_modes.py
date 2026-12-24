@@ -499,9 +499,9 @@ def export_manifest(
     samples_per_category: int | None = None,
 ) -> dict[str, Any]:
     from .contracts import (  # noqa: PLC0415 - frozen-plan registry cycle
-        MAX_REQUEST_BODY_BYTES,
+        encode_request_body,
         plan,
-        run_request_bytes,
+        run_request_body,
     )
 
     conditions = _template(manifest)
@@ -579,13 +579,7 @@ def export_manifest(
             FIELD: section,
         }
     )
-    size = run_request_bytes(frozen)
-    if size > MAX_REQUEST_BODY_BYTES:
-        raise ValueError(
-            f"The compiled plan needs a {size}-byte run request, over the "
-            f"{MAX_REQUEST_BODY_BYTES} bytes the service reads; select fewer "
-            "categories or samples per category"
-        )
+    encode_request_body(run_request_body(frozen))
     return frozen
 
 
