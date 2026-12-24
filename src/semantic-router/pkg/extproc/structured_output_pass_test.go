@@ -388,7 +388,7 @@ func TestStructuredOutputPassLetsTheModelCallToolsAndHoldsTheFinalAnswerToTheSch
 					if stream {
 						require.Equal(t, http_ext.ProcessingMode_BUFFERED, replies[0].GetModeOverride().GetResponseBodyMode(), "the stream is held")
 						_, live, _, _ := umbrellaTurn(t, router, backend, client, question, true)
-						require.Equal(t, mintedResponseID.ReplaceAllString(live, "resp_"), mintedResponseID.ReplaceAllString(answer, "resp_"),
+						require.Equal(t, withoutMinted(live), withoutMinted(answer),
 							"the held stream is released as it would have streamed")
 						require.Contains(t, answer, "get_weather")
 					} else {
@@ -453,9 +453,13 @@ func TestStructuredOutputPassReportsBothCallsCharges(t *testing.T) {
 	}
 }
 
-// mintedResponseID is the ID a Responses stream of another backend format
-// mints for itself, a new one for every stream.
-var mintedResponseID = regexp.MustCompile(`resp_[0-9a-f]{24}`)
+// mintedResponse is what a Responses stream of another backend format mints
+// for itself, new for every stream: its ID and the second it was created.
+var mintedResponse = regexp.MustCompile(`resp_[0-9a-f]{24}|"created_at":\d+`)
+
+func withoutMinted(stream string) string {
+	return mintedResponse.ReplaceAllString(stream, "minted")
+}
 
 func hasDiagnosticField(diagnostics llmprotocol.Diagnostics, field string) bool {
 	for _, diagnostic := range diagnostics {
