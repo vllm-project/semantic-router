@@ -355,6 +355,9 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.primaryBackendName = candidate.dispatch.backendName
 	ctx.ResponsePath = headers.ResponsePathFallback
 	ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: candidate, status: status, duration: time.Since(f.sent)}
+	if ctx.FallbackRecord != nil {
+		ctx.nativeFallbackAnswer = len(ctx.FallbackRecord.Attempts)
+	}
 }
 
 // finishNativeFallbackResponse closes the pending attempt once. A failure

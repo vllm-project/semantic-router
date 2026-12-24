@@ -17,28 +17,44 @@ import (
 
 // The calls a chain made before the candidate whose answer is settled count
 // as unpriced whatever path the response then takes, such as a response guard
-// blocking the candidate's answer; a call that got no reply charged nothing,
-// and a chain no candidate answered settles no candidate's answer.
+// blocking the candidate's answer. The native gateway's candidate is never
+// one of them, before or after its attempt closes as a failure: its cost is
+// the request's. Its refused answer is, once another vendor answers in its
+// place. A call that got no reply charged nothing, and a chain no candidate
+// answered settles no candidate's answer.
 func TestUnpricedFallbackAttemptsFollowTheChainNotTheResponsePath(t *testing.T) {
 	failed := fallback.AttemptOutcome{Model: "a", StatusCode: http.StatusTooManyRequests, Discarded: true}
 	served := fallback.AttemptOutcome{Model: "b", StatusCode: http.StatusOK}
 	unreachable := fallback.AttemptOutcome{Model: "a", StatusCode: http.StatusServiceUnavailable, LocalReply: true, Discarded: true}
 	timedOut := fallback.AttemptOutcome{Model: "c", Discarded: true}
 	rejected := fallback.AttemptOutcome{Model: "b", StatusCode: http.StatusBadGateway, Discarded: true}
+	cut := fallback.AttemptOutcome{Model: "b", StatusCode: http.StatusOK, ErrorMessage: "upstream_invalid_response", Discarded: true}
+	refused := fallback.AttemptOutcome{Model: "b", StatusCode: http.StatusOK, ErrorMessage: refusedAttemptMessage, Discarded: true}
+	otherVendor := fallback.AttemptOutcome{Model: "c", StatusCode: http.StatusOK}
 	for _, tc := range []struct {
 		name     string
 		attempts []fallback.AttemptOutcome
 		path     string
-		inFlight bool
-		want     int
+		// nativeAnswer is how many attempts the chain had recorded when the
+		// native gateway's candidate sent its headers; inFlight keeps its
+		// response pending.
+		nativeAnswer int
+		inFlight     bool
+		want         int
 	}{
 		{name: "answer the guard blocked", attempts: []fallback.AttemptOutcome{failed, served}, path: headers.ResponsePathBlocked, want: 1},
-		{name: "native candidate in flight", attempts: []fallback.AttemptOutcome{failed}, path: headers.ResponsePathFallback, inFlight: true, want: 1},
+		{name: "native candidate in flight", attempts: []fallback.AttemptOutcome{failed}, path: headers.ResponsePathFallback, nativeAnswer: 1, inFlight: true, want: 1},
+		{name: "native candidate whose answer was cut", attempts: []fallback.AttemptOutcome{failed, cut}, path: headers.ResponsePathFallback, nativeAnswer: 1, want: 1},
+		{name: "native candidate's refusal answered by another vendor", attempts: []fallback.AttemptOutcome{failed, refused, otherVendor}, path: headers.ResponsePathFallback, nativeAnswer: 1, inFlight: true, want: 2},
 		{name: "no reply", attempts: []fallback.AttemptOutcome{unreachable, timedOut, served}, path: headers.ResponsePathFallback},
 		{name: "no candidate answered", attempts: []fallback.AttemptOutcome{failed, rejected}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := &RequestContext{ResponsePath: tc.path, FallbackRecord: &fallback.ExecutionRecord{Attempts: tc.attempts}}
+			ctx := &RequestContext{
+				ResponsePath:         tc.path,
+				FallbackRecord:       &fallback.ExecutionRecord{Attempts: tc.attempts},
+				nativeFallbackAnswer: tc.nativeAnswer,
+			}
 			if tc.inFlight {
 				ctx.nativeFallbackResponse = &nativeFallbackResponse{}
 			}

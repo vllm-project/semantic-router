@@ -53,17 +53,17 @@ func settledAttemptUsage(ctx *RequestContext) llmprotocol.Usage {
 
 // unpricedFallbackAttempts counts the failed attempts of the fallback chain
 // before the candidate whose answer the Router is settling, whatever path the
-// response then takes, that reached a provider. Replay records no cost for a
-// failed call, so theirs is unknown, never zero. A call that got no reply,
-// whose connection failed, was reset or timed out, charged nothing, as a
-// request no provider answered does.
+// response then takes, that reached a provider. Replay records no cost for
+// such a call, so theirs is unknown, never zero; the candidate's own cost is
+// the request's, even once its attempt is recorded as failed. A call that got
+// no reply, whose connection failed, was reset or timed out, charged nothing,
+// as a request no provider answered does.
 func unpricedFallbackAttempts(ctx *RequestContext) int {
-	record := ctx.FallbackRecord
-	if record == nil || !settlingFallbackCandidate(ctx) {
+	if ctx.FallbackRecord == nil {
 		return 0
 	}
 	count := 0
-	for _, attempt := range record.Attempts {
+	for _, attempt := range ctx.FallbackRecord.Attempts[:fallbackAnswerAttempt(ctx)] {
 		if attempt.Discarded && !attempt.LocalReply && attempt.StatusCode != 0 {
 			count++
 		}
@@ -71,14 +71,15 @@ func unpricedFallbackAttempts(ctx *RequestContext) int {
 	return count
 }
 
-// settlingFallbackCandidate reports that the answer being settled is a
-// fallback candidate's: the native gateway's candidate still in flight, or
-// the response-phase candidate the chain recorded as served.
-func settlingFallbackCandidate(ctx *RequestContext) bool {
-	if ctx.nativeFallbackResponse != nil {
-		return true
+// fallbackAnswerAttempt is the position in the fallback chain of the
+// candidate whose answer the Router settles: the attempt the chain recorded
+// as served, such as another vendor's in place of a refused answer, or else
+// the native gateway's candidate from its headers on, before and after its
+// attempt closes as a failure. It is 0 when the answer is no candidate's.
+func fallbackAnswerAttempt(ctx *RequestContext) int {
+	attempts := ctx.FallbackRecord.Attempts
+	if served := slices.IndexFunc(attempts, func(attempt fallback.AttemptOutcome) bool { return !attempt.Discarded }); served >= 0 {
+		return served
 	}
-	return slices.ContainsFunc(ctx.FallbackRecord.Attempts, func(attempt fallback.AttemptOutcome) bool {
-		return !attempt.Discarded
-	})
+	return min(ctx.nativeFallbackAnswer, len(attempts))
 }
