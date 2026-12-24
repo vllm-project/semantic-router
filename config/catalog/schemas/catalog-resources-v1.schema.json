@@ -34,12 +34,34 @@
           "additionalProperties": false,
           "required": ["package", "version"],
           "properties": {
-            "package": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*/[^\\s/][^\\s]*$"},
-            "version": {
+            "package": {
               "type": "string",
-              "pattern": "^v?[0-9]+(?:\\.[0-9]+)*(?:[-.]?[A-Za-z]+[-.]?[0-9]+)*(?:\\+[0-9A-Za-z]+(?:\\.[0-9A-Za-z]+)*)?$"
+              "pattern": "^(?:npm/(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*|pypi/[a-z0-9]+(?:-[a-z0-9]+)*)$"
+            },
+            "version": {"type": "string"}
+          },
+          "allOf": [
+            {
+              "if": {"required": ["package"], "properties": {"package": {"pattern": "^npm/"}}},
+              "then": {
+                "properties": {
+                  "version": {
+                    "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {"required": ["package"], "properties": {"package": {"pattern": "^pypi/"}}},
+              "then": {
+                "properties": {
+                  "version": {
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\\.post[0-9]+)?(?:\\.dev[0-9]+)?(?:\\+[a-z0-9]+(?:\\.[a-z0-9]+)*)?$"
+                  }
+                }
+              }
             }
-          }
+          ]
         },
         "backend": {"$ref": "#/$defs/nonEmptyString"},
         "operation": {

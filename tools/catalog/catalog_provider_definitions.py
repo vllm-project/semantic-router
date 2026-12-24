@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from catalog_common import ASCII_DELETE, ASCII_SPACE, SLUG, CatalogBuildError
 from catalog_common import mapping as _mapping
@@ -33,12 +33,38 @@ CONFORMANCE_CHECK_FIELDS = (
 )
 CONFORMANCE_CHECK_OBTAINED = ("replayed", "observed_live", "not_run")
 ROUTER_DIGEST = re.compile(r"[0-9a-f]{40}|sha256:[0-9a-f]{64}")
-CLIENT_PACKAGE = re.compile(r"[a-z0-9][a-z0-9.-]*/[^\s/]\S*")
-# A release such as 3.76.1 or v1.12.0, then numbered pre, post or dev parts
-# (rc1, -beta.1, .post2) and a build label (+cu121); never a range or wildcard.
-CLIENT_VERSION = re.compile(
-    r"v?\d+(?:\.\d+)*(?:[-.]?[A-Za-z]+[-.]?\d+)*(?:\+[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"
-)
+
+
+class ClientRegistry(NamedTuple):
+    """How one package registry names a client and pins one exact release."""
+
+    name: re.Pattern[str]
+    version: re.Pattern[str]
+    version_rule: str
+
+
+SEMVER_IDENTIFIER = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+# A client package is <registry>/<name>. npm reads 7 or 7.82 as a range, so an
+# npm version is a full semver release; PEP 440 versions are always exact.
+CLIENT_REGISTRIES = {
+    "npm": ClientRegistry(
+        name=re.compile(r"(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*"),
+        version=re.compile(
+            r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+            rf"(?:-{SEMVER_IDENTIFIER}(?:\.{SEMVER_IDENTIFIER})*)?"
+            r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+        ),
+        version_rule="a full semver release such as 7.82.1",
+    ),
+    "pypi": ClientRegistry(
+        name=re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),
+        version=re.compile(
+            r"[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?"
+            r"(?:\.dev[0-9]+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?"
+        ),
+        version_rule="a normalized PEP 440 release such as 3.76.1",
+    ),
+}
 # A fixture file, or one named case of a golden file after #.
 CODEC_FIXTURE = re.compile(
     r"(?P<path>[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+)"
@@ -231,13 +257,19 @@ def _conformance_check_client(value: Any, label: str) -> tuple[str, str]:
     if missing:
         raise CatalogBuildError(f"{label}.client is missing {', '.join(missing)}")
     package, version = client["package"], client["version"]
-    if not isinstance(package, str) or not CLIENT_PACKAGE.fullmatch(package):
+    registry_id, _, name = (
+        package.partition("/") if isinstance(package, str) else ("", "", "")
+    )
+    registry = CLIENT_REGISTRIES.get(registry_id)
+    if registry is None or not registry.name.fullmatch(name):
         raise CatalogBuildError(
-            f"{label}.client.package must be <registry>/<name>, such as pypi/openai"
+            f"{label}.client.package must be npm/<name>, npm/@<scope>/<name> or "
+            "pypi/<name>, named as that registry names it"
         )
-    if not isinstance(version, str) or not CLIENT_VERSION.fullmatch(version):
+    if not isinstance(version, str) or not registry.version.fullmatch(version):
         raise CatalogBuildError(
-            f"{label}.client.version must be one exact version, not a range"
+            f"{label}.client.version must be one exact version, "
+            f"{registry.version_rule}, not a range"
         )
     return package, version
 

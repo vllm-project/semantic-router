@@ -574,33 +574,58 @@ class ModelCatalogValidationTests(unittest.TestCase):
         catalog._validate_providers([provider], self.protocols)
         self._validate_provider_schema(provider)
 
+    def _assert_client_accepted(self, package: str, version: str) -> None:
+        check = _client_check(client={"package": package, "version": version})
+        provider = self._provider_with_checks(check)
+        catalog._validate_providers([provider], self.protocols)
+        self._validate_provider_schema(provider)
+
+    def _assert_client_rejected(self, package: str, version: str, message: str) -> None:
+        check = _client_check(client={"package": package, "version": version})
+        provider = self._provider_with_checks(check)
+        with self.assertRaisesRegex(catalog.CatalogBuildError, message):
+            catalog._validate_providers([provider], self.protocols)
+        with self.assertRaises(catalog.CatalogBuildError):
+            self._validate_provider_schema(provider)
+
     def test_conformance_check_client_version_is_one_exact_release(self) -> None:
-        for version in (
-            "3.76.1",
-            "v1.12.0",
-            "1.0.0-rc.1",
-            "2.0.0.post1",
-            "2.1.0+cu121",
+        accepted = {
+            "npm/openai": ("7.82.1", "1.0.0-rc.1", "1.0.0-beta", "2.0.0+build.5"),
+            "pypi/openai": ("3.76.1", "7", "1.0.0rc1", "2.0.0.post1", "2.1.0+cu121"),
+        }
+        rejected = {
+            "npm/openai": ("7", "7.82", "^7.0.0", "latest", "3.x", "v7.82.1", "1.2.3-"),
+            "pypi/openai": (">=3", "3.x", "1.latest", "1..2", "1.0.0-rc.1", "v1.0"),
+        }
+        for package, versions in accepted.items():
+            for version in versions:
+                with self.subTest(package=package, version=version):
+                    self._assert_client_accepted(package, version)
+        for package, versions in rejected.items():
+            for version in versions:
+                with self.subTest(package=package, version=version):
+                    self._assert_client_rejected(package, version, "one exact version")
+
+    def test_conformance_check_client_package_is_named_as_its_registry_names_it(
+        self,
+    ) -> None:
+        for package in ("npm/openai", "npm/@openai/codex", "pypi/openai-agents"):
+            with self.subTest(package=package):
+                version = "1.0.0" if package.startswith("npm/") else "1.0"
+                self._assert_client_accepted(package, version)
+        for package in (
+            "openai",
+            "npm/openai:latest",
+            "pypi/openai@3",
+            "pypi/openai/extra",
+            "npm/@openai/codex/extra",
+            "pypi/@openai/agents",
+            "pypi/OpenAI",
+            "pypi/open_ai",
+            "cargo/serde",
         ):
-            with self.subTest(version=version):
-                check = _client_check(
-                    client={"package": "pypi/openai", "version": version}
-                )
-                provider = self._provider_with_checks(check)
-                catalog._validate_providers([provider], self.protocols)
-                self._validate_provider_schema(provider)
-        for version in (">=3", "^7.0.0", "latest", "3.x", "1.latest", "1..2", "1.2.3-"):
-            with self.subTest(version=version):
-                check = _client_check(
-                    client={"package": "npm/openai", "version": version}
-                )
-                provider = self._provider_with_checks(check)
-                with self.assertRaisesRegex(
-                    catalog.CatalogBuildError, "one exact version"
-                ):
-                    catalog._validate_providers([provider], self.protocols)
-                with self.assertRaises(catalog.CatalogBuildError):
-                    self._validate_provider_schema(provider)
+            with self.subTest(package=package):
+                self._assert_client_rejected(package, "1.0.0", "npm/@<scope>/<name>")
 
     def test_conformance_check_that_omits_a_field_is_rejected(self) -> None:
         for field in CLIENT_CHECK_FIELDS:
@@ -654,10 +679,6 @@ class ModelCatalogValidationTests(unittest.TestCase):
         del unreplayed["fixture"]
         cases = {
             "abbreviated commit": (_client_check(router="3aae896"), "router must be"),
-            "package without registry": (
-                _client_check(client={"package": "openai", "version": "3.76.1"}),
-                "<registry>/<name>",
-            ),
             "unsupported operation": (
                 _client_check(operation="openai/responses@1#create"),
                 "supported_operations",

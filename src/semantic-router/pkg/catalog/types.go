@@ -74,8 +74,8 @@ type ConformanceCheck struct {
 	Fixture string `json:"fixture,omitempty"`
 }
 
-// ConformanceCheckClient names the client package as <registry>/<name> and
-// its exact version.
+// ConformanceCheckClient names the client package as npm/<name>,
+// npm/@<scope>/<name> or pypi/<name>, and its exact version.
 type ConformanceCheckClient struct {
 	Package string `json:"package"`
 	Version string `json:"version"`
