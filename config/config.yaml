@@ -716,7 +716,12 @@ recipes:
             history: true
             tool_results: false
           deployment: primary
-          timeout_ms: 300
+          # How long the rule waits for its call. A rule sharing the call that
+          # waits longer, such as a question rule without a timeout, extends
+          # it. On the CPU reference host one short prompt takes p99 482 ms
+          # (vela3-jailbreak-8061); longer prompts and concurrent requests can
+          # still run out of time, which on_unknown decides.
+          timeout_ms: 600
           # A long input is read in windows. When the time runs out before
           # every window is read, best_effort (the default) decides on the
           # windows read; match matches the request (strict), and unknown

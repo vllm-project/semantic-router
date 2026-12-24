@@ -64,7 +64,7 @@ PRODUCTION = {
     "provider": "model_runtime",
     "artifact": ARTIFACT_REPO,
     "threshold": 0.8,
-    "timeout_ms": 300,
+    "timeout_ms": 600,
     "min_coverage": 0.5,
     "on_unscanned": "best_effort",
     "on_unknown": "match",
@@ -1661,7 +1661,10 @@ def cmd_bench(args: argparse.Namespace) -> None:
             if latencies
             else None
         )
-        results["sequential"]["production_timeout_rate_at_300ms"] = (
+        # The rate is the share of requests over the rule's timeout, which
+        # production_timeout_ms records with it.
+        results["sequential"]["production_timeout_ms"] = PRODUCTION["timeout_ms"]
+        results["sequential"]["production_timeout_rate"] = (
             sum(1 for x in latencies if x > PRODUCTION["timeout_ms"]) / len(latencies)
             if latencies
             else None
@@ -1756,9 +1759,9 @@ def cmd_bench(args: argparse.Namespace) -> None:
             )
         results["input_lengths"] = length_rows
 
-        # Production admission simulation with real runtime calls: gate 4
-        # in flight, 64 queued, 250 ms queue timeout, 300 ms signal deadline,
-        # shed on queue overflow. This is separate from raw runtime results.
+        # Production admission simulation with real runtime calls, under
+        # PRODUCTION's admission settings and the rule's timeout_ms. This is
+        # separate from raw runtime results.
         admission = simulate_admission(client, base_url, args)
         results["production_admission_experiment"] = admission
     finally:
@@ -1775,8 +1778,8 @@ def cmd_bench(args: argparse.Namespace) -> None:
 def simulate_admission(
     client: RuntimeClient, base_url: str, args: argparse.Namespace
 ) -> dict[str, Any]:
-    """Model Go's admission gate (4 concurrent, 64 queue, 250 ms queue timeout,
-    300 ms call timeout, shed) around real runtime calls."""
+    """Model Go's admission gate (PRODUCTION's admission settings and the
+    rule's call timeout) around real runtime calls."""
     gate = threading.BoundedSemaphore(PRODUCTION["admission"]["max_concurrency"])
     queue_lock = threading.Lock()
     queue_size = 0
@@ -1839,7 +1842,14 @@ def simulate_admission(
         t.join()
     wall = time.perf_counter() - started
     return {
-        "description": "Go admission emulation: min(concurrency,4), queue 64, queue_timeout_ms 250, timeout_ms 300, on_overflow shed",
+        "description": (
+            "Go admission emulation: "
+            f"min(concurrency,{PRODUCTION['admission']['max_concurrency']}), "
+            f"queue {PRODUCTION['admission']['max_queue']}, "
+            f"queue_timeout_ms {PRODUCTION['admission']['queue_timeout_ms']}, "
+            f"timeout_ms {PRODUCTION['timeout_ms']}, "
+            f"on_overflow {PRODUCTION['admission']['on_overflow']}"
+        ),
         "requests": total,
         "wall_seconds": wall,
         "counts": stats,
