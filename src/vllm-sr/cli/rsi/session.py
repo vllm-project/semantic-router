@@ -357,6 +357,7 @@ class RsiSession:
             adapter_path=adapter,
             data_path=_optional_path(paths.get("data")),
             measure_path=measure_path,
+            workdir=self.workdir,
         ).as_dict()
 
     def _intent_path(self, key: str) -> Path | None:

@@ -9,7 +9,13 @@ from pathlib import Path
 
 from cli import __version__
 from cli.rsi.contract import SCHEMA_VERSION
-from cli.rsi.digest import directory_digest, file_digest, optional_digest
+from cli.rsi.digest import (
+    SKIP_NAMES,
+    directory_digest,
+    file_digest,
+    is_own,
+    optional_digest,
+)
 
 
 @dataclass(frozen=True)
@@ -43,6 +49,7 @@ def collect_identity(
     adapter_path: Path | None = None,
     data_path: Path | None = None,
     measure_path: Path | None = None,
+    workdir: Path | None = None,
 ) -> Identity:
     root = source_root.expanduser().resolve()
     config = config_path.expanduser().resolve()
@@ -52,10 +59,18 @@ def collect_identity(
     adapter = adapter_path.expanduser().resolve() if adapter_path else None
     data = data_path.expanduser().resolve() if data_path else None
     measure = measure_path.expanduser().resolve() if measure_path else None
+    campaign = workdir.expanduser().resolve() if workdir else None
+    # Identity tracks these on their own; as source they would freeze the
+    # recipe and model layers' permitted edits.
+    own = tuple(
+        path
+        for path in (config, model, adapter, data, measure, campaign)
+        if path is not None
+    )
     return Identity(
         source_root=str(root),
         source_revision=_git_revision(root),
-        source_digest=_source_digest(root),
+        source_digest=_source_digest(root, own),
         config_path=str(config),
         config_digest=file_digest(config),
         package_version=__version__,
@@ -87,16 +102,35 @@ def _git_revision(root: Path) -> str:
     return revision
 
 
-def _source_digest(root: Path) -> str:
-    tree = _git_output(root, ["rev-parse", "HEAD^{tree}"])
-    dirty = _git_output(root, ["status", "--porcelain"])
-    if tree is not None:
-        checksum = hashlib.sha256()
-        checksum.update(tree.encode())
-        checksum.update(b"\0")
-        checksum.update((dirty or "").encode())
-        return checksum.hexdigest()
-    return directory_digest(root)
+def _source_digest(root: Path, own: tuple[Path, ...]) -> str:
+    """Digest HEAD's entries plus the contents of every file that differs."""
+
+    listed = _git_output(root, ["ls-tree", "-r", "-z", "HEAD"])
+    changed = _git_output(
+        root, ["diff", "-z", "--name-only", "--no-renames", "--relative", "HEAD"]
+    )
+    untracked = _git_output(root, ["ls-files", "-z", "--others", "--exclude-standard"])
+    if listed is None or changed is None or untracked is None:
+        return directory_digest(root, own)
+    checksum = hashlib.sha256()
+    for entry in listed.split("\0"):
+        meta, _, relative = entry.partition("\t")
+        if relative and not _skipped(root, relative, own):
+            blob = meta.rsplit(" ", 1)[-1]
+            checksum.update(f"{blob}\0{relative}\0".encode())
+    for relative in sorted(set(f"{changed}\0{untracked}".split("\0"))):
+        if not relative or _skipped(root, relative, own):
+            continue
+        path = root / relative
+        content = file_digest(path) if path.is_file() else "missing"
+        checksum.update(f"{relative}\0{content}\0".encode())
+    return checksum.hexdigest()
+
+
+def _skipped(root: Path, relative: str, own: tuple[Path, ...]) -> bool:
+    if any(part in SKIP_NAMES for part in Path(relative).parts):
+        return True
+    return is_own(root / relative, own)
 
 
 def _git_output(root: Path, args: list[str]) -> str | None:
