@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import random
 
 import pytest
@@ -28,6 +29,7 @@ from recipe_lab.rsi.models import (
     Finding,
     IntentSpec,
     InventorySnapshot,
+    Redlines,
     ResolvedGoal,
     Version,
 )
@@ -305,6 +307,51 @@ def test_never_change_allows_changes_that_leave_the_locked_path_intact():
         assert CandidateValidator().validate(
             _cand(doc, base), _redline_intent(), parent=base
         ) == (True, "")
+
+
+@pytest.mark.parametrize(
+    "lock",
+    [
+        "recipes[name=rsi].decisions[*]",
+        "recipes[name=rsi].decisions[*].modelRefs",
+        "recipes[name=rsi].decisions[name=*]",
+        "recipes.*.decisions",
+        "recipes[name=rsi].dec*",
+        "recipes.**",
+        "recipes[name=rsi].decisions[name=privacy_route",
+        "recipes[name=rsi].decisions]",
+        "recipes[name=rsi].decisions[name=]",
+        "recipes[name=rsi].",
+        " recipes",
+        "*",
+        "",
+        None,
+    ],
+)
+def test_never_change_rejects_a_lock_that_protects_nothing(lock):
+    with pytest.raises(ValueError, match="never_change"):
+        _redline_intent(lock)
+    with pytest.raises(ValueError, match="never_change"):
+        Redlines(never_change=[lock])
+
+
+def test_never_change_must_be_a_list():
+    with pytest.raises(ValueError, match="never_change must be a list"):
+        IntentSpec.from_mapping({"spec": {"redlines": {"never_change": "recipes"}}})
+    for empty in ({}, {"never_change": None}, {"never_change": []}):
+        assert Redlines.from_mapping(empty).never_change == []
+
+
+@pytest.mark.parametrize("name", ["gpt-4.1/mini", "a=b", "glob*route"])
+@pytest.mark.parametrize("suffix", ["", ".*"])
+def test_never_change_accepts_special_characters_in_a_name(name, suffix):
+    base = _locked_doc()
+    _decs(base)[0]["name"] = name
+    deleted = copy.deepcopy(base)
+    del _decs(deleted)[0]
+    intent = _redline_intent(f"recipes[name=rsi].decisions[name={name}]{suffix}")
+    ok, why = CandidateValidator().validate(_cand(deleted, base), intent, parent=base)
+    assert not ok and "never_change path changed" in why
 
 
 def test_collect_candidates_validates_against_the_parent_document():
