@@ -30,6 +30,7 @@ import {
   MIN_PASSWORD_LENGTH,
   ROUTE_PRELOAD_GRACE_MS,
   fetchBootstrapOpen,
+  fetchBootstrapOpenWithin,
   formatServerMessage,
   onPageReturn,
   resolvePostAuthTarget,
@@ -332,7 +333,7 @@ const LoginPage: React.FC = () => {
         const message = await response.text()
         // 409 means another window created the first admin. Other refusals (for
         // example 403 after setup was activated) also close the form, so recheck.
-        if (response.status === 409 || (await fetchBootstrapOpen()) === false) {
+        if (response.status === 409 || (await fetchBootstrapOpenWithin(3000)) === false) {
           setBootstrapStatus('disabled')
           setBootstrapStepIndex(0)
           setLoginEmail(bootstrapForm.email.trim())

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
   fetchBootstrapOpen,
+  fetchBootstrapOpenWithin,
   onPageReturn,
   formatServerMessage,
   resolvePostAuthTarget,
@@ -85,6 +86,10 @@ describe('first-admin form freshness', () => {
     expect(await fetchBootstrapOpen(open as unknown as typeof fetch)).toBe(true)
     expect(open).toHaveBeenCalledWith('/api/auth/bootstrap/can-register', { method: 'GET' })
     expect(await fetchBootstrapOpen(closed as unknown as typeof fetch)).toBe(false)
+    for (const malformed of [{}, { canRegister: "false" }, null]) {
+      const invalid = vi.fn(async () => jsonResponse(malformed))
+      expect(await fetchBootstrapOpen(invalid as unknown as typeof fetch)).toBeNull()
+    }
   })
 
   it('returns unknown on server or network errors so a stale check cannot hide the form', async () => {
@@ -95,6 +100,16 @@ describe('first-admin form freshness', () => {
 
     expect(await fetchBootstrapOpen(serverError as unknown as typeof fetch)).toBeNull()
     expect(await fetchBootstrapOpen(networkError as unknown as typeof fetch)).toBeNull()
+  })
+
+  it('returns unknown when bootstrap recheck stalls', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)))
+    const pending = fetchBootstrapOpenWithin(3000)
+    await vi.advanceTimersByTimeAsync(3000)
+    await expect(pending).resolves.toBeNull()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   it('rechecks when the window regains focus or the tab becomes visible again', () => {
@@ -123,7 +138,7 @@ describe('first-admin form freshness', () => {
 
     expect(source).toContain('onPageReturn(recheck)')
     expect(source).toContain('if (!active || open !== false || pendingRef.current) return')
-    expect(source).toContain('response.status === 409 || (await fetchBootstrapOpen()) === false')
+    expect(source).toContain('response.status === 409 || (await fetchBootstrapOpenWithin(3000)) === false')
     expect(source.match(/BOOTSTRAP_CLOSED_MESSAGE/g)?.length).toBeGreaterThanOrEqual(3)
   })
 })

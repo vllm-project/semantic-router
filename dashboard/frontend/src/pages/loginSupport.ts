@@ -90,7 +90,7 @@ export async function fetchBootstrapOpen(fetchImpl: typeof fetch = fetch): Promi
     const response = await fetchImpl('/api/auth/bootstrap/can-register', { method: 'GET' })
     if (!response.ok) return null
     const payload = (await response.json()) as { canRegister?: unknown } | null
-    return payload?.canRegister === true
+    return typeof payload?.canRegister === "boolean" ? payload.canRegister : null
   } catch {
     return null
   }
@@ -114,4 +114,16 @@ export function onPageReturn(
     win.removeEventListener('focus', onReturn)
     doc.removeEventListener('visibilitychange', onVisibility)
   }
+}
+
+
+/** Treat a stalled bootstrap status request as unknown so the original error remains retryable. */
+export async function fetchBootstrapOpenWithin(ms: number): Promise<boolean | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms)
+    void fetchBootstrapOpen().then((open) => {
+      clearTimeout(timer)
+      resolve(open)
+    })
+  })
 }
