@@ -2,7 +2,7 @@
 title: vLLM engine
 sidebar_label: vLLM engine
 sidebar_position: 7
-description: Run a Decision 2.0 backbone through vLLM's pooling runner on a CUDA GPU.
+description: Run a Decision 2.0 backbone through vLLM's pooling runner on a CUDA or ROCm gfx942 GPU.
 ---
 
 # vLLM engine
@@ -15,12 +15,16 @@ by name.
 
 ## When to use it
 
-Choose it for a busy CUDA deployment whose requests carry few questions each.
-At 16 and 64 concurrent requests it answered 1.1 to 2.9 times as many
-requests per second as `native` on Decision 2.0. Keep `native` for one
-request at a time, for requests with many questions (`native` shares their
-context), and where answers must match `native` exactly: the vllm engine
-changes 1 to 5 of 400 choices.
+Choose it for a busy GPU deployment whose requests carry few questions each. On
+one NVIDIA H200, with one question per request and 16 or 64 concurrent clients,
+it answered 1.1 to 2.9 times as many requests per second as `native` on
+Decision 2.0. Its throughput on ROCm has no record yet.
+
+Keep `native` for one request at a time, for requests with many questions
+(`native` shares their context), and where answers must match `native` exactly.
+On a 400-question MMLU-Pro panel the vllm engine changed 1 to 5 choices per
+model, and the probabilities differ even where the choice agrees. Batch
+invariance was not measured.
 
 ## Supported models
 
@@ -31,7 +35,11 @@ changes 1 to 5 of 400 choices.
 
 [Vega-27B](../supported-models/decision-2/vega-27b.md) has the same backbone
 type but no record yet. The engine refuses every other model at load: encoders,
-image towers, adapters, LoRA, quantized checkpoints and devices other than CUDA.
+image towers, adapters, LoRA and quantized checkpoints.
+
+It runs on one CUDA GPU or one ROCm gfx942 GPU (AMD Instinct MI300X, MI325X) and
+refuses other devices. On ROCm, Kai-0.6B and Eos-0.8B were checked on one MI300X,
+where each matched its three golden answers.
 
 ## Install and serve
 
@@ -42,6 +50,12 @@ pip install "./src/model-runtime[vllm]"
 vllm-srun serve vllm-sr/Decision-2.0-Kai-0.6B --engine vllm --device cuda:0 --port 8100
 ```
 
+On ROCm gfx942, first install the ROCm build of vLLM and its matching PyTorch
+build in that environment, because the extra alone installs vLLM's default CUDA
+build. Then install the extra and serve with `--device rocm:0`. The MI300X check
+used vLLM 0.35.0+rocm101 and PyTorch 2.13.0+rocm10.1.0. Eos-0.8B also needs FLA
+0.5.2 for its recorded kernel choices.
+
 - **Memory:** the engine reserves half of the GPU's memory for the weights and
   vLLM's cache.
 - **First start:** vLLM compiles the backbone and caches the result per GPU
@@ -51,7 +65,7 @@ vllm-srun serve vllm-sr/Decision-2.0-Kai-0.6B --engine vllm --device cuda:0 --po
 
 ## Records
 
-- [Answers against native](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-parity.md): 1 to 5 of
-  400 choices change, and a rerun is identical.
-- [Speed against native](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-performance.md): one
-  request, many questions per request, and 1 to 64 concurrent clients.
+- [Answers against native](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-parity.md): on one
+  H200, 1 to 5 of 400 MMLU-Pro choices change, and a rerun is identical.
+- [Speed against native](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-performance.md): on
+  one H200, one request, many questions per request, and 1 to 64 concurrent clients.

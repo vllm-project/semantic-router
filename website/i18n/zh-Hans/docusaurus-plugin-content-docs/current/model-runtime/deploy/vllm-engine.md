@@ -2,7 +2,7 @@
 title: vLLM 引擎
 sidebar_label: vLLM 引擎
 sidebar_position: 7
-description: 在 CUDA GPU 上通过 vLLM 的 pooling runner 运行 Decision 2.0 骨干网络。
+description: 在 CUDA 或 ROCm gfx942 GPU 上通过 vLLM 的 pooling runner 运行 Decision 2.0 骨干网络。
 translation:
   source_commit: "c0f9cd78f2b98a755d35aed97d2bb61c5aa4eadf"
   source_file: "docs/model-runtime/deploy/vllm-engine.md"
@@ -19,10 +19,13 @@ Decision 2.0 模型的解码器骨干网络。族的读出仍由运行时自己�
 
 ## 何时使用 {#when-to-use-it}
 
-繁忙的 CUDA 部署、每个请求的问题较少时，选择它。在 Decision 2.0 上，16 和 64 个并发请求时，
-它每秒回答的请求数是 `native` 的 1.1 到 2.9 倍。一次只处理一个请求、请求包含很多问题
-（`native` 会共享它们的上下文），或答案必须与 `native` 完全一致时，请继续使用 `native`：
-vllm 引擎会改变 400 个选择中的 1 到 5 个。
+繁忙的 GPU 部署、每个请求的问题较少时，选择它。在一块 NVIDIA H200 上，每个请求一个问题、
+16 或 64 个并发客户端时，它在 Decision 2.0 上每秒回答的请求数是 `native` 的 1.1 到 2.9 倍。
+它在 ROCm 上的吞吐量还没有记录。
+
+一次只处理一个请求、请求包含很多问题（`native` 会共享它们的上下文），或答案必须与 `native`
+完全一致时，请继续使用 `native`。在 400 个问题的 MMLU-Pro 评测面板上，vllm 引擎让每个模型的
+1 到 5 个选择发生改变；即使选择一致，概率也会不同。批次不变性没有测量。
 
 ## 支持的模型 {#supported-models}
 
@@ -32,8 +35,10 @@ vllm 引擎会改变 400 个选择中的 1 到 5 个。
 | [Eos-0.8B](../supported-models/decision-2/eos-0-8b)、[Sol-2B](../supported-models/decision-2/sol-2b)、[Nox-4B](../supported-models/decision-2/nox-4b)、[Lux-9B](../supported-models/decision-2/lux-9b) | Qwen3.5 |
 
 [Vega-27B](../supported-models/decision-2/vega-27b) 的骨干网络类型相同，但还没有记录。
-其他模型在加载时都会被引擎拒绝：编码器、图像塔、适配器、LoRA、量化检查点，以及 CUDA
-以外的设备。
+其他模型在加载时都会被引擎拒绝：编码器、图像塔、适配器、LoRA 和量化检查点。
+
+它在一块 CUDA GPU 或一块 ROCm gfx942 GPU（AMD Instinct MI300X、MI325X）上运行，并拒绝其他
+设备。在 ROCm 上，Kai-0.6B 和 Eos-0.8B 在一块 MI300X 上检查过，各自的三个参考答案都一致。
 
 ## 安装与启动 {#install-and-serve}
 
@@ -44,6 +49,11 @@ pip install "./src/model-runtime[vllm]"
 vllm-srun serve vllm-sr/Decision-2.0-Kai-0.6B --engine vllm --device cuda:0 --port 8100
 ```
 
+在 ROCm gfx942 上，请先在该环境中安装 ROCm 版 vLLM 以及与它匹配的 PyTorch 构建，因为只安装
+extra 会装上 vLLM 默认的 CUDA 构建。然后安装 extra，并用 `--device rocm:0` 启动。MI300X 上的
+检查使用 vLLM 0.35.0+rocm101 和 PyTorch 2.13.0+rocm10.1.0。Eos-0.8B 还需要 FLA 0.5.2，才能
+使用它记录的内核选择。
+
 - **显存：** 引擎为权重和 vLLM 的缓存预留 GPU 一半的显存。
 - **首次启动：** vLLM 会编译骨干网络，并按 GPU 把结果缓存在 `VLLM_CACHE_ROOT`
   （默认 `~/.cache/vllm`）下；之后的启动会复用它。
@@ -51,7 +61,7 @@ vllm-srun serve vllm-sr/Decision-2.0-Kai-0.6B --engine vllm --device cuda:0 --po
 
 ## 记录 {#records}
 
-- [与 native 的答案对比](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-parity.md)：400 个选择中有 1 到 5 个改变，
-  重跑结果完全相同。
-- [与 native 的速度对比](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-performance.md)：单个请求、
-  每个请求多个问题，以及 1 到 64 个并发客户端。
+- [与 native 的答案对比](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-parity.md)：在一块 H200 上，
+  400 个 MMLU-Pro 选择中有 1 到 5 个改变，重跑结果完全相同。
+- [与 native 的速度对比](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-performance.md)：在一块 H200 上，
+  单个请求、每个请求多个问题，以及 1 到 64 个并发客户端。
