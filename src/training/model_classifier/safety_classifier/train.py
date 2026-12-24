@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..training_args_compat import create_training_arguments
 from .config import (
     DEFAULT_CONTRACT_PATH,
     contract_sha256,
@@ -375,9 +376,12 @@ def _build_training_arguments(
     training = contract["training"]
     epochs = args.num_train_epochs or float(training["epochs"])
     learning_rate = args.learning_rate or float(training["learning_rate"])
-    return runtime.stack["TrainingArguments"](
+    # _prepare_output_root already enforces --overwrite-output-dir. Transformers
+    # 5 removed that field and save_safetensors; safetensors is the default in
+    # both major versions.
+    return create_training_arguments(
+        runtime.stack["TrainingArguments"],
         output_dir=str(runtime.output_root / "checkpoints"),
-        overwrite_output_dir=args.overwrite_output_dir,
         num_train_epochs=epochs,
         max_steps=args.max_steps,
         per_device_train_batch_size=runtime.per_device_batch,
@@ -405,7 +409,6 @@ def _build_training_arguments(
         ddp_find_unused_parameters=False if runtime.world_size > 1 else None,
         report_to=[],
         run_name=f"{contract['workflow_name']}-{args.task}",
-        save_safetensors=True,
     )
 
 

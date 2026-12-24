@@ -265,5 +265,71 @@ class TrainingBehaviorTest(unittest.TestCase):
                 )
 
 
+class RealTrainingArgumentsTest(unittest.TestCase):
+    """Build the trainer arguments with the installed Transformers release."""
+
+    def _runtime(self, output_root: Path) -> SimpleNamespace:
+        try:
+            stack = train._load_training_stack()
+        except RuntimeError as error:
+            self.skipTest(f"Optional training dependencies: {error.__cause__}")
+        return SimpleNamespace(
+            stack=stack,
+            torch=stack["torch"],
+            world_size=1,
+            per_device_batch=2,
+            gradient_accumulation=1,
+            use_bf16=False,
+            output_root=output_root,
+        )
+
+    def test_warmup_and_checkpoint_directory_survive_construction(self) -> None:
+        contract = load_contract()
+        task = task_contract(contract, "level1")
+        ratio = float(contract["training"]["warmup_ratio"])
+        args = SimpleNamespace(
+            task="level1",
+            max_steps=1,
+            num_train_epochs=None,
+            learning_rate=None,
+            dataloader_num_workers=0,
+            overwrite_output_dir=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = self._runtime(Path(tmp))
+            arguments = train._build_training_arguments(contract, task, args, runtime)
+            self.assertEqual(arguments.output_dir, str(Path(tmp) / "checkpoints"))
+            if hasattr(arguments, "warmup_ratio"):
+                self.assertEqual(arguments.warmup_ratio, ratio)
+            else:
+                self.assertEqual(arguments.warmup_steps, ratio)
+            self.assertEqual(getattr(arguments, "save_safetensors", True), True)
+            self.assertEqual(arguments.metric_for_best_model, task["selection_metric"])
+
+    def test_output_root_requires_overwrite_or_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "run"
+            root.mkdir()
+            (root / "stale.txt").write_text("x", encoding="utf-8")
+            base = {"output_dir": str(root), "resume_from_checkpoint": None}
+            with self.assertRaises(FileExistsError):
+                train._prepare_output_root(
+                    SimpleNamespace(overwrite_output_dir=False, **base)
+                )
+            self.assertEqual(
+                train._prepare_output_root(
+                    SimpleNamespace(overwrite_output_dir=True, **base)
+                ),
+                root.resolve(),
+            )
+            resumed = dict(base, resume_from_checkpoint=str(root / "checkpoint-1"))
+            self.assertEqual(
+                train._prepare_output_root(
+                    SimpleNamespace(overwrite_output_dir=False, **resumed)
+                ),
+                root.resolve(),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
