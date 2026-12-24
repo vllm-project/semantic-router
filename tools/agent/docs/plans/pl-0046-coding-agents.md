@@ -46,11 +46,11 @@ agent.
 - [x] `PROP-02` Add the proposal to the index and the website sidebar.
 - [x] `PROP-03` Add execution plan PL-0046.
 - [ ] `PROP-04` Maintainer review of the order and the open questions.
-- [ ] `STEP-1` Harness compatibility: agent identity in protection,
+- [x] `STEP-1` Harness compatibility: agent identity in protection,
   `thinking.display: updates`, the opt-in `tool_result.is_error` loss,
   mid-conversation system messages, vLLM Messages backends, budgetless
   reasoning on Messages backends.
-- [ ] `STEP-2` Coding-agent sections in the agent harness guide.
+- [x] `STEP-2` Coding-agent sections in the agent harness guide.
 - [ ] `STEP-3` Run-level outcomes and the offline model-choice report in recipe
   learning.
 - [ ] `STEP-4` Evaluation lanes 1 to 3, and lane 4 for agent trajectories under
@@ -63,8 +63,8 @@ agent.
 
 ## Next Action
 
-Open the Epic children with their PRs, starting with harness compatibility.
-Steps 6 and 7 wait for the evaluation lanes.
+Steps 1 and 2 are done. Land the model-choice report (#5370) for step 3 and the
+KV mapper evaluation (#4526) for step 4. Step 6 waits for the evaluation lanes.
 
 ## Operating Rules
 

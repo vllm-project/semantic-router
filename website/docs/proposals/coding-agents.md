@@ -11,7 +11,7 @@ status: Proposal
 
 Coding agents such as Claude Code, Codex CLI, OpenCode and mini-SWE-agent send the longest sessions a Router sees. A run resends its whole conversation on every call, reuses almost all of its prompt, delegates parts of the task to subagents, and is judged by one outcome at the end: the tests pass or they do not. Teams that want these agents on a chosen set of models, often self-hosted, need one place to decide which models agents may use, to keep a run coherent and cached, and to choose models from their own outcomes.
 
-Today a Claude Code session through the Router does not survive contact with an OpenAI-format backend. In ten Terminal-Bench 2.0 runs of Claude Code 2.1.304 through a Router built from main to vLLM Chat Completions backends, eight ended with "API Error: 400 translation would lose tool_result.is_error" at the first shell command that exited nonzero, and a backend serving Qwen3.5 or later refused the first answered call with "System message must be at the beginning." The client protocol fixes that already landed for Claude Code and Codex CLI (#4189, #4215, #4141, #4227, #4234) show the same pattern: each harness release finds a field the Router does not yet carry.
+Before the changes of step 1 below, a Claude Code session through the Router did not survive contact with an OpenAI-format backend. In ten Terminal-Bench 2.0 runs of Claude Code 2.1.304 through a Router built from main to vLLM Chat Completions backends, eight ended with "API Error: 400 translation would lose tool_result.is_error" at the first shell command that exited nonzero, and a backend serving Qwen3.5 or later refused the first answered call with "System message must be at the beginning." Step 1 has merged since, so a session now completes with the losses that the [recommended configuration](#recommended-configuration) accepts. The earlier client protocol fixes for Claude Code and Codex CLI (#4189, #4215, #4141, #4227, #4234) show the same pattern: each harness release finds a field the Router does not yet carry.
 
 This proposal states what is worth building for coding agents, in which order, and how each step is evaluated. It keeps the boundary set by [Agent-Aware Router Contracts](./agent-based-routing): the Router selects a logical model and never orchestrates the agent.
 
@@ -59,7 +59,7 @@ Sources, chosen for provenance. Production session traces: SemiAnalysis cc-trace
 
 | Finding | Measurement | Source | Issue |
 | --- | --- | --- | --- |
-| Claude Code breaks on OpenAI-format backends | 8 of 10 Terminal-Bench 2.0 runs ended in a Router 400 at the first failing command | Live runs, ours | #5350, #5360 |
+| Claude Code broke on OpenAI-format backends | 8 of 10 Terminal-Bench 2.0 runs ended in a Router 400 at the first failing command | Live runs, ours | #5350, #5360 |
 | With the compatibility changes it runs clean | No refusal across 274 requests with mid-conversation system messages and 189 with a failed tool result | Live runs, ours | #5349 to #5353 |
 | Text-protocol agents switch models mid-run | 62 switches in 30 mini-SWE-agent runs under conversation scope, none under session scope | Router replay | #5355, #5361 |
 | A main agent's prompt is almost all cached | 98.0% of prompt tokens are a prefix of the same session's earlier calls | SemiAnalysis traces | #5357 |
@@ -73,9 +73,11 @@ Sources, chosen for provenance. Production session traces: SemiAnalysis cc-trace
 | Escalating a finished attempt pays in a narrow band | $0.10 and $0.16 of utility per task, with 95% intervals that include zero | Terminal-Bench 2.0, 87 tasks | #5374 |
 | Cheaper subagents are untested | 0 of 30 live runs called the subagent tool | Live runs, ours | #5362 |
 
-### What the Router does with agent traffic on main
+### What the Router did with agent traffic before step 1
 
-| Area | What happens on main | Change |
+This table is the state in October 2026, on main before the step 1 changes. They have all merged: main accepts `updates`, takes a vLLM server as a Messages backend and sends budgetless reasoning, and an operator can accept the failed-tool-result and system-message losses by name.
+
+| Area | What happened | Change |
 | --- | --- | --- |
 | Run stability | Tool-call agents are held on their first model for the whole run (343 of 388 replayed requests). Text-protocol agents that send command output as user messages are not recognized as tool loops: under `scope: conversation` the Router switched models mid-run 62 times in 30 replayed mini-SWE-agent runs when a signal on the latest output changed the decision, `min_turns_before_switch` did not stop it, and `scope: session` held every run on one model. Replaying 30 Terminal-Bench 2.0 runs the same way, 15 switched mid-run under conversation scope and none under session scope. | Recommend `scope: session` (#5355) |
 | Subagents | Claude Code sends `x-claude-code-session-id` on every request, with the same value for the main agent and its subagents, and `x-claude-code-agent-id` only on subagent requests. Protection keyed on the session held both subagents of a run on the parent's model when their decision chose another, and protection keyed on `x-session-id`, which Claude Code never sends, held nothing. | Agent identity in protection (#5348) |
@@ -112,19 +114,19 @@ Whether a subagent on a cheaper model keeps a run's success is not in any public
 ### Control
 
 - **One model per agent run, and per subagent run.** Recommend `scope: session` for coding-agent entrypoints, so text-protocol agents are held like tool-call agents. Add an optional agent identity header to protection (`x-claude-code-agent-id` for Claude Code), so each subagent run is held on the model chosen for its first request instead of on its parent's. Protection reads its headers as the client sends them, and the agent id joins the key behind the session id, so a forged agent id can at most move a request to another entry of the same session and never changes which models are eligible. It therefore needs no trusted gateway, unlike the delegated-role facts of #3379 that narrow candidates. Sticky tool and KV state, which need a trusted session, keep ignoring `x-claude-code-session-id` as they do now. A policy switch, such as a refusal fallback, stays visible in the run's records. When a switch inside a session pays is #4080's question, and until it shows one for coding agents the recommended configuration holds the run.
-- **Accept what harnesses send.** Accept `thinking.display: updates` and pass it to Messages backends. Let operators accept the `tool_result.is_error` loss toward Chat and Responses backends by name, with a protocol warning, while every other loss keeps failing closed. Send mid-conversation system messages to Chat and Responses backends as user text in the same place, so no template refuses them and no notice moves away from the turn it describes. Let a vLLM server be declared as a Messages backend, and send a budgetless enabled reasoning mode to Messages backends as adaptive thinking at the selected effort. Keep rejecting `tools.defer_loading`, which needs the backend's tool search, and document that the harness retries without it.
+- **Accept what harnesses send.** Accept `thinking.display: updates` and pass it to Messages backends. Let operators accept the `tool_result.is_error` loss toward Chat and Responses backends by name, with a protocol warning, while every other loss keeps failing closed. Send mid-conversation system messages to Chat and Responses backends as user text in the same place, so no template refuses them and no notice moves away from the turn it describes. Let a vLLM server be declared as a Messages backend, and send a budgetless enabled reasoning mode to Messages backends as adaptive thinking at the selected effort. Let operators accept the `tools.defer_loading` loss by name as well, since only a backend with tool search can honor it and Claude Code marks tools with it on the first calls of every session.
 - **Resolve the harness's model names.** Harnesses name models for subagents and fallbacks (`sonnet`, `haiku`, `opus`, versioned ids). The [agent harness guide](../installation/agent-harness) lists every name the harness can send in an entrypoint's `model_names`, or points the harness's model settings at an entrypoint, so a delegation does not fail on an unknown model.
 - **Scan what agents send.** PII and jailbreak signals already cover prompts, and #3624 covers tool results. Add credential and private-key detection for prompts and tool results, evaluated on real leaked-secret corpora before it is claimed.
 - **Audit without content.** Keep replay content-minimized, and record per run the model or models used, cost, scan results, and the outcome when the harness reports one.
 
 ### Recommended configuration
 
-For Claude Code against OpenAI-format backends, with the fields that #5363 and #5365 added for #5348 and #5350:
+For Claude Code against OpenAI-format backends, with the losses the [agent harness guide](../installation/agent-harness-router#settings-each-harness-needs) lists. Protection reads Claude Code's session and agent ids with no identity headers configured:
 
 ```yaml
 global:
   router:
-    allow_lossy_translation: [tool_result.is_error] # since #5365
+    allow_lossy_translation: [tools.defer_loading, tool_result.is_error, "messages[].role", content.file]
     learning:
       enabled: true
       adaptation:
@@ -132,10 +134,6 @@ global:
       protection:
         enabled: true
         scope: session
-        identity:
-          headers:
-            session: x-claude-code-session-id
-            agent: x-claude-code-agent-id # since #5363
 
 entrypoints:
   - model_names: [team/coding-agents]
@@ -187,22 +185,22 @@ Each lane is reproducible from the repository on licensed data.
 
 ## Delivery
 
-| Step | Work | Changes | Issue | PR |
-| --- | --- | --- | --- | --- |
-| 1 | Agent identity in protection | `identity.headers.agent` through the config, loader, schema, CLI, Dashboard, reference config, docs and Replay diagnostics | #5348 | #5363 |
-| 1 | `thinking.display: updates` | Messages validation and the Anthropic backend projection | #5349 | #5364 |
-| 1 | Opt-in `tool_result.is_error` loss | `global.router.allow_lossy_translation` through the config, schema, Dashboard and codec, with an E2E case | #5350 | #5365 |
-| 1 | Mid-conversation system messages | Anthropic backend projection for Chat and Responses targets | #5351 | #5366 |
-| 1 | vLLM Messages backends | The vllm provider catalog entry | #5352 | #5367 |
-| 1 | Budgetless reasoning on Messages backends | Reasoning request mutation and selection capabilities | #5353 | #5368 |
-| 2 | Coding-agent sections in the [agent harness guide](../installation/agent-harness): session scope and the harness's session header, harness model ids in `model_names`, cache affinity on session identity, replica placement by prefix and load, CPU KV tier, cache-losing events | `website/docs/installation/agent-harness.md` | #5355 | #5369 |
-| 3 | Run-level outcomes and the offline model-choice report in recipe learning | `vllm-sr optimize recipe-learning --value-per-success` and its docs | #5354 | #5370 |
-| 4 | Evaluation lanes 1 to 3 | `src/training/model_selection/policy_eval`, `bench/agent_run_replay`, `bench/coding_agent_live` | #5359, #5361, #5360 | #5373, #5377, #5376 |
-| 4 | Lane 4 for agent trajectories | `bench/agent_kv_tier` and the KV mapper evaluation | #5358, #2976 | #5372 |
-| 5 | Live subagent experiment with a main agent that delegates | Lane 3 runs | #5362 | |
-| 6 | Escalation contract and a reference harness wrapper, behind the evaluation gate | System One question set and the wrapper | Later | |
-| 7 | Credential and private-key scanning, with its evaluation | Prompt and tool-result signals | Later | |
-| 8 | Router Learning cost evidence for #3412 | Replay evidence | #5356 | |
+| Step | Work | Changes | Issue | PR | Status |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Agent identity in protection | `identity.headers.agent` through the config, loader, schema, CLI, Dashboard, reference config, docs and Replay diagnostics | #5348 | #5363 | Merged |
+| 1 | `thinking.display: updates` | Messages validation and the Anthropic backend projection | #5349 | #5364 | Merged |
+| 1 | Opt-in `tool_result.is_error` loss | `global.router.allow_lossy_translation` through the config, schema, Dashboard and codec, with an E2E case | #5350 | #5365 | Merged |
+| 1 | Mid-conversation system messages | Anthropic backend projection for Chat and Responses targets | #5351 | #5366 | Merged |
+| 1 | vLLM Messages backends | The vllm provider catalog entry | #5352 | #5367 | Merged |
+| 1 | Budgetless reasoning on Messages backends | Reasoning request mutation and selection capabilities | #5353 | #5368 | Merged |
+| 2 | Coding-agent sections in the [agent harness guide](../installation/agent-harness): session scope and the harness's session header, harness model ids in `model_names`, cache affinity on session identity, replica placement by prefix and load, CPU KV tier, cache-losing events | `website/docs/installation/agent-harness.md` | #5355 | #5369 | Merged |
+| 3 | Run-level outcomes and the offline model-choice report in recipe learning | `vllm-sr optimize recipe-learning --value-per-success` and its docs | #5354 | #5370 | In review |
+| 4 | Evaluation lanes 1 to 3 | `src/training/model_selection/policy_eval`, `bench/agent_run_replay`, `bench/coding_agent_live` | #5359, #5361, #5360 | #5373, #5377, #5376 | Merged |
+| 4 | Lane 4 for agent trajectories | `bench/agent_kv_tier` and the KV mapper evaluation | #5358, #2976 | #5372 | Merged; the KV mapper evaluation (#4526) is in review |
+| 5 | Live subagent experiment with a main agent that delegates | Lane 3 runs | #5362 | | Open |
+| 6 | Escalation contract and a reference harness wrapper, behind the evaluation gate | System One question set and the wrapper | Later | | Open |
+| 7 | Credential and private-key scanning, with its evaluation | Prompt and tool-result signals | Later | | Open |
+| 8 | Router Learning cost evidence for #3412 | Replay evidence | #5356 | | Open |
 
 The research behind the evidence is #5357 with #5371, #5358 with #5372, and #5374 with #5375.
 
