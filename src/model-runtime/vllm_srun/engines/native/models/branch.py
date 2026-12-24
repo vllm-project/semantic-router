@@ -1070,12 +1070,13 @@ def branch_gated_delta(
     conv = kernels("causal_conv1d")
 
     def run_conv(value: torch.Tensor) -> torch.Tensor:
-        return conv(
+        out: torch.Tensor = conv(
             value,
             m.conv1d.weight.squeeze(1),
             m.conv1d.bias,
             activation=m.activation,
         )
+        return out
 
     run_conv.channels_last = getattr(conv, "channels_last", False)  # type: ignore[attr-defined]
     mixed = branches.convolved(mixed, window, run_conv)

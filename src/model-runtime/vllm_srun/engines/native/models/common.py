@@ -170,10 +170,10 @@ class GatedMLP(nn.Module):
             if activated is None:
                 gate, up = packed.split(packed.shape[-1] // 2, dim=-1)
                 activated = F.silu(gate) * up
-            out: torch.Tensor = self.down_proj(activated)
-            return out
-        gate, up = project(x, self.gate_proj, self.up_proj)
-        out = self.down_proj(F.silu(gate) * up)
+        else:
+            gate, up = project(x, self.gate_proj, self.up_proj)
+            activated = F.silu(gate) * up
+        out: torch.Tensor = self.down_proj(activated)
         return out
 
 
