@@ -7,13 +7,13 @@ import { LevelBadge } from "@/components/support";
 import { HardwarePicker } from "@/components/HardwarePicker";
 import { RecipeDiagram } from "@/components/RecipeDiagram";
 import { Logo } from "@/components/Logo";
-import { hardwareState } from "@/lib/hardware";
+import { hardwareState, isHardwareSupported, platformLabel } from "@/lib/hardware";
 import { modelLogo, modelTitle, providerLogo } from "@/lib/logos";
 import {
-  SITE_URL, configFile, decisionModelFor, fitNote, harnessVerified, memoryFit, recipePath, recipeQuery,
+  SITE_URL, configFile, eligibleDecisionModels, fitNote, harnessVerified, recipePath, recipeQuery,
   routerSteps, vllmRecipeUrl,
 } from "@/lib/router";
-import { readQuery, routerSelection } from "@/lib/selection";
+import { readQuery, routerSelection, updateRouterSelection } from "@/lib/selection";
 
 const QUERY_KEYS = ["style", "decision_model", "hardware", "harness"];
 
@@ -30,27 +30,39 @@ function styleMarks(data, packId) {
   return marks.slice(0, 4);
 }
 
+function sentence(text) {
+  return text && !text.endsWith(".") ? `${text}.` : text;
+}
+
+function excludedModelsNote(models, hw, hardware) {
+  if (!hw) return null;
+  const excluded = models
+    .filter((m) => !isHardwareSupported(m, hw, hardware))
+    .map((m) => hardwareState(m, hw, hardware));
+  if (!excluded.length) return null;
+  const noBuild = excluded.filter((s) => s.kind === "build").length;
+  const tooBig = excluded.filter((s) => s.kind === "memory").length;
+  const parts = [];
+  if (noBuild) parts.push(`${noBuild} more ${noBuild === 1 ? "has" : "have"} no build for ${platformLabel(hw)}`);
+  if (tooBig) parts.push(`${tooBig} more ${tooBig === 1 ? "needs" : "need"} more memory than one ${hw.displayName} GPU has`);
+  return parts.length ? `${parts.join("; ")}.` : null;
+}
+
 export function RouterBuilder({ data, initial }) {
   const [sel, setSel] = useState(initial);
-  const [switched, setSwitched] = useState(null);
   useEffect(() => {
     const opened = routerSelection(data, readQuery(QUERY_KEYS));
     setSel(opened);
-    // A link with a style's old id: the address becomes the link with its new one.
-    if (opened.styleRenamedFrom) window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, opened)}`);
+    // A link with a style's old id or an unsupported decision model: the address becomes the resolved link.
+    if (opened.styleRenamedFrom || opened.decisionModelSwitched) {
+      window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, opened)}`);
+    }
   }, [data]);
 
   // Commands always carry the production link; the CLI reads only its path and query.
   const result = useMemo(() => routerSteps(data, sel, SITE_URL), [data, sel]);
   const choose = (patch) => {
-    const next = { ...sel, ...patch };
-    if (patch.pack) delete next.styleRenamedFrom;
-    setSwitched(null);
-    // New hardware the decision model doesn't fit moves it to one that does, and says so.
-    if (patch.hw && !memoryFit(data.decisionModels[next.dm], data.hardware[patch.hw]).ok) {
-      setSwitched({ from: data.decisionModels[next.dm]?.title, note: fitNote(data.decisionModels[next.dm], data.hardware[patch.hw]) });
-      next.dm = decisionModelFor(data, patch.hw);
-    }
+    const next = updateRouterSelection(data, sel, patch);
     setSel(next);
     if (patch.target) return;
     window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, next)}`);
@@ -58,11 +70,13 @@ export function RouterBuilder({ data, initial }) {
 
   const dm = data.decisionModels[sel.dm];
   const hw = data.hardware[sel.hw];
-  const fit = memoryFit(dm, hw);
   const state = hardwareState(dm, hw, data.hardware);
-  // Every decision model that fits the chosen hardware, by family.
+  const compatible = isHardwareSupported(dm, hw, data.hardware);
+  // Every decision model supported on the chosen hardware, by family.
   const models = Object.values(data.decisionModels);
-  const fitting = models.filter((m) => memoryFit(m, hw).ok && hardwareState(m, hw, data.hardware).state !== "unsupported");
+  const fitting = eligibleDecisionModels(data, sel.hw);
+  const hiddenNote = fitting.length > 0 ? excludedModelsNote(models, hw, data.hardware) : null;
+  const switched = sel.decisionModelSwitched;
   const families = [...new Set(fitting.map((m) => m.family))].map((f) => ({ id: f, models: fitting.filter((m) => m.family === f) }));
   const harnessTiers = [
     { id: "command", label: "One command", ids: data.recipe.harnesses.filter((id) => data.harnesses[id]?.connect) },
@@ -115,9 +129,13 @@ export function RouterBuilder({ data, initial }) {
           label="Decision model"
           hint={
             <>
-              <span>{dm?.description}</span>
-              {fitNote(dm, hw) && <span className="block mt-1" aria-live="polite">{fitNote(dm, hw)}</span>}
-              {switched && <span className="block mt-1" aria-live="polite">Switched from {switched.from}: {switched.note}</span>}
+              {dm && <span>{dm.description}</span>}
+              {dm && fitNote(dm, hw) && <span className="block mt-1" aria-live="polite">{fitNote(dm, hw)}</span>}
+              {switched && (
+                <span className="block mt-1 text-foreground/85" aria-live="polite">
+                  {dm ? `Switched from ${switched.from}: ${sentence(switched.reason)}` : `${switched.from} doesn't run here: ${sentence(switched.reason)}`}
+                </span>
+              )}
             </>
           }
         >
@@ -134,11 +152,12 @@ export function RouterBuilder({ data, initial }) {
                 />
               </div>
             ))}
-            {fitting.length < models.length && (
-              <p className="text-[11px] text-muted-foreground">
-                {models.length - fitting.length} more need more memory than one {hw?.displayName} GPU has.
+            {fitting.length === 0 && (
+              <p className="text-[12px] text-muted-foreground" aria-live="polite">
+                No decision models in this recipe run on {hw?.displayName || "this hardware"}. Choose compatible hardware above.
               </p>
             )}
+            {hiddenNote && <p className="text-[11px] text-muted-foreground">{hiddenNote}</p>}
           </div>
         </ConfigRow>
         {harnessTiers.length > 0 && (
@@ -174,8 +193,14 @@ export function RouterBuilder({ data, initial }) {
           <span className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground inline-flex items-center gap-1.5 shrink-0 sm:w-32">
             <Link2 size={12} aria-hidden /> Link
           </span>
-          <code className="font-mono text-[12px] truncate min-w-0 flex-1" title={result.link}>{result.link}</code>
-          <CopyButton text={result.link} label="Copy link" className="shrink-0" />
+          {compatible ? (
+            <>
+              <code className="font-mono text-[12px] truncate min-w-0 flex-1" title={result.link}>{result.link}</code>
+              <CopyButton text={result.link} label="Copy link" className="shrink-0" />
+            </>
+          ) : (
+            <span className="text-[12px] text-muted-foreground">Choose compatible hardware and a decision model to generate a recipe link.</span>
+          )}
         </div>
       </section>
 
@@ -189,9 +214,15 @@ export function RouterBuilder({ data, initial }) {
             onChange={(target) => choose({ target })}
           />
         </div>
-        <ol className="space-y-4">
-          {steps.map((step, i) => <Step key={step.id} n={i + 1} step={step} data={data} sel={sel} dm={dm} hw={hw} state={state} />)}
-        </ol>
+        {compatible ? (
+          <ol className="space-y-4">
+            {steps.map((step, i) => <Step key={step.id} n={i + 1} step={step} data={data} sel={sel} dm={dm} hw={hw} state={state} />)}
+          </ol>
+        ) : (
+          <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 text-[13px] text-muted-foreground" aria-live="polite">
+            No decision model supports {hw?.displayName || "this hardware"}. Choose compatible hardware above before running this recipe.
+          </div>
+        )}
         <p className="mt-4 text-[12px] text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
           <a href={configFile(data.recipe.id)} download="config.yaml" className="inline-flex items-center gap-1 text-accent-text hover:underline">
             <Download size={12} aria-hidden /> config.yaml with this recipe&apos;s defaults

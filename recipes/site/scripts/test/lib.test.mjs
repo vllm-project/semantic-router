@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
+import { configFile, decisionModelFor, eligibleDecisionModels, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
 import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
-import { engineSelection, routerSelection } from "../../src/lib/selection.js";
+import { engineSelection, routerSelection, updateRouterSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
-import { hardwareState, unsupportedReasons } from "../../src/lib/hardware.js";
+import { hardwareState, isHardwareSupported, unsupportedReasons } from "../../src/lib/hardware.js";
 import { modeAnimation } from "../../src/lib/catalog.js";
 import { groupOf, ruleText } from "../../src/lib/rules.js";
 import { diagramModel, layoutDiagram, stepText } from "../../src/lib/diagram.js";
@@ -24,7 +24,7 @@ const data = {
   },
   decisionModels: {
     "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", platforms: { amd: "verified" }, serving: { amd: { validatedOn: ["mi300x"] } } },
-    "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", platforms: { cpu: "verified" }, serving: {} },
+    "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", platforms: { cpu: "verified" }, serving: { cpu: {} } },
   },
   hardware: { cpu: { id: "cpu", platform: "cpu" }, mi300x: { id: "mi300x", platform: "amd", perGpuGb: 192 } },
   harnesses: {
@@ -91,9 +91,9 @@ test("new hardware moves the selection to a decision model that fits it", () => 
   const sized = {
     ...data,
     decisionModels: {
-      "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", memoryGib: 72, platforms: { cpu: "verified", amd: "verified" } },
-      "vllm-sr/d3-mini": { id: "vllm-sr/d3-mini", slug: "d3-mini", memoryGib: 16, platforms: { cpu: "verified" } },
-      "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", memoryGib: 12, platforms: { cpu: "verified" } },
+      "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", memoryGib: 72, platforms: { cpu: "verified", amd: "verified" }, serving: { cpu: {}, amd: {} } },
+      "vllm-sr/d3-mini": { id: "vllm-sr/d3-mini", slug: "d3-mini", memoryGib: 16, platforms: { cpu: "verified" }, serving: { cpu: {} } },
+      "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", memoryGib: 12, platforms: { cpu: "verified" }, serving: { cpu: {} } },
     },
   };
   assert.equal(decisionModelFor(sized, "mi300x"), "vllm-sr/d3-turbo");
@@ -411,11 +411,87 @@ test("a page opens on the CPU default, and GPU hardware takes the GPU default", 
     ...data,
     recipe: { ...data.recipe, defaultDecisionModel: "vllm-sr/vela3.1-fast", decisionModelDefaults: { cpu: "vllm-sr/vela3.1-fast", gpu: "vllm-sr/d3-flash" } },
     decisionModels: {
-      "vllm-sr/vela3.1-fast": { id: "vllm-sr/vela3.1-fast", slug: "vela3.1-fast", memoryGib: 15, platforms: { cpu: "verified", amd: "verified" } },
-      "vllm-sr/d3-flash": { id: "vllm-sr/d3-flash", slug: "d3-flash", memoryGib: 32, platforms: { cpu: "verified", amd: "verified" }, serving: { amd: { validatedOn: ["mi300x"] } } },
+      "vllm-sr/vela3.1-fast": { id: "vllm-sr/vela3.1-fast", slug: "vela3.1-fast", memoryGib: 15, platforms: { cpu: "verified", amd: "verified" }, serving: { cpu: {}, amd: {} } },
+      "vllm-sr/d3-flash": { id: "vllm-sr/d3-flash", slug: "d3-flash", memoryGib: 32, platforms: { cpu: "verified", amd: "verified" }, serving: { cpu: {}, amd: { validatedOn: ["mi300x"] } } },
     },
   };
   assert.deepEqual([routerSelection(defaults, {}).hw, routerSelection(defaults, {}).dm], ["cpu", "vllm-sr/vela3.1-fast"]);
   assert.equal(decisionModelFor(defaults, "mi300x"), "vllm-sr/d3-flash");
   assert.equal(decisionModelFor(defaults, "cpu"), "vllm-sr/vela3.1-fast");
+});
+
+test("router links, hardware changes and picker share the same serving and memory eligibility rule", () => {
+  // Fixture with enough memory on H100 (30 GiB <= 80 GB) but no NVIDIA serving entry.
+  const fixture = {
+    ...data,
+    recipe: {
+      ...data.recipe,
+      defaultDecisionModel: "vllm-sr/amd-only",
+      decisionModelDefaults: { gpu: "vllm-sr/amd-only" },
+    },
+    hardware: {
+      mi300x: { id: "mi300x", platform: "amd", displayName: "MI300X", brand: "AMD", perGpuGb: 192 },
+      mi350x: { id: "mi350x", platform: "amd", displayName: "MI350X", brand: "AMD", perGpuGb: 288 },
+      h100: { id: "h100", platform: "nvidia", displayName: "H100", brand: "NVIDIA", perGpuGb: 80 },
+      rtx_4090: { id: "rtx_4090", platform: "nvidia", displayName: "RTX 4090", brand: "NVIDIA", perGpuGb: 24 },
+    },
+    decisionModels: {
+      "vllm-sr/amd-only": {
+        id: "vllm-sr/amd-only", slug: "amd-only", title: "AMD Only", memoryGib: 30,
+        platforms: { amd: "verified", nvidia: "unverified" },
+        serving: { amd: { validatedOn: ["mi300x"] } },
+        testedOn: ["mi300x"],
+      },
+      "vllm-sr/multi": {
+        id: "vllm-sr/multi", slug: "multi", title: "Multi", memoryGib: 32,
+        platforms: { amd: "verified", nvidia: "unverified" },
+        serving: { amd: { validatedOn: ["mi300x"] }, nvidia: {} },
+        testedOn: ["mi300x"],
+      },
+    },
+  };
+
+  // Picker eligibility excludes a model with enough memory but no platform serving entry,
+  // while keeping unverified combinations that do have a serving entry.
+  assert.equal(memoryFit(fixture.decisionModels["vllm-sr/amd-only"], fixture.hardware.h100).ok, true);
+  assert.equal(isHardwareSupported(fixture.decisionModels["vllm-sr/amd-only"], fixture.hardware.h100, fixture.hardware), false);
+  assert.equal(isHardwareSupported(fixture.decisionModels["vllm-sr/multi"], fixture.hardware.h100, fixture.hardware), true);
+  assert.deepEqual(eligibleDecisionModels(fixture, "h100").map((m) => m.id), ["vllm-sr/multi"]);
+  assert.equal(decisionModelFor(fixture, "h100"), "vllm-sr/multi");
+
+  // Initial URL with unsupported platform build substitutes an eligible model and explains why.
+  const opened = routerSelection(fixture, { decision_model: "amd-only", hardware: "h100" });
+  assert.equal(opened.hw, "h100");
+  assert.equal(opened.dm, "vllm-sr/multi");
+  assert.deepEqual(opened.decisionModelSwitched, { from: "AMD Only", reason: "No AMD Only build for NVIDIA" });
+  assert.match(recipeLink("https://recipes.vllm-sr.ai", fixture, opened), /decision_model=multi&hardware=h100/);
+
+  // Unverified combination with a serving entry stays allowed on both initial load and hardware switch.
+  const unverifiedOpen = routerSelection(fixture, { decision_model: "amd-only", hardware: "mi350x" });
+  assert.equal(unverifiedOpen.dm, "vllm-sr/amd-only");
+  assert.equal(unverifiedOpen.hw, "mi350x");
+  assert.equal(unverifiedOpen.decisionModelSwitched, undefined);
+
+  // Interactive hardware change from MI300X to H100 substitutes amd-only and explains the missing build.
+  const onAmd = routerSelection(fixture, { decision_model: "amd-only", hardware: "mi300x" });
+  assert.equal(onAmd.dm, "vllm-sr/amd-only");
+  const movedToUnverified = updateRouterSelection(fixture, onAmd, { hw: "mi350x" });
+  assert.equal(movedToUnverified.dm, "vllm-sr/amd-only");
+  assert.equal(movedToUnverified.decisionModelSwitched, undefined);
+
+  const movedToNvidia = updateRouterSelection(fixture, onAmd, { hw: "h100" });
+  assert.equal(movedToNvidia.dm, "vllm-sr/multi");
+  assert.deepEqual(movedToNvidia.decisionModelSwitched, { from: "AMD Only", reason: "No AMD Only build for NVIDIA" });
+  assert.match(recipeLink("https://recipes.vllm-sr.ai", fixture, movedToNvidia), /decision_model=multi&hardware=h100/);
+
+  // When no decision model is eligible on the chosen hardware, dm becomes null instead of keeping
+  // an unsupported model, and switching back to compatible hardware restores an eligible model.
+  assert.deepEqual(eligibleDecisionModels(fixture, "rtx_4090"), []);
+  assert.equal(decisionModelFor(fixture, "rtx_4090"), null);
+  const movedToSmall = updateRouterSelection(fixture, movedToNvidia, { hw: "rtx_4090" });
+  assert.equal(movedToSmall.dm, null);
+  assert.deepEqual(movedToSmall.decisionModelSwitched, { from: "Multi", reason: "Needs 32 GiB per GPU; one RTX 4090 has 24 GB" });
+  const recovered = updateRouterSelection(fixture, movedToSmall, { hw: "mi300x" });
+  assert.equal(recovered.dm, "vllm-sr/amd-only");
+  assert.equal(recovered.decisionModelSwitched, undefined);
 });

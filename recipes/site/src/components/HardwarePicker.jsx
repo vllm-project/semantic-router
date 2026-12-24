@@ -50,7 +50,7 @@ export function HardwarePicker({ hardware, dm, value, onChange, lockUnsupported 
                   id: h.id, h, s,
                   disabled: lockUnsupported && s.state === "unsupported",
                   muted: s.state === "unsupported",
-                  title: [h.description || h.displayName, `${dm?.title}: ${STATES[s.state].label}`, s.reason].filter(Boolean).join(". "),
+                  title: [h.description || h.displayName, dm && `${dm.title}: ${STATES[s.state].label}`, s.reason].filter(Boolean).join(". "),
                 };
               })}
               renderOption={(o) => (
@@ -66,13 +66,15 @@ export function HardwarePicker({ hardware, dm, value, onChange, lockUnsupported 
         ))}
       </div>
       <StateLegend className="pt-1" />
-      <p className="text-[12px] leading-snug flex flex-wrap items-center gap-x-1.5" aria-live="polite">
-        <StateIcon state={selected.state} />
-        <span className={selected.state === "verified" ? "text-verified font-medium" : "text-foreground/85 font-medium"}>
-          {dm?.title}: {STATES[selected.state].label}{selected.state === "verified" ? ` on ${hardware[value]?.displayName}` : ""}
-        </span>
-        {selected.reason && <span className="text-muted-foreground">· {selected.reason}</span>}
-      </p>
+      {dm && (
+        <p className="text-[12px] leading-snug flex flex-wrap items-center gap-x-1.5" aria-live="polite">
+          <StateIcon state={selected.state} />
+          <span className={selected.state === "verified" ? "text-verified font-medium" : "text-foreground/85 font-medium"}>
+            {dm.title}: {STATES[selected.state].label}{selected.state === "verified" ? ` on ${hardware[value]?.displayName}` : ""}
+          </span>
+          {selected.reason && <span className="text-muted-foreground">· {selected.reason}</span>}
+        </p>
+      )}
       {reasons.map((r) => (
         <p key={r} className="text-[12px] leading-snug flex items-center gap-x-1.5 text-muted-foreground">
           <StateIcon state="unsupported" />

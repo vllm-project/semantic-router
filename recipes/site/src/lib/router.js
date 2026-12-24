@@ -1,5 +1,6 @@
 // Router mode: the recipe link the CLI takes, and the steps a recipe page shows for one
 // selection. Pure, so the static HTML and the client render the same text.
+import { isHardwareSupported } from "./hardware.js";
 
 export const SITE_URL = "https://recipes.vllm-sr.ai";
 export const ROUTER_PORT = 8899;
@@ -83,24 +84,33 @@ export function fitNote(dm, hw) {
     : `Needs ${fit.need} GiB, more than one ${fit.gpu} GPU has (${fit.perGpuGb} GB).`;
 }
 
+// The decision models that can run on this hardware, under the same rule the picker uses.
+export function eligibleDecisionModels(data, hwId) {
+  const hw = data.hardware[hwId];
+  if (!hw) return [];
+  return Object.values(data.decisionModels).filter((m) => isHardwareSupported(m, hw, data.hardware));
+}
+
 // The decision model a selection moves to when its hardware changes: the recipe's default for that
 // platform, else its default, else the largest model verified there that fits (on a CPU host, of
-// those sized for one), else any that fits.
+// those sized for one), else any that is supported on this hardware.
 export function decisionModelFor(data, hwId) {
   const hw = data.hardware[hwId];
-  const platform = hw?.platform || "cpu";
-  const models = Object.values(data.decisionModels);
-  const fits = (m) => memoryFit(m, hw).ok && (platform !== "cpu" || (m.memoryGib || 0) <= CPU_ROUTING_GIB);
+  if (!hw) return null;
+  const platform = hw.platform || "cpu";
+  const models = eligibleDecisionModels(data, hwId);
+  const sized = (m) => platform !== "cpu" || (m.memoryGib || 0) <= CPU_ROUTING_GIB;
   const find = (id) => models.find((m) => m.id === id || m.slug === id);
   const defaults = data.recipe.decisionModelDefaults || {};
-  const byPlatform = [defaults[platform], defaults[platform === "cpu" ? "cpu" : "gpu"]].map(find).find((m) => m && memoryFit(m, hw).ok);
+  const byPlatform = [defaults[platform], defaults[platform === "cpu" ? "cpu" : "gpu"]].map(find).find(Boolean);
   if (byPlatform) return byPlatform.id;
   const general = find(data.recipe.defaultDecisionModel);
-  if (general && fits(general)) return general.id;
+  if (general && sized(general)) return general.id;
   const ranked = (pool) => [...pool].sort((a, b) => (b.memoryGib || 0) - (a.memoryGib || 0))[0];
-  const pick = ranked(models.filter((m) => fits(m) && m.platforms?.[platform] === "verified")) || ranked(models.filter(fits))
-    || ranked(models.filter((m) => memoryFit(m, hw).ok));
-  return pick?.id || models[0]?.id;
+  const pick = ranked(models.filter((m) => sized(m) && m.platforms?.[platform] === "verified"))
+    || ranked(models.filter(sized))
+    || ranked(models);
+  return pick?.id || null;
 }
 
 // A request to the Router once its models are bound, on the recipe's own model name, with one of

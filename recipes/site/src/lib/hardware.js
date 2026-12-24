@@ -14,6 +14,10 @@ export const STATES = {
 const GIB = 1024 ** 3 / 1e9;
 const PLATFORM_WORDS = { cpu: "CPU", amd: "AMD Instinct", nvidia: "NVIDIA" };
 
+export function platformLabel(hw) {
+  return PLATFORM_WORDS[hw?.platform] || hw?.brand || hw?.displayName || "this hardware";
+}
+
 function listOf(names) {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] || "";
 }
@@ -35,9 +39,9 @@ function verifiedOn(dm, hw) {
 export function hardwareState(dm, hw, hardware = {}) {
   if (!dm || !hw) return { state: "unverified" };
   const platform = hw.platform;
-  const where = PLATFORM_WORDS[platform] || hw.brand || hw.displayName;
+  const where = platformLabel(hw);
   if (!platform || !dm.serving?.[platform]) {
-    return { state: "unsupported", kind: "build", reason: `No ${dm.title} build for ${where}` };
+    return { state: "unsupported", kind: "build", reason: `No ${dm.title || dm.slug || dm.id} build for ${where}` };
   }
   if (!fits(dm, hw)) {
     return { state: "unsupported", kind: "memory", reason: `Needs ${dm.memoryGib} GiB per GPU; one ${hw.displayName} has ${hw.perGpuGb} GB` };
@@ -45,6 +49,12 @@ export function hardwareState(dm, hw, hardware = {}) {
   if (verifiedOn(dm, hw)) return { state: "verified" };
   const elsewhere = Object.values(hardware).filter((h) => h.platform === platform && h.id !== hw.id && verifiedOn(dm, h)).map((h) => h.displayName);
   return elsewhere.length ? { state: "unverified", reason: `Verified on ${listOf(elsewhere)}` } : { state: "unverified" };
+}
+
+// Whether a decision model can run on this hardware: a serving entry for the platform and enough
+// memory per GPU. Both verified and unverified combinations are eligible; unsupported ones aren't.
+export function isHardwareSupported(dm, hw, hardware = {}) {
+  return Boolean(dm && hw) && hardwareState(dm, hw, hardware).state !== "unsupported";
 }
 
 // Why the model doesn't run on the hardware it can't use, one line per reason: each platform it
