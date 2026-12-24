@@ -1025,3 +1025,223 @@ html[data-route-kind='blog'] body,
     font-size: 1.05rem;
   }
 }
+
+/* ------------------------------------------------------------------
+ * The launch layout (front matter `layout: launch`, BlogPostItem): one
+ * centred composition for model releases. Every block is centred in the
+ * article: text at the reading measure, figures and the LaunchMedia
+ * blocks (class `launch-wide`) at one wide measure, so all of them share
+ * the page's centre at every width.
+ * ------------------------------------------------------------------ */
+.site-launch {
+  --launch-read: 44rem;
+  --launch-wide: 70rem;
+}
+
+.site-blog-layout--post .site-blog-layout__inner:has(.site-launch) {
+  padding-top: clamp(2.5rem, 6vw, 4.5rem);
+}
+
+.site-launch__header {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  max-width: var(--launch-wide);
+  margin: 0 auto clamp(2.25rem, 5vw, 3.5rem);
+  text-align: center;
+}
+
+.site-launch__eyebrow {
+  margin: 0;
+  color: var(--site-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--site-font-weight-medium);
+}
+
+.site-launch__header h1 {
+  max-width: none;
+  margin: 0;
+  color: var(--site-text-strong);
+  font-size: clamp(2.6rem, 6.2vw, 4.75rem);
+  font-weight: var(--site-font-weight-semibold);
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+/* A title with a colon sets the name on its own line and the rest under it. */
+.site-launch__title-line {
+  display: block;
+  text-wrap: balance;
+}
+
+.site-launch__dek {
+  max-width: 40rem;
+  margin: 0;
+  color: var(--site-muted-bright);
+  font-size: clamp(1.125rem, 1.6vw, 1.375rem);
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+.site-launch__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.site-launch__btn {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 1.25rem;
+  border-radius: var(--radius-full);
+  background: var(--site-surface);
+  box-shadow: inset 0 0 0 1px var(--site-border-strong);
+  color: var(--site-text);
+  font-size: 0.9375rem;
+  font-weight: var(--site-font-weight-semibold);
+  white-space: nowrap;
+  text-decoration: none;
+  transition: box-shadow var(--site-transition-fast), background-color var(--site-transition-fast), color var(--site-transition-fast);
+}
+
+.site-launch__btn:hover {
+  box-shadow: inset 0 0 0 1px var(--site-text);
+  color: var(--site-text-strong);
+  text-decoration: none;
+}
+
+.site-launch__btn--primary,
+.site-launch__btn--primary:hover {
+  box-shadow: none;
+  color: #ffffff;
+}
+
+.site-launch__btn--primary {
+  background: var(--ember);
+}
+
+.site-launch__btn--primary:hover {
+  background: var(--ember-hi);
+}
+
+[data-theme='dark'] .site-launch__btn--primary,
+[data-theme='dark'] .site-launch__btn--primary:hover {
+  color: #0a0c10;
+}
+
+.site-launch .site-launch__content {
+  font-size: 1.25rem;
+  line-height: 1.75;
+}
+
+/* The site sets p at --text-base; here the post's own paragraphs take the column's size, as the lists do. Blocks
+ * inside (LaunchMedia, figures) size their own text. */
+.site-launch .site-launch__content > p,
+.site-launch .site-launch__content > :is(ul, ol) li > p {
+  font-size: inherit;
+}
+
+.site-blog-layout--post .site-launch .markdown > * {
+  width: 100%;
+  max-width: var(--launch-read);
+  margin-inline: auto;
+}
+
+.site-blog-layout--post .site-launch .markdown > :is(figure, .launch-wide) {
+  max-width: var(--launch-wide);
+}
+
+.site-launch .markdown > :is(p, ul, ol),
+.site-launch .markdown > :is(ul, ol) li,
+.site-launch .markdown > figure figcaption {
+  text-wrap: pretty;
+}
+
+.site-blog-layout--post .site-launch .markdown > h2 {
+  margin-top: clamp(4rem, 8vw, 6rem);
+  margin-bottom: 0.75rem;
+  font-size: clamp(1.75rem, 3vw, 2.375rem);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.site-blog-layout--post .site-launch .markdown > h3 {
+  text-wrap: balance;
+}
+
+/* The post's own figures: framed white cards, uncapped, captions centred under them. */
+.site-launch .markdown > figure [class*='imageLink_'] {
+  border-radius: 24px;
+}
+
+.site-launch .markdown > figure [class*='image_'] {
+  max-height: none;
+  padding: clamp(0.75rem, 2vw, 1.5rem);
+}
+
+.site-launch .markdown > figure figcaption {
+  max-width: var(--launch-read);
+  margin-inline: auto;
+  text-align: center;
+}
+
+/* The byline and tags: one quiet line at the end, on the reading column. */
+.site-launch__end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  max-width: var(--launch-read);
+  margin: clamp(3.5rem, 7vw, 5rem) auto 0;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--site-border);
+  color: var(--site-muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.site-launch__end a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.site-launch__end a:hover {
+  color: var(--site-text-strong);
+}
+
+.site-launch__end > time::before {
+  content: '·';
+  margin-right: var(--space-3);
+  color: var(--site-border-strong);
+}
+
+/* The tags take their own line under the byline, so no separator is ever left at a line's start. */
+.site-launch__tags {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-launch__tags li {
+  margin: 0;
+}
+
+@media (max-width: 700px) {
+  .site-launch .site-launch__content {
+    font-size: 1.0625rem;
+  }
+
+  .site-launch__btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}

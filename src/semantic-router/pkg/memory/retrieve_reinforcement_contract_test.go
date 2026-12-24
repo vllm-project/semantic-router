@@ -166,13 +166,13 @@ func uniqueReinforcementSuffix() string {
 
 func reinforcementEmbeddingConfig() *EmbeddingConfig {
 	return &EmbeddingConfig{
-		Provider:  storageMemoryVectors(),
-		Model:     EmbeddingModelQwen3,
-		Dimension: 384,
+		Provider:   storageMemoryVectors(),
+		Deployment: "qwen3-embedding",
+		Dimension:  384,
 	}
 }
 
-func setupQdrantReinforcementStore(t *testing.T) Store {
+func setupQdrantReinforcementStore(t *testing.T) *QdrantStore {
 	t.Helper()
 	host := os.Getenv("QDRANT_HOST")
 	if host == "" {

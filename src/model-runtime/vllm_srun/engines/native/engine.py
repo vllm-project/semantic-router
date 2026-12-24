@@ -2,22 +2,24 @@
 
 from __future__ import annotations
 
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, TypeVar, cast
+from typing import Any, ClassVar, TypeVar, cast
 
 import torch
 from torch import nn
 
-from ...accel import onednn
+from ...accel import onednn, zentorch
 from ...accel.kernels import CONTIGUOUS
 from ...plugins.base import (
     Accelerator,
     BackboneSpec,
     BranchBatch,
+    BranchReads,
     DeviceInfo,
     EncoderBatch,
     EncoderOutput,
@@ -32,10 +34,13 @@ from ...plugins.base import (
     TreeBatch,
     TreeOutput,
 )
+from ...scheduler import yielding
 from ...scheduler.planner import padded
+from ...split import Split
 from . import fast, models, quantized
 from . import threads as adaptive_threads
-from .encoder import EncoderGraphs
+from .adapters import load_adapter_network
+from .encoder import EncoderGraphs, graph_module
 from .models import branch as branch_module
 from .models.branch import (
     CAUSAL,
@@ -46,10 +51,14 @@ from .models.branch import (
     pack_layout,
     static_layout,
 )
+from .models.branch_lora import Route, attach_branch
+from .models.common import RMS_NORMS
 from .models.forest import ForestShape
-from .models.lora import attach
+from .models.gated_lora import Gate, attach_gated
+from .models.lora import attach, fold_scaling
 from .models.packed import Packed, packed_unavailable
-from .models.qwen3_5 import noncausal_masks, rope_index
+from .models.qwen3_5 import MODEL_TYPE, Qwen3_5Backbone, noncausal_masks, rope_index
+from .models.qwen3_5_decode import greedy, pad_batch
 from .models.tree import Tree
 from .reduced import REDUCED_AUTOCAST, linear_bytes, reduced_view, unavailable
 from .weights import (
@@ -91,6 +100,44 @@ def graph_receipt(graphs: dict[str | None, EncoderGraphs]) -> dict[str, Any]:
     return out
 
 
+def language_model_head(backbone: nn.Module, spec: ModelSpec) -> torch.Tensor | None:
+    """The spec's LM head on ``backbone``'s device and embedding dtype, or None when it names none.
+
+    A tied head is the input embedding itself. A grafted head is read from its file and cast;
+    it is not a backbone parameter, so the base package's parameter count is unchanged.
+    """
+    head = spec.backbone.lm_head
+    if head is None:
+        return None
+    embedding = getattr(backbone, "embed_tokens", None)
+    if not isinstance(embedding, nn.Embedding):
+        raise ValueError(f"{spec.name} has an LM head and no input embedding")
+    weight = embedding.weight
+    if head.tied:
+        if spec.backbone.config.get("tie_word_embeddings", True) is False:
+            raise ValueError(
+                f"{spec.name} refuses a tied LM head on an untied embedding"
+            )
+        return weight
+    if head.weight_file is None:
+        raise ValueError(f"{spec.name} grafted LM head names no weight file")
+    from safetensors.torch import load_file
+
+    try:
+        stored = load_file(str(head.weight_file))[head.tensor]
+    except (OSError, KeyError) as exc:
+        raise ValueError(
+            f"{spec.name} grafted LM head {head.weight_file.name} has no {head.tensor}"
+        ) from exc
+    grafted = stored.to(device=weight.device, dtype=weight.dtype)
+    if tuple(grafted.shape) != tuple(weight.shape):
+        raise ValueError(
+            f"{spec.name} grafted LM head shape {tuple(grafted.shape)} "
+            f"does not match the embedding {tuple(weight.shape)}"
+        )
+    return grafted
+
+
 class NativeEngineModel(EngineModel):
     spec: ModelSpec
 
@@ -119,12 +166,37 @@ class NativeEngineModel(EngineModel):
         self.device = accelerator.torch_device(device_info)
         self.spec = spec
         self.options = options
+        # Gated adapters wrap the placed backbone's Linears before any view or layout copies them.
+        self.gate = Gate()
+        self.lm_head = language_model_head(backbone, spec)
+        # generate runs on the request thread, forwards on the worker. One lock, so they never share the backbone.
+        self._backbone_lock = threading.Lock()
+        self.gated = (
+            attach_gated(backbone, spec.backbone.gated, self.gate, self.device)
+            if spec.backbone.gated
+            else {}
+        )
+        self.route = Route()
+        self.branch_adapters = (
+            attach_branch(
+                backbone, spec.backbone.branch_adapters, self.route, self.device
+            )
+            if spec.backbone.branch_adapters
+            else {}
+        )
         self.residency = residency
         self.reduced_kind = reduced_kind
         self.reduced_skipped = (
             None
             if reduced_kind is None
             else unavailable(reduced_kind, self.device, device_info.bf16)
+        )
+        # An encoder's LoRA layers drop their scaling multiply (exact; a decoder's GPU fast path
+        # takes lean LoRA instead). Before the views, which copy the factors.
+        folded = (
+            sum(fold_scaling(module) for module in self.stacks().values())
+            if spec.encoder
+            else 0
         )
         # Views are taken before the linears are laid out: they copy nn.Linear layers.
         self.reduced: dict[str | None, nn.Module] = (
@@ -136,10 +208,26 @@ class NativeEngineModel(EngineModel):
             }
         )
         self.kernels = accelerator.kernels(device_info)
-        self.kernels.allow_approximate = (
-            not options.exact_kernels_only and spec.dtype.approximate_kernels
+        # Consent is per device class: a record on one says nothing about the
+        # other, and a frozenset consents to some slots only. The accelerator
+        # scope narrows consent further when a record covers only some of the
+        # device class's accelerators.
+        self.kernels.consent(
+            spec.dtype.consents_on(accelerator.name, self.device.type == "cpu"),
+            options.exact_kernels_only,
         )
         self.kernels.use_variants(spec.kernel_variants)
+        if options.batch_invariant:
+            self.invariant_gaps = self.kernels.use_invariant()
+        # Unpadded noncausal forwards longer than a graph holds attend to every key;
+        # measured on CUDA only, so ROCm keeps the mask.
+        self.unmasked_above = (
+            fast.MAX_GRAPH_TOKENS
+            if self.kernels.allow_approximate
+            and self.device.type == "cuda"
+            and torch.version.hip is None
+            else None
+        )
         fused_int4 = self.kernels.allow_approximate and torch.version.hip is None
         nvfp4: list[quantized.NVFP4Linear] = []
         for layer in self._quantized():
@@ -149,29 +237,41 @@ class NativeEngineModel(EngineModel):
                 layer.unscaled_product &= self.kernels.allow_approximate
             elif isinstance(layer, quantized.NVFP4Linear):
                 nvfp4.append(layer)
-        self.fast: dict[str, Any] = {}
+        self.fast: dict[str, Any] = {"lora_folded": folded} if folded else {}
         self.linear = self.kernels.select("linear")
-        if self.linear.variant is not None:
+        if self._lays_out_linears:
+            laid: dict[tuple[int, int | None], nn.Module] = (
+                {}
+            )  # one layout per shared weight
             for module in (backbone, *self.branches.values(), *self.towers.values()):
-                lay_out_linears(module, self.linear.fn)
-        # Packed linears, contiguous GeGLU, norms and unpadded attention grids
-        # (``packed(uniform=True)``) compute each row the same in any batch.
+                lay_out_linears(module, self.linear.fn, laid)
+        self._cpu_threads = options.threads or torch.get_num_threads()
+        # Contiguous GeGLU, norms and unpadded uniform attention grids
+        # (``packed(uniform=True)``) compute each row the same in any batch;
+        # whether the packed linears do depends on the oneDNN build, the
+        # product shape and the thread count, so it is measured on this
+        # model's own layers (``onednn.invariant``) rather than assumed.
         self.batch_invariant = (
             spec.encoder
             and self.device.type == "cpu"
             and self.linear.variant == onednn.PACKED
             and self.kernels.select("geglu").variant == CONTIGUOUS
+            and self._packed_invariant()
         )
+        normalize = self.kernels("rms_norm")
         for module in (
             *self.stacks().values(),
             *self.reduced.values(),
             *self.towers.values(),
         ):
             cast(models.Backbone, module).kernels = self.kernels
+            for norm in module.modules():
+                if isinstance(norm, RMS_NORMS):
+                    norm.normalize = normalize
         self.masks: fast.Masks | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
-        self._cpu_threads = options.threads or torch.get_num_threads()
+        self.stage_graphs: fast.StageGraphs | None = None
         self.threads_resolver = (
             adaptive_threads.AdaptiveThreads(
                 self._cpu_threads, serve=adaptive_threads.serving_enabled()
@@ -188,7 +288,20 @@ class NativeEngineModel(EngineModel):
             if spec.encoder
             else packed_unavailable(backbone, self.kernels)
         )
-        if self.device.type == "cuda" and not spec.encoder:
+        if self.gated:
+            # Fused layers bypass the wrapped Linears and graphs replay with every adapter off.
+            self.fast["gated_adapters"] = self.gated
+            if self.device.type == "cuda":
+                self.fast["fast_path_skipped"] = "gated adapters run eager"
+        elif self.branch_adapters:
+            # So do branched forwards: they run the dynamic layout with their routes.
+            self.fast["branch_adapters"] = self.branch_adapters
+            if self.device.type == "cuda":
+                self.fast["fast_path_skipped"] = "branch adapters run eager"
+        elif options.split is not None:
+            if self.device.type == "cuda":
+                self._install_split()
+        elif self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
         if (
             nvfp4
@@ -197,7 +310,7 @@ class NativeEngineModel(EngineModel):
         ):
             # only graph captures take FlashInfer's product (``accel/flashinfer_nvfp4.py``)
             self.fast["nvfp4_product"] = quantized.use_flashinfer(nvfp4, self.device)
-        if self.device.type == "cuda" and spec.encoder and options.graphs:
+        if spec.encoder and options.graphs and graph_module(self.device) is not None:
             self.encoder_graphs = {
                 name: EncoderGraphs(cast(models.EncoderBackbone, module), self.device)
                 for name, module in self.stacks().items()
@@ -247,7 +360,11 @@ class NativeEngineModel(EngineModel):
         ):
             self.fast["lora"] = fast.install_lean_lora(backbone)
         if options.fused_kernels or options.graphs:
-            self.masks = fast.NoncausalMasks() if self.noncausal else fast.Masks()
+            self.masks = (
+                fast.NoncausalMasks(self.unmasked_above)
+                if self.noncausal
+                else fast.Masks()
+            )
         if options.graphs and not quantized.capture_safe(backbone):
             self.fast["graphs_skipped"] = (
                 "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
@@ -255,6 +372,20 @@ class NativeEngineModel(EngineModel):
         elif options.graphs:
             assert self.masks is not None
             self.graphs = fast.Graphs(backbone, self.masks)
+
+    def _install_split(self) -> None:
+        """A split causal backbone's graphs, each stage's on its own device (``fast.StageGraphs``); its layers run unfused."""
+        options, backbone = self.options, cast(Qwen3_5Backbone, self.backbone)
+        if options.fused_kernels:
+            self.fast["fused_skipped"] = "a split model runs its layers unfused"
+        if not options.graphs or backbone.layout != "causal":
+            return
+        if not quantized.capture_safe(backbone):
+            self.fast["graphs_skipped"] = (
+                "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
+            )
+            return
+        self.stage_graphs = fast.StageGraphs(backbone, fast.Masks())
 
     def receipt(self) -> dict[str, Any]:
         """What runs this model: kernels, fast-path pieces and graph statistics."""
@@ -267,6 +398,8 @@ class NativeEngineModel(EngineModel):
             )
         if self.graphs is not None:
             out["graphs"] = self.graphs.receipt()
+        if self.stage_graphs is not None:
+            out["graphs"] = self.stage_graphs.receipt()
         if self.branch_graphs is not None:
             out["branch_graphs"] = self.branch_graphs.receipt()
         if self.encoder_graphs:
@@ -310,7 +443,7 @@ class NativeEngineModel(EngineModel):
 
     @property
     def replays_graphs(self) -> bool:
-        return self.graphs is not None
+        return self.graphs is not None or self.stage_graphs is not None
 
     @property
     def approximate_kernels(self) -> bool:
@@ -479,9 +612,7 @@ class NativeEngineModel(EngineModel):
         """
         resolver = self.threads_resolver
         if resolver is None:
-            if self.device.type == "cpu":
-                adaptive_threads.CpuTeam.apply(self._cpu_threads)
-            return run()
+            return self._untimed(run)
         count = resolver.pick(tokens)
         if resolver.adopted:
             # The table is final — one pass, nothing left to measure.
@@ -512,6 +643,12 @@ class NativeEngineModel(EngineModel):
         run()
         resolver.record_base(tokens, (time.perf_counter() - started) * 1000.0)
         return result
+
+    def _untimed(self, run: Callable[[], _T]) -> _T:
+        """One pass at the configured count, which the thread resolver never times."""
+        if self.device.type == "cpu":
+            adaptive_threads.CpuTeam.apply(self._cpu_threads)
+        return run()
 
     def _state_once(self) -> models.StateOnceBackbone:
         backbone = self.backbone
@@ -608,7 +745,8 @@ class NativeEngineModel(EngineModel):
         dtype = self.spec.dtype
         half = ("bfloat16", "float16")
         return (
-            self.device.type == "cuda"
+            getattr(self.backbone, "static_layouts", True)
+            and self.device.type == "cuda"
             and (
                 dtype.autocast in half
                 or (dtype.autocast is None and dtype.gpu_weights in half)
@@ -669,6 +807,17 @@ class NativeEngineModel(EngineModel):
             exact=graphs is None,
             merged=one_mask,
         )
+        # A forward that may yield between layers runs eagerly, since a replay cannot stop
+        # (``scheduler.yielding``), on the bucket's layout, so it answers as the replay would;
+        # but where captures take FlashInfer's NVFP4 product, which rounds otherwise than the
+        # eager one (a last layer of few readout rows takes it too), a forward the graphs
+        # cover keeps its graph and does not pause.
+        flashinfer = "graphs" in self.fast.get("nvfp4_product", {})
+        pausing = yielding.active() and (
+            graphs is None or not flashinfer or shape.rows > graphs.max_tokens
+        )
+        if pausing:
+            graphs = None
         # The readout rows in the batch's order, so the forward's output needs no reordering.
         last = values["last"][:]
         for index, position in enumerate(order):
@@ -685,7 +834,8 @@ class NativeEngineModel(EngineModel):
 
         with torch.inference_mode(), self.autocast():
             if graphs is not None:
-                out = graphs.run(("branch", shape), inputs, forward, shape.rows)
+                with yielding.suspended():
+                    out = graphs.run(("branch", shape), inputs, forward, shape.rows)
             else:
                 out = forward(*inputs)
             # A replay rewrites the graph's one output buffer, so the blocks' rows are copied out.
@@ -697,9 +847,70 @@ class NativeEngineModel(EngineModel):
         The blocks are laid out grouped by their state, the order the layout
         needs, and their hidden states come back in the batch's order.
         """
+        return self._branch(batch).blocks
+
+    def branch_reads(self, batch: BranchBatch) -> BranchReads:
+        """``branch`` with the batch's branch adapters routed (``models/branch_lora.py``) and its states'
+        ``state_reads`` positions read too. A state that no block continues is not encoded: its reads are None.
+        """
+        return self._branch(batch)
+
+    def _routes(
+        self, batch: BranchBatch, layout: Branches, used: list[int], order: list[int]
+    ) -> tuple[dict[str, torch.Tensor], dict[str, tuple[torch.Tensor, int]]]:
+        """Each routed branch adapter's packed rows, and each forked one's rows with its states' from its layer up."""
+        parts: dict[str, list[torch.Tensor]] = {}
+        if batch.adapters is not None:
+            if len(batch.adapters) != len(batch.blocks):
+                raise ValueError(
+                    "a branched batch routes one adapter or None per block"
+                )
+            base = layout.state_tokens
+            ends = layout.cu_blocks_host
+            for slot, index in enumerate(order):
+                name = batch.adapters[index]
+                if name is not None:
+                    parts.setdefault(name, []).append(
+                        torch.arange(base + ends[slot], base + ends[slot + 1])
+                    )
+        forked: dict[str, list[torch.Tensor]] = {}
+        first: dict[str, int] = {}
+        if batch.forks is not None:
+            if len(batch.forks) != len(batch.states):
+                raise ValueError("a branched batch forks one adapter or None per state")
+            ends = layout.cu_states_host
+            for slot, state in enumerate(used):
+                fork = batch.forks[state]
+                if fork is None:
+                    continue
+                name, layer = fork
+                if first.setdefault(name, int(layer)) != int(layer):
+                    raise ValueError(
+                        f"branch adapter {name!r} forks two states from different layers"
+                    )
+                forked.setdefault(name, []).append(
+                    torch.arange(ends[slot], ends[slot + 1])
+                )
+        unknown = sorted((set(parts) | set(forked)) - set(self.branch_adapters))
+        if unknown:
+            raise ValueError(f"the model has no branch adapter {unknown[0]!r}")
+        rows = {name: torch.cat(p).to(self.device) for name, p in parts.items()}
+        forks = {
+            name: (torch.cat([*parts.get(name, []), *p]).to(self.device), first[name])
+            for name, p in forked.items()
+        }
+        return rows, forks
+
+    def _branch(self, batch: BranchBatch) -> BranchReads:
         backbone = self._state_once()
         if not batch.blocks or len(batch.owners) != len(batch.blocks):
             raise ValueError("a branched batch needs one state per block")
+        if batch.state_reads is not None and len(batch.state_reads) != len(
+            batch.states
+        ):
+            raise ValueError(
+                "a branched batch reads one position list or None per state"
+            )
         used = sorted(set(batch.owners))
         renumber = {state: index for index, state in enumerate(used)}
         states = [batch.states[state] for state in used]
@@ -714,12 +925,19 @@ class NativeEngineModel(EngineModel):
         readouts = (
             [batch.readouts[i] for i in order] if batch.readouts is not None else None
         )
+        reads: list[torch.Tensor | None] = [None] * len(batch.states)
+        plain = (
+            batch.adapters is None and batch.forks is None and batch.state_reads is None
+        )
         if (
             self.static_branches()
             and all(entry is None for entry in media)
             and readouts is None
+            and plain
         ):
-            return self._branch_static(backbone, states, blocks, owners, order)
+            return BranchReads(
+                self._branch_static(backbone, states, blocks, owners, order), reads
+            )
         ids = torch.tensor(
             [token for sequence in (*states, *blocks) for token in sequence],
             dtype=torch.long,
@@ -748,6 +966,11 @@ class NativeEngineModel(EngineModel):
                 if videos is not None:
                     video_features.append(videos[0])
                     video_token = videos[1]
+                if not getattr(backbone, "mrope", True):
+                    # A backbone with one position axis reads a state's media tokens in order.
+                    positions.append(torch.arange(len(tokens)).expand(3, -1))
+                    starts.append(len(tokens))
+                    continue
                 place = rope_index(
                     state_ids[None],
                     torch.ones((1, len(tokens)), dtype=torch.long),
@@ -788,9 +1011,23 @@ class NativeEngineModel(EngineModel):
                 backbone.layout,
                 self.device,
             )
-            hidden = backbone.forward_branches(
-                embeds, torch.cat(positions, dim=1).to(self.device), layout
-            )
+            rows, forks = self._routes(batch, layout, used, order)
+            with self.route.on(rows, layout.total, forks):
+                hidden = backbone.forward_branches(
+                    embeds, torch.cat(positions, dim=1).to(self.device), layout
+                )
+            for slot, state in enumerate(used):
+                wanted = batch.state_reads[state] if batch.state_reads else None
+                if not wanted:
+                    continue
+                if not all(0 <= p < len(states[slot]) for p in wanted):
+                    raise ValueError(
+                        f"state {state} reads positions outside its {len(states[slot])} tokens"
+                    )
+                start = layout.cu_states_host[slot]
+                reads[state] = hidden[
+                    0, torch.tensor([start + p for p in wanted], device=hidden.device)
+                ]
             if readouts is not None:
                 # Each block's readouts (offsets back from its last token), returned in the batch's block order.
                 ends = torch.as_tensor(layout.last, device=hidden.device).tolist()
@@ -802,18 +1039,75 @@ class NativeEngineModel(EngineModel):
                 for slot, index in enumerate(order):
                     by_batch[index] = picked[slot]
                 flat = [position for positions in by_batch for position in positions]
-                return hidden[0, torch.tensor(flat, device=hidden.device)]
+                return BranchReads(
+                    hidden[0, torch.tensor(flat, device=hidden.device)], reads
+                )
             last = hidden[0, layout.last]
             restored = torch.empty_like(last)
             restored[torch.tensor(order, device=last.device)] = last
-        return restored
+        return BranchReads(restored, reads)
 
     @property
     def supports_packed(self) -> bool:
         return self.packed_reason is None
 
     def forward(self, batch: ForwardBatch) -> ForwardOutput:
-        return self._with_threads(batch.input_ids.numel(), lambda: self._forward(batch))
+        adapter = batch.adapter
+        padded_text = not (
+            batch.shared_prefix or batch.packed or batch.images is not None
+        )
+        if adapter is not None:
+            if adapter.name not in self.gated:
+                raise ValueError(f"the model has no gated adapter {adapter.name!r}")
+            if not padded_text:
+                raise ValueError("an adapter gate runs padded text rows only")
+        if batch.noncausal and not (padded_text and batch.states is None):
+            raise ValueError("a noncausal forward runs padded text rows only")
+
+        def run() -> ForwardOutput:
+            with self.gate.on(adapter):
+                return self._forward(batch)
+
+        tokens = batch.input_ids.numel()
+        if self.lm_head is None:
+            return self._with_threads(tokens, run)
+        with self._backbone_lock:
+            return self._with_threads(tokens, run)
+
+    def generate(
+        self,
+        input_ids: Sequence[Sequence[int]],
+        *,
+        max_new_tokens: int,
+        eos_token_id: int | None,
+        pad_token_id: int,
+    ) -> list[list[int]]:
+        """Greedy tokens from the LM head, every adapter off, causal even on a noncausal backbone."""
+        weight = self.lm_head
+        backbone = self.backbone
+        if weight is None or not isinstance(backbone, Qwen3_5Backbone):
+            raise NotImplementedError(
+                f"{self.spec.name} has no Qwen3.5 generation path"
+            )
+        if backbone.split is not None:
+            raise NotImplementedError("a split model runs no generation")
+        ids, mask = pad_batch(input_ids, pad_token_id, self.device)
+
+        def run() -> list[list[int]]:
+            with self.gate.on(None), torch.inference_mode(), self.autocast():
+                return greedy(
+                    backbone,
+                    weight,
+                    ids,
+                    mask,
+                    max_new_tokens,
+                    eos_token_id,
+                    pad_token_id,
+                )
+
+        # Decoding is not a forward: the thread resolver does not time it.
+        with self._backbone_lock:
+            return self._untimed(run)
 
     def _forward(self, batch: ForwardBatch) -> ForwardOutput:
         if batch.shared_prefix:
@@ -830,8 +1124,13 @@ class NativeEngineModel(EngineModel):
         with torch.inference_mode(), self.autocast():
             if batch.images is not None:
                 hidden = self._forward_images(batch, input_ids, attention_mask, padded)
+            elif batch.noncausal:
+                # A noncausal request runs eager: the graphs and fast masks hold the model's own layout.
+                hidden = self._forward_noncausal(input_ids, attention_mask, padded)
             elif self.graphs is not None:
                 hidden = self.graphs(input_ids, attention_mask, batch.lengths)
+            elif self.stage_graphs is not None:
+                hidden = self.stage_graphs(input_ids, attention_mask, batch.lengths)
             elif self.masks is not None:
                 hidden = self.backbone(
                     input_ids,
@@ -839,16 +1138,23 @@ class NativeEngineModel(EngineModel):
                     masks=self.masks.build(attention_mask, padded),
                 )
             elif self.noncausal:
-                full, linear = noncausal_masks(attention_mask, padded)
-                hidden = self.backbone(
-                    input_ids, attention_mask, masks={"full": full, "linear": linear}
-                )
+                hidden = self._forward_noncausal(input_ids, attention_mask, padded)
             else:
                 hidden = self.backbone(input_ids, attention_mask)
             rows = torch.arange(hidden.shape[0], device=hidden.device)
             gathered = hidden[rows[:, None], gather]
             queried = hidden[rows, query]
         return ForwardOutput(gathered=gathered, query=queried)
+
+    def _forward_noncausal(
+        self, input_ids: torch.Tensor, attention_mask: torch.Tensor, padded: bool
+    ) -> torch.Tensor:
+        """The backbone under the noncausal full-attention mask (eager)."""
+        full, linear = noncausal_masks(attention_mask, padded, self.unmasked_above)
+        hidden: torch.Tensor = self.backbone(
+            input_ids, attention_mask, masks={"full": full, "linear": linear}
+        )
+        return hidden
 
     def _forward_images(
         self,
@@ -984,21 +1290,19 @@ class NativeEngineModel(EngineModel):
         stack's reduced copy when one is loaded, and every stack has its graphs.
         A batch that names a tower runs it on its named inputs. Towers carry
         image/audio inputs with no token count, so they run the configured
-        count and stay out of the token-size learning.
+        count and stay out of the token-size learning, as does a batch whose
+        images run the tower inside it (pixel values without features).
         """
-        if batch.tower is not None:
-            if self.device.type == "cpu":
-                adaptive_threads.CpuTeam.apply(
-                    self.threads_resolver.base
-                    if self.threads_resolver is not None
-                    else self._cpu_threads
-                )
-            return self._encode(batch)
+        images = batch.images
+        if batch.tower is not None or (images is not None and images.features is None):
+            return self._untimed(lambda: self._encode(batch))
         return self._with_threads(batch.input_ids.numel(), lambda: self._encode(batch))
 
     def _encode(self, batch: EncoderBatch) -> EncoderOutput:
         if batch.tower is not None:
             return self._encode_tower(batch)
+        if batch.images is not None:
+            return self._encode_images(batch)
         stack = self.backbone if batch.branch is None else self.branches[batch.branch]
         if not hasattr(stack, "encode"):
             return self._encode_decoder(batch)
@@ -1027,9 +1331,58 @@ class NativeEngineModel(EngineModel):
         else:
             input_ids = batch.input_ids.to(self.device)
             rows, width = input_ids.shape
+            # Only NPUs replay padded batches: on CUDA and ROCm the eager padded
+            # layout keeps answers byte-identical to the released runtime.
+            if (
+                graphs is not None
+                and batch.attention_mask is not None
+                and self.device.type == "npu"
+            ):
+                with torch.inference_mode(), context():
+                    replayed = graphs.padded(
+                        input_ids, batch.attention_mask, exits, batch.normalize_exits
+                    )
+                if replayed is not None:
+                    return EncoderOutput(hidden=replayed)
             layout = backbone.padded(batch.attention_mask, rows, width, self.device)
         with torch.inference_mode(), context():
             hidden = backbone.encode(input_ids, layout, exits, batch.normalize_exits)
+        return EncoderOutput(hidden=hidden)
+
+    def _encode_images(self, batch: EncoderBatch) -> EncoderOutput:
+        """Padded rows whose image placeholders read the vision tower's features (``EncoderBatch.images``)."""
+        images = cast(ImageInputs, batch.images)
+        if batch.lengths is not None or batch.branch is not None or batch.reduced:
+            raise ValueError(
+                "image inputs run padded rows on the backbone's own stack: "
+                "never packed, branched or reduced"
+            )
+        if images.videos is not None:
+            raise ValueError("encoder batches read no videos")
+        if not hasattr(self.backbone, "encode"):
+            raise ValueError(f"the {self.spec.name} backbone is not an encoder")
+        backbone = cast(models.ImageEncoderBackbone, self.backbone)
+        exits = tuple(batch.layers) or (backbone.num_layers,)
+        input_ids = batch.input_ids.to(self.device)
+        rows, width = input_ids.shape
+        layout = backbone.padded(batch.attention_mask, rows, width, self.device)
+        placeholders = int((batch.input_ids == images.token_id).sum())
+        with torch.inference_mode(), self.autocast():
+            (features, token_id), _videos, _merge = self._media_inputs(
+                images, batch.input_ids
+            )
+            if features.shape[0] != placeholders:
+                raise ValueError(
+                    f"{placeholders} image tokens but the features hold {features.shape[0]}"
+                )
+            embeds = backbone.embed(input_ids, (features, token_id))
+            hidden = backbone.encode(
+                input_ids,
+                layout,
+                exits,
+                batch.normalize_exits,
+                inputs_embeds=embeds,
+            )
         return EncoderOutput(hidden=hidden)
 
     def _encode_tower(self, batch: EncoderBatch) -> EncoderOutput:
@@ -1093,6 +1446,28 @@ class NativeEngineModel(EngineModel):
             layer for module in self._modules() for layer in quantized.layers(module)
         ]
 
+    def _packed_invariant(self) -> bool:
+        """Whether this model's packed linears pass ``onednn.invariant`` at the count its forwards use."""
+        adaptive_threads.CpuTeam.apply(self._cpu_threads)
+        return onednn.invariant(self._packed())
+
+    @property
+    def _lays_out_linears(self) -> bool:
+        """A variant, or an approximate linear the model consents to, lays the weights
+        out once at load; the reference keeps ``nn.Linear``."""
+        return self.linear.variant is not None or not self.linear.exact
+
+    def _laid_out(self) -> list[onednn.PackedLinear | zentorch.ZentorchLinear]:
+        """Every laid-out linear once (branches share the backbone's layers): its weight is a
+        buffer, counted through ``weight_elements``."""
+        unique = {
+            id(layer): layer
+            for module in self._modules()
+            for layer in module.modules()
+            if isinstance(layer, (onednn.PackedLinear, zentorch.ZentorchLinear))
+        }
+        return list(unique.values())
+
     def _packed(self) -> list[onednn.PackedLinear]:
         return [
             layer
@@ -1113,7 +1488,7 @@ class NativeEngineModel(EngineModel):
         return GATED_DELTA_ELEMENTS // width
 
     def parameter_count(self) -> int:
-        packed = sum(layer.weight_elements for layer in self._packed())
+        packed = sum(layer.weight_elements for layer in self._laid_out())
         packed += sum(layer.weight_elements for layer in self._quantized())
         return packed + sum(parameter.numel() for parameter in self._parameters())
 
@@ -1121,24 +1496,46 @@ class NativeEngineModel(EngineModel):
         copy_bytes = sum(linear_bytes(view) for view in self.reduced.values())
         packed = sum(
             layer.packed.numel() * layer.packed.element_size()
-            for layer in self._packed()
+            for layer in self._laid_out()
         )
         packed += sum(layer.stored_bytes() for layer in self._quantized())
+        head = self.lm_head
+        embed = getattr(self.backbone, "embed_tokens", None)
+        extra = 0
+        if (
+            head is not None
+            and embed is not None
+            and head.data_ptr() != embed.weight.data_ptr()
+        ):
+            extra = head.numel() * head.element_size()
         return (
             copy_bytes
             + packed
+            + extra
             + sum(p.numel() * p.element_size() for p in self._parameters())
         )
 
     def place(self, module: ModuleT) -> ModuleT:
         """A head on this device, its linear layers laid out like the backbone's."""
         module = module.to(self.device)
-        if self.linear.variant is not None:
+        if self._lays_out_linears:
             lay_out_linears(module, self.linear.fn)
         return module
 
+    def stop_points(self) -> list[nn.Module]:
+        """Every layer of the stacks, towers and reduced copies: the children of their layer lists."""
+        layers = {
+            id(layer): layer
+            for stack in (*self._modules(), *self.reduced.values())
+            for module in stack.modules()
+            if isinstance(module, nn.ModuleList)
+            for layer in module
+        }
+        return list(layers.values())
+
     def close(self) -> None:
         self.backbone = None  # type: ignore[assignment]  # close() releases the backbone; a closed model runs nothing
+        self.lm_head = None
         self.branches = {}
         self.towers = {}
         self.reduced = {}
@@ -1162,6 +1559,7 @@ class NativeEngine(Engine):
     name = "native"
     auto_priority = 0
     dtypes = ("auto", "float32", "bfloat16", "float16")
+    splits: ClassVar[bool] = True
 
     @classmethod
     def descriptor(cls) -> dict[str, Any]:
@@ -1266,6 +1664,13 @@ class NativeEngine(Engine):
             name: load_branch(backbone, backbone_spec, name, private)
             for name in backbone_spec.branches
         }
+        clash = sorted(set(branches) & set(backbone_spec.adapters))
+        if clash:
+            raise ValueError(f"an adapter and a branch share a name: {clash}")
+        branches |= {
+            name: load_adapter_network(backbone, backbone_spec, name, dtype, private)
+            for name in backbone_spec.adapters
+        }
         towers = {
             name: load_tower(tower, dtype, private)
             for name, tower in spec.towers.items()
@@ -1298,12 +1703,17 @@ class NativeEngine(Engine):
         options: EngineOptions,
     ) -> NativeEngineModel:
         target = accelerator.torch_device(device)
+        split = options.split
+        if split is not None:
+            split_backbone(stacks, spec, split, target)
         for module in (
             stacks.backbone,
             *stacks.branches.values(),
             *stacks.towers.values(),
         ):
-            module.to(target).eval()
+            if split is None or module is not stacks.backbone:
+                module.to(target)
+            module.eval()
             quantized.prepare(module)
         kind = (
             spec.dtype.reduced_cpu if target.type == "cpu" else spec.dtype.reduced_gpu
@@ -1319,6 +1729,29 @@ class NativeEngine(Engine):
             kind if options.reduced_precision and spec.encoder else None,
             stacks.towers,
         )
+
+
+def split_backbone(
+    stacks: HostStacks, spec: ModelSpec, split: Split, target: torch.device
+) -> None:
+    """The backbone's layers on the devices of ``split``, which runs a Qwen3.5 backbone alone."""
+    if spec.backbone.model_type != MODEL_TYPE or not isinstance(
+        stacks.backbone, Qwen3_5Backbone
+    ):
+        raise ValueError(
+            f"a split runs Qwen3.5 decoder layers only, not {spec.backbone.model_type!r}"
+        )
+    if stacks.branches:
+        raise ValueError("a split model runs no branches or adapter networks")
+    if spec.backbone.gated:
+        raise ValueError("a split model runs no gated adapters")
+    if spec.backbone.branch_adapters:
+        raise ValueError("a split model runs no branch adapters")
+    if split.devices[split.towers] != target:
+        raise ValueError(
+            f"a split model's towers run on its device {target}, not {split.devices[split.towers]}"
+        )
+    stacks.backbone.split_across(split)
 
 
 def build_on_meta(spec: BackboneSpec) -> nn.Module:

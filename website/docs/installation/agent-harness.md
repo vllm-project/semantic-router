@@ -1,120 +1,218 @@
 ---
-title: Connect an agent harness
-description: Connect an agent harness to a stable model API with explicit routing policy, model limits, and session continuity.
+title: Connect your agent
+sidebar_label: Connect your agent
+sidebar_position: 3
+description: Point Claude Code, Codex, Pi, OpenCode, OpenClaw, DeepSeek Harness or Antigravity at the Router with one vllm-sr connect command, check it, and undo it.
 ---
 
-# Connect an agent harness
+# Connect your agent
 
-Point your harness at a Router entrypoint such as `vllm-sr/auto`. The harness
-owns the agent loop, tools, and task state; the Router selects models or runs a
-bounded multi-model workflow under your policy. Inference backends execute the
-model calls.
+Your agent harness keeps its agent loop, tools and task state; the Router
+picks the model for each of its calls. `vllm-sr connect <harness>` points the
+harness at the Router's entrypoint, `vllm-sr/auto`, in one command: it shows
+the change to the harness's settings, writes it once you agree, and can check
+the connection and undo it.
 
-[Install the Router](/docs/installation) first, or
-[ask an agent to install it](agent).
+**Before you start,** have a running Router whose decisions all have a model,
+as [Quickstart: Router mode](quickstart.md) leaves it. When the Router's
+listener takes an API key, export it first:
 
-## Choose the inference connection
+```bash
+export VLLM_SR_API_KEY=<the listener's API key>
+```
 
-Configure the harness's model provider. Setting names vary by harness version.
+## Start from a recipe
 
-| Setting | What to use |
-| --- | --- |
-| Inference address | The public inference listener or gateway. The local Quickstart uses `http://localhost:8899`; the management API and Dashboard have different addresses. |
-| Client protocol | OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages, matching the requests your harness sends. |
-| Public model ID | `vllm-sr/auto` for the default policy, or a published entrypoint from `GET /v1/models`. |
-| Authentication | The credentials required by your inference listener or gateway. Backend provider credentials are configured separately by the operator. |
-| Model limits and capabilities | Context, output, tools, vision, and reasoning settings that the selected recipe can support. |
+```bash
+vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=closed-models'
+# bind each decision's models in the Dashboard, then activate
+vllm-sr connect claude-code --check
+```
 
-Clients may append `/v1` themselves. Check that the final path matches:
+A routing recipe's configuration already gives every supported harness what
+it needs from the Router: session headers, limits, and the protocol losses it
+accepts. One Router started from a recipe serves Claude Code, Codex and the
+others together. With a configuration of your own, `vllm-sr connect` reports
+what it lacks for the harness; [Router settings for agent
+harnesses](agent-harness-router.md) lists them.
 
-| Client API | Final request path | Requirement |
+## Supported harnesses
+
+| Harness | Connect it | Then start it |
 | --- | --- | --- |
-| Chat Completions | `POST /v1/chat/completions` | Send the Chat Completions request shape. |
-| Responses | `POST /v1/responses` | The Router's `global.services.response_api` and its store must be available. |
-| Messages | `POST /v1/messages` | Send the Messages request shape and an appropriate `anthropic-version` header. |
+| [Claude Code](#claude-code-and-codex-cli) | `vllm-sr connect claude-code` | `claude` |
+| [Codex CLI](#claude-code-and-codex-cli) | `vllm-sr connect codex` | `codex --profile vllm-sr` |
+| [Pi](#pi) | `vllm-sr connect pi` | `pi --provider vllm-sr --model vllm-sr/auto` |
+| [OpenCode](#opencode) | `vllm-sr connect opencode` | `opencode` |
+| [OpenClaw](#openclaw) | `vllm-sr connect openclaw` | `openclaw gateway restart` |
+| [DeepSeek Harness](#deepseek-harness) | `vllm-sr connect deepseek-harness` | `dsh web` |
+| [Antigravity](#antigravity) | `vllm-sr connect antigravity` | `agy` |
 
-Client and backend protocols can differ, within the [compatibility
-matrix](protocol-compatibility). Free-form custom tools cannot reach a Messages
-backend; Codex CLI has additional limits listed there. Keep credentials in the
-harness's supported secret store or environment bindings.
+Each is **Supported**: it passes the twelve checks of [agent harness
+support](agent-harness-support), from connecting to a recorded real session
+replayed in CI. [VS Code and Copilot CLI](#vs-code-and-copilot-cli) connect by hand.
 
-## Verify the public model
+## What `vllm-sr connect` does
 
-Configure at least one backend, then list the local stack's public models:
+- **Checks the Router first.** It reads the configuration in the current
+  directory (`--config` names another), or else the one the local Router
+  serves. It refuses while a decision has no model that answers, and names it.
+  It then sends a basic reply and a streamed tool loop through the Router, in
+  the harness's own protocol.
+- **Shows the change, then writes it.** Only the keys it owns change; the rest
+  of the harness's settings stay. It sets the harness's context window to the
+  smallest window of the models the entrypoint reaches.
+- **`--check`** also runs the harness itself once through the Router, on a
+  small task that needs a tool call.
+- **`--dry-run`** shows what it would write and writes nothing.
+- **`--launch`** starts the harness through the Router for one session and
+  writes no settings (all but Pi and OpenClaw).
+- **`--undo`** puts back what each setting held before.
+- **`vllm-sr connect status`** lists every connection and whether its gateway
+  answers now.
+
+The [`vllm-sr connect` reference](agent-harness-connect.md) covers every option
+and what each harness's files hold.
+
+## Claude Code and Codex CLI
+
+<a id="claude-code"></a><a id="codex"></a>
 
 ```bash
-curl -sS http://localhost:8899/v1/models
+vllm-sr connect claude-code --check
+vllm-sr connect codex --check
+codex --profile vllm-sr
 ```
 
-Use a [virtual entrypoint](../tutorials/global/entrypoints) to apply routing
-policy. Concrete provider model names bypass recipe routing.
+- **Claude Code** gets the `env` block of `~/.claude/settings.json`;
+  `--scope project` writes `.claude/settings.local.json` instead.
+- **Codex** gets its own profile, `~/.codex/vllm-sr.config.toml`, so it uses
+  the Router only when started with `--profile vllm-sr`. `--app` makes the
+  Router Codex's default instead, for the Codex app.
 
-Send a minimal request and include response headers:
+A project's own settings can win over what connect writes: a
+`.claude/settings.json` that sets the model, or a trusted project's
+`.codex/config.toml`. Connect warns about them, and `vllm-sr connect status`
+run in that directory names them.
+
+**More for Claude Code and Codex:**
+
+- <a id="approve-for-me-reviews"></a>**Approve for me reviews:** Codex's
+  approval reviews can go to a model of their own. See
+  [Approve for me reviews](agent-harness-features.md#approve-for-me-reviews).
+- <a id="codex-memories"></a>**Codex memories:** send memory writing to a
+  small local model. See [Codex memories](agent-harness-features.md#codex-memories).
+- <a id="one-gateway-for-claude-code-and-codex"></a>**One gateway for both:**
+  give each harness its own entrypoint on one Router. See
+  [One gateway for Claude Code and Codex](agent-harness-router.md#one-gateway-for-claude-code-and-codex).
+- **Their own logins:** Claude Code on a Claude subscription and Codex on
+  ChatGPT can use the Router without an API key. See
+  [Use the harness's own login](agent-harness-router.md#use-the-harnesss-own-login).
+- **The vSR plugin:** guard, redact and shield in the harness, with the Router
+  choosing the models. See [The vSR plugin](agent-harness-features.md#the-vsr-plugin),
+  including <a id="tool-timing-in-the-run-view"></a>[tool timing in the run
+  view](agent-harness-features.md#tool-timing-in-the-run-view) and
+  <a id="rules-of-your-own-for-guard-and-redact"></a>[rules of your own for
+  guard and redact](agent-harness-features.md#rules-of-your-own-for-guard-and-redact).
+- **Hand work between them:** `--delegate` lets each client hand a task to the
+  other. See [Hand work between Claude Code and Codex](agent-harness-features.md#hand-work-between-claude-code-and-codex).
+
+## Pi
 
 ```bash
-curl -sS -i http://localhost:8899/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "vllm-sr/auto",
-    "messages": [{"role": "user", "content": "Hello!"}]
-  }'
+vllm-sr connect pi --check
+pi --provider vllm-sr --model vllm-sr/auto
 ```
 
-For other deployments, use their inference address and authentication. Check
-the answer plus `x-vsr-selected-recipe` and `x-vsr-selected-model`; HTTP success
-alone does not verify the output or route. See [routing
-receipts](../troubleshooting/vsr-headers) and [CLI previews and probes](../api/cli).
+Connect adds a `vllm-sr` provider to Pi's `models.json` (in `~/.pi/agent`)
+beside your other providers. Pi is not made the default: select the provider
+as above, or with `/model`. Pi reads the key from `VLLM_SR_API_KEY` each time;
+a key Pi stored for `vllm-sr` in its `auth.json` would win, so connect refuses
+while one is there.
 
-## Set budgets before running a task
+## OpenCode
 
-`GET /v1/models` discovers virtual names and routing metadata; it does not
-advertise their context windows or output limits. Configure these in the
-harness. To keep every candidate usable, take the smallest context window and
-output limit across the recipe's selectable models, including the configured
-default, and enable only their shared capabilities.
-
-For heterogeneous pools, recipe-wide `candidate_requirements` can check output
-budgets and declared tool, reasoning, and structured-output support before
-scoring. This does not configure the harness's own context management. Follow
-[Virtual Models: limits for agent clients](../tutorials/global/entrypoints-and-recipes#limits-for-agent-clients)
-for the example and exact eligibility behavior.
-
-## Preserve tool and conversation continuity
-
-Run a real tool loop: model requests a tool → harness executes it → next call
-carries the matching result. For streaming, check complete tool arguments, the
-terminal event, and final answer. Protocol compatibility alone does not verify
-the model and harness together.
-
-When Router Learning protection is configured, it needs explicit identities.
-The default `scope: conversation` requires both headers on related calls:
-
-```http
-x-session-id: harness-demo-session
-x-conversation-id: harness-demo-conversation
+```bash
+vllm-sr connect opencode --check
+opencode
 ```
 
-These are example values. Use distinct, stable identifiers for your actual
-sessions and conversations, supplied by the harness or a trusted gateway.
-`scope: session` requires only the configured session header. A missing required
-identity leaves the request routable without retaining a model through
-protection. Responses history, including `previous_response_id`, does not
-replace these headers. See [Session identification](../api/session-identification)
-for identity priority and privacy boundaries.
+Connect adds a `vllm-sr` provider to `opencode.json` (in
+`~/.config/opencode`) and makes `vllm-sr/auto` the default model. An
+`opencode.json` in a project that sets `model` wins there, and connect says
+so.
 
-Check the selected model on tool continuations and user follow-ups. The harness
-retains tool permissions, task state, and the outer loop; recipes do not configure
-delegated agents.
+## OpenClaw
 
-## Program the policy behind the entrypoint
+```bash
+vllm-sr connect openclaw --check
+openclaw gateway restart
+```
 
-[Connect models and publish a recipe](../tutorials/global/models-entrypoints-serving)
-behind the same entrypoint. Signals, decisions, and algorithms define which
-models are eligible and how they run.
+Connect adds a `vllm-sr` provider to `openclaw.json` (in `~/.openclaw`) and
+makes it the default model. OpenClaw's gateway loads the provider when it
+restarts. The file keeps `${VLLM_SR_API_KEY}` rather than the key.
 
-The [Agent Routing recipe](https://github.com/vllm-project/semantic-router/tree/main/config/recipes/agent)
-is a starting point for local, specialist, and frontier model lanes. Review its
-model bindings, classifier requirements, and replay retention before using it;
-its checked-in configuration records request and response data. Use the
-[recipe evaluation workflow](../benchmarking/agent-evaluation-loop) to test
-representative tasks before adopting a policy change.
+## DeepSeek Harness
+
+```bash
+dsh web    # once, so dsh creates its web profile
+vllm-sr connect deepseek-harness --check
+dsh web
+```
+
+Connect writes a `vllm-sr` provider into the `web` profile's patch,
+`~/.dsh/profiles/web/cordis.patch.yml`; `--profile headless` connects
+`dsh headless` instead. dsh needs a key, so with a listener that takes none,
+set `VLLM_SR_API_KEY` to any value.
+
+## Antigravity
+
+```bash
+vllm-sr connect antigravity --check
+agy
+```
+
+Connect turns on Antigravity's gateway mode in
+`~/.gemini/config/config.json`, so `agy`, the Antigravity app and its IDE
+extensions send every model call to the Router with no Google sign-in. It also
+adds a hook that turns off `search_web`, which needs Google Search. Over plain
+`http://`, the Router must be on a loopback address; use HTTPS for a remote
+one.
+
+## VS Code and Copilot CLI
+
+<a id="vs-code"></a><a id="copilot-cli"></a>
+
+These connect by hand, in **Preview**:
+
+- **VS Code:** the [vLLM-SR extension](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/vscode)
+  puts the Router's entrypoints in the chat model picker. Set
+  `vllm-sr.gatewayUrl` to the Router's address.
+- **Copilot CLI:** add the Router as a bring-your-own-key provider in
+  `~/.copilot/providers.json`, then run `copilot --model vllm-sr/auto`. See
+  [Settings by hand](agent-harness-connect.md#settings-by-hand).
+
+## Troubleshooting
+
+| What you see | Fix |
+| --- | --- |
+| `401`, or "missing or invalid API key" | Export the listener's current key as `VLLM_SR_API_KEY` and run connect again. `vllm-sr connect status` says whether the gateway accepts the key. |
+| "Connection refused", or Codex keeps "Reconnecting" | Start the Router (`vllm-sr serve`), or connect again with the right `--config` or `--base-url`. |
+| `404 model_not_found` | The harness asked for a model the Router doesn't publish, often from a project's own settings. See [Model names the harness picks itself](agent-harness-router.md#model-names-the-harness-picks-itself). |
+| "Prompt is too long", or `context_length_exceeded` | Run connect again after the recipe's models change, or pass `--context-window`. |
+| `vllm-sr connect` refuses to write | A decision has no model that answers. Bind one in the Dashboard and activate. |
+
+The [full troubleshooting table](agent-harness-connect.md#troubleshooting)
+covers keys fetched by a command, logins and spend budgets.
+
+## Next
+
+- [Router settings for agent harnesses](agent-harness-router.md): sessions,
+  limits, timeouts and the harness's own login.
+- [Codex and Claude Code features](agent-harness-features.md): reviews,
+  memories, delegation and the vSR plugin.
+- [Agent harness support](agent-harness-support): how each harness is
+  checked.
+- [Quickstart: Engine mode](../model-runtime/get-started/quickstart.md): serve
+  a decision model on its own.

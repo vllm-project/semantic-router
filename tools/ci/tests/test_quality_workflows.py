@@ -19,9 +19,13 @@ def step_with_command(job, command):
 class QualityWorkflowTests(unittest.TestCase):
     def test_quality_reuses_tool_caches_without_repeating_reference_generation(self):
         steps = workflow("pre-commit.yml")["jobs"]["quality"]["steps"]
-        go = next(step for step in steps if step.get("uses") == "actions/setup-go@v5")
+        go = next(
+            step
+            for step in steps
+            if step.get("uses") == "./.github/actions/setup-go-ci"
+        )
         self.assertIn("!inputs.docs_only", go["if"])
-        self.assertEqual(go["with"]["cache-dependency-path"], "**/go.sum")
+        self.assertNotIn("with", go)
         cache = next(
             step
             for step in steps
@@ -63,7 +67,7 @@ class QualityWorkflowTests(unittest.TestCase):
         job = generated["generated"]
         check = step_with_command(job, "make config-schema-check")
         self.assertIn("api-docs-check docs-crd-check", check["run"])
-        self.assertEqual(parent["gate"]["if"], "always()")
+        self.assertEqual(parent["gate"]["if"], "${{ !cancelled() }}")
         self.assertIn("generated", parent["gate"]["needs"])
 
     def test_security_receipt_requires_both_scans_against_the_planned_source(self):

@@ -1,5 +1,6 @@
-import { dslHeaderPattern } from '@/lib/dslMutations'
-import type { ASTProgram, SymbolTable } from '@/types/dsl'
+import { dslHeaderPattern, findBlockClose } from '@/lib/dslMutations'
+import type { ASTProgram, ASTProjectionMappingDecl, ASTSignalDecl, SymbolTable } from '@/types/dsl'
+import type { AvailableSignal } from './builderPageTypes'
 
 export interface BuilderRoutingScope {
   id: string
@@ -58,6 +59,39 @@ export function resolveBuilderRoutingScope(
   }
 }
 
+// Route conditions reference complexity signals by level and authz bindings by
+// the role they grant, which is what the Router's authz signal emits.
+export function listReferenceableSignals(
+  signals: ASTSignalDecl[] = [],
+  projectionMappings: ASTProjectionMappingDecl[] = [],
+): AvailableSignal[] {
+  const result: AvailableSignal[] = []
+  for (const s of signals) {
+    if (s.signalType === 'complexity') {
+      result.push({ signalType: s.signalType, name: `${s.name}:easy` })
+      result.push({ signalType: s.signalType, name: `${s.name}:medium` })
+      result.push({ signalType: s.signalType, name: `${s.name}:hard` })
+    } else if (s.signalType === 'authz') {
+      const role = s.fields.role
+      if (
+        typeof role === 'string' &&
+        role &&
+        !result.some((signal) => signal.signalType === 'authz' && signal.name === role)
+      ) {
+        result.push({ signalType: 'authz', name: role })
+      }
+    } else {
+      result.push({ signalType: s.signalType, name: s.name })
+    }
+  }
+  for (const mapping of projectionMappings) {
+    for (const output of mapping.outputs ?? []) {
+      result.push({ signalType: 'projection', name: output.name })
+    }
+  }
+  return result
+}
+
 export function chooseDefaultBuilderRoutingScope(ast: ASTProgram | null): string {
   if (!ast?.recipes?.length) return 'global'
 
@@ -78,6 +112,33 @@ function hasDefaultRouting(ast: ASTProgram): boolean {
   )
 }
 
+// dslStringContinuationMask marks the lines that start inside a multi-line
+// string literal. A DSL string keeps its raw newlines, so a line's leading
+// whitespace inside a literal is part of its value: re-indenting it would
+// rewrite the value the user never edited.
+function dslStringContinuationMask(lines: string[]): boolean[] {
+  const continues: boolean[] = []
+  let inString = false
+  for (const line of lines) {
+    continues.push(inString)
+    for (let index = 0; index < line.length; index += 1) {
+      const character = line[index]
+      if (inString) {
+        if (character === '\\') {
+          index += 1
+        } else if (character === '"') {
+          inString = false
+        }
+      } else if (character === '#') {
+        break // a # comment runs to the end of the line
+      } else if (character === '"') {
+        inString = true
+      }
+    }
+  }
+  return continues
+}
+
 export function mutateBuilderRecipeSource(
   source: string,
   recipeName: string | null,
@@ -89,18 +150,7 @@ export function mutateBuilderRecipeSource(
   if (!header) return source
 
   const openBrace = header.index + header[0].length - 1
-  let depth = 0
-  let closeBrace = -1
-  for (let index = openBrace; index < source.length; index += 1) {
-    if (source[index] === '{') depth += 1
-    if (source[index] === '}') {
-      depth -= 1
-      if (depth === 0) {
-        closeBrace = index
-        break
-      }
-    }
-  }
+  const closeBrace = findBlockClose(source, openBrace)
   if (closeBrace < 0) return source
 
   const rawBody = source.slice(openBrace + 1, closeBrace)
@@ -108,21 +158,23 @@ export function mutateBuilderRecipeSource(
     .replace(/^\r?\n/, '')
     .replace(/\r?\n[ \t]*$/, '')
     .split(/\r?\n/)
+  const bodyContinues = dslStringContinuationMask(bodyLines)
   const indents = bodyLines
-    .filter((line) => line.trim())
+    .filter((line, index) => line.trim() && !bodyContinues[index])
     .map((line) => line.match(/^[ \t]*/)?.[0].length ?? 0)
   const indentSize = indents.length > 0 ? Math.min(...indents) : 2
   const indent = ' '.repeat(indentSize || 2)
   const dedented = bodyLines
-    .map((line) => (line.trim() ? line.slice(Math.min(indentSize, line.length)) : ''))
+    .map((line, index) =>
+      line.trim() && !bodyContinues[index] ? line.slice(Math.min(indentSize, line.length)) : line,
+    )
     .join('\n')
   const mutated = mutation(dedented).trim()
-  const reindented = mutated
-    ? mutated
-        .split('\n')
-        .map((line) => (line ? `${indent}${line}` : ''))
-        .join('\n')
-    : ''
+  const mutatedLines = mutated ? mutated.split('\n') : []
+  const mutatedContinues = dslStringContinuationMask(mutatedLines)
+  const reindented = mutatedLines
+    .map((line, index) => (line && !mutatedContinues[index] ? `${indent}${line}` : line))
+    .join('\n')
 
   return `${source.slice(0, openBrace + 1)}\n${reindented}\n${source.slice(closeBrace)}`
 }

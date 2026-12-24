@@ -1,4 +1,18 @@
+---
+title: "Release note: choose the decision model"
+description: An earlier release note on choosing the decision model; the forms it mentions are removed, and vllm-sr config migrate rewrites them.
+---
+
 # Release note: choose the decision model
+
+:::note
+This note records an earlier release. The system lines, module `model_id` and
+`classifier.model_path` it mentions are removed forms: they fail at load with
+a one-line hint, and `vllm-sr config migrate` rewrites them.
+[Migrate to v0.5](../installation/migrate-to-v0-5) shows the current form of
+each, and [Migrate model resources](../installation/model-resource-migration)
+covers the model fields.
+:::
 
 The Router selects its default judgment model through an exact deployment
 reference. The default remains Vela 2.0 0.3B on CPU. Decision 1.0 and Decision

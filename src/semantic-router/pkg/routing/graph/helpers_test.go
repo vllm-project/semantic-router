@@ -51,11 +51,16 @@ func modelOf(req *HopRequest) string {
 
 // completion is a chat completion answer reporting tokens of usage.
 func completion(model, content string, tokens int64) *HopResponse {
+	return finishedCompletion(model, content, "stop", tokens)
+}
+
+// finishedCompletion is a completion whose choice finished for reason.
+func finishedCompletion(model, content, reason string, tokens int64) *HopResponse {
 	body, _ := json.Marshal(map[string]any{
 		"object": "chat.completion",
 		"model":  model,
 		"choices": []map[string]any{{
-			"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": "stop",
+			"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": reason,
 		}},
 		"usage": map[string]any{"prompt_tokens": tokens, "completion_tokens": 0, "total_tokens": tokens},
 	})
@@ -93,11 +98,16 @@ func branchesOf(models ...string) []Sequence {
 
 func run(t *testing.T, program *Program, caller Caller, opts ...func(*Options)) (*Outcome, error) {
 	t.Helper()
+	return runWithContext(t, context.Background(), program, caller, opts...)
+}
+
+func runWithContext(t *testing.T, ctx context.Context, program *Program, caller Caller, opts ...func(*Options)) (*Outcome, error) {
+	t.Helper()
 	options := Options{Caller: caller, Hop: routing.Hop{Decision: "panel", Recipe: "default"}}
 	for _, opt := range opts {
 		opt(&options)
 	}
-	return Run(context.Background(), program, Input{Request: chatRequest(t, "hello")}, options)
+	return Run(ctx, program, Input{Request: chatRequest(t, "hello")}, options)
 }
 
 func answerText(t *testing.T, outcome *Outcome) string {

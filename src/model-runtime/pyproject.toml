@@ -19,7 +19,9 @@ dependencies = [
   "torch>=2.4",
   "numpy>=1.26",
   "safetensors>=0.4",
-  "tokenizers>=0.20",
+  # tokenizers 1.0's encodings have no character offsets or word IDs
+  # (huggingface/tokenizers#2521), which the families' windows and spans read.
+  "tokenizers>=0.20,<1",
   "huggingface_hub>=0.25",
   "starlette>=0.37",
   "uvicorn>=0.30",
@@ -46,10 +48,16 @@ reference = [
 onnx = [
   "onnxruntime>=1.26",
 ]
+llamacpp = ["llama-cpp-python==0.3.38"]
+vllm = [
+  "vllm>=0.35",
+]
 multimodal = [
   "pillow>=10.4",
   # Videos decode with OpenCV's FFmpeg, as the Decision 3.0 runtime decodes them.
   "opencv-python-headless>=5.0.0.93,<5.1",
+  # The mobius family renders PDF pages and reads their text with the pdfium its release pins.
+  "pypdfium2==5.16.0",
 ]
 
 [project.scripts]
@@ -59,13 +67,19 @@ vllm-srun = "vllm_srun.cli:main"
 decision1 = "vllm_srun.families.decision1.family:Decision1Family"
 decision2 = "vllm_srun.families.decision2.family:Decision2Family"
 decision3 = "vllm_srun.families.decision3.family:Decision3Family"
+mobius = "vllm_srun.families.mobius.family:MobiusFamily"
 multimodal_embedding = "vllm_srun.families.multimodal_embedding.family:MultimodalEmbeddingFamily"
 task_heads = "vllm_srun.families.task_heads.family:TaskHeadsFamily"
 vela2 = "vllm_srun.families.vela2.family:Vela2Family"
+vela3 = "vllm_srun.families.vela3.family:Vela3Family"
+vela3_d3 = "vllm_srun.families.vela3_d3.family:Vela3D3Family"
+vela3_pico = "vllm_srun.families.vela3_pico.family:Vela3PicoFamily"
 
 [project.entry-points."vllm_srun.engines"]
 native = "vllm_srun.engines.native.engine:NativeEngine"
 onnxruntime = "vllm_srun.engines.onnxruntime.engine:OnnxRuntimeEngine"
+llamacpp = "vllm_srun.engines.llamacpp.engine:LlamaCppEngine"
+vllm = "vllm_srun.engines.vllm.engine:VllmEngine"
 
 [project.entry-points."vllm_srun.accelerators"]
 cpu = "vllm_srun.accel.cpu:CPUAccelerator"
@@ -84,6 +98,8 @@ vllm_srun = [
   "registry/golden_answers*.json",
   "registry/kernel_choices.json",
   "testing/data/*.jinja",
+  "testing/data/*.json",
+  "testing/data/*.txt",
 ]
 
 [tool.mypy]
@@ -107,6 +123,19 @@ files = [
 strict = true
 follow_imports = "silent"
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The release's extension decoders, vendored byte for byte: read for types, not reported.
+module = [
+  "vllm_srun.families.mobius.mobius_values",
+  "vllm_srun.families.mobius.mobius_ext_spandecode",
+  "vllm_srun.families.mobius.mobius_ext_valuedecode",
+  "vllm_srun.families.mobius.mobius_ext_release",
+  "vllm_srun.families.mobius.mobius_boxes",
+  "vllm_srun.families.mobius.mobius_ordinal",
+  "vllm_srun.families.mobius.mobius_box_release",
+]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

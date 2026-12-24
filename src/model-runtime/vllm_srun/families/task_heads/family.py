@@ -41,7 +41,7 @@ from ...heads.task import (
     Item,
     Rows,
     TaskHead,
-    identical,
+    answers_alike,
 )
 from ...heads.token import TokenHead
 from ...plugins.base import (
@@ -65,7 +65,7 @@ from ...registry import builtin
 from ...registry.artifacts import named_files, safetensors_elements
 from ...registry.resolve import fetch
 from ...text.pairs import PairEnvelope
-from ...text.windows import Envelope, InputTooLongError
+from ...text.windows import Envelope, InputTooLongError, window_width
 from . import package as pkg
 
 OVERFLOW = ("reject", "truncate", "window")
@@ -154,9 +154,7 @@ def batch_invariant(model: TaskHeadsModel, vocab: int) -> bool:
         for name, head in model.heads.items()
         for length in INVARIANCE_PROBE
     ]
-    alone = [model.run([item])[0] for item in items]
-    together = model.run(items[::-1])[::-1]
-    return all(map(identical, alone, together))
+    return answers_alike(items, model.run, model.run)
 
 
 def graph_name(head: Head) -> str:
@@ -273,6 +271,8 @@ class TaskHeadsModel(LoadedModel[Item, Any]):
                 raise ValueError("window tokens exceed max_tokens")
             if overlap < 0:
                 raise ValueError("window overlap must not be negative")
+            if isinstance(head, SequenceHead | TokenHead):
+                window_width(head.envelope, size, overlap)
         entries: list[tuple[int, Any]] = []
         items: list[Item] = []
         input_tokens = 0

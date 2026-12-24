@@ -3,6 +3,7 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
@@ -10,6 +11,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/imageurl"
 )
 
@@ -52,6 +54,22 @@ type intentConversationHistory struct {
 	hasAssistantReply   bool
 	conversationFacts   classification.ConversationFacts
 	inputModality       classification.InputModalityFacts
+	routingInput        routinginput.Outcome
+	// turns are the user and assistant messages with text, in order.
+	turns []classification.ConversationTurn
+
+	// images are every image the request carries, as intentMessageImages.
+	images []string
+}
+
+// priorTurns are the turns before the current (last) user turn.
+func (h intentConversationHistory) priorTurns() []classification.ConversationTurn {
+	for index := len(h.turns) - 1; index >= 0; index-- {
+		if h.turns[index].Role == "user" {
+			return append([]classification.ConversationTurn(nil), h.turns[:index]...)
+		}
+	}
+	return append([]classification.ConversationTurn(nil), h.turns...)
 }
 
 type intentMessageImageURL struct {
@@ -83,7 +101,58 @@ type intentMessageContentPart struct {
 	ImageURL *intentMessageImageURL `json:"image_url,omitempty"`
 }
 
+// resolveSignalInput resolves the request as sent, ignoring routing_input.
 func (req IntentRequest) resolveSignalInput() (intentSignalInput, error) {
+	return req.resolveSignalInputWith(nil)
+}
+
+// resolveSignalInputWith applies routing_input through selector exactly as the
+// data plane does, so a preview scores the same text as live routing, and
+// gives the agent signal the preview's agent.
+func (req IntentRequest) resolveSignalInputWith(selector *routinginput.Selector) (intentSignalInput, error) {
+	agent, err := req.previewAgentFacts()
+	if err != nil {
+		return intentSignalInput{}, err
+	}
+	input, err := req.resolveRequestSignalInput(selector)
+	if err != nil {
+		return input, err
+	}
+	input.requestFacts.Agent = agent
+	return input, nil
+}
+
+// maxPreviewAgentBytes bounds a preview agent's type and request class, as
+// the data plane bounds the headers that carry them.
+const maxPreviewAgentBytes = 128
+
+// previewAgentFacts are the preview's agent facts, checked against what the
+// agent signal can name.
+func (req IntentRequest) previewAgentFacts() (classification.AgentFacts, error) {
+	if req.PreviewContext == nil || req.PreviewContext.Agent == nil {
+		return classification.AgentFacts{}, nil
+	}
+	agent := *req.PreviewContext.Agent
+	invalid := func(field string, allowed []string) error {
+		return fmt.Errorf("%w: preview_context.agent.%s must be one of %s", ErrInvalidRequestFacts, field, strings.Join(allowed, ", "))
+	}
+	if agent.Harness != "" && !slices.Contains(config.SupportedAgentHarnesses(), agent.Harness) {
+		return classification.AgentFacts{}, invalid("harness", config.SupportedAgentHarnesses())
+	}
+	if agent.Role != "" && !slices.Contains(config.SupportedAgentRoles(), agent.Role) {
+		return classification.AgentFacts{}, invalid("role", config.SupportedAgentRoles())
+	}
+	if agent.RequestClass != "" && !slices.Contains(config.SupportedAgentRequestClasses(), agent.RequestClass) {
+		return classification.AgentFacts{}, invalid("request_class", config.SupportedAgentRequestClasses())
+	}
+	if len(agent.Type) > maxPreviewAgentBytes || strings.TrimSpace(agent.Type) != agent.Type || strings.ContainsAny(agent.Type, "\r\n\x00") {
+		return classification.AgentFacts{}, fmt.Errorf("%w: preview_context.agent.type must be trimmed, at most %d bytes, without control separators",
+			ErrInvalidRequestFacts, maxPreviewAgentBytes)
+	}
+	return classification.AgentFacts{Harness: agent.Harness, Role: agent.Role, Type: agent.Type, RequestClass: agent.RequestClass}, nil
+}
+
+func (req IntentRequest) resolveRequestSignalInput(selector *routinginput.Selector) (intentSignalInput, error) {
 	if req.PreviewContext != nil {
 		for _, identity := range []string{req.PreviewContext.SessionID, req.PreviewContext.ConversationID} {
 			if len(identity) > 1024 || strings.ContainsAny(identity, "\r\n\x00") {
@@ -99,7 +168,7 @@ func (req IntentRequest) resolveSignalInput() (intentSignalInput, error) {
 
 	toolDefinitionCount := len(req.Tools) + len(req.Functions)
 	toolChoiceFacts := classification.ResolveOpenAIToolChoiceFacts(req.ToolChoice, req.FunctionCall)
-	if input, ok := resolveIntentSignalInputFromMessages(req.Messages, toolDefinitionCount); ok {
+	if input, ok := resolveIntentSignalInputFromMessages(req.Messages, toolDefinitionCount, selector); ok {
 		input.conversationFacts.ToolChoiceRequired = toolChoiceFacts.Required
 		input.conversationFacts.ToolChoiceNone = toolChoiceFacts.None
 		useTopLevelTextFallback := rawText != "" && strings.TrimSpace(input.evaluationText) == ""
@@ -111,12 +180,14 @@ func (req IntentRequest) resolveSignalInput() (intentSignalInput, error) {
 		if err != nil {
 			return intentSignalInput{}, err
 		}
-		inputModality := input.requestFacts.InputModality
+		messageFacts := input.requestFacts
 		input.requestFacts = requestFactsForIntent(
 			req.Metadata,
 			contextEstimate,
 		)
-		input.requestFacts.InputModality = inputModality
+		input.requestFacts.InputModality = messageFacts.InputModality
+		input.requestFacts.RoutingInput = messageFacts.RoutingInput
+		input.requestFacts.Turns, input.requestFacts.Images = messageFacts.Turns, messageFacts.Images
 		if useTopLevelTextFallback && text != "" && input.requestFacts.InputModality.TextContentCount == 0 {
 			// req.Text supplied user text the message walk could not see.
 			// Promoted system/assistant text must not count: it is not user
@@ -124,6 +195,9 @@ func (req IntentRequest) resolveSignalInput() (intentSignalInput, error) {
 			input.requestFacts.InputModality.TextContentCount = 1
 		}
 		input.semanticRequest = req.neutralSelectionRequest(fallbackText(rawText, useTopLevelTextFallback))
+		// invalid_tool_call is computed from the same neutral request the
+		// data plane reads, so a preview matches live routing.
+		input.conversationFacts.InvalidToolCalls = classification.InvalidRecentToolCalls(input.semanticRequest)
 		return input, nil
 	}
 
@@ -176,6 +250,7 @@ func requestFactsForIntent(
 		ContextTextBytes:       estimate.TextBytes,
 		ContextEquivalentBytes: estimate.EquivalentBytes,
 		ContextHasNonText:      estimate.HasNonText,
+		ContextReserveTokens:   estimate.ReserveTokens,
 	}
 }
 
@@ -271,12 +346,12 @@ func applyTopLevelTextFallback(input intentSignalInput, rawText string) intentSi
 	return input
 }
 
-func resolveIntentSignalInputFromMessages(messages []IntentMessage, toolDefinitionCount int) (intentSignalInput, bool) {
+func resolveIntentSignalInputFromMessages(messages []IntentMessage, toolDefinitionCount int, selector *routinginput.Selector) (intentSignalInput, bool) {
 	if len(messages) == 0 {
 		return intentSignalInput{}, false
 	}
 
-	history := extractIntentConversationHistory(messages, toolDefinitionCount)
+	history := extractIntentConversationHistory(messages, toolDefinitionCount, selector)
 	input := intentSignalInput{
 		evaluationText:    history.currentUserMessage,
 		contextText:       strings.Join(history.nonUserMessages, " "),
@@ -286,8 +361,9 @@ func resolveIntentSignalInputFromMessages(messages []IntentMessage, toolDefiniti
 		hasAssistantReply: history.hasAssistantReply,
 		imageURL:          history.currentUserImageURL,
 		conversationFacts: history.conversationFacts,
-		requestFacts:      classification.RequestFacts{InputModality: history.inputModality},
+		requestFacts:      classification.RequestFacts{InputModality: history.inputModality, RoutingInput: history.routingInput, Turns: history.priorTurns()},
 	}
+	input.requestFacts.Images = history.images
 
 	// Promote system/assistant text only with no user text AND no image; the
 	// image guard stops an image-only turn from promoting assistant text, leaving
@@ -321,7 +397,6 @@ func hasIntentConversationFacts(facts classification.ConversationFacts) bool {
 		facts.AssistantMessageCount > 0 ||
 		facts.SystemMessageCount > 0 ||
 		facts.ToolMessageCount > 0 ||
-		facts.ImageContentCount > 0 ||
 		facts.ToolDefinitionCount > 0 ||
 		facts.ToolChoiceRequired ||
 		facts.ToolChoiceNone ||
@@ -330,27 +405,38 @@ func hasIntentConversationFacts(facts classification.ConversationFacts) bool {
 		facts.HasDeveloperMessage
 }
 
-func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCount int) intentConversationHistory {
+func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCount int, selector *routinginput.Selector) intentConversationHistory {
 	history := intentConversationHistory{
 		conversationFacts: classification.ConversationFacts{
 			ToolDefinitionCount: toolDefinitionCount,
 		},
 	}
 	previousWasToolResult := false
+	toolFailures := intentToolFailures{calls: map[string]*llmprotocol.ToolCall{}}
+	routing := selector.Walk(intentUserTexts(selector, messages)...)
 
-	for _, msg := range messages {
+	for index, msg := range messages {
+		history.images = append(history.images, intentMessageImages(msg.Content)...)
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
 		rawText := extractIntentMessageRawText(msg.Content)
+		if role == "user" {
+			textOnly := selector != nil && intentMessageTextOnly(msg.Content)
+			routed, skipped := routing.UserMessage(index, rawText, textOnly)
+			if skipped {
+				continue
+			}
+			rawText = routed
+		}
 		text := strings.TrimSpace(rawText)
 		if role == "user" {
 			if rawText != "" {
 				history.currentUserRawText = rawText
 			}
 			counts := countIntentMessageModalities(msg.Content)
-			history.conversationFacts.ImageContentCount += counts.ImageContentCount
 			history.inputModality.ImageContentCount += counts.ImageContentCount
 			history.inputModality.AudioContentCount += counts.AudioContentCount
 			history.inputModality.VideoContentCount += counts.VideoContentCount
+			history.inputModality.FileContentCount += counts.FileContentCount
 			if text != "" {
 				history.inputModality.TextContentCount++
 			}
@@ -362,13 +448,97 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 			msg.ToolCallID,
 			previousWasToolResult,
 		)
+		toolFailures.observe(role, msg, rawText)
+		if text != "" && (role == "user" || role == "assistant") {
+			history.turns = append(history.turns, classification.ConversationTurn{Role: role, Text: text})
+		}
 		if recordIntentUserMessage(&history, role, text, msg.Content) {
 			continue
 		}
 		recordIntentNonUserMessage(&history, role, text)
 	}
+	history.routingInput = routing.Outcome()
+	history.conversationFacts.FailedToolResults = toolFailures.count.Failed
+	history.conversationFacts.TurnOutcome = toolFailures.outcomes.Outcome()
 
 	return history
+}
+
+// intentToolFailures counts failed tool results, and reads the turn's
+// outcome, as live routing does in a Chat Completions request: a user message
+// starts a new turn, and a tool message is read with the call it answers.
+type intentToolFailures struct {
+	count    classification.ToolFailureCount
+	outcomes classification.TurnOutcomeScan
+	calls    map[string]*llmprotocol.ToolCall
+}
+
+func (f *intentToolFailures) observe(role string, msg IntentMessage, text string) {
+	switch role {
+	case "user":
+		f.count = classification.ToolFailureCount{}
+		f.outcomes.User(text, false)
+	case "assistant":
+		f.outcomes.Assistant()
+		for _, raw := range msg.ToolCalls {
+			var call struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			}
+			if json.Unmarshal(raw, &call) == nil {
+				f.calls[call.ID] = &llmprotocol.ToolCall{ID: call.ID, Name: call.Function.Name}
+			}
+		}
+	case "tool":
+		f.count.Observe(classification.ToolResultStatusOf(llmprotocol.OpenAIChatV1, f.calls[msg.ToolCallID], nil, text))
+		f.outcomes.ToolResult(text)
+	}
+}
+
+// intentUserTexts lists the user messages as routing_input reads them, for a
+// walk's fallback; none without a selector.
+func intentUserTexts(selector *routinginput.Selector, messages []IntentMessage) []routinginput.UserText {
+	if selector == nil {
+		return nil
+	}
+	var texts []routinginput.UserText
+	for index, msg := range messages {
+		if strings.ToLower(strings.TrimSpace(msg.Role)) == "user" {
+			texts = append(texts, routinginput.UserText{Index: index, Text: extractIntentMessageRawText(msg.Content), TextOnly: intentMessageTextOnly(msg.Content)})
+		}
+	}
+	return texts
+}
+
+// intentMessageTextOnly reports whether message content is nothing but text,
+// the only kind of message routing_input may skip.
+func intentMessageTextOnly(raw json.RawMessage) bool {
+	raw = bytesTrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return true
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return true
+	}
+	var parts []intentMessageContentPart
+	if json.Unmarshal(raw, &parts) != nil {
+		var part intentMessageContentPart
+		if json.Unmarshal(raw, &part) != nil {
+			return false
+		}
+		parts = []intentMessageContentPart{part}
+	}
+	for _, part := range parts {
+		switch strings.ToLower(strings.TrimSpace(part.Type)) {
+		case "", "text", "input_text":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func observeIntentConversationMessage(
@@ -481,8 +651,34 @@ func firstSafeImageURL(parts []intentMessageContentPart) string {
 	return ""
 }
 
-// countIntentMessageModalities counts image, audio, and video content parts in
-// a message using the shared part-type table in
+// intentMessageImages are a message's image parts as canonical base64 data
+// URLs, an empty entry for one that is not inline, which is never fetched,
+// so a rule that reads images is unknown rather than asked about the rest.
+func intentMessageImages(raw json.RawMessage) []string {
+	var parts []intentMessageContentPart
+	if json.Unmarshal(bytesTrimSpace(raw), &parts) != nil {
+		var part intentMessageContentPart
+		if json.Unmarshal(bytesTrimSpace(raw), &part) != nil {
+			return nil
+		}
+		parts = []intentMessageContentPart{part}
+	}
+	var images []string
+	for _, part := range parts {
+		if modality, _ := config.InputModalityForContentPartType(part.Type); modality != config.InputModalityImage {
+			continue
+		}
+		image := ""
+		if part.ImageURL != nil {
+			image, _ = imageurl.CanonicalDataURL(strings.TrimSpace(part.ImageURL.URL))
+		}
+		images = append(images, image)
+	}
+	return images
+}
+
+// countIntentMessageModalities counts image, audio, video, and file content
+// parts in a message using the shared part-type table in
 // config.InputModalityForContentPartType. Text presence is tracked by the
 // caller from extracted text so plain string content counts too;
 // TextContentCount is never set here.
@@ -509,6 +705,8 @@ func countIntentMessageModalities(raw json.RawMessage) classification.InputModal
 			counts.AudioContentCount++
 		case config.InputModalityVideo:
 			counts.VideoContentCount++
+		case config.InputModalityFile:
+			counts.FileContentCount++
 		}
 	}
 	return counts

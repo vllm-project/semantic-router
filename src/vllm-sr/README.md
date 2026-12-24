@@ -120,31 +120,32 @@ ingress or port-forwarded gateway. It is not the Router management API used by
 
 The CLI reads canonical v0.3 YAML with
 `version/listeners/providers/routing/global`. Author a file directly, start
-from a [maintained Recipe](../../config/recipes/README.md), or fork a bundled
-virtual model.
+from a [routing recipe](../../recipes/README.md) (`vllm-sr serve --recipe <id>`
+or `vllm-sr recipe export <id>`), or fork a bundled virtual model.
 
 ```bash
 vllm-sr config validate --config config.yaml
 vllm-sr serve --config config.yaml
 ```
 
-Route policy lives in `routing.decisions[]`. For example, this decision
+Route policy lives in `recipes[].decisions[]`. For example, this decision
 fragment defines a final static fallback; merge it into a complete config that
-declares `local-model` under `providers.models` and `routing.modelCards`:
+declares `local-model` under `providers.models` and `providers.models`:
 
 ```yaml
-routing:
-  decisions:
-    - name: local-fallback
-      description: Handle requests that did not match an earlier decision.
-      priority: 0
-      rules:
-        operator: AND
-        conditions: []
-      modelRefs:
-        - model: local-model
-      algorithm:
-        type: static
+recipes:
+  - name: default
+    decisions:
+      - name: local-fallback
+        description: Handle requests that did not match an earlier decision.
+        priority: 0
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: local-model
+        algorithm:
+          type: static
 ```
 
 `vllm-sr init` was removed in v0.3. For older files, use the explicit
@@ -170,10 +171,11 @@ vllm-sr serve --config recipe.yaml --recipe-env PROVIDER_API_KEY
 
 ## Connect Models and build Mixture-of-Models
 
-Run `vllm-sr serve`, then use Dashboard to connect provider Models, choose a
-built-in or custom Recipe, and assign Models to its decisions. Dashboard keeps
-provider connection details separate from reusable routing policy and exposes
-the published names through `/v1/models`.
+Run `vllm-sr serve`, connect provider Models in Dashboard, then open
+**Routing → Recipes** and create a model from a built-in or configured Recipe by
+assigning Models to its decisions. Dashboard keeps provider connection details
+separate from reusable routing policy and exposes the published names through
+`/v1/models`.
 
 For source-controlled deployments, validate and serve one complete user-owned
 configuration:
@@ -231,6 +233,28 @@ required for a measured savings claim. Unknown usage is not zero, and spend
 reservations are not a universal provider-enforced hard USD cap. See the
 [sr-bench guide](../../website/docs/benchmarking/sr-bench/index.md) for setup, manifests,
 all nine adapters, failure recovery, regrading and dev-only training export.
+
+## Optimize a project with an agent
+
+`vllm-sr rsi` is the in-tree control plane for agent or RSI-framework campaigns
+against this project. The agent edits source, config, or a signal-model adapter.
+The CLI freezes identity and the official sr-bench plan, measures the candidate,
+accepts or restores it, and writes JSON receipts. No recipe-lab install is
+required.
+
+```bash
+vllm-sr rsi init --output intent.yaml --layer system --backend native \
+  --profile quick --manifest .rsi/measure.plan.json --metric latency_p50_s
+vllm-sr rsi start --intent intent.yaml --workdir .rsi
+vllm-sr rsi baseline --workdir .rsi
+# edit one candidate, then:
+vllm-sr rsi round --workdir .rsi
+vllm-sr rsi final --workdir .rsi
+```
+
+Follow [`cli/rsi/AGENT.md`](cli/rsi/AGENT.md) for the agent loop, layer scope,
+and model-adapter package. Recipe-lab recipe evolution stays on
+`python -m recipe_lab.rsi.cli`.
 
 ## Deploy to Kubernetes
 
