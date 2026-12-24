@@ -184,3 +184,66 @@ var _ = Describe("IngestionPipeline overlapping detaches", func() {
 		Expect(stores).To(BeEmpty())
 	}, SpecTimeout(4*detachOverlapTimeout))
 })
+
+var _ = Describe("IngestionPipeline finishJob", func() {
+	It("saves finished job counts only for active attachments", func(ctx SpecContext) {
+		for _, test := range []struct {
+			name       string
+			cancel     bool
+			wantSaves  int
+			wantStatus string
+		}{
+			{name: "normal completion", wantSaves: 1, wantStatus: "completed"},
+			{name: "cancelled completion", cancel: true, wantSaves: 0, wantStatus: "in_progress"},
+		} {
+			By(test.name)
+			registry := &mutationRegistry{MemoryMetadataRegistry: NewMemoryMetadataRegistry()}
+			embedder := newBlockingEmbedder(3)
+			defer embedder.releaseAll()
+			f := newPipelineLifecycleFixtureWithRegistry(embedder, registry)
+			DeferCleanup(os.RemoveAll, f.tempDir)
+			DeferCleanup(func(ctx SpecContext) {
+				Expect(f.pipeline.Stop(ctx)).To(Succeed())
+			}, NodeTimeout(detachOverlapTimeout))
+
+			store, err := f.mgr.CreateStore(ctx, CreateStoreRequest{Name: "finish-job"})
+			Expect(err).NotTo(HaveOccurred())
+			record, err := f.store.Save("notes.txt", []byte("The meeting is on Tuesday."), "assistants")
+			Expect(err).NotTo(HaveOccurred())
+			attachment, err := f.pipeline.AttachFileContext(ctx, store.ID, record.ID, nil)
+			Expect(err).NotTo(HaveOccurred())
+
+			var savesBefore int
+			var done <-chan struct{}
+			func() {
+				Eventually(f.mgr.writeMu.TryLock, detachOverlapTimeout).Should(BeTrue())
+				defer f.mgr.writeMu.Unlock()
+				savesBefore = len(registry.saved)
+
+				// Let finishJob set publishing while the write lock holds off its count update.
+				embedder.releaseAll()
+				Eventually(func() bool {
+					f.pipeline.mu.RLock()
+					defer f.pipeline.mu.RUnlock()
+					ctrl := f.pipeline.jobs[attachment.ID]
+					if ctrl == nil || !ctrl.publishing {
+						return false
+					}
+					done = ctrl.done
+					return true
+				}, detachOverlapTimeout).Should(BeTrue(), "job waiting to publish counts")
+				if test.cancel {
+					Expect(f.pipeline.cancelStoreJobs(ctx, store.ID)).To(Succeed())
+				}
+			}()
+			Eventually(done, detachOverlapTimeout).Should(BeClosed())
+
+			status, err := f.pipeline.GetFileStatus(attachment.ID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(status.Status).To(Equal(test.wantStatus))
+			saves := registry.saved[savesBefore:]
+			GinkgoWriter.Printf("%s made %d SaveStore calls\n", test.name, len(saves))
+			Expect(saves).To(HaveLen(test.wantSaves), test.name)
+		}
+	}, SpecTimeout(6*detachOverlapTimeout))
+})
