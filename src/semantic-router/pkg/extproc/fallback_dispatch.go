@@ -372,6 +372,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	var resBody []byte
 	var statusCode int
 	var callErr error
+	candidate.trackInflight(ctx)
 	attemptStart := time.Now()
 
 	if r.fallbackCaller != nil {
@@ -533,11 +534,6 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			return nil, evalResult, fmt.Errorf("fallback body wire validation failed: %w", validateErr)
 		}
 		responseBody = translated.Body
-	}
-
-	if ctx.InflightToken != 0 {
-		inflight.End(ctx.InflightModel, ctx.InflightToken)
-		ctx.InflightToken = 0
 	}
 
 	ctx.RequestModel = candidateModel
@@ -730,6 +726,16 @@ type fallbackCandidate struct {
 	projectedRequest *llmprotocol.Request
 	body             []byte
 	engine           *protocolcodec.Engine
+}
+
+// trackInflight moves the load as soon as the candidate is ready to send.
+// Response accounting still waits for the candidate's answer.
+func (c *fallbackCandidate) trackInflight(ctx *RequestContext) {
+	if ctx.InflightToken == 0 || ctx.InflightModel == c.model {
+		return
+	}
+	ctx.InflightToken = inflight.Move(ctx.InflightModel, c.model, ctx.InflightToken)
+	ctx.InflightModel = c.model
 }
 
 // prepareFallbackCandidate resolves a candidate's provider dispatch and
