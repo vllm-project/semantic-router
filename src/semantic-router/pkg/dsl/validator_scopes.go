@@ -14,6 +14,7 @@ func (v *Validator) checkRoutingScopes() {
 	}
 	v.checkStrategy(v.prog.Strategy, Position{})
 	v.checkCandidateRequirements(v.prog.CandidateRequirements, Position{})
+	v.checkDuplicateLocalNames()
 
 	recipeNames := map[string]Position{"default": {}}
 	for _, recipe := range v.prog.Recipes {
