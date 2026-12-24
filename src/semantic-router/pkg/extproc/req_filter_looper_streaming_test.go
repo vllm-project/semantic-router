@@ -733,7 +733,7 @@ func TestLooperStreamingTokenCalibration_UsesPhysicalTargetModelNeverAlias(t *te
 			stop:       llmprotocol.StopEndTurn,
 			terminal:   true,
 			items: map[int]*semanticStreamItem{
-				0: {role: llmprotocol.RoleAssistant, text: "synthesized", completed: true},
+				0: {role: llmprotocol.RoleAssistant, textParts: map[int]*semanticTextPart{0: {text: "synthesized"}}, completed: true},
 			},
 			order: []int{0},
 			usage: llmprotocol.Usage{
@@ -1085,7 +1085,7 @@ func TestFinalizeSemanticStreamingResponse_AbnormalStreamSetsLifecycleFailed(t *
 			stop:       llmprotocol.StopEndTurn,
 			terminal:   true,
 			items: map[int]*semanticStreamItem{
-				0: {completed: true, text: "completed text"},
+				0: {completed: true, textParts: map[int]*semanticTextPart{0: {text: "completed text"}}},
 			},
 			order: []int{0},
 			usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
