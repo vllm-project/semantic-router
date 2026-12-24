@@ -77,18 +77,43 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
   </figure>
 </div>
 
-## How it reads
+## How it works
+
+<ArticleFigure
+  src="/img/blog/mobius-1/architecture-light.jpg"
+  width={2176} height={1340}
+  alt="The MOBIUS architecture: a request (text, image, video, PDF and questions) goes through the tokenizer and vision encoder into the frozen decision core. The core reads the input once, in both directions, and reads each question at its readout position through one readout matrix into a typed answer. Extensions branch off the frozen core with their own adapters and heads"
+  diagram
+/>
+
+MOBIUS reads the whole input once, attending in both directions over it, and reads each core decision at its own readout position through one readout matrix.
 
 <ArticleFigure
   src="/img/blog/mobius-1/architecture-one-read-light.jpg"
   width={1920} height={1200}
-  alt="One frozen core reads the input once; every question is answered from that one reading, and the extensions plug in beside the core."
+  alt="One read, many questions: input tokens read each other in both directions; each question block reads the whole input and itself, never another block; a block's last token is its readout position"
   diagram
->
-  One frozen core reads the input once, and every question is answered from that reading.
-</ArticleFigure>
+/>
 
-One frozen core reads the input a single time, so eight questions cost barely more than one. Each answer is a probability read straight from that reading, so nothing is generated and every answer is ready for code. New capabilities plug in beside the core as extensions, each with its own small adapter and heads, so adding one never changes what the core already answers.
+Each question block reads the whole input and itself, never another block. So one read answers every core question, and a core question adds a few tokens, not another pass.
+
+<ArticleFigure
+  src="/img/blog/mobius-1/architecture-extensions-light.jpg"
+  width={1920} height={1120}
+  alt="Extensions on a frozen core: every row gets the frozen W x, and the extension's own question rows add B A x. Span and extract, which each replay the whole input in a pass of their own, add B A x on the input rows too; the other four leave the input rows frozen"
+  diagram
+/>
+
+The extensions are branches on the frozen core, each with its own adapter and heads. An adapter acts on its extension's question rows, and span's and extract's on the input's rows too. Their questions are read in a second pass, after the core's, so the core's answers stay exactly the same.
+
+<ArticleFigure
+  src="/img/blog/mobius-1/architecture-heads-light.jpg"
+  width={1920} height={1120}
+  alt="Pointer and box heads, schematic: the pointer head scores each input feature against the adapted question to find values and spans, the frozen features for verify and their own adapted features for span and extract; the box head reads each of four edges over 128 ordinal bins"
+  diagram
+/>
+
+Extract, span and verify point into the input: a pointer head scores the input features against the adapted question. A box is four edge markers, each read as 128 ordinal bins, and a track is a box per moment of the video.
 
 ## See it in action
 
