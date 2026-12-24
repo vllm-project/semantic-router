@@ -191269,6 +191269,7 @@ const builtInCatalogJSON = `{
         "tools",
         "structured_output",
         "vision",
+        "video",
         "long_context"
       ],
       "description": "Efficient open-weight Qwen4 multimodal MoE model for reasoning, coding, and agentic work.",

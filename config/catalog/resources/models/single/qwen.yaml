@@ -66,6 +66,7 @@
   - tools
   - structured_output
   - vision
+  - video
   - long_context
   modalities:
     input:

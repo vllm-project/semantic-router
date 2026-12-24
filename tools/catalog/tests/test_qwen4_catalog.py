@@ -105,6 +105,8 @@ class Qwen4CatalogTests(unittest.TestCase):
                 )
                 self.assertEqual(models[model]["limits"]["max_output_tokens"], 262_144)
         qwen4_35b = models["qwen/qwen4-35b-a3b"]
+        self.assertIn("video", qwen4_35b["modalities"]["input"])
+        self.assertIn("video", qwen4_35b["capabilities"])
         self.assertEqual(qwen4_35b["distribution"]["type"], "open_weights")
         self.assertEqual(
             qwen4_35b["distribution"]["source"],

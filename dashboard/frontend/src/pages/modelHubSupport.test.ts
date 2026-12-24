@@ -81,6 +81,16 @@ describe('model hub inventory support', () => {
     ).toBe(true)
   })
 
+  it('includes Qwen4 35B A3B when filtering for video capability', () => {
+    const model = catalog.models.find((item) => item.id === 'qwen/qwen4-35b-a3b')
+    expect(model?.modalities.input).toContain('video')
+    expect(model?.capabilities).toContain('video')
+    expect(modelHubCapabilities(catalog)).toContain('video')
+    expect(
+      modelHubRows(catalog, filters({ capabilities: ['video'] })).map((row) => row.model.id),
+    ).toContain('qwen/qwen4-35b-a3b')
+  })
+
   it('offers only serving providers that bind at least one Hub model', () => {
     const modelIDs = new Set(catalog.models.map((model) => model.id))
     const providers = modelHubProviders(catalog)
