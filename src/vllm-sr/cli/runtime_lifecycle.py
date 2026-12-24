@@ -687,7 +687,19 @@ def _log_runtime_commands(dashboard_disabled: bool, *, envoy: bool = True) -> No
     fields(commands)
 
 
-def _example_model(config: dict | None) -> str:
+def _example_model(config: dict | None, listener) -> str:
+    apis = listener.get("apis") or {}
+    chat = next(
+        (
+            value
+            for name, value in apis.items()
+            if ALIASES.get(name, name) == "chat_completions"
+        ),
+        None,
+    )
+    allowed = (chat or {}).get("models") or []
+    if allowed:
+        return allowed[0]
     for entrypoint in (config or {}).get("entrypoints") or []:
         names = entrypoint.get("model_names") or []
         if names:
@@ -779,7 +791,7 @@ def _print_curl_example(
     if _takes_keys(listener):
         echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '{")
-    model_json = json.dumps(_example_model(config)).replace("'", "'\"'\"'")
+    model_json = json.dumps(_example_model(config, listener)).replace("'", "'\"'\"'")
     echo(f'      "model": {model_json},')
     echo('      "messages": [')
     echo('        {"role": "user", "content": "What is the derivative of x^2?"}')
