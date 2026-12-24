@@ -31,6 +31,19 @@ func (e *maskingDispatchError) Error() string { return "PII masking failed: " + 
 
 func (e *maskingDispatchError) Unwrap() error { return e.cause }
 
+func (e *maskingDispatchError) refusal() (code, message string) {
+	return "masking_unavailable", maskingUnavailableMessage
+}
+
+// dispatchRefusal is a failure of a plugin that keeps content from the
+// provider: masking or withhold. The request it could not check is never
+// sent, and no other model is tried with it.
+type dispatchRefusal interface {
+	error
+	// refusal is the error code and the message the client reads.
+	refusal() (code, message string)
+}
+
 // ruleSpans is the one signal method masking needs: what a pii rule, or a
 // rule that finds text, finds in a text.
 type ruleSpans interface {

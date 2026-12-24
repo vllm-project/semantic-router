@@ -40,3 +40,10 @@ func requestMasking(ctx *RequestContext) *config.MaskingPluginConfig {
 func requestResponseGuard(ctx *RequestContext) *config.ResponseGuardPluginConfig {
 	return config.ResponseGuardPluginOf(requestPlugins(nil, ctx))
 }
+
+// requestWithhold is the withhold plugin a routed request runs. It withholds
+// on keyword rules of the request's recipe, so a passthrough request, which
+// has no recipe, runs none.
+func requestWithhold(ctx *RequestContext) *config.WithholdPluginConfig {
+	return config.WithholdPluginOf(requestPlugins(nil, ctx))
+}

@@ -186,6 +186,7 @@ build regenerates this block and fails if the checked-in catalog has drifted.
 | `router-replay` — route plugin | Use Router Replay to inspect requests in the Dashboard's **Requests** page: the selected route, model, token usage, response, and tool trajectory. | [`config/fragments/plugin/router-replay/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/plugin/router-replay/) | [Guide](../tutorials/plugin/router-replay) |
 | `system-prompt` — route plugin | `system_prompt` is a route-local plugin for inserting or modifying the system prompt on matched traffic. | [`config/fragments/plugin/system-prompt/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/plugin/system-prompt/) | [Guide](../tutorials/plugin/system-prompt) |
 | `tools` — route plugin | `tools` is the route-local plugin for the request's tools. | [`config/fragments/plugin/tools/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/plugin/tools/) | [Guide](../tutorials/plugin/tools) |
+| `withhold` — route plugin | `withhold` is a plugin that replaces every tool result a keyword rule matches with a fixed notice before the request is sent, so a credential an agent's tool read never reaches the model. | [`config/fragments/plugin/withhold/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/plugin/withhold/) | [Guide](../tutorials/plugin/withhold) |
 
 <!-- END GENERATED CONFIGURATION CATALOG -->
 
@@ -372,7 +373,7 @@ its recipe:
 - **Unmatched requests.** A request that matches no decision runs its recipe's
   layered plugins; a request for a concrete model runs `global.plugins` but
   skips what needs a recipe: the response cache, the context plugin's
-  retrieval, `response_guard` and masking.
+  retrieval, `response_guard`, masking and withhold.
 - **Model facts.** `capabilities`, `modalities`, `context_window_size`,
   `max_output_tokens` and `loras` sit on the model's `providers.models[]`
   entry.

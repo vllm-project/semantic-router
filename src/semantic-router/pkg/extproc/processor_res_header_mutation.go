@@ -128,6 +128,9 @@ func responseWarnings(ctx *RequestContext) string {
 	if ctx.guardOverloadAnswered {
 		warnings = append(warnings, headers.WarningGuardOverloaded)
 	}
+	if len(ctx.WithheldToolResults) > 0 {
+		warnings = append(warnings, headers.WarningWithheld)
+	}
 	if hasRuntimeSignalFailure(ctx) {
 		warnings = append(warnings, headers.WarningSignalFailed)
 	}

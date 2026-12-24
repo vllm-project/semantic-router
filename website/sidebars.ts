@@ -195,6 +195,7 @@ const sidebars: SidebarsConfig = {
                 'tutorials/plugin/request-params',
                 'tutorials/plugin/system-prompt',
                 'tutorials/plugin/tools',
+                'tutorials/plugin/withhold',
               ],
             },
             {

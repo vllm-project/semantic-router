@@ -23571,6 +23571,9 @@
                                   }
                                 }
                               },
+                              "tool_results_withheld": {
+                                "type": "integer"
+                              },
                               "upstream_error": {
                                 "nullable": true,
                                 "type": "object",
@@ -23618,6 +23621,13 @@
                                   "bytes",
                                   "decoded"
                                 ]
+                              },
+                              "withheld_rules": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             }
                           },
@@ -32322,6 +32332,9 @@
                             }
                           }
                         },
+                        "tool_results_withheld": {
+                          "type": "integer"
+                        },
                         "upstream_error": {
                           "nullable": true,
                           "type": "object",
@@ -32369,6 +32382,13 @@
                             "bytes",
                             "decoded"
                           ]
+                        },
+                        "withheld_rules": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       }
                     },

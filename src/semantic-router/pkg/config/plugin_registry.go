@@ -173,5 +173,8 @@ func builtinDecisionPlugins() []DecisionPluginType {
 		NewDecisionPluginType(DecisionPluginCatalogEntry{Type: DecisionPluginMasking, DisplayName: "Masking", Description: "Replace the personal data a pii rule finds in the provider-bound request with placeholders."}, PluginOptions[MaskingPluginConfig]{
 			Strict: true, Validate: validateMaskingPlugin,
 		}),
+		NewDecisionPluginType(DecisionPluginCatalogEntry{Type: DecisionPluginWithhold, DisplayName: "Withhold", Description: "Replace the tool results a keyword rule matches with a fixed notice before the request is sent."}, PluginOptions[WithholdPluginConfig]{
+			Strict: true, Validate: validateWithholdPlugin,
+		}),
 	}
 }

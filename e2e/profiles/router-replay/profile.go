@@ -66,6 +66,7 @@ func (p *Profile) GetTestCases() []string {
 		"router-replay-session-list-filter",
 		"router-replay-session-turn-progression",
 		"router-replay-tool-result-capture",
+		"router-replay-withheld-tool-result",
 		"router-replay-tool-event-timing",
 		"shadow-dispatch-observes-candidate-model",
 		"shadow-dispatch-multi-model-completes",

@@ -79,6 +79,7 @@ var (
 		validateSignalStageContracts,
 		validateResponseGuardReferences,
 		validateMaskingSignals,
+		validateWithholdSignals,
 		validateHeaderMutationContracts,
 		validateDecisionRouterLearningConfig,
 		validateDecisionRouterReplayCaptureContracts,

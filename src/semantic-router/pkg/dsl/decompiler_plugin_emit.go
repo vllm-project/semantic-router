@@ -22,6 +22,7 @@ var typedPluginConfigEmitters = map[string]typedPluginConfigEmitter{
 	"tools":           emitStructuredPluginConfig,
 	"header_mutation": emitHeaderMutationPluginConfig,
 	"masking":         emitStructuredPluginConfig,
+	"withhold":        emitStructuredPluginConfig,
 }
 
 func decompilePluginConfig(p *config.DecisionPlugin) string {

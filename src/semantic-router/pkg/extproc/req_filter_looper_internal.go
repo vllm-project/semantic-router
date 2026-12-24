@@ -320,6 +320,9 @@ func (r *OpenAIRouter) runLooperInternalPlugins(
 	if response := r.handleFastResponse(ctx, decisionName); response != nil {
 		return response
 	}
+	if response := r.withholdBeforeRouting(ctx, ctx.VSRSelectedModel); response != nil {
+		return response
+	}
 
 	if response, shouldReturn := r.handleCaching(ctx, decisionName); shouldReturn {
 		return response

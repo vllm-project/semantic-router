@@ -179,6 +179,7 @@ spec:
                             - router_replay
                             - system_prompt
                             - tools
+                            - withhold
                             type: string
                         required:
                         - type
