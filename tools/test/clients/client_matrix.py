@@ -3,7 +3,8 @@
 A row is one client, backend and operation. The replay server answers each
 backend under its own API base path with the codec's captures, byte for byte,
 so the Router's provider adapter and stream filters see what the provider sent
-and the client sees what the Router made of it.
+and the client sees what the Router made of it. The Router is a binary on this
+host or a Router image in a container.
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Sequence
+import uuid
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from http import HTTPStatus
@@ -38,6 +40,15 @@ OPERATIONS = (BUFFERED_CHAT, STREAMED_TOOL_CALL)
 ROUTER_READY_SECONDS = 60
 CLIENT_SECONDS = 60
 LOG_TAIL_CHARACTERS = 2000
+
+# A Router container reaches the replay server on this host under the name a
+# `vllm-sr serve` stack gives the host, so the server listens on every address.
+CONTAINER_HOST = "host.docker.internal"
+CONTAINER_REPLAY_BIND = "0.0.0.0"
+# Where a Router image keeps its binary, and where its entrypoint reads the
+# config of a stack started in standalone mode.
+IMAGE_ROUTER_BINARY = "/usr/local/bin/router"
+IMAGE_CONFIG = "/app/config.yaml"
 
 # The questions the Ollama captures answer; OpenRouter's recorded tool turn
 # answers the same weather question.
@@ -401,9 +412,13 @@ def run(row: Row, router_url: str) -> Result:
 class ReplayServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, backends: Sequence[Backend]) -> None:
-        super().__init__(("127.0.0.1", 0), ReplayHandler)
+    def __init__(self, backends: Sequence[Backend], host: str = "127.0.0.1") -> None:
+        super().__init__((host, 0), ReplayHandler)
         self.routes = {backend.route: backend for backend in backends}
+
+    @property
+    def port(self) -> int:
+        return self.server_address[1]
 
     @property
     def address(self) -> str:
@@ -451,8 +466,10 @@ class ReplayHandler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def replay(backends: Sequence[Backend]) -> Iterator[ReplayServer]:
-    server = ReplayServer(backends)
+def replay(
+    backends: Sequence[Backend], host: str = "127.0.0.1"
+) -> Iterator[ReplayServer]:
+    server = ReplayServer(backends, host)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -516,14 +533,14 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def wait_ready(url: str, process: subprocess.Popen[bytes], log: Path) -> None:
+def wait_ready(url: str, exited: Callable[[], str | None]) -> None:
+    """Poll the Router until it is ready; ``exited`` says why it stopped, if it did."""
     direct = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + ROUTER_READY_SECONDS
     while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(
-                f"the Router exited {process.returncode}:\n{log.read_text()[-LOG_TAIL_CHARACTERS:]}"
-            )
+        failure = exited()
+        if failure:
+            raise RuntimeError(failure)
         try:
             with direct.open(url, timeout=2) as response:
                 if response.status == HTTPStatus.OK:
@@ -558,9 +575,16 @@ def standalone_router(
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
+
+            def exited() -> str | None:
+                if process.poll() is None:
+                    return None
+                tail = log.read_text()[-LOG_TAIL_CHARACTERS:]
+                return f"the Router exited {process.returncode}:\n{tail}"
+
             try:
                 url = f"http://127.0.0.1:{port}"
-                wait_ready(f"{url}/ready", process, log)
+                wait_ready(f"{url}/ready", exited)
                 yield url
             finally:
                 process.terminate()
@@ -571,9 +595,142 @@ def standalone_router(
                     process.wait()
 
 
-def report(
-    results: Sequence[Result], router: Path, router_sha256: str
-) -> dict[str, Any]:
+def docker(*arguments: str) -> str:
+    """Run one docker command and return what it printed."""
+    completed = subprocess.run(
+        ["docker", *arguments], capture_output=True, text=True, check=False
+    )
+    if completed.returncode:
+        output = (completed.stderr or completed.stdout).strip()
+        raise RuntimeError(f"docker {' '.join(arguments[:2])} failed: {output}")
+    return completed.stdout
+
+
+def container_name() -> str:
+    return f"client-matrix-{uuid.uuid4().hex[:12]}"
+
+
+def remove_container(name: str) -> None:
+    subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+
+
+def container_logs(name: str) -> str:
+    completed = subprocess.run(
+        ["docker", "logs", name],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    return completed.stdout
+
+
+def container_exited(name: str) -> str | None:
+    state = json.loads(docker("inspect", "--format", "{{json .State}}", name))
+    if state.get("Running"):
+        return None
+    tail = container_logs(name)[-LOG_TAIL_CHARACTERS:]
+    return f"the Router container exited {state.get('ExitCode')}:\n{tail}"
+
+
+@contextmanager
+def container_router(
+    image: str, replay_port: int, backends: Sequence[Backend], log: Path
+) -> Iterator[str]:
+    """Run a Router image through its entrypoint in standalone mode; yield its URL.
+
+    The entrypoint takes the config path a ``vllm-sr serve`` stack passes, and
+    VLLM_SR_GATEWAY=standalone has the Router serve its listener itself. The
+    config is copied into the container, so the Docker daemon needs no access
+    to this host's files.
+    """
+    port = free_port()
+    name = container_name()
+    config = router_config(port, f"{CONTAINER_HOST}:{replay_port}", backends)
+    with tempfile.TemporaryDirectory(prefix="client-matrix-") as workdir:
+        path = Path(workdir) / "config.yaml"
+        path.write_text(json.dumps(config, indent=2))
+        docker(
+            "create",
+            "--name",
+            name,
+            f"--add-host={CONTAINER_HOST}:host-gateway",
+            "--publish",
+            f"127.0.0.1:{port}:{port}",
+            "--env",
+            "VLLM_SR_GATEWAY=standalone",
+            image,
+            IMAGE_CONFIG,
+        )
+        try:
+            docker("cp", str(path), f"{name}:{IMAGE_CONFIG}")
+            docker("start", name)
+            url = f"http://127.0.0.1:{port}"
+            wait_ready(f"{url}/ready", lambda: container_exited(name))
+            yield url
+        finally:
+            log.write_text(container_logs(name))
+            remove_container(name)
+
+
+def image_file_sha256(image: str, path: str) -> str:
+    """SHA-256 of one file in an image, copied out of a container that never starts."""
+    name = container_name()
+    docker("create", "--name", name, image)
+    try:
+        with tempfile.TemporaryDirectory(prefix="client-matrix-") as workdir:
+            copy = Path(workdir) / Path(path).name
+            docker("cp", "--follow-link", f"{name}:{path}", str(copy))
+            return sha256(copy)
+    finally:
+        remove_container(name)
+
+
+@dataclass(frozen=True)
+class RouterBinary:
+    """A Router binary the clients reach on this host."""
+
+    path: Path
+
+    def identity(self) -> dict[str, Any]:
+        return {"artifact": self.path.name, "sha256": sha256(self.path)}
+
+    @contextmanager
+    def serve(self, backends: Sequence[Backend], log: Path) -> Iterator[str]:
+        with (
+            replay(backends) as server,
+            standalone_router(self.path, server.address, backends, log) as url,
+        ):
+            yield url
+
+
+@dataclass(frozen=True)
+class RouterImage:
+    """A Router image the clients reach in a container on this host's Docker."""
+
+    reference: str
+
+    def identity(self) -> dict[str, Any]:
+        """The image as Docker holds it, and the SHA-256 of the Router binary inside."""
+        [image] = json.loads(docker("image", "inspect", self.reference))
+        return {
+            "artifact": self.reference,
+            "image_id": image["Id"],
+            "repo_digests": image.get("RepoDigests") or [],
+            "platform": f"{image['Os']}/{image['Architecture']}",
+            "sha256": image_file_sha256(self.reference, IMAGE_ROUTER_BINARY),
+        }
+
+    @contextmanager
+    def serve(self, backends: Sequence[Backend], log: Path) -> Iterator[str]:
+        with (
+            replay(backends, CONTAINER_REPLAY_BIND) as server,
+            container_router(self.reference, server.port, backends, log) as url,
+        ):
+            yield url
+
+
+def report(results: Sequence[Result], router: dict[str, Any]) -> dict[str, Any]:
     """The matrix rows, then the control rows with the result each must have."""
     controls = []
     for result in results:
@@ -582,12 +739,12 @@ def report(
                 "failed" if result.row.operation == STREAMED_TOOL_CALL else "passed"
             )
             controls.append(
-                {**result.record(router_sha256), "expected_result": expected}
+                {**result.record(router["sha256"]), "expected_result": expected}
             )
     return {
-        "router": {"artifact": router.name, "sha256": router_sha256},
+        "router": router,
         "rows": [
-            result.record(router_sha256)
+            result.record(router["sha256"])
             for result in results
             if result.row.backend.malformed_arguments is None
         ],

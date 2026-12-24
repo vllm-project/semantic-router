@@ -16,9 +16,17 @@ RESULTS: list[matrix.Result] = []
 
 @pytest.fixture(scope="module")
 def router_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    binary = Path(
-        os.environ.get("CLIENT_MATRIX_ROUTER", matrix.ROOT / "bin/router")
-    ).resolve()
+    image = os.environ.get("CLIENT_MATRIX_ROUTER_IMAGE")
+    router: matrix.RouterBinary | matrix.RouterImage = (
+        matrix.RouterImage(image)
+        if image
+        else matrix.RouterBinary(
+            Path(
+                os.environ.get("CLIENT_MATRIX_ROUTER", matrix.ROOT / "bin/router")
+            ).resolve()
+        )
+    )
+    identity = router.identity()
     report = os.environ.get("CLIENT_MATRIX_REPORT")
     if report:
         Path(report).parent.mkdir(parents=True, exist_ok=True)
@@ -28,13 +36,10 @@ def router_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         else tmp_path_factory.mktemp("router") / "router.log"
     )
     backends = (*matrix.BACKENDS, matrix.MALFORMED_TOOL_ARGUMENTS)
-    with (
-        matrix.replay(backends) as server,
-        matrix.standalone_router(binary, server.address, backends, log) as url,
-    ):
+    with router.serve(backends, log) as url:
         yield url
     if report:
-        evidence = matrix.report(RESULTS, binary, matrix.sha256(binary))
+        evidence = matrix.report(RESULTS, identity)
         Path(report).write_text(json.dumps(evidence, indent=2) + "\n")
 
 

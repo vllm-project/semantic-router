@@ -1,9 +1,10 @@
 # Client matrix
 
-Pinned OpenAI clients reach the Router built from this checkout, and the Router
-reaches each backend through its own provider adapter. A replay server answers
-those provider calls with the codec's recorded captures, so a run needs no
-provider credential, paid traffic or GPU, and every result is reproducible.
+Pinned OpenAI clients reach the Router built from this checkout, or a Router
+image, and the Router reaches each backend through its own provider adapter. A
+replay server answers those provider calls with the codec's recorded captures,
+so a run needs no provider credential, paid traffic or GPU, and every result is
+reproducible.
 
 A row is one client, backend and operation:
 
@@ -55,14 +56,22 @@ repository's pinned Node. Options:
 | Variable | Effect |
 | --- | --- |
 | `CLIENT_MATRIX_ROUTER` | The Router binary to run; defaults to this checkout's `bin/router` |
+| `CLIENT_MATRIX_ROUTER_IMAGE` | Run this Router image instead, and skip the Router build |
+| `CLIENT_MATRIX_ROW` | Run only this row, such as `openai-node/openrouter/streamed-tool-call` |
 | `CLIENT_MATRIX_REPORT` | Also write the JSON report here, with the Router's log beside it |
 
-After a first run has built the Router and installed the clients, one row runs
-alone with pytest's `-k`, from this directory:
+A Router image runs in a container on the local Docker, through its own
+entrypoint in standalone mode, as a `vllm-sr serve` stack starts it: the config
+path as its argument and `VLLM_SR_GATEWAY=standalone`. The container reaches the
+replay server on this host as `host.docker.internal`, so for an image run the
+replay server listens on every address. The config is copied into the
+container, so the Docker daemon needs no access to this host's files. The image
+must already be in the local image store:
 
 ```bash
-CLIENT_MATRIX_ROUTER=../../../bin/router ../../../.agent-harness/client-matrix/bin/python \
-  -m pytest test_client_matrix.py -k "openai-node/openrouter/streamed-tool-call"
+docker pull ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0
+make test-client-matrix CLIENT_MATRIX_ROUTER_IMAGE=ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0 \
+  CLIENT_MATRIX_ROW='openai-node/openrouter/streamed-tool-call'
 ```
 
 ## Report
@@ -72,13 +81,16 @@ result it must have. Every row records what was tested:
 
 | Field | Meaning |
 | --- | --- |
-| `router_sha256` | SHA-256 of the Router binary the clients reached |
+| `router_sha256` | SHA-256 of the Router binary the clients reached, inside the image for an image run |
 | `client`, `client_package`, `client_version`, `client_runtime` | The client and the version and runtime that actually ran |
 | `backend`, `backend_provider` | The backend and the Router provider adapter that served it |
 | `operation` | `buffered-chat` or `streamed-tool-call` |
 | `obtained` | `replayed`: the provider's side came from a capture |
 | `capture` | The replayed capture |
 | `result`, `problems` | `passed` or `failed`, and why |
+
+The report's `router` names the binary, or for an image run the image, its
+image ID, repository digests and platform.
 
 ## CI
 
