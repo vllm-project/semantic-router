@@ -43,7 +43,7 @@ func TestEncodeRequestDropsResponsesMetadataForMessages(t *testing.T) {
 	}
 
 	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1} {
-		encoded, err := engine.EncodeRequest(target, request, envelope)
+		encoded, err = engine.EncodeRequest(target, request, envelope)
 		if err != nil {
 			t.Fatalf("EncodeRequest(%s): %v", target, err)
 		}
@@ -60,7 +60,7 @@ func TestEncodeRequestDropsResponsesMetadataForMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine.EncodeRequest(llmprotocol.AnthropicMessagesV1, chat, chatEnvelope); err == nil {
+	if _, err = engine.EncodeRequest(llmprotocol.AnthropicMessagesV1, chat, chatEnvelope); err == nil {
 		t.Fatal("EncodeRequest(messages) accepted Chat metadata, want refusal")
 	}
 }
