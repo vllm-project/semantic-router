@@ -1,5 +1,6 @@
 ---
 title: Train Vela Router Models
+description: The Router asks two kinds of model, and only one of them is worth training for most applications.
 sidebar_label: Overview
 ---
 

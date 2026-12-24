@@ -22,7 +22,14 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 		return err
 	}
 	for index, itemBody := range itemBodies {
-		item, err := decodeResponsesItemWire(withoutCodexItemMetadata(itemBody), policy, false)
+		itemBody = withoutCodexItemMetadata(itemBody)
+		if isResponsesAdditionalToolsItem(itemBody) {
+			if err := decodeResponsesAdditionalToolsItem(itemBody, request, policy); err != nil {
+				return err
+			}
+			continue
+		}
+		item, err := decodeResponsesItemWire(itemBody, policy, false)
 		if err != nil {
 			return err
 		}

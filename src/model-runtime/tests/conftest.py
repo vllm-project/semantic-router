@@ -127,6 +127,13 @@ def d3_pruned_runtime(d3_pruned_package):
 
 
 @pytest.fixture(scope="session")
+def d3_turbo_package(fixture_root) -> Path:
+    from vllm_srun.testing.decision3 import write_fixture
+
+    return write_fixture(fixture_root / "d3-turbo", "turbo", seed=21)
+
+
+@pytest.fixture(scope="session")
 def png_url():
     """``png_url(width, height, seed)``: a data URL of a deterministic RGB noise-and-gradient PNG."""
     import base64

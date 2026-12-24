@@ -1,4 +1,6 @@
 ---
+title: 语言信号
+description: language 检测请求语言并将其暴露为路由信号。
 is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"

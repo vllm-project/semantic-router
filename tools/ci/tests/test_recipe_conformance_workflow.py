@@ -1,14 +1,9 @@
 from __future__ import annotations
 
 import fnmatch
-import json
-import re
-import subprocess
 import sys
 import unittest
 from pathlib import Path
-
-import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
@@ -40,7 +35,7 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
             {"inventory", "live-cpu", "report"},
         )
         self.assertIn("plan-all", self.text)
-        self.assertIn("--shards 3", self.text)
+        self.assertNotIn("--shards", self.text)
         self.assertIn("matrix.recipes_root", self.text)
         self.assertIn("matrix.report_dir", self.text)
         self.assertNotIn("live-cpu-built-in", self.text)
@@ -53,14 +48,23 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         self.assertIn('--recipe "${recipe}"', self.runner)
         self.assertIn("VSR_MGMT_TOKEN", self.runner)
 
-    def test_plan_and_evidence_share_the_bounded_source_matrix(self) -> None:
+    def test_plan_and_evidence_share_one_job_per_recipe(self) -> None:
         plan = next(
             step
             for step in self.workflow.jobs["inventory"]["steps"]
             if step.get("id") == "plan"
         )
-        self.assertIn(f"--shards {CI_SHARDS_PER_SOURCE}", plan["run"])
+        self.assertIsNone(CI_SHARDS_PER_SOURCE)
+        self.assertNotIn("--shards", plan["run"])
         self.assertIn("image-$SHARD.json", self.text)
+
+    def test_live_jobs_add_swap_before_the_probes(self) -> None:
+        steps = self.workflow.jobs["live-cpu"]["steps"]
+        names = [step.get("name") for step in steps]
+        swap = names.index("Add swap for the decision model")
+        self.assertLess(swap, names.index("Run maintained recipe probes"))
+        self.assertIn("swapon", steps[swap]["run"])
+        self.assertEqual(steps[swap]["if"], "runner.environment == 'github-hosted'")
 
     def test_report_fails_closed_on_the_source_aware_live_matrix(self) -> None:
         report_needs = needs(self.workflow.jobs["report"])
@@ -78,8 +82,8 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
     def test_rerun_report_cannot_reimport_a_stale_aggregate(self) -> None:
         artifacts = {
             "recipe-conformance-inventory",
-            "recipe-conformance-live-standalone-0",
-            "recipe-conformance-live-built-in-latest-mom-v1-0",
+            "recipe-conformance-live-recipes-0",
+            "recipe-conformance-live-recipes-1",
             "recipe-conformance-report",
         }
         selected = set()
@@ -94,46 +98,6 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
                 or fnmatch.fnmatch(name, settings.get("pattern", ""))
             )
         self.assertEqual(selected, artifacts - {"recipe-conformance-report"})
-
-    def test_full_cpu_allocation_only_targets_serial_probe_manifests(self) -> None:
-        allocation = next(
-            step
-            for step in self.workflow.jobs["live-cpu"]["steps"]
-            if "VLLM_SRUN_CPU_THREADS=" in step.get("run", "")
-        )
-        condition = re.fullmatch(
-            r"matrix\.source == '([^']+)' && matrix\.recipes == '([^']+)'",
-            allocation["if"],
-        )
-        self.assertIsNotNone(condition, "Full CPU allocation must select one shard")
-        assert condition is not None
-        matrix = json.loads(
-            subprocess.check_output(
-                [
-                    sys.executable,
-                    str(REPO_ROOT / "tools/calibration/recipe/recipe_conformance.py"),
-                    "plan-all",
-                    "--shards",
-                    "3",
-                ],
-                cwd=REPO_ROOT,
-                text=True,
-            )
-        )
-        shard = next(
-            row
-            for row in matrix["include"]
-            if row["source"] == condition.group(1)
-            and row["recipes"] == condition.group(2)
-        )
-        for recipe in shard["recipes"].split(","):
-            manifest = REPO_ROOT / shard["recipes_root"] / recipe / "probes.yaml"
-            probes = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-            self.assertEqual(
-                probes["evaluation"]["concurrency"],
-                1,
-                f"{manifest}: full CPU allocation requires serial probes",
-            )
 
     def test_inventory_validates_assets_without_repeating_authoring_units(self) -> None:
         steps = self.workflow.jobs["inventory"]["steps"]
@@ -160,8 +124,8 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         self,
     ) -> None:
         for path in (
-            "config/recipes/built-in/latest/mom-v1/config.yaml",
-            "config/recipes/built-in/latest/mom-v1/probes.yaml",
+            "recipes/routing/software-engineering/recipe.yaml",
+            "recipes/routing/software-engineering/probes.yaml",
             "tools/make/recipe-conformance.mk",
             "e2e/testing/run_recipe_conformance.sh",
         ):

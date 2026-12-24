@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -364,12 +365,14 @@ func applyRecipeMutation(doc map[string]any, name string, req recipeMutationRequ
 	}
 	doc["recipes"] = recipes
 	if req.Entrypoints != nil {
-		replaceRecipeEntrypoints(doc, name, *req.Entrypoints)
+		if err := replaceRecipeEntrypoints(doc, name, *req.Entrypoints); err != nil {
+			return false, err
+		}
 	}
 	return created, nil
 }
 
-func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames []string) {
+func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames []string) error {
 	normalized := make([]string, 0, len(modelNames))
 	for _, modelName := range modelNames {
 		modelName = strings.TrimSpace(modelName)
@@ -380,23 +383,63 @@ func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames 
 
 	entrypoints := sequenceValue(doc["entrypoints"])
 	isDefault := documentDefaultRecipe(doc) == recipeName && len(sequenceValue(doc["recipes"])) > 1
-	mapping := func() map[string]any {
-		entrypoint := map[string]any{
-			"model_names": append([]string(nil), normalized...),
-			"recipe":      recipeName,
+	var existing []map[string]any
+	existingNames := []string{}
+	for _, item := range entrypoints {
+		entrypoint := mappingValue(item)
+		if !slices.Contains(entrypointTargetRecipes(entrypoint), recipeName) {
+			continue
 		}
-		if isDefault {
+		if strings.TrimSpace(stringValue(entrypoint["recipe"])) == recipeName {
+			existing = append(existing, entrypoint)
+		}
+		for _, modelName := range sequenceValue(entrypoint["model_names"]) {
+			name := strings.TrimSpace(stringValue(modelName))
+			if name != "" && !slices.Contains(existingNames, name) {
+				existingNames = append(existingNames, name)
+			}
+		}
+	}
+
+	// Saving the same public names keeps the operator's entrypoint mappings as
+	// they are, including distinct APIs, delegation and client-auth options.
+	if len(normalized) > 0 && len(normalized) == len(existingNames) && sameStringSet(normalized, existingNames) {
+		return nil
+	}
+
+	mapping := func(template map[string]any) map[string]any {
+		entrypoint := make(map[string]any, len(template)+3)
+		for key, value := range template {
+			if key != "model_names" && key != "recipe" && key != "targets" && key != "default" {
+				entrypoint[key] = value
+			}
+		}
+		entrypoint["model_names"] = append([]string(nil), normalized...)
+		entrypoint["recipe"] = recipeName
+		if isDefault || template["default"] == true {
 			entrypoint["default"] = true
 		}
 		return entrypoint
 	}
+	if len(normalized) > 0 && len(existing) > 1 {
+		for _, other := range existing[1:] {
+			if !reflect.DeepEqual(entrypointOptions(existing[0]), entrypointOptions(other)) {
+				return fmt.Errorf("recipe %q has multiple entrypoints with different options; update them through /api/v1/config", recipeName)
+			}
+		}
+	}
+
 	filtered := make([]any, 0, len(entrypoints)+1)
 	inserted := false
 	for _, item := range entrypoints {
 		entrypoint := mappingValue(item)
 		if strings.TrimSpace(stringValue(entrypoint["recipe"])) == recipeName {
 			if !inserted && len(normalized) > 0 {
-				filtered = append(filtered, mapping())
+				template := map[string]any{}
+				if len(existing) > 0 {
+					template = existing[0]
+				}
+				filtered = append(filtered, mapping(template))
 				inserted = true
 			}
 			continue
@@ -411,7 +454,7 @@ func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames 
 			}
 			if len(remaining) == 0 {
 				if !inserted && len(normalized) > 0 {
-					filtered = append(filtered, mapping())
+					filtered = append(filtered, mapping(entrypoint))
 					inserted = true
 				}
 				continue
@@ -432,9 +475,32 @@ func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames 
 		filtered = append(filtered, item)
 	}
 	if !inserted && len(normalized) > 0 {
-		filtered = append(filtered, mapping())
+		filtered = append(filtered, mapping(map[string]any{}))
 	}
 	doc["entrypoints"] = filtered
+	return nil
+}
+
+func entrypointOptions(entrypoint map[string]any) map[string]any {
+	options := make(map[string]any, len(entrypoint))
+	for key, value := range entrypoint {
+		if key != "model_names" && key != "default" {
+			options[key] = value
+		}
+	}
+	return options
+}
+
+func sameStringSet(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for _, value := range left {
+		if !slices.Contains(right, value) {
+			return false
+		}
+	}
+	return true
 }
 
 // keepDefaultEntrypoint marks the default entrypoint of a document's only

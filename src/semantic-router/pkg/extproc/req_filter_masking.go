@@ -159,6 +159,24 @@ func spanScannerFor(requestCtx context.Context, finder ruleSpans, cfg *config.Ma
 	}
 }
 
+// requestMaskingScope returns the request's masking scope, computing and
+// pinning it on ctx.TraceContext on first use so internal Looper hops and
+// later dispatch stages share the same verified principal and root session.
+func requestMaskingScope(ctx *RequestContext) masking.Scope {
+	if scope, ok := masking.RequestScope(ctx.TraceContext); ok {
+		return scope
+	}
+	scope := masking.Scope{RootSession: ctx.SessionID}
+	if ctx.AuthenticatedPrincipal != "" {
+		// The gateway strips authentication results a peer it does not
+		// trust sent, so these name a user the deployment verified.
+		principal, _ := json.Marshal([]string{headerValueCI(ctx, headers.AuthzTenantID), ctx.AuthenticatedPrincipal})
+		scope.Principal = string(principal)
+	}
+	ctx.TraceContext = masking.WithRequestScope(ctx.TraceContext, scope)
+	return scope
+}
+
 // newMaskingAllocator returns the request's allocator. In registry mode it
 // takes indexes from the plugin's identity namespace in the request's scope:
 // the user a trusted authenticator named, or the installation without one,
@@ -172,17 +190,7 @@ func (r *OpenAIRouter) newMaskingAllocator(ctx *RequestContext, cfg *config.Mask
 	if identity == nil {
 		return nil, fmt.Errorf("identity namespace %q is not open", cfg.IdentityNamespace)
 	}
-	scope, ok := masking.RequestScope(ctx.TraceContext)
-	if !ok {
-		scope.RootSession = ctx.SessionID
-		if ctx.AuthenticatedPrincipal != "" {
-			// The gateway strips authentication results a peer it does not
-			// trust sent, so these name a user the deployment verified.
-			principal, _ := json.Marshal([]string{headerValueCI(ctx, headers.AuthzTenantID), ctx.AuthenticatedPrincipal})
-			scope.Principal = string(principal)
-		}
-		ctx.TraceContext = masking.WithRequestScope(ctx.TraceContext, scope)
-	}
+	scope := requestMaskingScope(ctx)
 	return masking.NewRegistryAllocator(cfg, identity, scope.Principal, scope.RootSession)
 }
 
