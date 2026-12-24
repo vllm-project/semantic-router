@@ -2,17 +2,18 @@
 
 The package description's name, model text, a question's threshold override,
 the trained presets, the wordings that mark a relation or evidence question,
-the base UltraBERT tokenizer, the marker layout and the marker check come from
-the same released code for every Vela 3.0 package, so the families share them
-here rather than one importing another's internals. The rows that replace a
-row whose full-input proof failed (``isolate_strict``) are the runtime's rule,
-shared for the same reason.
+the base UltraBERT tokenizer, the marker layout, the marker check and the
+normalisation of a decision's state come from the same released code for every
+Vela 3.0 package, so the families share them here rather than one importing
+another's internals. The rows that replace a row whose full-input proof failed
+(``isolate_strict``) are the runtime's rule, shared for the same reason.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -70,17 +71,36 @@ def tokens(root: Path) -> Tokens:
     )
 
 
+def normalize_state(text: str) -> str:
+    """A decision's state in the form the model reads it, whatever its surface form.
+
+    Compatibility forms are folded (NFKC), invisible formatting characters
+    (zero-width space, byte-order mark, bidi controls) and combining marks are
+    removed, and case is folded. Edits that keep a prompt's meaning therefore
+    keep its tokens, so the decision cannot move on them alone.
+    """
+    text = unicodedata.normalize("NFKC", text).casefold()
+    text = "".join(char for char in text if unicodedata.category(char) != "Cf")
+    decomposed = unicodedata.normalize("NFD", text)
+    unmarked = "".join(
+        char for char in decomposed if unicodedata.category(char)[0] != "M"
+    )
+    return unicodedata.normalize("NFC", unmarked)
+
+
 def decision_state(
     tokens: Tokens, state: str, max_len: int, truncates: bool
 ) -> list[int] | None:
     """The first ``max_len + 1`` tokens of a decision's state, read only that far.
 
-    A decision fits its whole state, keeps the state's first tokens
-    (``overflow: truncate``) or fails with ``max_length_exceeded``, so one
-    token past the input tells a longer state from one that fits. ``None`` for
-    a state certainly over the input when no decision ``truncates``: each of
-    them fails, and the state is not read at all.
+    The state is read in ``normalize_state``'s form. A decision fits its whole
+    state, keeps the state's first tokens (``overflow: truncate``) or fails
+    with ``max_length_exceeded``, so one token past the input tells a longer
+    state from one that fits. ``None`` for a state certainly over the input
+    when no decision ``truncates``: each of them fails, and the state is not
+    read at all.
     """
+    state = normalize_state(state)
     if not truncates and bounds.surely_over(tokens.tokenizer, state, max_len):
         return None
     need = max_len + 1
