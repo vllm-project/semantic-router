@@ -611,6 +611,7 @@ type RequestContext struct {
 	cancelAbandonedWork      context.CancelFunc
 	responseComplete         bool
 	bufferedResponseComplete bool
+	responseImmediateSent    bool
 
 	// Looper context
 	LooperRequest   bool                  // True only for a request-graph hop: in process, or token-authenticated

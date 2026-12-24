@@ -117,6 +117,9 @@ func (r *OpenAIRouter) cutResponseBodyReply(ctx *RequestContext, cause error) *e
 }
 
 func responseHeadersReplySent(ctx *RequestContext, response *ext_proc.ProcessingResponse, endOfStream bool) {
+	if ctx != nil && response.GetImmediateResponse() != nil {
+		ctx.responseImmediateSent = true
+	}
 	finishImmediateResponseTrace(ctx, response)
 	if endOfStream {
 		ctx.responseComplete = true
@@ -125,6 +128,9 @@ func responseHeadersReplySent(ctx *RequestContext, response *ext_proc.Processing
 }
 
 func responseBodyReplySent(ctx *RequestContext, response *ext_proc.ProcessingResponse, endOfStream bool) {
+	if ctx != nil && response.GetImmediateResponse() != nil {
+		ctx.responseImmediateSent = true
+	}
 	finishImmediateResponseTrace(ctx, response)
 	if endOfStream || ctx.StreamingComplete {
 		ctx.responseComplete = true

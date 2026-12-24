@@ -93,6 +93,20 @@ func recordResponseHeaderErrorMetrics(ctx *RequestContext, statusCode int) {
 	}
 }
 
+func recordReplacedUpstreamError(ctx *RequestContext, model string, statusCode int, body []byte) {
+	if ctx == nil || ctx.UpstreamErrorMetricRecorded || statusCode < 400 {
+		return
+	}
+	if statusCode == 503 && isConnectTimeoutError(body) {
+		metrics.RecordRequestError(model, "timeout")
+	} else if statusCode >= 500 {
+		metrics.RecordRequestError(model, "upstream_5xx")
+	} else {
+		metrics.RecordRequestError(model, "upstream_4xx")
+	}
+	ctx.UpstreamErrorMetricRecorded = true
+}
+
 func annotateUpstreamResponseSpan(ctx *RequestContext, outcome responseHeaderOutcome) {
 	if ctx == nil || ctx.UpstreamSpan == nil {
 		return

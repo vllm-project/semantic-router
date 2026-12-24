@@ -292,7 +292,7 @@ func (r *OpenAIRouter) getEffectiveTimeouts(ctx *RequestContext) (totalTimeout, 
 }
 
 func (r *OpenAIRouter) isVerifiedTimeoutTermination(ctx *RequestContext, err error) bool {
-	if ctx == nil || ctx.RequestModel == "" || ctx.ImmediateResponseEncoded || ctx.SkipProcessing {
+	if ctx == nil || ctx.RequestModel == "" || ctx.ImmediateResponseEncoded || ctx.responseImmediateSent || ctx.SkipProcessing {
 		return false
 	}
 
@@ -481,7 +481,7 @@ func handleProcessContextError(ctx *RequestContext, err error) bool {
 
 func recordProcessTimeout(ctx *RequestContext) {
 	logging.Infof("Stream deadline exceeded")
-	if ctx != nil && ctx.RequestModel != "" && !ctx.ImmediateResponseEncoded && !ctx.SkipProcessing {
+	if ctx != nil && ctx.RequestModel != "" && !ctx.ImmediateResponseEncoded && !ctx.responseImmediateSent && !ctx.SkipProcessing {
 		metrics.RecordRequestError(ctx.RequestModel, "timeout")
 	}
 }

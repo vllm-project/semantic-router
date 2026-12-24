@@ -32,7 +32,9 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 ) *ext_proc.ProcessingResponse {
 	r.noteUpstreamError(ctx, redactCallerCredential(ctx, body))
 	if r.shouldAttemptFallback(ctx) {
+		primaryModel, primaryStatus := getModelFromCtx(ctx), ctx.UpstreamStatusCode
 		if fallbackResp := r.maybeExecuteFallback(body, true, ctx); fallbackResp != nil {
+			recordReplacedUpstreamError(ctx, primaryModel, primaryStatus, body)
 			return fallbackResp
 		}
 	}

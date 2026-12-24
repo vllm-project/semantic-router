@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
@@ -2750,5 +2752,144 @@ func TestAppendReliabilityHeaders(t *testing.T) {
 	r.appendReliabilityHeaders(&headers4, "no-rel-model")
 	if len(headers4) != 0 {
 		t.Fatalf("no-rel-model: expected no headers, got %v", headers4)
+	}
+}
+
+func TestFallbackReplaced503RecordsPrimaryErrorMetric(t *testing.T) {
+	candidateJSON := []byte(`{
+		"id": "chatcmpl-fallback-503",
+		"object": "chat.completion",
+		"created": 1700000000,
+		"model": "model-fallback-1",
+		"choices": [{
+			"index": 0,
+			"message": {"role": "assistant", "content": "recovered"},
+			"finish_reason": "stop"
+		}],
+		"usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+	}`)
+
+	t.Run("header_phase_503", func(t *testing.T) {
+		router, _ := setupFallbackTestRouter(t, fallback.DefaultEnabledPolicy())
+		ctx := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
+		router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
+			return candidateJSON, http.StatusOK, nil
+		}
+
+		labels5xx := map[string]string{"reason": "upstream_5xx", "model": "model-primary"}
+		labelsTimeout := map[string]string{"reason": "timeout", "model": "model-primary"}
+		before5xx := getCounterValue("llm_request_errors_total", labels5xx)
+		beforeTimeout := getCounterValue("llm_request_errors_total", labelsTimeout)
+
+		reply := &ext_proc.ProcessingRequest_ResponseHeaders{
+			ResponseHeaders: &ext_proc.HttpHeaders{
+				Headers: &core.HeaderMap{Headers: []*core.HeaderValue{{Key: ":status", Value: "503"}}},
+			},
+		}
+		require.NoError(t, router.processResponseHeaders(NewMockStream(nil), &ext_proc.ProcessingRequest{Request: reply}, reply, ctx))
+		require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
+
+		require.Equal(t, before5xx+1, getCounterValue("llm_request_errors_total", labels5xx))
+		require.Equal(t, beforeTimeout, getCounterValue("llm_request_errors_total", labelsTimeout))
+	})
+
+	t.Run("body_phase_503_connect_timeout", func(t *testing.T) {
+		router, _ := setupFallbackTestRouter(t, fallback.DefaultEnabledPolicy())
+		ctx := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
+		ctx.UpstreamStatusCode = http.StatusServiceUnavailable
+		router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
+			return candidateJSON, http.StatusOK, nil
+		}
+
+		labels5xx := map[string]string{"reason": "upstream_5xx", "model": "model-primary"}
+		labelsTimeout := map[string]string{"reason": "timeout", "model": "model-primary"}
+		before5xx := getCounterValue("llm_request_errors_total", labels5xx)
+		beforeTimeout := getCounterValue("llm_request_errors_total", labelsTimeout)
+
+		bodyReq := &ext_proc.ProcessingRequest_ResponseBody{
+			ResponseBody: &ext_proc.HttpBody{
+				Body:        []byte("upstream connect error or disconnect/reset before headers. reset reason: connection timeout"),
+				EndOfStream: true,
+			},
+		}
+		require.NoError(t, router.processResponseBody(NewMockStream(nil), bodyReq, ctx))
+		require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
+
+		require.Equal(t, beforeTimeout+1, getCounterValue("llm_request_errors_total", labelsTimeout))
+		require.Equal(t, before5xx, getCounterValue("llm_request_errors_total", labels5xx))
+	})
+}
+
+func TestStreamingFallbackImmediateResponseEOFNotCountedAsTimeout(t *testing.T) {
+	candidateJSON := []byte(`{
+		"id": "chatcmpl-fallback-stream",
+		"object": "chat.completion",
+		"created": 1700000000,
+		"model": "model-fallback-1",
+		"choices": [{
+			"index": 0,
+			"message": {"role": "assistant", "content": "buffered fallback answer"},
+			"finish_reason": "stop"
+		}],
+		"usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+	}`)
+
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, router *OpenAIRouter, ctx *RequestContext)
+	}{
+		{
+			name: "header_phase",
+			run: func(t *testing.T, router *OpenAIRouter, ctx *RequestContext) {
+				reply := &ext_proc.ProcessingRequest_ResponseHeaders{
+					ResponseHeaders: &ext_proc.HttpHeaders{
+						Headers: &core.HeaderMap{Headers: []*core.HeaderValue{{Key: ":status", Value: "503"}}},
+					},
+				}
+				require.NoError(t, router.processResponseHeaders(NewMockStream(nil), &ext_proc.ProcessingRequest{Request: reply}, reply, ctx))
+			},
+		},
+		{
+			name: "body_phase",
+			run: func(t *testing.T, router *OpenAIRouter, ctx *RequestContext) {
+				ctx.UpstreamStatusCode = http.StatusServiceUnavailable
+				bodyReq := &ext_proc.ProcessingRequest_ResponseBody{
+					ResponseBody: &ext_proc.HttpBody{
+						Body:        []byte("service unavailable"),
+						EndOfStream: true,
+					},
+				}
+				require.NoError(t, router.processResponseBody(NewMockStream(nil), bodyReq, ctx))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, cfg := setupFallbackTestRouter(t, fallback.DefaultEnabledPolicy())
+			fallbackParams := cfg.ModelConfig["model-fallback-1"]
+			fallbackParams.Reliability = config.ProviderReliability{IdleTimeout: "1s"}
+			cfg.ModelConfig["model-fallback-1"] = fallbackParams
+
+			ctx := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
+			ctx.SemanticRequest.Stream = true
+			ctx.StartTime = time.Now().Add(-1200 * time.Millisecond)
+			ctx.ProcessingStartTime = ctx.StartTime
+
+			router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
+				return candidateJSON, http.StatusOK, nil
+			}
+
+			candidateTimeoutLabels := map[string]string{"reason": "timeout", "model": "model-fallback-1"}
+			primary5xxLabels := map[string]string{"reason": "upstream_5xx", "model": "model-primary"}
+			beforeCandidateTimeout := getCounterValue("llm_request_errors_total", candidateTimeoutLabels)
+			beforePrimary5xx := getCounterValue("llm_request_errors_total", primary5xxLabels)
+
+			tc.run(t, router, ctx)
+			require.True(t, ctx.IsStreamingResponse)
+			require.True(t, ctx.responseImmediateSent)
+			require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
+
+			require.Equal(t, beforeCandidateTimeout, getCounterValue("llm_request_errors_total", candidateTimeoutLabels))
+			require.Equal(t, beforePrimary5xx+1, getCounterValue("llm_request_errors_total", primary5xxLabels))
+		})
 	}
 }
