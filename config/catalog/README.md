@@ -67,12 +67,12 @@ a row that leaves one out.
 | Field | Meaning |
 | --- | --- |
 | `router` | The Router build: the 40-hex source commit that Router images and wheels record, or a `sha256:` image, wheel or source-tree digest. |
-| `client.package`, `client.version` | The client package as `<registry>/<name>`, such as `pypi/openai` or `npm/openai`, and its exact version. |
+| `client.package`, `client.version` | The client package as `<registry>/<name>`, such as `pypi/openai` or `npm/openai`, and its exact version, such as `3.76.1` or `1.0.0-rc.1`; never a range or wildcard. |
 | `backend` | The backend the check reached or replayed, with its version when it has one, such as `ollama 0.40.17`. |
 | `operation` | One of the provider's `supported_operations`. |
 | `stream` | Whether the client streamed the response. |
 | `obtained` | `replayed` from a protocol codec fixture, `observed_live` against a running backend, or `not_run`. |
-| `fixture` | Replayed rows only: the fixture's path under `src/semantic-router/pkg/protocolcodec/testdata/`. |
+| `fixture` | Replayed rows only: the fixture's path under `src/semantic-router/pkg/protocolcodec/testdata/`, with `#<case>` for one named case of a golden file. |
 
 A check that was skipped, such as a live check without a credential, is
 `not_run` and names no fixture; it never counts as passed.

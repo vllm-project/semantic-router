@@ -559,6 +559,13 @@ class ModelCatalogValidationTests(unittest.TestCase):
     def test_conformance_checks_record_how_each_result_was_obtained(self) -> None:
         provider = self._provider_with_checks(
             _client_check(),
+            _client_check(
+                backend="openrouter",
+                fixture=(
+                    "golden/capability/061-chat-openrouter-reasoning-details-stream-in"
+                    ".json#openrouter_gemini_recorded_tool_turn"
+                ),
+            ),
             _client_check("observed_live", stream=False, router="sha256:" + "a" * 64),
             _client_check(
                 "not_run", client={"package": "npm/openai", "version": "7.82.1"}
@@ -566,6 +573,34 @@ class ModelCatalogValidationTests(unittest.TestCase):
         )
         catalog._validate_providers([provider], self.protocols)
         self._validate_provider_schema(provider)
+
+    def test_conformance_check_client_version_is_one_exact_release(self) -> None:
+        for version in (
+            "3.76.1",
+            "v1.12.0",
+            "1.0.0-rc.1",
+            "2.0.0.post1",
+            "2.1.0+cu121",
+        ):
+            with self.subTest(version=version):
+                check = _client_check(
+                    client={"package": "pypi/openai", "version": version}
+                )
+                provider = self._provider_with_checks(check)
+                catalog._validate_providers([provider], self.protocols)
+                self._validate_provider_schema(provider)
+        for version in (">=3", "^7.0.0", "latest", "3.x", "1.latest", "1..2", "1.2.3-"):
+            with self.subTest(version=version):
+                check = _client_check(
+                    client={"package": "npm/openai", "version": version}
+                )
+                provider = self._provider_with_checks(check)
+                with self.assertRaisesRegex(
+                    catalog.CatalogBuildError, "one exact version"
+                ):
+                    catalog._validate_providers([provider], self.protocols)
+                with self.assertRaises(catalog.CatalogBuildError):
+                    self._validate_provider_schema(provider)
 
     def test_conformance_check_that_omits_a_field_is_rejected(self) -> None:
         for field in CLIENT_CHECK_FIELDS:
@@ -619,14 +654,6 @@ class ModelCatalogValidationTests(unittest.TestCase):
         del unreplayed["fixture"]
         cases = {
             "abbreviated commit": (_client_check(router="3aae896"), "router must be"),
-            "version range": (
-                _client_check(client={"package": "pypi/openai", "version": ">=3"}),
-                "one exact version",
-            ),
-            "floating version": (
-                _client_check(client={"package": "npm/openai", "version": "latest"}),
-                "one exact version",
-            ),
             "package without registry": (
                 _client_check(client={"package": "openai", "version": "3.76.1"}),
                 "<registry>/<name>",
@@ -644,6 +671,21 @@ class ModelCatalogValidationTests(unittest.TestCase):
             "fixture that does not exist": (
                 _client_check(fixture="providers/ollama-0.40.17-no-such-capture.sse"),
                 "is not a protocol codec fixture",
+            ),
+            "golden case that does not exist": (
+                _client_check(
+                    fixture=(
+                        "golden/capability/061-chat-openrouter-reasoning-details-"
+                        "stream-in.json#no_such_case"
+                    )
+                ),
+                "names a case the fixture lacks",
+            ),
+            "case on a single capture": (
+                _client_check(
+                    fixture="providers/ollama-0.40.17-chat-tool-call-stream.sse#first"
+                ),
+                "names a case the fixture lacks",
             ),
             "unknown field": (_client_check(result="passed"), "unknown fields: result"),
         }

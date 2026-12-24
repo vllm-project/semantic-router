@@ -35,7 +35,10 @@
           "required": ["package", "version"],
           "properties": {
             "package": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*/[^\\s/][^\\s]*$"},
-            "version": {"type": "string", "pattern": "^v?[0-9][0-9A-Za-z.+_-]*$"}
+            "version": {
+              "type": "string",
+              "pattern": "^v?[0-9]+(?:\\.[0-9]+)*(?:[-.]?[A-Za-z]+[-.]?[0-9]+)*(?:\\+[0-9A-Za-z]+(?:\\.[0-9A-Za-z]+)*)?$"
+            }
           }
         },
         "backend": {"$ref": "#/$defs/nonEmptyString"},
@@ -45,7 +48,10 @@
         },
         "stream": {"type": "boolean"},
         "obtained": {"enum": ["replayed", "observed_live", "not_run"]},
-        "fixture": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+$"}
+        "fixture": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+(?:#[A-Za-z0-9][A-Za-z0-9._-]*)?$"
+        }
       },
       "if": {"properties": {"obtained": {"const": "replayed"}}},
       "then": {"required": ["fixture"]},

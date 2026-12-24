@@ -69,7 +69,8 @@ type ConformanceCheck struct {
 	Operation string                 `json:"operation"`
 	Stream    bool                   `json:"stream"`
 	Obtained  string                 `json:"obtained"`
-	// Fixture is the protocol codec testdata path a replayed check used.
+	// Fixture is the protocol codec testdata path a replayed check used, with
+	// #<case> for one named case of a golden file.
 	Fixture string `json:"fixture,omitempty"`
 }
 

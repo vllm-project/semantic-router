@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -33,8 +34,16 @@ CONFORMANCE_CHECK_FIELDS = (
 CONFORMANCE_CHECK_OBTAINED = ("replayed", "observed_live", "not_run")
 ROUTER_DIGEST = re.compile(r"[0-9a-f]{40}|sha256:[0-9a-f]{64}")
 CLIENT_PACKAGE = re.compile(r"[a-z0-9][a-z0-9.-]*/[^\s/]\S*")
-CLIENT_VERSION = re.compile(r"v?[0-9][0-9A-Za-z.+_-]*")
-CODEC_FIXTURE = re.compile(r"[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+")
+# A release such as 3.76.1 or v1.12.0, then numbered pre, post or dev parts
+# (rc1, -beta.1, .post2) and a build label (+cu121); never a range or wildcard.
+CLIENT_VERSION = re.compile(
+    r"v?\d+(?:\.\d+)*(?:[-.]?[A-Za-z]+[-.]?\d+)*(?:\+[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"
+)
+# A fixture file, or one named case of a golden file after #.
+CODEC_FIXTURE = re.compile(
+    r"(?P<path>[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+)"
+    r"(?:#(?P<case>[A-Za-z0-9][A-Za-z0-9._-]*))?"
+)
 
 PROVIDER_FIELDS = {
     "id",
@@ -234,13 +243,28 @@ def _conformance_check_client(value: Any, label: str) -> tuple[str, str]:
 
 
 def _validate_codec_fixture(value: Any, label: str) -> None:
-    if not isinstance(value, str) or not CODEC_FIXTURE.fullmatch(value):
+    match = CODEC_FIXTURE.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
         raise CatalogBuildError(
             f"{label} must be a path under the protocol codec testdata, "
-            "such as providers/<capture>"
+            "such as providers/<capture>, with #<case> for one golden case"
         )
-    if not (CODEC_FIXTURE_ROOT / value).is_file():
+    path = CODEC_FIXTURE_ROOT / match["path"]
+    if not path.is_file():
         raise CatalogBuildError(f"{label} is not a protocol codec fixture: {value}")
+    if match["case"] is not None and match["case"] not in _golden_case_names(path):
+        raise CatalogBuildError(f"{label} names a case the fixture lacks: {value}")
+
+
+def _golden_case_names(path: Path) -> set[Any]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return set()
+    cases = document.get("cases") if isinstance(document, dict) else None
+    if not isinstance(cases, list):
+        return set()
+    return {case.get("name") for case in cases if isinstance(case, dict)}
 
 
 def _validate_provider_operations(
