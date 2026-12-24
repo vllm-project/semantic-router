@@ -198,8 +198,9 @@ A fallback keeps each attempt's cost apart. Each attempt in a fallback
 outcome's `execution_record` has its own `cost`, with its `currency` and
 `cost_source`, and its own `reported_charge` with `reported_charge_unit`; a
 zero stays zero. The attempt whose answer the Router settled has the figures
-its record has. A failed attempt keeps the usage and charge its reply
-reported, as a refused answer does, but no cost. When it reached a provider,
+its record has, even when a response guard then refused that answer or its
+stream was cut short. A failed attempt before it keeps the usage and charge
+its reply reported, as a refused answer does, but no cost. When it reached a provider,
 as a `429` does, its cost is unknown, not zero: the record counts it in
 `cost_accounting.unpriced_attempts`, is never fully priced in Replay's coverage
 or in the run view, and claims no saving (`baseline_unavailable:

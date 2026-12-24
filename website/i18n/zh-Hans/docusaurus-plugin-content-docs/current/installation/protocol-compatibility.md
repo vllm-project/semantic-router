@@ -117,7 +117,7 @@ OpenRouter 在 Chat Completions 上以 `cost` 报告其收费，单位为 credit
 - 其他后端的 `cost` 没有 Router 已知的单位，因此不会被读取。
 - 这笔收费不用于任何计价。支出预算、会话遥测和 `x-vsr-cost` 从不读取它，客户端收到的 OpenRouter 回复照旧不带它。Router 由两次调用重建的上下文恢复回答不记录收费。
 
-回退会把每次尝试的成本分开。回退结果的 `execution_record` 中，每次尝试都有自己的 `cost`（带有其 `currency` 和 `cost_source`），以及自己的 `reported_charge` 和 `reported_charge_unit`；零仍为零。Router 结算了其回答的那次尝试带有与其记录相同的数字。失败的尝试保留其回复报告的用量和收费（例如被拒绝的回答），但没有成本。当它到达了提供方（例如 `429`）时，其成本是未知的，而不是零：记录在 `cost_accounting.unpriced_attempts` 中计入它，在 Replay 的覆盖率和运行视图中永远不会完全计价，并且不声明任何节省（`baseline_unavailable: fallback_attempt_unpriced`）。没有收到回复的失败尝试（因为连接失败、被重置或超时）没有产生费用，也不会被计入，与没有提供方作答的请求一样。
+回退会把每次尝试的成本分开。回退结果的 `execution_record` 中，每次尝试都有自己的 `cost`（带有其 `currency` 和 `cost_source`），以及自己的 `reported_charge` 和 `reported_charge_unit`；零仍为零。Router 结算了其回答的那次尝试带有与其记录相同的数字，即使响应守卫随后拒绝了该回答或其流被截断。在它之前失败的尝试保留其回复报告的用量和收费（例如被拒绝的回答），但没有成本。当它到达了提供方（例如 `429`）时，其成本是未知的，而不是零：记录在 `cost_accounting.unpriced_attempts` 中计入它，在 Replay 的覆盖率和运行视图中永远不会完全计价，并且不声明任何节省（`baseline_unavailable: fallback_attempt_unpriced`）。没有收到回复的失败尝试（因为连接失败、被重置或超时）没有产生费用，也不会被计入，与没有提供方作答的请求一样。
 
 backend ref 设置 `compat_gateway`（也写作 `openai_compat_gateway`）已不再存在。仍设置它的配置：
 

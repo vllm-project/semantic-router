@@ -26,9 +26,11 @@ func noteAttemptUsage(attempt *fallback.AttemptOutcome, usage llmprotocol.Usage)
 	}
 }
 
-// noteAttemptCost gives the attempt serving the response what its call cost,
-// priced from its own usage as any call is (callCost). A call that reported
-// no usage keeps no cost: a finish reason is no evidence of a zero charge.
+// noteAttemptCost gives the attempt whose answer the Router settled what its
+// call cost, priced from its own usage as any call is (callCost): the
+// request's cost, even when a guard then refused the answer or its stream was
+// cut short. A call that reported no usage keeps no cost: a finish reason is
+// no evidence of a zero charge.
 func (r *OpenAIRouter) noteAttemptCost(attempt *fallback.AttemptOutcome, usage llmprotocol.Usage) {
 	if cost, currency, source, ok := r.callCost(attempt.Model, responseUsageFromSemanticUsage(usage)); ok {
 		attempt.Cost, attempt.Currency, attempt.CostSource = &cost, currency, source

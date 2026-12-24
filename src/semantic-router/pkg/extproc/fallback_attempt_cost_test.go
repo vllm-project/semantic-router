@@ -108,3 +108,33 @@ func TestARecordWithoutUsageKeepsItsUnpricedAttempts(t *testing.T) {
 		require.Equal(t, 1, record.CostAccounting.UnpricedAttempts)
 	}
 }
+
+// A native candidate whose answer settled and then failed, refused by a
+// response guard or cut short, is discarded, yet the request's cost is its
+// call's: its attempt keeps that cost, and the 503 before it keeps none.
+func TestANativeCandidateWhoseSettledAnswerFailedKeepsItsCost(t *testing.T) {
+	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), "model-primary", "model-fallback-1")
+	params := session.router.Config.ModelConfig["model-fallback-1"]
+	params.Pricing = config.ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10}
+	session.router.Config.ModelConfig["model-fallback-1"] = params
+	ctx := session.ctx
+	step, err := session.Fallback().Next(context.Background(), failedWith(http.StatusServiceUnavailable, "unavailable"))
+	require.NoError(t, err)
+	require.NotNil(t, step.Call)
+	session.fallback.beginResponse(http.StatusOK)
+	count := func(value int64) llmprotocol.TokenCount {
+		return llmprotocol.TokenCount{Value: llmprotocol.Int64(value), Provenance: llmprotocol.UsageAuthoritative}
+	}
+	ctx.SemanticResponse = &llmprotocol.Response{Usage: llmprotocol.Usage{
+		State: llmprotocol.UsageAvailable, InputTotal: count(9), OutputTotal: count(4), Total: count(13),
+	}}
+	require.Equal(t, 1, unpricedFallbackAttempts(ctx))
+
+	session.router.finishNativeFallbackResponse(ctx, "policy_blocked")
+	attempts := ctx.FallbackRecord.Attempts
+	require.Len(t, attempts, 2)
+	require.Nil(t, attempts[0].Cost)
+	require.True(t, attempts[1].Discarded)
+	require.NotNil(t, attempts[1].Cost, "the attempt whose answer the request paid for lost its cost")
+	require.InDelta(t, (9*2.0+4*10.0)/1e6, *attempts[1].Cost, 1e-12)
+}

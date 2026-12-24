@@ -435,7 +435,9 @@ type AttemptOutcome struct {
 	// call's cost: what its gateway billed, or its usage at the model's
 	// rates, as CostSource says (billed or priced). A zero is kept; nil when
 	// neither is known. Only the attempt whose answer the Router settled has
-	// one: a failed attempt's cost stays out of the request's.
+	// one, the request's own cost, even when a guard then refused that answer
+	// or its stream was cut short; the failed attempts before it keep their
+	// cost out of the request's.
 	Cost       *float64 `json:"cost,omitempty"`
 	Currency   string   `json:"currency,omitempty"`
 	CostSource string   `json:"cost_source,omitempty"`
