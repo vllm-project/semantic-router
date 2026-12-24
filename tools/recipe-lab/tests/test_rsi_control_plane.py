@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab.rsi.adapters_builtin import MemoryEvidence, StaticInventory
+from recipe_lab.rsi.adapters_builtin import (
+    MemoryActuator,
+    MemoryEvidence,
+    PassThroughEvaluator,
+    StaticInventory,
+)
 from recipe_lab.rsi.graduation import GraduationState, check_graduation
 from recipe_lab.rsi.models import AutonomyMode, IntentSpec
 from recipe_lab.rsi.monitors import check_canary_monitors
@@ -182,3 +187,137 @@ def test_promote_path_with_graduation(tmp_path: Path):
     # With PassThroughEvaluator canary metrics are healthy -> promoted likely
     if result.status == "promoted":
         assert result.promotion and result.promotion.get("version_id")
+
+
+class _Refusing(MemoryActuator):
+    """Deploys the bootstrap, then refuses every full or canary apply."""
+
+    def __init__(self):
+        super().__init__()
+        self.refuse = False
+
+    def apply(self, document, *, mode="full", traffic_percent=100.0):
+        out = super().apply(document, mode=mode, traffic_percent=traffic_percent)
+        if self.refuse and mode != "shadow":
+            return {"status": "applied_reload_failed"}
+        return out
+
+
+class _Tiers(PassThroughEvaluator):
+    def __init__(self):
+        self.asked = []
+
+    def evaluate(self, candidate, tiers, baseline, goal):
+        self.asked.append(list(tiers))
+        return super().evaluate(candidate, tiers, baseline, goal)
+
+
+def _orch(tmp_path, mode="auto", graduation=None, **kw):
+    evidence = MemoryEvidence(
+        [{"outcome": "overprovisioned"} for _ in range(5)]
+        + [{"outcome": "good_fit"} for _ in range(2)]
+    )
+    zero = {"require_shadow_days": 0, "require_canary_successes": 0}
+    return RSIOrchestrator(
+        intent=_intent(autonomy={"mode": mode, "graduation": graduation or zero}),
+        workdir=tmp_path,
+        inventory=StaticInventory(["qwen/3b", "qwen/7b", "qwen/14b", "qwen/32b"]),
+        evidence=evidence,
+        **kw,
+    )
+
+
+def test_a_version_the_actuator_did_not_deploy_never_becomes_active(tmp_path):
+    actuator = _Refusing()
+    orch = _orch(tmp_path, actuator=actuator)
+    before = orch.ensure_bootstrap()["version"]["id"]
+    actuator.refuse = True
+    result = orch.run_once()
+    assert result.status == "apply_failed", result.status
+    assert orch.versions.get_active().id == before
+    assert orch.ledger.list(kind="promotion.failed")
+    assert not orch.ledger.list(kind="promotion.applied")
+
+
+def test_rollback_deploys_the_target_and_reports_a_failed_deploy(tmp_path):
+    actuator = _Refusing()
+    orch = _orch(tmp_path, actuator=actuator)
+    orch.ensure_bootstrap()
+    assert orch.run_once().status == "promoted"
+    promoted = orch.versions.get_active()
+    actuator.refuse = True
+    out = orch.rollback()
+    assert out["status"] == "error"
+    assert orch.versions.get_active().id == promoted.id
+    actuator.refuse = False
+    out = orch.rollback()
+    assert out == {"status": "ok", "active": promoted.rollback_target}
+    # no RSI version id reaches the actuator's rollback, which the Router's own
+    # rollback API would refuse
+    assert actuator.rollback_calls == []
+    assert actuator.apply_calls[-1]["mode"] == "full"
+
+
+def test_live_tiers_wait_for_graduation(tmp_path):
+    evaluator = _Tiers()
+    orch = _orch(
+        tmp_path,
+        graduation={"require_shadow_days": 3, "require_canary_successes": 3},
+        evaluator=evaluator,
+    )
+    result = orch.run_once()
+    assert result.status == "blocked_by_graduation"
+    assert evaluator.asked and all(
+        "live" not in t and "canary" not in t for t in evaluator.asked
+    )
+
+
+def test_a_rollback_with_no_target_exits_one(tmp_path, capsys):
+    from recipe_lab.rsi.cli import main
+
+    intent = tmp_path / "intent.yaml"
+    intent.write_text(yaml.safe_dump(_intent().to_dict()))
+    code = main(["rollback", "--intent", str(intent), "--workdir", str(tmp_path / "w")])
+    assert code == 1
+    assert '"status": "error"' in capsys.readouterr().out
+
+
+def test_a_failed_bootstrap_ends_the_round_instead_of_crashing(tmp_path):
+    actuator = _Refusing()
+    actuator.refuse = True
+    result = _orch(tmp_path, actuator=actuator).run_once()
+    assert result.status == "apply_failed"
+
+
+def test_a_refusing_router_is_a_failed_deploy_not_a_crash(tmp_path):
+    class Raising(MemoryActuator):
+        def apply(self, document, *, mode="full", traffic_percent=100.0):
+            if self.apply_calls:
+                raise RuntimeError("409 config changed")
+            return super().apply(document, mode=mode, traffic_percent=traffic_percent)
+
+    orch = _orch(tmp_path, actuator=Raising())
+    orch.ensure_bootstrap()
+    assert orch.run_once().status == "apply_failed"
+
+
+def test_an_auto_intent_runs_as_canary_until_it_has_its_canary_successes(tmp_path):
+    orch = _orch(
+        tmp_path,
+        graduation={"require_shadow_days": 0, "require_canary_successes": 1},
+    )
+    result = orch.run_once()
+    assert result.status == "promoted" and result.promotion["mode"] == "canary"
+    assert orch.graduation_state.canary_successes == 1
+    assert orch.run_once().promotion["mode"] == "full"
+
+
+def test_a_failed_reload_puts_the_previous_file_back(tmp_path):
+    from recipe_lab.rsi.live.actuator import FileActuator
+
+    path = tmp_path / "active.yaml"
+    a = FileActuator(path, reload_command="exit 1")
+    a.apply({"recipes": [{"name": "one"}]})
+    out = a.apply({"recipes": [{"name": "two"}]})
+    assert out["status"] == "applied_reload_failed"
+    assert yaml.safe_load(path.read_text())["recipes"][0]["name"] == "one"

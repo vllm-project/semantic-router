@@ -504,3 +504,66 @@ def test_feasible_best_ignores_inconclusive():
         ),
     ]
     assert feasible_best([c], vs_fail, goal) is None
+
+
+def test_read_only_commands_never_deploy(tmp_path, capsys):
+    """status, plan and ledger on a live intent read the workdir: the Router's
+    config stays as it is, even on a fresh workdir that has no version yet."""
+    from recipe_lab.rsi.cli import main
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "out" / "active.yaml"
+    _write_replay(replay, n=200)
+    config.parent.mkdir(parents=True)
+    decision = {
+        "name": "default",
+        "priority": 0,
+        "modelRefs": [{"model": "cheap"}],
+        "algorithm": {"type": "static"},
+    }
+    config.write_text(
+        yaml.safe_dump({"recipes": [{"name": "ops", "decisions": [decision]}]})
+    )
+    before = config.read_text()
+    intent = tmp_path / "intent.yaml"
+    intent.write_text(yaml.safe_dump(_intent(replay, config).to_dict()))
+    for cmd in ("status", "plan", "ledger"):
+        argv = [cmd, "--intent", str(intent), "--workdir", str(tmp_path / "w")]
+        assert main(argv) == 0
+    assert config.read_text() == before
+    assert not list((tmp_path / "out").glob("*.prev"))
+    status = json.loads(capsys.readouterr().out.split("\n}\n")[0] + "\n}")
+    assert status["active_version"] is None and status["ledger_tail"] == []
+
+
+def test_a_refused_apply_makes_the_next_one_read_the_etag_again():
+    """A 503 persists the config the Router could not activate, which changes
+    its ETag: the next apply reads it afresh instead of failing with 412."""
+    from types import SimpleNamespace
+
+    from recipe_lab.rsi.live.mgmt_actuator import ManagementActuator
+
+    class Client:
+        def __init__(self):
+            self.etag, self.used, self.refuse = "e1", [], True
+
+        def get_config(self):
+            return SimpleNamespace(etag=self.etag, payload={"recipes": []})
+
+        def plan_config(self, yaml_text, mode):
+            raise RuntimeError("no plan")
+
+        def apply_config(self, yaml_text, mode, etag):
+            self.used.append(etag)
+            if self.refuse:
+                self.refuse, self.etag = False, "e2"
+                raise RuntimeError("HTTP 503: persisted, activation failed")
+            assert etag == self.etag, "412 CONFIG_CHANGED"
+            self.etag = "e3"
+            return SimpleNamespace(etag="e3", payload={})
+
+    a = ManagementActuator("http://127.0.0.1:1")
+    a.client = Client()
+    with pytest.raises(RuntimeError, match="503"):
+        a.apply({"recipes": [{"name": "one"}]})
+    assert a.apply({"recipes": [{"name": "two"}]})["status"] == "applied"
+    assert a.client.used == ["e1", "e2"]

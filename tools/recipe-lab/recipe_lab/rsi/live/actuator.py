@@ -77,6 +77,11 @@ class FileActuator:
             if r.returncode != 0:
                 out["status"] = "applied_reload_failed"
                 out["reload_stderr"] = r.stderr[-300:]
+                # the Router still runs the previous file, so put it back
+                prev = target.with_name(target.name + ".prev")
+                if prev.exists():
+                    shutil.copyfile(prev, target)
+                    out["restored"] = str(prev)
         return out
 
     def rollback(self, version_id: str) -> dict:

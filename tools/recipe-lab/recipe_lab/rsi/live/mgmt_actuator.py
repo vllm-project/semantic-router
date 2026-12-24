@@ -105,7 +105,13 @@ class ManagementActuator:
             etag = plan.etag or etag
         except Exception:
             pass
-        result = self.client.apply_config(yaml_text, self.mode, etag)
+        try:
+            result = self.client.apply_config(yaml_text, self.mode, etag)
+        except Exception:
+            # a refused apply can still have changed the stored config (a 503
+            # persists it), so the next apply reads the ETag afresh
+            self._etag = None
+            raise
         self._etag = result.etag or etag
         self._last_full = full
         return {
