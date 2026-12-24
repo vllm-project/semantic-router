@@ -1,6 +1,8 @@
 # Artificial Analysis identifies this release as a reasoning model but does not
 # publish the runtime effort used for these evaluations. Keep the five results
 # in the unspecified bucket instead of inferring an API effort level.
+# The live model page can change as evaluations are refreshed. The dated
+# snapshot below preserves the Terminal-Bench and Briefcase point estimates.
 - id: independent/step-5-unspecified-gdp-pdf@1.1.0
   model: stepfun/step-5
   benchmark: artificial-analysis/gdp-pdf@1.1.0
@@ -40,6 +42,7 @@
     source_model_slug: step-5
     run_kind: independent
     methodology_source: https://artificialanalysis.ai/evaluations/terminalbench-4-1
+    corroborating_snapshot: https://thelatent.co/score/releases/tli-2026-v1.0-2026-12-16-refresh-103/step-5
     agent_harness: mini-swe-agent
     harness_version: not disclosed
     task_count: 66
@@ -68,6 +71,7 @@
     source_model_slug: step-5
     run_kind: independent
     methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    corroborating_snapshot: https://thelatent.co/score/releases/tli-2026-v1.0-2026-12-16-refresh-103/step-5
     agent_harness: Stirrup
     harness_version: not disclosed
     sandbox: E2B

@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"io"
 	"mime/multipart"
+	"net/textproto"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -80,5 +82,148 @@ func TestImageEditsCodecEncodeMultipartAndDecodeResponse(t *testing.T) {
 	}
 	if got := *resp.Output[0].Content[0].GeneratedImage.Result; got != outB64 {
 		t.Fatalf("result b64 = %q, want %q", got, outB64)
+	}
+}
+
+// The OpenAI SDK sends POST /v1/images/edits as multipart/form-data: a
+// prompt, a model and the image file parts. DecodeRequest reads that wire.
+func TestImageEditsCodecDecodesMultipartRequest(t *testing.T) {
+	rawImg := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02}
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	_ = writer.WriteField("model", "qwen-image-edit-2511")
+	_ = writer.WriteField("prompt", "Change the background to a sunny beach")
+	_ = writer.WriteField("size", "512x512")
+	_ = writer.WriteField("n", "2")
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", `form-data; name="image"; filename="input.png"`)
+	h.Set("Content-Type", "image/png")
+	part, err := writer.CreatePart(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write(rawImg)
+	_ = writer.Close()
+
+	codec := ImageEditsCodec{}
+	req, _, _, err := codec.DecodeRequest(buf.Bytes(), llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("DecodeRequest: %v", err)
+	}
+	if req.Model != "qwen-image-edit-2511" || req.ImageGeneration == nil ||
+		req.ImageGeneration.Action != "edit" || req.ImageGeneration.Size != "512x512" {
+		t.Fatalf("unexpected decoded request: %+v", req)
+	}
+	if req.CandidateCount == nil || *req.CandidateCount != 2 {
+		t.Fatalf("candidate count = %v, want 2", req.CandidateCount)
+	}
+	if len(req.Messages) != 1 || len(req.Messages[0].Content) != 2 {
+		t.Fatalf("messages = %+v, want one image part and the prompt", req.Messages)
+	}
+	image := req.Messages[0].Content[0]
+	if image.Kind != llmprotocol.ContentImage || image.MediaType != "image/png" ||
+		image.Data != base64.StdEncoding.EncodeToString(rawImg) {
+		t.Fatalf("image part = %+v, want inline png media", image)
+	}
+	if text := req.Messages[0].Content[1]; text.Kind != llmprotocol.ContentText || text.Text != "Change the background to a sunny beach" {
+		t.Fatalf("prompt part = %+v", text)
+	}
+}
+
+// Multiple images may arrive as repeated image fields or image[]/image[N]
+// fields; they stay in the order the client sent them.
+func TestImageEditsCodecDecodesMultipartMultipleImages(t *testing.T) {
+	first, second := []byte{1, 2, 3}, []byte{4, 5, 6}
+	for _, fields := range [][]string{
+		{"image", "image"},
+		{"image[]", "image[]"},
+		{"image[0]", "image[1]"},
+	} {
+		var buf bytes.Buffer
+		writer := multipart.NewWriter(&buf)
+		_ = writer.WriteField("model", "qwen-image-edit-2511")
+		_ = writer.WriteField("prompt", "Combine them")
+		for i, name := range fields {
+			h := make(textproto.MIMEHeader)
+			h.Set("Content-Disposition", `form-data; name="`+name+`"; filename="input.png"`)
+			h.Set("Content-Type", "image/png")
+			part, err := writer.CreatePart(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				_, _ = part.Write(first)
+			} else {
+				_, _ = part.Write(second)
+			}
+		}
+		_ = writer.Close()
+
+		req, _, _, err := ImageEditsCodec{}.DecodeRequest(buf.Bytes(), llmprotocol.DefaultPolicy())
+		if err != nil {
+			t.Fatalf("%v: DecodeRequest: %v", fields, err)
+		}
+		content := req.Messages[0].Content
+		if len(content) != 3 ||
+			content[0].Data != base64.StdEncoding.EncodeToString(first) ||
+			content[1].Data != base64.StdEncoding.EncodeToString(second) {
+			t.Fatalf("%v: content = %+v, want both images in order", fields, content)
+		}
+	}
+}
+
+// A multipart edit without a prompt or without any image is refused as a
+// client request error, like the JSON framing.
+func TestImageEditsCodecRejectsIncompleteMultipartRequest(t *testing.T) {
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	_ = writer.WriteField("model", "qwen-image-edit-2511")
+	_ = writer.WriteField("prompt", "Change the background")
+	_ = writer.Close()
+
+	_, _, _, err := ImageEditsCodec{}.DecodeRequest(buf.Bytes(), llmprotocol.DefaultPolicy())
+	if err == nil || !strings.Contains(err.Error(), "input image is required") {
+		t.Fatalf("multipart edit without an image = %v, want an invalid_images_request error", err)
+	}
+}
+
+// The registered engine routes /v1/images/edits ingress bodies through the
+// image_edits codec's mutation decode; a multipart edit must decode there.
+func TestImageEditsMultipartDecodesThroughTheRegisteredEngine(t *testing.T) {
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	_ = writer.WriteField("model", "qwen-image-edit-2511")
+	_ = writer.WriteField("prompt", "Make it blue")
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", `form-data; name="image"; filename="in.png"`)
+	h.Set("Content-Type", "image/png")
+	part, err := writer.CreatePart(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	_ = writer.Close()
+
+	req, _, _, err := NewBuiltinEngine().DecodeRequestForMutation(llmprotocol.OpenAIImageEditsV1, buf.Bytes())
+	if err != nil {
+		t.Fatalf("ingress multipart image edit: %v", err)
+	}
+	if req.Model != "qwen-image-edit-2511" || req.ImageGeneration == nil || req.ImageGeneration.Action != "edit" {
+		t.Fatalf("decoded %+v", req)
+	}
+}
+
+// A JSON-framed edit carries the input image as a data URL; the neutral
+// request keeps it as inline media that ValidateRequest accepts.
+func TestImageEditsCodecDecodesJSONDataURL(t *testing.T) {
+	rawImg := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}
+	body := `{"model":"qwen-image-edit-2511","prompt":"Make it blue","image":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(rawImg) + `"}`
+	req, _, _, err := NewBuiltinEngine().DecodeRequestForMutation(llmprotocol.OpenAIImageEditsV1, []byte(body))
+	if err != nil {
+		t.Fatalf("JSON data URL image edit: %v", err)
+	}
+	image := req.Messages[0].Content[0]
+	if image.Kind != llmprotocol.ContentImage || image.MediaType != "image/png" || image.Data != base64.StdEncoding.EncodeToString(rawImg) {
+		t.Fatalf("image part = %+v, want inline png media", image)
 	}
 }

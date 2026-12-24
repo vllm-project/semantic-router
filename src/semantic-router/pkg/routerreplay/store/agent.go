@@ -9,6 +9,8 @@ const (
 	HarnessCursor          = "cursor"
 	HarnessOpenClaw        = "openclaw"
 	HarnessAntigravity     = "antigravity"
+	HarnessPi              = "pi"
+	HarnessCopilotCLI      = "copilot_cli"
 )
 
 // HarnessAPIClient stands for the records no harness sent, plain API

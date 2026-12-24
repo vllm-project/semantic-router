@@ -166,7 +166,7 @@ func sideCall(client harnessClient, system string) harnessClient {
 const (
 	openCodeTitleSystem      = openCodeTitleInstruction + " Generate a brief title for the conversation."
 	openCodeCompactionSystem = openCodeCompactionInstruction + ". Summarize the conversation so far so that another agent can continue it."
-	openClawSummarySystem    = openClawCompactionPrompt + " Summarize the conversation so far."
+	openClawSummarySystem    = contextSummarizationPrompt + " Summarize the conversation so far."
 )
 
 // requireKeptStep checks that a compacted conversation's first turn kept

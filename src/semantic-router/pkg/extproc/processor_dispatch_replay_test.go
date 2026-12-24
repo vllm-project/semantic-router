@@ -107,7 +107,9 @@ func TestProviderDispatchReplayPersistsFinalDemand(t *testing.T) {
 			if !tc.explicit {
 				require.Equal(t, "provider_render", admission.Source)
 				require.Equal(t, 22, admission.PromptTokens)
-				require.NotEqual(t, admission.PromptTokens, snapshots[3].PromptTokens)
+				// provider_bound holds the Router's tokenizer count, which can equal
+				// the provider's render, so the two records differ by source.
+				require.Equal(t, string(contextCountProxy), snapshots[3].CountingSource)
 				require.False(t, snapshots[0].TotalDemandKnown, "ingress must retain the original unknown reserve")
 				require.Zero(t, snapshots[0].ReservedOutputTokens)
 			}
@@ -256,10 +258,10 @@ func dispatchReplayFixture(t *testing.T, explicit bool, handler http.HandlerFunc
 	if explicit {
 		ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(12)
 	}
-	captureRequestDemand(ctx, requestDemandStageOriginal, ctx.SemanticRequest, "vllm-sr/auto")
+	r.captureRequestDemand(ctx, requestDemandStageOriginal, ctx.SemanticRequest, "vllm-sr/auto")
 	require.NoError(t, r.prepareDecisionContextOverflow(ctx, "vllm-sr/auto"))
-	captureRequestDemand(ctx, requestDemandStagePostContext, ctx.SemanticRequest, "vllm-sr/auto")
-	captureRequestDemand(ctx, requestDemandStagePostToolPolicy, ctx.SemanticRequest, "vllm-sr/auto")
+	r.captureRequestDemand(ctx, requestDemandStagePostContext, ctx.SemanticRequest, "vllm-sr/auto")
+	r.captureRequestDemand(ctx, requestDemandStagePostToolPolicy, ctx.SemanticRequest, "vllm-sr/auto")
 	return r, ctx, model
 }
 

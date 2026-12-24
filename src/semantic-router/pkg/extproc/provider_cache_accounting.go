@@ -4,11 +4,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelpricing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
 func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPricing) *store.ProviderCacheAccounting {
-	if ctx == nil || ctx.SemanticResponse == nil {
+	// A streaming Looper's semantic response covers only the synthesis
+	// call. Keep its breakdown off the multi-call parent record.
+	if ctx == nil || ctx.SemanticResponse == nil || ctx.LooperStreamingActive {
 		return nil
 	}
 	usage := ctx.SemanticResponse.Usage
@@ -111,4 +114,24 @@ func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPric
 func priceableProviderComponent(component store.TokenCostComponent) bool {
 	return component.Tokens != nil &&
 		(component.Provenance == string(llmprotocol.UsageAuthoritative) || component.Provenance == string(llmprotocol.UsageDerived))
+}
+
+// Count only the tiers recorded in Replay. An aggregate alone says
+// nothing about retention.
+func recordProviderCacheWriteMetrics(model string, usage store.UsageCost) {
+	cache := usage.ProviderCache
+	if cache == nil || (cache.State != "complete" && cache.State != "partial") {
+		return
+	}
+	currency := ""
+	if usage.Currency != nil {
+		currency = *usage.Currency
+	}
+	record := func(retention string, component store.TokenCostComponent) {
+		if priceableProviderComponent(component) {
+			metrics.RecordProviderCacheWrite(model, retention, *component.Tokens, currency, component.Cost)
+		}
+	}
+	record("5m", cache.CacheWrite5m)
+	record("1h", cache.CacheWrite1h)
 }

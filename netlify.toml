@@ -14,3 +14,5 @@
 [build.environment]
   NODE_VERSION = "22"
   PYTHON_VERSION = "3.12"
+  # Building both locales outgrew Node's default heap, about 2 GB on Netlify's 8 GB build image.
+  NODE_OPTIONS = "--max-old-space-size=6144"
