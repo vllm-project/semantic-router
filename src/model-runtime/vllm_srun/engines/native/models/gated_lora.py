@@ -7,10 +7,10 @@ everywhere else. ``GatedLinear`` computes, in eval mode:
     y = base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(y.dtype)
 
 on the gated rows, and ``torch.where`` keeps ``base(x)`` bit for bit on the
-others; with no adapter on (or one this layer does not hold) it returns
-``base(x)`` itself. Factors stay FP32 whatever the backbone holds, and are
-plain tensors, not parameters: the backbone's parameter count, dtype casts
-and checkpoint layout are the base's.
+others; with no adapter on, no row gated or an adapter this layer does not
+hold, it returns ``base(x)`` itself. Factors stay FP32 whatever the backbone
+holds, and are plain tensors, not parameters: the backbone's parameter count,
+dtype casts and checkpoint layout are the base's.
 """
 
 from __future__ import annotations
@@ -77,13 +77,24 @@ class GatedLinear(nn.Module):
         self.factors[name] = (a.float(), b.float(), float(scaling))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y: torch.Tensor = self.base(x)
+        return self.add_delta(x, self.base(x))
+
+    def add_delta(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """``y``, the base output for ``x``, plus the gated adapter's update on its rows."""
         name = self.gate.name
         if name is None or name not in self.factors:
             return y
         a, b, scaling = self.factors[name]
-        delta = ((x.float() @ a.T) @ b.T * scaling).to(y.dtype)
         rows = self.gate.mask(y.shape[0], y.device)
+        if (
+            rows is not None
+            and rows is self.gate._mask
+            and not any(self.gate.rows or ())
+        ):
+            # A held buffer (graph replay) hides which rows are gated.
+            return y
+        # Both GEMMs run on every row: GEMM blocking can tie a row to its neighbours.
+        delta = ((x.float() @ a.T) @ b.T * scaling).to(y.dtype)
         if rows is None:
             return y + delta
         return torch.where(rows.view(-1, *([1] * (y.dim() - 1))), y + delta, y)
