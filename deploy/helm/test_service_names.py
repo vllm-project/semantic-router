@@ -1,4 +1,4 @@
-"""Helm-gate contracts for the length of the chart's Service names (offline)."""
+"""Helm-gate contracts for Service names and the workloads that use them."""
 
 from __future__ import annotations
 
@@ -19,12 +19,15 @@ LONGEST_RELEASE = "r" * 52 + "x"
 EVERY_SERVICE = {"gateway": {"mode": "extproc"}, "dashboard": {"enabled": True}}
 
 
-def render(release: str, values: dict) -> list[dict]:
+def render(release: str, values: dict, namespace: str | None = None) -> list[dict]:
     with tempfile.TemporaryDirectory() as directory:
         values_file = Path(directory) / "values.yaml"
         values_file.write_text(yaml.safe_dump(values), encoding="utf-8")
+        command = ["helm", "template", release, str(CHART), "-f", str(values_file)]
+        if namespace is not None:
+            command.extend(["--namespace", namespace])
         result = subprocess.run(
-            ["helm", "template", release, str(CHART), "-f", str(values_file)],
+            command,
             capture_output=True,
             text=True,
             check=False,
@@ -177,6 +180,140 @@ class ServiceNamesTest(unittest.TestCase):
         rules = named(docs, "HTTPRoute", "-dashboard")["spec"]["rules"]
         backends = [ref["name"] for rule in rules for ref in rule["backendRefs"]]
         self.assertEqual(backends, [dashboard])
+
+
+class ObservabilityNamespaceTest(unittest.TestCase):
+    bundles = ("prometheus", "grafana", "jaeger")
+
+    def values(self, *bundles: str) -> dict:
+        return {
+            "dashboard": {"enabled": True},
+            "dependencies": {"observability": {b: {"enabled": True} for b in bundles}},
+            "config": {
+                "global": {
+                    "services": {"observability": {"tracing": {"enabled": True}}}
+                }
+            },
+        }
+
+    def tracing_endpoint(self, docs: list[dict]) -> str:
+        configmap = named(docs, "ConfigMap", "-semantic-router-config")
+        config = yaml.safe_load(configmap["data"]["config.yaml"])
+        tracing = config["global"]["services"]["observability"]["tracing"]
+        return tracing["exporter"]["endpoint"]
+
+    def test_targets_reach_the_rendered_services_from_each_client_namespace(self):
+        for release_ns, workload_ns, overrides in (
+            ("default", None, {}),
+            ("release-fixture", None, {}),
+            ("release-fixture", "release-fixture", {}),
+            ("release-fixture", "workload-fixture", {}),
+            (
+                "release-fixture",
+                "workload-fixture",
+                {
+                    "prometheus": {
+                        "forceNamespace": "metrics",
+                        "server": {
+                            "fullnameOverride": "metrics-api",
+                            "service": {"servicePort": 8088},
+                        },
+                    },
+                    "grafana": {
+                        "namespaceOverride": "monitoring",
+                        "fullnameOverride": "graphs",
+                        "service": {"port": 3001},
+                    },
+                    "jaeger": {
+                        "fullnameOverride": "traces",
+                        "jaeger": {
+                            "oAuthSidecar": {"enabled": True, "containerPort": 14180}
+                        },
+                    },
+                },
+            ),
+        ):
+            with self.subTest(
+                release_ns=release_ns, workload_ns=workload_ns, overrides=overrides
+            ):
+                values = {**self.values(*self.bundles), **overrides}
+                if workload_ns is not None:
+                    values["global"] = {"namespace": workload_ns}
+                docs = render("obs", values, release_ns)
+                services = {
+                    doc["metadata"]["labels"]["app.kubernetes.io/name"]: doc
+                    for doc in docs
+                    if doc["kind"] == "Service"
+                }
+                dashboard = named(docs, "Deployment", "-semantic-router-dashboard")
+                router = named(docs, "Deployment", "-semantic-router")
+                for workload in (router, dashboard):
+                    self.assertEqual(
+                        workload["metadata"]["namespace"], workload_ns or release_ns
+                    )
+                grafana = named(
+                    docs, "Deployment", services["grafana"]["metadata"]["name"]
+                )
+                datasource = named(docs, "ConfigMap", "-grafana-datasource")
+                with self.subTest(resource="datasource ConfigMap"):
+                    self.assertEqual(
+                        datasource["metadata"]["namespace"],
+                        grafana["metadata"]["namespace"],
+                    )
+                env = dashboard["spec"]["template"]["spec"]["containers"][0]["env"]
+                urls = {e["name"]: e.get("value") for e in env}
+                source = yaml.safe_load(
+                    datasource["data"]["prometheus-datasource.yaml"]
+                )
+                proxy = (
+                    overrides.get("jaeger", {})
+                    .get("jaeger", {})
+                    .get("oAuthSidecar", {})
+                )
+                for caller, target, app, port_name in (
+                    (dashboard, urls["TARGET_PROMETHEUS_URL"], "prometheus", "http"),
+                    (dashboard, urls["TARGET_GRAFANA_URL"], "grafana", "service"),
+                    (dashboard, urls["TARGET_JAEGER_URL"], "jaeger", "http-query"),
+                    (router, self.tracing_endpoint(docs), "jaeger", "otlp-grpc"),
+                    (grafana, source["datasources"][0]["url"], "prometheus", "http"),
+                ):
+                    with self.subTest(target=target):
+                        service = services[app]
+                        host = service["metadata"]["name"]
+                        service_ns = service["metadata"].get("namespace", release_ns)
+                        if service_ns != caller["metadata"]["namespace"]:
+                            host = f"{host}.{service_ns}"
+                        port = next(
+                            p
+                            for p in service["spec"]["ports"]
+                            if p["name"] == port_name
+                        )
+                        if port_name == "http-query" and proxy.get("enabled"):
+                            self.assertEqual(port["targetPort"], proxy["containerPort"])
+                        scheme = "" if port_name == "otlp-grpc" else "http://"
+                        self.assertEqual(target, f"{scheme}{host}:{port['port']}")
+
+    def test_explicit_exporter_addresses_stay_unchanged(self):
+        endpoint = "collector.telemetry:14317"
+        for bundled in (False, True):
+            with self.subTest(bundled=bundled):
+                values = self.values()
+                values["global"] = {"namespace": "workload-fixture"}
+                if bundled:
+                    values["dependencies"]["observability"]["jaeger"] = {
+                        "enabled": True,
+                        "serviceName": "collector.telemetry",
+                        "otlpGrpcPort": 14317,
+                    }
+                else:
+                    tracing = values["config"]["global"]["services"]["observability"][
+                        "tracing"
+                    ]
+                    tracing["exporter"] = {"endpoint": endpoint}
+                self.assertEqual(
+                    self.tracing_endpoint(render("obs", values, "release-fixture")),
+                    endpoint,
+                )
 
 
 if __name__ == "__main__":

@@ -306,7 +306,7 @@ func TestADelegateTargetHoldsEveryRoleItIsGiven(t *testing.T) {
 // The documented gateway for Claude Code and Codex accepts each harness's
 // losses only on its own entrypoint.
 func TestOneGatewayExampleScopesLossesToEachHarness(t *testing.T) {
-	page := filepath.Join("..", "..", "..", "..", "website", "docs", "installation", "agent-harness.md")
+	page := filepath.Join("..", "..", "..", "..", "website", "docs", "installation", "agent-harness-router.md")
 	content, err := os.ReadFile(page)
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +339,7 @@ func TestOneGatewayExampleScopesLossesToEachHarness(t *testing.T) {
 // The documented configs must resolve a review or memory request to its own
 // recipe and backend.
 func TestCodexDelegateExamplesRouteToTheirRecipes(t *testing.T) {
-	page := filepath.Join("..", "..", "..", "..", "website", "docs", "installation", "agent-harness.md")
+	page := filepath.Join("..", "..", "..", "..", "website", "docs", "installation", "agent-harness-features.md")
 	content, err := os.ReadFile(page)
 	if err != nil {
 		t.Fatal(err)

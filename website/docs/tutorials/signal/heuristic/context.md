@@ -1,3 +1,8 @@
+---
+title: Context Signal
+description: context detects requests that need a larger effective context window. Define context rules under recipes[].signals.context.
+---
+
 # Context Signal
 
 ## Overview
