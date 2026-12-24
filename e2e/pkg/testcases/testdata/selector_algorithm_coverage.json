@@ -9,8 +9,9 @@
   {
     "algorithm": "random",
     "tier": "supported",
-    "status": "planned",
-    "target_profile": "selector-algorithms"
+    "status": "covered",
+    "profile": "selector-algorithms",
+    "testcase": "selector-random"
   },
   {
     "algorithm": "static",
