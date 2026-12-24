@@ -171,6 +171,8 @@ type RunResponse struct {
 type RunCall struct {
 	RecordID         string                 `json:"record_id"`
 	RequestID        string                 `json:"request_id,omitempty"`
+	TraceID          string                 `json:"trace_id,omitempty"`
+	SpanID           string                 `json:"span_id,omitempty"`
 	Agent            string                 `json:"agent"`
 	Timestamp        time.Time              `json:"timestamp"`
 	DurationMS       int64                  `json:"duration_ms"`
@@ -197,6 +199,7 @@ type RunCall struct {
 	Currency         string                 `json:"currency,omitempty"`
 	PricingSource    string                 `json:"pricing_source,omitempty"`
 	RouterCalls      []store.RouterCallCost `json:"router_calls,omitempty"`
+	Attempts         []RunAttempt           `json:"attempts,omitempty"`
 	LooperAttempts   int                    `json:"looper_attempts,omitempty"`
 	ToolResults      int                    `json:"tool_results,omitempty"`
 	ToolFailures     int                    `json:"tool_failures,omitempty"`
@@ -209,6 +212,23 @@ type RunCall struct {
 	OfferedToolsAdded   []string  `json:"offered_tools_added,omitempty"`
 	OfferedToolsRemoved []string  `json:"offered_tools_removed,omitempty"`
 	Hops                []RunCall `json:"hops,omitempty"`
+}
+
+// RunAttempt summarizes one model attempt of a call's fallback chain without
+// retaining error bodies or prompt content.
+type RunAttempt struct {
+	Ordinal          int    `json:"ordinal"`
+	AttemptID        string `json:"attempt_id,omitempty"`
+	SpanID           string `json:"span_id,omitempty"`
+	Model            string `json:"model"`
+	Backend          string `json:"backend,omitempty"`
+	StatusCode       int    `json:"status_code,omitempty"`
+	TriggerClass     string `json:"trigger_class,omitempty"`
+	Discarded        bool   `json:"discarded,omitempty"`
+	RetrySameModel   bool   `json:"retry_same_model,omitempty"`
+	PromptTokens     int    `json:"prompt_tokens,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+	DurationMS       int64  `json:"duration_ms,omitempty"`
 }
 
 // RunToolCall is a tool call the model made in a call's turn, as far as

@@ -27,7 +27,14 @@ from .native_output import validate_recipes as validate_native_recipes
 from .provenance import capture_runner
 from .report import BUCKETS, make_report
 from .store import TERMINAL, now
-from .transport import CallFailure, chat, effective_request, request_phase
+from .transport import (
+    CallFailure,
+    chat,
+    cost_for,
+    effective_request,
+    make_traceparent,
+    request_phase,
+)
 
 
 class ReviewedPlanChangedError(ValueError):
@@ -70,6 +77,7 @@ class Context:
         # Conversation-scoped Router protection binds to a second identity
         # header; session-aware evaluation sends both, one pair per task.
         self.conversation_id = self.session_id
+        _, self.trace_id, _ = make_traceparent()
 
     def cancelled(self):
         return self._cancel.is_set() or time.monotonic() > self.deadline
@@ -165,8 +173,11 @@ class Context:
         activity = CallActivity(
             lambda value: self.store.update_call_activity(call_id, value)
         )
+        _, call_trace_id, call_span_id = make_traceparent(self.trace_id)
         call_data = {
             "model": selected["model"],
+            "trace_id": call_trace_id,
+            "span_id": call_span_id,
             "activity": activity.snapshot(),
             "request": {
                 "messages": messages,
@@ -222,6 +233,8 @@ class Context:
                 activity=activity,
                 session_id=session_id,
                 conversation_id=conversation_id,
+                trace_id=call_trace_id,
+                span_id=call_span_id,
                 fault_schedule_id=fault_schedule_id,
                 fault_session_id=fault_session_id,
                 fault_call_index=call_index if fault_schedule_id is not None else None,
@@ -293,6 +306,110 @@ class Context:
                 if exc.partial.get("cost_usd") is not None:
                     self.engine.reserved[self.run_id] -= reservation
             raise
+
+    def record_external_call(
+        self,
+        receipt: dict[str, Any],
+        *,
+        role: str = "subject",
+        status: str = "completed",
+    ) -> dict[str, Any]:
+        """Record a bounded content-free call receipt observed by an external durable runner."""
+        if role not in {"subject", "judge", "simulator"}:
+            raise ValueError("Unknown call role")
+        if status not in {"completed", "failed", "cancelled"}:
+            raise ValueError("Unsupported external call status")
+        with self.engine.lock:
+            if self.call_slots >= self.limits["max_calls_per_case"]:
+                raise CallFailure("Per-case call budget exhausted")
+            self.call_slots += 1
+            call_index = self.subject_call_slots
+            if role == "subject":
+                self.subject_call_slots += 1
+        selected_model = receipt.get("selected_model")
+        model = receipt.get("model") or selected_model or self.target["model"]
+        usage = receipt.get("usage")
+        cost = receipt.get("cost_usd")
+        if cost is None and self.target["kind"] == "single" and usage is not None:
+            cost = cost_for(
+                usage, selected_model or model, self.target.get("prices", {})
+            )
+        if (
+            status == "completed"
+            and self.manifest["cost_policy"] == "require_priced"
+            and cost is None
+        ):
+            raise CallFailure(
+                "Priced call returned incomplete usage or unknown model pricing"
+            )
+        _, trace_id, span_id = make_traceparent(
+            receipt.get("trace_id") or self.trace_id,
+            receipt.get("span_id"),
+        )
+        session_id = receipt.get("session_id")
+        if session_id is None and role == "subject":
+            session_id = self.session_id
+        conversation_id = receipt.get("conversation_id")
+        if conversation_id is None and role == "subject":
+            conversation_id = self.conversation_id
+        payload: dict[str, Any] = {
+            "model": model,
+            "selected_model": selected_model,
+            "decision": receipt.get("decision"),
+            "response_status": receipt.get("response_status"),
+            "trace_id": trace_id,
+            "span_id": span_id,
+            "replay_id": receipt.get("replay_id"),
+            "request_id": receipt.get("request_id"),
+            "response_path": receipt.get("response_path"),
+            "usage": usage,
+            "cost_usd": cost,
+            "cost_complete": cost is not None,
+            "inference_call_count": receipt.get(
+                "inference_call_count", 1 if status == "completed" else None
+            ),
+            "latency_s": float(receipt.get("latency_s") or 0.0),
+            "ttft_s": receipt.get("ttft_s"),
+            "finish_reason": receipt.get("finish_reason"),
+            "phase": receipt.get("phase")
+            or ("user_turn" if role == "subject" else None),
+            "phase_source": receipt.get("phase_source") or "external",
+            "fault_injected": bool(receipt.get("fault_injected")),
+            "injected_fault": receipt.get("injected_fault"),
+            "call_index": receipt.get("call_index", call_index),
+        }
+        if session_id is not None:
+            payload["session_id"] = session_id
+        if conversation_id is not None:
+            payload["conversation_id"] = conversation_id
+        if receipt.get("config_hash") is not None:
+            payload["config_hash"] = receipt["config_hash"]
+        if receipt.get("error") is not None:
+            payload["error"] = str(receipt["error"])
+        if receipt.get("durable_attempt") is not None:
+            payload["durable_attempt"] = int(receipt["durable_attempt"])
+        if receipt.get("attempts") is not None:
+            payload["attempts"] = list(receipt["attempts"])
+        call_id = self.store.start_call(
+            self.run_id,
+            self.case["id"],
+            self.target["id"],
+            role,
+            {"model": model, "trace_id": trace_id, "span_id": span_id},
+        )
+        self.store.finish_call(call_id, status, payload)
+        record = {"id": call_id, "role": role, "status": status, **payload}
+        self.calls.append(record)
+        with self.engine.lock:
+            self.engine.spent[self.run_id] = self.engine.spent.get(self.run_id, 0) + (
+                cost or 0
+            )
+            if (
+                self.manifest["cost_policy"] == "require_priced"
+                and self.engine.spent[self.run_id] > self.limits["max_cost_usd"]
+            ):
+                raise CallFailure("Measured external call spend exceeded max_cost_usd")
+        return record
 
 
 class Engine:
