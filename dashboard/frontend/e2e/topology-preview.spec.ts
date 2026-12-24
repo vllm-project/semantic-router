@@ -101,6 +101,51 @@ test('runs a preview on opening Topology with a single named recipe', async ({ p
   await expect(page.getByText('Preview details and decision trace')).toBeVisible()
 })
 
+for (const entrypoints of [
+  [],
+  [{ api: 'systemone', model_names: ['public/systemone'], recipe: 'balanced' }],
+]) {
+  test(`uses the synthetic Chat entrypoint for both views of a named default (${entrypoints.length ? 'SystemOne-only' : 'no authored entrypoint'})`, async ({
+    page,
+  }) => {
+    await page.route('**/api/router/config/all', (route) =>
+      route.fulfill({
+        json: {
+          ...config,
+          entrypoints,
+          recipes: [{ name: 'balanced', decisions: [] }],
+        },
+      }),
+    )
+    await page.route('**/api/topology/test-query', async (route) => {
+      const { model, recipe } = route.request().postDataJSON()
+      await route.fulfill({
+        status: model === 'vllm-sr/auto' && recipe === 'balanced' ? 200 : 409,
+        json: { ...success, requestedModel: model, recipe },
+      })
+    })
+
+    for (const scope of ['default', 'balanced']) {
+      await page.goto(`/topology?scope=${scope}`)
+      await expect(page.getByRole('combobox', { name: 'Recipe', exact: true })).toHaveText(
+        scope === 'default' ? 'Default routing' : scope,
+      )
+      await page.getByRole('textbox', { name: 'Test a prompt' }).fill('hello')
+      await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled()
+      const preview = page.waitForResponse((response) =>
+        response.url().endsWith('/api/topology/test-query'),
+      )
+      await page.getByRole('button', { name: 'Run', exact: true }).click()
+      const response = await preview
+      expect(response.request().postDataJSON()).toMatchObject({
+        model: 'vllm-sr/auto',
+        recipe: 'balanced',
+      })
+      expect(response.status()).toBe(200)
+    }
+  })
+}
+
 test('sends the selected entrypoint with its own bound recipe', async ({ page }) => {
   const requests: Array<Record<string, unknown>> = []
   await page.route('**/api/topology/test-query', async (route) => {
