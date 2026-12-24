@@ -8,6 +8,7 @@ from typing import Any
 from cli.config_contract import iter_routing_profiles
 from cli.model_catalog import DEFAULT_CHANNEL, _load_catalog_document
 from cli.models import UserConfig
+from cli.retired_recipes import retired_name_message
 from cli.validation_error import ValidationError
 
 
@@ -140,9 +141,14 @@ def _provider_model_errors(
     for model in config.providers.models:
         catalog = catalogs_by_alias[model.name]
         if model.catalog and catalog not in built_in_models:
+            retired = retired_name_message(catalog)
             errors.append(
                 ValidationError(
-                    f"Provider model '{model.name}' references unknown built-in catalog model '{catalog}'",
+                    (
+                        f"Provider model '{model.name}': {retired}"
+                        if retired
+                        else f"Provider model '{model.name}' references unknown built-in catalog model '{catalog}'"
+                    ),
                     field=f"providers.models.{model.name}.catalog",
                 )
             )

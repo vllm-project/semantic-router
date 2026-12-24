@@ -16,7 +16,7 @@ auth:
   prefix: Bearer
   injected_header: x-user-bedrock-key
 presentation:
-  logo: monogram
+  logo: package:bedrock
   monogram: AWS
   monochrome: false
   featured: false

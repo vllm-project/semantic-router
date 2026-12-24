@@ -6,6 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
+from math import isfinite
 
 import click
 
@@ -22,6 +23,7 @@ AGGREGATE_PATH = f"{OBSERVABILITY_REPLAYS_PATH}/aggregate"
 # Models and entrypoints shown, those with the most requests.
 TOP = 3
 LIFECYCLE = ("completed", "failed", "aborted", "in_progress", "unknown")
+CACHE_WRITE_TIERS = ("5m", "1h")
 
 
 @click.command("usage")
@@ -46,6 +48,11 @@ def usage(since: str | None, endpoint: str | None, as_json: bool) -> None:
     selected model and by the model the client asked for; each row adds its
     requests' own priced costs, the Router's calls for them included, as the
     window's spend does.
+
+    Cache-write tiers show recorded 5-minute and 1-hour token counts and
+    spend by currency for completed requests. Usage reported only as an
+    aggregate is omitted from the tier rows. Tier tokens without a recorded
+    price are counted separately from priced spend.
     """
 
     start = _window_start(since)
@@ -131,6 +138,7 @@ def _summary(client: RouterManagementClient, start: datetime) -> dict:
         "cost": summary.get("by_currency") or [],
         "prompt_cache": (aggregate.get("provider_cache") or {}).get("by_currency")
         or [],
+        "prompt_cache_write_tiers": _cache_write_tiers(records),
         "reviews": aggregate.get("reviews"),
         "models": _top(records, "selected_model"),
         "entrypoints": _top(records, "original_model"),
@@ -142,6 +150,37 @@ def _older_router(client: RouterManagementClient, why: str) -> click.ClickExcept
         f"The Router at {client.base_url} {why}: it predates this command and"
         " would give wrong figures. Upgrade the Router."
     )
+
+
+def _cache_write_tiers(records: list[dict]) -> dict[str, dict]:
+    """Sum recorded tier components without redistributing aggregate writes."""
+    totals = {}
+    for record in records:
+        if record.get("lifecycle_state") != "completed" or record.get("from_cache"):
+            continue
+        accounting = record.get("provider_cache") or {}
+        if accounting.get("state") not in ("complete", "partial"):
+            continue
+        currency = (record.get("currency") or "").strip().upper()
+        for tier in CACHE_WRITE_TIERS:
+            component = accounting.get(f"cache_write_{tier}") or {}
+            tokens = component.get("tokens")
+            if (
+                type(tokens) is not int
+                or tokens < 0
+                or component.get("provenance") not in ("authoritative", "derived")
+            ):
+                continue
+            total = totals.setdefault(
+                tier, {"tokens": 0, "spend": {}, "unpriced_tokens": 0}
+            )
+            total["tokens"] += tokens
+            cost = component.get("cost")
+            if currency and isinstance(cost, (int, float)) and isfinite(cost):
+                total["spend"][currency] = total["spend"].get(currency, 0) + cost
+            else:
+                total["unpriced_tokens"] += tokens
+    return {tier: totals[tier] for tier in CACHE_WRITE_TIERS if tier in totals}
 
 
 def _top(records: list[dict], key: str) -> list[dict]:
@@ -239,6 +278,15 @@ def _show(summary: dict) -> None:
                 f" {_requests(cache['priced_records'])}",
             )
         )
+    for tier, total in summary["prompt_cache_write_tiers"].items():
+        parts = [f"{total['tokens']:,} tokens"]
+        parts.extend(
+            _money(amount, currency)
+            for currency, amount in sorted(total["spend"].items())
+        )
+        if total["unpriced_tokens"]:
+            parts.append(f"{total['unpriced_tokens']:,} tokens without a price")
+        rows.append((f"{tier} cache write", ", ".join(parts)))
     reviews = summary["reviews"]
     if reviews and reviews.get("reviews"):
         verdicts = "no verdict"
