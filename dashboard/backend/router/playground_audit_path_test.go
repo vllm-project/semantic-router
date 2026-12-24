@@ -1,4 +1,3 @@
-
 package router
 
 import (
@@ -35,7 +34,7 @@ func TestFindPlaygroundAuditKeepsRequestedPath(t *testing.T) {
 	// The Playground resolves its proxy target from the listener the saved
 	// config declares; point that listener at the fake Router.
 	configYAML := fmt.Sprintf("version: v0.5\nlisteners:\n  - name: public\n    address: 127.0.0.1\n    port: %s\n", upstreamURL.Port())
-	if err := os.WriteFile(cfg.AbsConfigPath, []byte(configYAML), 0o644); err != nil {
+	if err = os.WriteFile(cfg.AbsConfigPath, []byte(configYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,9 +66,10 @@ func TestFindPlaygroundAuditKeepsRequestedPath(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
-	handler := http.Handler(server.Handler)
-	handler.ServeHTTP(recorder, request)
-	t.Logf("chat status = %d body = %s", recorder.Code, recorder.Body.String())
+	server.Handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("chat status = %d, want %d; body = %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
 
 	logs, total, err := store.QueryAuditLogs(context.Background(), auth.AuditLogListOptions{Action: "inference.chat", Limit: 10})
 	if err != nil {
