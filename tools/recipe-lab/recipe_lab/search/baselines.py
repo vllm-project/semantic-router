@@ -407,6 +407,51 @@ def development_feedback(
     return result
 
 
+def quality_gaps(ledger, declared, parent):
+    """Locate losses behind failed, required development guards on this parent."""
+    if not declared:
+        return {}
+    attempts = measurement_attempts(parent)
+    references = {}
+    feedback = development_feedback(
+        ledger,
+        declared,
+        parent,
+        attempts,
+        attempts,
+        parent["config_sha256"],
+        references=references,
+    )
+    fields = {
+        objectives.QUALITY: "strict",
+        objectives.SUBMITTED: objectives.SUBMITTED,
+        **objectives.PAIRED_LOSSES,
+    }
+    current = {a["task"]: a for a in attempts}
+    gaps = {}
+    for name, result in feedback.items():
+        if result.get("paired_cells") != len(current):
+            continue
+        failed = {
+            fields[r["metric"]]
+            for r in result.get("guards", [])
+            if r["metric"] in fields and r["passed"] is False
+        }
+        if not failed:
+            continue
+        model = declared[name].get("effective_settings", {}).get("model")
+        for ref in references[name]:
+            task = ref["task"]
+            if any(
+                ref.get(field) is True and current[task].get(field) is False
+                for field in failed
+            ):
+                # A routed control may have used different models. No single
+                # model is credited with its success.
+                gaps.setdefault(task, set()).add(model)
+    return gaps
+
+
 def development_context(
     ledger,
     enrollment,

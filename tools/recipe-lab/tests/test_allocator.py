@@ -367,6 +367,34 @@ class DeliveryEvidenceTest(unittest.TestCase):
         result = allocator.select(source, state(), mode("EXPLORE"))
         self.assertEqual(result["selected"]["class_id"], "many-calls")
 
+    def test_quality_guidance_keeps_eligibility_and_avoids_collateral_changes(self):
+        controls = replay_node("other", 8)
+        repairs = []
+        for name, passed, share, added in (
+            ("broad", 2, 1, 24),
+            ("late", 0, 0.2, 2),
+            ("early", 0, 0.8, 5),
+            ("costly", 0, 0.8, 8),
+        ):
+            node = replay_node(name, 0, added)
+            node["quality_opportunity"] = {
+                "passed_tasks": passed,
+                "remaining_share": share,
+                "gap_tasks": 1,
+            }
+            node["intervention"] = {"cost": {"added_strong_calls": added}}
+            repairs.append(node)
+        source = replay_tree([controls, *repairs])
+        result = allocator.select(source, state(), mode("EXPLORE"))
+        self.assertEqual(result["selected"]["class_id"], "early")
+        self.assertEqual(len(result["candidates"]), 5)
+        self.assertIsNone(allocator.select(source, state(), mode("STOP"))["selected"])
+        repairs[2]["stage_exclusion"] = "previously_measured_behavior"
+        self.assertEqual(
+            allocator.select(source, state(), mode("EXPLORE"))["selected"]["class_id"],
+            "costly",
+        )
+
     def test_observed_direction_controls_bias_without_reversing_coordinates(self):
         nodes = [
             replay_node("label", 7, direction="toward_strong"),

@@ -137,6 +137,7 @@ def _local(ledger, events, closed, stage, enrollment, summary):
         signal_evidence=_read_pin(inputs["packet"]),
         edit_spaces=[_read_pin(ref) for ref in inputs["spaces"]],
         prior_configs=same_packet,
+        acceptance_baselines=enrollment.get("baselines"),
     )
     search_tree.require_sufficient_evidence(tree)
     visited = {e["parent"]["config_sha256"] for e in events}
@@ -713,6 +714,7 @@ def transition(ledger, args):
                 signal_evidence=args.signal_evidence,
                 edit_spaces=args.edit_space,
                 cards=cards,
+                acceptance_baselines=enrollment.get("baselines"),
                 include_trial_prefixes=False,
             )
             search_tree.require_sufficient_evidence(tree)

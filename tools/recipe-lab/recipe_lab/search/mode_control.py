@@ -184,17 +184,18 @@ def _alternatives(tree, state, reversions):
             gain = margins[item["behavior_class_id"]]
             if item["partial"] or not _independent(gain):
                 continue
-            options.append(
-                {
-                    **gain,
-                    "class_id": item["class_id"],
-                    "proposal_mode": mode,
-                    "added_strong_calls": (item.get("intervention_cost") or {}).get(
-                        "added_strong_calls"
-                    ),
-                    "restored_fraction": (item.get("reversion") or {}).get("ratio"),
-                }
-            )
+            option = {
+                **gain,
+                "class_id": item["class_id"],
+                "proposal_mode": mode,
+                "added_strong_calls": (item.get("intervention_cost") or {}).get(
+                    "added_strong_calls"
+                ),
+                "restored_fraction": (item.get("reversion") or {}).get("ratio"),
+            }
+            if mode == "EXPLORE" and item.get("quality_opportunity"):
+                return option
+            options.append(option)
     choices, _ = portfolio.frontier(
         options,
         [

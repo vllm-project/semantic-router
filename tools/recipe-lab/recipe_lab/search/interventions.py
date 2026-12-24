@@ -121,6 +121,7 @@ class Interventions:
         self.cards = prefix_prior.model_limits(doc or {})
         self.calls = _calls(self.cases, scope)
         self.profiles = {}
+        self.streams = None
         self._ready = False
 
     def record(self, route_digest, rows, changes, recipe=None):
@@ -168,6 +169,49 @@ class Interventions:
             "first": first,
             "cost": self._cost(changes, targets),
         }
+
+    def annotate_quality(self, classes, gaps):
+        """One new, direction-compatible first intervention per development task."""
+        if not gaps or not self.streams:
+            return
+        seen = {
+            _hash(entry)
+            for node in classes
+            if node.get("n") or node.get("prior_behavior")
+            for entry in node.get("intervention", {}).get("first", ())
+        }
+        for node in classes:
+            if node.get("n") or node.get("prior_behavior"):
+                continue
+            profile = node.get("intervention")
+            if not profile:
+                continue
+            remaining = {}
+            touched = set()
+            for entry in profile["first"]:
+                task = entry["task"]
+                touched.add(task)
+                if (
+                    task not in gaps
+                    or _hash(entry) in seen
+                    or entry["from_model"] == entry["to_model"]
+                    or (None not in gaps[task] and entry["to_model"] not in gaps[task])
+                ):
+                    continue
+                length = len(self.streams[task, entry["session"] or ""])
+                # Fraction of the observed session still open at the first
+                # divergence, including this request. Never count the suffix
+                # as independent opportunities or predicted successful calls.
+                share = (length - entry["step"] + 1) / length
+                remaining[task] = max(share, remaining.get(task, 0))
+            if remaining:
+                node["quality_opportunity"] = {
+                    "gap_tasks": len(remaining),
+                    "passed_tasks": sum(
+                        self.cases[t]["correct"] is True for t in touched
+                    ),
+                    "remaining_share": round(sum(remaining.values()) / len(touched), 8),
+                }
 
     def _transitions(self, targets):
         before = after = longest = 0

@@ -1190,6 +1190,21 @@ the holdout adapter pin both files in the native run's `usage_receipts`.
 The protocol pins the deployment configuration, active runtime hashes, task
 controls, source measurement and effective settings before search.
 
+With staged search, a failed development guard on resolved tasks, submissions
+or paired losses also guides exploration. A task counts only when the fixed
+control succeeded on the missing outcome. The first changed delivery in a
+session must switch models, towards the verified model for a direct control.
+Each task contributes at most once. Earlier changes leave a larger fraction
+of the recorded session open. Sum those fractions across gaps and divide
+by all touched tasks to measure how focused an edit is.
+
+Among untried edits with complete evidence, compare new gap coverage, that
+fraction, exposure of passing tasks, added strong calls and total changes.
+Prefer non-dominated edits touching fewer passing tasks, then more focused
+edits and lower costs. PUCT breaks remaining ties. Measured outcomes,
+confirmation and acceptance criteria stay independent of this preference.
+The ordinary order applies without paired losses or new opportunities.
+
 Every guard and every metric in `improve_all` must pass. If `improve_any` is
 present, at least one of its metrics must also improve. A zero minimum still
 requires a strictly positive gain. In the example, the candidate must retain

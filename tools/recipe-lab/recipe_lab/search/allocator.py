@@ -13,6 +13,7 @@ from collections import defaultdict
 from statistics import median_low
 
 from recipe_lab.core.loop_evidence import check, digest, is_number
+from recipe_lab.search import portfolio
 from recipe_lab.search.parameter_space import coordinates, measured_coordinate
 
 SCHEMA = "recipe-lab-allocator-receipt-v1"
@@ -581,6 +582,49 @@ def _rank_candidates(scored, classes, *, explore, reversions=None):
         )
 
 
+def _quality_first(scored):
+    """Prefer a non-dominated repair opportunity during untried exploration."""
+    options = []
+    for item in scored:
+        opportunity = item.get("quality_opportunity")
+        if opportunity and not item["partial"] and item["N"] == 0:
+            options.append(
+                {
+                    **opportunity,
+                    "item": item,
+                    "changed_requests": item["changed_requests"],
+                    "added_strong_calls": item["intervention_cost"][
+                        "added_strong_calls"
+                    ],
+                }
+            )
+    if not options:
+        return
+    front, _ = portfolio.frontier(
+        options,
+        [
+            ("gap_tasks", 1),
+            ("remaining_share", 1),
+            ("passed_tasks", -1),
+            ("added_strong_calls", -1),
+            ("changed_requests", -1),
+        ],
+    )
+    # Preserve the PUCT order on equal evidence. Never filter out ordinary
+    # exploration, change rewards or override a scheduled confirmation.
+    best = min(
+        front,
+        key=lambda p: (
+            p["passed_tasks"],
+            -p["remaining_share"],
+            p["added_strong_calls"],
+            p["changed_requests"],
+        ),
+    )["item"]
+    scored.remove(best)
+    scored.insert(0, best)
+
+
 def select(tree, state, mode, *, reversions=None):
     """Return one deterministic allocator receipt."""
     check(mode.get("mode") in ("STOP", "MEASURE", "EXPLORE", "EXPLOIT"), "unknown mode")
@@ -677,6 +721,11 @@ def select(tree, state, mode, *, reversions=None):
                     if node.get("intervention")
                     else {}
                 ),
+                **(
+                    {"quality_opportunity": node["quality_opportunity"]}
+                    if node.get("quality_opportunity")
+                    else {}
+                ),
                 "delivery": node.get("delivery"),
                 "delivery_direction": node["delivery_direction"],
                 "timing_evidence": _timing_evidence(node),
@@ -691,6 +740,8 @@ def select(tree, state, mode, *, reversions=None):
     _rank_candidates(
         scored, classes, explore=current == "EXPLORE", reversions=reversions
     )
+    if current == "EXPLORE":
+        _quality_first(scored)
     opportunity = mode.get("untried_coverage", {})
     if opportunity.get("proposal_mode") and not insufficient:
         # Bind the receipt to the actual independent proposal from the preview.

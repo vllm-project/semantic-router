@@ -321,3 +321,36 @@ def test_margins_join_replay_id_and_request_id_and_require_complete_history(tmp_
         other = edit("joint", "a", "c")
         coverage.annotate_margins([history, other], parent, packet, pin, keys)
         assert "exploration_coverage" not in other
+
+
+def test_first_gap_opportunity_is_directional_and_session_relative():
+    parent, scope, rows = _traffic(
+        ["small"] * 4, sessions=[("a", 3), ("b", 1), ("a", 1), ("a", 2)]
+    )
+    parent["cases"]["case"]["correct"] = False
+    observer = Interventions(parent, scope)
+    nodes = []
+    for key, edits in (
+        ("early", {2: "large", 3: "large", 1: "large"}),
+        ("late", {0: "large"}),
+        ("wrong", {0: "other"}),
+        ("same", {2: "small", 3: "large"}),
+    ):
+        node = _observe(observer, rows, key, edits)
+        node["intervention"] = observer.profiles[key]
+        nodes.append(node)
+    observer.annotate_quality(nodes, {"case": {"large"}})
+    early, late, wrong, same = nodes
+    assert early["quality_opportunity"] == {
+        "gap_tasks": 1,
+        "passed_tasks": 0,
+        "remaining_share": 1,
+    }
+    assert late["quality_opportunity"]["remaining_share"] == pytest.approx(1 / 3)
+    assert "quality_opportunity" not in wrong
+    assert "quality_opportunity" not in same
+    late.pop("quality_opportunity")
+    observer.annotate_quality(
+        [dict(late, prior_behavior=["previous"]), late], {"case": {None}}
+    )
+    assert "quality_opportunity" not in late

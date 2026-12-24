@@ -19,6 +19,7 @@ from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.evidence import decision_summary
 from recipe_lab.planning.planning_space import build_space, native_edits
 from recipe_lab.search import (
+    baselines,
     control_map,
     coverage,
     delivery_search,
@@ -1344,6 +1345,7 @@ def build(
     legacy=False,
     include_trial_prefixes=True,
     prior_configs=(),
+    acceptance_baselines=None,
 ):
     """Project the evidence bundle into one deterministic search tree."""
     loop = _loop()
@@ -1830,6 +1832,11 @@ def build(
                 parent_scope,
                 profiles=interventions.profiles if interventions else None,
             )
+            if interventions and acceptance_baselines:
+                interventions.annotate_quality(
+                    classes,
+                    baselines.quality_gaps(ledger, acceptance_baselines, parent),
+                )
 
     for family in families:
         nodes = sorted(

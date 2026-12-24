@@ -240,6 +240,18 @@ def test_review_pairs_fixed_endpoint_without_rewriting_controls(tmp_path):
     score, resolved = evaluate()
     assert score["status"] == "met"
     assert score["paired_cells"] == 1
+    assert not baselines.quality_gaps(ledger, resolved, parent)
+    parent["cases"]["one"]["correct"] = False
+    assert baselines.quality_gaps(ledger, resolved, parent) == {"one": {"strong"}}
+    item = resolved["direct"]
+    item["objective"]["guards"][0]["tolerance"] = 1
+    assert not baselines.quality_gaps(ledger, resolved, parent)
+    item["objective"]["guards"] = [{"metric": "lost_submissions", "tolerance": 0}]
+    assert not baselines.quality_gaps(ledger, resolved, parent)
+    parent["cases"]["one"]["grade_status"] = "not_run_no_submission"
+    assert baselines.quality_gaps(ledger, resolved, parent) == {"one": {"strong"}}
+    parent["cases"]["one"].pop("grade_status")
+    parent["cases"]["one"]["correct"] = True
     assert references["direct"] == baselines.measurement_attempts(row)
     item = resolved["direct"]
     assert transport_review.comparison_controls(item) == {
