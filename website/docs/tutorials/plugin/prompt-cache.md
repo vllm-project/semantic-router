@@ -1,3 +1,8 @@
+---
+title: Prompt Cache
+description: prompt_cache is a route-local plugin that inserts Anthropic prompt-cache breakpoints on a matched route.
+---
+
 # Prompt Cache
 
 ## Overview

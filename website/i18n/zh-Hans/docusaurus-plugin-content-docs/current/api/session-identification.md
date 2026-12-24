@@ -1,4 +1,6 @@
 ---
+title: 会话标识
+description: Router 如何从请求头识别会话、对话和 agent，以及会话保护需要哪种身份。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"

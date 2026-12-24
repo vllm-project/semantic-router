@@ -47,6 +47,15 @@ def test_the_tree_keeps_its_own_rules():
     assert check._decision_models(tree) == []
 
 
+def test_a_decision_model_resolves_by_its_slug_and_its_model_id():
+    tree = compose.default()
+    for slug, doc in tree.decision_models.items():
+        assert tree.decision_model(slug) is doc
+        assert tree.decision_model(doc["model"]["model_id"]) is doc
+    with pytest.raises(compose.RecipeError, match="unknown decision model"):
+        tree.decision_model("vllm-sr/no-such-model")
+
+
 def test_a_renamed_recipe_names_its_new_id():
     tree = compose.default()
     assert tree.renamed("hybrid-ai") == "private-assistant"

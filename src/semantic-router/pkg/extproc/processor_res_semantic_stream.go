@@ -984,6 +984,8 @@ func attachLooperTraceToReplaySnapshot(ctx *RequestContext, encoded []byte) []by
 		field = "fusion"
 	case config.DecisionAlgorithmWorkflows:
 		field = "flow"
+	case config.DecisionAlgorithmReMoM:
+		field = llmprotocol.RouterExtensionReMoM
 	}
 	return restoreLooperFieldJSON(encoded, traceJSON, field)
 }
