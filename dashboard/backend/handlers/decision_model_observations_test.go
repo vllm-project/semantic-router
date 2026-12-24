@@ -316,3 +316,74 @@ func TestDecisionObservationsExcludeFailClosedPolicyMatchesFromModelAnswers(t *t
 		t.Errorf("genuine model answer should still be counted: %v", answers)
 	}
 }
+
+func TestDecisionObservationsCountPostCallInputCoverageUnknownAsFailure(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-24T09:00:00Z",
+			"cost_accounting": {
+				"router_calls": [
+					{"model": "cpu-backup", "kind": "systemone", "calls": 1}
+				]
+			},
+			"route_diagnostics": {
+				"signal_errors": {"jailbreak:guard": "systemone_input_coverage_unknown"},
+				"signal_deployments": {"jailbreak:guard": "cpu-backup"}
+			}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Requests != 1 || observed.Failed != 1 {
+		t.Fatalf("post-call input_coverage_unknown with call evidence should count as failure: %+v", observed)
+	}
+	if len(observed.Questions) != 1 || observed.Questions[0].Question != "jailbreak:guard" || observed.Questions[0].Reasons["input_coverage_unknown"] != 1 {
+		t.Fatalf("expected jailbreak:guard input_coverage_unknown error, got %+v", observed.Questions)
+	}
+}
+
+func TestDecisionObservationsExcludeUnscannedPolicyMatchesFromModelAnswers(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-24T09:00:00Z",
+			"signals": {
+				"jailbreak": ["prompt_attack", "prompt_attack:jailbreak", "confirmed_attack"],
+				"domain": ["math"]
+			},
+			"scan_coverage": {
+				"jailbreak:prompt_attack": "partial 1/2",
+				"jailbreak:confirmed_attack": "partial 1/2"
+			},
+			"signal_confidences": {
+				"jailbreak:confirmed_attack": 0.98
+			},
+			"cost_accounting": {
+				"router_calls": [
+					{"model": "primary", "kind": "systemone", "calls": 2}
+				]
+			}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	answers := map[string]int{}
+	for _, a := range observed.Answers {
+		answers[a.Question+"="+a.Answer] = a.Count
+	}
+	if _, exists := answers["jailbreak=prompt_attack"]; exists {
+		t.Errorf("unscanned policy match should not be counted as a model answer: %v", answers)
+	}
+	if _, exists := answers["jailbreak=prompt_attack:jailbreak"]; exists {
+		t.Errorf("unscanned policy counted label should not be counted as a model answer: %v", answers)
+	}
+	if answers["jailbreak=confirmed_attack"] != 1 {
+		t.Errorf("genuine model match on partial scan with confidence should still be counted: %v", answers)
+	}
+	if answers["domain=math"] != 1 {
+		t.Errorf("genuine model answer should still be counted: %v", answers)
+	}
+}

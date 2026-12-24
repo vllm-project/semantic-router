@@ -102,8 +102,11 @@ type observedReplayRecord struct {
 		PII          []string `json:"pii"`
 		Decision     []string `json:"decision"`
 	} `json:"signals"`
-	SignalErrors       map[string]string `json:"signal_errors"`
-	SignalErrorMatches map[string]bool   `json:"signal_error_matches"`
+	SignalErrors       map[string]string  `json:"signal_errors"`
+	SignalErrorMatches map[string]bool    `json:"signal_error_matches"`
+	ScanCoverage       map[string]string  `json:"scan_coverage"`
+	SignalConfidences  map[string]float64 `json:"signal_confidences"`
+	SignalValues       map[string]float64 `json:"signal_values"`
 	RouteDiagnostics   *struct {
 		SignalErrors       map[string]string `json:"signal_errors"`
 		SignalErrorMatches map[string]bool   `json:"signal_error_matches"`
@@ -121,6 +124,36 @@ type observedReplayRecord struct {
 
 func isDecisionCallKind(kind string) bool {
 	return kind == systemOneCallKind || kind == decisionModelCallKind
+}
+
+func (r observedReplayRecord) isPolicyOnlyMatch(question, label string, policyMatches map[string]bool) bool {
+	ruleName := label
+	if base, _, ok := strings.Cut(label, ":"); ok && base != "" {
+		ruleName = base
+	}
+	fullKey := question + ":" + label
+	ruleKey := question + ":" + ruleName
+	if policyMatches[fullKey] || policyMatches[ruleKey] {
+		return true
+	}
+	if question == "decision" && (policyMatches[label] || policyMatches[ruleName]) {
+		return true
+	}
+	// applyUnscanned resolves an incomplete/unread scan via on_unscanned: match
+	// without calling applyRuleAnswer (so no model confidence/value is recorded)
+	// and without setting SignalErrorMatches.
+	for _, key := range []string{fullKey, ruleKey, label, ruleName} {
+		cov := strings.TrimSpace(r.ScanCoverage[key])
+		if cov == "" || cov == "full" {
+			continue
+		}
+		_, hasConf := r.SignalConfidences[key]
+		_, hasVal := r.SignalValues[key]
+		if !hasConf && !hasVal {
+			return true
+		}
+	}
+	return false
 }
 
 func isPreInvocationSignalError(reason string) bool {
@@ -321,13 +354,14 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 				}
 			}
 		}
+		hasCallEvidence := asked
 		failed, timedOut := false, false
 		for key, value := range record.effectiveSignalErrors() {
 			if !strings.HasPrefix(value, systemOneErrorPrefix) {
 				continue
 			}
 			reason := strings.TrimPrefix(value, systemOneErrorPrefix)
-			if isPreInvocationSignalError(reason) {
+			if isPreInvocationSignalError(reason) && !hasCallEvidence {
 				continue
 			}
 			asked, failed = true, true
@@ -360,14 +394,14 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 				{"pii", record.Signals.PII},
 			} {
 				for _, label := range group.labels {
-					if policyMatches[group.question+":"+label] {
+					if record.isPolicyOnlyMatch(group.question, label, policyMatches) {
 						continue
 					}
 					answers[[2]string{group.question, label}]++
 				}
 			}
 			for _, label := range record.Signals.Decision {
-				if policyMatches[label] || policyMatches["decision:"+label] {
+				if record.isPolicyOnlyMatch("decision", label, policyMatches) {
 					continue
 				}
 				if q, a, ok := strings.Cut(label, ":"); ok && q != "" && a != "" {
