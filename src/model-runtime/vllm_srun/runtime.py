@@ -1745,8 +1745,8 @@ class Runtime:
                 for item, _, hit, _ in found
                 if not hit
             } - {None}
-            for position, (item, key, hit, value) in enumerate(found):
-                hit = hit and getattr(item, "cache_group", None) not in partial
+            for position, (item, key, cached, value) in enumerate(found):
+                hit = cached and getattr(item, "cache_group", None) not in partial
                 if key is not None:
                     self.metrics.result_cache.labels(
                         model=served.label, outcome="hit" if hit else "miss"
