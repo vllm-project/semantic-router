@@ -1104,16 +1104,28 @@ class NativeEngineModel(EngineModel):
         ids, mask = pad_batch(input_ids, pad_token_id, self.device)
 
         def run() -> list[list[int]]:
-            with self.gate.on(None), torch.inference_mode(), self.autocast():
-                return greedy(
-                    backbone,
-                    weight,
-                    ids,
-                    mask,
-                    max_new_tokens,
-                    eos_token_id,
-                    pad_token_id,
-                )
+            # Greedy label-definition generation runs only once per unseen open
+            # span label and is cached; disable approximate slots so an
+            # approximate kernel tie-break cannot alter generated prompt text,
+            # while leaving exact=True accelerator slots (e.g. CUDA FLA) intact.
+            kernels = getattr(self, "kernels", None)
+            prev_approx = kernels.allow_approximate if kernels is not None else False
+            if kernels is not None:
+                kernels.allow_approximate = False
+            try:
+                with self.gate.on(None), torch.inference_mode(), self.autocast():
+                    return greedy(
+                        backbone,
+                        weight,
+                        ids,
+                        mask,
+                        max_new_tokens,
+                        eos_token_id,
+                        pad_token_id,
+                    )
+            finally:
+                if kernels is not None:
+                    kernels.allow_approximate = prev_approx
 
         # Decoding is not a forward: the thread resolver does not time it.
         with self._backbone_lock:
