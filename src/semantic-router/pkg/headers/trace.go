@@ -80,7 +80,7 @@ var traceMembers = []TraceMember{
 	{TraceSystemPrompt, "system_prompt", "Present when a `system_prompt` plugin injected text into the request."},
 	{TraceCacheSimilarity, "response_cache", "Similarity score of the response-cache lookup."},
 	{TraceRetention, "retention", "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets."},
-	{TracePromptCache, "prompt_cache", "Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts."},
+	{TracePromptCache, "prompt_cache", "Outcome of the `prompt_cache` plugin, or of the selected model's automatic prompt-cache breakpoints (`reason=automatic`), with its `reason` and the `inserted` and `preserved` marker counts."},
 	{TraceTools, "tools", "Outcome of the `tools` plugin's selection, with its `candidates`, `kept` and `latency_ms`."},
 	{TraceResponseGuard, "response_guard", "Outcome of the selected decision's `response_guard`, such as `blocked`, with `buffered` when the Router held a streamed answer until the guard read it."},
 	{TraceSessionPhase, "router_learning", "Protection phase: `user_turn`, `tool_loop` or `provider_state`."},

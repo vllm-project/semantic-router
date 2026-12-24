@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 容器连通性
+description: 当本地协议栈已启动但无法到达模型后端，或宿主机无法到达 Router、控制面板或指标端点时，使用本指南。
 sidebar_label: 容器连通性
 translation:
   source_commit: "867155c924b6527d6a412e1412ce712a9e5cc9b8"

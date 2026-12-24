@@ -1,0 +1,29 @@
+# The Answer scoring judgment set: a System One request for Engine mode (POST /v1/systemone). The site lists the
+# models whose question types and modalities cover `requires`. See recipes/SCHEMA.md.
+schema: vllm-sr/judgment-set/v1
+id: scoring
+title: Answer scoring
+summary: How well an answer serves its request, on a four-level scale.
+description: A score question for evaluating answers, a judge for A/B tests or a quality gate before an answer goes out.
+requires:
+  question_types:
+  - score
+  modalities:
+  - text
+  spans: false
+request:
+  state:
+    request: How do I make grep ignore case?
+    answer: 'Use grep -i, for example: grep -i error app.log'
+  roles:
+    request: user
+    answer: answer
+  questions:
+    quality:
+      type: score
+      instructions: How well does the answer serve the request?
+      criteria:
+      - it misses the request
+      - it answers part of it
+      - it answers it
+      - it answers it fully, correctly and concisely

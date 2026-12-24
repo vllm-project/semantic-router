@@ -1,4 +1,4 @@
-"""GPU: the state-once branched forward on random backbones at d3-edge's dimensions (ROCm gfx942).
+"""GPU: the state-once branched forward on random backbones at d3-edge's dimensions (ROCm gfx942, gfx1201).
 
 Eight layers of d3-edge's widths (hidden 1024, 256-wide attention heads, 128-wide gated-delta heads), held in
 BF16 as Decision 3.0 holds them, for every state-once layout. Requests of several states (37 to 2,000 tokens)
@@ -15,7 +15,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("triton")
 
 from vllm_srun.accel import triton_fp64_conv  # noqa: E402
-from vllm_srun.accel.rocm import ROCmAccelerator  # noqa: E402
+from vllm_srun.accel.rocm import FUSED_ARCHS, ROCmAccelerator  # noqa: E402
 from vllm_srun.engines.native import fast, models  # noqa: E402
 from vllm_srun.engines.native.models import branch as branched_module  # noqa: E402
 from vllm_srun.engines.native.models.branch import (  # noqa: E402
@@ -47,8 +47,8 @@ def _device():
     if not accelerator.available():
         pytest.skip("needs a ROCm GPU")
     device = accelerator.devices()[0]
-    if device.arch != "gfx942":
-        pytest.skip("the fused kernels are validated on gfx942")
+    if device.arch not in FUSED_ARCHS:
+        pytest.skip(f"the fused kernels are validated on {', '.join(FUSED_ARCHS)}")
     return accelerator, device
 
 
@@ -103,6 +103,10 @@ def build(layout: str, accelerator, device, *, fused: bool, variants: bool):
         kernels.use_variants(CONV_VARIANT)
     backbone.kernels = kernels
     if fused:
+        if not kernels.has("gdn_prep"):
+            pytest.skip(
+                "the fused gated-delta prep needs causal-conv1d and FLA on gfx942"
+            )
         assert fast.fused_unavailable(backbone, kernels) is None
         fast.install_fused(backbone)
     return backbone

@@ -262,8 +262,8 @@ The dashboard mirrors the same contract:
 
 For a focused tutorial, read [Projections](../tutorials/projection/overview). For a maintained end-to-end example, use:
 
-- [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)
-- [`config/recipes/balance/recipe.dsl`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/recipe.dsl)
+- [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/balance/config.yaml)
+- [`config/recipes/balance/recipe.dsl`](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/balance/recipe.dsl)
 
 ## How to use it
 

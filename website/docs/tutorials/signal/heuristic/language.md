@@ -1,3 +1,8 @@
+---
+title: Language Signal
+description: language detects the request language and exposes it as a routing signal.
+---
+
 # Language Signal
 
 ## Overview

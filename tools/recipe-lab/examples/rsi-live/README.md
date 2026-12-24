@@ -44,14 +44,14 @@ python -m recipe_lab.rsi.cli init \
 # Supported --decision-backend values: auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
 # or use the checked-in examples/rsi-live/intent.yaml
 
-vllm-sr rsi plan --intent examples/rsi-live/intent.yaml \
+python -m recipe_lab.rsi.cli plan --intent examples/rsi-live/intent.yaml \
   --model Qwen/Qwen2.5-3B-Instruct \
   --model Qwen/Qwen2.5-7B-Instruct \
   --model Qwen/Qwen2.5-14B-Instruct \
   --model Qwen/Qwen2.5-32B-Instruct \
   --workdir /tmp/rsi-live
 
-vllm-sr rsi bootstrap --intent examples/rsi-live/intent.yaml \
+python -m recipe_lab.rsi.cli bootstrap --intent examples/rsi-live/intent.yaml \
   --model Qwen/Qwen2.5-3B-Instruct \
   --model Qwen/Qwen2.5-7B-Instruct \
   --model Qwen/Qwen2.5-14B-Instruct \
@@ -59,7 +59,7 @@ vllm-sr rsi bootstrap --intent examples/rsi-live/intent.yaml \
   --workdir /tmp/rsi-live
 
 # feed outcomes / classes as JSONL evidence for diagnose
-vllm-sr rsi run --intent examples/rsi-live/intent.yaml \
+python -m recipe_lab.rsi.cli run --intent examples/rsi-live/intent.yaml \
   --model Qwen/Qwen2.5-3B-Instruct \
   --model Qwen/Qwen2.5-7B-Instruct \
   --model Qwen/Qwen2.5-14B-Instruct \
