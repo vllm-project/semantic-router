@@ -407,6 +407,10 @@ providers:
           endpoint: http://vllm-omni-t2i:8000/v1
 recipes:
   - name: default
+    signals:
+      modality:
+        - name: wants_image
+          labels: [image]
     decisions:
       - name: draw
         priority: 100

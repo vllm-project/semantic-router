@@ -1,5 +1,19 @@
 ARG IMAGE_REGISTRY=docker.io/
 ARG VLLM_SR_SOURCE_REVISION=unavailable
+# The CLI's built-in catalog: its latest version is composed from recipes/, and the released snapshots are copied.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm AS model-assets
+RUN pip install --no-cache-dir PyYAML==6.0.3 jsonschema==4.26.0
+WORKDIR /src
+COPY config/catalog/ config/catalog/
+COPY config/recipes/built-in/ config/recipes/built-in/
+COPY recipes/ recipes/
+COPY tools/catalog/ tools/catalog/
+COPY tools/release/stage_model_catalog_package.py tools/release/
+COPY src/vllm-sr/pyproject.toml src/vllm-sr/
+COPY src/vllm-sr/cli/__init__.py src/vllm-sr/cli/model_bundle.py src/vllm-sr/cli/
+COPY src/vllm-sr/cli/model_assets/__init__.py src/vllm-sr/cli/model_assets/
+RUN python3 tools/release/stage_model_catalog_package.py
+
 # Stage 0: Build DSL compiler WASM assets, once on the build machine: the
 # output does not depend on the target platform.
 FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/golang:1.25-alpine AS wasm-builder
@@ -134,6 +148,15 @@ RUN PROJECT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' /app/src/vllm-sr/pypr
       -ldflags="-w -s -X github.com/vllm-project/semantic-router/dashboard/backend/handlers.dashboardStatusVersion=${RESOLVED_DASHBOARD_VERSION}" \
       -o /app/dashboard-backend main.go
 
+# The routing recipes and the catalog resources their composer reads, staged
+# as the CLI's wheel carries them, for the recipe setup's describe and compose.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm AS recipe-assets
+WORKDIR /repo
+COPY tools/release/stage_recipe_assets.py tools/release/
+COPY recipes/ recipes/
+COPY config/catalog/resources/ config/catalog/resources/
+RUN python3 tools/release/stage_recipe_assets.py
+
 # Stage 3: Final runtime image
 FROM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm
 ARG VLLM_SR_SOURCE_REVISION
@@ -166,7 +189,8 @@ COPY src/vllm-sr/requirements.txt /app/requirements.txt
 COPY --chmod=0444 src/vllm-sr/pyproject.toml /app/pyproject.toml
 COPY src/vllm-sr/cli/ /app/cli/
 COPY src/semantic-router/pkg/configschema/router-config-v0.5.schema.json /app/cli/config_schema/router-config-v0.5.schema.json
-COPY config/recipes/built-in/ /app/cli/model_assets/
+COPY --from=model-assets /src/src/vllm-sr/cli/model_assets/ /app/cli/model_assets/
+COPY --from=recipe-assets /repo/src/vllm-sr/cli/recipe_assets/ /app/cli/recipe_assets/
 COPY config/fragments/algorithm/selection/latency-aware.yaml /app/cli/proposal_assets/fragments/algorithm/selection/latency-aware.yaml
 COPY src/vllm-sr/start-dashboard.sh /app/start-dashboard.sh
 COPY src/vllm-sr/cli/templates/tools_db.json /app/config/tools_db.json
@@ -176,7 +200,7 @@ COPY dashboard/backend/entrypoint.sh /app/entrypoint.sh
 COPY dashboard/backend/entrypoint_permissions.py /app/entrypoint_permissions.py
 RUN python3 -m venv "${VIRTUAL_ENV}" && \
     "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --upgrade pip && \
-    "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir -r /app/requirements.txt && \
+    "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir -r /app/requirements.txt "psycopg[binary]>=3.2,<4" && \
     chmod +x /app/entrypoint.sh /app/entrypoint_permissions.py /app/start-dashboard.sh
 RUN groupadd --gid 65532 nonroot && \
     useradd --uid 65532 --gid 65532 --create-home --shell /usr/sbin/nologin nonroot && \
@@ -206,6 +230,11 @@ RUN groupadd --gid 65532 nonroot && \
 # unreadable package data.
 RUN cd /tmp && gosu nonroot python3 -m cli.model_catalog_export >/dev/null
 RUN cd /tmp && gosu nonroot python3 -m cli.builtin_recipes_json list >/dev/null
+# Without its catalog the composer describes models without their facts, so
+# check for a context window.
+RUN cd /tmp && echo '{"selection": {"recipe": "software-engineering"}}' | \
+    gosu nonroot python3 -m cli.recipe_setup_json describe | \
+    python3 -c 'import json, sys; groups = json.load(sys.stdin)["groups"]; sys.exit(0 if any(p.get("facts", {}).get("context_window_size") for g in groups for p in g["positions"]) else "the recipe setup found no model catalog")'
 # This directory contains only bundled public ToolsDB and knowledge-base
 # assets at build time. Keep them readable under a restrictive build context
 # umask without changing mounted runtime configuration or user state.

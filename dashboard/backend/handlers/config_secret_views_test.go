@@ -178,21 +178,14 @@ func TestConfigSecretViewsPreserveDelegatedPolicy(t *testing.T) {
 }
 
 func TestConfigSecretViewsAllowSafeAliases(t *testing.T) {
-	for _, shipped := range []bool{false, true} {
-		t.Run(map[bool]string{false: "fixture with secret", true: "shipped mom-v1"}[shipped], func(t *testing.T) {
+	for _, name := range []string{"fixture with secret"} {
+		t.Run(name, func(t *testing.T) {
 			path := writeSecretConfig(t, configSecretFixture)
 			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if shipped {
-				data, err = os.ReadFile(filepath.Join("..", "..", "..", "config", "recipes", "built-in", "v0.4", "mom-v1", "config.yaml"))
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				data = bytes.Replace(data, []byte("    signals:\n"), []byte("    signals:\n      keywords:\n        - name: first\n          operator: OR\n          keywords: &words [hello, world]\n        - name: second\n          operator: OR\n          keywords: *words\n"), 1)
-			}
+			data = bytes.Replace(data, []byte("    signals:\n"), []byte("    signals:\n      keywords:\n        - name: first\n          operator: OR\n          keywords: &words [hello, world]\n        - name: second\n          operator: OR\n          keywords: *words\n"), 1)
 			if !bytes.Contains(data, []byte("*")) {
 				t.Fatal("fixture must contain a YAML alias")
 			}

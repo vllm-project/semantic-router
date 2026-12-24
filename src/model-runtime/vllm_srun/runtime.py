@@ -33,6 +33,7 @@ from .accel.autotune import KernelChoices, freeze_autotune
 from .accel.cpu import cap_threads
 from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
 from .errors import (
+    DependencyError,
     PackageError,
     RuntimeServiceError,
     UnsupportedArgumentError,
@@ -70,6 +71,7 @@ from .scheduler.scheduler import STOP_SECONDS, Forward, Scheduler, SchedulerLimi
 from .supervision.metrics import RuntimeMetrics
 from .supervision.readiness import STATES, Health, golden_check
 from .systemone import IMPLICIT_ROLES, REQUEST_ROLES, normalize_presets, read_roles
+from .text.tokenizer import check_tokenizers
 from .timing import RunTiming, ServerTiming
 
 log = logging.getLogger("vllm_srun")
@@ -448,6 +450,7 @@ class ServedModel:
         self.golden_dtype = None
         self.golden_kernels = ()
         check_device(config.model, config.device)
+        check_tokenizers()
         self.health.set("loading", "resolving the model")
         options = RegistryOptions(
             cache_dir=process.cache_dir,
@@ -1289,6 +1292,7 @@ class Runtime:
                 except _RuntimeStoppingError:
                     return
                 except (
+                    DependencyError,
                     PackageError,
                     UnsupportedArgumentError,
                     UnsupportedDeviceError,
@@ -1599,6 +1603,14 @@ class Runtime:
         with self._planning_lock:
             return any(received < opened for received in self._planning.values())
 
+    def _reads_assets(self, body: dict[str, Any]) -> bool:
+        """Whether the model a decisions request names reads its assets itself (``LoadedModel.reads_assets``)."""
+        try:
+            served = self.lookup(body.get("model"))
+        except RuntimeServiceError:
+            return False
+        return served.model is not None and served.model.reads_assets
+
     def _planned(self) -> None:
         """The current call's requests are planned: batching windows stop waiting for it."""
         call = _CALL.get()
@@ -1620,7 +1632,11 @@ class Runtime:
         for surface, sent in requests:
             body = sent
             try:
-                if surface == "decisions" and isinstance(sent, dict):
+                if (
+                    surface == "decisions"
+                    and isinstance(sent, dict)
+                    and not self._reads_assets(sent)
+                ):
                     # Assets are checked once for the whole request: every one must be
                     # used somewhere in it, whichever of its states uses it.
                     body = assetlib.prepare(sent, self.config.max_request_bytes)

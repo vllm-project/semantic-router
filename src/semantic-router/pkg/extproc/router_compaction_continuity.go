@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -28,15 +29,28 @@ import (
 // again, the instruction keeps the conversation's held step; a new
 // instruction is decided as the conversation's next turn.
 //
+// OpenCode 2.x starts its compacted conversation from a checkpoint that
+// carries the instruction in flight in its recent context, and goes on from
+// it. OpenClaw 2026.12.16 follows its compressed history with a turn of its
+// own that goes on with the instruction in flight. Pi starts from its summary
+// and DeepSeek Harness from its checkpoint, each followed by the turns they
+// kept, the instruction in flight among them, or by the next instruction.
+//
 // Codex keys its conversation on its thread, which a compaction keeps. When
 // Codex compacts in the middle of a turn, its next request ends with its
 // summary in place of the instruction in flight, and the turn goes on from
 // it: that request keeps the held step too. When it compacts before a turn's
 // first request, the new instruction follows the summary and is decided.
+// Antigravity keys its conversation on the id its system prompt names, which
+// a compaction keeps too; its next request starts from the summary alone and
+// keeps the held step.
 const (
 	// openCodeContinuePrompt closes the message OpenCode sends after a
 	// compaction, behind a note when it dropped media to fit.
 	openCodeContinuePrompt = "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
+	// openCodeCheckpoint opens the message an OpenCode 2.x compacted
+	// conversation starts with.
+	openCodeCheckpoint = "<conversation-checkpoint>"
 	// openClawCompressedHistory opens the user message that carries
 	// OpenClaw's summary of the turns a compaction folded, the first user
 	// message of the conversation's new start.
@@ -54,6 +68,10 @@ const (
 	// that continues a compacted conversation.
 	compactionContinuationReason = "compaction_continuation"
 )
+
+// claudeCodeLeadingReminders are the system reminders Claude Code 2.1.353
+// sends before its summary, in the summary's message.
+var claudeCodeLeadingReminders = regexp.MustCompile(`(?s)^(?:\s*<system-reminder(?: id="[0-9a-f]{16,32}")?>.*?</system-reminder(?: id="[0-9a-f]{16,32}")?>)+\s*`)
 
 // routerCompactionContinuity keeps, per session, the conversation in flight
 // and the conversation each compacted start continues.
@@ -96,11 +114,11 @@ func (ctx *RequestContext) continuesCompaction() bool {
 // thread keeps its key, and the request that goes on from its summary
 // continues the thread's instruction in flight.
 func (r *OpenAIRouter) continueCompactedConversation(ctx *RequestContext, identity *routerLearningIdentity) {
-	if continuesCodexCompaction(ctx, identity) {
+	if continuesCodexCompaction(ctx, identity) || continuesAntigravityCompaction(ctx, identity) {
 		if ctx.compactionContinuity == nil {
 			logging.ComponentEvent("extproc", "compaction_continued", map[string]interface{}{
 				"request_id": ctx.RequestID,
-				"harness":    store.HarnessCodex,
+				"harness":    requestHarness(ctx),
 				"resent":     true,
 			})
 		}
@@ -146,8 +164,9 @@ func (r *OpenAIRouter) continueCompactedConversation(ctx *RequestContext, identi
 
 // compactionContinuityApplies reports whether a request's identity can
 // continue a compacted conversation: the main agent's main request of an
-// OpenCode, OpenClaw or Claude Code session, keyed under scope conversation on
-// a session it names and on how its conversation starts.
+// OpenCode, OpenClaw, Claude Code, Pi or DeepSeek Harness session, keyed
+// under scope conversation on a session it names and on how its conversation
+// starts.
 func compactionContinuityApplies(ctx *RequestContext, identity *routerLearningIdentity) bool {
 	if ctx == nil || identity == nil || ctx.LooperRequest || ctx.Hop != nil ||
 		identity.scope != config.RouterLearningScopeConversation || !identity.conversationDerived ||
@@ -155,8 +174,11 @@ func compactionContinuityApplies(ctx *RequestContext, identity *routerLearningId
 		identity.agentID != "" || identity.sideClass != "" {
 		return false
 	}
-	harness := requestHarness(ctx)
-	return harness == store.HarnessOpenCode || harness == store.HarnessOpenClaw || harness == store.HarnessClaudeCode
+	switch requestHarness(ctx) {
+	case store.HarnessOpenCode, store.HarnessOpenClaw, store.HarnessClaudeCode, store.HarnessPi, store.HarnessDeepSeekHarness:
+		return true
+	}
+	return false
 }
 
 // continuesCodexCompaction reports whether a request of a Codex thread is the
@@ -171,33 +193,40 @@ func continuesCodexCompaction(ctx *RequestContext, identity *routerLearningIdent
 }
 
 // compactionSign reports whether a request from a new start shows its
-// client's sign of a compaction: OpenCode's prompt to continue, OpenClaw's
-// compressed history or its instruction in flight sent again, or Claude
-// Code's summary. resent reports that the request carries the instruction in
-// flight again, as OpenCode's prompt to continue does, or that Claude Code
-// goes on from its summary, the instruction in flight among the turns it kept
-// or nothing after the summary. OpenClaw and Claude Code send a new
-// instruction after the summary when they compacted before the instruction's
-// first request.
+// client's sign of a compaction: OpenCode's prompt to continue or its 2.x
+// checkpoint, OpenClaw's compressed history or its instruction in flight sent
+// again, Claude Code's summary, Pi's summary or DeepSeek Harness's
+// checkpoint. resent reports that the request carries the instruction in
+// flight again, as OpenCode's prompt to continue and a checkpoint that ends
+// the request do, or that OpenClaw goes on with it, or that Claude Code goes
+// on from its summary, the instruction in flight among the turns it kept or
+// nothing after the summary. OpenClaw, Claude Code, Pi and DeepSeek Harness
+// send a new instruction after the summary when they compacted before the
+// instruction's first request.
 func compactionSign(ctx *RequestContext, previous conversationInFlight) (continues, resent bool) {
 	request := ctx.SemanticRequest
 	if request == nil {
 		return false, false
 	}
 	instruction := instructionInFlight(request)
+	sentAgain := previous.Instruction != "" && instructionDigest(instruction) == previous.Instruction
 	switch requestHarness(ctx) {
 	case store.HarnessOpenCode:
-		resent = strings.HasSuffix(instruction, openCodeContinuePrompt)
-		return resent, resent
+		checkpoint := strings.HasPrefix(firstUserText(request), openCodeCheckpoint)
+		resent = strings.HasSuffix(instruction, openCodeContinuePrompt) || checkpoint && strings.HasPrefix(lastUserText(request), openCodeCheckpoint)
+		return resent || checkpoint, resent
 	case store.HarnessOpenClaw:
-		resent = previous.Instruction != "" && instructionDigest(instruction) == previous.Instruction
+		resent = sentAgain || openClawGoesOn(request)
 		return resent || strings.HasPrefix(firstUserText(request), openClawCompressedHistory), resent
+	case store.HarnessPi:
+		return strings.HasPrefix(firstUserText(request), piCompactionSummary), sentAgain
+	case store.HarnessDeepSeekHarness:
+		return strings.HasPrefix(firstUserText(request), deepSeekHarnessCheckpoint), sentAgain
 	case store.HarnessClaudeCode:
 		if !opensWithClaudeCodeSummary(request) {
 			return false, false
 		}
-		resent = strings.HasPrefix(instruction, claudeCodeContinuation) ||
-			previous.Instruction != "" && instructionDigest(instruction) == previous.Instruction
+		resent = strings.HasPrefix(claudeCodeLeadingReminders.ReplaceAllString(instruction, ""), claudeCodeContinuation) || sentAgain
 		return true, resent
 	}
 	return false, false
@@ -223,9 +252,10 @@ func opensWithClaudeCodeSummary(request *llmprotocol.Request) bool {
 }
 
 // instructionInFlight is the text of the request's last user message that
-// carries no tool results and is not OpenClaw's runtime context, which
-// follows an instruction or a tool result in messages of its own, not always
-// the same ones when the instruction is sent again.
+// carries no tool results and that no harness wrote whole, such as
+// OpenClaw's runtime context or DeepSeek Harness's session reminder, which
+// follow an instruction or a tool result in messages of their own, not
+// always the same ones when the instruction is sent again.
 func instructionInFlight(request *llmprotocol.Request) string {
 	if request == nil {
 		return ""
@@ -235,11 +265,28 @@ func instructionInFlight(request *llmprotocol.Request) string {
 		if message.Role != llmprotocol.RoleUser || message.WithToolResults {
 			continue
 		}
-		if text := strings.TrimSpace(semanticText(message.Content)); text != "" && !openClawRuntimeContext(text) {
+		if text := strings.TrimSpace(semanticText(message.Content)); text != "" && !isHarnessTurnKind(harnessTextKind(text, turnAuthors{})) {
 			return text
 		}
 	}
 	return ""
+}
+
+// openClawGoesOn reports whether OpenClaw's newest user turn, past its
+// runtime context, is the one it sends to go on with the instruction in
+// flight after a compaction.
+func openClawGoesOn(request *llmprotocol.Request) bool {
+	for index := len(request.Messages) - 1; index >= 0; index-- {
+		message := request.Messages[index]
+		if message.Role != llmprotocol.RoleUser || message.WithToolResults {
+			continue
+		}
+		text := withoutOpenClawTimestamp(strings.TrimSpace(semanticText(message.Content)))
+		if !openClawRuntimeContext(text) {
+			return strings.HasPrefix(text, openClawContinueRequest)
+		}
+	}
+	return false
 }
 
 // instructionDigest keys an instruction's text as a conversation start is

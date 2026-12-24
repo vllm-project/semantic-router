@@ -2,6 +2,7 @@ package systemonecodec
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -549,6 +550,95 @@ func TestEveryVideoContainerRoundTripsAsAnAsset(t *testing.T) {
 	)
 	if _, err := assetDataURL("video", avi); err == nil || !strings.Contains(err.Error(), "mp4, webm, mov, mkv or ts") {
 		t.Fatalf("an unknown format answered %v", err)
+	}
+}
+
+// The internal form carries every member a question or an asset of the
+// runtime's types may hold, extract, verify and relation questions and PDF
+// assets among them, and leaves judging them to the model runtime: a listener
+// passes such a request on as its client sent it.
+func TestTheInternalFormCarriesEveryQuestionAndAssetMember(t *testing.T) {
+	assets := `"assets":{"doc":{"type":"pdf","format":"pdf","data_base64":"JVBERi0xLjQK","pages":[1,3],"read":"text"},"pic":{"type":"image","format":"webp","data_base64":"UklGRgAAAABXRUJQVlA4IA=="},"clip":{"type":"video","data_base64":"AAAAGGZ0eXBpc29tAAACAGlzb21pc28y"}}`
+	for kind, question := range map[string]string{
+		"extract":  `{"type":"extract","instructions":"the invoice total","value":"number","locale":"de-DE","over":"invoice","require_full_input":true}`,
+		"verify":   `{"type":"verify","threshold":0.4}`,
+		"relation": `{"type":"relation","head":"Marie Curie","tail":{"text":"Warsaw","start":24,"end":30,"key":"bio"},"over":["bio"]}`,
+		"span":     `{"type":"span","instructions":"People","criteria":{"person":null},"over":"bio","threshold":0.6}`,
+		"set":      `{"type":"set","criteria":{"a":null,"b":"B"},"threshold":0.3}`,
+		"box":      `{"type":"box","instructions":"the boat","at":3.5}`,
+		"track":    `{"type":"track","instructions":"the boat","rate":2}`,
+	} {
+		body := `{"model":"vllm-sr/mobius-1","state":{"bio":"Marie Curie was born in Warsaw.","invoice":"Total: 1.234,50 EUR","files":"doc pic clip"},"questions":{"q":` + question + `},` + assets + `,"roles":{"bio":"context","invoice":"answer"},"options":{"max_image_pixels":200704}}`
+		batch, err := InternalCodec{}.DecodeRequest([]byte(body))
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if encoded, err := (InternalCodec{}).EncodeRequest(batch); err != nil || string(encoded) != string(canonicalBytes(t, []byte(body))) {
+			t.Fatalf("%s: the request writes back as\n%s (%v)", kind, encoded, err)
+		}
+		for _, path := range []string{PathSystemOne, PathDecisions} {
+			read, err := Listener40{}.Read(path, []byte(body), http.Header{})
+			if err != nil || read.Plan != PlanPassThrough || string(read.Internal) != body {
+				t.Fatalf("%s %s: %s (%v)", kind, path, read.Plan, err)
+			}
+		}
+	}
+	// a batch of named states reads the same way, its assets shared
+	batch := `{"model":"vllm-sr/mobius-1","states":{"a":{"state":"doc Total: 1.234,50 EUR","questions":{"q":{"type":"extract","instructions":"the total","value":"number","locale":"de-DE"}}},"b":{"state":"Marie Curie was born in Warsaw.","questions":{"r":{"type":"relation","head":"Marie Curie","tail":"Warsaw"}}}},` + assets + `}`
+	for _, path := range []string{PathSystemOne, PathDecisions} {
+		read, err := Listener40{}.Read(path, []byte(batch), http.Header{})
+		if err != nil || read.Plan != PlanPassThrough || len(read.Batch.Items) != 2 || string(read.Internal) != batch {
+			t.Fatalf("a batch on %s: %s (%v)", path, read.Plan, err)
+		}
+	}
+	for at, body := range map[string]string{
+		"a question": `{"state":"x","questions":{"q":{"type":"extract","instructions":"the total","unit":"EUR"}}}`,
+		"an asset":   `{"state":"doc","questions":{"q":{"type":"verify"}},"assets":{"doc":{"type":"pdf","data_base64":"JVBERi0xLjQK","password":"x"}}}`,
+	} {
+		if _, err := (InternalCodec{}).DecodeRequest([]byte(body)); err == nil || !strings.Contains(err.Error(), "is not a member of "+at) {
+			t.Errorf("%s with an unknown member: %v", at, err)
+		}
+	}
+}
+
+// Media in front of a state may be a WebP image, or a video whose format its
+// bytes give; a PDF in front of the state is not media placed there and stays
+// an asset.
+func TestPlacedMediaReadTheirFormatsAndLeaveAPDFInPlace(t *testing.T) {
+	asset := func(kind, format string, data []byte) systemoneprotocol.Value {
+		value := systemoneprotocol.Object(systemoneprotocol.Member{Key: "type", Value: systemoneprotocol.String(kind)})
+		if format != "" {
+			value = value.With("format", systemoneprotocol.String(format))
+		}
+		return value.With("data_base64", systemoneprotocol.String(base64.StdEncoding.EncodeToString(data)))
+	}
+	for _, format := range []string{"webp", ""} {
+		url, err := assetDataURL("image", asset("image", format, []byte("RIFF\x00\x00\x00\x00WEBPVP8 ")))
+		if err != nil || !strings.HasPrefix(url, "data:image/webp;base64,") {
+			t.Fatalf("a WebP image with format %q reads as %.30s (%v)", format, url, err)
+		}
+	}
+	ts := make([]byte, 189)
+	ts[0], ts[188] = 0x47, 0x47
+	for want, data := range map[string][]byte{
+		"video/mp4":        []byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2"),
+		"video/quicktime":  []byte("\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00qt  "),
+		"video/webm":       []byte("\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm\x42\x87\x81\x04"),
+		"video/x-matroska": []byte("\x1a\x45\xdf\xa3\xa3\x42\x86\x81\x01\x42\x82\x88matroska\x42\x87\x81\x04"),
+		"video/mp2t":       ts,
+	} {
+		url, err := assetDataURL("video", asset("video", "", data))
+		if err != nil || !strings.HasPrefix(url, "data:"+want+";base64,") {
+			t.Fatalf("a video without a format reads as %.30s, want %s (%v)", url, want, err)
+		}
+	}
+	if _, err := assetDataURL("video", asset("video", "", []byte("no container at all"))); err == nil {
+		t.Fatal("bytes of no known container need their format")
+	}
+	pdf := []systemoneprotocol.Member{{Key: "doc", Value: asset("pdf", "pdf", []byte("%PDF-1.4\n"))}}
+	placed := systemoneprotocol.Array(systemoneprotocol.String("doc"), systemoneprotocol.String("Summarise it."))
+	if _, _, _, rest, ok, err := UnplaceMedia(placed, pdf); err != nil || ok || len(rest) != 1 {
+		t.Fatalf("a PDF in front of the state: placed %v, %d assets left (%v)", ok, len(rest), err)
 	}
 }
 
