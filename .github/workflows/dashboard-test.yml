@@ -31,6 +31,8 @@ jobs:
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-ci
+        with:
+          cache-scope: dashboard
 
       - name: Set up Python
         uses: actions/setup-python@v5

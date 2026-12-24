@@ -25,7 +25,11 @@ class QualityWorkflowTests(unittest.TestCase):
             if step.get("uses") == "./.github/actions/setup-go-ci"
         )
         self.assertIn("!inputs.docs_only", go["if"])
-        self.assertNotIn("with", go)
+        self.assertEqual(
+            go["with"]["cache"], "${{ steps.go_linter_scope.outputs.needed == 'true' }}"
+        )
+        scope = next(step for step in steps if step.get("id") == "go_linter_scope")
+        self.assertLess(steps.index(scope), steps.index(go))
         cache = next(
             step
             for step in steps

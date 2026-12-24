@@ -29,6 +29,8 @@ jobs:
           cache-dependency-path: tools/agent/requirements.txt
       - uses: ./.github/actions/setup-go-ci
         if: fromJSON(inputs.batch).go
+        with:
+          cache-scope: tools-${{ fromJSON(inputs.batch).id }}
       - name: Prepare Shared Python Environment
         run: make harness-venv-install
       - name: Execute Selected Component Contracts
