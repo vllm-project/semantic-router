@@ -874,6 +874,43 @@ def test_a_partly_evicted_call_runs_again_whole(package, monkeypatch) -> None:
         runtime.stop()
 
 
+@pytest.mark.parametrize("cached", ["decision", "span"])
+def test_a_cached_question_is_answered_beside_an_expired_one(package, cached) -> None:
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu"),),
+            result_cache_entries=16,
+        )
+    )
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        questions = {
+            "decision": {"type": "noul", "instructions": "Is the request urgent?"},
+            "span": {"type": "span", "criteria": {"Violence": None}, "over": "user"},
+        }
+        first = client.post(
+            "/v1/decisions",
+            json={"state": STATE, "questions": {cached: questions[cached]}},
+        )
+        assert first.status_code == 200, first.text
+        both = client.post(
+            "/v1/decisions",
+            json={
+                "state": STATE,
+                "questions": questions,
+                "options": {"deadline_ms": 0.001},
+            },
+        )
+        assert both.status_code == 200, both.text
+        answers = both.json()["answers"]
+        assert answers.pop(cached) == first.json()["answers"][cached]
+        (expired,) = answers.values()
+        assert expired["error"] == "deadline_exceeded"
+    finally:
+        runtime.stop()
+
+
 def test_lookup_reruns_only_the_groups_with_a_miss() -> None:
     def item(key, group=None):
         return SimpleNamespace(cache_key=key, cache_group=group)
