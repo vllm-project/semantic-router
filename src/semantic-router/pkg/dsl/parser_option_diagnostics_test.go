@@ -77,3 +77,45 @@ func TestFindMistypedModifierSilentlyDropped(t *testing.T) {
 		})
 	}
 }
+
+func TestRouteOptionDiagnosticsAcrossScopes(t *testing.T) {
+	cases := []struct {
+		name  string
+		route string
+		want  string
+	}{
+		{"unknown model option", `ROUTE r { MODEL "m" (effrot = "high") }`, `unknown model option "effrot"`},
+		{"invalid model option", `ROUTE r { MODEL "m" (reasoning = "true") }`, `model option "reasoning"`},
+		{"invalid route option", `ROUTE r (on_unknown = no_match) { MODEL "m" }`, `route option "on_unknown"`},
+		{"valid options", `ROUTE r (on_unknown = "no_match") { MODEL "m" (effort = "high", reasoning = true) }`, ""},
+	}
+	for _, tc := range cases {
+		for _, scope := range []string{"root", "recipe"} {
+			t.Run(scope+"/"+tc.name, func(t *testing.T) {
+				source := `MODEL m {}` + "\n" + tc.route
+				if scope == "recipe" {
+					source = `MODEL m {}` + "\nRECIPE support { " + tc.route + " }"
+				}
+				_, errs := Compile(source)
+				formatted, err := Format(source)
+				if tc.want == "" {
+					if len(errs) != 0 || err != nil {
+						t.Fatalf("valid options rejected: compile=%v format=%v", errs, err)
+					}
+					for _, key := range []string{"on_unknown", "effort", "reasoning"} {
+						if !strings.Contains(formatted, key) {
+							t.Fatalf("Format dropped valid %s: %s", key, formatted)
+						}
+					}
+					return
+				}
+				if len(errs) != 1 || !strings.Contains(errs[0].Error(), tc.want) {
+					t.Fatalf("Compile errors = %v, want %q", errs, tc.want)
+				}
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("Format error = %v, want %q", err, tc.want)
+				}
+			})
+		}
+	}
+}
