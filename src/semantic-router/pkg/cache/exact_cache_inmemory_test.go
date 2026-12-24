@@ -87,7 +87,7 @@ func TestInMemoryExactCacheFindExactDoesNotDeleteFreshEntry(t *testing.T) {
 	key := exactCacheStorageKey("tenant-a", "request")
 	freshBody := []byte(`{"answer":"fresh"}`)
 
-	for iter := range 200 {
+	for iter := range 20_000 {
 		cache.mu.Lock()
 		cache.storeExactLocked(key, exactMemoryEntry{
 			responseBody: []byte(`{"answer":"stale"}`),
