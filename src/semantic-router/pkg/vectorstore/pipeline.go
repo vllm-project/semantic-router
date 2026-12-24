@@ -390,7 +390,7 @@ func (p *IngestionPipeline) ListFileStatuses(vectorStoreID string) []*VectorStor
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	var result []*VectorStoreFile
+	result := []*VectorStoreFile{}
 	for _, vsf := range p.fileStatuses {
 		if vsf.VectorStoreID == vectorStoreID {
 			result = append(result, cloneVectorStoreFile(vsf))
