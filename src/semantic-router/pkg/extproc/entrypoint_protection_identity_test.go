@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
@@ -15,6 +17,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -158,7 +161,7 @@ func TestEntrypointProtectionIdentityBindsTheToolLoopOwner(t *testing.T) {
 
 // The agent signal reads the subagent the request's entrypoint names: a
 // decision for subagents takes the Codex child that only its entrypoint's
-// identity recognises.
+// identity recognises, and the child routes in a routing session of its own.
 func TestEntrypointProtectionIdentityNamesTheAgentSignalsSubagent(t *testing.T) {
 	cfg, err := config.ParseYAMLBytes([]byte(`
 version: v0.5
@@ -216,6 +219,7 @@ global:
 		`{"model":"vllm-sr/codex","messages":[{"role":"user","content":"look around"}]}`, ctx)
 	require.Nil(t, reply.GetImmediateResponse(), "refused: %s", reply.GetImmediateResponse().GetBody())
 	require.Equal(t, "subagents", ctx.VSRSelectedDecisionName)
+	require.Equal(t, "gw-child", ctx.requestAgentID())
 }
 
 // gatewayAgentConfig is agentSessionConfig behind two entrypoints, with
@@ -303,4 +307,89 @@ func TestEntrypointProtectionIdentityKeepsGlobalSynthesize(t *testing.T) {
 			require.True(t, ok, "the sessionless request kept no protection key")
 		})
 	}
+}
+
+// A stateless Responses thread is keyed by the session and thread headers
+// its entrypoint's identity names, when the global identity names none.
+func TestEntrypointProtectionIdentityKeysTheResponsesThread(t *testing.T) {
+	cfg := routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeSession)
+	cfg.Entrypoints = []config.EntrypointMapping{{
+		ModelNames: []string{"vllm-sr/codex"}, Recipe: config.DefaultRecipeName, Default: true,
+		Protection: &config.EntrypointProtection{Identity: &config.EntrypointIdentityConfig{
+			Headers: config.RouterLearningIdentityHeadersConfig{Session: stringPtr("x-gw-session"), Agent: stringPtr("x-gw-agent")},
+		}},
+	}}
+	router := &OpenAIRouter{Config: cfg}
+	ctx := &RequestContext{
+		Headers:             map[string]string{"x-gw-session": uuid.NewString(), "x-gw-agent": "review"},
+		ResponseObjectState: &ResponseObjectState{},
+	}
+	router.resolveIngressEntrypoint([]byte(`{"model":"vllm-sr/codex"}`), ctx)
+	now := time.Now()
+	thread := router.openResponseThread(ctx)
+	require.NotNil(t, thread, "the entrypoint's thread header keyed no thread")
+	thread.dispatch("resp_a", "model-a", now.Add(-time.Minute))
+	thread.served("model-a", now)
+
+	ctx.Headers["x-gw-agent"] = "other"
+	require.Empty(t, router.openResponseThread(ctx).last.Model)
+	ctx.Headers["x-gw-agent"] = "review"
+	model, _, known := router.openResponseThread(ctx).previous(now)
+	require.True(t, known)
+	require.Equal(t, "model-a", model)
+}
+
+// The root Codex thread, whose thread-id is its session-id, names no agent
+// also when the entrypoint's identity spells Codex's header names in another
+// case. The ids themselves are still compared exactly.
+func TestEntrypointProtectionIdentityReadsTheCodexRootThreadInAnyCase(t *testing.T) {
+	router, _ := harnessGateway(&config.EntrypointIdentityConfig{Headers: config.RouterLearningIdentityHeadersConfig{
+		Session: stringPtr("Session-Id"), Agent: stringPtr("Thread-Id"),
+	}})
+	ctx := &RequestContext{Headers: map[string]string{"session-id": "s1", "thread-id": "s1"}}
+	router.resolveIngressEntrypoint([]byte(`{"model":"vllm-sr/codex"}`), ctx)
+	agentID, _ := protectionAgentID(ctx, router.requestProtection(ctx))
+	require.Empty(t, agentID, "the root thread was read as a subagent")
+
+	ctx.Headers["thread-id"] = "S1"
+	agentID, _ = protectionAgentID(ctx, router.requestProtection(ctx))
+	require.Equal(t, "S1", agentID)
+}
+
+// An instruction the decision model gives no reading keeps the step of the
+// session the entrypoint's identity names, which global identity misses.
+func TestEntrypointProtectionIdentityKeepsTheStepOfAnInstructionWithNoReading(t *testing.T) {
+	source := strings.Replace(noReadingConfig("    no_reading: {action: hold, rules: [role]}\n"), conversationHold,
+		"{enabled: true, hold_decision_on_tool_turns: true, identity: {headers: {session: x-claude-code-session-id}}}", 1)
+	source = strings.Replace(source, "recipes:\n", `entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    default: true
+  - model_names: [vllm-sr/codex]
+    recipe: default
+    protection:
+      identity: {headers: {session: x-gw-session}}
+recipes:
+`, 1)
+	router, _ := agentSessionRouter(t, source)
+	router.Classifier.SetDecisionDecider(&readingScript{steps: []string{"plan", "timeout"}})
+	gw := map[string]string{"x-gw-session": "gw"}
+	history := []map[string]any{agentUserText("Plan the cache migration.")}
+	require.Equal(t, "top", routeGatewayTurn(t, router, gw, history).model)
+	history = append(history, agentAssistantText("Here is the plan."), agentUserText("Now write it."))
+	requireNoReadingHold(t, routeGatewayTurn(t, router, gw, history), "plan", "top", "systemone_timeout")
+}
+
+// A Looper hop reads the agent the entrypoint of its client request names,
+// so it routes in that agent's routing session.
+func TestEntrypointProtectionIdentityNamesTheHopsAgent(t *testing.T) {
+	router, _ := harnessGateway(gatewayHeaders)
+	client := &RequestContext{Headers: map[string]string{}}
+	router.resolveIngressEntrypoint([]byte(`{"model":"vllm-sr/codex"}`), client)
+	session := router.newRoutingSession(withHopEntrypoint(routing.WithHop(t.Context(), routing.Hop{Decision: "all"}), client), nil)
+	request := newRequestHeaders("POST", "/v1/chat/completions")
+	request.RequestHeaders.Headers.Headers = append(request.RequestHeaders.Headers.Headers,
+		&core.HeaderValue{Key: "x-gw-session", Value: "gw-run"}, &core.HeaderValue{Key: "x-gw-agent", Value: "gw-child"})
+	require.NoError(t, router.processRequestHeaders(NewMockStream(nil), request, session.ctx))
+	require.Equal(t, "gw-child", session.ctx.requestAgentID())
 }

@@ -245,6 +245,9 @@ func parseEntrypointProtection(value Value) (*config.EntrypointProtection, error
 		if !ok {
 			return nil, fmt.Errorf("identity.headers.%s must be a string", field.key)
 		}
+		if strings.TrimSpace(header) == "" {
+			return nil, fmt.Errorf("identity.headers.%s cannot be empty", field.key)
+		}
 		*field.target = &header
 	}
 	return result, nil

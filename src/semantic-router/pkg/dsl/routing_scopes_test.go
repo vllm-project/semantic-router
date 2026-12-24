@@ -370,6 +370,7 @@ func TestEntrypointProtectionRejectsUnknownFields(t *testing.T) {
 		`protection: { scope: "session" }`:                      `unknown field "scope"`,
 		`protection: { identity: { headers: { user: "x" } } }`:  `identity.headers: unknown field "user"`,
 		`protection: { identity: { headers: { session: 1 } } }`: `identity.headers.session must be a string`,
+		`protection: { identity: { headers: { agent: " " } } }`: `identity.headers.agent cannot be empty`,
 	} {
 		source := strings.Replace(scopedRoutingDSL, "recipe: \"alpha\"", "recipe: \"alpha\"\n  "+line, 1)
 		if _, errs := Compile(source); len(errs) == 0 || !strings.Contains(fmt.Sprint(errs), want) {

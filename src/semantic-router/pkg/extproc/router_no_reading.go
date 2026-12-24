@@ -145,7 +145,7 @@ func decisionNamed(name string, candidates []config.Decision) *config.Decision {
 // holds a model, and that decision is still a candidate, selects a model in
 // apply or bypass mode, lists the model, and the model can serve the request.
 func (r *OpenAIRouter) sessionHeldStep(ctx *RequestContext, candidates []config.Decision) (toolTurnHold, bool) {
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() {
 		return toolTurnHold{}, false
 	}

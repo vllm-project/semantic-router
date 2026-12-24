@@ -49,6 +49,7 @@ func (r *OpenAIRouter) resolveIngressEntrypoint(body []byte, ctx *RequestContext
 	name := r.unservedRouteTarget(strings.TrimSpace(model.String()), ctx)
 	if entrypoint, ok := r.Config.ResolveEntrypoint(config.ChatAPI, name); ok {
 		ctx.entrypoint = &entrypoint
+		ctx.protection = r.requestProtection(ctx)
 	}
 }
 
