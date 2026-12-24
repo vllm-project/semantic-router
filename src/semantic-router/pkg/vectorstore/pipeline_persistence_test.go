@@ -334,7 +334,23 @@ func TestAttachmentPersistenceRollbackAndDeletion(t *testing.T) {
 	require.ErrorIs(t, err, reg.saveErr)
 	require.ErrorIs(t, err, reg.detachErr)
 	reg.saveErr, reg.detachErr = nil, nil
-	require.NoError(t, reg.DeleteVectorStoreFilesByStore(ctx, store.ID))
+	retained := p.ListFileStatuses(store.ID)
+	require.Len(t, retained, 1)
+	require.Equal(t, "failed", retained[0].Status)
+	require.NotNil(t, retained[0].LastError)
+	require.Equal(t, "attach_failed", retained[0].LastError.Code)
+	checkCounts(t, p, store.ID, FileCounts{Failed: 1, Total: 1})
+	_, err = attach()
+	require.ErrorIs(t, err, ErrFileAlreadyAttached)
+	require.NoError(t, p.DetachFile(ctx, store.ID, retained[0].ID))
+	require.Empty(t, p.ListFileStatuses(store.ID))
+	checkCounts(t, p, store.ID, FileCounts{})
+	files, err = reg.ListVectorStoreFiles(ctx)
+	require.NoError(t, err)
+	require.Empty(t, files)
+	persistedStore, err := reg.GetStore(ctx, store.ID)
+	require.NoError(t, err)
+	require.Equal(t, FileCounts{}, persistedStore.FileCounts)
 	attached, err := attach()
 	require.NoError(t, err)
 	awaitAttachment(t, p, attached.ID, "completed")
@@ -513,50 +529,79 @@ func TestQueuedAttachmentPersistence(t *testing.T) {
 }
 
 func TestStopDoesNotHangBehindInFlightAttachOrDetach(t *testing.T) {
-	t.Run("stop during attach persistence rolls back cleanly", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		reg := newAttachmentRegistry()
-		saving, releaseSave := make(chan struct{}), make(chan struct{})
-		unblockSave := sync.OnceFunc(func() { close(releaseSave) })
-		defer unblockSave()
-		reg.beforeSave = func(saveCtx context.Context, file *VectorStoreFile) error {
-			if file.Status == "in_progress" {
-				close(saving)
-				select {
-				case <-releaseSave:
-				case <-saveCtx.Done():
-					return saveCtx.Err()
-				}
+	for _, tc := range []struct {
+		name          string
+		rollbackFails bool
+	}{
+		{name: "stop during attach persistence rolls back cleanly"},
+		{name: "stop during attach persistence retains failed attachment on rollback error", rollbackFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			reg := newAttachmentRegistry()
+			if tc.rollbackFails {
+				reg.detachErr = errors.New("delete attachment")
 			}
-			return nil
-		}
-		p := loadPipeline(t, reg, NewMemoryBackend(MemoryBackendConfig{}), t.TempDir(), &mockEmbedder{dim: 3})
-		store, err := p.manager.CreateStore(ctx, CreateStoreRequest{Name: "attach-stop"})
-		require.NoError(t, err)
-		file, err := p.fileStore.Save("doc.txt", []byte("body"), "assistants")
-		require.NoError(t, err)
-		attachErr := make(chan error, 1)
-		go func() {
-			_, callErr := p.AttachFileContext(ctx, store.ID, file.ID, nil)
-			attachErr <- callErr
-		}()
-		select {
-		case <-saving:
-		case <-ctx.Done():
-			t.Fatal("attach did not reach persistence")
-		}
-		stopCtx, stopCancel := context.WithTimeout(ctx, 250*time.Millisecond)
-		defer stopCancel()
-		require.NoError(t, p.Stop(stopCtx))
-		unblockSave()
-		require.ErrorIs(t, <-attachErr, ErrPipelineNotRunning)
-		require.Empty(t, p.ListFileStatuses(store.ID))
-		files, err := reg.ListVectorStoreFiles(ctx)
-		require.NoError(t, err)
-		require.Empty(t, files)
-		checkCounts(t, p, store.ID, FileCounts{})
-	})
+			saving, releaseSave := make(chan struct{}), make(chan struct{})
+			unblockSave := sync.OnceFunc(func() { close(releaseSave) })
+			defer unblockSave()
+			reg.beforeSave = func(saveCtx context.Context, file *VectorStoreFile) error {
+				if file.Status == "in_progress" {
+					close(saving)
+					select {
+					case <-releaseSave:
+					case <-saveCtx.Done():
+						return saveCtx.Err()
+					}
+				}
+				return nil
+			}
+			p := loadPipeline(t, reg, NewMemoryBackend(MemoryBackendConfig{}), t.TempDir(), &mockEmbedder{dim: 3})
+			store, err := p.manager.CreateStore(ctx, CreateStoreRequest{Name: "attach-stop"})
+			require.NoError(t, err)
+			file, err := p.fileStore.Save("doc.txt", []byte("body"), "assistants")
+			require.NoError(t, err)
+			attachErr := make(chan error, 1)
+			go func() {
+				_, callErr := p.AttachFileContext(ctx, store.ID, file.ID, nil)
+				attachErr <- callErr
+			}()
+			select {
+			case <-saving:
+			case <-ctx.Done():
+				t.Fatal("attach did not reach persistence")
+			}
+			stopCtx, stopCancel := context.WithTimeout(ctx, 250*time.Millisecond)
+			defer stopCancel()
+			require.NoError(t, p.Stop(stopCtx))
+			unblockSave()
+			err = <-attachErr
+			require.ErrorIs(t, err, ErrPipelineNotRunning)
+			if !tc.rollbackFails {
+				require.Empty(t, p.ListFileStatuses(store.ID))
+				files, listErr := reg.ListVectorStoreFiles(ctx)
+				require.NoError(t, listErr)
+				require.Empty(t, files)
+				checkCounts(t, p, store.ID, FileCounts{})
+				return
+			}
+			require.ErrorIs(t, err, reg.detachErr)
+			reg.detachErr = nil
+			retained := p.ListFileStatuses(store.ID)
+			require.Len(t, retained, 1)
+			require.Equal(t, "failed", retained[0].Status)
+			require.NotNil(t, retained[0].LastError)
+			require.Equal(t, "attach_failed", retained[0].LastError.Code)
+			checkCounts(t, p, store.ID, FileCounts{Failed: 1, Total: 1})
+			require.NoError(t, p.DetachFile(ctx, store.ID, retained[0].ID))
+			require.Empty(t, p.ListFileStatuses(store.ID))
+			checkCounts(t, p, store.ID, FileCounts{})
+			files, listErr := reg.ListVectorStoreFiles(ctx)
+			require.NoError(t, listErr)
+			require.Empty(t, files)
+		})
+	}
 
 	t.Run("slow backend detach does not block attach on another store or stop", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

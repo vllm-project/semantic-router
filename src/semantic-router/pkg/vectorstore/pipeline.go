@@ -415,7 +415,11 @@ func (p *IngestionPipeline) AttachFileContext(ctx context.Context, vectorStoreID
 		fc.InProgress++
 		fc.Total++
 	}); err != nil {
-		return nil, errors.Join(err, p.rollbackAttachment(ctx, vsfID))
+		rollbackErr := p.rollbackAttachment(ctx, vsfID)
+		if rollbackErr != nil {
+			p.retainFailedAttachmentLocked(vsf, key, err, false)
+		}
+		return nil, errors.Join(err, rollbackErr)
 	}
 
 	job := IngestionJob{
@@ -427,16 +431,41 @@ func (p *IngestionPipeline) AttachFileContext(ctx context.Context, vectorStoreID
 
 	snapshot := cloneVectorStoreFile(vsf)
 	if err := p.enqueueJob(vsf, key, job); err != nil {
-		deleteErr := p.rollbackAttachment(ctx, vsfID)
+		if deleteErr := p.rollbackAttachment(ctx, vsfID); deleteErr != nil {
+			p.retainFailedAttachmentLocked(vsf, key, err, true)
+			return nil, errors.Join(err, deleteErr)
+		}
 		compCtx, compCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer compCancel()
-		countErr := p.manager.persistFileCountsLocked(compCtx, vectorStoreID, func(fc *FileCounts) {
+		countErr := p.manager.updateFileCountsLocked(compCtx, vectorStoreID, func(fc *FileCounts) bool {
 			fc.InProgress--
 			fc.Total--
+			return true
 		})
-		return nil, errors.Join(err, deleteErr, countErr)
+		return nil, errors.Join(err, countErr)
 	}
 	return snapshot, nil
+}
+
+func (p *IngestionPipeline) retainFailedAttachmentLocked(vsf *VectorStoreFile, key storeFileKey, cause error, countedInProgress bool) {
+	vsf.Status = "failed"
+	vsf.LastError = &FileError{
+		Code:    "attach_failed",
+		Message: cause.Error(),
+	}
+	_, _ = p.manager.applyFileCountsLocked(vsf.VectorStoreID, func(fc *FileCounts) bool {
+		if countedInProgress {
+			fc.InProgress--
+		} else {
+			fc.Total++
+		}
+		fc.Failed++
+		p.mu.Lock()
+		p.fileStatuses[vsf.ID] = vsf
+		p.byStoreFile[key] = vsf.ID
+		p.mu.Unlock()
+		return true
+	})
 }
 
 func (p *IngestionPipeline) checkAttachAdmissionLocked(key storeFileKey) error {
@@ -490,7 +519,7 @@ func (p *IngestionPipeline) enqueueJob(vsf *VectorStoreFile, key storeFileKey, j
 func (p *IngestionPipeline) rollbackAttachment(ctx context.Context, id string) error {
 	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := p.registry.DeleteVectorStoreFile(rollbackCtx, id); err != nil {
+	if err := p.registry.DeleteVectorStoreFile(rollbackCtx, id); err != nil && !errors.Is(err, ErrVectorStoreFileNotFound) {
 		return fmt.Errorf("roll back attachment %s: %w", id, err)
 	}
 	return nil
