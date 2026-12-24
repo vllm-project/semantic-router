@@ -430,6 +430,19 @@ class Qwen3_5Layer(nn.Module):
 _TEXT_CACHE_MIN_CAP = 4096
 
 
+def _stream_capturing(device: torch.device) -> bool:
+    if device.type == "cuda":
+        return bool(torch.cuda.is_current_stream_capturing())
+    if device.type == "npu":
+        npu = getattr(torch, "npu", None)
+        return bool(
+            npu is not None
+            and hasattr(npu, "is_current_stream_capturing")
+            and npu.is_current_stream_capturing()
+        )
+    return False
+
+
 class Qwen3_5Rotary(nn.Module):
     """Interleaved multimodal RoPE; text positions are equal across its three sections."""
 
@@ -450,26 +463,25 @@ class Qwen3_5Rotary(nn.Module):
         inv_freq = 1.0 / (base ** (torch.arange(0, dim, 2, dtype=torch.float) / dim))
         self.register_buffer("inv_freq", inv_freq, persistent=False)
         self.mrope_section = rope.get("mrope_section", [11, 11, 10])
-        self._text_cache: (
-            tuple[torch.device, torch.dtype, torch.Tensor, torch.Tensor] | None
-        ) = None
+        self._text_caches: dict[
+            tuple[torch.device, torch.dtype], tuple[torch.Tensor, torch.Tensor]
+        ] = {}
+        # Keep replaced tables alive for the module's lifetime so captured device
+        # graphs replaying an earlier table address never read freed storage.
+        self._retired_text_caches: list[tuple[torch.Tensor, torch.Tensor]] = []
 
     @torch.no_grad()
     def _text_table(
         self, min_len: int, device: torch.device, dtype: torch.dtype
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Cached ``[max_len, rot_dim]`` cos/sin table for standard text positions ``0..max_len-1``."""
-        cached = self._text_cache
-        if (
-            cached is not None
-            and cached[0] == device
-            and cached[1] == dtype
-            and cached[2].shape[0] >= min_len
-        ):
-            return cached[2], cached[3]
+        key = (device, dtype)
+        cached = self._text_caches.get(key)
+        if cached is not None and cached[0].shape[0] >= min_len:
+            return cached
         cap = max(min_len, _TEXT_CACHE_MIN_CAP)
-        if cached is not None and cached[0] == device and cached[1] == dtype:
-            cap = max(cap, cached[2].shape[0] * 2)
+        if cached is not None:
+            cap = max(cap, cached[0].shape[0] * 2)
         pos = torch.arange(cap, device=device, dtype=torch.float32)
         with torch.autocast(device_type=device.type, enabled=False):
             freqs = torch.outer(
@@ -479,8 +491,10 @@ class Qwen3_5Rotary(nn.Module):
             sin = torch.cat((freqs.sin(), freqs.sin()), dim=-1).to(dtype=dtype)
         cos = cos.contiguous()
         sin = sin.contiguous()
-        if not (device.type == "cuda" and torch.cuda.is_current_stream_capturing()):
-            self._text_cache = (device, dtype, cos, sin)
+        if not _stream_capturing(device):
+            if cached is not None:
+                self._retired_text_caches.append(cached)
+            self._text_caches[key] = (cos, sin)
         return cos, sin
 
     @torch.no_grad()
