@@ -25,6 +25,7 @@ from cli.sr_bench.engine import Engine
 from cli.sr_bench.legacy_mmlu import grade_answer, normalize_records
 from cli.sr_bench.legacy_reasoning import (
     CONFIGURATIONS,
+    ENVIRONMENT,
     MAX_EXPORT_BYTES,
     inspect_runtime,
 )
@@ -1378,6 +1379,8 @@ def test_real_cli_exports_runs_reports_and_reopens_store(
             ).stdout
         )
         assert report[FIELD] == result[FIELD]
+        # The plain and the explicit-CoT cases share one recorded native runtime.
+        assert set(report["provenance"]["runner"]["harnesses"]) == {ENVIRONMENT}
         summary = json.loads(
             subprocess.run(
                 [*command, "runs"],
