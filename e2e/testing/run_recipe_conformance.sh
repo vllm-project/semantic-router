@@ -4,7 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RECIPES="${RECIPES:-}"
 PROBE_SHARD="${PROBE_SHARD:-}"
-RECIPES_ROOT="${RECIPES_ROOT:-${ROOT_DIR}/config/recipes}"
+# The routing recipes' bundles, as make recipes-bundles composes them.
+RECIPES_ROOT="${RECIPES_ROOT:-${ROOT_DIR}/.agent-harness/recipes/bundles}"
 ROUTER_IMAGE="${ROUTER_IMAGE:-}"
 CONTAINER_RUNTIME="${CONTAINER_RUNTIME:-docker}"
 VLLM_SR_PORT_OFFSET="${VLLM_SR_PORT_OFFSET:-0}"

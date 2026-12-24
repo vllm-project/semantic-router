@@ -15,9 +15,19 @@ from .workload_schema import MIGRATIONS
 
 MAX_RETENTION_DAYS = 365
 WORKLOAD_RETRY_SECONDS = 5
+MAX_PROJECT_NAME_LENGTH = 120
 MAX_INGEST_TOKEN_LENGTH = 128
 MAX_TRACE_PAGE_SIZE = 100
 MAX_TRACE_SEARCH_LENGTH = 128
+
+
+def _project_name(value):
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value.strip()) <= MAX_PROJECT_NAME_LENGTH
+    ):
+        raise ValueError(f"name must have 1 to {MAX_PROJECT_NAME_LENGTH} characters")
+    return value.strip()
 
 
 class EventConflictError(ValueError):
@@ -144,7 +154,7 @@ class WorkloadStore:
                 (
                     "proj-" + uuid.uuid4().hex,
                     owner,
-                    contract.name(name),
+                    _project_name(name),
                     hashlib.sha256(token.encode()).hexdigest(),
                 ),
             ).fetchone()

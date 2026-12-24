@@ -150,6 +150,36 @@ func TestTheMemoryStaysBounded(t *testing.T) {
 	}
 }
 
+// Of two copies of a session's memory, the later is the one more of its
+// updates reached: more instructions, or as many and more responses to the
+// last one, even once the oldest records are dropped.
+func TestTheLaterMemoryIsTheOneMoreUpdatesReached(t *testing.T) {
+	s := newSession()
+	var copies []Memory
+	keep := func() {
+		kept := s.memory
+		kept.Records = append([]Record(nil), s.memory.Records...)
+		copies = append(copies, kept)
+	}
+	keep()
+	for index := 0; index < MaxRecords+2; index++ {
+		s.instruct(fmt.Sprintf("Instruction %d.", index), ContinuityContinues, "neutral")
+		keep()
+		s.serve("model", 12000, 9000)
+		keep()
+		s.memory.Observe(Turn{ToolResults: 2})
+		s.serve("model", 13000, 12000)
+		keep()
+	}
+	for i := range copies {
+		for j := range copies {
+			if got, want := copies[j].Later(&copies[i]), j > i; got != want {
+				t.Fatalf("copy %d later than copy %d = %v, want %v", j, i, got, want)
+			}
+		}
+	}
+}
+
 // A memory of another version, or no memory, reads as a new one.
 func TestDecodeReadsAnotherVersionAsNew(t *testing.T) {
 	for _, data := range []string{"", `{"v":2,"instr":9}`} {

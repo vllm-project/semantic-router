@@ -109,6 +109,11 @@ type Situation struct {
 	// StaticPrefix is the prompt prefix every request of the harness
 	// shares, warm on a model that served the harness recently.
 	StaticPrefix int
+	// EffortInPrompt is whether the held model's provider renders the
+	// effort, and the thinking it sets, into the prompt, as Anthropic's
+	// Messages API does when the Router sets the effort: a step of that model
+	// at another effort then misses its cache after the static prefix.
+	EffortInPrompt bool
 }
 
 // Terms are one action's utility, in USD.
@@ -353,17 +358,22 @@ func (m *Memory) evidence(s Situation, p Params) Evidence {
 }
 
 // cacheTerms are the one-time cost of writing the prompt on the candidate's
-// model, relative to keep, and the first-byte cost of the cold part.
+// step, relative to keep, and the first-byte cost of the cold part.
 func (m *Memory) cacheTerms(candidate Candidate, s Situation, e Evidence, p Params) (float64, float64) {
 	prefix := float64(e.Prefix)
-	if candidate.Step.Model == s.Held.Model {
+	sameModel := candidate.Step.Model == s.Held.Model
+	if sameModel && (candidate.Step.Effort == s.Held.Effort || !s.EffortInPrompt) {
 		cold := (1 - e.PWarm) * prefix
 		return 0, p.LatencyUSDPerSec * cold / p.PrefillTokensPerS
 	}
 	warm := float64(s.StaticPrefix)
-	for _, entry := range m.Warm {
-		if entry.Model == candidate.Step.Model && s.At.Sub(time.Unix(entry.LastUsedAt, 0)) < p.CacheTTL {
-			warm = max(warm, float64(entry.PrefixTokens))
+	// The held model's warm entry holds its prompt at the held effort, which
+	// a step at another effort no longer matches after the static prefix.
+	if !sameModel {
+		for _, entry := range m.Warm {
+			if entry.Model == candidate.Step.Model && s.At.Sub(time.Unix(entry.LastUsedAt, 0)) < p.CacheTTL {
+				warm = max(warm, float64(entry.PrefixTokens))
+			}
 		}
 	}
 	warm = min(warm, prefix)

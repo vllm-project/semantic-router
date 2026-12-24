@@ -1,3 +1,8 @@
+---
+title: Algorithms
+description: After a decision matches, an algorithm picks one of its models, or calls several and returns one answer.
+---
+
 # Algorithms
 
 ## Overview
