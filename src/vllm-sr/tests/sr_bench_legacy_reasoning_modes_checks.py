@@ -1419,24 +1419,20 @@ def test_real_cli_exports_runs_reports_and_reopens_store(
 def export_conditions(
     sources: Path, source_template: Path, destination: Path
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "cli.sr_bench.legacy_reasoning_modes",
-            "--dataset",
-            "mmlu-pro",
-            "--source-bundle",
-            str(sources),
-            "--manifest",
-            str(source_template),
-            "--output",
-            str(destination),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    command = [
+        sys.executable,
+        "-m",
+        "cli.sr_bench.legacy_reasoning_modes",
+        "--dataset",
+        "mmlu-pro",
+        "--source-bundle",
+        str(sources),
+        "--manifest",
+        str(source_template),
+        "--output",
+        str(destination),
+    ]
+    return subprocess.run(command, capture_output=True, text=True, check=False)
 
 
 def test_a_plain_only_export_with_long_explanations_runs_through_the_service(
