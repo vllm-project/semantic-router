@@ -39,7 +39,7 @@
   border: 0;
   border-radius: var(--r-s);
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--hair), 0 1px 2px rgba(40, 32, 20, 0.04);
+  box-shadow: inset 0 0 0 1px var(--hair), 0 1px 2px rgba(16, 24, 40, 0.04);
   color: var(--ink);
   text-align: left;
   cursor: pointer;
@@ -51,7 +51,7 @@
 }
 
 .card[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 1.5px var(--ember), 0 10px 24px rgba(217, 68, 31, 0.1);
+  box-shadow: inset 0 0 0 1.5px var(--ember), 0 10px 24px rgba(36, 98, 232, 0.1);
 }
 
 .card img {

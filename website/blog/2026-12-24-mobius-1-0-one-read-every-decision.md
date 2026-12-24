@@ -6,6 +6,17 @@ authors: [Xunzhuo]
 tags: [mobius, decision-models, multimodal, extraction, vision, semantic-router]
 image: /img/blog/mobius-1/social.jpg
 featured: true
+layout: launch
+hide_table_of_contents: true
+dek: "Open foundation decision models: one read of a text, an image, a video or a PDF, and every question answered together."
+launch_actions:
+  - label: Try it in the Space
+    href: https://huggingface.co/spaces/vllm-sr/mobius-1
+    primary: true
+  - label: Free API
+    href: https://app.vllm-sr.ai
+  - label: Model card
+    href: https://huggingface.co/vllm-sr/mobius-1
 ---
 
 import { ArticleFigure, ArticleMetrics } from '@site/src/components/ArticleMedia';
