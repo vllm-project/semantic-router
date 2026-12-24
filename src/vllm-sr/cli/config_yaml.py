@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from copy import copy, deepcopy
-from typing import IO, Any
+from typing import IO, Any, NamedTuple
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -49,18 +49,132 @@ _NATIVE_TYPES = {
 _Schema = dict[str, Any]
 
 
-def safe_load_router_config(stream: str | bytes | IO[str] | IO[bytes]) -> Any:
+class RetypedStringScalar(NamedTuple):
+    """A plain scalar in a string field that the Router reads differently."""
+
+    path: str
+    written: str
+    router_text: str
+
+
+def safe_load_router_config(
+    stream: str | bytes | IO[str] | IO[bytes],
+    retyped_strings: list[RetypedStringScalar] | None = None,
+) -> Any:
     """Load one YAML document like ``yaml.safe_load``, with context band
-    token counts typed as the Router's decoder types them."""
+    token counts typed as the Router's decoder types them.
+
+    When ``retyped_strings`` is given, it receives every plain scalar in a
+    string field that the CLI reads as text but the Router retypes, such as a
+    plain ``y`` that the Router turns into "true"; see
+    ``find_retyped_string_scalars``.
+    """
     loader = yaml.SafeLoader(stream)
     try:
         node = loader.get_single_node()
         if node is None:
             return None
         node = type_numbers_like_router(node, loader)
+        if retyped_strings is not None:
+            retyped_strings.extend(find_retyped_string_scalars(node, loader))
         return loader.construct_document(type_token_counts_like_router(node, loader))
     finally:
         loader.dispose()
+
+
+def find_retyped_string_scalars(
+    root: yaml.Node, loader: yaml.SafeLoader
+) -> list[RetypedStringScalar]:
+    """Return the plain scalars in string fields that the Router retypes.
+
+    The Router decodes config.yaml into an untyped yaml.v2 map before its typed
+    decode, so a plain scalar such as ``y``, ``1e3`` or ``0o17`` reaches a
+    string field as yaml.v2's rendering of its implicit type ("true", "1000",
+    "15"), while the CLI reads the written text. A field qualifies when the
+    schema declares only a string type there (a nullable string counts); a
+    field that also accepts a number or boolean is decoded differently. Scalars
+    the CLI already reads as another type fail schema validation instead, and
+    quoted scalars are literal on both sides. PyYAML does not record whether a
+    ``!!str`` tag was written, so ``!!str y`` is reported like a plain ``y``;
+    quoting the value settles both. Nothing is changed, and each path that
+    reaches a scalar through an alias is reported.
+    """
+    schema = schema_document()
+    found: list[RetypedStringScalar] = []
+    _collect_retyped_strings(root, (schema,), schema["$defs"], loader, "", set(), found)
+    return found
+
+
+def _declared_types(variants: Iterable[_Schema]) -> set[str]:
+    types: set[str] = set()
+    for variant in variants:
+        declared = variant.get("type")
+        if isinstance(declared, str):
+            types.add(declared)
+        elif isinstance(declared, list):
+            types.update(t for t in declared if isinstance(t, str))
+    return types
+
+
+def _collect_retyped_strings(
+    node: yaml.Node,
+    schemas: Iterable[_Schema | bool | None],
+    definitions: dict[str, _Schema],
+    loader: yaml.SafeLoader,
+    path: str,
+    ancestors: set[yaml.Node],
+    found: list[RetypedStringScalar],
+) -> None:
+    if node in ancestors:
+        return
+    variants = tuple(
+        variant
+        for schema in schemas
+        for variant in _schema_variants(node, schema, definitions, loader)
+    )
+    if not variants:
+        return
+    if isinstance(node, yaml.ScalarNode):
+        types = _declared_types(variants)
+        if (
+            not types
+            or types - {"string", "null"}
+            or node.style is not None
+            or node.tag != _STR_TAG
+            or loader.resolve(yaml.ScalarNode, node.value, (True, False)) != _STR_TAG
+        ):
+            return
+        kind, text = router_scalar(node.value)
+        if kind != "str" and text is not None:
+            found.append(RetypedStringScalar(path, node.value, text))
+        return
+
+    ancestors.add(node)
+    try:
+        if isinstance(node, yaml.MappingNode):
+            loader.flatten_mapping(node)
+            for key, value in node.value:
+                if not isinstance(key, yaml.ScalarNode):
+                    continue
+                fields = tuple(
+                    variant.get("properties", {}).get(
+                        key.value, variant.get("additionalProperties")
+                    )
+                    for variant in variants
+                )
+                child = f"{path}.{key.value}" if path else key.value
+                _collect_retyped_strings(
+                    value, fields, definitions, loader, child, ancestors, found
+                )
+        elif isinstance(node, yaml.SequenceNode):
+            items = tuple(variant.get("items") for variant in variants)
+            for index, item in enumerate(node.value):
+                child = f"{path}.{index}" if path else str(index)
+                _collect_retyped_strings(
+                    item, items, definitions, loader, child, ancestors, found
+                )
+    finally:
+        ancestors.remove(node)
 
 
 def type_token_counts_like_router(

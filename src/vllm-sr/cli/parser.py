@@ -26,7 +26,7 @@ from cli.config_recipe_scopes import recipe_scopes
 from cli.config_structure_forms import removed_structure_forms
 from cli.config_tools_forms import removed_tools_forms
 from cli.config_schema.validation import validate_config_structure
-from cli.config_yaml import safe_load_router_config
+from cli.config_yaml import RetypedStringScalar, safe_load_router_config
 from cli.context_bands import references_environment
 from cli.models import REMOVED_BACKEND_REF_FIELDS, UserConfig
 from cli.utils import get_logger
@@ -235,9 +235,10 @@ def parse_user_config(config_path: str, *, log_summary: bool = True) -> UserConf
 
     # Load YAML. Context band token counts keep their source spelling so the
     # checks below see the text the Router parses from the forwarded file.
+    retyped_strings: list[RetypedStringScalar] = []
     try:
         with open(config_file, "r", encoding="utf-8") as f:
-            data = safe_load_router_config(f)
+            data = safe_load_router_config(f, retyped_strings)
     except yaml.YAMLError as e:
         raise ConfigParseError(f"Invalid YAML syntax: {e}")
     except Exception as e:
@@ -245,7 +246,17 @@ def parse_user_config(config_path: str, *, log_summary: bool = True) -> UserConf
     if not data:
         raise ConfigParseError("Configuration file is empty")
 
-    return parse_user_config_data(data, log_summary=log_summary)
+    config = parse_user_config_data(data, log_summary=log_summary)
+    _warn_retyped_string_scalars(retyped_strings)
+    return config
+
+
+def _warn_retyped_string_scalars(retyped: list[RetypedStringScalar]) -> None:
+    for scalar in retyped:
+        log.warning(
+            f"{scalar.path}: the Router reads plain {scalar.written} as "
+            f'"{scalar.router_text}"; quote it ("{scalar.written}") to keep the text'
+        )
 
 
 def parse_user_config_data(
