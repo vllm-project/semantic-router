@@ -116,67 +116,27 @@ type Outcome struct {
 	Reason        string           `json:"reason,omitempty"`
 }
 
-// Adapter translates a directive and may acknowledge or observe it through a
-// version-pinned backend integration. Implementations must not infer support
-// from a successful HTTP response alone.
-type Adapter interface {
+// Translator describes the part shared by request hints and adapters that can
+// independently acknowledge an operation.
+type Translator interface {
 	Capability() Capability
 	Translate(Directive) Translation
+}
+
+// Adapter supplies explicit backend evidence independent of HTTP success.
+type Adapter interface {
+	Translator
 	Acknowledge(context.Context, Translation) (Acknowledgement, error)
 	Observe(context.Context, Acknowledgement) (Observation, error)
 }
 
-// Resolve evaluates one directive through an optional adapter. A nil adapter
-// is a safe, explicit no-op; it never claims that retention was enforced.
+// Resolve evaluates a standalone adapter. Real dispatch uses Binding.Dispatch
+// to check the deployment's independent version pin first.
 func Resolve(ctx context.Context, directive *config.DecisionRetention, adapter Adapter) Outcome {
-	outcome := Outcome{SchemaVersion: SchemaVersion, Requested: FromConfig(directive)}
-	if directive == nil {
-		outcome.Status = StatusNotRequested
-		return outcome
+	outcome := prepare(ctx, directive, adapter, nil)
+	if outcome.Status == StatusTranslated {
+		outcome = confirm(ctx, outcome, adapter)
 	}
-	if adapter == nil {
-		outcome.Status = StatusUnsupported
-		outcome.Reason = "no_retention_adapter"
-		return outcome
-	}
-	requested := *FromConfig(directive)
-	translation := adapter.Translate(requested)
-	outcome.Translated = &translation
-	if translation.Status == StatusUnsupported {
-		outcome.Status = StatusUnsupported
-		outcome.Reason = translation.Reason
-		return outcome
-	}
-	if translation.Status != StatusTranslated {
-		outcome.Status = StatusFailed
-		outcome.Reason = "adapter_returned_invalid_translation_status"
-		return outcome
-	}
-	acknowledged, err := adapter.Acknowledge(ctx, translation)
-	if err != nil {
-		outcome.Status = StatusFailed
-		outcome.Reason = "acknowledgement_failed"
-		return outcome
-	}
-	outcome.Acknowledged = &acknowledged
-	if acknowledged.Status != StatusAcknowledged {
-		outcome.Status = StatusFailed
-		outcome.Reason = "adapter_returned_invalid_acknowledgement_status"
-		return outcome
-	}
-	observed, err := adapter.Observe(ctx, acknowledged)
-	if err != nil {
-		outcome.Status = StatusAcknowledged
-		outcome.Reason = "observation_unavailable"
-		return outcome
-	}
-	outcome.Observed = &observed
-	if observed.Status != StatusObserved {
-		outcome.Status = StatusFailed
-		outcome.Reason = "adapter_returned_invalid_observation_status"
-		return outcome
-	}
-	outcome.Status = StatusObserved
 	return outcome
 }
 

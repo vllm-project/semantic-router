@@ -209,9 +209,26 @@ that the corresponding adapter step returned that result. A backend without a
 versioned retention adapter is recorded as `unsupported`; the Router does not
 infer enforcement from a successful request or response.
 
-The first contract is intentionally adapter-only. It provides deterministic
-fake-adapter coverage and an explicit no-op result while provider-specific
-integrations are evaluated separately.
+An embedding can install `OpenAIRouter.RetentionAdapters` before serving.
+Leave the table empty to keep backend retention disabled. Each entry binds
+the resolved endpoint name, address and backend model to a
+`retention.Binding`. The deployment supplies the expected backend and exact
+version independently of the adapter. Pin only homogeneous targets. On a
+rollout, remove a binding until all replicas at the address match.
+
+The Router checks the advertised capability on each admitted OpenAI Chat
+attempt, including retries and fallbacks. A missing binding or a version
+mismatch leaves the request unchanged. Translation and acknowledgement must
+agree on the capability and actions. Only the translated subset of a
+directive is eligible for acknowledgement. An unavailable observation
+leaves the receipt at `acknowledged`. A request-only adapter stops at
+`translated`, even on HTTP 200. See `RouteDiagnostics.retention` in Replay.
+
+Request hints need an authenticated principal, an explicit trusted session
+and `USER_SCOPE_NAMESPACE_SECRET`. The Router scopes the opaque session to
+the principal, recipe, endpoint, model and original session. Session keys
+stay out of the receipt. Looper and multi-pass structured output calls are
+excluded. These bindings are a Go integration point, with no new recipe keys.
 
 ## Data and Security
 

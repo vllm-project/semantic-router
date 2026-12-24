@@ -17,6 +17,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/retention"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
@@ -59,6 +60,7 @@ type dispatchState struct {
 	request     *llmprotocol.Request
 	rateLimit   *ratelimit.Context
 	diagnostics llmprotocol.Diagnostics
+	retention   *retention.Outcome
 }
 
 func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
@@ -196,7 +198,7 @@ func (f *sessionFallback) prepare(
 	if f.primary == nil {
 		f.primary = &dispatchState{
 			selected: ctx.VSRSelectedCandidate, request: ctx.SemanticRequest,
-			rateLimit: ctx.RateLimitCtx, diagnostics: ctx.ProtocolDiagnostics,
+			rateLimit: ctx.RateLimitCtx, diagnostics: ctx.ProtocolDiagnostics, retention: ctx.RetentionOutcome,
 		}
 	}
 	ctx.VSRSelectedCandidate = ref
@@ -253,6 +255,7 @@ func (f *sessionFallback) restore() {
 	ctx.SemanticRequest = f.primary.request
 	ctx.RateLimitCtx = f.primary.rateLimit
 	ctx.ProtocolDiagnostics = f.primary.diagnostics
+	ctx.RetentionOutcome = f.primary.retention
 }
 
 // end closes the chain without a candidate's success: the caller returns the
