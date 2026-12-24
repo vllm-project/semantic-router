@@ -189,3 +189,39 @@ func TestDecisionObservationsReadRouteDiagnosticsAndLearnedSignals(t *testing.T)
 		t.Fatalf("answers %v", answers)
 	}
 }
+
+// When one deployment answers and another times out on the same request,
+// SignalErrorDeployments is always counted alongside cost_accounting and only
+// the timed-out deployment gets the failure/timeout attribution.
+func TestMixedAnsweredAndTimedOutDeploymentsInSingleRecord(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{"timestamp":"2026-11-30T10:02:00Z",
+		 "signals":{"domain":["sciences"]},
+		 "cost_accounting":{"router_calls":[{"model":"decider-ok","kind":"decision_model","calls":1}]},
+		 "route_diagnostics":{
+			"signal_deployments":{"domain:sciences":"decider-ok"},
+			"signal_errors":{"systemone:tone":"systemone_timeout"},
+			"signal_error_deployments":{"systemone:tone":"decider-slow"}
+		 }}]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Records != 1 || observed.Requests != 1 || observed.Failed != 1 || observed.TimedOut != 1 {
+		t.Fatalf("counts %+v", observed)
+	}
+	byModel := map[string]decisionModelCalls{}
+	for _, entry := range observed.Models {
+		byModel[entry.Model] = entry
+	}
+	if okModel := byModel["decider-ok"]; okModel != (decisionModelCalls{
+		Model: "decider-ok", Calls: 1, Requests: 1, Failed: 0, TimedOut: 0,
+	}) {
+		t.Fatalf("decider-ok %+v", okModel)
+	}
+	if slowModel := byModel["decider-slow"]; slowModel != (decisionModelCalls{
+		Model: "decider-slow", Calls: 1, Requests: 1, Failed: 1, TimedOut: 1,
+	}) {
+		t.Fatalf("decider-slow %+v", slowModel)
+	}
+}

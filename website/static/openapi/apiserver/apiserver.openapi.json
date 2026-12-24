@@ -23410,6 +23410,13 @@
                                   "type": "string"
                                 }
                               },
+                              "signal_error_deployments": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
                               "signal_errors": {
                                 "nullable": true,
                                 "type": "object",
@@ -32155,6 +32162,13 @@
                           "type": "string"
                         },
                         "signal_deployments": {
+                          "nullable": true,
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "signal_error_deployments": {
                           "nullable": true,
                           "type": "object",
                           "additionalProperties": {

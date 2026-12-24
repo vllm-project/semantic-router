@@ -234,6 +234,11 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 		counted := recordObservedModels(record, models)
 		asked := len(counted) > 0
 		failed, timedOut := false, false
+		failedModels, timedOutModels := map[string]bool{}, map[string]bool{}
+		var errorDeployments map[string]string
+		if record.RouteDiagnostics != nil {
+			errorDeployments = record.RouteDiagnostics.SignalErrorDeployments
+		}
 		for key, value := range observedSignalErrors(record) {
 			if !strings.HasPrefix(value, systemOneErrorPrefix) {
 				continue
@@ -247,9 +252,15 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 			}
 			entry.Errors++
 			entry.Reasons[reason]++
+			if deployment := errorDeployments[key]; deployment != "" {
+				failedModels[deployment] = true
+			}
 			if reason == "timeout" {
 				entry.Timeouts++
 				timedOut = true
+				if deployment := errorDeployments[key]; deployment != "" {
+					timedOutModels[deployment] = true
+				}
 			}
 		}
 		if asked {
@@ -262,12 +273,25 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 		if timedOut {
 			observed.TimedOut++
 		}
-		for model := range counted {
-			if failed {
-				models[model].Failed++
+		if len(failedModels) > 0 {
+			for model := range failedModels {
+				if entry := models[model]; entry != nil {
+					entry.Failed++
+				}
 			}
-			if timedOut {
-				models[model].TimedOut++
+			for model := range timedOutModels {
+				if entry := models[model]; entry != nil {
+					entry.TimedOut++
+				}
+			}
+		} else {
+			for model := range counted {
+				if failed {
+					models[model].Failed++
+				}
+				if timedOut {
+					models[model].TimedOut++
+				}
 			}
 		}
 	}
@@ -319,11 +343,12 @@ func recordObservedModels(record observedReplayRecord, models map[string]*decisi
 			}
 		}
 	}
-	if len(counted) == 0 && record.RouteDiagnostics != nil {
-		for _, deployments := range []map[string]string{
-			record.RouteDiagnostics.SignalDeployments,
-			record.RouteDiagnostics.SignalErrorDeployments,
-		} {
+	if record.RouteDiagnostics != nil {
+		deploymentsList := []map[string]string{record.RouteDiagnostics.SignalErrorDeployments}
+		if len(counted) == 0 {
+			deploymentsList = append(deploymentsList, record.RouteDiagnostics.SignalDeployments)
+		}
+		for _, deployments := range deploymentsList {
 			for _, deployment := range deployments {
 				if deployment == "" || counted[deployment] {
 					continue
