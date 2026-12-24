@@ -536,6 +536,19 @@ UNACKNOWLEDGED = {"status": "failed", "model": "vllm-sr/mom-v1-blend"}
         ),
         pytest.param(
             [
+                _request("task", "a"),
+                _request(
+                    "task",
+                    "b",
+                    inference_call_count=None,
+                    model_usage=[{"model": "b"}, {"model": "c"}],
+                ),
+            ],
+            {"multi_request_tasks": 0, "model_switches": 0, "multi_inference_tasks": 1},
+            id="partial-trace-lists-several-inferences",
+        ),
+        pytest.param(
+            [
                 _request("task-1", "a"),
                 _request("task-2", "b"),
                 _request("task-1", "a"),
