@@ -372,6 +372,11 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
 		StatusCode: pending.status, Duration: pending.duration, RetrySameModel: retriesRoutedModel(ctx, candidate.model),
 	}
+	// The response phases settled the candidate's usage before its attempt
+	// closes, as far as its call reported any.
+	usage := settledAttemptUsage(ctx)
+	noteAttemptTokens(&attempt, usage)
+	noteAttemptCost(ctx, &attempt, usage)
 	if failure != "" {
 		attempt.ErrorMessage, attempt.Discarded = failure, true
 		record.Attempts = append(record.Attempts, attempt)

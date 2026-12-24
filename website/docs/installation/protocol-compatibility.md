@@ -177,6 +177,30 @@ billed cost:
   Router counts no cost for it, although the stored reply's usage still shows
   the original call's tokens and charge.
 
+OpenRouter reports its charge on Chat Completions as `cost`, in credits, in a
+buffered reply's usage and in a stream's final usage chunk. Credits are not the
+model's currency, so the call's cost stays its usage at the model's pricing,
+and Router Replay records the charge beside it as
+`cost_accounting.reported_charge`, with `reported_charge_unit: credits`:
+
+- A `cost` of zero is recorded as a charge of zero. A reply without `cost`
+  has no charge: `cost_details.upstream_inference_cost`, what OpenRouter paid
+  upstream, never stands in for it. A stream that ends before its usage chunk
+  has neither a charge nor usage, whatever finish reason it sent.
+- The charge prices nothing. Spend budgets, session telemetry and
+  `x-vsr-cost` never read it, and clients receive OpenRouter's replies without
+  it, as before.
+
+A fallback keeps each attempt's cost apart. Each attempt in a fallback
+outcome's `execution_record` has its own `cost`, with its `currency` and
+`cost_source`, and its own `reported_charge` with `reported_charge_unit`; a
+zero stays zero. The attempt that answered has the figures its record has. A
+failed attempt that reached a provider, such as a `429` without usage, has
+none: its cost is unknown, not zero. The record counts it in
+`cost_accounting.unpriced_attempts`, is never fully priced in Replay's coverage
+or in the run view, and claims no saving (`baseline_unavailable:
+fallback_attempt_unpriced`).
+
 The backend-ref setting `compat_gateway`, also spelled
 `openai_compat_gateway`, no longer exists. A configuration that still sets
 it:

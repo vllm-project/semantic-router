@@ -1603,7 +1603,7 @@ func TestFallbackSuccessSettlesUsageAndCost(t *testing.T) {
 		t.Errorf("expected RequestCostCurrency 'USD', got '%s'", ctx.RequestCostCurrency)
 	}
 	servedAttempt := ctx.FallbackRecord.Attempts[len(ctx.FallbackRecord.Attempts)-1]
-	if math.Abs(servedAttempt.Cost-expectedCost) > 1e-9 || servedAttempt.Currency != "USD" {
+	if servedAttempt.Cost == nil || math.Abs(*servedAttempt.Cost-expectedCost) > 1e-9 || servedAttempt.Currency != "USD" {
 		t.Errorf("fallback attempt cost was not correlated: %+v", servedAttempt)
 	}
 

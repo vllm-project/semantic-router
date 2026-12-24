@@ -811,11 +811,13 @@ whose provider reported its own charge is recorded at that charge instead.
 | --- | --- |
 | `pricing_source` | `configured` for the model's `providers.models[].pricing`, or `catalog_list_price` when none is set and the built-in catalog lists a price for the model's provider. A list price is an estimate. |
 | `cost_source` | `billed` when `actual_cost` is what the provider charged for the call, as its usage's `total_cost` reported it, read in the model's pricing currency (USD when the model has no pricing); `priced` when it is the recorded usage at the model's rates. Absent on a response cache hit, which made no call. |
+| `reported_charge`, `reported_charge_unit` | What the call's gateway reported it charged in a unit of its own, such as OpenRouter's `cost` in `credits`. It is not `actual_cost` and is never added to it: a charge in the model's currency is `actual_cost` itself, with `cost_source: billed`. A reported zero stays zero; absent when the gateway reported none. |
+| `unpriced_attempts` | The failed attempts of a fallback chain, before the one that answered, that reached a provider. Their cost is unknown, so the record is at best partly priced (`fallback_attempt_unpriced`) and is compared with no baseline. |
 | `caller_login` | The model's backends take the client's own login (`auth.credential: caller`). Its cost is what the tokens would cost at API prices, not what the client's plan charges. |
 | `unpriced_reason` | Why `actual_cost` is missing: `no_usage`, `pricing_not_configured`, or `counted_in_parent` for a Looper hop's own record. |
 | `partial_usage` | The usage is what a stream reported before it was cut short, by its client or its backend: the prompt in full, as Anthropic counts it in `message_start`, and the output only as far as the stream had counted it. `actual_cost` prices that much, the record counts as priced in `summary.coverage` and in the run view, and a spend budget charges that price (`settlement: partial_usage`). A stream that reported no usage before its end, as an OpenAI stream sends it last, keeps none. |
 | `baseline_source` | `configured_model`, `recipe_most_expensive` (the default), or `selected_model` for a direct request. |
-| `baseline_unavailable` | Why a priced record has no baseline: `pricing_not_configured` or `currency_mismatch`. A configured baseline that cannot be used never falls back to the default. |
+| `baseline_unavailable` | Why a priced record has no baseline: `pricing_not_configured`, `currency_mismatch`, or `fallback_attempt_unpriced` when its cost leaves out a failed fallback attempt. A configured baseline that cannot be used never falls back to the default. |
 | `router_calls` | Model calls the Router made itself to answer the request, entries by task `kind` and `model`. |
 | `budget` | The tightest [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) of the request: its `scope` (`run` or `user/<name>`), `currency`, `limit`, what it had `remaining` after the request, the `estimate` the call reserved, what the request was `charged` with its Router calls (a Looper request's with every call of its run, a hop's with its own), and the `settlement`: `usage`, `partial_usage` for a stream cut short, charged the usage it reported (`partial_usage` above), `estimate` for a reply without usage that can be priced, or `released` when no provider answered. A refused request is `charged` only what its Router calls cost, and has no `charged` when they cost nothing. `unpriced_calls` counts the calls with no price, which spent nothing. |
 
@@ -973,7 +975,7 @@ request lacks pricing.
 | Field | Meaning |
 | --- | --- |
 | `priced_records` | Records whose every cost has a price. |
-| `partly_priced_records` | Records with some costs priced, such as a Looper request with an unpriced call. |
+| `partly_priced_records` | Records with some costs priced, such as a Looper request with an unpriced call, or a fallback whose earlier attempt has no price. |
 | `unpriced_records` | Records with no price at all. |
 | `unpriced_reasons` | The partly priced and unpriced records by the reason of their first missing price, for example `pricing_not_configured`, `no_usage`, `not_completed` for a request that failed after a provider answered or has not finished, which is never fully priced unless the Router refused the answer of a priced call or it is a stream cut short whose usage is priced (`cost_accounting.partial_usage`), or `price_not_recorded` for a record written before the Router recorded why. |
 | `looper_hop_records` | Records of Looper hops, left out of the three counts because the record of the request that made each hop counts its call. |

@@ -36,11 +36,17 @@ func (r *OpenAIRouter) buildReplayUsageCost(ctx *RequestContext, usage responseU
 	}
 	if ctx != nil && ctx.LooperStreamingActive {
 		// A Looper answer's usage spans its calls; one call's charge is not its cost.
-		usage.billedCost = nil
+		usage.billedCost, usage.reportedCharge = nil, nil
 	}
 	accounting := r.replayPricingAccounting(ctx)
 	if usage.reasoningTokens > 0 {
 		accounting.ReasoningTokens = replayIntPtr(usage.reasoningTokens)
+	}
+	if charge := usage.reportedCharge; charge != nil {
+		accounting.ReportedCharge, accounting.ReportedChargeUnit = replayFloat64Ptr(charge.Amount), charge.Unit
+	}
+	if ctx != nil {
+		accounting.UnpricedAttempts = unpricedFallbackAttempts(ctx)
 	}
 	providerCache := buildProviderCacheAccounting(ctx, selectedPricing)
 	totalTokens := usage.promptTokens + usage.completionTokens
@@ -72,6 +78,11 @@ func (r *OpenAIRouter) buildReplayUsageCost(ctx *RequestContext, usage responseU
 	accounting.CostSource = source
 	snapshot.ActualCost = replayFloat64Ptr(actualCost)
 	snapshot.Currency = replayStringPtr(currency)
+	if accounting.UnpricedAttempts > 0 {
+		// The cost leaves out calls of unknown cost, so it claims no saving.
+		accounting.BaselineUnavailable = store.UnpricedFallbackAttempt
+		return snapshot
+	}
 	baseline := r.replayBaselineCost(ctx, usage, currency, actualCost)
 	accounting.BaselineSource, accounting.BaselineUnavailable = baseline.source, baseline.unavailable
 	if baseline.model == "" {

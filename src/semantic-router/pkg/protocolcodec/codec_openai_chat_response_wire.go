@@ -250,6 +250,8 @@ type chatUsageWire struct {
 	TotalTime      *float64 `json:"total_time,omitempty"`
 	// OpenRouter reports its own pricing and server-tool accounting beside
 	// canonical token usage. Keep these fields typed at the provider boundary.
+	// Cost is its charge for the call, in credits, which the Router records
+	// as the call's reported charge and never sends on.
 	Cost          *float64                         `json:"cost,omitempty"`
 	IsBYOK        *bool                            `json:"is_byok,omitempty"`
 	CostDetails   *chatOpenRouterCostDetailsWire   `json:"cost_details,omitempty"`

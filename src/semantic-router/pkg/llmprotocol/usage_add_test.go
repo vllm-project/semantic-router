@@ -92,3 +92,27 @@ func TestAddUsageSumsTheChargesOfTwoCalls(t *testing.T) {
 		}
 	}
 }
+
+// A gateway's charges in its own unit add up within that unit only: a call
+// that reported none, or one in another unit, leaves the sum unreported.
+func TestAddUsageSumsGatewayChargesInOneUnitOnly(t *testing.T) {
+	charged := func(amount float64, unit string) Usage {
+		return Usage{State: UsageAvailable, ReportedCharge: &Charge{Amount: amount, Unit: unit}}
+	}
+	sum, err := AddUsage(charged(0.00014, ChargeUnitCredits), charged(0, ChargeUnitCredits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.ReportedCharge == nil || *sum.ReportedCharge != (Charge{Amount: 0.00014, Unit: ChargeUnitCredits}) {
+		t.Fatalf("ReportedCharge = %+v, want 0.00014 credits", sum.ReportedCharge)
+	}
+	for name, pair := range map[string][2]Usage{
+		"unlike units":     {charged(0.00014, ChargeUnitCredits), charged(0.00014, "USD")},
+		"second uncharged": {charged(0.00014, ChargeUnitCredits), {State: UsageAvailable}},
+	} {
+		sum, err := AddUsage(pair[0], pair[1])
+		if err != nil || sum.ReportedCharge != nil {
+			t.Errorf("%s: ReportedCharge = %+v, %v; want none", name, sum.ReportedCharge, err)
+		}
+	}
+}

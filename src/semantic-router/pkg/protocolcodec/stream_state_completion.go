@@ -473,6 +473,10 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 	if result.BilledCost == nil {
 		result.BilledCost = current.BilledCost
 	}
+	result.ReportedCharge = update.ReportedCharge
+	if result.ReportedCharge == nil {
+		result.ReportedCharge = current.ReportedCharge
+	}
 	if result.InputCacheWrite.Value != nil &&
 		result.InputCacheWrite5m.Value != nil && result.InputCacheWrite1h.Value != nil {
 		if *result.InputCacheWrite5m.Value+*result.InputCacheWrite1h.Value != *result.InputCacheWrite.Value {

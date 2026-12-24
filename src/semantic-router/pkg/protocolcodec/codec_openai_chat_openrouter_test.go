@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,6 +153,114 @@ func TestOpenRouterStreamRepeatFinishTranslatesAcrossClientFormats(t *testing.T)
 				expectedDiagnostics = append(expectedDiagnostics, "usage.cache")
 			}
 			assertDiagnosticFields(t, diagnostics, expectedDiagnostics...)
+		})
+	}
+}
+
+// The OpenRouter stream fixture as its gateway may send it: whole, with its
+// charge zero or left out, or ended between its two stop chunks, before the
+// one that carries usage. The charge is usage.cost, in credits, once; the
+// upstream_inference_cost beside it is what OpenRouter paid, never the
+// customer's charge; and a stream that ended before usage reported no charge,
+// not a zero one. No client frame carries the charge.
+func TestOpenRouterStreamReportsItsChargeOnceInCredits(t *testing.T) {
+	credits := func(amount float64) *llmprotocol.Charge {
+		return &llmprotocol.Charge{Amount: amount, Unit: llmprotocol.ChargeUnitCredits}
+	}
+	withCost := func(cost string) func(string) string {
+		return func(fixture string) string { return strings.Replace(fixture, `"cost": 0.00014,`, cost, 1) }
+	}
+	for _, tc := range []struct {
+		name   string
+		edit   func(string) string
+		chunks int
+		done   bool
+		cut    error
+		charge *llmprotocol.Charge
+		total  int64
+	}{
+		{name: "through_done", chunks: 3, done: true, charge: credits(0.00014), total: 13},
+		{name: "zero_cost", edit: withCost(`"cost": 0,`), chunks: 3, done: true, charge: credits(0), total: 13},
+		{name: "no_cost", edit: withCost(""), chunks: 3, done: true, total: 13},
+		{name: "closed_after_first_stop", chunks: 2},
+		{name: "cut_after_first_stop", chunks: 2, cut: io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := string(openRouterFixture(t, "openrouter-chat-stream-in.json"))
+			if tc.edit != nil {
+				fixture = tc.edit(fixture)
+			}
+			var stream struct {
+				Chunks []json.RawMessage `json:"chunks"`
+			}
+			if err := json.Unmarshal([]byte(fixture), &stream); err != nil {
+				t.Fatal(err)
+			}
+			translator, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1,
+				llmprotocol.StreamContext{Context: context.Background(), PublicModel: "public-model", ProviderModel: "openai/gpt-4.1-nano"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var public []byte
+			var settled *llmprotocol.Usage
+			terminals := 0
+			collect := func(frames [][]byte, events []llmprotocol.Event) {
+				public = append(public, bytes.Join(frames, nil)...)
+				for _, event := range events {
+					if event.Type == llmprotocol.EventResponseCompleted || event.Type == llmprotocol.EventResponseFailed {
+						settled = event.Usage
+						terminals++
+					}
+				}
+			}
+			frames := make([][]byte, 0, tc.chunks+1)
+			for _, chunk := range stream.Chunks[:tc.chunks] {
+				var compact bytes.Buffer
+				if compactErr := json.Compact(&compact, chunk); compactErr != nil {
+					t.Fatal(compactErr)
+				}
+				frames = append(frames, []byte("data: "+compact.String()+"\n\n"))
+			}
+			if tc.done {
+				frames = append(frames, []byte("data: [DONE]\n\n"))
+			}
+			for _, frame := range frames {
+				out, events, _, pushErr := translator.Push(frame)
+				if pushErr != nil {
+					t.Fatalf("Push(%s) error = %v", frame, pushErr)
+				}
+				collect(out, events)
+			}
+			out, events, _, err := translator.Finalize(tc.cut)
+			if err != nil && tc.cut == nil {
+				t.Fatalf("Finalize() error = %v", err)
+			}
+			collect(out, events)
+
+			if terminals != 1 {
+				t.Fatalf("terminal events = %d, want 1", terminals)
+			}
+			var charge *llmprotocol.Charge
+			if settled != nil {
+				charge = settled.ReportedCharge
+				if settled.BilledCost != nil {
+					t.Fatalf("billed cost = %v, want none: OpenRouter's cost is not total_cost", *settled.BilledCost)
+				}
+			}
+			if (charge == nil) != (tc.charge == nil) || charge != nil && *charge != *tc.charge {
+				t.Fatalf("reported charge = %+v, want %+v", charge, tc.charge)
+			}
+			if tc.total > 0 && (settled == nil || settled.Total.Value == nil || *settled.Total.Value != tc.total) {
+				t.Fatalf("settled usage = %+v, want %d tokens", settled, tc.total)
+			}
+			if tc.total == 0 && settled != nil && settled.State == llmprotocol.UsageAvailable {
+				t.Fatalf("a stream that ended before its usage settled with usage %+v", settled)
+			}
+			for _, field := range []string{`"cost":`, `"total_cost":`, `"upstream_inference_cost":`} {
+				if bytes.Contains(public, []byte(field)) {
+					t.Errorf("client stream carries %s: %s", field, public)
+				}
+			}
 		})
 	}
 }

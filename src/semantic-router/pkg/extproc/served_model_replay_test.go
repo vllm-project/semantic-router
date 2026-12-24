@@ -266,6 +266,12 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "stream-model":
 		writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from stream-model"}`})
 		return
+	case "limited-model":
+		writeRateLimited(w)
+		return
+	case "openrouter-model":
+		writeOpenRouterStream(w, body)
+		return
 	case "late-model":
 		writeChatStream(w, r, model, chatStreamDelta{after: 700 * time.Millisecond, delta: `{"content":"ok from late-model"}`})
 		return

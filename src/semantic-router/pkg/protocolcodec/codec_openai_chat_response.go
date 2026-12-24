@@ -340,6 +340,10 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 			wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, llmprotocol.UsageDerived)
 	}
 	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
+	// OpenRouter's cost is its charge for the call, in credits. Its
+	// cost_details say what upstream providers charged OpenRouter, which is
+	// not the customer's charge, so nothing stands in for a missing cost.
+	usage.ReportedCharge = llmprotocol.GatewayCharge(wire.Cost, llmprotocol.ChargeUnitCredits)
 	return usage, nil
 }
 

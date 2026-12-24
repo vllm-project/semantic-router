@@ -402,11 +402,13 @@ Dashboard 的 **Requests** 页面使用记录的 token 用量，以及配置的�
 | --- | --- |
 | `pricing_source` | 使用模型的 `providers.models[].pricing` 时为 `configured`；没有设置、而内置目录为该模型的提供方列出了价格时为 `catalog_list_price`。目录价格是估算值。 |
 | `cost_source` | 当 `actual_cost` 是提供方为该调用收取的费用（按其用量中 `total_cost` 的报告，以模型的定价币种读取；模型没有定价时为 USD）时为 `billed`；当它是记录的用量按模型费率计价的结果时为 `priced`。响应缓存命中没有发出调用，因此没有该字段。 |
+| `reported_charge`、`reported_charge_unit` | 调用的网关以其自己的单位报告的收费，例如 OpenRouter 以 `credits` 为单位的 `cost`。它不是 `actual_cost`，也永远不会加到其中：以模型币种计的收费就是 `actual_cost` 本身，带有 `cost_source: billed`。报告的零仍为零；网关没有报告时该字段不存在。 |
+| `unpriced_attempts` | 回退链在作答的那次尝试之前、到达了提供方的失败尝试。它们的成本未知，因此该记录最多为部分计价（`fallback_attempt_unpriced`），并且不与任何基线比较。 |
 | `caller_login` | 模型的后端使用客户端自己的登录凭据（`auth.credential: caller`）。其成本是这些 token 按 API 价格计算的费用，而不是客户端套餐实际收取的费用。 |
 | `unpriced_reason` | 缺少 `actual_cost` 的原因：`no_usage`、`pricing_not_configured`，或者对于 Looper 跳转自己的记录为 `counted_in_parent`。 |
 | `partial_usage` | 该用量是流在被其客户端或后端截断之前报告的用量：提示词是完整的（与 Anthropic 在 `message_start` 中的计数一致），输出只计到流已经计入的部分。`actual_cost` 按这么多计价，该记录在 `summary.coverage` 和运行视图中计为已计价，支出预算按这个价格计费（`settlement: partial_usage`）。结束之前没有报告任何用量的流（OpenAI 流最后才发送用量）不保留任何用量。 |
 | `baseline_source` | `configured_model`、`recipe_most_expensive`（默认），或者对于直接请求为 `selected_model`。 |
-| `baseline_unavailable` | 已计价的记录没有基线的原因：`pricing_not_configured` 或 `currency_mismatch`。无法使用的已配置基线永远不会回退到默认值。 |
+| `baseline_unavailable` | 已计价的记录没有基线的原因：`pricing_not_configured`、`currency_mismatch`，或者在其成本遗漏了失败的回退尝试时为 `fallback_attempt_unpriced`。无法使用的已配置基线永远不会回退到默认值。 |
 | `router_calls` | Router 为回答该请求自己发出的模型调用，按任务 `kind` 和 `model` 列出条目。 |
 | `budget` | 请求最紧的[支出预算](../tutorials/global/api-and-observability.md#spend-budgets)：其 `scope`（`run` 或 `user/<name>`）、`currency`、`limit`、请求之后它的 `remaining`、调用预留的 `estimate`、请求连同其 Router 调用被计费的 `charged`（Looper 请求包含其运行的每次调用，跳转只包含它自己的调用），以及 `settlement`：`usage`；`partial_usage` 表示被截断的流按它报告的用量计费（见上文的 `partial_usage`）；`estimate` 表示没有可计价用量的回复；`released` 表示没有提供方作答。被拒绝的请求只按其 Router 调用的成本计入 `charged`，这些调用没有成本时则没有 `charged`。`unpriced_calls` 统计没有价格、因而没有花费的调用。 |
 
@@ -451,7 +453,7 @@ Looper 请求的成本就是其调用的成本，因此其记录没有 `actual_c
 | 字段 | 含义 |
 | --- | --- |
 | `priced_records` | 每一笔成本都有价格的记录。 |
-| `partly_priced_records` | 部分成本有价格的记录，例如带有未计价调用的 Looper 请求。 |
+| `partly_priced_records` | 部分成本有价格的记录，例如带有未计价调用的 Looper 请求，或者较早的尝试没有价格的回退。 |
 | `unpriced_records` | 完全没有价格的记录。 |
 | `unpriced_reasons` | 部分计价和未计价的记录，按其第一个缺失价格的原因分类，例如 `pricing_not_configured`、`no_usage`；`not_completed` 表示在提供方作答之后失败或尚未结束的请求，除非 Router 拒绝了某次已计价调用的回答，或者它是用量已计价的被截断流（`cost_accounting.partial_usage`），否则这类请求永远不会完全计价；`price_not_recorded` 表示在 Router 记录原因之前写入的记录。 |
 | `looper_hop_records` | Looper 跳转的记录，不计入上面三项计数，因为发出每次跳转的请求的记录已经计入了其调用。 |
