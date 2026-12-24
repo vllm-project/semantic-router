@@ -55,6 +55,10 @@ type providerDispatch struct {
 	// request carries; the mode is empty where the Router wrote none.
 	reasoningMode   string
 	reasoningEffort string
+	// backendPooled marks a model with several backends, among which Envoy
+	// picks the one that answers; backendName is only the one that shapes
+	// the request.
+	backendPooled bool
 }
 
 // prepareProviderDispatch is the only point where a neutral request becomes a
@@ -126,6 +130,7 @@ func bindProviderRequest(ctx *RequestContext, dispatch *providerDispatch, reques
 	if !ctx.LooperRequest {
 		ctx.primaryBackendName = dispatch.backendName
 	}
+	ctx.replayUpstream = dispatchUpstream(dispatch)
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	attachSemanticRequest(ctx, request)
 	ctx.RequestModel, ctx.VSRSelectedModel = dispatch.logicalModel, dispatch.logicalModel
@@ -257,6 +262,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		backendAddress: backendAddress, backendName: backendName,
 		profile: profile, targetFormat: targetFormat,
 		decisionName: decisionName, useReasoning: useReasoning,
+		backendPooled: len(r.Config.GetEndpointsForModel(backendModel)) > 1,
 	}, nil
 }
 

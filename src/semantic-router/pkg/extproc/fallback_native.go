@@ -353,6 +353,7 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.VSRSelectedModel = candidate.model
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
+	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)
 	ctx.ResponsePath = headers.ResponsePathFallback
 	ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: candidate, status: status, duration: time.Since(f.sent)}
 }

@@ -111,6 +111,7 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 func (r *OpenAIRouter) settleNonStreamingUsage(ctx *RequestContext, response *llmprotocol.Response, completionLatency time.Duration) {
 	usage := r.takeNeutralResponseUsage(ctx)
 	observeUpstreamResponse(ctx, response.Model, usage)
+	r.recordReplayUpstream(ctx, response.Reported)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
 	r.calibrateTokenEstimator(ctx, usage.promptTokens)
 }

@@ -352,6 +352,9 @@ type RequestContext struct {
 	// dispatch. It is separate from VSRSelectedModel, which preserves the
 	// client-facing logical model or LoRA identity for telemetry and headers.
 	primaryBackendName string
+	// replayUpstream is the backend whose reply the request reads, as Replay
+	// names it: the primary dispatch's until a fallback candidate answers.
+	replayUpstream routerreplay.UpstreamAttribution
 
 	// FallbackRecord tracks bounded cross-candidate execution attempts and token accounting.
 	FallbackRecord        *fallback.ExecutionRecord

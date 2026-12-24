@@ -32,6 +32,8 @@ import (
 type semanticResponseStreamState struct {
 	responseID string
 	model      string
+	// reported is what the provider's stream said about who answered it.
+	reported llmprotocol.ReportedIdentity
 	// sawContent marks the first model content, including a choice held by
 	// the decoder for ordering. It ignores keepalive and metadata frames.
 	sawContent bool
@@ -476,6 +478,9 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 		if event.Model != "" {
 			state.model = event.Model
 		}
+		if event.Reported != (llmprotocol.ReportedIdentity{}) {
+			state.reported = event.Reported
+		}
 		if state.createdAt.IsZero() {
 			state.createdAt = event.CreatedAt
 		}
@@ -750,7 +755,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 		Generation: 1, ID: state.responseID, CreatedAt: createdAt,
 		Model: state.model, Output: output, StopReason: state.stop,
 		SourceStopReason:    state.sourceStop,
-		MatchedStopSequence: state.stopSeq, Usage: state.usage,
+		MatchedStopSequence: state.stopSeq, Usage: state.usage, Reported: state.reported,
 	}, nil
 }
 
@@ -826,11 +831,16 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	// The buffered path records the response's model; the stream reconstructs
 	// the same answer, so the span names the model it observed too. A stream
 	// that never initialised (unsupported source format) still settles here.
-	responseModel := ""
+	responseModel, reported := "", llmprotocol.ReportedIdentity{}
 	if state := ctx.SemanticStreamState; state != nil {
-		responseModel = state.model
+		responseModel, reported = state.model, state.reported
+	}
+	if responseErr == nil {
+		// A second call that answered in place of the stream names itself.
+		reported = semanticResponse.Reported
 	}
 	observeUpstreamResponse(ctx, responseModel, usage)
+	r.recordReplayUpstream(ctx, reported)
 	r.reportSemanticStreamingUsage(ctx, completionLatency, usage)
 	if ctx.LooperStreamingActive {
 		if !usage.invalid {
