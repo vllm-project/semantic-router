@@ -158,20 +158,23 @@ These versioned benchmarks do not replace the Intelligence 1.0 components.
 Other efforts retain their evidence gaps; the published scores are not local
 Router reproductions.
 
-## Qwen4 Max
+## Qwen4 Max and Qwen4 35B A3B
 
-`dashscope` maps `qwen/qwen4-max` to the native model ID `qwen4-max` on
+`dashscope` maps `qwen/qwen4-max` to `qwen4-max` and
+`qwen/qwen4-35b-a3b` to `qwen4-35b-a3b` on
 [Chat Completions](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope).
-This binding reuses `top_level_effort_boolean_switch`. An enabled decision
+Both bindings use `top_level_effort_boolean_switch`. An enabled decision
 sends top-level `reasoning_effort` and `enable_thinking: true`. Model Studio
 accepts `low`, `high`, and `xhigh`, and the declared default is `high`.
 `minimal`, `medium`, and `max` are provider aliases for those levels, not
 separate catalog levels. A disabled decision sends `enable_thinking: false`
 and leaves `reasoning_effort` off the request, matching Alibaba's
 [Chat Completions example](https://www.alibabacloud.com/help/en/model-studio/multi-round-conversation).
+The Router rejects an incoming `thinking_budget` before dispatch, so it cannot
+conflict with the selected effort.
 
 The provider default host stays `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
-for the models already mapped there. Qwen4-Max calls should set `endpoint` to
+for the models already mapped there. Qwen4 calls should set `endpoint` to
 the workspace host for the region that issued the API key. Replace
 `{WorkspaceId}` with the workspace ID from the Model Studio console:
 
@@ -179,6 +182,7 @@ the workspace host for the region that issued the API key. Replace
 | --- | --- |
 | China (Beijing) | `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` |
 | Singapore | `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` |
+| Germany (Frankfurt) | `https://{WorkspaceId}.eu-central-1.maas.aliyuncs.com/compatible-mode/v1` |
 | US (Virginia) | `https://{WorkspaceId}.us-east-1.maas.aliyuncs.com/compatible-mode/v1` |
 | China (Hong Kong) | `https://{WorkspaceId}.cn-hongkong.maas.aliyuncs.com/compatible-mode/v1` |
 | Japan (Tokyo) | `https://{WorkspaceId}.ap-northeast-1.maas.aliyuncs.com/compatible-mode/v1` |
@@ -208,7 +212,11 @@ recipes:
             reasoning_effort: xhigh
 ```
 
-The card uses the published 1,000,000-token context window. Thinking mode
+To use the open-weight 35B A3B model in this example, set `catalog` to
+`qwen/qwen4-35b-a3b`. Its published weights are available from the
+[Qwen model card](https://huggingface.co/Qwen/Qwen4-35B-A3B) under Apache-2.0.
+
+The Qwen4 Max card uses the published 1,000,000-token context window. Thinking mode
 accepts 983,616 input tokens and 262,144 output tokens, which is the card's
 output limit. The five imported
 [Artificial Analysis](https://artificialanalysis.ai/models/qwen4-max) records
@@ -217,6 +225,15 @@ v1.1 Elo with its 95% bounds, AA-Omniscience v1.1 Accuracy, Net Score, and
 Hallucination Rate, and HLE-Diamond pass@1 over all 1,000 questions. `low` and
 `high` stay unmeasured. These versioned benchmarks do not replace Intelligence
 1.0, and the scores are not local Router reproductions.
+
+Qwen4 35B A3B also has a published 1,000,000-token context window and a
+262,144-token thinking output limit. Its five imported
+[Artificial Analysis](https://artificialanalysis.ai/models/qwen4-35b-a3b)
+`xhigh` records cover GDP.pdf, Terminal-Bench **4.1**, AA-Briefcase v1.1,
+AA-Omniscience v1.1, and HLE-Diamond. The records retain the December 13,
+2026 observation date and their benchmark versions; the live evaluation page
+can change. `low` and `high` have no imported scores, and these results are
+not local Router reproductions.
 
 ## GLM-5.4
 
