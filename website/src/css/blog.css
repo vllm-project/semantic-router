@@ -1174,6 +1174,11 @@ html[data-route-kind='blog'] body,
   text-wrap: balance;
 }
 
+/* An id such as a repository's pull request stays on one line instead of breaking at its hyphens. */
+.site-launch .launch-nowrap {
+  white-space: nowrap;
+}
+
 /* The post's own figures: framed white cards, uncapped, captions centred under them. */
 .site-launch .markdown > figure [class*='imageLink_'] {
   border-radius: 24px;

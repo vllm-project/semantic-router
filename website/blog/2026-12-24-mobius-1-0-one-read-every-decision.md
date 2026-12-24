@@ -39,6 +39,7 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
 
 <LaunchNumbers
   stats={[
+    { value: '95.14%', label: 'First of 62 on Decision Bench', note: '1,019 of 1,071 on bench-v4, as submitted in', source: { text: '#110', href: 'https://github.com/atlan-oss/decision-bench/pull/110' }, headline: true },
     { value: '333 ms', label: 'Eight questions, one read' },
     { value: '1.5 s', label: '128 questions, one read' },
     { value: '9', label: 'Question types' },
@@ -78,6 +79,10 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
 >
   Text, images, video and PDF: each is read once, and every answer comes out with its probability.
 </ArticleFigure>
+
+## Results
+
+**First of 62 on Decision Bench.** MOBIUS-1 scores 95.14% (1,019 of 1,071) on bench-v4, measured with Decision Bench's own harness through our public API, as submitted in <span className="launch-nowrap">[atlan-oss/decision-bench#110](https://github.com/atlan-oss/decision-bench/pull/110)</span>. The API serves the BF16 build, and three full runs gave identical answers.
 
 ## What it can do
 

@@ -88,10 +88,10 @@
   padding: clamp(1rem, 2.5vw, 2rem);
 }
 
+/* The value sits above its label (the label comes first in the markup, for the definition list), and a note under both. */
 .stat {
   display: flex;
-  flex-direction: column-reverse;
-  justify-content: flex-end;
+  flex-direction: column;
   gap: 0.6rem;
 }
 
@@ -104,6 +104,7 @@
 }
 
 .stat dd {
+  order: -1;
   margin: 0;
   color: var(--site-text-strong);
   font-size: clamp(2.25rem, 4.2vw, 3.25rem);
@@ -112,6 +113,52 @@
   line-height: 1;
   letter-spacing: -0.045em;
   white-space: nowrap;
+}
+
+.stat .statNote {
+  order: 1;
+  margin-top: -0.3rem;
+  color: var(--site-muted);
+  font-size: 0.8125rem;
+  font-weight: var(--site-font-weight-normal);
+  line-height: 1.5;
+  letter-spacing: 0;
+  white-space: normal;
+  text-wrap: pretty;
+}
+
+.stat .statNote a {
+  color: var(--site-accent-strong);
+  white-space: nowrap;
+}
+
+/* The headline number spans the row, in the MOBIUS blue to violet, above a hairline. */
+.stats .statHeadline {
+  grid-column: 1 / -1;
+  padding-bottom: clamp(1.5rem, 3vw, 2.25rem);
+  border-bottom: 1px solid var(--site-border);
+}
+
+.stats .statHeadline dt {
+  color: var(--site-text-strong);
+  font-size: 1.0625rem;
+  font-weight: var(--site-font-weight-semibold);
+}
+
+.stats .statHeadline dd:not(.statNote) {
+  padding-bottom: 0.08em;
+  background: var(--site-gradient-text);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  font-size: clamp(3rem, 6vw, 4.5rem);
+}
+
+@media (forced-colors: active) {
+  .stats .statHeadline dd:not(.statNote) {
+    background: none;
+    color: CanvasText;
+  }
 }
 
 .chart {
