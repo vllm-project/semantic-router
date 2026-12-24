@@ -30,6 +30,7 @@ SECRET_VALUE = (
     r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|["'][^\r\n]*|[^\s"'&,;]+)"""
 )
 SECRET_PATTERNS = (
+    (re.compile(r"(?i)(\bCookie\s*:\s*)[^\r\n]*"), r"\1<redacted>"),
     (re.compile(r"(?i)\b(Bearer|Basic)\s+" + SECRET_VALUE), r"\1 <redacted>"),
     (re.compile(r"\bhf_[A-Za-z0-9]{8,}"), "<redacted>"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"), "<redacted>"),
@@ -108,11 +109,20 @@ def redact(text):
     return text
 
 
+def _truncate_utf8(text, limit, *, from_end=False):
+    """Bound text by encoded bytes without returning a partial UTF-8 sequence."""
+    encoded = text.encode("utf-8", "replace")
+    if len(encoded) <= limit:
+        return text
+    encoded = encoded[-limit:] if from_end else encoded[:limit]
+    return encoded.decode("utf-8", "ignore")
+
+
 def worker_diagnostic(value, log, returncode):
     """Summarize a failed worker as a bounded, redacted operator diagnostic."""
     lines = [f"worker exit code: {returncode}"]
     if value.get("error_type"):
-        detail = str(value.get("error_detail", ""))[:MAX_DIAGNOSTIC_BYTES]
+        detail = _truncate_utf8(str(value.get("error_detail", "")), MAX_DIAGNOSTIC_BYTES)
         lines.append(f"{value['error_type']}: {detail}")
     log.flush()
     size = os.fstat(log.fileno()).st_size
@@ -123,7 +133,12 @@ def worker_diagnostic(value, log, returncode):
     if tail.strip():
         lines += ["worker log tail:", tail.rstrip()]
     text = redact("\n".join(lines))
-    return text[-MAX_DIAGNOSTIC_BYTES:]
+    header = f"worker exit code: {returncode}"
+    if len(text.encode("utf-8")) <= MAX_DIAGNOSTIC_BYTES:
+        return text
+    suffix = text[len(header):].lstrip("\n")
+    budget = max(0, MAX_DIAGNOSTIC_BYTES - len(header.encode("utf-8")) - 1)
+    return header + "\n" + _truncate_utf8(suffix, budget, from_end=True)
 
 
 def require_capacity(store):
