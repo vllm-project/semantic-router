@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/backendtelemetry"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/backendtelemetry/sglang"
@@ -23,19 +25,20 @@ func backendTelemetryRegistry() *backendtelemetry.Registry {
 	return registry
 }
 
-// backendTelemetryRuntime owns a generation's collector, samples and exported
+// backendTelemetryRuntime owns a generation's collectors, samples and exported
 // metrics. Snapshots with unchanged telemetry inputs share the whole part.
 type backendTelemetryRuntime struct {
-	store     *backendtelemetry.Store
-	collector *backendtelemetry.Collector
-	metrics   *metrics.BackendTelemetry
+	store *backendtelemetry.Store
+	// One collector per replica, so a slow scrape delays only its own polls.
+	collectors []*backendtelemetry.Collector
+	metrics    *metrics.BackendTelemetry
 }
 
 func (p *backendTelemetryRuntime) Activate() { p.metrics.Activate() }
 
 func (p *backendTelemetryRuntime) Close(ctx context.Context) error {
 	p.metrics.Close()
-	err := p.collector.Close(ctx)
+	err := p.closeCollectors(ctx)
 	clearSamples := func() {
 		if p.store != nil {
 			p.store.Clear()
@@ -46,13 +49,23 @@ func (p *backendTelemetryRuntime) Close(ctx context.Context) error {
 		// the writer has stopped, so a late result cannot repopulate the store.
 		cleanupContext := context.WithoutCancel(ctx)
 		go func() {
-			_ = p.collector.Close(cleanupContext)
+			_ = p.closeCollectors(cleanupContext)
 			clearSamples()
 		}()
 	} else {
 		clearSamples()
 	}
 	return err
+}
+
+func (p *backendTelemetryRuntime) closeCollectors(ctx context.Context) error {
+	errs := make([]error, len(p.collectors))
+	var wg sync.WaitGroup
+	for i, collector := range p.collectors {
+		wg.Go(func() { errs[i] = collector.Close(ctx) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 func backendTelemetryPart() configsnapshot.PartBuilder {
@@ -68,10 +81,7 @@ func backendTelemetryPart() configsnapshot.PartBuilder {
 func startBackendTelemetry(cfg *config.RouterConfig, registry *backendtelemetry.Registry) (*backendTelemetryRuntime, error) {
 	telemetry := cfg.Observability.BackendTelemetry
 	if !telemetry.Enabled {
-		return &backendTelemetryRuntime{
-			collector: backendtelemetry.StartCollector(backendtelemetry.CollectorOptions{}),
-			metrics:   metrics.NewBackendTelemetry(nil, nil),
-		}, nil
+		return &backendTelemetryRuntime{metrics: metrics.NewBackendTelemetry(nil, nil)}, nil
 	}
 	settings, err := telemetry.Settings()
 	if err != nil {
@@ -93,21 +103,25 @@ func startBackendTelemetry(cfg *config.RouterConfig, registry *backendtelemetry.
 			})
 			continue
 		}
-		adapter, err := registry.New(engine, backendtelemetry.AdapterConfig{
-			Targets: engineTargets, RequestTimeout: settings.RequestTimeout, TTL: settings.TTL,
-		})
-		if err != nil {
-			return nil, err
+		for _, target := range engineTargets {
+			adapter, err := registry.New(engine, backendtelemetry.AdapterConfig{
+				Targets: []backendtelemetry.Target{target}, RequestTimeout: settings.RequestTimeout, TTL: settings.TTL,
+			})
+			if err != nil {
+				return nil, err
+			}
+			adapters = append(adapters, adapter)
+			targets = append(targets, target)
 		}
-		adapters = append(adapters, adapter)
-		targets = append(targets, engineTargets...)
 	}
 	part := &backendTelemetryRuntime{store: backendtelemetry.NewStore(settings.TTL)}
 	part.metrics = metrics.NewBackendTelemetry(part.store, targets)
-	part.collector = backendtelemetry.StartCollector(backendtelemetry.CollectorOptions{
-		Adapters: adapters, Store: part.store, Interval: settings.PollInterval,
-		Report: reportBackendTelemetry(byEngine, part.metrics),
-	})
+	for i, adapter := range adapters {
+		part.collectors = append(part.collectors, backendtelemetry.StartCollector(backendtelemetry.CollectorOptions{
+			Adapters: []backendtelemetry.Adapter{adapter}, Store: part.store, Interval: settings.PollInterval,
+			Report: reportBackendTelemetry(targets[i], part.metrics),
+		}))
+	}
 	logging.ComponentEvent("router", "backend_telemetry_started", map[string]interface{}{
 		"backends": len(targets), "poll_interval": settings.PollInterval.String(), "ttl": settings.TTL.String(),
 	})
@@ -143,17 +157,11 @@ func backendTelemetryTargets(cfg *config.RouterConfig) map[backendtelemetry.Engi
 }
 
 func reportBackendTelemetry(
-	byEngine map[backendtelemetry.Engine][]backendtelemetry.Target,
+	target backendtelemetry.Target,
 	scope *metrics.BackendTelemetry,
 ) func(backendtelemetry.Engine, []backendtelemetry.Observation, error) {
 	return func(engine backendtelemetry.Engine, observations []backendtelemetry.Observation, err error) {
-		observed := make(map[backendtelemetry.Identity]bool, len(observations))
-		for _, o := range observations {
-			observed[o.Identity] = o.Validate() == nil
-		}
-		for _, target := range byEngine[engine] {
-			scope.RecordScrape(target.Identity, observed[target.Identity])
-		}
+		scope.RecordScrape(target.Identity, len(observations) == 1 && observations[0].Validate() == nil)
 		if err != nil {
 			logging.ComponentDebugEvent("router", "backend_telemetry_scrape_failed", map[string]interface{}{
 				"engine": string(engine), "error": err.Error(),

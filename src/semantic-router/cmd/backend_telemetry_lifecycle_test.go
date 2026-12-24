@@ -43,9 +43,9 @@ func TestBackendTelemetryBoundedCloseRejectsLateSamples(t *testing.T) {
 	part := &backendTelemetryRuntime{
 		store:   store,
 		metrics: metrics.NewBackendTelemetry(store, []backendtelemetry.Target{{Identity: observation.Identity}}),
-		collector: backendtelemetry.StartCollector(backendtelemetry.CollectorOptions{
+		collectors: []*backendtelemetry.Collector{backendtelemetry.StartCollector(backendtelemetry.CollectorOptions{
 			Adapters: []backendtelemetry.Adapter{adapter}, Store: store, Interval: time.Hour,
-		}),
+		})},
 	}
 	<-adapter.started
 	ctx, cancel := context.WithCancel(t.Context())
@@ -99,5 +99,47 @@ func TestBackendTelemetryCloseReleasesItsConnections(t *testing.T) {
 			t.Fatalf("%d scrape connections stayed open after the generation closed", open.Load())
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A scrape that takes longer than the TTL must not age out the readings of the
+// other replicas, which belong to other models.
+func TestBackendTelemetrySlowTargetDelaysOnlyItself(t *testing.T) {
+	body := []byte("# TYPE vllm:num_requests_waiting gauge\nvllm:num_requests_waiting 1\n")
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer fast.Close()
+	slowStarted, release := make(chan struct{}, 1), make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slowStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		_, _ = w.Write(body)
+	}))
+	defer slow.Close()
+	defer close(release)
+
+	cfg := telemetryConfig(t, strings.TrimPrefix(fast.URL, "http://"), "        enabled: true\n        poll_interval: 20ms")
+	other := cfg.VLLMEndpoints[0]
+	other.Name, other.Model, other.Port = "slow", "other", slow.Listener.Addr().(*net.TCPAddr).Port
+	cfg.VLLMEndpoints = append(cfg.VLLMEndpoints, other)
+	part, err := startBackendTelemetry(cfg, backendTelemetryRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = part.Close(context.Background()) }()
+	<-slowStarted
+	id := backendtelemetry.Identity{Model: "m", BackendRef: "gpu-a", Engine: backendtelemetry.EngineVLLM}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, fresh := part.store.Fresh(id); fresh {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the slow replica held back the fast replica's reading")
+		}
 	}
 }
