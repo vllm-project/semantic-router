@@ -47,7 +47,7 @@ from pydantic import (
     model_validator,
 )
 
-from .algorithms import AlgorithmConfig, ModelRef
+from .algorithms import AlgorithmConfig, ModelRef, RequestParamsPluginConfig
 from .config_contract import UnknownPolicy
 from .config_schema import definition_enum, routing_surface_catalog, surface_types
 from .context_bands import (
@@ -3439,3 +3439,5 @@ class UserConfig(BaseModel):
 # Resolve forward references for recursive condition trees.
 Condition.model_rebuild()
 Model.model_rebuild()
+
+_REEXPORTED_MODELS = (RequestParamsPluginConfig,)
