@@ -60,15 +60,23 @@ import {
 
 interface ConfigPageDecisionsSectionProps {
   config: ConfigData | null
+  /** ETag of the snapshot behind config; bound to confirmations opened from it. */
+  configETag: string | null
   isReadonly: boolean
   decisionsSearch: string
   onDecisionsSearchChange: (value: string) => void
-  saveConfig: (config: ConfigData) => Promise<void>
+  saveConfig: (config: ConfigData, snapshotETag?: string | null) => Promise<void>
   /** Kept for ConfigPage; decisions edit in their own drawer. */
   openEditModal?: OpenEditModal
   openViewModal?: OpenViewModal
   removeDecisionByName?: (cfg: ConfigData, targetName: string) => void
   models: NormalizedModel[]
+}
+
+interface PendingDecisionDelete {
+  names: string[]
+  /** ETag of the snapshot the confirmation opened against. */
+  etag: string | null
 }
 
 type KindFilter = 'all' | DecisionKind
@@ -101,6 +109,7 @@ function parseWhen(value: string | null): DecisionConfig['rules'] {
 
 export default function ConfigPageDecisionsSection({
   config,
+  configETag,
   isReadonly,
   decisionsSearch,
   onDecisionsSearchChange,
@@ -123,7 +132,7 @@ export default function ConfigPageDecisionsSection({
   const [algorithmFilter, setAlgorithmFilter] = React.useState<string[]>([])
   const [pluginFilter, setPluginFilter] = React.useState<string[]>([])
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
-  const [pendingDelete, setPendingDelete] = React.useState<string[]>([])
+  const [pendingDelete, setPendingDelete] = React.useState<PendingDecisionDelete | null>(null)
   const [deleting, setDeleting] = React.useState(false)
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
   const [duplicateDraft, setDuplicateDraft] = React.useState<DecisionConfig | null>(null)
@@ -229,8 +238,8 @@ export default function ConfigPageDecisionsSection({
     const previous = previousScopeId.current
     previousScopeId.current = selectedScopeId
     if (!previous || previous === selectedScopeId) return
-    const hadOpenAction = Boolean(sheetTarget) || pendingDelete.length > 0
-    setPendingDelete([])
+    const hadOpenAction = Boolean(sheetTarget) || pendingDelete !== null
+    setPendingDelete(null)
     setDeleteError(null)
     setDuplicateDraft(null)
     update({ id: null, new: null, when: null, view: null }, { replace: true })
@@ -240,7 +249,7 @@ export default function ConfigPageDecisionsSection({
           'Another tab renamed or removed it, so the open decision editor or delete was cancelled. Reopen it from the refreshed recipe.',
       })
     }
-  }, [selectedScopeId, sheetTarget, pendingDelete.length, update])
+  }, [selectedScopeId, sheetTarget, pendingDelete, update])
 
   const openDecision = (decision: DecisionConfig, nextView?: DecisionSheetView) =>
     update({ id: decision.name, new: null, when: null, view: nextView ?? null })
@@ -282,23 +291,26 @@ export default function ConfigPageDecisionsSection({
     update({ id: decision.name, new: null, when: null }, { replace: true })
   }
   const confirmDelete = async () => {
-    if (!scopedConfig || pendingDelete.length === 0) return
+    if (!scopedConfig || !pendingDelete) return
     setDeleting(true)
     setDeleteError(null)
     try {
       const next = cloneConfigData(scopedConfig)
       next.decisions = (next.decisions ?? []).filter(
-        (decision) => !pendingDelete.includes(decision.name),
+        (decision) => !pendingDelete.names.includes(decision.name),
       )
-      await saveConfig(applyScopedConfig(next))
+      // Keep the ETag of the snapshot the confirmation opened against, so a
+      // retry after a 409 reload cannot delete a same-named replacement that
+      // another tab saved within this recipe.
+      await saveConfig(applyScopedConfig(next), pendingDelete.etag)
       toast.success(
-        pendingDelete.length === 1
-          ? `${pendingDelete[0]} deleted`
-          : `${pendingDelete.length} decisions deleted`,
+        pendingDelete.names.length === 1
+          ? `${pendingDelete.names[0]} deleted`
+          : `${pendingDelete.names.length} decisions deleted`,
       )
-      if (activeName && pendingDelete.includes(activeName)) closeSheet()
+      if (activeName && pendingDelete.names.includes(activeName)) closeSheet()
       setSelected(new Set())
-      setPendingDelete([])
+      setPendingDelete(null)
     } catch (failure) {
       setDeleteError(
         failure instanceof Error ? failure.message : 'The decisions could not be deleted.',
@@ -465,7 +477,7 @@ export default function ConfigPageDecisionsSection({
                     variant="destructive"
                     onSelect={() => {
                       setDeleteError(null)
-                      setPendingDelete([row.name])
+                      setPendingDelete({ names: [row.name], etag: configETag })
                     }}
                   >
                     <Trash2 />
@@ -534,11 +546,12 @@ export default function ConfigPageDecisionsSection({
           size="sm"
           onClick={() => {
             setDeleteError(null)
-            setPendingDelete(
-              decisions
+            setPendingDelete({
+              names: decisions
                 .filter((decision) => selected.has(decision.name))
                 .map((decision) => decision.name),
-            )
+              etag: configETag,
+            })
           }}
         >
           <Trash2 />
@@ -563,28 +576,30 @@ export default function ConfigPageDecisionsSection({
         onSave={saveDecision}
         onDelete={(decision) => {
           setDeleteError(null)
-          setPendingDelete([decision.name])
+          setPendingDelete({ names: [decision.name], etag: configETag })
         }}
         onDuplicate={duplicate}
         onTestInPlayground={() => navigate('/playground')}
       />
 
       <ConfirmDialog
-        isOpen={pendingDelete.length > 0}
+        isOpen={pendingDelete !== null}
         title={
-          pendingDelete.length === 1
-            ? `Delete ${pendingDelete[0]}?`
-            : `Delete ${pendingDelete.length} decisions?`
+          pendingDelete?.names.length === 1
+            ? `Delete ${pendingDelete.names[0]}?`
+            : `Delete ${pendingDelete?.names.length ?? 0} decisions?`
         }
-        description={`Requests that matched ${pendingDelete.length === 1 ? 'this decision' : 'these decisions'} fall through to the next decision in ${scopeLabel}. This removes ${
-          pendingDelete.length === 1 ? 'it' : 'them'
+        description={`Requests that matched ${pendingDelete?.names.length === 1 ? 'this decision' : 'these decisions'} fall through to the next decision in ${scopeLabel}. This removes ${
+          pendingDelete?.names.length === 1 ? 'it' : 'them'
         } from config.yaml.`}
-        confirmLabel={pendingDelete.length === 1 ? 'Delete decision' : 'Delete decisions'}
+        confirmLabel={
+          pendingDelete?.names.length === 1 ? 'Delete decision' : 'Delete decisions'
+        }
         pending={deleting}
         errorMessage={deleteError ?? undefined}
         onCancel={() => {
           if (!deleting) {
-            setPendingDelete([])
+            setPendingDelete(null)
             setDeleteError(null)
           }
         }}

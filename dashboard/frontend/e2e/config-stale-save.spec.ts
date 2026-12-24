@@ -22,6 +22,7 @@ const configWithPriority = (priority: number) => ({
         ],
         keywords: [
           { name: 'pricing', operator: 'OR', keywords: ['pricing'], case_sensitive: false },
+          { name: 'spare_signal', operator: 'OR', keywords: ['spare'], case_sensitive: false },
         ],
       },
       projections: {
@@ -105,6 +106,8 @@ type StaleSaveHarness = {
   serverRecipes: () => string[]
   /** The partition names a recipe on the server would hold now. */
   serverPartitions: (recipeName: string) => string[]
+  /** The configuration the server would hold now. */
+  serverConfig: () => HarnessConfig
   /** Make the next GET return the current ETag with a body that cannot be parsed. */
   failNextReload: () => void
   /** Simulate another tab saving a newer configuration. */
@@ -146,6 +149,13 @@ async function mockStaleSaveHarness(
     await route.fulfill({ json: server.config, headers: { ETag: server.etag } })
   })
 
+  // Signal edits validate against the Router's task registry before saving.
+  await page.route('**/api/decision-model/tasks*', async (route) => {
+    await route.fulfill({
+      json: { default_deployment: 'default', tasks: [], deployments: [], bindings: [] },
+    })
+  })
+
   await page.route('**/api/router/config/update', async (route) => {
     const ifMatch = route.request().headers()['if-match']
     preconditions.push(ifMatch)
@@ -169,6 +179,7 @@ async function mockStaleSaveHarness(
       const recipe = server.config.recipes.find((entry) => entry.name === recipeName)
       return (recipe?.projections?.partitions ?? []).map((partition) => partition.name)
     },
+    serverConfig: () => server.config,
     failNextReload: () => {
       failNextGet = true
     },
@@ -462,4 +473,226 @@ test('a recipe rename cancels a pending projection delete and keeps the fallback
   await expect.poll(() => harness.accepted()).toBe(1)
   expect(harness.serverPartitions('default')).toEqual(['practice_areas'])
   expect(harness.serverPartitions('spare-renamed')).toEqual([])
+})
+
+test('a retried decision delete keeps the ETag of the snapshot it opened with', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page)
+  await page.goto('/routing/decisions')
+
+  await page
+    .getByRole('row', { name: /business-route/ })
+    .getByRole('button', { name: 'Row actions' })
+    .click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete business-route?' })
+  await expect(dialog).toBeVisible()
+
+  // Another tab replaces the decision with a new one under the same name.
+  harness.saveElsewhereConfig(configWithPriority(40), '"v2"')
+
+  await dialog.getByRole('button', { name: 'Delete decision' }).click()
+  await expect(
+    dialog.getByText(
+      'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+    ),
+  ).toBeVisible()
+
+  // The retry still holds the old ETag. Carrying the reloaded ETag would
+  // delete the replacement decision that another tab saved under this name.
+  await dialog.getByRole('button', { name: 'Delete decision' }).click()
+  await expect.poll(() => harness.preconditions.length).toBe(2)
+
+  expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverConfig().recipes[0].decisions.map((decision) => decision.name)).toEqual([
+    'business-route',
+  ])
+  expect(harness.serverPriority()).toBe(40)
+})
+
+test('a retried projection delete keeps the ETag of the snapshot it opened with', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page)
+  await page.goto('/routing/projections')
+
+  await expect(page.getByRole('button', { name: 'Actions for practice_areas' })).toBeVisible({
+    timeout: 20000,
+  })
+  await page.getByRole('button', { name: 'Actions for practice_areas' }).click()
+  await page.getByRole('menuitem', { name: 'Delete partition' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete practice_areas?' })
+  await expect(dialog).toBeVisible()
+
+  // Another tab replaces the partition with a new one under the same name.
+  const replacement = configWithPriority(10)
+  replacement.recipes[0].projections.partitions[0].default = 'tech'
+  harness.saveElsewhereConfig(replacement, '"v2"')
+
+  await dialog.getByRole('button', { name: 'Delete partition' }).click()
+  await expect(
+    dialog.getByText(
+      'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+    ),
+  ).toBeVisible()
+
+  // The retry still holds the old ETag. Carrying the reloaded ETag would
+  // delete the replacement partition that another tab saved under this name.
+  await dialog.getByRole('button', { name: 'Delete partition' }).click()
+  await expect.poll(() => harness.preconditions.length).toBe(2)
+
+  expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverPartitions('default')).toEqual(['practice_areas'])
+  expect(
+    harness.serverConfig().recipes[0].projections.partitions.find(
+      (partition) => partition.name === 'practice_areas',
+    )?.default,
+  ).toBe('tech')
+})
+
+test('a retried signal delete keeps the ETag of the snapshot it opened with', async ({ page }) => {
+  const harness = await mockStaleSaveHarness(page)
+  await page.goto('/routing/signals')
+
+  const spareRow = page.getByRole('row', { name: /spare_signal/ })
+  await expect(spareRow).toBeVisible({ timeout: 20000 })
+  await spareRow.getByRole('button', { name: 'Row actions' }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete spare_signal?' })
+  await expect(dialog).toBeVisible()
+
+  // Another tab replaces the signal with a new one under the same name.
+  const replacement = configWithPriority(10)
+  const spareIndex = replacement.recipes[0].signals.keywords.findIndex(
+    (signal) => signal.name === 'spare_signal',
+  )
+  replacement.recipes[0].signals.keywords[spareIndex] = {
+    ...replacement.recipes[0].signals.keywords[spareIndex],
+    keywords: ['replacement'],
+  }
+  harness.saveElsewhereConfig(replacement, '"v2"')
+
+  await dialog.getByRole('button', { name: 'Delete signal' }).click()
+  await expect(
+    dialog.getByText(
+      'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+    ),
+  ).toBeVisible()
+
+  // The retry still holds the old ETag. Carrying the reloaded ETag would
+  // delete the replacement signal that another tab saved under this name.
+  await dialog.getByRole('button', { name: 'Delete signal' }).click()
+  await expect.poll(() => harness.preconditions.length).toBe(2)
+
+  expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
+  expect(harness.accepted()).toBe(0)
+  const keywords = harness.serverConfig().recipes[0].signals.keywords
+  expect(keywords.map((signal) => signal.name)).toContain('spare_signal')
+  expect(keywords.find((signal) => signal.name === 'spare_signal')?.keywords).toEqual([
+    'replacement',
+  ])
+})
+
+test('a recipe rename cancels a pending signal delete and keeps the fallback recipe intact', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page, configWithRecipePair())
+  await page.goto('/routing/signals?recipe=spare')
+
+  const spareRow = page.getByRole('row', { name: /spare_signal/ })
+  await expect(spareRow).toBeVisible({ timeout: 20000 })
+  await spareRow.getByRole('button', { name: 'Row actions' }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete spare_signal?' })
+  await expect(dialog).toBeVisible()
+
+  // Another tab renames the recipe this page edits. After the 409 reload the
+  // manager falls back to "default", which holds a signal of the same name.
+  harness.saveElsewhereConfig(
+    renameRecipe(configWithRecipePair(), 'spare', 'spare-renamed'),
+    '"v2"',
+  )
+  await dialog.getByRole('button', { name: 'Delete signal' }).click()
+
+  // The confirmation must close rather than delete "default"'s signal.
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('The recipe this page was editing changed')).toBeVisible()
+  expect(harness.preconditions).toEqual(['"v1"'])
+  expect(harness.accepted()).toBe(0)
+  const signalNames = (recipeName: string) =>
+    (
+      harness.serverConfig().recipes.find((recipe) => recipe.name === recipeName)?.signals
+        .keywords ?? []
+    ).map((signal) => signal.name)
+  expect(signalNames('default')).toContain('spare_signal')
+  expect(signalNames('spare-renamed')).toContain('spare_signal')
+})
+
+test('a recipe rename closes an open signal editor with an identical record instead of retargeting the fallback recipe', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page, configWithRecipePair())
+  await page.goto('/routing/signals?recipe=spare')
+
+  const row = page.getByRole('row', { name: /pricing/ })
+  await expect(row).toBeVisible({ timeout: 20000 })
+  await row.click()
+  const sheet = page.getByRole('dialog', { name: 'pricing' })
+  await sheet.getByRole('combobox', { name: 'Operator' }).click()
+  await page.getByRole('option', { name: 'AND' }).click()
+  await expect(sheet.getByRole('combobox', { name: 'Operator' })).toHaveText(/AND/)
+
+  // Another tab renames the recipe. After the 409 reload the manager falls
+  // back to "default", which holds an identical signal record, so the editor
+  // key alone cannot tell the target changed.
+  harness.saveElsewhereConfig(
+    renameRecipe(configWithRecipePair(), 'spare', 'spare-renamed'),
+    '"v2"',
+  )
+  await sheet.getByRole('button', { name: 'Save and apply' }).click()
+
+  await expect(sheet).toBeHidden()
+  await expect(page.getByText('The recipe this page was editing changed')).toBeVisible()
+  expect(harness.preconditions).toEqual(['"v1"'])
+  expect(harness.accepted()).toBe(0)
+  const defaultRecipe = harness.serverConfig().recipes.find((recipe) => recipe.name === 'default')
+  expect(defaultRecipe?.signals.keywords.find((signal) => signal.name === 'pricing')?.operator).toBe(
+    'OR',
+  )
+})
+
+test('a recipe rename closes an open projection editor with an identical record instead of retargeting the fallback recipe', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page, configWithRecipePair())
+  await page.goto('/routing/projections?recipe=spare')
+
+  const open = page.getByRole('button', { name: 'Open practice_areas' })
+  await expect(open).toBeVisible({ timeout: 20000 })
+  await open.click()
+  const sheet = page.getByRole('dialog', { name: 'practice_areas' })
+  await sheet.getByRole('radio', { name: 'tech' }).click()
+  await expect(sheet.getByRole('radio', { name: 'tech' })).toBeChecked()
+
+  // Another tab renames the recipe. After the 409 reload the manager falls
+  // back to "default", which holds an identical partition record, so the
+  // editor key alone cannot tell the target changed.
+  harness.saveElsewhereConfig(
+    renameRecipe(configWithRecipePair(), 'spare', 'spare-renamed'),
+    '"v2"',
+  )
+  await sheet.getByRole('button', { name: 'Save and apply' }).click()
+
+  await expect(sheet).toBeHidden()
+  await expect(page.getByText('The recipe this page was editing changed')).toBeVisible()
+  expect(harness.preconditions).toEqual(['"v1"'])
+  expect(harness.accepted()).toBe(0)
+  const defaultRecipe = harness.serverConfig().recipes.find((recipe) => recipe.name === 'default')
+  expect(
+    defaultRecipe?.projections.partitions.find((partition) => partition.name === 'practice_areas')
+      ?.default,
+  ).toBe('business')
 })

@@ -273,6 +273,7 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
   const renderSignalsSection = () => (
     <ConfigPageSignalsSection
       config={config}
+      configETag={configETagRef.current}
       isReadonly={configEditorReadonly}
       signalsSearch={signalsSearch}
       onSignalsSearchChange={setSignalsSearch}
@@ -285,6 +286,7 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
   const renderDecisionsSection = () => (
     <ConfigPageDecisionsSection
       config={config}
+      configETag={configETagRef.current}
       isReadonly={configEditorReadonly}
       decisionsSearch={decisionsSearch}
       onDecisionsSearchChange={setDecisionsSearch}
@@ -299,6 +301,7 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
   const renderProjectionsSection = () => (
     <ConfigPageProjectionsSection
       config={config}
+      configETag={configETagRef.current}
       isReadonly={configEditorReadonly}
       saveConfig={saveConfig}
       openEditModal={openEditModal}
