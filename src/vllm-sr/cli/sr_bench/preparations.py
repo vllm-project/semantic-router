@@ -13,13 +13,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .preparation_collections import CollectionError, execute_collection, pending_items
-from .preparation_runtime import MAX_DIAGNOSTIC_BYTES, execute, redact
+from .preparation_runtime import MAX_DIAGNOSTIC_BYTES, _truncate_utf8, execute, redact
 from .sources import COUNTS, HF_SOURCES
 
 JOB_ID = re.compile(r"prep-[0-9a-f]{32}\Z")
 ACTIVE = {"queued", "running"}
 PROFILES = ("smoke", "quick", "standard")
 LOGGER = logging.getLogger(__name__)
+
+
+def _bounded_diagnostic(text):
+    return _truncate_utf8(text, MAX_DIAGNOSTIC_BYTES)
 
 
 class PreparationBusyError(ValueError):
@@ -290,7 +294,8 @@ class Preparations:
             diagnostic = getattr(cause, "diagnostic", None)
             cause = cause.__cause__
         if diagnostic is None:
-            diagnostic = redact(f"{type(exc).__name__}: {exc}")[:MAX_DIAGNOSTIC_BYTES]
+            diagnostic = _bounded_diagnostic(redact(f"{type(exc).__name__}: {exc}"))
+        diagnostic = _bounded_diagnostic(diagnostic)
         LOGGER.warning("Dataset preparation %s failed:\n%s", identifier, diagnostic)
         path = self.root / (identifier + ".log")
         try:

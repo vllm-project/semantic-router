@@ -523,6 +523,43 @@ def test_service_redacts_quoted_credentials_in_log_and_file(tmp_path, caplog):
     manager.close()
 
 
+def test_cookie_header_is_redacted_as_a_whole_in_service_outputs(tmp_path, caplog):
+    def execute(body, store, progress, stop):
+        raise OSError("request failed: Cookie: theme=dark; sid=private-value")
+
+    manager = preparations.Preparations(tmp_path, execute)
+    with caplog.at_level("WARNING", logger=preparations.__name__):
+        job = wait_for(manager, manager.submit({"benchmark": "mmlu-pro"})["id"], "failed")
+    diagnostic = (manager.root / (job["id"] + ".log")).read_text()
+    assert "sid=private-value" not in caplog.text + diagnostic
+    assert "Cookie: <redacted>" in caplog.text + diagnostic
+    manager.close()
+
+
+def test_service_diagnostic_limit_is_utf8_bytes(tmp_path, caplog):
+    def execute(body, store, progress, stop):
+        raise OSError("界" * 1500)
+
+    manager = preparations.Preparations(tmp_path, execute)
+    with caplog.at_level("WARNING", logger=preparations.__name__):
+        job = wait_for(manager, manager.submit({"benchmark": "mmlu-pro"})["id"], "failed")
+    diagnostic = (manager.root / (job["id"] + ".log")).read_text().rstrip("\n")
+    assert len(diagnostic.encode("utf-8")) <= runtime.MAX_DIAGNOSTIC_BYTES
+    manager.close()
+
+
+def test_worker_diagnostic_preserves_exit_code_and_utf8_byte_limit():
+    import tempfile
+
+    with tempfile.TemporaryFile() as log:
+        log.write("界".encode() * 8000)
+        diagnostic = runtime.worker_diagnostic(
+            {"error_type": "OSError", "error_detail": "界" * 3000}, log, 7
+        )
+    assert diagnostic.startswith("worker exit code: 7")
+    assert len(diagnostic.encode("utf-8")) <= runtime.MAX_DIAGNOSTIC_BYTES
+
+
 def test_terminate_process_group_sigkills_surviving_children_after_leader_exits(
     monkeypatch,
 ):
