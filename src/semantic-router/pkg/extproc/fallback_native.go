@@ -48,8 +48,9 @@ type sessionFallback struct {
 	// put back whenever a candidate does not succeed.
 	primary *dispatchState
 	// current is the candidate whose call is in flight; nil for the primary.
-	current *fallbackCandidate
-	sent    time.Time
+	current     *fallbackCandidate
+	sent        time.Time
+	lastFailure routing.Outcome
 }
 
 // dispatchState is the part of the request context that preparing a
@@ -78,6 +79,7 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if f.session.ended || f.session.closed {
 		return routing.FallbackStep{}, errSessionEnded
 	}
+	f.lastFailure = outcome
 	if outcome.Failure == routing.FailureRefusal {
 		return f.refused(callCtx, outcome), nil
 	}
@@ -157,7 +159,13 @@ func (f *sessionFallback) endAfter(failed *fallbackCandidate, outcome routing.Ou
 		return step
 	}
 	r, ctx := f.session.router, f.session.ctx
+	ctx.UpstreamStatusCode = outcome.Status
 	answer := r.failedAttemptResponse(ctx, failedOutcomeAttempt(failed, outcome))
+	if imm := answer.GetImmediateResponse(); imm != nil && imm.GetStatus() != nil {
+		if code := int(imm.GetStatus().GetCode()); code != 0 {
+			ctx.TraceStatusCode = code
+		}
+	}
 	appendConfigVersionToImmediateResponse(answer, ctx)
 	appendRoutedResponseHeaders(answer, ctx)
 	if effect, err := routingEffect(answer); err == nil {
@@ -177,6 +185,12 @@ func (f *sessionFallback) refusal(failed *fallbackCandidate, outcome routing.Out
 		return f.endAfter(failed, outcome), nil
 	}
 	step := f.end()
+	ctx.UpstreamStatusCode = outcome.Status
+	if imm := refused.GetImmediateResponse(); imm != nil && imm.GetStatus() != nil {
+		if code := int(imm.GetStatus().GetCode()); code != 0 {
+			ctx.TraceStatusCode = code
+		}
+	}
 	appendConfigVersionToImmediateResponse(refused, ctx)
 	appendRoutedResponseHeaders(refused, ctx)
 	effect, err := routingEffect(refused)
@@ -293,6 +307,7 @@ func totalTimeoutSpent(orch *fallback.Orchestrator, ctx *RequestContext, record 
 // its dispatch.
 func (f *sessionFallback) failedAttempt(outcome routing.Outcome) fallback.AttemptOutcome {
 	attempt := fallback.AttemptOutcome{
+		SpanID:     spanIDString(f.session.ctx.UpstreamSpan),
 		Model:      f.model(),
 		Backend:    f.backend(),
 		Publisher:  f.publisher(),
@@ -369,7 +384,8 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 	record := ctx.FallbackRecord
 	candidate := pending.candidate
 	attempt := fallback.AttemptOutcome{
-		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
+		SpanID: spanIDString(ctx.UpstreamSpan),
+		Model:  candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
 		StatusCode: pending.status, Duration: pending.duration, RetrySameModel: retriesRoutedModel(ctx, candidate.model),
 	}
 	if failure != "" {
@@ -447,7 +463,15 @@ func fallbackCommitState(ctx *RequestContext) fallback.CommitState {
 // and headers off the candidate's request.
 func (s *routingSession) candidateCall(candidate *fallbackCandidate) (*routing.Call, error) {
 	if s.ctx.UpstreamSpan != nil {
-		s.ctx.UpstreamSpan.End()
+		var statusCode int
+		reason := "request_failed"
+		if s.fallback != nil {
+			statusCode = s.fallback.lastFailure.Status
+			if s.fallback.lastFailure.Failure == routing.FailureRefusal {
+				reason = refusedAttemptMessage
+			}
+		}
+		finishFailedUpstreamSpan(s.ctx, statusCode, reason)
 	}
 	response := s.router.buildProviderDispatchResponse(candidate.dispatch, s.ctx)
 	common := response.GetRequestBody().GetResponse()

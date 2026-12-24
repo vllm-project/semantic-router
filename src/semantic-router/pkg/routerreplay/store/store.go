@@ -338,6 +338,8 @@ type Record struct {
 	ID          string      `json:"id"`
 	Timestamp   time.Time   `json:"timestamp"`
 	RequestID   string      `json:"request_id,omitempty"`
+	TraceID     string      `json:"trace_id,omitempty"`
+	SpanID      string      `json:"span_id,omitempty"`
 	RequestKind RequestKind `json:"request_kind,omitempty"`
 	// ClientProtocol is the wire format the client called the Router with:
 	// openai.chat.v1, openai.responses.v1 or anthropic.messages.v1.

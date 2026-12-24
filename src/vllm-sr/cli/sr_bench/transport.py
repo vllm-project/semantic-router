@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -30,9 +31,54 @@ UNKNOWN_PHASE = "unknown"
 SESSION_PHASES = frozenset({USER_TURN_PHASE, TOOL_LOOP_PHASE, PROVIDER_STATE_PHASE})
 SESSION_ID_HEADER = "x-vsr-session-id"
 CONVERSATION_ID_HEADER = "x-conversation-id"
+TRACEPARENT_HEADER = "traceparent"
+REPLAY_ID_HEADER = "x-vsr-replay-id"
+REQUEST_ID_HEADER = "x-request-id"
+RESPONSE_PATH_HEADER = "x-vsr-response-path"
 FAULT_INJECTED_HEADER = "x-mock-fault-injected"
 FAULT_RECEIPT_HEADER = "x-mock-fault-receipt"
 FAULT_CALL_INDEX_HEADER = "x-vsr-fault-call-index"
+_TRACE_ID_HEX_LEN = 32
+_SPAN_ID_HEX_LEN = 16
+_TRACEPARENT_RE = re.compile(
+    r"^00-(?!0{32})([0-9a-f]{32})-(?!0{16})([0-9a-f]{16})-([0-9a-f]{2})$"
+)
+
+
+def _nonzero_hex(byte_len: int) -> str:
+    value = secrets.token_hex(byte_len)
+    while int(value, 16) == 0:
+        value = secrets.token_hex(byte_len)
+    return value
+
+
+def parse_traceparent(value: str | None) -> tuple[str, str] | None:
+    if not isinstance(value, str):
+        return None
+    match = _TRACEPARENT_RE.match(value.strip().lower())
+    if not match:
+        return None
+    return match.group(1), match.group(2)
+
+
+def make_traceparent(
+    trace_id: str | None = None, span_id: str | None = None
+) -> tuple[str, str, str]:
+    tid = (trace_id or "").strip().lower()
+    if (
+        len(tid) != _TRACE_ID_HEX_LEN
+        or any(c not in "0123456789abcdef" for c in tid)
+        or int(tid, 16) == 0
+    ):
+        tid = _nonzero_hex(16)
+    sid = (span_id or "").strip().lower()
+    if (
+        len(sid) != _SPAN_ID_HEX_LEN
+        or any(c not in "0123456789abcdef" for c in sid)
+        or int(sid, 16) == 0
+    ):
+        sid = _nonzero_hex(8)
+    return f"00-{tid}-{sid}-01", tid, sid
 
 
 # Shared internal transport/harness contract; preserving its exception identity.
@@ -344,6 +390,8 @@ def chat(
     activity=None,
     session_id: str | None = None,
     conversation_id: str | None = None,
+    trace_id: str | None = None,
+    span_id: str | None = None,
     fault_schedule_id=None,
     fault_session_id=None,
     fault_call_index: int | None = None,
@@ -357,7 +405,10 @@ def chat(
         raise CallFailure("Native output forbids an explicit output cap")
     if body.get("max_tokens", 0) > limits["max_output_tokens"]:
         raise CallFailure("Requested tokens exceed frozen cap")
-    headers = {"Content-Type": "application/json"}
+    traceparent, outbound_trace_id, outbound_span_id = make_traceparent(
+        trace_id, span_id
+    )
+    headers = {"Content-Type": "application/json", TRACEPARENT_HEADER: traceparent}
     if target["kind"] == "mom":
         headers["X-VSR-Debug"] = "true"
     if session_id is not None:
@@ -422,6 +473,15 @@ def chat(
             else None
         )
         resp_status = response.status_code if response is not None else None
+        resp_replay_id = (
+            response.headers.get(REPLAY_ID_HEADER) if response is not None else None
+        )
+        resp_request_id = (
+            response.headers.get(REQUEST_ID_HEADER) if response is not None else None
+        )
+        resp_path = (
+            response.headers.get(RESPONSE_PATH_HEADER) if response is not None else None
+        )
         return {
             "final": final_content(content),
             "reasoning": reasoning,
@@ -429,6 +489,11 @@ def chat(
             "selected_model": resp_model,
             "decision": resp_decision,
             "response_status": resp_status,
+            "trace_id": outbound_trace_id,
+            "span_id": outbound_span_id,
+            "replay_id": resp_replay_id,
+            "request_id": resp_request_id,
+            "response_path": resp_path,
             "fault_injected": injected_fault is not None,
             "injected_fault": injected_fault,
             "usage": usage,
@@ -667,6 +732,9 @@ def chat(
         )
         result["decision"] = response.headers.get("x-vsr-selected-decision")
         result["response_status"] = response.status_code
+        result["replay_id"] = response.headers.get(REPLAY_ID_HEADER)
+        result["request_id"] = response.headers.get(REQUEST_ID_HEADER)
+        result["response_path"] = response.headers.get(RESPONSE_PATH_HEADER)
         result["fault_injected"] = injected_fault is not None
         if target.get("config_hash") and result["config_hash"] != target["config_hash"]:
             if response.headers.get(TRACE_HEADER) is None:

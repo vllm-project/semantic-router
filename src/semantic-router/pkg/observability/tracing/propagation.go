@@ -2,6 +2,7 @@ package tracing
 
 import (
 	"context"
+	"net/http"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -41,8 +42,26 @@ func InjectTraceContextToSlice(ctx context.Context) [][2]string {
 // client attached to the inbound request.
 func InjectSpanContextToSlice(ctx context.Context) [][2]string {
 	headers := make(map[string]string)
-	spanContextPropagator.Inject(ctx, propagation.MapCarrier(headers))
+	InjectSpanContext(ctx, headers)
 	return headerPairs(headers)
+}
+
+// InjectSpanContext injects only W3C traceparent and tracestate headers into
+// headers without carrying baggage.
+func InjectSpanContext(ctx context.Context, headers map[string]string) {
+	if ctx == nil || headers == nil {
+		return
+	}
+	spanContextPropagator.Inject(ctx, propagation.MapCarrier(headers))
+}
+
+// ExtractSpanContextFromHeader extracts only W3C traceparent and tracestate
+// from an HTTP header map without reading baggage.
+func ExtractSpanContextFromHeader(ctx context.Context, header http.Header) context.Context {
+	if len(header) == 0 {
+		return ctx
+	}
+	return spanContextPropagator.Extract(ctx, propagation.HeaderCarrier(header))
 }
 
 // ExtractTraceContextFromSlice extracts trace context from a slice of key-value pairs

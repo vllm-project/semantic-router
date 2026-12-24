@@ -94,6 +94,25 @@ test-coding-agent-live: $(HARNESS_VENV_DEPS) ## Test the Claude Code lane's comm
 test-agent-run-replay-bench: $(HARNESS_VENV_DEPS) ## Test the agent run replay against a stand-in Router
 	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_run_replay
 
-test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live ## Test every registered bench/ research tool test-agent-run-replay-bench
+DURABLE_AGENT_RUN_VENV ?= $(CURDIR)/.agent-harness/durable-agent-run
+DURABLE_AGENT_RUN_PYTHON := $(DURABLE_AGENT_RUN_VENV)/bin/python
+DURABLE_AGENT_RUN_PYTHON_VERSION ?= 3.12
 
-.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench router-flow-evalscope-deps test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live test-bench-tools test-agent-run-replay-bench
+$(DURABLE_AGENT_RUN_VENV)/.requirements: bench/durable_agent_run/requirements.txt src/vllm-sr/requirements.txt tools/agent/requirements.txt | $(HARNESS_VENV_DEPS)
+	@"$(AGENT_VENV)/bin/uv" venv --clear --python "$(DURABLE_AGENT_RUN_PYTHON_VERSION)" "$(DURABLE_AGENT_RUN_VENV)"
+	@"$(AGENT_VENV)/bin/uv" pip install --quiet --python "$(DURABLE_AGENT_RUN_PYTHON)" \
+		-r tools/agent/requirements.txt \
+		-r src/vllm-sr/requirements.txt \
+		-r bench/durable_agent_run/requirements.txt
+	@touch "$@"
+
+test-durable-agent-run: $(DURABLE_AGENT_RUN_VENV)/.requirements ## Correlate Temporal + Deep Agents across Replay, OTel traces and sr-bench offline
+	@if [ ! -x "$(CURDIR)/bin/router" ]; then \
+		$(MAKE) build-router; \
+	fi
+	@PYTHONPATH="$(CURDIR):$(CURDIR)/src/vllm-sr$${PYTHONPATH:+:$${PYTHONPATH}}" \
+		"$(DURABLE_AGENT_RUN_PYTHON)" -m pytest -q bench/durable_agent_run
+
+test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live test-agent-run-replay-bench test-durable-agent-run ## Test every registered bench/ research tool
+
+.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench router-flow-evalscope-deps test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live test-bench-tools test-agent-run-replay-bench test-durable-agent-run

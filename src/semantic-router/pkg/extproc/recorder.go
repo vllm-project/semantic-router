@@ -266,6 +266,8 @@ func buildReplayRoutingRecord(
 	decisionTier, decisionPriority := replayDecisionMetadata(ctx)
 	record := routerreplay.RoutingRecord{
 		RequestID:                ctx.RequestID,
+		TraceID:                  requestTraceID(ctx),
+		SpanID:                   requestSpanID(ctx),
 		ClientProtocol:           string(ctx.SourceFormat),
 		SessionID:                ctx.SessionID,
 		TurnIndex:                replayUserTurnIndex(ctx),
