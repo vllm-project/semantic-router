@@ -575,6 +575,10 @@ func rawToModelRef(r *rawModelRef) *ModelRef {
 			if v.Int != nil {
 				m.Rung = *v.Int
 			}
+		case "request_params":
+			if v.Object != nil {
+				m.RequestParams = entriesToMap(v.Object.Fields)
+			}
 		}
 	}
 	return m

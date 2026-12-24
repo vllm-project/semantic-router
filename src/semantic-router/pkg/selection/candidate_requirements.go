@@ -81,7 +81,13 @@ func DemandForRequest(request *llmprotocol.Request) CandidateDemand {
 
 // EffectiveCandidateDemand previews deterministic policy without changing ingress.
 func EffectiveCandidateDemand(request *llmprotocol.Request, decision *config.Decision) (CandidateDemand, error) {
-	view, err := EffectiveCandidateRequest(request, decision)
+	return EffectiveCandidateDemandForRef(request, decision, nil)
+}
+
+// EffectiveCandidateDemandForRef previews deterministic policy for a specific
+// candidate ModelRef without changing ingress.
+func EffectiveCandidateDemandForRef(request *llmprotocol.Request, decision *config.Decision, ref *config.ModelRef) (CandidateDemand, error) {
+	view, err := EffectiveCandidateRequestForRef(request, decision, ref)
 	if err != nil {
 		return CandidateDemand{}, err
 	}

@@ -76,6 +76,59 @@ func TestEffectiveCandidateDemandStripsToolsWithoutMutatingIngress(t *testing.T)
 	}
 }
 
+func TestEffectiveCandidateDemandForRefUsesModelRefRequestParamsOverrides(t *testing.T) {
+	params, _ := config.NewStructuredPayload(map[string]any{"default_max_tokens": 2048})
+	decision := &config.Decision{
+		Plugins: []config.DecisionPlugin{{Type: "request_params", Configuration: params}},
+	}
+	smallLimit := 256
+	smallRef := &config.ModelRef{
+		Model: "small",
+		RequestParams: &config.RequestParamsPluginConfig{
+			DefaultMaxTokens: config.FixedOutputTokenDefault(128),
+			MaxTokensLimit:   &smallLimit,
+			BlockedParams:    []string{"min_p"},
+		},
+	}
+	wideRef := &config.ModelRef{Model: "wide"}
+
+	minP := 0.1
+	request := &llmprotocol.Request{
+		Messages: []llmprotocol.Message{{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "hello"}}}},
+		Sampling: llmprotocol.Sampling{MinP: &minP},
+	}
+
+	smallDemand, err := EffectiveCandidateDemandForRef(request, decision, smallRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if smallDemand.MaxOutputTokens == nil || *smallDemand.MaxOutputTokens != 128 {
+		t.Fatalf("expected small demand max_output_tokens=128, got %+v", smallDemand.MaxOutputTokens)
+	}
+	smallReq, err := EffectiveCandidateRequestForRef(request, decision, smallRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if smallReq.Sampling.MinP != nil {
+		t.Fatalf("expected small candidate request to strip min_p, got %+v", smallReq.Sampling.MinP)
+	}
+
+	wideDemand, err := EffectiveCandidateDemandForRef(request, decision, wideRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wideDemand.MaxOutputTokens == nil || *wideDemand.MaxOutputTokens != 2048 {
+		t.Fatalf("expected wide demand max_output_tokens=2048, got %+v", wideDemand.MaxOutputTokens)
+	}
+	wideReq, err := EffectiveCandidateRequestForRef(request, decision, wideRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wideReq.Sampling.MinP == nil || *wideReq.Sampling.MinP != 0.1 {
+		t.Fatalf("expected wide candidate request to retain min_p=0.1, got %+v", wideReq.Sampling.MinP)
+	}
+}
+
 func TestCandidateMetadataRequiresUnambiguousConfiguredIdentity(t *testing.T) {
 	inventory := map[string]config.ModelParams{
 		"a": {ContextWindowSize: 100, ExternalModelIDs: map[string]string{"provider": "shared"}},

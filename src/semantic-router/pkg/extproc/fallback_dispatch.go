@@ -782,17 +782,30 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	r.applyCandidateReasoning(ctx, reqCopy, candidateRef, dispatch, useReasoning)
 
 	if requestAlreadyPrepared {
+		if ctx != nil && ctx.callerRequestParams != nil {
+			ctx.callerRequestParams.restore(reqCopy, ctx.appliedRequestParams, true)
+		}
 		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !r.keepsClientEffort(ctx) && !r.passesReasoningThrough(ctx) {
 			r.applySemanticReasoningMode(
 				reqCopy, dispatch.logicalModel, dispatch.targetFormat, dispatch.useReasoning,
 				ctx.decisionForCandidate(dispatch.logicalModel),
 			)
 		}
+		fallbackView := *ctx
+		fallbackView.contextPreview = true
+		if _, paramsErr := r.applyDispatchRequestParamsForRef(reqCopy, candidateRef, candidateModel, &fallbackView); paramsErr != nil {
+			return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
+		}
 	} else {
+		if ctx != nil && ctx.callerRequestParams != nil {
+			ctx.callerRequestParams.restore(reqCopy, ctx.appliedRequestParams, true)
+		}
 		if _, decisionErr := r.applyDispatchDecision(reqCopy, dispatch, ctx); decisionErr != nil {
 			return nil, fallback.EvaluationResult{CanFallback: true}, decisionErr
 		}
-		if _, paramsErr := r.applyDispatchRequestParams(reqCopy, ctx); paramsErr != nil {
+		fallbackView := *ctx
+		fallbackView.contextPreview = true
+		if _, paramsErr := r.applyDispatchRequestParamsForRef(reqCopy, candidateRef, candidateModel, &fallbackView); paramsErr != nil {
 			return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
 		}
 	}

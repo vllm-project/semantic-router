@@ -60,8 +60,8 @@ func validateNativeDecisionSurfaces(decision Decision) error {
 		return fmt.Errorf("decision %q: Chat plugins, actions, fallback, reliability, output contracts, adaptations, candidateIterations and retention are unsupported for native execution", decision.Name)
 	}
 	for _, ref := range decision.ModelRefs {
-		if ref.Weight != 0 || ref.UseReasoning != nil || ref.ReasoningMode != "" || ref.ReasoningEffort != "" || ref.ReasoningDescription != "" {
-			return fmt.Errorf("decision %q: native modelRefs declare model aliases only; weighting and Chat reasoning controls are unsupported", decision.Name)
+		if ref.Weight != 0 || ref.UseReasoning != nil || ref.ReasoningMode != "" || ref.ReasoningEffort != "" || ref.ReasoningDescription != "" || ref.RequestParams != nil {
+			return fmt.Errorf("decision %q: native modelRefs declare model aliases only; weighting, request_params and Chat reasoning controls are unsupported", decision.Name)
 		}
 	}
 	return nil

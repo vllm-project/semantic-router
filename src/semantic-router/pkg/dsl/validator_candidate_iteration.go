@@ -80,6 +80,14 @@ func (v *Validator) checkCandidateIterationSource(route *RouteDecl, iter *Candid
 				nil,
 			)
 		}
+		for _, mr := range iter.Models {
+			if mr.RequestParams != nil {
+				v.addDiag(DiagConstraint, mr.Pos,
+					fmt.Sprintf("%s: explicit model source entry %q cannot declare request_params", context, mr.Model),
+					nil,
+				)
+			}
+		}
 	default:
 		v.addDiag(DiagConstraint, iter.Pos,
 			fmt.Sprintf("%s: unsupported candidate iteration source %q. Supported sources: decision.candidates or an explicit model list", context, iter.Source),

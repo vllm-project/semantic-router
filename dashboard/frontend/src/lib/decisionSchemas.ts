@@ -1,4 +1,5 @@
 import type { FieldSchema } from './dslSchemaTypes'
+import { getRequestParamsFieldSchema } from './dslPluginSchemas'
 import {
   concreteRouterConfigSchema,
   mergeRouterFieldSchemas,
@@ -63,6 +64,14 @@ const DECISION_MODEL_REF_OVERRIDES: FieldSchema[] = [
     options: ['', 'enabled', 'disabled', 'adaptive'],
   },
   { key: 'reasoning_effort', label: 'Reasoning Effort', type: 'string' },
+  {
+    key: 'request_params',
+    label: 'Request Params Override',
+    type: 'object',
+    description:
+      'Optional per-candidate defaults, caps, and blocked_params merged over the decision request_params plugin.',
+    fields: getRequestParamsFieldSchema(),
+  },
 ]
 export const DECISION_MODEL_REF_SCHEMA = mergeRouterFieldSchemas(
   routerConfigFieldsForRef('#/$defs/ModelRef'),

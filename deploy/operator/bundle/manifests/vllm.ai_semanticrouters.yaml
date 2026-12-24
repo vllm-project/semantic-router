@@ -1358,6 +1358,12 @@ spec:
                                 - disabled
                                 - adaptive
                                 type: string
+                              request_params:
+                                description: |-
+                                  RequestParams overrides request_params defaults, caps, or blocked_params
+                                  for this candidate model over the decision's effective request_params.
+                                type: object
+                                x-kubernetes-preserve-unknown-fields: true
                               use_reasoning:
                                 description: UseReasoning enables reasoning mode for
                                   this model

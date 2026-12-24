@@ -72,6 +72,29 @@ describe('DSL string literals written by Builder mutations', () => {
     )
     expect(updated).toContain(String.raw`MODEL "model \"a\"" (effort = "high")`)
   })
+
+  it('serializes per-model request_params inline in MODEL options', () => {
+    const updated = updateRoute('ROUTE support {\n  PRIORITY 1\n}\n', 'support', {
+      priority: 1,
+      models: [
+        {
+          model: 'gemma4',
+          reasoning: true,
+          requestParams: {
+            temperature: 1.0,
+            top_p: 0.95,
+            top_k: 64,
+            blocked_params: ['min_p'],
+          },
+        },
+      ],
+      plugins: [],
+    })
+
+    expect(updated).toContain(
+      'MODEL "gemma4" (reasoning = true, request_params = {temperature: 1, top_p: 0.95, top_k: 64, blocked_params: ["min_p"]})',
+    )
+  })
 })
 
 describe('DSL numbers written by Builder mutations', () => {

@@ -98,7 +98,7 @@ func (c *FastResponsePluginConfig) IsEnabled() bool {
 }
 
 // RequestParamsPluginConfig represents configuration for request_params plugin.
-// This plugin validates and strips request body parameters per decision.
+// This plugin validates, defaults, caps, and strips request body parameters.
 type RequestParamsPluginConfig struct {
 	// DefaultMaxTokens supplies an output bound only when the caller omits it.
 	DefaultMaxTokens *OutputTokenDefault `json:"default_max_tokens,omitempty" yaml:"default_max_tokens,omitempty"`
@@ -108,6 +108,15 @@ type RequestParamsPluginConfig struct {
 	MaxTokensLimit *int `json:"max_tokens_limit,omitempty" yaml:"max_tokens_limit,omitempty"`
 	// MaxN is the maximum allowed value for n (number of completions).
 	MaxN *int `json:"max_n,omitempty" yaml:"max_n,omitempty"`
+	// Sampling defaults supply scalar parameters only when the caller omits them
+	// (or after blocked_params removes them).
+	Temperature       *float64 `json:"temperature,omitempty" yaml:"temperature,omitempty" jsonschema:"minimum=0,maximum=2"`
+	TopP              *float64 `json:"top_p,omitempty" yaml:"top_p,omitempty" jsonschema:"minimum=0,maximum=1"`
+	TopK              *int64   `json:"top_k,omitempty" yaml:"top_k,omitempty" jsonschema:"minimum=-1"`
+	MinP              *float64 `json:"min_p,omitempty" yaml:"min_p,omitempty" jsonschema:"minimum=0,maximum=1"`
+	RepetitionPenalty *float64 `json:"repetition_penalty,omitempty" yaml:"repetition_penalty,omitempty" jsonschema:"exclusiveMinimum=0"`
+	FrequencyPenalty  *float64 `json:"frequency_penalty,omitempty" yaml:"frequency_penalty,omitempty" jsonschema:"minimum=-2,maximum=2"`
+	PresencePenalty   *float64 `json:"presence_penalty,omitempty" yaml:"presence_penalty,omitempty" jsonschema:"minimum=-2,maximum=2"`
 }
 
 // How system_prompt applies its prompt: insert puts it before the first
@@ -347,13 +356,139 @@ func FastResponsePluginOf(plugins []DecisionPlugin) *FastResponsePluginConfig {
 
 // GetRequestParamsConfig returns the request_params plugin configuration.
 func (d *Decision) GetRequestParamsConfig() *RequestParamsPluginConfig {
+	if d == nil {
+		return nil
+	}
 	return RequestParamsPluginOf(d.Plugins)
+}
+
+// EffectiveRequestParams returns the request_params policy for a specific
+// candidate ModelRef on the decision, merging ref.RequestParams field-by-field
+// over the decision's own effective request_params plugin.
+func (d *Decision) EffectiveRequestParams(ref *ModelRef) *RequestParamsPluginConfig {
+	var base *RequestParamsPluginConfig
+	if d != nil {
+		base = d.GetRequestParamsConfig()
+	}
+	var over *RequestParamsPluginConfig
+	if ref != nil {
+		over = ref.RequestParams
+	}
+	return MergeRequestParamsConfig(base, over)
 }
 
 // RequestParamsPluginOf is the request_params plugin among a request's
 // plugins, nil without one.
 func RequestParamsPluginOf(plugins []DecisionPlugin) *RequestParamsPluginConfig {
 	return decodePlugin(plugins, DecisionPluginRequestParams, &RequestParamsPluginConfig{})
+}
+
+// MergeRequestParamsConfig layers over field-by-field onto base, matching how
+// decision plugins layer over recipe and global plugins.
+func MergeRequestParamsConfig(base, over *RequestParamsPluginConfig) *RequestParamsPluginConfig {
+	if over == nil {
+		return base.Clone()
+	}
+	if base == nil {
+		return over.Clone()
+	}
+	merged := base.Clone()
+	if over.DefaultMaxTokens != nil {
+		v := *over.DefaultMaxTokens
+		merged.DefaultMaxTokens = &v
+	}
+	if over.BlockedParams != nil {
+		merged.BlockedParams = append([]string(nil), over.BlockedParams...)
+	}
+	if over.MaxTokensLimit != nil {
+		v := *over.MaxTokensLimit
+		merged.MaxTokensLimit = &v
+	}
+	if over.MaxN != nil {
+		v := *over.MaxN
+		merged.MaxN = &v
+	}
+	if over.Temperature != nil {
+		v := *over.Temperature
+		merged.Temperature = &v
+	}
+	if over.TopP != nil {
+		v := *over.TopP
+		merged.TopP = &v
+	}
+	if over.TopK != nil {
+		v := *over.TopK
+		merged.TopK = &v
+	}
+	if over.MinP != nil {
+		v := *over.MinP
+		merged.MinP = &v
+	}
+	if over.RepetitionPenalty != nil {
+		v := *over.RepetitionPenalty
+		merged.RepetitionPenalty = &v
+	}
+	if over.FrequencyPenalty != nil {
+		v := *over.FrequencyPenalty
+		merged.FrequencyPenalty = &v
+	}
+	if over.PresencePenalty != nil {
+		v := *over.PresencePenalty
+		merged.PresencePenalty = &v
+	}
+	return merged
+}
+
+// Clone returns a deep copy of RequestParamsPluginConfig.
+func (c *RequestParamsPluginConfig) Clone() *RequestParamsPluginConfig {
+	if c == nil {
+		return nil
+	}
+	copyCfg := *c
+	if c.DefaultMaxTokens != nil {
+		v := *c.DefaultMaxTokens
+		copyCfg.DefaultMaxTokens = &v
+	}
+	if c.BlockedParams != nil {
+		copyCfg.BlockedParams = append([]string(nil), c.BlockedParams...)
+	}
+	if c.MaxTokensLimit != nil {
+		v := *c.MaxTokensLimit
+		copyCfg.MaxTokensLimit = &v
+	}
+	if c.MaxN != nil {
+		v := *c.MaxN
+		copyCfg.MaxN = &v
+	}
+	if c.Temperature != nil {
+		v := *c.Temperature
+		copyCfg.Temperature = &v
+	}
+	if c.TopP != nil {
+		v := *c.TopP
+		copyCfg.TopP = &v
+	}
+	if c.TopK != nil {
+		v := *c.TopK
+		copyCfg.TopK = &v
+	}
+	if c.MinP != nil {
+		v := *c.MinP
+		copyCfg.MinP = &v
+	}
+	if c.RepetitionPenalty != nil {
+		v := *c.RepetitionPenalty
+		copyCfg.RepetitionPenalty = &v
+	}
+	if c.FrequencyPenalty != nil {
+		v := *c.FrequencyPenalty
+		copyCfg.FrequencyPenalty = &v
+	}
+	if c.PresencePenalty != nil {
+		v := *c.PresencePenalty
+		copyCfg.PresencePenalty = &v
+	}
+	return &copyCfg
 }
 
 func decodeDecisionPlugin[T any](d *Decision, pluginType string, result *T) *T {

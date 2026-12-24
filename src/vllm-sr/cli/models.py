@@ -1223,30 +1223,6 @@ class FastResponsePluginConfig(BaseModel):
         return self
 
 
-class RequestParamsPluginConfig(BaseModel):
-    """Configuration for request_params plugin."""
-
-    blocked_params: Optional[List[str]] = None
-    default_max_tokens: Optional[
-        Annotated[int, Field(ge=1, strict=True)]
-        | Literal["auto"]
-        | EnvironmentReference
-    ] = None
-    max_tokens_limit: Optional[int] = Field(default=None, ge=1)
-    max_n: Optional[int] = Field(default=None, ge=1)
-
-    @field_validator("blocked_params")
-    @classmethod
-    def keep_stream(cls, names: Optional[List[str]]) -> Optional[List[str]]:
-        # Mirrors the Router's ValidateRequestParamsPluginConfig.
-        if any(name.strip() == "stream" for name in names or []):
-            raise ValueError(
-                "blocked_params cannot include stream: the Router streams "
-                "the answer when the client asks for a stream"
-            )
-        return names
-
-
 ResponseGuardAction = Literal["block", "annotate", "none"]
 
 
@@ -2372,6 +2348,15 @@ class CandidateIteration(BaseModel):
 
     models: List[ModelRef] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def reject_model_request_params(self):
+        for model_ref in self.models:
+            if model_ref.request_params is not None:
+                raise ValueError(
+                    "candidateIterations.models entries cannot declare request_params"
+                )
+        return self
+
 
 class Decision(BaseModel):
     """Routing decision configuration."""
@@ -2413,11 +2398,19 @@ class Decision(BaseModel):
             isinstance(escalate, dict)
             and algorithm.get("type") == "escalate"
             and escalate.get("stages")
-            and (data.get("candidateIterations") or data.get("retention"))
         ):
-            raise ValueError(
-                "candidateIterations and retention are unsupported for native execution"
-            )
+            if data.get("candidateIterations") or data.get("retention"):
+                raise ValueError(
+                    "candidateIterations and retention are unsupported for native execution"
+                )
+            model_refs = data.get("modelRefs")
+            if isinstance(model_refs, list) and any(
+                isinstance(ref, dict) and ref.get("request_params") is not None
+                for ref in model_refs
+            ):
+                raise ValueError(
+                    "modelRefs.request_params is unsupported for native execution"
+                )
         return data
 
     @model_validator(mode="after")

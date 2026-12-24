@@ -258,6 +258,9 @@ type ModelRef struct {
 	// first is its primary and the others its failover.
 	Rung                  int `yaml:"rung,omitempty" json:"rung,omitempty" jsonschema:"minimum=0"`
 	ModelReasoningControl `yaml:",inline"`
+	// RequestParams overrides the decision's request_params plugin field-by-field
+	// when this candidate is selected, admitted, or used for fallback.
+	RequestParams *RequestParamsPluginConfig `yaml:"request_params,omitempty" json:"request_params,omitempty"`
 }
 
 // RuleNode is a recursive boolean expression tree over signal references.

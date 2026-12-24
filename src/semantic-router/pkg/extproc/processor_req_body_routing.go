@@ -287,7 +287,7 @@ func (r *OpenAIRouter) prepareProviderRequest(
 		return false, err
 	}
 	changed = decisionChanged || changed
-	paramsChanged, err := r.applyDispatchRequestParams(request, ctx)
+	paramsChanged, err := r.applyDispatchRequestParamsForModel(request, dispatch.logicalModel, ctx)
 	return paramsChanged || changed, err
 }
 
@@ -336,18 +336,61 @@ func (r *OpenAIRouter) applyDispatchRequestParams(
 	request *llmprotocol.Request,
 	ctx *RequestContext,
 ) (bool, error) {
+	return r.applyDispatchRequestParamsForRef(request, nil, "", ctx)
+}
+
+func (r *OpenAIRouter) applyDispatchRequestParamsForModel(
+	request *llmprotocol.Request,
+	model string,
+	ctx *RequestContext,
+) (bool, error) {
+	var ref *config.ModelRef
+	if ctx != nil {
+		ref = ctx.candidateModelRef(model)
+	}
+	return r.applyDispatchRequestParamsForRef(request, ref, model, ctx)
+}
+
+func (r *OpenAIRouter) applyDispatchRequestParamsForRef(
+	request *llmprotocol.Request,
+	ref *config.ModelRef,
+	model string,
+	ctx *RequestContext,
+) (bool, error) {
 	decisionName := ""
-	if ctx.VSRSelectedDecision != nil {
+	if ctx != nil && ctx.VSRSelectedDecision != nil {
 		decisionName = ctx.VSRSelectedDecision.Name
 	}
+	if ref == nil && ctx != nil {
+		ref = ctx.candidateModelRef(model)
+	}
+	policy := r.dispatchRequestParamsForRef(ctx, ref)
+	if ctx != nil && !ctx.LooperRequest && ctx.callerRequestParams == nil {
+		ctx.callerRequestParams = captureCallerRequestParamsState(request, policy)
+	}
+	if ctx != nil && !ctx.LooperRequest && !ctx.contextPreview {
+		ctx.appliedRequestParams = policy
+	}
+	var recipeName config.RecipeName
+	if ctx != nil {
+		recipeName = ctx.Routing.RecipeName()
+	}
 	return r.applySemanticRequestParams(
-		r.dispatchRequestParams(ctx), request,
-		config.RoutingDecisionKey(ctx.Routing.RecipeName(), decisionName),
+		policy, request,
+		config.RoutingDecisionKey(recipeName, decisionName),
 	)
 }
 
-func (r *OpenAIRouter) dispatchRequestParams(ctx *RequestContext) *config.RequestParamsPluginConfig {
-	return config.RequestParamsPluginOf(requestPlugins(r.Config, ctx))
+func (r *OpenAIRouter) dispatchRequestParamsForRef(
+	ctx *RequestContext,
+	ref *config.ModelRef,
+) *config.RequestParamsPluginConfig {
+	base := config.RequestParamsPluginOf(requestPlugins(r.Config, ctx))
+	var over *config.RequestParamsPluginConfig
+	if ref != nil {
+		over = ref.RequestParams
+	}
+	return config.MergeRequestParamsConfig(base, over)
 }
 
 func wireFormatForModel(apiFormat string) (llmprotocol.WireFormat, error) {

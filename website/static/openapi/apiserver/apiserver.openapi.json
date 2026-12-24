@@ -23081,6 +23081,70 @@
                                           "Weight": {
                                             "type": "number"
                                           },
+                                          "request_params": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "blocked_params": {
+                                                "nullable": true,
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "default_max_tokens": {
+                                                "oneOf": [
+                                                  {
+                                                    "minimum": 1,
+                                                    "type": "integer"
+                                                  },
+                                                  {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "auto"
+                                                    ]
+                                                  }
+                                                ],
+                                                "nullable": true
+                                              },
+                                              "frequency_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "max_n": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "max_tokens_limit": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "min_p": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "presence_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "repetition_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "temperature": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "top_k": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "top_p": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              }
+                                            }
+                                          },
                                           "rung": {
                                             "type": "integer"
                                           }
@@ -23128,6 +23192,70 @@
                                                 },
                                                 "Weight": {
                                                   "type": "number"
+                                                },
+                                                "request_params": {
+                                                  "nullable": true,
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "blocked_params": {
+                                                      "nullable": true,
+                                                      "type": "array",
+                                                      "items": {
+                                                        "type": "string"
+                                                      }
+                                                    },
+                                                    "default_max_tokens": {
+                                                      "oneOf": [
+                                                        {
+                                                          "minimum": 1,
+                                                          "type": "integer"
+                                                        },
+                                                        {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "auto"
+                                                          ]
+                                                        }
+                                                      ],
+                                                      "nullable": true
+                                                    },
+                                                    "frequency_penalty": {
+                                                      "nullable": true,
+                                                      "type": "number"
+                                                    },
+                                                    "max_n": {
+                                                      "nullable": true,
+                                                      "type": "integer"
+                                                    },
+                                                    "max_tokens_limit": {
+                                                      "nullable": true,
+                                                      "type": "integer"
+                                                    },
+                                                    "min_p": {
+                                                      "nullable": true,
+                                                      "type": "number"
+                                                    },
+                                                    "presence_penalty": {
+                                                      "nullable": true,
+                                                      "type": "number"
+                                                    },
+                                                    "repetition_penalty": {
+                                                      "nullable": true,
+                                                      "type": "number"
+                                                    },
+                                                    "temperature": {
+                                                      "nullable": true,
+                                                      "type": "number"
+                                                    },
+                                                    "top_k": {
+                                                      "nullable": true,
+                                                      "type": "integer"
+                                                    },
+                                                    "top_p": {
+                                                      "nullable": true,
+                                                      "type": "number"
+                                                    }
+                                                  }
                                                 },
                                                 "rung": {
                                                   "type": "integer"
@@ -23216,6 +23344,70 @@
                                           "Weight": {
                                             "type": "number"
                                           },
+                                          "request_params": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "blocked_params": {
+                                                "nullable": true,
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "default_max_tokens": {
+                                                "oneOf": [
+                                                  {
+                                                    "minimum": 1,
+                                                    "type": "integer"
+                                                  },
+                                                  {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "auto"
+                                                    ]
+                                                  }
+                                                ],
+                                                "nullable": true
+                                              },
+                                              "frequency_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "max_n": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "max_tokens_limit": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "min_p": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "presence_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "repetition_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "temperature": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "top_k": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "top_p": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              }
+                                            }
+                                          },
                                           "rung": {
                                             "type": "integer"
                                           }
@@ -23270,6 +23462,70 @@
                                         },
                                         "Weight": {
                                           "type": "number"
+                                        },
+                                        "request_params": {
+                                          "nullable": true,
+                                          "type": "object",
+                                          "properties": {
+                                            "blocked_params": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "default_max_tokens": {
+                                              "oneOf": [
+                                                {
+                                                  "minimum": 1,
+                                                  "type": "integer"
+                                                },
+                                                {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "auto"
+                                                  ]
+                                                }
+                                              ],
+                                              "nullable": true
+                                            },
+                                            "frequency_penalty": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "max_n": {
+                                              "nullable": true,
+                                              "type": "integer"
+                                            },
+                                            "max_tokens_limit": {
+                                              "nullable": true,
+                                              "type": "integer"
+                                            },
+                                            "min_p": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "presence_penalty": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "repetition_penalty": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "temperature": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "top_k": {
+                                              "nullable": true,
+                                              "type": "integer"
+                                            },
+                                            "top_p": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            }
+                                          }
                                         },
                                         "rung": {
                                           "type": "integer"
@@ -23328,6 +23584,70 @@
                                                   },
                                                   "Weight": {
                                                     "type": "number"
+                                                  },
+                                                  "request_params": {
+                                                    "nullable": true,
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "blocked_params": {
+                                                        "nullable": true,
+                                                        "type": "array",
+                                                        "items": {
+                                                          "type": "string"
+                                                        }
+                                                      },
+                                                      "default_max_tokens": {
+                                                        "oneOf": [
+                                                          {
+                                                            "minimum": 1,
+                                                            "type": "integer"
+                                                          },
+                                                          {
+                                                            "type": "string",
+                                                            "enum": [
+                                                              "auto"
+                                                            ]
+                                                          }
+                                                        ],
+                                                        "nullable": true
+                                                      },
+                                                      "frequency_penalty": {
+                                                        "nullable": true,
+                                                        "type": "number"
+                                                      },
+                                                      "max_n": {
+                                                        "nullable": true,
+                                                        "type": "integer"
+                                                      },
+                                                      "max_tokens_limit": {
+                                                        "nullable": true,
+                                                        "type": "integer"
+                                                      },
+                                                      "min_p": {
+                                                        "nullable": true,
+                                                        "type": "number"
+                                                      },
+                                                      "presence_penalty": {
+                                                        "nullable": true,
+                                                        "type": "number"
+                                                      },
+                                                      "repetition_penalty": {
+                                                        "nullable": true,
+                                                        "type": "number"
+                                                      },
+                                                      "temperature": {
+                                                        "nullable": true,
+                                                        "type": "number"
+                                                      },
+                                                      "top_k": {
+                                                        "nullable": true,
+                                                        "type": "integer"
+                                                      },
+                                                      "top_p": {
+                                                        "nullable": true,
+                                                        "type": "number"
+                                                      }
+                                                    }
                                                   },
                                                   "rung": {
                                                     "type": "integer"
@@ -31832,6 +32152,70 @@
                                     "Weight": {
                                       "type": "number"
                                     },
+                                    "request_params": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "blocked_params": {
+                                          "nullable": true,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "default_max_tokens": {
+                                          "oneOf": [
+                                            {
+                                              "minimum": 1,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "auto"
+                                              ]
+                                            }
+                                          ],
+                                          "nullable": true
+                                        },
+                                        "frequency_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "max_n": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "max_tokens_limit": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "min_p": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "presence_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "repetition_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "temperature": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "top_k": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "top_p": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        }
+                                      }
+                                    },
                                     "rung": {
                                       "type": "integer"
                                     }
@@ -31879,6 +32263,70 @@
                                           },
                                           "Weight": {
                                             "type": "number"
+                                          },
+                                          "request_params": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "blocked_params": {
+                                                "nullable": true,
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "default_max_tokens": {
+                                                "oneOf": [
+                                                  {
+                                                    "minimum": 1,
+                                                    "type": "integer"
+                                                  },
+                                                  {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "auto"
+                                                    ]
+                                                  }
+                                                ],
+                                                "nullable": true
+                                              },
+                                              "frequency_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "max_n": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "max_tokens_limit": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "min_p": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "presence_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "repetition_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "temperature": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "top_k": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "top_p": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              }
+                                            }
                                           },
                                           "rung": {
                                             "type": "integer"
@@ -31967,6 +32415,70 @@
                                     "Weight": {
                                       "type": "number"
                                     },
+                                    "request_params": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "blocked_params": {
+                                          "nullable": true,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "default_max_tokens": {
+                                          "oneOf": [
+                                            {
+                                              "minimum": 1,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "auto"
+                                              ]
+                                            }
+                                          ],
+                                          "nullable": true
+                                        },
+                                        "frequency_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "max_n": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "max_tokens_limit": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "min_p": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "presence_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "repetition_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "temperature": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "top_k": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "top_p": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        }
+                                      }
+                                    },
                                     "rung": {
                                       "type": "integer"
                                     }
@@ -32021,6 +32533,70 @@
                                   },
                                   "Weight": {
                                     "type": "number"
+                                  },
+                                  "request_params": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "blocked_params": {
+                                        "nullable": true,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "default_max_tokens": {
+                                        "oneOf": [
+                                          {
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "auto"
+                                            ]
+                                          }
+                                        ],
+                                        "nullable": true
+                                      },
+                                      "frequency_penalty": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "max_n": {
+                                        "nullable": true,
+                                        "type": "integer"
+                                      },
+                                      "max_tokens_limit": {
+                                        "nullable": true,
+                                        "type": "integer"
+                                      },
+                                      "min_p": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "presence_penalty": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "repetition_penalty": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "temperature": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "top_k": {
+                                        "nullable": true,
+                                        "type": "integer"
+                                      },
+                                      "top_p": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      }
+                                    }
                                   },
                                   "rung": {
                                     "type": "integer"
@@ -32079,6 +32655,70 @@
                                             },
                                             "Weight": {
                                               "type": "number"
+                                            },
+                                            "request_params": {
+                                              "nullable": true,
+                                              "type": "object",
+                                              "properties": {
+                                                "blocked_params": {
+                                                  "nullable": true,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "default_max_tokens": {
+                                                  "oneOf": [
+                                                    {
+                                                      "minimum": 1,
+                                                      "type": "integer"
+                                                    },
+                                                    {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "auto"
+                                                      ]
+                                                    }
+                                                  ],
+                                                  "nullable": true
+                                                },
+                                                "frequency_penalty": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "max_n": {
+                                                  "nullable": true,
+                                                  "type": "integer"
+                                                },
+                                                "max_tokens_limit": {
+                                                  "nullable": true,
+                                                  "type": "integer"
+                                                },
+                                                "min_p": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "presence_penalty": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "repetition_penalty": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "temperature": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "top_k": {
+                                                  "nullable": true,
+                                                  "type": "integer"
+                                                },
+                                                "top_p": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                }
+                                              }
                                             },
                                             "rung": {
                                               "type": "integer"
@@ -39235,6 +39875,13 @@
                         },
                         "defaulted_output_tokens": {
                           "type": "boolean"
+                        },
+                        "defaulted_params": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -39541,6 +40188,10 @@
                         ],
                         "nullable": true
                       },
+                      "frequency_penalty": {
+                        "nullable": true,
+                        "type": "number"
+                      },
                       "max_n": {
                         "nullable": true,
                         "type": "integer"
@@ -39548,6 +40199,30 @@
                       "max_tokens_limit": {
                         "nullable": true,
                         "type": "integer"
+                      },
+                      "min_p": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "presence_penalty": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "repetition_penalty": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "temperature": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "top_k": {
+                        "nullable": true,
+                        "type": "integer"
+                      },
+                      "top_p": {
+                        "nullable": true,
+                        "type": "number"
                       }
                     },
                     "additionalProperties": false
@@ -40278,6 +40953,13 @@
                         },
                         "defaulted_output_tokens": {
                           "type": "boolean"
+                        },
+                        "defaulted_params": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -43017,6 +43699,70 @@
                                 "Weight": {
                                   "type": "number"
                                 },
+                                "request_params": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "blocked_params": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "default_max_tokens": {
+                                      "oneOf": [
+                                        {
+                                          "minimum": 1,
+                                          "type": "integer"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "auto"
+                                          ]
+                                        }
+                                      ],
+                                      "nullable": true
+                                    },
+                                    "frequency_penalty": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "max_n": {
+                                      "nullable": true,
+                                      "type": "integer"
+                                    },
+                                    "max_tokens_limit": {
+                                      "nullable": true,
+                                      "type": "integer"
+                                    },
+                                    "min_p": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "presence_penalty": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "repetition_penalty": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "temperature": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "top_k": {
+                                      "nullable": true,
+                                      "type": "integer"
+                                    },
+                                    "top_p": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    }
+                                  }
+                                },
                                 "rung": {
                                   "type": "integer"
                                 }
@@ -43064,6 +43810,70 @@
                                       },
                                       "Weight": {
                                         "type": "number"
+                                      },
+                                      "request_params": {
+                                        "nullable": true,
+                                        "type": "object",
+                                        "properties": {
+                                          "blocked_params": {
+                                            "nullable": true,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "default_max_tokens": {
+                                            "oneOf": [
+                                              {
+                                                "minimum": 1,
+                                                "type": "integer"
+                                              },
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "auto"
+                                                ]
+                                              }
+                                            ],
+                                            "nullable": true
+                                          },
+                                          "frequency_penalty": {
+                                            "nullable": true,
+                                            "type": "number"
+                                          },
+                                          "max_n": {
+                                            "nullable": true,
+                                            "type": "integer"
+                                          },
+                                          "max_tokens_limit": {
+                                            "nullable": true,
+                                            "type": "integer"
+                                          },
+                                          "min_p": {
+                                            "nullable": true,
+                                            "type": "number"
+                                          },
+                                          "presence_penalty": {
+                                            "nullable": true,
+                                            "type": "number"
+                                          },
+                                          "repetition_penalty": {
+                                            "nullable": true,
+                                            "type": "number"
+                                          },
+                                          "temperature": {
+                                            "nullable": true,
+                                            "type": "number"
+                                          },
+                                          "top_k": {
+                                            "nullable": true,
+                                            "type": "integer"
+                                          },
+                                          "top_p": {
+                                            "nullable": true,
+                                            "type": "number"
+                                          }
+                                        }
                                       },
                                       "rung": {
                                         "type": "integer"
@@ -43152,6 +43962,70 @@
                                 "Weight": {
                                   "type": "number"
                                 },
+                                "request_params": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "blocked_params": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "default_max_tokens": {
+                                      "oneOf": [
+                                        {
+                                          "minimum": 1,
+                                          "type": "integer"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "auto"
+                                          ]
+                                        }
+                                      ],
+                                      "nullable": true
+                                    },
+                                    "frequency_penalty": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "max_n": {
+                                      "nullable": true,
+                                      "type": "integer"
+                                    },
+                                    "max_tokens_limit": {
+                                      "nullable": true,
+                                      "type": "integer"
+                                    },
+                                    "min_p": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "presence_penalty": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "repetition_penalty": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "temperature": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    },
+                                    "top_k": {
+                                      "nullable": true,
+                                      "type": "integer"
+                                    },
+                                    "top_p": {
+                                      "nullable": true,
+                                      "type": "number"
+                                    }
+                                  }
+                                },
                                 "rung": {
                                   "type": "integer"
                                 }
@@ -43206,6 +44080,70 @@
                               },
                               "Weight": {
                                 "type": "number"
+                              },
+                              "request_params": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "blocked_params": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "default_max_tokens": {
+                                    "oneOf": [
+                                      {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "auto"
+                                        ]
+                                      }
+                                    ],
+                                    "nullable": true
+                                  },
+                                  "frequency_penalty": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  },
+                                  "max_n": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  },
+                                  "max_tokens_limit": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  },
+                                  "min_p": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  },
+                                  "presence_penalty": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  },
+                                  "repetition_penalty": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  },
+                                  "temperature": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  },
+                                  "top_k": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  },
+                                  "top_p": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  }
+                                }
                               },
                               "rung": {
                                 "type": "integer"
@@ -43264,6 +44202,70 @@
                                         },
                                         "Weight": {
                                           "type": "number"
+                                        },
+                                        "request_params": {
+                                          "nullable": true,
+                                          "type": "object",
+                                          "properties": {
+                                            "blocked_params": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "default_max_tokens": {
+                                              "oneOf": [
+                                                {
+                                                  "minimum": 1,
+                                                  "type": "integer"
+                                                },
+                                                {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "auto"
+                                                  ]
+                                                }
+                                              ],
+                                              "nullable": true
+                                            },
+                                            "frequency_penalty": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "max_n": {
+                                              "nullable": true,
+                                              "type": "integer"
+                                            },
+                                            "max_tokens_limit": {
+                                              "nullable": true,
+                                              "type": "integer"
+                                            },
+                                            "min_p": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "presence_penalty": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "repetition_penalty": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "temperature": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            },
+                                            "top_k": {
+                                              "nullable": true,
+                                              "type": "integer"
+                                            },
+                                            "top_p": {
+                                              "nullable": true,
+                                              "type": "number"
+                                            }
+                                          }
                                         },
                                         "rung": {
                                           "type": "integer"
@@ -44829,6 +45831,70 @@
                                     "Weight": {
                                       "type": "number"
                                     },
+                                    "request_params": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "blocked_params": {
+                                          "nullable": true,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "default_max_tokens": {
+                                          "oneOf": [
+                                            {
+                                              "minimum": 1,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "auto"
+                                              ]
+                                            }
+                                          ],
+                                          "nullable": true
+                                        },
+                                        "frequency_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "max_n": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "max_tokens_limit": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "min_p": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "presence_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "repetition_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "temperature": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "top_k": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "top_p": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        }
+                                      }
+                                    },
                                     "rung": {
                                       "type": "integer"
                                     }
@@ -44876,6 +45942,70 @@
                                           },
                                           "Weight": {
                                             "type": "number"
+                                          },
+                                          "request_params": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "blocked_params": {
+                                                "nullable": true,
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "default_max_tokens": {
+                                                "oneOf": [
+                                                  {
+                                                    "minimum": 1,
+                                                    "type": "integer"
+                                                  },
+                                                  {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "auto"
+                                                    ]
+                                                  }
+                                                ],
+                                                "nullable": true
+                                              },
+                                              "frequency_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "max_n": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "max_tokens_limit": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "min_p": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "presence_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "repetition_penalty": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "temperature": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              },
+                                              "top_k": {
+                                                "nullable": true,
+                                                "type": "integer"
+                                              },
+                                              "top_p": {
+                                                "nullable": true,
+                                                "type": "number"
+                                              }
+                                            }
                                           },
                                           "rung": {
                                             "type": "integer"
@@ -44964,6 +46094,70 @@
                                     "Weight": {
                                       "type": "number"
                                     },
+                                    "request_params": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "blocked_params": {
+                                          "nullable": true,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "default_max_tokens": {
+                                          "oneOf": [
+                                            {
+                                              "minimum": 1,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "auto"
+                                              ]
+                                            }
+                                          ],
+                                          "nullable": true
+                                        },
+                                        "frequency_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "max_n": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "max_tokens_limit": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "min_p": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "presence_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "repetition_penalty": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "temperature": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "top_k": {
+                                          "nullable": true,
+                                          "type": "integer"
+                                        },
+                                        "top_p": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        }
+                                      }
+                                    },
                                     "rung": {
                                       "type": "integer"
                                     }
@@ -45018,6 +46212,70 @@
                                   },
                                   "Weight": {
                                     "type": "number"
+                                  },
+                                  "request_params": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "blocked_params": {
+                                        "nullable": true,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "default_max_tokens": {
+                                        "oneOf": [
+                                          {
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "auto"
+                                            ]
+                                          }
+                                        ],
+                                        "nullable": true
+                                      },
+                                      "frequency_penalty": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "max_n": {
+                                        "nullable": true,
+                                        "type": "integer"
+                                      },
+                                      "max_tokens_limit": {
+                                        "nullable": true,
+                                        "type": "integer"
+                                      },
+                                      "min_p": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "presence_penalty": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "repetition_penalty": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "temperature": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      },
+                                      "top_k": {
+                                        "nullable": true,
+                                        "type": "integer"
+                                      },
+                                      "top_p": {
+                                        "nullable": true,
+                                        "type": "number"
+                                      }
+                                    }
                                   },
                                   "rung": {
                                     "type": "integer"
@@ -45076,6 +46334,70 @@
                                             },
                                             "Weight": {
                                               "type": "number"
+                                            },
+                                            "request_params": {
+                                              "nullable": true,
+                                              "type": "object",
+                                              "properties": {
+                                                "blocked_params": {
+                                                  "nullable": true,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "default_max_tokens": {
+                                                  "oneOf": [
+                                                    {
+                                                      "minimum": 1,
+                                                      "type": "integer"
+                                                    },
+                                                    {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "auto"
+                                                      ]
+                                                    }
+                                                  ],
+                                                  "nullable": true
+                                                },
+                                                "frequency_penalty": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "max_n": {
+                                                  "nullable": true,
+                                                  "type": "integer"
+                                                },
+                                                "max_tokens_limit": {
+                                                  "nullable": true,
+                                                  "type": "integer"
+                                                },
+                                                "min_p": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "presence_penalty": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "repetition_penalty": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "temperature": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                },
+                                                "top_k": {
+                                                  "nullable": true,
+                                                  "type": "integer"
+                                                },
+                                                "top_p": {
+                                                  "nullable": true,
+                                                  "type": "number"
+                                                }
+                                              }
                                             },
                                             "rung": {
                                               "type": "integer"

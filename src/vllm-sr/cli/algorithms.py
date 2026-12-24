@@ -1,9 +1,10 @@
 """Algorithm configuration models for multi-model orchestration."""
 
 import math
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -14,10 +15,59 @@ from pydantic import (
 
 from cli.config_algorithm_forms import REMOVED_ALGORITHM_TYPES
 from cli.config_schema import routing_surface_catalog, surface_types
+from cli.context_bands import references_environment
 
 from .config_contract import QuorumFailurePolicy
 from .models_native import AlgorithmBudget, EscalateAlgorithm, RuntimeMetrics
 from .models_systemone import MAX_SYSTEMONE_TIMEOUT_MS, SystemOneSelectionConfig
+
+
+def _model_ref_env_reference(value: str) -> str:
+    if not references_environment(value):
+        raise ValueError("must reference the environment")
+    return value
+
+
+_ModelRefEnvironmentReference = Annotated[str, AfterValidator(_model_ref_env_reference)]
+
+
+class RequestParamsPluginConfig(BaseModel):
+    """Configuration for request_params plugin and per-ModelRef overrides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    blocked_params: list[str] | None = None
+    default_max_tokens: (
+        Annotated[int, Field(ge=1, strict=True)]
+        | Literal["auto"]
+        | _ModelRefEnvironmentReference
+        | None
+    ) = None
+    max_tokens_limit: int | None = Field(default=None, ge=1)
+    max_n: int | None = Field(default=None, ge=1)
+    temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
+    top_p: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    top_k: int | None = Field(default=None, ge=-1)
+    min_p: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    repetition_penalty: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    frequency_penalty: float | None = Field(
+        default=None, ge=-2, le=2, allow_inf_nan=False
+    )
+    presence_penalty: float | None = Field(
+        default=None, ge=-2, le=2, allow_inf_nan=False
+    )
+
+    @field_validator("blocked_params")
+    @classmethod
+    def keep_stream(cls, names: list[str] | None) -> list[str] | None:
+        # Mirrors the Router's ValidateRequestParamsPluginConfig.
+        if any(name.strip() == "stream" for name in names or []):
+            raise ValueError(
+                "blocked_params cannot include stream: the Router streams "
+                "the answer when the client asks for a stream"
+            )
+        return names
+
 
 SUPPORTED_ALGORITHM_TYPES = frozenset(surface_types("algorithms"))
 
@@ -60,6 +110,7 @@ class ModelRef(BaseModel):
     weight: float | None = None
     # The model's place on the decision's ladder, which retention.move moves along.
     rung: int | None = Field(default=None, ge=0)
+    request_params: RequestParamsPluginConfig | None = None
 
 
 class RatingsAlgorithmConfig(BaseModel):
