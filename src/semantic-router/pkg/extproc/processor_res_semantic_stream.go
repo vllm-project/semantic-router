@@ -831,16 +831,16 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	// The buffered path records the response's model; the stream reconstructs
 	// the same answer, so the span names the model it observed too. A stream
 	// that never initialised (unsupported source format) still settles here.
-	responseModel, reported := "", llmprotocol.ReportedIdentity{}
+	responseModel := ""
 	if state := ctx.SemanticStreamState; state != nil {
-		responseModel, reported = state.model, state.reported
-	}
-	if responseErr == nil {
-		// A second call that answered in place of the stream names itself.
-		reported = semanticResponse.Reported
+		responseModel = state.model
 	}
 	observeUpstreamResponse(ctx, responseModel, usage)
-	r.recordReplayUpstream(ctx, reported)
+	if responseErr == nil {
+		// Only an answer names who answered: the stream's, or the second
+		// call's that replaced it.
+		r.recordReplayUpstream(ctx, semanticResponse.Reported)
+	}
 	r.reportSemanticStreamingUsage(ctx, completionLatency, usage)
 	if ctx.LooperStreamingActive {
 		if !usage.invalid {

@@ -265,3 +265,17 @@ func TestReplayNamesTheBackendThatAnsweredALooperHop(t *testing.T) {
 	require.Equal(t, client.RequestID, record.ParentRequestID)
 	require.JSONEq(t, `{"backend":"local-qwen_ollama","provider":"ollama","model":"qwen3:8b","reported":{"model":"qwen3:8b"}}`, upstream)
 }
+
+// A stream that fails part way is no answer, so its record names no upstream,
+// even though the gateway named its provider before failing.
+func TestReplayNamesNoUpstreamForAStreamThatFails(t *testing.T) {
+	router, ctx, recorder := replayUpstreamCall(t, "routed-nano", true)
+	failing := []byte("data: {\"id\":\"gen-openrouter-1\",\"object\":\"chat.completion.chunk\",\"created\":100,\"model\":\"openai/gpt-4.1-nano\",\"provider\":\"OpenAI\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n" +
+		"data: {\"error\":{\"message\":\"Provider returned error\",\"code\":502}}\n\n")
+	router.handleSemanticStreamingResponseBody(failing, true, ctx)
+	require.NotNil(t, ctx.SemanticStreamState)
+	require.NotNil(t, ctx.SemanticStreamState.failed, "the stream did not fail")
+	record, ok := recorder.GetRecord(ctx.RouterReplayID)
+	require.True(t, ok)
+	require.Nil(t, record.RouteDiagnostics, "a failed stream named an upstream")
+}
