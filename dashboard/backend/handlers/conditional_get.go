@@ -14,8 +14,11 @@ func payloadETag(body []byte) string {
 }
 
 // etagMatches reports whether an If-None-Match header names etag, or any
-// representation.
+// representation. If-None-Match uses the weak comparison (RFC 9110 13.1.2),
+// so a W/ prefix on either tag is ignored: the Dashboard's gzip layer weakens
+// the tags it compresses, and a browser revalidates with the weak form.
 func etagMatches(ifNoneMatch, etag string) bool {
+	etag = strings.TrimPrefix(etag, "W/")
 	for _, candidate := range strings.Split(ifNoneMatch, ",") {
 		candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/")
 		if candidate == "*" || candidate == etag {

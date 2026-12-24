@@ -131,3 +131,45 @@ func TestConfigSchemaHandlerFallsBackWhenRuntimeIsUnavailable(t *testing.T) {
 }
 
 var _ routerauth.CredentialProvider = configSchemaCredentialProvider{}
+
+// The Dashboard's gzip layer turns a schema view's strong tag into W/"...", and
+// the browser revalidates with that weak form; If-None-Match compares weakly.
+func TestConfigSchemaHandlerRevalidatesWeakTags(t *testing.T) {
+	handler := ConfigSchemaHandler("", nil)
+	first := httptest.NewRecorder()
+	handler(first, httptest.NewRequest(http.MethodGet, "/api/router/config/schema", nil))
+	etag := first.Header().Get("ETag")
+	if first.Code != http.StatusOK || etag == "" {
+		t.Fatalf("status=%d etag=%q", first.Code, etag)
+	}
+
+	for _, ifNoneMatch := range []string{"W/" + etag, `"other", W/` + etag} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/router/config/schema", nil)
+		request.Header.Set("If-None-Match", ifNoneMatch)
+		handler(response, request)
+		if response.Code != http.StatusNotModified || response.Body.Len() != 0 {
+			t.Fatalf("If-None-Match %s: status=%d, want 304", ifNoneMatch, response.Code)
+		}
+	}
+
+	for _, tc := range []struct{ runtimeTag, ifNoneMatch string }{
+		{`"runtime"`, `W/"runtime"`},
+		{`W/"runtime"`, `W/"runtime"`},
+		{`W/"runtime"`, `"runtime"`},
+	} {
+		runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("ETag", tc.runtimeTag)
+			_, _ = w.Write([]byte(`{"source":"router"}`))
+		}))
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/router/config/schema", nil)
+		request.Header.Set("If-None-Match", tc.ifNoneMatch)
+		ConfigSchemaHandler(runtime.URL, nil)(response, request)
+		runtime.Close()
+		if response.Code != http.StatusNotModified {
+			t.Fatalf("runtime tag %s, If-None-Match %s: status=%d, want 304", tc.runtimeTag, tc.ifNoneMatch, response.Code)
+		}
+	}
+}
