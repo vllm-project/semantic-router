@@ -74,6 +74,11 @@ def build_rows(
             ids.append(i)
     if not ids:
         raise ValueError(f"no items in group {group!r}")
+    groups = sorted({str(small[i].get("group")) for i in ids})
+    if len(groups) > 1:
+        raise ValueError(
+            f"items come from several groups {groups}; choose one with --group"
+        )
     if cost == "share":
         costs = dict.fromkeys(ids, (0.0, 1.0))
     elif cost == "tokens":

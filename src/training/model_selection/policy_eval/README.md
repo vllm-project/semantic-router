@@ -103,6 +103,7 @@ its id as the task.
 Each model answers an item once, so within-task AUROC is undefined. Write one
 benchmark per rows file with `--group`, so that every number in the report is
 within one benchmark rather than a score that only tells benchmarks apart.
+Without `--group`, the script stops if the files hold more than one group.
 
 Local models have no price. The default `--cost share` makes the small model
 cost 0 and the large one 1, so the budget per task is the share of items the

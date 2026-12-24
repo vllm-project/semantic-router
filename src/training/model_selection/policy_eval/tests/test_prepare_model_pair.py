@@ -50,6 +50,8 @@ class BuildRowsTest(unittest.TestCase):
             rows[1]["attempts"],
             {"small": {"ok": 0.0, "cost": 0.0}, "large": {"ok": 1.0, "cost": 1.0}},
         )
+        with self.assertRaisesRegex(ValueError, "several groups"):
+            build_rows(small, large)
 
     def test_token_cost_scales_the_large_mean_to_one(self):
         small = outcomes(item("a", 1, tokens=100), item("b", 0, tokens=300))
