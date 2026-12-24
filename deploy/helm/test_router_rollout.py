@@ -62,6 +62,7 @@ def lookup_kubeconfig(
     access_mode: str | list[str] | None = None,
     *,
     claim_name: str = EXTERNAL_CLAIM,
+    claim_annotations: dict | None = None,
     config_map: dict | None = None,
 ) -> Iterator[Path]:
     """Expose discovery and the live objects read by Helm during an upgrade."""
@@ -131,7 +132,11 @@ def lookup_kubeconfig(
                 status, body = HTTPStatus.OK, {
                     "apiVersion": "v1",
                     "kind": "PersistentVolumeClaim",
-                    "metadata": {"name": claim_name, "namespace": "default"},
+                    "metadata": {
+                        "name": claim_name,
+                        "namespace": "default",
+                        "annotations": claim_annotations or {},
+                    },
                     "spec": {
                         "accessModes": (
                             access_mode
@@ -521,14 +526,34 @@ class ModelClaimCustomMountTest(unittest.TestCase):
                 self.assertNotIn(MANAGED_CLAIM, claims)
 
     def test_upgrade_keeps_a_model_claim_an_earlier_release_created(self) -> None:
+        owned = {
+            "meta.helm.sh/release-name": RELEASE,
+            "meta.helm.sh/release-namespace": "default",
+        }
+        cases = {
+            "this release": (MANAGED_CLAIM, owned, [MANAGED_CLAIM]),
+            "no claim": (EXTERNAL_CLAIM, None, []),
+            "managed outside Helm": (MANAGED_CLAIM, None, []),
+            "another release": (
+                MANAGED_CLAIM,
+                {**owned, "meta.helm.sh/release-name": "other"},
+                [],
+            ),
+            "same release name, other namespace": (
+                MANAGED_CLAIM,
+                {**owned, "meta.helm.sh/release-namespace": "other"},
+                [],
+            ),
+        }
         with TemporaryDirectory() as directory:
-            for existing, expected in ((True, [MANAGED_CLAIM]), (False, [])):
+            for case, (claim_name, owner, expected) in cases.items():
                 with (
-                    self.subTest(existing=existing),
+                    self.subTest(case),
                     lookup_kubeconfig(
                         Path(directory),
-                        "ReadWriteOnce" if existing else None,
-                        claim_name=MANAGED_CLAIM if existing else EXTERNAL_CLAIM,
+                        "ReadWriteOnce",
+                        claim_name=claim_name,
+                        claim_annotations=owner,
                     ) as config,
                 ):
                     args = (

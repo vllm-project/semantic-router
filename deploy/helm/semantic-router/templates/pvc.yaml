@@ -2,9 +2,17 @@
 {{- $customModelsMount := eq (include "semantic-router.customModelsMount" .) "true" }}
 {{- /* A mount at /app/models in extraVolumeMounts replaces the claim in the Router
 Deployment, so a fresh install does not create it. Helm prunes a claim that is
-missing from the new manifest, so an upgrade keeps one an earlier release made. */}}
+missing from the new manifest, so an upgrade keeps one this release made earlier.
+A claim with the same name that another release or a user manages is left out, or
+Helm would refuse to take it over. */}}
 {{- if and $managedClaim $customModelsMount }}
-{{- $managedClaim = and .Release.IsUpgrade (lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) (include "semantic-router.pvcName" .)) }}
+{{- $managedClaim = false }}
+{{- if .Release.IsUpgrade }}
+{{- $namespace := include "semantic-router.namespace" . }}
+{{- $claim := lookup "v1" "PersistentVolumeClaim" $namespace (include "semantic-router.pvcName" .) }}
+{{- $owner := dig "metadata" "annotations" dict $claim }}
+{{- $managedClaim = and (eq (get $owner "meta.helm.sh/release-name") .Release.Name) (eq (get $owner "meta.helm.sh/release-namespace") $namespace) }}
+{{- end }}
 {{- end }}
 {{- if $managedClaim }}
 {{- $accessMode := default "ReadWriteOnce" .Values.persistence.accessMode }}
