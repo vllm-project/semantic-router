@@ -28,6 +28,7 @@ adds, output gate and SiLU product in them, the eager ops' bits.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import cache
 from itertools import pairwise
 from typing import Any
 
@@ -64,9 +65,8 @@ def flash(
     log-sum-exp ``[heads, T]``.
 
     A causal mask is aligned at the end of each key segment; a window
-    (``left`` / ``right`` keys, -1 unbounded) at its start, so a window
-    bounds a query's own position only where its queries and keys are the
-    same rows.
+    (``left`` / ``right`` keys, -1 unbounded) at its end or its start, as
+    the build's kernel has it (``windows_align_at_end``).
     """
     assert FLASH is not None
     out, lse, *_ = FLASH(
@@ -74,6 +74,26 @@ def flash(
         window_size_left=left, window_size_right=right,
     )  # fmt: skip
     return out, lse
+
+
+@cache
+def windows_align_at_end(device: torch.device) -> bool:
+    """Whether the flash kernel aligns a window at the end of the keys, read from one query over two keys.
+
+    CUDA's does. ROCm's aligned it at the start before pytorch/pytorch#204115.
+    """
+    q = torch.zeros(1, 1, 128, device=device, dtype=torch.bfloat16)
+    k = q.expand(2, 1, 128).contiguous()
+    v = k.clone()
+    v[1] = 1
+    cu_q = _device([0, 1], device, torch.int32)
+    cu_k = _device([0, 2], device, torch.int32)
+    seen = float(flash(q, k, v, cu_q, cu_k, 1, 2, False, 1.0, 0, 0)[0][0, 0, 0])
+    if seen not in (0.0, 1.0):
+        raise RuntimeError(
+            f"the flash kernel's window of one key read {seen}, not one key"
+        )
+    return seen == 1.0
 
 
 def _device(
@@ -101,9 +121,10 @@ class PackedAttention:
     in one causal call over the same keys. Any other block reads the last
     ``reach`` = min(state tokens, window - 1) keys of its state, then its
     own: its query at offset ``i`` reads exactly the keys
-    ``i - (window - 1 - reach)`` to ``i + reach``, the kernel's window aligned
-    at the start of the keys. Blocks of one ``reach`` share a call (every
-    state at least the window long shares one).
+    ``i - (window - 1 - reach)`` to ``i + reach``, counted from the start of
+    the keys; from their end that is the query's own key and the
+    ``window - 1`` before it (``band``). Blocks of one ``reach`` share a call
+    (every state at least the window long shares one).
     """
 
     def __init__(self, branches: Branches, window: int | None) -> None:
@@ -178,6 +199,13 @@ class PackedAttention:
                 reach,
             ))  # fmt: skip
 
+    def band(self, reach: int, device: torch.device) -> tuple[int, int]:
+        """The kernel's ``left`` / ``right`` for blocks that read ``reach`` keys of their state."""
+        assert self.window is not None
+        if windows_align_at_end(device):
+            return self.window - 1, 0
+        return self.window - 1 - reach, reach
+
     def full(
         self,
         q: torch.Tensor,
@@ -235,7 +263,7 @@ class PackedAttention:
             else:
                 out[rows] = flash(
                     q[rows], k[keys], v[keys], cu_q, cu_k, max_q, max_k, False, scale,
-                    self.window - 1 - reach, reach,
+                    *self.band(reach, q.device),
                 )[0]  # fmt: skip
         return out
 
