@@ -670,7 +670,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	r.updateRouterReplayStatus(ctx, statusCode, isStreaming)
 	r.recordServedFallback(ctx, candidate)
 	ctx.replayUpstream = dispatchUpstream(dispatch)
-	r.recordReplayUpstream(ctx, candidateResponse.Reported)
+	r.recordReplayUpstream(ctx, &candidateResponse)
 
 	// Write the finalized public response to cache only after response policy and wire validation succeed.
 	// Blocked responses (jailbreak/hallucination) or rejected frames are never cached.

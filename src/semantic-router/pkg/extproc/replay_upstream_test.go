@@ -279,3 +279,17 @@ func TestReplayNamesNoUpstreamForAStreamThatFails(t *testing.T) {
 	require.True(t, ok)
 	require.Nil(t, record.RouteDiagnostics, "a failed stream named an upstream")
 }
+
+// A buffered reply that carries a provider error is no answer, so its record
+// names no upstream, just as a stream that fails names none.
+func TestReplayNamesNoUpstreamForAReplyThatCarriesAnError(t *testing.T) {
+	router, ctx, recorder := replayUpstreamCall(t, "routed-nano", false)
+	failed := []byte(`{"id":"gen-openrouter-1","object":"chat.completion","created":100,"model":"openai/gpt-4.1-nano","provider":"OpenAI",
+		"error":{"message":"Provider returned error","code":502}}`)
+	router.handleNonStreamingResponseBody(failed, ctx, 0, false)
+	require.NotNil(t, ctx.SemanticResponse)
+	require.NotNil(t, ctx.SemanticResponse.Error, "the reply did not decode as an error")
+	record, ok := recorder.GetRecord(ctx.RouterReplayID)
+	require.True(t, ok)
+	require.Nil(t, record.RouteDiagnostics, "an error reply named an upstream")
+}

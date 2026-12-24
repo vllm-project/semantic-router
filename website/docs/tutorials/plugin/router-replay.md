@@ -886,12 +886,13 @@ Each record's `route_diagnostics` explains the route:
   a reply that names no model. A reported provider is the gateway's claim, not
   proof of where the call ran.
   - It is written when the backend's answer is read whole, buffered or
-    streamed. An error reply goes to `upstream_error` instead, and a stream
-    that fails or ends before its answer completes records none. A cache hit
-    and a reply the Router wrote itself have none. A Looper answer spans
-    several calls and names none of them, while each hop's own record names
-    the backend that answered that hop. Each failed fallback attempt keeps
-    its `model` and `backend` in the `fallback` outcome.
+    streamed. A reply that carries an error records none, nor does a stream
+    that fails or ends before its answer completes; an error status reply is
+    in `upstream_error`. A cache hit and a reply the Router wrote itself have
+    none. A Looper answer spans several calls and names none of them, while
+    each hop's own record names the backend that answered that hop. Each
+    failed fallback attempt keeps its `model` and `backend` in the `fallback`
+    outcome.
   - Recording it changes no client's reply.
 - `upstream_error` never holds the reply's body, which may repeat the prompt.
   It reads the error from a provider's own shape, a gateway's envelope around

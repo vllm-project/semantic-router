@@ -837,9 +837,8 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	}
 	observeUpstreamResponse(ctx, responseModel, usage)
 	if responseErr == nil {
-		// Only an answer names who answered: the stream's, or the second
-		// call's that replaced it.
-		r.recordReplayUpstream(ctx, semanticResponse.Reported)
+		// The stream's answer, or the second call's that replaced it.
+		r.recordReplayUpstream(ctx, semanticResponse)
 	}
 	r.reportSemanticStreamingUsage(ctx, completionLatency, usage)
 	if ctx.LooperStreamingActive {
