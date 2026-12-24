@@ -297,15 +297,27 @@ class Float8Linear(nn.Module):
         return out * scale.to(dtype) * self.scale_t_bf16
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        shape = x.shape
-        rows = x.reshape(-1, shape[-1])
+        out = self.product(*self.quantize(x), x.dtype)
+        return out.reshape(*x.shape[:-1], self.out_features)
+
+    def quantize(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """``x``'s rows in the weight's FP8 format, and each row's scale."""
+        rows = x.reshape(-1, x.shape[-1])
         if rows.stride(-1) != 1:
             rows = rows.contiguous()
-        q, scale = self.quantize_rows(rows, self.weight.dtype)
-        if self.unscaled_product and rows.shape[0] >= self.unscaled_rows:
-            out = self._unscaled(q, scale, self.unscaled_dtype).to(x.dtype)
+        codes: tuple[torch.Tensor, torch.Tensor] = self.quantize_rows(
+            rows, self.weight.dtype
+        )
+        return codes
+
+    def product(
+        self, q: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype
+    ) -> torch.Tensor:
+        """The layer's output ``[rows, out]`` in ``dtype`` from its input's quantized rows (``quantize``)."""
+        if self.unscaled_product and q.shape[0] >= self.unscaled_rows:
+            out = self._unscaled(q, scale, self.unscaled_dtype).to(dtype)
         elif not self.rowwise:
-            out = self._unscaled(q, scale, torch.float32).to(x.dtype)
+            out = self._unscaled(q, scale, torch.float32).to(dtype)
         else:
             # row-wise scales write BF16 only (hipBLASLt refuses FP16 and FP32)
             out = torch._scaled_mm(
@@ -314,10 +326,8 @@ class Float8Linear(nn.Module):
                 scale_a=scale,
                 scale_b=self.scale_t,
                 out_dtype=torch.bfloat16,
-            ).to(x.dtype)
-        if self.bias is not None:
-            out = out + self.bias
-        return out.reshape(*shape[:-1], self.out_features)
+            ).to(dtype)
+        return out if self.bias is None else out + self.bias
 
 
 class NVFP4Linear(nn.Module):
@@ -506,12 +516,15 @@ def _slices(rows: torch.Tensor) -> tuple[torch.Tensor, ...]:
 
 
 def project(x: torch.Tensor, *projections: nn.Module) -> list[torch.Tensor]:
-    """``[projection(x) for projection in projections]``, quantizing ``x`` once per NVFP4 input global scale.
+    """``[projection(x) for projection in projections]``, quantizing ``x`` once for FP8 layers and once per NVFP4
+    input global scale.
 
-    Projections that read one input (q / k / v, gate / up) hold one input
-    global scale in the NVFP4 packages compressed-tensors writes, so their FP4
-    activations are the same bytes: quantized once, each product is the one its
-    own call gives. Other layers, and NVFP4 layers of another scale, run alone.
+    FP8 activations are scaled by their own rows, so every FP8 layer that
+    reads ``x`` reads the same bytes. Projections that read one input (q / k /
+    v, gate / up) hold one input global scale in the NVFP4 packages
+    compressed-tensors writes, so their FP4 activations are the same bytes
+    too: quantized once, each product is the one its own call gives. Other
+    layers, and NVFP4 layers of another scale, run alone.
     Long inputs go slice by slice, as a layer alone takes them, so only one
     slice's FP4 copy per input global scale is alive at a time.
     """
@@ -519,6 +532,17 @@ def project(x: torch.Tensor, *projections: nn.Module) -> list[torch.Tensor]:
     group = first.merged if isinstance(first, NVFP4Linear) else None
     if group is not None and group.is_all_of(projections):
         return group.project(x, projections)
+    fp8 = [p for p in projections if isinstance(p, Float8Linear)]
+    if len(fp8) > 1:
+        codes8 = fp8[0].quantize(x)
+        return [
+            (
+                p.product(*codes8, x.dtype).reshape(*x.shape[:-1], p.out_features)
+                if isinstance(p, Float8Linear)
+                else p(x)
+            )
+            for p in projections
+        ]
     fp4 = [p for p in projections if isinstance(p, NVFP4Linear)]
     products: dict[int, list[torch.Tensor]] = {id(p): [] for p in fp4}
     if fp4:
