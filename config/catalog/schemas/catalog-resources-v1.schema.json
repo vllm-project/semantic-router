@@ -23,6 +23,34 @@
       "uniqueItems": true,
       "items": {"$ref": "#/$defs/nonEmptyString"}
     },
+    "conformanceCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["router", "client", "backend", "operation", "stream", "obtained"],
+      "properties": {
+        "router": {"type": "string", "pattern": "^(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$"},
+        "client": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["package", "version"],
+          "properties": {
+            "package": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*/[^\\s/][^\\s]*$"},
+            "version": {"type": "string", "pattern": "^v?[0-9][0-9A-Za-z.+_-]*$"}
+          }
+        },
+        "backend": {"$ref": "#/$defs/nonEmptyString"},
+        "operation": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*@[0-9]+#[a-z0-9][a-z0-9._-]*$"
+        },
+        "stream": {"type": "boolean"},
+        "obtained": {"enum": ["replayed", "observed_live", "not_run"]},
+        "fixture": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+$"}
+      },
+      "if": {"properties": {"obtained": {"const": "replayed"}}},
+      "then": {"required": ["fixture"]},
+      "else": {"not": {"required": ["fixture"]}}
+    },
     "normalization": {
       "type": "object",
       "additionalProperties": false,
@@ -294,7 +322,13 @@
             "required": ["status"],
             "properties": {
               "status": {"enum": ["unverified", "fixture_verified", "live_verified"]},
-              "verified_at": {"type": "string", "format": "date"}
+              "verified_at": {"type": "string", "format": "date"},
+              "checks": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {"$ref": "#/$defs/conformanceCheck"}
+              }
             }
           },
           "models": {

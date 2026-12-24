@@ -58,6 +58,25 @@ identity; those are embedded build metadata.
 - `evaluations/virtual/`: recipe-run measurements for virtual models.
 - `indices.yaml`: auditable normalization, weights, and missing-data policy.
 
+A provider's `conformance.status` says how far its wire contract has been
+verified. The optional `conformance.checks[]` records each client compatibility
+check run, or not run, against it, one row per check, so two Router builds can
+be compared row by row. Every row carries every field below; generation rejects
+a row that leaves one out.
+
+| Field | Meaning |
+| --- | --- |
+| `router` | The Router build: the 40-hex source commit that Router images and wheels record, or a `sha256:` image, wheel or source-tree digest. |
+| `client.package`, `client.version` | The client package as `<registry>/<name>`, such as `pypi/openai` or `npm/openai`, and its exact version. |
+| `backend` | The backend the check reached or replayed, with its version when it has one, such as `ollama 0.40.17`. |
+| `operation` | One of the provider's `supported_operations`. |
+| `stream` | Whether the client streamed the response. |
+| `obtained` | `replayed` from a protocol codec fixture, `observed_live` against a running backend, or `not_run`. |
+| `fixture` | Replayed rows only: the fixture's path under `src/semantic-router/pkg/protocolcodec/testdata/`. |
+
+A check that was skipped, such as a live check without a credential, is
+`not_run` and names no fixture; it never counts as passed.
+
 Missing evaluation evidence stays missing. Never insert a guessed zero or a
 parameter-size proxy. Two available records for the same model, effort,
 versioned benchmark profile, and metric are rejected instead of choosing a

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import copy
 import importlib.util
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "generate_model_catalog.py"
 SPEC = importlib.util.spec_from_file_location("generate_model_catalog", MODULE_PATH)
@@ -12,6 +14,23 @@ assert SPEC is not None and SPEC.loader is not None
 catalog = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = catalog
 SPEC.loader.exec_module(catalog)
+
+CLIENT_CHECK_FIELDS = ("router", "client", "backend", "operation", "stream", "obtained")
+
+
+def _client_check(obtained: str = "replayed", **overrides: Any) -> dict[str, Any]:
+    check: dict[str, Any] = {
+        "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+        "client": {"package": "pypi/openai", "version": "3.76.1"},
+        "backend": "ollama 0.40.17",
+        "operation": "openai/chat-completions@1#create",
+        "stream": True,
+        "obtained": obtained,
+    }
+    if obtained == "replayed":
+        check["fixture"] = "providers/ollama-0.40.17-chat-tool-call-stream.sse"
+    check.update(overrides)
+    return check
 
 
 class ModelCatalogValidationTests(unittest.TestCase):
@@ -505,6 +524,159 @@ class ModelCatalogValidationTests(unittest.TestCase):
                     "both path_overrides and operation_overrides",
                 ):
                     catalog._validate_providers([provider], self.protocols)
+
+    def _provider_with_checks(self, *checks: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": "example",
+            "display_name": "Example",
+            "description": "An example runtime.",
+            "category": "private_runtime",
+            "support_tier": "runtime",
+            "protocols": ["openai/chat-completions@1"],
+            "default_protocol": "openai/chat-completions@1",
+            "supported_operations": [
+                "openai/chat-completions@1#create",
+                "openai/chat-completions@1#list_models",
+            ],
+            "auth": {"strategy": "none", "header": "", "prefix": ""},
+            "presentation": {"logo": "monogram", "monogram": "E", "monochrome": True},
+            "conformance": {
+                "status": "live_verified",
+                "verified_at": "2026-11-21",
+                "checks": list(checks),
+            },
+        }
+
+    def _validate_provider_schema(self, provider: dict[str, Any]) -> None:
+        resources = catalog._load_json(catalog.RESOURCE_SCHEMA_PATH)
+        schema = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$defs": resources["$defs"],
+            "$ref": "#/$defs/providers",
+        }
+        catalog._validate_schema([provider], schema, "providers")
+
+    def test_conformance_checks_record_how_each_result_was_obtained(self) -> None:
+        provider = self._provider_with_checks(
+            _client_check(),
+            _client_check("observed_live", stream=False, router="sha256:" + "a" * 64),
+            _client_check(
+                "not_run", client={"package": "npm/openai", "version": "7.82.1"}
+            ),
+        )
+        catalog._validate_providers([provider], self.protocols)
+        self._validate_provider_schema(provider)
+
+    def test_conformance_check_that_omits_a_field_is_rejected(self) -> None:
+        for field in CLIENT_CHECK_FIELDS:
+            with self.subTest(field=field):
+                check = _client_check()
+                del check[field]
+                provider = self._provider_with_checks(check)
+                with self.assertRaisesRegex(
+                    catalog.CatalogBuildError, f"is missing {field}"
+                ):
+                    catalog._validate_providers([provider], self.protocols)
+                with self.assertRaises(catalog.CatalogBuildError):
+                    self._validate_provider_schema(provider)
+        for field in ("package", "version"):
+            with self.subTest(field=f"client.{field}"):
+                check = _client_check()
+                del check["client"][field]
+                provider = self._provider_with_checks(check)
+                with self.assertRaisesRegex(
+                    catalog.CatalogBuildError, f"client is missing {field}"
+                ):
+                    catalog._validate_providers([provider], self.protocols)
+                with self.assertRaises(catalog.CatalogBuildError):
+                    self._validate_provider_schema(provider)
+
+    def test_conformance_check_records_a_skipped_check_as_not_run(self) -> None:
+        for obtained in ("passed", "skipped"):
+            with self.subTest(obtained=obtained):
+                provider = self._provider_with_checks(_client_check(obtained))
+                with self.assertRaisesRegex(
+                    catalog.CatalogBuildError, "a skipped check is not_run"
+                ):
+                    catalog._validate_providers([provider], self.protocols)
+                with self.assertRaises(catalog.CatalogBuildError):
+                    self._validate_provider_schema(provider)
+        for obtained in ("not_run", "observed_live"):
+            with self.subTest(obtained=obtained, fixture=True):
+                check = _client_check(
+                    obtained, fixture="providers/ollama-0.40.17-chat-text-out.json"
+                )
+                provider = self._provider_with_checks(check)
+                with self.assertRaisesRegex(
+                    catalog.CatalogBuildError, f"a check that was {obtained} has none"
+                ):
+                    catalog._validate_providers([provider], self.protocols)
+                with self.assertRaises(catalog.CatalogBuildError):
+                    self._validate_provider_schema(provider)
+
+    def test_conformance_check_values_name_exactly_what_ran(self) -> None:
+        unreplayed = _client_check()
+        del unreplayed["fixture"]
+        cases = {
+            "abbreviated commit": (_client_check(router="3aae896"), "router must be"),
+            "version range": (
+                _client_check(client={"package": "pypi/openai", "version": ">=3"}),
+                "one exact version",
+            ),
+            "floating version": (
+                _client_check(client={"package": "npm/openai", "version": "latest"}),
+                "one exact version",
+            ),
+            "package without registry": (
+                _client_check(client={"package": "openai", "version": "3.76.1"}),
+                "<registry>/<name>",
+            ),
+            "unsupported operation": (
+                _client_check(operation="openai/responses@1#create"),
+                "supported_operations",
+            ),
+            "stream as text": (_client_check(stream="yes"), "stream must be a boolean"),
+            "replay without fixture": (unreplayed, "path under the protocol codec"),
+            "fixture outside testdata": (
+                _client_check(fixture="../../llmprotocol/policy.go"),
+                "path under the protocol codec",
+            ),
+            "fixture that does not exist": (
+                _client_check(fixture="providers/ollama-0.40.17-no-such-capture.sse"),
+                "is not a protocol codec fixture",
+            ),
+            "unknown field": (_client_check(result="passed"), "unknown fields: result"),
+        }
+        for name, (check, message) in cases.items():
+            with self.subTest(name=name):
+                provider = self._provider_with_checks(check)
+                with self.assertRaisesRegex(catalog.CatalogBuildError, message):
+                    catalog._validate_providers([provider], self.protocols)
+
+        for checks, message in (
+            ([], "at least one check"),
+            ([_client_check(), _client_check()], "repeats an earlier check"),
+        ):
+            with self.subTest(message=message):
+                provider = self._provider_with_checks(*checks)
+                with self.assertRaisesRegex(catalog.CatalogBuildError, message):
+                    catalog._validate_providers([provider], self.protocols)
+
+    def test_ollama_and_openrouter_checks_reject_an_omitted_field(self) -> None:
+        resources = catalog.SOURCE_ROOT / "resources"
+        protocols = catalog._load_yaml(resources / "protocols.yaml")
+        for name in ("ollama", "openrouter"):
+            provider = catalog._load_yaml(resources / "providers" / f"{name}.yaml")
+            catalog._validate_providers([provider], protocols)
+            self.assertTrue(provider["conformance"]["checks"])
+            for field in CLIENT_CHECK_FIELDS:
+                with self.subTest(provider=name, field=field):
+                    changed = copy.deepcopy(provider)
+                    del changed["conformance"]["checks"][0][field]
+                    with self.assertRaisesRegex(
+                        catalog.CatalogBuildError, f"is missing {field}"
+                    ):
+                        catalog._validate_providers([changed], protocols)
 
     def test_provider_catalog_model_protocol_must_be_supported(self) -> None:
         providers = {

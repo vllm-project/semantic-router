@@ -197737,6 +197737,52 @@ const builtInCatalogJSON = `{
       },
       "category": "private_runtime",
       "conformance": {
+        "checks": [
+          {
+            "backend": "ollama 0.40.17",
+            "client": {
+              "package": "pypi/openai",
+              "version": "3.76.1"
+            },
+            "obtained": "not_run",
+            "operation": "openai/chat-completions@1#create",
+            "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+            "stream": false
+          },
+          {
+            "backend": "ollama 0.40.17",
+            "client": {
+              "package": "pypi/openai",
+              "version": "3.76.1"
+            },
+            "obtained": "not_run",
+            "operation": "openai/chat-completions@1#create",
+            "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+            "stream": true
+          },
+          {
+            "backend": "ollama 0.40.17",
+            "client": {
+              "package": "npm/openai",
+              "version": "7.82.1"
+            },
+            "obtained": "not_run",
+            "operation": "openai/chat-completions@1#create",
+            "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+            "stream": false
+          },
+          {
+            "backend": "ollama 0.40.17",
+            "client": {
+              "package": "npm/openai",
+              "version": "7.82.1"
+            },
+            "obtained": "not_run",
+            "operation": "openai/chat-completions@1#create",
+            "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+            "stream": true
+          }
+        ],
         "status": "live_verified",
         "verified_at": "2026-11-21"
       },
@@ -198296,6 +198342,52 @@ const builtInCatalogJSON = `{
       },
       "category": "model_api",
       "conformance": {
+        "checks": [
+          {
+            "backend": "openrouter",
+            "client": {
+              "package": "pypi/openai",
+              "version": "3.76.1"
+            },
+            "obtained": "not_run",
+            "operation": "openai/chat-completions@1#create",
+            "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+            "stream": false
+          },
+          {
+            "backend": "openrouter",
+            "client": {
+              "package": "pypi/openai",
+              "version": "3.76.1"
+            },
+            "obtained": "not_run",
+            "operation": "openai/chat-completions@1#create",
+            "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+            "stream": true
+          },
+          {
+            "backend": "openrouter",
+            "client": {
+              "package": "npm/openai",
+              "version": "7.82.1"
+            },
+            "obtained": "not_run",
+            "operation": "openai/chat-completions@1#create",
+            "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+            "stream": false
+          },
+          {
+            "backend": "openrouter",
+            "client": {
+              "package": "npm/openai",
+              "version": "7.82.1"
+            },
+            "obtained": "not_run",
+            "operation": "openai/chat-completions@1#create",
+            "router": "3aae896667154d7e0377dcf0a65e44776ae39527",
+            "stream": true
+          }
+        ],
         "status": "fixture_verified",
         "verified_at": "2026-09-04"
       },

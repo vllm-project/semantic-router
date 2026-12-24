@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 from catalog_common import ASCII_DELETE, ASCII_SPACE, SLUG, CatalogBuildError
@@ -11,6 +12,29 @@ from catalog_common import nonempty_string as _nonempty_string
 from catalog_common import reject_unknown as _reject_unknown
 from catalog_common import sequence as _sequence
 from catalog_common import validate_https_url as _validate_https_url
+
+# A replayed conformance check names one of the protocol codec's fixtures.
+CODEC_FIXTURE_ROOT = (
+    Path(__file__).resolve().parents[2]
+    / "src"
+    / "semantic-router"
+    / "pkg"
+    / "protocolcodec"
+    / "testdata"
+)
+CONFORMANCE_CHECK_FIELDS = (
+    "router",
+    "client",
+    "backend",
+    "operation",
+    "stream",
+    "obtained",
+)
+CONFORMANCE_CHECK_OBTAINED = ("replayed", "observed_live", "not_run")
+ROUTER_DIGEST = re.compile(r"[0-9a-f]{40}|sha256:[0-9a-f]{64}")
+CLIENT_PACKAGE = re.compile(r"[a-z0-9][a-z0-9.-]*/[^\s/]\S*")
+CLIENT_VERSION = re.compile(r"v?[0-9][0-9A-Za-z.+_-]*")
+CODEC_FIXTURE = re.compile(r"[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+")
 
 PROVIDER_FIELDS = {
     "id",
@@ -46,8 +70,8 @@ def validate_providers(
         protocols = _validate_provider_identity(item, path, protocol_ids)
         auth = _validate_provider_auth(item, path)
         validate_provider_presentation(item, path, allow_featured=True)
-        _validate_provider_conformance(item, path)
         _validate_provider_operations(item, path, protocols, protocol_definitions)
+        _validate_provider_conformance(item, path)
         _validate_provider_headers(item, path, auth)
 
 
@@ -125,12 +149,98 @@ def validate_provider_presentation(
 
 def _validate_provider_conformance(item: dict[str, Any], path: str) -> None:
     conformance = _mapping(item.get("conformance"), f"{path}.conformance")
-    _reject_unknown(conformance, {"status", "verified_at"}, f"{path}.conformance")
+    _reject_unknown(
+        conformance, {"status", "verified_at", "checks"}, f"{path}.conformance"
+    )
     status = conformance.get("status")
     if status not in {"unverified", "fixture_verified", "live_verified"}:
         raise CatalogBuildError(f"{path}.conformance.status is unsupported")
     if status != "unverified" and not conformance.get("verified_at"):
         raise CatalogBuildError(f"{path}.conformance.verified_at is required")
+    if "checks" in conformance:
+        _validate_conformance_checks(
+            _sequence(conformance["checks"], f"{path}.conformance.checks"),
+            item["supported_operations"],
+            f"{path}.conformance.checks",
+        )
+
+
+def _validate_conformance_checks(
+    checks: list[Any], supported_operations: list[str], path: str
+) -> None:
+    """Reject a check that leaves out a field or records a result it did not obtain."""
+
+    if not checks:
+        raise CatalogBuildError(f"{path} must list at least one check")
+    seen: set[tuple[Any, ...]] = set()
+    for index, value in enumerate(checks):
+        label = f"{path}[{index}]"
+        check = _mapping(value, label)
+        _reject_unknown(check, {*CONFORMANCE_CHECK_FIELDS, "fixture"}, label)
+        missing = [field for field in CONFORMANCE_CHECK_FIELDS if field not in check]
+        if missing:
+            raise CatalogBuildError(f"{label} is missing {', '.join(missing)}")
+        router = check["router"]
+        if not isinstance(router, str) or not ROUTER_DIGEST.fullmatch(router):
+            raise CatalogBuildError(
+                f"{label}.router must be the Router's 40-hex source commit "
+                "or a sha256: artifact digest"
+            )
+        package, version = _conformance_check_client(check["client"], label)
+        backend = _nonempty_string(check["backend"], f"{label}.backend")
+        operation = check["operation"]
+        if operation not in supported_operations:
+            raise CatalogBuildError(
+                f"{label}.operation must be one of the provider's supported_operations"
+            )
+        if not isinstance(check["stream"], bool):
+            raise CatalogBuildError(f"{label}.stream must be a boolean")
+        obtained = check["obtained"]
+        if obtained not in CONFORMANCE_CHECK_OBTAINED:
+            raise CatalogBuildError(
+                f"{label}.obtained must be replayed, observed_live or not_run; "
+                "a skipped check is not_run"
+            )
+        fixture = check.get("fixture")
+        if obtained == "replayed":
+            _validate_codec_fixture(fixture, f"{label}.fixture")
+        elif fixture is not None:
+            raise CatalogBuildError(
+                f"{label}.fixture names a replayed capture; a check that was "
+                f"{obtained} has none"
+            )
+        key = (router, package, version, backend, operation, check["stream"], fixture)
+        if key in seen:
+            raise CatalogBuildError(f"{label} repeats an earlier check")
+        seen.add(key)
+
+
+def _conformance_check_client(value: Any, label: str) -> tuple[str, str]:
+    client = _mapping(value, f"{label}.client")
+    _reject_unknown(client, {"package", "version"}, f"{label}.client")
+    missing = [field for field in ("package", "version") if field not in client]
+    if missing:
+        raise CatalogBuildError(f"{label}.client is missing {', '.join(missing)}")
+    package, version = client["package"], client["version"]
+    if not isinstance(package, str) or not CLIENT_PACKAGE.fullmatch(package):
+        raise CatalogBuildError(
+            f"{label}.client.package must be <registry>/<name>, such as pypi/openai"
+        )
+    if not isinstance(version, str) or not CLIENT_VERSION.fullmatch(version):
+        raise CatalogBuildError(
+            f"{label}.client.version must be one exact version, not a range"
+        )
+    return package, version
+
+
+def _validate_codec_fixture(value: Any, label: str) -> None:
+    if not isinstance(value, str) or not CODEC_FIXTURE.fullmatch(value):
+        raise CatalogBuildError(
+            f"{label} must be a path under the protocol codec testdata, "
+            "such as providers/<capture>"
+        )
+    if not (CODEC_FIXTURE_ROOT / value).is_file():
+        raise CatalogBuildError(f"{label} is not a protocol codec fixture: {value}")
 
 
 def _validate_provider_operations(
