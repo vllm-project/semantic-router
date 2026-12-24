@@ -122,6 +122,16 @@ def run_request_body(manifest: dict, idempotency_key: str | None = None) -> dict
     return {"manifest": manifest, "idempotency_key": idempotency_key}
 
 
+def encode_request_body(body: dict) -> bytes:
+    payload = json.dumps(body, ensure_ascii=True, allow_nan=False).encode("ascii")
+    if len(payload) > MAX_REQUEST_BODY_BYTES:
+        raise ValueError(
+            f"JSON request body is {len(payload)} bytes, over the service's 8 MiB limit; "
+            "reduce the selection or request options"
+        )
+    return payload
+
+
 def catalog():
     return {
         "version": VERSION,

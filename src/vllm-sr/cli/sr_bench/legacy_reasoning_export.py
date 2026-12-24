@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .contracts import MAX_REQUEST_BODY_BYTES, plan, run_request_body
+from .contracts import encode_request_body, plan, run_request_body
 from .dataset_io import read_small
 from .external import _preflight_harness
 from .legacy_reasoning import (
@@ -107,16 +107,8 @@ def main() -> None:
     content = (json.dumps(exported, indent=2, ensure_ascii=False) + "\n").encode()
     if len(content) > MAX_EXPORT_BYTES:
         raise ValueError("Legacy reasoning export exceeds the supported byte limit")
-    # requests sends ASCII-escaped JSON. A frozen inline plan also carries defaults and hashes.
     for document in (exported, plan(exported)):
-        payload = json.dumps(
-            run_request_body(document), ensure_ascii=True, allow_nan=False
-        )
-        if len(payload) > MAX_REQUEST_BODY_BYTES:
-            raise ValueError(
-                "Legacy reasoning inline run exceeds the service's 8 MiB request limit; "
-                "select fewer samples or categories"
-            )
+        encode_request_body(run_request_body(document))
     with os.fdopen(
         os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
     ) as output:
