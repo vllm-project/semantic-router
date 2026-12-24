@@ -80,6 +80,7 @@ from cli.sr_bench_runtime import (
     bench_command_identity,
     dashboard_bench_env,
     prepare_bench_runtime,
+    with_workload_database,
 )
 from cli.storage_secrets import (
     STORAGE_SECRET_ENV_NAMES,
@@ -166,7 +167,13 @@ def container_start_vllm_sr(
         dashboard=not minimal and (services is None or "dashboard" in services),
     )
     router_secret_values.update(router_credential)
-    bench_runtime = None if minimal else prepare_bench_runtime(config_dir, stack_layout)
+    bench_runtime = (
+        None
+        if minimal
+        else with_workload_database(
+            prepare_bench_runtime(config_dir, stack_layout), stack_layout
+        )
+    )
     if runs_envoy(gateway):
         _render_split_envoy_config(
             runtime_paths["effective_config_path"],
