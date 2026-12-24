@@ -821,6 +821,7 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resu
 		if err != nil {
 			c.recordGuardRead(results, asked, false)
 			results.SignalErrors[key] = systemOneSignalErrorPrefix + modelservice.ErrorReason(err)
+			recordSignalErrorDeployment(results, key, deployment)
 			c.applyFailClosed(results, asked, deployment, modelservice.ErrorReason(err))
 			continue
 		}
@@ -849,6 +850,7 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resu
 				}
 			}
 			results.SignalErrors[key] = systemOneSignalErrorPrefix + reason
+			recordSignalErrorDeployment(results, key, deployment)
 			modelservice.RecordUnknown(deployment, reason, 1)
 			c.applyFailClosed(results, asked, deployment, reason)
 			continue
@@ -999,12 +1001,24 @@ func (c *Classifier) resolveUnread(results *SignalResults, asked askedRule, depl
 		c.applyUnscanned(results, asked, deployment, reason)
 	case config.SystemOneUnscannedNoMatch:
 	case config.SystemOneUnscannedUnknown:
-		results.SignalErrors[signalConfidenceKey(asked.signalType, asked.rule.Name)] = systemOneSignalErrorPrefix + reason
+		key := signalConfidenceKey(asked.signalType, asked.rule.Name)
+		results.SignalErrors[key] = systemOneSignalErrorPrefix + reason
+		recordSignalErrorDeployment(results, key, deployment)
 		c.applyFailClosed(results, asked, deployment, reason)
 	default:
 		return false
 	}
 	return true
+}
+
+func recordSignalErrorDeployment(results *SignalResults, key, deployment string) {
+	if deployment == "" {
+		return
+	}
+	if results.SignalErrorDeployments == nil {
+		results.SignalErrorDeployments = make(map[string]string)
+	}
+	results.SignalErrorDeployments[key] = deployment
 }
 
 // applyFailClosed resolves a fail-closed rule whose deployment gave no answer

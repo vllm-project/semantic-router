@@ -165,7 +165,7 @@ func TestDecisionObservationsReadRouteDiagnosticsAndLearnedSignals(t *testing.T)
 		{"timestamp":"2026-11-30T10:01:00Z",
 		 "route_diagnostics":{
 			"signal_errors":{"complexity:difficulty":"systemone_timeout","systemone:task_type":"systemone_unavailable"},
-			"signal_deployments":{"complexity:difficulty":"vela3-1-pico-380m","systemone:task_type":"vela3-1-pico-380m"}
+			"signal_error_deployments":{"complexity:difficulty":"vela3-1-pico-380m","systemone:task_type":"vela3-1-pico-380m"}
 		 }}]`), &records); err != nil {
 		t.Fatal(err)
 	}

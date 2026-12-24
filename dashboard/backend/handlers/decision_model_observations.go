@@ -104,8 +104,9 @@ type observedReplayRecord struct {
 	} `json:"signals"`
 	SignalErrors     map[string]string `json:"signal_errors"`
 	RouteDiagnostics *struct {
-		SignalErrors      map[string]string `json:"signal_errors"`
-		SignalDeployments map[string]string `json:"signal_deployments"`
+		SignalErrors           map[string]string `json:"signal_errors"`
+		SignalDeployments      map[string]string `json:"signal_deployments"`
+		SignalErrorDeployments map[string]string `json:"signal_error_deployments"`
 	} `json:"route_diagnostics"`
 	CostAccounting *struct {
 		RouterCalls []struct {
@@ -319,18 +320,23 @@ func recordObservedModels(record observedReplayRecord, models map[string]*decisi
 		}
 	}
 	if len(counted) == 0 && record.RouteDiagnostics != nil {
-		for _, deployment := range record.RouteDiagnostics.SignalDeployments {
-			if deployment == "" || counted[deployment] {
-				continue
+		for _, deployments := range []map[string]string{
+			record.RouteDiagnostics.SignalDeployments,
+			record.RouteDiagnostics.SignalErrorDeployments,
+		} {
+			for _, deployment := range deployments {
+				if deployment == "" || counted[deployment] {
+					continue
+				}
+				entry := models[deployment]
+				if entry == nil {
+					entry = &decisionModelCalls{Model: deployment}
+					models[deployment] = entry
+				}
+				entry.Calls++
+				entry.Requests++
+				counted[deployment] = true
 			}
-			entry := models[deployment]
-			if entry == nil {
-				entry = &decisionModelCalls{Model: deployment}
-				models[deployment] = entry
-			}
-			entry.Calls++
-			entry.Requests++
-			counted[deployment] = true
 		}
 	}
 	return counted
