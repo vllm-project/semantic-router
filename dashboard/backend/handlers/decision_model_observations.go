@@ -110,6 +110,7 @@ type observedReplayRecord struct {
 	} `json:"route_diagnostics"`
 	CostAccounting *struct {
 		RouterCalls []struct {
+			Deployment    string `json:"deployment"`
 			Model         string `json:"model"`
 			Kind          string `json:"kind"`
 			Calls         int    `json:"calls"`
@@ -121,6 +122,7 @@ type observedReplayRecord struct {
 type decisionObservationSource struct {
 	transport  decisionModelTransport
 	metricsURL string
+	configPath string
 	now        func() time.Time
 
 	mu      sync.Mutex
@@ -131,11 +133,17 @@ type decisionObservationSource struct {
 // DecisionModelObservationsHandler serves the decision calls of the Router's
 // recent replay records, which Monitoring shows without Prometheus.
 func DecisionModelObservationsHandler(upstream, metricsURL string, providers ...routerauth.CredentialProvider) http.HandlerFunc {
+	return DecisionModelObservationsHandlerWithConfig(upstream, metricsURL, "", providers...)
+}
+
+// DecisionModelObservationsHandlerWithConfig serves decision call observations
+// while resolving configured System One deployment aliases to served models.
+func DecisionModelObservationsHandlerWithConfig(upstream, metricsURL, configPath string, providers ...routerauth.CredentialProvider) http.HandlerFunc {
 	source := &decisionObservationSource{
 		transport: decisionModelTransport{upstream: strings.TrimRight(upstream, "/"), client: &http.Client{
 			Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}},
-		metricsURL: strings.TrimSpace(metricsURL), now: time.Now,
+		metricsURL: strings.TrimSpace(metricsURL), configPath: strings.TrimSpace(configPath), now: time.Now,
 	}
 	if len(providers) > 0 {
 		source.transport.provider = providers[0]
@@ -174,7 +182,7 @@ func (s *decisionObservationSource) observations() []byte {
 
 func (s *decisionObservationSource) build(ctx context.Context) decisionObservations {
 	records, err := s.recentRecords(ctx)
-	observed := summarizeDecisionCalls(records)
+	observed := summarizeDecisionCallsWithModels(records, catalogSystemOneModels(s.configPath))
 	if err != nil && len(records) == 0 {
 		observed.ReplayUnavailable = "Router Replay did not answer: " + err.Error()
 	}
@@ -183,6 +191,20 @@ func (s *decisionObservationSource) build(ctx context.Context) decisionObservati
 		observed.LatencyUnavailable = err.Error()
 	}
 	return observed
+}
+
+func catalogSystemOneModels(configPath string) map[string]string {
+	deployments, _, _ := catalogSystemOnes.load(configPath)
+	if len(deployments) == 0 {
+		return nil
+	}
+	byDeployment := make(map[string]string, len(deployments))
+	for _, deployment := range deployments {
+		if deployment.ID != "" && deployment.Model != "" {
+			byDeployment[deployment.ID] = deployment.Model
+		}
+	}
+	return byDeployment
 }
 
 func (s *decisionObservationSource) recentRecords(ctx context.Context) ([]observedReplayRecord, error) {
@@ -213,6 +235,10 @@ func (s *decisionObservationSource) recentRecords(ctx context.Context) ([]observ
 }
 
 func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations {
+	return summarizeDecisionCallsWithModels(records, nil)
+}
+
+func summarizeDecisionCallsWithModels(records []observedReplayRecord, configuredModels map[string]string) decisionObservations {
 	observed := decisionObservations{
 		Records: len(records), Models: []decisionModelCalls{}, Questions: []decisionQuestionErrors{},
 		Answers: []decisionAnswerCount{}, Latency: []decisionLatency{},
@@ -231,7 +257,7 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 				observed.Until = &until
 			}
 		}
-		counted := recordObservedModels(record, models)
+		counted, byDeployment := recordObservedModels(record, models, configuredModels)
 		asked := len(counted) > 0
 		failed, timedOut := false, false
 		failedModels, timedOutModels := map[string]bool{}, map[string]bool{}
@@ -253,13 +279,13 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 			entry.Errors++
 			entry.Reasons[reason]++
 			if deployment := errorDeployments[key]; deployment != "" {
-				failedModels[deployment] = true
+				failedModels[observedModelKey(deployment, byDeployment)] = true
 			}
 			if reason == "timeout" {
 				entry.Timeouts++
 				timedOut = true
 				if deployment := errorDeployments[key]; deployment != "" {
-					timedOutModels[deployment] = true
+					timedOutModels[observedModelKey(deployment, byDeployment)] = true
 				}
 			}
 		}
@@ -324,22 +350,42 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 	return observed
 }
 
-func recordObservedModels(record observedReplayRecord, models map[string]*decisionModelCalls) map[string]bool {
+func recordObservedModels(record observedReplayRecord, models map[string]*decisionModelCalls, configuredModels map[string]string) (map[string]bool, map[string]string) {
 	counted := map[string]bool{}
+	byDeployment := make(map[string]string, len(configuredModels))
+	for deployment, model := range configuredModels {
+		if deployment != "" && model != "" {
+			byDeployment[deployment] = model
+		}
+	}
 	if record.CostAccounting != nil {
 		for _, call := range record.CostAccounting.RouterCalls {
 			if call.Kind != systemOneCallKind && call.Kind != decisionModelCallKind {
 				continue
 			}
-			entry := models[call.Model]
-			if entry == nil {
-				entry = &decisionModelCalls{Model: call.Model}
-				models[call.Model] = entry
+			name := call.Model
+			if name == "" {
+				name = call.Deployment
 			}
-			entry.Calls += call.Calls + call.UnpricedCalls
-			if !counted[call.Model] {
+			if name == "" {
+				continue
+			}
+			if call.Deployment != "" {
+				byDeployment[call.Deployment] = name
+			}
+			entry := models[name]
+			if entry == nil {
+				entry = &decisionModelCalls{Model: name}
+				models[name] = entry
+			}
+			calls := call.Calls
+			if calls == 0 {
+				calls = call.UnpricedCalls
+			}
+			entry.Calls += calls
+			if !counted[name] {
 				entry.Requests++
-				counted[call.Model] = true
+				counted[name] = true
 			}
 		}
 	}
@@ -350,21 +396,32 @@ func recordObservedModels(record observedReplayRecord, models map[string]*decisi
 		}
 		for _, deployments := range deploymentsList {
 			for _, deployment := range deployments {
-				if deployment == "" || counted[deployment] {
+				if deployment == "" {
 					continue
 				}
-				entry := models[deployment]
+				name := observedModelKey(deployment, byDeployment)
+				if counted[name] {
+					continue
+				}
+				entry := models[name]
 				if entry == nil {
-					entry = &decisionModelCalls{Model: deployment}
-					models[deployment] = entry
+					entry = &decisionModelCalls{Model: name}
+					models[name] = entry
 				}
 				entry.Calls++
 				entry.Requests++
-				counted[deployment] = true
+				counted[name] = true
 			}
 		}
 	}
-	return counted
+	return counted, byDeployment
+}
+
+func observedModelKey(deployment string, byDeployment map[string]string) string {
+	if model := byDeployment[deployment]; model != "" {
+		return model
+	}
+	return deployment
 }
 
 func observedSignalErrors(record observedReplayRecord) map[string]string {

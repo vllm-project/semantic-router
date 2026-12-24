@@ -19,7 +19,7 @@ func (r *OpenAIRouter) replayModelCalls(ctx *RequestContext) []store.RouterCallC
 
 func (r *OpenAIRouter) priceModelCall(measured modelservice.ModelCall) store.RouterCallCost {
 	call := store.RouterCallCost{
-		Kind: measured.Kind, Model: measured.Model,
+		Deployment: measured.Deployment, Kind: measured.Kind, Model: measured.Model,
 		PromptTokens: int64(measured.InputTokens), CompletionTokens: int64(measured.OutputTokens),
 	}
 	pricing, priced := r.Config.DeploymentPricing(measured.Deployment)

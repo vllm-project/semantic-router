@@ -20846,6 +20846,9 @@
                                     "currency": {
                                       "type": "string"
                                     },
+                                    "deployment": {
+                                      "type": "string"
+                                    },
                                     "kind": {
                                       "type": "string"
                                     },
@@ -27334,6 +27337,9 @@
                                 "currency": {
                                   "type": "string"
                                 },
+                                "deployment": {
+                                  "type": "string"
+                                },
                                 "kind": {
                                   "type": "string"
                                 },
@@ -29602,6 +29608,9 @@
                                 "type": "number"
                               },
                               "currency": {
+                                "type": "string"
+                              },
+                              "deployment": {
                                 "type": "string"
                               },
                               "kind": {
