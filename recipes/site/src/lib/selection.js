@@ -47,13 +47,13 @@ export function routerSelection(data, query = {}) {
   const { recipe } = data;
   const renamed = valid(data.packs, query.style) ? null : renamedStyle(data.packs, query.style);
   const p = valid(data.packs, query.style) || renamed || valid(data.packs, recipe.defaultPack) || recipe.packs[0];
-  let dm = bySlug(data.decisionModels, query.decision_model);
+  const requested = bySlug(data.decisionModels, query.decision_model);
   const hw = valid(data.hardware, query.hardware)
-    || preferredHardware(data, data.decisionModels[dm || recipe.defaultDecisionModel]);
-  if (!dm || !memoryFit(data.decisionModels[dm], data.hardware[hw]).ok) dm = decisionModelFor(data, hw);
+    || preferredHardware(data, data.decisionModels[requested || recipe.defaultDecisionModel]);
+  const dm = decisionModelFor(data, hw, requested);
   const harness = valid(data.harnesses, query.harness) || recipe.harnesses[0];
   const target = query.target === "kubernetes" ? "kubernetes" : "docker";
-  return { pack: p, dm, hw, harness, target, ...(renamed ? { styleRenamedFrom: query.style } : {}) };
+  return { pack: p, dm, hw, harness, target, ...(requested && requested !== dm ? { switchedFrom: requested } : {}), ...(renamed ? { styleRenamedFrom: query.style } : {}) };
 }
 
 // Engine mode: the link's hardware unless the model doesn't run there, else where it's verified.

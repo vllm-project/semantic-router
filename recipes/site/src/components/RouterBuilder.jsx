@@ -10,7 +10,7 @@ import { Logo } from "@/components/Logo";
 import { hardwareState } from "@/lib/hardware";
 import { modelLogo, modelTitle, providerLogo } from "@/lib/logos";
 import {
-  SITE_URL, configFile, decisionModelFor, fitNote, harnessVerified, memoryFit, recipePath, recipeQuery,
+  SITE_URL, configFile, decisionModelFor, eligibleDecisionModels, fitNote, harnessVerified, recipePath, recipeQuery,
   routerSteps, vllmRecipeUrl,
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
@@ -32,12 +32,11 @@ function styleMarks(data, packId) {
 
 export function RouterBuilder({ data, initial }) {
   const [sel, setSel] = useState(initial);
-  const [switched, setSwitched] = useState(null);
   useEffect(() => {
     const opened = routerSelection(data, readQuery(QUERY_KEYS));
     setSel(opened);
-    // A link with a style's old id: the address becomes the link with its new one.
-    if (opened.styleRenamedFrom) window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, opened)}`);
+    // Keep the address in sync with any substitution made when opening a link.
+    if (opened.styleRenamedFrom || opened.switchedFrom) window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, opened)}`);
   }, [data]);
 
   // Commands always carry the production link; the CLI reads only its path and query.
@@ -45,11 +44,10 @@ export function RouterBuilder({ data, initial }) {
   const choose = (patch) => {
     const next = { ...sel, ...patch };
     if (patch.pack) delete next.styleRenamedFrom;
-    setSwitched(null);
-    // New hardware the decision model doesn't fit moves it to one that does, and says so.
-    if (patch.hw && !memoryFit(data.decisionModels[next.dm], data.hardware[patch.hw]).ok) {
-      setSwitched({ from: data.decisionModels[next.dm]?.title, note: fitNote(data.decisionModels[next.dm], data.hardware[patch.hw]) });
-      next.dm = decisionModelFor(data, patch.hw);
+    delete next.switchedFrom;
+    if (patch.hw) {
+      next.dm = decisionModelFor(data, patch.hw, sel.dm);
+      if (sel.dm && next.dm !== sel.dm) next.switchedFrom = sel.dm;
     }
     setSel(next);
     if (patch.target) return;
@@ -58,17 +56,16 @@ export function RouterBuilder({ data, initial }) {
 
   const dm = data.decisionModels[sel.dm];
   const hw = data.hardware[sel.hw];
-  const fit = memoryFit(dm, hw);
+  const previous = data.decisionModels[sel.switchedFrom];
   const state = hardwareState(dm, hw, data.hardware);
-  // Every decision model that fits the chosen hardware, by family.
-  const models = Object.values(data.decisionModels);
-  const fitting = models.filter((m) => memoryFit(m, hw).ok && hardwareState(m, hw, data.hardware).state !== "unsupported");
+  const fitting = eligibleDecisionModels(data, sel.hw);
+  const hidden = Object.keys(data.decisionModels).length - fitting.length;
   const families = [...new Set(fitting.map((m) => m.family))].map((f) => ({ id: f, models: fitting.filter((m) => m.family === f) }));
   const harnessTiers = [
     { id: "command", label: "One command", ids: data.recipe.harnesses.filter((id) => data.harnesses[id]?.connect) },
     { id: "manual", label: "Manual settings", ids: data.recipe.harnesses.filter((id) => !data.harnesses[id]?.connect) },
   ].filter((t) => t.ids.length);
-  const steps = sel.target === "kubernetes" ? result.kubernetes : result.docker;
+  const steps = sel.target === "kubernetes" ? result?.kubernetes : result?.docker;
   const dmPill = (o) => (
     <>
       <span className="font-mono font-semibold">{o.m.title}</span>
@@ -117,7 +114,11 @@ export function RouterBuilder({ data, initial }) {
             <>
               <span>{dm?.description}</span>
               {fitNote(dm, hw) && <span className="block mt-1" aria-live="polite">{fitNote(dm, hw)}</span>}
-              {switched && <span className="block mt-1" aria-live="polite">Switched from {switched.from}: {switched.note}</span>}
+              {previous && dm && (
+                <span className="block mt-1" aria-live="polite">
+                  Switched from {previous.title} to {dm.title}. {hardwareState(previous, hw).reason || fitNote(previous, hw)}
+                </span>
+              )}
             </>
           }
         >
@@ -134,9 +135,11 @@ export function RouterBuilder({ data, initial }) {
                 />
               </div>
             ))}
-            {fitting.length < models.length && (
+            {!dm ? (
+              <p role="status">No decision model can run on {hw?.displayName}. Choose different hardware to get a launch command.</p>
+            ) : hidden > 0 && (
               <p className="text-[11px] text-muted-foreground">
-                {models.length - fitting.length} more need more memory than one {hw?.displayName} GPU has.
+                {hidden} {hidden === 1 ? "model is" : "models are"} unavailable on {hw?.displayName}.
               </p>
             )}
           </div>
@@ -170,16 +173,16 @@ export function RouterBuilder({ data, initial }) {
             </div>
           </ConfigRow>
         )}
-        <div className="px-4 py-2.5 flex items-center gap-3 bg-muted/30 rounded-b-2xl">
+        {result && <div className="px-4 py-2.5 flex items-center gap-3 bg-muted/30 rounded-b-2xl">
           <span className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground inline-flex items-center gap-1.5 shrink-0 sm:w-32">
             <Link2 size={12} aria-hidden /> Link
           </span>
           <code className="font-mono text-[12px] truncate min-w-0 flex-1" title={result.link}>{result.link}</code>
           <CopyButton text={result.link} label="Copy link" className="shrink-0" />
-        </div>
+        </div>}
       </section>
 
-      <section aria-labelledby="steps">
+      {steps && <section aria-labelledby="steps">
         <div className="flex flex-wrap items-center gap-3 mb-3">
           <h2 id="steps" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">Run it</h2>
           <Tabs
@@ -201,7 +204,7 @@ export function RouterBuilder({ data, initial }) {
             with provider placeholders.
           </span>
         </p>
-      </section>
+      </section>}
     </div>
   );
 }
