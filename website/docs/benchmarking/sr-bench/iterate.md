@@ -1,5 +1,6 @@
 ---
 title: Iterate with preview, replay and live evaluation
+description: Tune routing on development tasks, then evaluate the chosen policy on a disjoint holdout.
 ---
 
 # Iterate with preview, replay and live evaluation

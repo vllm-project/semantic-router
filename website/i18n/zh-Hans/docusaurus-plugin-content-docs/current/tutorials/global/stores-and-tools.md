@@ -1,4 +1,6 @@
 ---
+title: 存储与工具
+description: 整台 Router 的存储与工具设置，为路由局部插件和 Router 的工具行为提供支撑。
 is_mtpe: false
 translation:
   source_commit: "0873f2c7f01781223836e24da8446006b636115e"
