@@ -41,9 +41,8 @@ a Blackwell GPU.
   unpack the weights to BF16 on every call, so a request takes a little longer
   than BF16 (62.0 ms against 48.2 ms with graphs). On NVIDIA GPUs, `--dtype auto`
   runs a fused int4 kernel for up to 256 rows that narrows the gap.
-- **NVFP4 is the fastest and smallest**, on the GPUs that have FP4 tensor cores:
-  23.2 ms against BF16's 62.6 ms per request on an RTX PRO 6000 Blackwell, in
-  17.2 GB. It changes the most answers of the three.
+- **NVFP4 speeds up inference on Blackwell**: 23.2 ms per request against
+  BF16's 62.6 ms on an RTX PRO 6000 Blackwell, using 17.2 GB of device memory. It changes the most answers of the three.
 
 :::note
 A quantized package also runs the approximate fused kernels its records allow
