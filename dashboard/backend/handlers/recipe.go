@@ -170,6 +170,10 @@ func requiredRecipeDigest(w http.ResponseWriter, r *http.Request) (string, bool)
 		writeRecipeError(w, http.StatusPreconditionRequired, errors.New("If-Match recipe digest is required"))
 		return "", false
 	}
+	// The tag names the recipe digest, not the answer's bytes. The Dashboard's
+	// gzip layer weakens it on a compressed detail answer, so a client that
+	// echoes the ETag it received sends W/"sha256:..."; it names the same digest.
+	raw = strings.TrimPrefix(raw, "W/")
 	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' || strings.Contains(raw[1:len(raw)-1], "\"") {
 		writeRecipeError(w, http.StatusBadRequest, errors.New("If-Match must contain one quoted recipe digest"))
 		return "", false
