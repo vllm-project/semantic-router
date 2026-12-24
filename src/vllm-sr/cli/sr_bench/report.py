@@ -1232,6 +1232,10 @@ def session_routing_report(
         )
         failed_calls = sum(
             row["transport_status"] in {"failed", "cancelled", "interrupted"}
+            or (
+                row["transport_status"] == "completed"
+                and row["output_complete"] is False
+            )
             for row in rows
         )
         session_complete = (
@@ -1293,14 +1297,8 @@ def session_routing_report(
         len(case["metadata"]["session_routing"]["turns"]) for case in cases
     )
     attempted_turns = sum(row["call_id"] is not None for row in turns)
-    completed_turns = sum(
-        row["transport_status"] == "completed" and row["output_complete"] is True
-        for row in turns
-    )
-    failed_turns = sum(
-        row["transport_status"] in {"failed", "cancelled", "interrupted"}
-        for row in turns
-    )
+    completed_turns = sum(session["completed_turns"] for session in sessions)
+    failed_turns = sum(session["failed_turns"] for session in sessions)
     usage_complete = (
         execution_complete
         and len(usage_rows) == planned_turns

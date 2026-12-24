@@ -558,7 +558,7 @@ def test_cli_plan_run_report_preserves_native_mrcr_measurements(
         canonical(json.loads(record["prompt"])): answer
         for record, answer in zip(
             records,
-            ("prefix answer", "wrong", "prefix abcX"),
+            ("prefix answer", "wrong", "<think>hidden</think>\t prefix abc\n"),
             strict=True,
         )
     }
@@ -596,6 +596,7 @@ def test_cli_plan_run_report_preserves_native_mrcr_measurements(
         0.0,
         6 / 7,
     ]
+    assert service.store.results(run_id)[2]["answer"] == "prefix abc\n"
     assert report["summary"]["targets"][0]["accuracy"] is None
     assert report["summary"]["targets"][0]["sr_bench_score"] is None
     assert len(provider.requests) == 3

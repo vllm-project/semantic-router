@@ -354,12 +354,17 @@ the published benchmark IDs or weights.
 
 The `session_observation` report keeps planned, attempted, completed, failed and
 undispatched turn counts separate. The HTTP success rate uses every frozen turn
-as its denominator, so a partial run is a lower bound. Latency uses successful
-responses; p95 is assessable only for a complete session run. Selected-model
+as its denominator, so a partial run is a lower bound. A length-truncated HTTP
+success still counts as a failed turn, not an undispatched turn. Latency uses
+successful responses; p95 is assessable only for a complete session run. Selected-model
 continuity and tool-loop switch violations use only transitions with known
 models. Missing model, usage and cache evidence remains unknown. Each turn's
 cache qualification is checked against the saved call's final usage without
 changing the original provider receipt.
+
+For mixed targets, the Dashboard shows scored and observed case counts separately
+alongside their combined count over planned cases. Session details come from the
+per-benchmark report even when the target also ran other benchmarks.
 
 Each turn records three distinct phase values: `benchmark_phase` comes from the
 frozen schedule, `request_phase` is derived from the messages actually sent, and
@@ -437,7 +442,8 @@ native inclusive edge rules.
 The adapter passes native role/content messages through `context.call` and
 grades its final visible text. The registered EvalScope adapter sets
 `prefix_filter` to `None`, so its `lstrip(None)` removes leading whitespace
-before the prefix check, prefix removal and `SequenceMatcher` ratio. This uses
+before the prefix check, prefix removal and `SequenceMatcher` ratio. Trailing
+whitespace stays in the prediction and can change the score. This uses
 sr-bench's streaming calls, frozen plans and failure accounting, not EvalScope's
 native runner or report pipeline. Incomplete output has no grade. The transport
 does not reproduce hidden tool calls or other configured EvalScope filters and

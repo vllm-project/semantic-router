@@ -524,6 +524,11 @@ def test_output_truncation_fails_closed_and_keeps_all_turns_planned(
         assert observation["planned_turns"] == 6
         assert observation["attempted_turns"] == 1
         assert observation["completed_turns"] == 0
+        assert observation["failed_turns"] == 1
+        assert observation["sessions"][0]["failed_turns"] == 1
+        assert observation["failed_sessions"] == 1
+        assert observation["undispatched_turns"] == 5
+        assert observation["http_successes"] == 1
         assert observation["turns"][0]["output_complete"] is False
         assert observation["execution_complete"] is False
     finally:

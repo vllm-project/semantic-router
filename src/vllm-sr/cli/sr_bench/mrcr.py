@@ -308,7 +308,7 @@ def grade(*, case: dict[str, Any], prediction: str) -> dict[str, Any]:
 
 
 def execute(case: dict[str, Any], context: AdapterContext) -> dict[str, Any]:
-    response = context.call(messages=case["messages"])
+    response = context.call(messages=case["messages"], preserve_final_whitespace=True)
     if response.get("output_complete") is not True:
         raise CallFailure("MRCR output is incomplete; no native grade was recorded")
     prediction = response.get("final")

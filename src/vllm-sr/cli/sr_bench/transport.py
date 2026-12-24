@@ -67,13 +67,13 @@ def fault_receipt(headers: Mapping[str, str]) -> dict[str, Any] | None:
         raise CallFailure("Provider fault receipt is invalid") from exc
 
 
-def final_content(content):
+def final_content(content: str, *, preserve_whitespace: bool = False) -> str:
     # Explicit reasoning tags may be emitted inside content by self-hosted models.
     if "<think>" in content:
         content = re.sub(r"<think>.*?</think>", "", content, flags=re.S)
         if "<think>" in content:
             return ""
-    return content.strip()
+    return content if preserve_whitespace else content.strip()
 
 
 def _is_tool_result_message(message: dict) -> bool:
@@ -357,6 +357,8 @@ def chat(
     fault_schedule_id=None,
     fault_session_id=None,
     fault_call_index: int | None = None,
+    *,
+    preserve_final_whitespace: bool = False,
 ):
     started = time.monotonic()
     endpoint = target["base_url"].rstrip("/") + "/chat/completions"
@@ -434,7 +436,9 @@ def chat(
         )
         resp_status = response.status_code if response is not None else None
         return {
-            "final": final_content(content),
+            "final": final_content(
+                content, preserve_whitespace=preserve_final_whitespace
+            ),
             "reasoning": reasoning,
             "model": model,
             "provider_model_observed": provider_model_observed,

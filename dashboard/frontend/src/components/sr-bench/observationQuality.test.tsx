@@ -89,6 +89,7 @@ function renderMetrics(
   metrics: TargetMetrics,
   status: Run['status'] = 'completed',
   targets: TargetMetrics[] = [metrics],
+  benchmarks: Report['benchmarks'] = [{ ...metrics, benchmark: 'cache-token-probe-v1' }],
 ): string {
   const run: Run = {
     id: 'observation-run',
@@ -123,7 +124,7 @@ function renderMetrics(
     run_id: run.id,
     status,
     summary: { targets },
-    benchmarks: [{ ...metrics, benchmark: 'cache-token-probe-v1' }],
+    benchmarks,
     limitations: [],
     provenance: {},
   }
@@ -167,6 +168,33 @@ describe('non-binary quality presentation', () => {
     expect(html).not.toContain('<th>Scored / observed</th>')
     expect(html).toContain('<td>2 / 3</td>')
     expect(html).toContain('<td>1 / 4</td>')
+  })
+
+  it.each([
+    [0, 2],
+    [1, 1],
+  ])('counts %i scored and %i observed outcomes for the same target', (scored, observed) => {
+    const mixed = { ...observation, result_kind: 'mixed', total: 3, completed: 2, scored, observed }
+    const html = renderMetrics(mixed, 'running', [mixed], [])
+    expect(html).toContain('<th>Scored + observed / planned</th>')
+    expect(html).toContain(`<td>2 / 3 (${scored} scored, ${observed} observed)</td>`)
+  })
+
+  it('shows the session diagnostics of a mixed target from its per-benchmark row', () => {
+    const mixed = { ...observation, result_kind: 'mixed', total: 2, completed: 2, observed: 2 }
+    const html = renderMetrics(
+      mixed,
+      'completed',
+      [mixed],
+      [
+        { ...observation, benchmark: 'cache-token-probe-v1' },
+        { ...sessionObservation, benchmark: 'live-session-routing-v1' },
+      ],
+    )
+    expect(html).toContain('Session-routing observations')
+    expect(html).toContain('Model continuity')
+    expect(html).toContain('Cache evidence qualifications: unknown: 2')
+    expect(html).toContain('phase-a: 2')
   })
 
   it.each([

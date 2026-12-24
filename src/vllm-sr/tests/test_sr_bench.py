@@ -812,7 +812,7 @@ def test_shared_api_enforces_actor_scope(tmp_path, target):
 
 def test_final_only_and_bucket_validation():
     assert final_content("<think>A") == ""
-    assert final_content("<think>B</think>A") == "A"
+    assert final_content("<think>B</think> A\n") == "A"
     case = {"benchmark": "mmlu-pro", "answer": "A"}
     assert basic_grade(case, "A is probably the answer")["correct"] is False
     with pytest.raises(CallFailure):

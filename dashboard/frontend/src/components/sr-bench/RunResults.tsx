@@ -21,6 +21,29 @@ import DatasetExposure from './DatasetExposure'
 import { BenchLoading, Disclosure, Notice, TableFrame } from './benchUi'
 import { benchTable, benchText } from './benchStyles'
 
+const observationOnly = (target: TargetMetrics) =>
+  target.result_kind === 'cache-observation-v1' || target.result_kind === 'session-observation-v1'
+
+const hasMixedObservations = (
+  target: TargetMetrics,
+): target is TargetMetrics & { observed: number } =>
+  target.result_kind === 'mixed' && typeof target.observed === 'number'
+
+function outcomeHeading(targets: TargetMetrics[]): string {
+  if (targets.some(hasMixedObservations)) return 'Scored + observed'
+  if (targets.length && targets.every(observationOnly)) return 'Observed'
+  return targets.some(observationOnly) ? 'Scored or observed' : 'Scored'
+}
+
+function outcomeCounts(target: TargetMetrics): string {
+  const planned = number(target.total)
+  if (hasMixedObservations(target)) {
+    const count = target.scored === undefined ? undefined : target.scored + target.observed
+    return `${number(count)} / ${planned} (${number(target.scored)} scored, ${number(target.observed)} observed)`
+  }
+  return `${number(observationOnly(target) ? target.observed : target.scored)} / ${planned}`
+}
+
 export function MetricsTable({
   targets,
   manifest,
@@ -34,11 +57,6 @@ export function MetricsTable({
   running: boolean
   summary?: boolean
 }) {
-  const observationOnly = (target: TargetMetrics) =>
-    target.result_kind === 'cache-observation-v1' || target.result_kind === 'session-observation-v1'
-  const observationOnlyCohort = targets.length > 0 && targets.every(observationOnly)
-  const mixedObservationCohort = targets.some(observationOnly) && !observationOnlyCohort
-
   return (
     <TableFrame>
       <table className={benchTable}>
@@ -47,13 +65,7 @@ export function MetricsTable({
             <th>Target</th>
             <th>{summary ? 'Macro accuracy' : 'Accuracy'}</th>
             <th>Correct / denominator</th>
-            <th>
-              {observationOnlyCohort
-                ? 'Observed / planned'
-                : mixedObservationCohort
-                  ? 'Scored or observed / planned'
-                  : 'Scored / planned'}
-            </th>
+            <th>{outcomeHeading(targets)} / planned</th>
             <th>Failures</th>
             <th>Observed model cost</th>
             <th>Tokens</th>
@@ -89,11 +101,7 @@ export function MetricsTable({
                   ? '—'
                   : `${number(target.correct)} / ${number(target.total)}`}
               </td>
-              <td>
-                {preview
-                  ? '—'
-                  : `${number(observationOnly(target) ? target.observed : target.scored)} / ${number(target.total)}`}
-              </td>
+              <td>{preview ? '—' : outcomeCounts(target)}</td>
               <td>{number(target.failed)}</td>
               <td>{money(target.cost_usd)}</td>
               <td>{number(tokenTotal(target.tokens))}</td>
@@ -107,7 +115,6 @@ export function MetricsTable({
     </TableFrame>
   )
 }
-
 
 function SessionObservationDetails({ targets }: { targets: TargetMetrics[] }) {
   const observations = targets.flatMap((target) =>
@@ -229,10 +236,10 @@ function BenchmarkMatrix({
   benchmarks: string[]
 }) {
   const running = active(run.status)
-  const rows = report.benchmarks as Array<TargetMetrics & { benchmark: string }>
+  const rows = report.benchmarks
   const targetIDs = [...new Set(rows.map((row) => row.id))]
   const cell = (target: string, benchmark: string) =>
-    rows.find((row) => row.id === target && String(row.benchmark) === benchmark)
+    rows.find((row) => row.id === target && row.benchmark === benchmark)
   const best = Object.fromEntries(
     benchmarks.map((benchmark) => [
       benchmark,
@@ -319,6 +326,9 @@ export default function RunResults({
   onRetry?: () => void
 }) {
   const metrics = report?.summary.targets ?? run.summary?.targets ?? []
+  const sessionTargets = report?.benchmarks.some((row) => row.session_observation)
+    ? report.benchmarks
+    : metrics
   const chartPoints =
     run.status === 'completed' && run.manifest.mode === 'live'
       ? metrics.flatMap((target) =>
@@ -338,7 +348,7 @@ export default function RunResults({
             : [],
         )
       : []
-  const benchmarkIDs = [...new Set(report?.benchmarks.map((row) => String(row.benchmark)) ?? [])]
+  const benchmarkIDs = [...new Set(report?.benchmarks.map((row) => row.benchmark) ?? [])]
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {recovery}
@@ -412,7 +422,7 @@ export default function RunResults({
           Summary metrics will appear as results are persisted.
         </p>
       )}
-      {metrics.length > 0 && <SessionObservationDetails targets={metrics} />}
+      <SessionObservationDetails targets={sessionTargets} />
       <p className={benchText.muted}>
         {metrics.some((target) => !binaryAccuracyApplies(target))
           ? 'Binary accuracy does not apply to non-binary or mixed cohorts.'
@@ -430,11 +440,7 @@ export default function RunResults({
                   <h4 className={`${benchText.h4} font-mono text-xs`}>{benchmark}</h4>
                   <MetricsTable
                     manifest={run.manifest}
-                    targets={
-                      report.benchmarks.filter(
-                        (row) => row.benchmark === benchmark,
-                      ) as TargetMetrics[]
-                    }
+                    targets={report.benchmarks.filter((row) => row.benchmark === benchmark)}
                     preview={false}
                     running={active(run.status)}
                   />

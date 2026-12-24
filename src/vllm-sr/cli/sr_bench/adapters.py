@@ -33,7 +33,15 @@ class AdapterContext(Protocol):
     config: dict
     limits: dict
 
-    def call(self, messages, role="subject", target=None, extra_body=None) -> dict: ...
+    def call(
+        self,
+        messages,
+        role="subject",
+        target=None,
+        extra_body=None,
+        *,
+        preserve_final_whitespace: bool = False,
+    ) -> dict: ...
     def cancelled(self) -> bool: ...
 
 

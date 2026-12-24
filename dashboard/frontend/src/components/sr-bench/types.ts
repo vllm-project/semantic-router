@@ -343,7 +343,7 @@ export interface Report {
     wall_time_s?: number | null
     total_spend_usd?: number | null
   }
-  benchmarks: Array<Record<string, unknown>>
+  benchmarks: Array<TargetMetrics & { benchmark: string }>
   limitations: string[]
   provenance: Record<string, unknown> & {
     accounting_correction?: AccountingCorrectionReceipt | null
