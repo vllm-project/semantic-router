@@ -142,6 +142,14 @@ func TestABufferedRefusalIsAskedOfAnotherVendorOnce(t *testing.T) {
 	outcomes := fallbackOutcomes(call.record)
 	require.Len(t, outcomes, 1)
 	require.Equal(t, "succeeded", outcomes[0].Metadata["final_status"])
+	// The refused answer was a call: its attempt keeps the usage it reported,
+	// and its cost, which the request's leaves out, keeps the request from
+	// reading as fully priced.
+	refused := fallbackExecution(t, call.record).Attempts[0]
+	require.Equal(t, 200, refused.PromptTokens)
+	require.Equal(t, 3, refused.CompletionTokens)
+	require.Nil(t, refused.Cost)
+	require.Equal(t, 1, call.record.CostAccounting.UnpricedAttempts)
 }
 
 // Under the default, pass, the client gets the refusal as the provider sent

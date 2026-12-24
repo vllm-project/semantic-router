@@ -209,7 +209,12 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 		refusedFor = time.Since(ctx.ProcessingStartTime)
 	}
 	record := ensureFallbackRecord(orch, ctx, model)
-	record.Attempts = append(record.Attempts, r.refusedAttempt(ctx, model, refusedFor))
+	refused := r.refusedAttempt(ctx, model, refusedFor)
+	// The refused answer was a call: it keeps the usage and charge it
+	// reported, while its cost stays out of the request's, as a failed
+	// attempt's does.
+	noteAttemptUsage(&refused, response.Usage)
+	record.Attempts = append(record.Attempts, refused)
 	defer r.recordFallbackExecution(ctx)
 	// The answer's headers are written with the retry's: name it retried
 	// until the retry fails.

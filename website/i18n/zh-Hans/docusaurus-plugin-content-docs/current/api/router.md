@@ -402,8 +402,8 @@ Dashboard 的 **Requests** 页面使用记录的 token 用量，以及配置的�
 | --- | --- |
 | `pricing_source` | 使用模型的 `providers.models[].pricing` 时为 `configured`；没有设置、而内置目录为该模型的提供方列出了价格时为 `catalog_list_price`。目录价格是估算值。 |
 | `cost_source` | 当 `actual_cost` 是提供方为该调用收取的费用（按其用量中 `total_cost` 的报告，以模型的定价币种读取；模型没有定价时为 USD）时为 `billed`；当它是记录的用量按模型费率计价的结果时为 `priced`。响应缓存命中没有发出调用，因此没有该字段。 |
-| `reported_charge`、`reported_charge_unit` | 调用的网关以其自己的单位报告的收费，例如 OpenRouter 以 `credits` 为单位的 `cost`。它不是 `actual_cost`，也永远不会加到其中：以模型币种计的收费就是 `actual_cost` 本身，带有 `cost_source: billed`。报告的零仍为零；网关没有报告时该字段不存在。 |
-| `unpriced_attempts` | 回退链在作答的那次尝试之前、到达了提供方的失败尝试。它们的成本未知，因此该记录最多为部分计价（`fallback_attempt_unpriced`），并且不与任何基线比较。 |
+| `reported_charge`、`reported_charge_unit` | 调用的网关以其自己的单位报告的收费，例如 OpenRouter 后端以 `credits` 为单位的 `cost`。它不是 `actual_cost`，也永远不会加到其中：以模型币种计的收费就是 `actual_cost` 本身，带有 `cost_source: billed`。报告的零仍为零；网关没有报告时该字段不存在。 |
+| `unpriced_attempts` | 回退链在作答的那次尝试之前、到达了提供方的失败尝试。它们的成本未知，因此该记录最多为部分计价（`fallback_attempt_unpriced`），并且不与任何基线比较。没有收到回复的尝试没有产生费用，不会被计入。 |
 | `caller_login` | 模型的后端使用客户端自己的登录凭据（`auth.credential: caller`）。其成本是这些 token 按 API 价格计算的费用，而不是客户端套餐实际收取的费用。 |
 | `unpriced_reason` | 缺少 `actual_cost` 的原因：`no_usage`、`pricing_not_configured`，或者对于 Looper 跳转自己的记录为 `counted_in_parent`。 |
 | `partial_usage` | 该用量是流在被其客户端或后端截断之前报告的用量：提示词是完整的（与 Anthropic 在 `message_start` 中的计数一致），输出只计到流已经计入的部分。`actual_cost` 按这么多计价，该记录在 `summary.coverage` 和运行视图中计为已计价，支出预算按这个价格计费（`settlement: partial_usage`）。结束之前没有报告任何用量的流（OpenAI 流最后才发送用量）不保留任何用量。 |

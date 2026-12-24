@@ -27,6 +27,25 @@ func responseCost(usage responseUsageMetrics, pricing *config.ModelPricing) (cos
 	return costForResponseUsage(usage, *pricing), pricing.Currency, store.CostSourcePriced, true
 }
 
+// callCost is what one call of model cost, as the Router settles it: its
+// billed charge, else its usage at the model's pricing, in that pricing's
+// currency. ok is false when the call reported no usage, or neither is known.
+func (r *OpenAIRouter) callCost(model string, usage responseUsageMetrics) (cost float64, currency, source string, ok bool) {
+	if r == nil || r.Config == nil || usage.invalid {
+		return 0, "", "", false
+	}
+	pricing, priced := r.Config.GetFullModelPricing(model)
+	if usage.billedCost == nil && (!priced || !responseUsageHasPricableBreakdown(usage)) {
+		return 0, "", "", false
+	}
+	var rates *config.ModelPricing
+	if priced {
+		rates = &pricing
+	}
+	cost, currency, source, ok = responseCost(usage, rates)
+	return cost, normalizeReplayCurrency(currency), source, ok
+}
+
 func (r *OpenAIRouter) buildReplayUsageCost(ctx *RequestContext, usage responseUsageMetrics) routerreplay.UsageCost {
 	var selectedPricing *config.ModelPricing
 	if r != nil && r.Config != nil && ctx != nil && ctx.RequestModel != "" && !ctx.LooperStreamingActive {

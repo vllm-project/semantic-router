@@ -434,7 +434,8 @@ type AttemptOutcome struct {
 	// Cost is what the attempt's call cost in Currency, as Replay records a
 	// call's cost: what its gateway billed, or its usage at the model's
 	// rates, as CostSource says (billed or priced). A zero is kept; nil when
-	// neither is known.
+	// neither is known. Only the attempt whose answer the Router settled has
+	// one: a failed attempt's cost stays out of the request's.
 	Cost       *float64 `json:"cost,omitempty"`
 	Currency   string   `json:"currency,omitempty"`
 	CostSource string   `json:"cost_source,omitempty"`

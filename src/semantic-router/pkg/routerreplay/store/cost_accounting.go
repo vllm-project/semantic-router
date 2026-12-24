@@ -96,7 +96,8 @@ type CostAccounting struct {
 	// UnpricedAttempts counts the calls a fallback chain made before the one
 	// that answered which reached a provider, whose cost is unknown:
 	// ActualCost is the answering call's alone. A record with any is not
-	// fully priced and is compared with no baseline.
+	// fully priced and is compared with no baseline. A call that got no
+	// reply charged nothing and is not counted.
 	UnpricedAttempts int `json:"unpriced_attempts,omitempty"`
 	// CallerLogin marks a model served on the client's own provider login
 	// (auth.credential: caller): its cost is what the same tokens cost at API

@@ -97,9 +97,10 @@ const (
 )
 
 // ResponseVendor identifies a provider whose failures arrive in an envelope
-// other than its wire format's canonical error object. The backend's provider
-// type selects it; members a wire contract does not declare are tolerated for
-// every backend and need no vendor.
+// other than its wire format's canonical error object, or whose usage reports
+// a charge in a unit of its own. The backend's provider type selects it;
+// members a wire contract does not declare are tolerated for every backend and
+// need no vendor.
 type ResponseVendor string
 
 // ResponseVendorCloudflare decodes Cloudflare Workers AI failures: a top-level
@@ -114,7 +115,8 @@ const ResponseVendorSnowflake ResponseVendor = "snowflake"
 
 // ResponseVendorOpenRouter decodes OpenRouter failures: the canonical OpenAI
 // error object without a type, plus a provider metadata object and a
-// top-level user_id. Accepted responses use the canonical contract.
+// top-level user_id. Accepted responses use the canonical contract, and a Chat
+// usage's cost is OpenRouter's charge in credits.
 const ResponseVendorOpenRouter ResponseVendor = "openrouter"
 
 type Policy struct {
@@ -124,7 +126,8 @@ type Policy struct {
 	SourcePreservation SourcePreservationPolicy
 	Limits             Limits
 	// ResponseVendor selects a provider's own failure envelope at the response
-	// boundary. Empty decodes the wire format's canonical error object.
+	// boundary, and the unit of a charge its usage reports. Empty decodes the
+	// wire format's canonical error object and reads no such charge.
 	ResponseVendor ResponseVendor
 	// RejectUnknownUpstreamFields fails an upstream response, stream frame or
 	// error envelope that carries a member its wire contract does not declare,

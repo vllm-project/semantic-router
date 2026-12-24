@@ -502,9 +502,9 @@ type Usage struct {
 	// reported.
 	BilledCost *float64
 	// ReportedCharge is what a gateway charged for the call in a unit of its
-	// own, as OpenRouter reports usage.cost in credits. It is kept apart from
-	// BilledCost: no price, budget or client reply reads it. Nil when none
-	// was reported.
+	// own, as an OpenRouter backend reports usage.cost in credits
+	// (ResponseVendorOpenRouter). It is kept apart from BilledCost: no price,
+	// budget or client reply reads it. Nil when none was reported.
 	ReportedCharge *Charge
 }
 

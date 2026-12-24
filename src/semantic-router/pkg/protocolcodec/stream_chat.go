@@ -727,7 +727,7 @@ func (decoder *chatStreamDecoder) decodeChunkEvents(chunk chatChunkWire) ([]llmp
 		events = append(events, choiceEvents...)
 	}
 	if chunk.Usage != nil {
-		usage, usageErr := decodeChatUsage(*chunk.Usage)
+		usage, usageErr := decodeChatUsage(*chunk.Usage, decoder.policy.ResponseVendor)
 		if usageErr != nil {
 			return nil, nil, usageErr
 		}

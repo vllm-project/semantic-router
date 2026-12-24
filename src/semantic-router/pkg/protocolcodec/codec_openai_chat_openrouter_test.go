@@ -162,7 +162,8 @@ func TestOpenRouterStreamRepeatFinishTranslatesAcrossClientFormats(t *testing.T)
 // one that carries usage. The charge is usage.cost, in credits, once; the
 // upstream_inference_cost beside it is what OpenRouter paid, never the
 // customer's charge; and a stream that ended before usage reported no charge,
-// not a zero one. No client frame carries the charge.
+// not a zero one. The same cost from a backend that is not OpenRouter has no
+// unit the Router knows, so it is no charge. No client frame carries one.
 func TestOpenRouterStreamReportsItsChargeOnceInCredits(t *testing.T) {
 	credits := func(amount float64) *llmprotocol.Charge {
 		return &llmprotocol.Charge{Amount: amount, Unit: llmprotocol.ChargeUnitCredits}
@@ -172,6 +173,7 @@ func TestOpenRouterStreamReportsItsChargeOnceInCredits(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name   string
+		other  bool
 		edit   func(string) string
 		chunks int
 		done   bool
@@ -179,6 +181,7 @@ func TestOpenRouterStreamReportsItsChargeOnceInCredits(t *testing.T) {
 		charge *llmprotocol.Charge
 		total  int64
 	}{
+		{name: "other_backend", other: true, chunks: 3, done: true, total: 13},
 		{name: "through_done", chunks: 3, done: true, charge: credits(0.00014), total: 13},
 		{name: "zero_cost", edit: withCost(`"cost": 0,`), chunks: 3, done: true, charge: credits(0), total: 13},
 		{name: "no_cost", edit: withCost(""), chunks: 3, done: true, total: 13},
@@ -196,7 +199,15 @@ func TestOpenRouterStreamReportsItsChargeOnceInCredits(t *testing.T) {
 			if err := json.Unmarshal([]byte(fixture), &stream); err != nil {
 				t.Fatal(err)
 			}
-			translator, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1,
+			policy := llmprotocol.DefaultPolicy()
+			if !tc.other {
+				policy.ResponseVendor = llmprotocol.ResponseVendorOpenRouter
+			}
+			engine, err := NewEngine(NewBuiltinRegistry(), policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			translator, err := engine.NewStream(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1,
 				llmprotocol.StreamContext{Context: context.Background(), PublicModel: "public-model", ProviderModel: "openai/gpt-4.1-nano"})
 			if err != nil {
 				t.Fatal(err)

@@ -49,12 +49,14 @@ func withGatewayCharge(cfg string) string {
 }
 
 // A marker in a request's last message changes how openrouter-model sends
-// the fixture: with its usage.cost set to zero or left out, or cut between
-// its two stop chunks, before the one that carries usage. Without one it is
-// sent whole, through [DONE].
+// the fixture: with its usage.cost set to zero or left out, or ended between
+// its two stop chunks, before the one that carries usage, by closing the
+// stream or by dropping the connection. Without one it is sent whole, through
+// [DONE].
 const (
 	openRouterZeroCost = "__openrouter_zero_cost__"
 	openRouterNoCost   = "__openrouter_no_cost__"
+	openRouterClosed   = "__openrouter_closed__"
 	openRouterCut      = "__openrouter_cut__"
 )
 
@@ -66,7 +68,7 @@ func writeRateLimited(w http.ResponseWriter) {
 }
 
 // writeOpenRouterStream streams the OpenRouter fixture as the marker in the
-// request's last message says. A cut stream drops the connection.
+// request's last message says.
 func writeOpenRouterStream(w http.ResponseWriter, body map[string]any) {
 	fixture, err := os.ReadFile("../protocolcodec/testdata/contracts/openrouter-chat-stream-in.json")
 	if err != nil {
@@ -92,9 +94,9 @@ func writeOpenRouterStream(w http.ResponseWriter, body map[string]any) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	cut := strings.Contains(last, openRouterCut)
+	closed, cut := strings.Contains(last, openRouterClosed), strings.Contains(last, openRouterCut)
 	chunks := stream.Chunks
-	if cut {
+	if closed || cut {
 		chunks = chunks[:2]
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -107,7 +109,9 @@ func writeOpenRouterStream(w http.ResponseWriter, body map[string]any) {
 	if cut {
 		panic(http.ErrAbortHandler)
 	}
-	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	if !closed {
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}
 }
 
 // fallbackExecution is the attempts a record's fallback outcome audits.
@@ -142,17 +146,22 @@ func requireReportedCharge(t *testing.T, want, got *float64, unit string) {
 // inference cost in its place, and a stream that ended before its usage has
 // no charge, no usage and no cost. The 429's unknown cost erases none of
 // that, and leaves the request, and the run it belongs to, partly priced at
-// best and claiming no saving. The client never receives the charge.
+// best and claiming no saving. A stream that closed before its usage still
+// settles, so its record says it leaves out the 429; one whose connection
+// dropped ends the chain unsettled, with no cost at all. The client never
+// receives the charge.
 func TestFallbackRecordsEachAttemptsReportedChargeOnce(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		marker string
-		charge *float64
-		tokens int
+		name    string
+		marker  string
+		charge  *float64
+		tokens  int
+		settled bool
 	}{
-		{name: "through_done", charge: credits(0.00014), tokens: 13},
-		{name: "zero_cost", marker: openRouterZeroCost, charge: credits(0), tokens: 13},
-		{name: "no_cost", marker: openRouterNoCost, tokens: 13},
+		{name: "through_done", charge: credits(0.00014), tokens: 13, settled: true},
+		{name: "zero_cost", marker: openRouterZeroCost, charge: credits(0), tokens: 13, settled: true},
+		{name: "no_cost", marker: openRouterNoCost, tokens: 13, settled: true},
+		{name: "closed_after_first_stop", marker: openRouterClosed, settled: true},
 		{name: "cut_after_first_stop", marker: openRouterCut},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -192,16 +201,21 @@ func TestFallbackRecordsEachAttemptsReportedChargeOnce(t *testing.T) {
 			require.Equal(t, 1, summary.Cost.UnpricedRecords, "the run reads as fully priced")
 			accounting := call.record.CostAccounting
 			if tc.tokens == 0 {
-				// The record has no usage to account for, and no charge.
 				require.Nil(t, served.Cost, "a stream that ended before its usage was given a cost")
 				require.Nil(t, call.record.ActualCost, "a stream that ended before its usage was given a cost")
 				require.Nil(t, call.record.TotalTokens)
-				require.True(t, accounting == nil || accounting.ReportedCharge == nil, "%+v", accounting)
+			}
+			if !tc.settled {
+				require.True(t, accounting == nil || accounting.ReportedCharge == nil && accounting.CostSource == "", "%+v", accounting)
 				return
 			}
-			require.NotNil(t, accounting)
-			requireReportedCharge(t, tc.charge, accounting.ReportedCharge, accounting.ReportedChargeUnit)
+			require.NotNil(t, accounting, "the record does not say it leaves out the 429")
 			require.Equal(t, 1, accounting.UnpricedAttempts)
+			requireReportedCharge(t, tc.charge, accounting.ReportedCharge, accounting.ReportedChargeUnit)
+			if tc.tokens == 0 {
+				require.Equal(t, store.UnpricedNoUsage, accounting.UnpricedReason)
+				return
+			}
 			// The usage at the model's rates stays the call's cost, in USD,
 			// beside the charge in credits: 9 prompt and 4 completion tokens.
 			const priced = (9*2.0 + 4*10.0) / 1e6
@@ -219,9 +233,10 @@ func TestFallbackRecordsEachAttemptsReportedChargeOnce(t *testing.T) {
 	}
 }
 
-// The response-phase fallback calls its candidate buffered: the attempt that
-// answered keeps OpenRouter's charge in credits beside its priced cost, and
-// the 429 before it is the attempt whose cost is unknown.
+// The response-phase fallback calls its candidate, an OpenRouter backend,
+// buffered: the attempt that answered keeps OpenRouter's charge in credits
+// beside its priced cost, and the 429 before it is the attempt whose cost is
+// unknown.
 func TestResponsePhaseFallbackRecordsTheCandidatesReportedCharge(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.RetryableStatusCodes = []int{http.StatusTooManyRequests}
@@ -229,6 +244,8 @@ func TestResponsePhaseFallbackRecordsTheCandidatesReportedCharge(t *testing.T) {
 	params := cfg.ModelConfig["model-fallback-1"]
 	params.Pricing = config.ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10}
 	cfg.ModelConfig["model-fallback-1"] = params
+	cfg.ProviderProfiles["prof-openrouter"] = config.ProviderProfile{Type: "openrouter", BaseURL: "http://127.0.0.1:8002"}
+	cfg.VLLMEndpoints[1].ProviderProfileName = "prof-openrouter"
 	reply, err := os.ReadFile("../protocolcodec/testdata/contracts/openrouter-chat-response-in.json")
 	require.NoError(t, err)
 	router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {

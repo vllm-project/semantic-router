@@ -375,8 +375,8 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 	// The response phases settled the candidate's usage before its attempt
 	// closes, as far as its call reported any.
 	usage := settledAttemptUsage(ctx)
-	noteAttemptTokens(&attempt, usage)
-	noteAttemptCost(ctx, &attempt, usage)
+	noteAttemptUsage(&attempt, usage)
+	r.noteAttemptCost(&attempt, usage)
 	if failure != "" {
 		attempt.ErrorMessage, attempt.Discarded = failure, true
 		record.Attempts = append(record.Attempts, attempt)

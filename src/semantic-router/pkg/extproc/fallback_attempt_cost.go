@@ -1,13 +1,16 @@
 package extproc
 
 import (
+	"slices"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// noteAttemptTokens gives an attempt the token counts its call's usage
-// reported; a count it did not report stays 0.
-func noteAttemptTokens(attempt *fallback.AttemptOutcome, usage llmprotocol.Usage) {
+// noteAttemptUsage gives an attempt the usage its call reported and the
+// charge its gateway reported in a unit of its own. A count or charge the
+// call did not report stays unset.
+func noteAttemptUsage(attempt *fallback.AttemptOutcome, usage llmprotocol.Usage) {
 	if usage.InputTotal.Value != nil {
 		attempt.PromptTokens = int(*usage.InputTotal.Value)
 	}
@@ -17,48 +20,63 @@ func noteAttemptTokens(attempt *fallback.AttemptOutcome, usage llmprotocol.Usage
 	if usage.Total.Value != nil {
 		attempt.TotalTokens = int(*usage.Total.Value)
 	}
-}
-
-// noteAttemptCost gives the attempt serving the response the cost the Router
-// settled for its call, once its usage settled, and the charge its gateway
-// reported in a unit of its own. A call that reported no usage keeps no cost:
-// a finish reason alone is no evidence of a zero charge.
-func noteAttemptCost(ctx *RequestContext, attempt *fallback.AttemptOutcome, usage llmprotocol.Usage) {
-	if usage.State != llmprotocol.UsageAvailable {
-		return
-	}
-	if ctx.RequestCostPriced {
-		cost := ctx.RequestCost
-		attempt.Cost, attempt.Currency, attempt.CostSource = &cost, ctx.RequestCostCurrency, ctx.RequestCostSource
-	}
 	if charge := usage.ReportedCharge; charge != nil {
 		amount := charge.Amount
 		attempt.ReportedCharge, attempt.ReportedChargeUnit = &amount, charge.Unit
 	}
 }
 
-// settledAttemptUsage is the usage the Router settled for the call serving the
-// response: as far as its stream reported it, or its buffered answer's.
-func settledAttemptUsage(ctx *RequestContext) llmprotocol.Usage {
-	if ctx.SemanticStreamState != nil {
-		return ctx.SemanticStreamState.usage
+// noteAttemptCost gives the attempt serving the response what its call cost,
+// priced from its own usage as any call is (callCost). A call that reported
+// no usage keeps no cost: a finish reason is no evidence of a zero charge.
+func (r *OpenAIRouter) noteAttemptCost(attempt *fallback.AttemptOutcome, usage llmprotocol.Usage) {
+	if cost, currency, source, ok := r.callCost(attempt.Model, responseUsageFromSemanticUsage(usage)); ok {
+		attempt.Cost, attempt.Currency, attempt.CostSource = &cost, currency, source
 	}
-	if ctx.SemanticResponse != nil {
+}
+
+// settledAttemptUsage is the usage the Router settled for the call serving the
+// response: its settled answer's, which counts a second call where one
+// replaced an empty filtered stream, else as far as its stream reported it.
+func settledAttemptUsage(ctx *RequestContext) llmprotocol.Usage {
+	state := ctx.SemanticStreamState
+	if ctx.SemanticResponse != nil && (state == nil || ctx.StreamingComplete && !ctx.StreamingAborted) {
 		return ctx.SemanticResponse.Usage
+	}
+	if state != nil {
+		return state.usage
 	}
 	return llmprotocol.Usage{State: llmprotocol.UsageUnavailable}
 }
 
-// unpricedFallbackAttempts counts the failed attempts before the fallback
-// candidate serving the response that reached a provider. Replay records no
-// cost for a failed call, so what they cost is unknown, never zero. A call
-// the gateway answered itself, or that got no reply, reached none.
+// unpricedFallbackAttempts counts the failed attempts of the fallback chain
+// before the candidate whose answer the Router is settling, whatever path the
+// response then takes, that reached a provider. Replay records no cost for a
+// failed call, so theirs is unknown, never zero. A call that got no reply,
+// whose connection failed, was reset or timed out, charged nothing, as a
+// request no provider answered does.
 func unpricedFallbackAttempts(ctx *RequestContext) int {
+	record := ctx.FallbackRecord
+	if record == nil || !settlingFallbackCandidate(ctx) {
+		return 0
+	}
 	count := 0
-	for _, attempt := range fallbackFailures(ctx) {
-		if !attempt.LocalReply && attempt.StatusCode != 0 {
+	for _, attempt := range record.Attempts {
+		if attempt.Discarded && !attempt.LocalReply && attempt.StatusCode != 0 {
 			count++
 		}
 	}
 	return count
+}
+
+// settlingFallbackCandidate reports that the answer being settled is a
+// fallback candidate's: the native gateway's candidate still in flight, or
+// the response-phase candidate the chain recorded as served.
+func settlingFallbackCandidate(ctx *RequestContext) bool {
+	if ctx.nativeFallbackResponse != nil {
+		return true
+	}
+	return slices.ContainsFunc(ctx.FallbackRecord.Attempts, func(attempt fallback.AttemptOutcome) bool {
+		return !attempt.Discarded
+	})
 }
