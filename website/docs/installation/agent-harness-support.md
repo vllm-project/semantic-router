@@ -1,11 +1,15 @@
 ---
 title: Agent harness support
-sidebar_label: Agent harness support
+sidebar_label: Harness support
+description: The twelve checks an agent harness passes to be Supported, where each harness stands today, and how to add a harness.
 ---
 
 import Matrix from './_harness-support-matrix.md';
 
 # Agent harness support
+
+To connect a harness, see [Connect your agent](agent-harness). This page is
+for checking how well a harness is supported, and for contributors adding one.
 
 vLLM Semantic Router supports an agent harness when it passes twelve checks:
 three for connecting it, six for the Router reading its requests, one for its

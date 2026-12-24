@@ -121,8 +121,9 @@ func MessageText(message map[string]json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// completionText returns the first choice's text of a chat completion or of
-// its event stream.
+// completionText returns the text of choice index 0 of a chat completion or
+// of its event stream. The choices array need not be in index order, so the
+// text is read from the same choice as choiceLogprobs reads.
 func completionText(body []byte) string {
 	body = bytes.TrimSpace(body)
 	if len(body) == 0 {
@@ -131,20 +132,26 @@ func completionText(body []byte) string {
 	if body[0] == '{' {
 		var completion struct {
 			Choices []struct {
+				Index   int `json:"index"`
 				Message struct {
 					Content string `json:"content"`
 				} `json:"message"`
 				Text string `json:"text"`
 			} `json:"choices"`
 		}
-		if json.Unmarshal(body, &completion) != nil || len(completion.Choices) == 0 {
+		if json.Unmarshal(body, &completion) != nil {
 			return ""
 		}
-		choice := completion.Choices[0]
-		if choice.Message.Content != "" {
-			return choice.Message.Content
+		for _, choice := range completion.Choices {
+			if choice.Index != 0 {
+				continue
+			}
+			if choice.Message.Content != "" {
+				return choice.Message.Content
+			}
+			return choice.Text
 		}
-		return choice.Text
+		return ""
 	}
 	var text strings.Builder
 	for _, data := range eventData(body) {
@@ -169,7 +176,7 @@ func completionText(body []byte) string {
 }
 
 // completionFinishReason returns the finish reason of the choice
-// completionText reads: the first choice of a chat completion, or the last
+// completionText reads: choice index 0 of a chat completion, or the last
 // reason choice 0 of its event stream reports. It is empty when the answer
 // reports none. Each choice decodes on its own, so a malformed choice cannot
 // hide the reason of the one read.
@@ -182,16 +189,24 @@ func completionFinishReason(body []byte) string {
 		var completion struct {
 			Choices []json.RawMessage `json:"choices"`
 		}
-		if json.Unmarshal(body, &completion) != nil || len(completion.Choices) == 0 {
+		if json.Unmarshal(body, &completion) != nil {
 			return ""
 		}
-		var first struct {
-			FinishReason string `json:"finish_reason"`
+		for _, raw := range completion.Choices {
+			var choice struct {
+				Index        int             `json:"index"`
+				FinishReason json.RawMessage `json:"finish_reason"`
+			}
+			if json.Unmarshal(raw, &choice) != nil || choice.Index != 0 {
+				continue
+			}
+			var reason string
+			if json.Unmarshal(choice.FinishReason, &reason) != nil {
+				return ""
+			}
+			return reason
 		}
-		if json.Unmarshal(completion.Choices[0], &first) != nil {
-			return ""
-		}
-		return first.FinishReason
+		return ""
 	}
 	var reason string
 	for _, data := range eventData(body) {

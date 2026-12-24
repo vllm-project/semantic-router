@@ -149,7 +149,7 @@ class Change:
             body = line[1:].rstrip("\r\n")
             if line[0] in "+-":
                 shown = body if body in mine or not body.strip() else NOT_SHOWN
-                diff[index] = line[0] + hide_secrets(shown + "\n")
+                diff[index] = line[0] + hide_secrets(shown + "\n", cut=False)
         return "".join(diff)
 
     def _masked(self, text: str, key_label: str) -> str:
@@ -196,6 +196,10 @@ class Change:
 SECRET_NAME = re.compile(
     r"token|secret|password|passwd|api[_-]?key|authorization|credential", re.I
 )
+# A header table can carry its key inline, as Codex configs do:
+# http_headers = { "X-Api-Key" = "<a long credential>" }. The setting's name
+# gives nothing away, so mask the value whose header name does.
+INLINE_PAIR = re.compile(r'("([^"]+)"\s*[=:]\s*")([^"]*)(")')
 SETTING_LINE = re.compile(r'(\s*"?([\w.-]+)"?\s*[=:]\s*)(.*?)(,?\s*)$')
 
 
@@ -245,9 +249,17 @@ def _hidden(value: Any, ours: Any, name: str) -> Any:
     return value
 
 
-def hide_secrets(text: str) -> str:
+def hide_inline_pair(pair: re.Match[str]) -> str:
+    """A quoted pair inside an inline table, its value hidden when its name is
+    a credential's."""
+    value = "<hidden>" if SECRET_NAME.search(pair.group(2)) else pair.group(3)
+    return pair.group(1) + value + pair.group(4)
+
+
+def hide_secrets(text: str, cut: bool = True) -> str:
     """A whole file as shown: a line that sets a credential, or a bearer header,
-    keeps its name and loses its value, and a long line is cut short."""
+    keeps its name and loses its value, and a long line is cut short unless cut
+    is False."""
     lines = []
     for line in text.splitlines(keepends=True):
         found = SETTING_LINE.match(line)
@@ -256,8 +268,10 @@ def hide_secrets(text: str) -> str:
             name, value = found.group(2), found.group(3)
             if SECRET_NAME.search(name) or "bearer " in value.lower():
                 shown = f'{found.group(1)}"<hidden>"{found.group(4)}'
+            elif "{" in value:
+                shown = INLINE_PAIR.sub(hide_inline_pair, line)
         body = shown.rstrip("\n")
-        if len(body) > SHOWN_LINE:
+        if cut and len(body) > SHOWN_LINE:
             cut = len(body) - SHOWN_LINE
             shown = f"{body[:SHOWN_LINE]}... ({cut:,} more characters)\n"
         lines.append(shown)
