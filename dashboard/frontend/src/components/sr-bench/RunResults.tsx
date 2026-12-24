@@ -20,6 +20,55 @@ import DatasetExposure from './DatasetExposure'
 import { BenchLoading, Disclosure, Notice, TableFrame } from './benchUi'
 import { benchTable, benchText } from './benchStyles'
 
+interface GradedQuality {
+  label: string
+  score: number | null
+}
+
+function completedMean(complete: boolean, mean: number | null): number | null {
+  return complete && typeof mean === 'number' && Number.isFinite(mean) ? mean : null
+}
+
+/** Weighted rubric and token-coverage cohorts have a labeled mean only when fully graded. */
+function gradedQuality(target: TargetMetrics): GradedQuality | null {
+  const rubric = target.weighted_rubric
+  if (rubric) {
+    return {
+      label: 'Weighted rubric score',
+      score: completedMean(rubric.complete, rubric.mean_normalized),
+    }
+  }
+  const coverage = target.token_coverage
+  if (coverage) {
+    return {
+      label: 'Mean task credit',
+      score: completedMean(coverage.complete, coverage.mean_credit),
+    }
+  }
+  return null
+}
+
+function benchmarkScore(row: TargetMetrics | undefined): number | null {
+  if (!row) return null
+  const quality = gradedQuality(row)
+  if (quality) return quality.score
+  return hasScoredOutcomes(row) && typeof row.accuracy === 'number' ? row.accuracy : null
+}
+
+function QualityScore({ target, running }: { target: TargetMetrics; running: boolean }) {
+  const quality = gradedQuality(target)
+  return (
+    <>
+      {quality && quality.score !== null
+        ? `${quality.label}: ${percent(quality.score)}`
+        : running
+          ? 'Pending'
+          : 'Incomplete'}
+      <small className="block text-muted-foreground">Binary accuracy unavailable</small>
+    </>
+  )
+}
+
 export function MetricsTable({
   targets,
   manifest,
@@ -39,7 +88,13 @@ export function MetricsTable({
         <thead>
           <tr>
             <th>Target</th>
-            <th>{summary ? 'Macro accuracy' : 'Accuracy'}</th>
+            <th>
+              {targets.some((target) => gradedQuality(target) || target.result_kind === 'mixed')
+                ? 'Quality'
+                : summary
+                  ? 'Macro accuracy'
+                  : 'Accuracy'}
+            </th>
             <th>Correct / denominator</th>
             <th>Scored / planned</th>
             <th>Failures</th>
@@ -53,13 +108,19 @@ export function MetricsTable({
             <tr key={target.id}>
               <th scope="row">{targetName(manifest, target.id)}</th>
               <td>
-                {preview
-                  ? 'Preview only'
-                  : hasScoredOutcomes(target)
-                    ? percent(summary ? target.macro_accuracy : target.accuracy)
-                    : running
-                      ? 'Pending'
-                      : 'Incomplete'}
+                {preview ? (
+                  'Preview only'
+                ) : gradedQuality(target) ? (
+                  <QualityScore target={target} running={running} />
+                ) : target.result_kind === 'mixed' ? (
+                  'Binary accuracy unavailable'
+                ) : hasScoredOutcomes(target) ? (
+                  percent(summary ? target.macro_accuracy : target.accuracy)
+                ) : running ? (
+                  'Pending'
+                ) : (
+                  'Incomplete'
+                )}
                 {!preview &&
                   !summary &&
                   hasScoredOutcomes(target) &&
@@ -69,7 +130,11 @@ export function MetricsTable({
                     </small>
                   )}
               </td>
-              <td>{preview ? '—' : `${number(target.correct)} / ${number(target.total)}`}</td>
+              <td>
+                {preview || gradedQuality(target) || target.result_kind === 'mixed'
+                  ? '—'
+                  : `${number(target.correct)} / ${number(target.total)}`}
+              </td>
               <td>{preview ? '—' : `${number(target.scored)} / ${number(target.total)}`}</td>
               <td>{number(target.failed)}</td>
               <td>{money(target.cost_usd)}</td>
@@ -103,14 +168,7 @@ function BenchmarkMatrix({
   const best = Object.fromEntries(
     benchmarks.map((benchmark) => [
       benchmark,
-      Math.max(
-        ...targetIDs.map((target) => {
-          const row = cell(target, benchmark)
-          return row && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
-            ? row.accuracy
-            : -1
-        }),
-      ),
+      Math.max(...targetIDs.map((target) => benchmarkScore(cell(target, benchmark)) ?? -1)),
     ]),
   )
   return (
@@ -132,24 +190,28 @@ function BenchmarkMatrix({
               <th scope="row">{targetName(run.manifest, target)}</th>
               {benchmarks.map((benchmark) => {
                 const row = cell(target, benchmark)
-                const scored = !!row && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
+                const score = benchmarkScore(row)
                 return (
                   <td
                     key={benchmark}
                     className={cn(
                       'text-right font-mono tabular-nums',
-                      scored && targetIDs.length > 1 && row!.accuracy === best[benchmark]
+                      typeof score === 'number' && targetIDs.length > 1 && score === best[benchmark]
                         ? 'font-semibold text-foreground'
                         : 'text-muted-foreground',
                     )}
                   >
-                    {!row
-                      ? '—'
-                      : scored
-                        ? percent(row.accuracy)
-                        : running
-                          ? 'Pending'
-                          : 'Incomplete'}
+                    {!row ? (
+                      '—'
+                    ) : gradedQuality(row) ? (
+                      <QualityScore target={row} running={running} />
+                    ) : typeof score === 'number' ? (
+                      percent(score)
+                    ) : running ? (
+                      'Pending'
+                    ) : (
+                      'Incomplete'
+                    )}
                   </td>
                 )
               })}
@@ -197,6 +259,12 @@ export default function RunResults({
         )
       : []
   const benchmarkIDs = [...new Set(report?.benchmarks.map((row) => String(row.benchmark)) ?? [])]
+  const hasWeighted =
+    metrics.some((row) => row.weighted_rubric) ||
+    report?.benchmarks.some((row) => row.weighted_rubric)
+  const hasCredit =
+    metrics.some((row) => row.token_coverage) ||
+    report?.benchmarks.some((row) => row.token_coverage)
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {recovery}
@@ -271,12 +339,18 @@ export default function RunResults({
         </p>
       )}
       <p className={benchText.muted}>
-        Scores wait for every planned outcome; failures count as incorrect. Unknown usage and cost
-        remain “—”; incomplete evidence cannot establish a cost saving.
+        {hasWeighted
+          ? 'Weighted rubric scores require every planned grade; a missing grade is not zero.'
+          : hasCredit
+            ? 'Task credit requires every planned grade; a missing grade is not zero.'
+            : 'Scores wait for every planned outcome; failures count as incorrect.'}{' '}
+        Unknown usage and cost remain “—”; incomplete evidence cannot establish a cost saving.
       </p>
       {report && benchmarkIDs.length > 0 && run.manifest.mode !== 'preview' && (
         <>
-          <h3 className={`${benchText.h3} mt-4`}>Accuracy by benchmark</h3>
+          <h3 className={`${benchText.h3} mt-4`}>
+            {hasWeighted || hasCredit ? 'Scores by benchmark' : 'Accuracy by benchmark'}
+          </h3>
           <BenchmarkMatrix run={run} report={report} benchmarks={benchmarkIDs} />
           <Disclosure summary="Benchmark results">
             <div className="flex flex-col gap-2">
