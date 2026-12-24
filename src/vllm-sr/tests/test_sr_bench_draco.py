@@ -70,6 +70,12 @@ class Handler(BaseHTTPRequestHandler):
         if fault == "http" and judge:
             self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
             return
+        if fault == "scheduled_503" and self.headers.get("x-vsr-fault-schedule-id"):
+            self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
+            self.send_header("x-mock-fault-injected", "true")
+            self.send_header("x-mock-fault-receipt", '{"call_index":0,"status":503}')
+            self.end_headers()
+            return
         content = server.subject_answer
         finish = (
             "length"
@@ -421,6 +427,8 @@ def test_mixed_run_has_separate_quality_and_no_combined_score(
     binary = next(row for row in report["benchmarks"] if row["benchmark"] == "mmlu-pro")
     assert binary["accuracy"] == 1
     assert binary["accuracy_ci95"] is not None
+    assert binary["fault_summary"]["unfaulted_tasks"]["accuracy"] == 1
+    assert report["fault_summary"]["unfaulted_tasks"]["accuracy"] is None
     weighted = next(
         row for row in report["benchmarks"] if row["benchmark"] == draco.BENCHMARK_ID
     )
@@ -434,6 +442,32 @@ def test_mixed_run_has_separate_quality_and_no_combined_score(
     ):
         with pytest.raises(ValueError, match="binary results only"):
             operation()
+
+
+def test_scheduled_fault_keeps_rubric_outcomes_separate_from_binary_accuracy(
+    tmp_path: Path, provider: Provider
+) -> None:
+    value = document(root=tmp_path / "prepared", provider=provider)
+    case_id = plan(value)["cases"][0]["id"]
+    value["targets"].append({**value["targets"][0], "id": "second"})
+    value["fault_schedules"] = {case_id: [{"call_index": 0, "status": 503}]}
+    provider.fault = "scheduled_503"
+    store, _, run = run_document(root=tmp_path / "store", value=value)
+    report = make_report(store, run["id"])
+
+    faulted = report["fault_summary"]["faulted_tasks"]
+    unfaulted = report["fault_summary"]["unfaulted_tasks"]
+    assert faulted["failed"] == faulted["total"] == 2
+    assert unfaulted["completed"] == unfaulted["total"] == 2
+    for row in [report, *report["summary"]["targets"], *report["benchmarks"]]:
+        for key in ("faulted_tasks", "unfaulted_tasks"):
+            group = row["fault_summary"][key]
+            assert group["correct"] is None
+            assert group["accuracy"] is None
+    for target in report["summary"]["targets"]:
+        rubric = target["weighted_rubric"]
+        assert (rubric["planned"], rubric["graded"], rubric["failed"]) == (2, 1, 1)
+        assert rubric["mean_normalized"] is None
 
 
 def test_local_preparation_preserves_selection_identity_and_hides_rubrics(
@@ -476,6 +510,26 @@ def test_local_preparation_preserves_selection_identity_and_hides_rubrics(
     assert "call-emergency" not in json.dumps(public)
     with pytest.raises(ValueError, match="smoke/quick"):
         draco.prepare(**{**kwargs, "profile": "standard"})
+
+
+@pytest.mark.parametrize("weight", [True, "5"])
+def test_preparation_rejects_source_weights_the_legacy_loader_coerces(
+    tmp_path: Path, weight: object
+) -> None:
+    data = json.loads(FIXTURE.read_text())
+    row = data["rows"][0]["row"]
+    rubric = json.loads(row["answer"])
+    rubric["sections"][0]["criteria"][1]["weight"] = weight
+    row["answer"] = json.dumps(rubric)
+    source = tmp_path / "draco.json"
+    source.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="weights must be finite numbers"):
+        draco.prepare(
+            source_path=source,
+            revision="fixture-v1",
+            source_partition="fixture-test",
+            store=tmp_path / "store",
+        )
 
 
 def test_shared_kernel_is_importable_in_installed_and_copied_cli(

@@ -1057,6 +1057,7 @@ def test_offline_replay_regrade_and_export_never_infer(tmp_path, target):
     preview_metric = make_report(store, preview["id"])["summary"]["targets"][0]
     assert preview_metric["selected_models"] == {"model": 1}
     assert preview_metric["decisions"] == {"direct": 1}
+    assert preview_metric["fault_summary"]["unfaulted_tasks"]["accuracy"] is None
     assert report["summary"]["targets"][0]["sr_bench_score"] is None
     assert regrade(store, baseline["id"])["changed_count"] == 0
     exported = export_training(store, baseline["id"])

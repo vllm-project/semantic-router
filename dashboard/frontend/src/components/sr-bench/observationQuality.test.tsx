@@ -180,8 +180,15 @@ describe('non-binary quality presentation', () => {
     expect(html).toContain(`<td>2 / 3 (${scored} scored, ${observed} observed)</td>`)
   })
 
-  it('shows the session diagnostics of a mixed target from its per-benchmark row', () => {
-    const mixed = { ...observation, result_kind: 'mixed', total: 2, completed: 2, observed: 2 }
+  it('shows per-benchmark session diagnostics and rubric scores for the same mixed target', () => {
+    const mixed = {
+      ...observation,
+      result_kind: 'mixed',
+      total: 3,
+      completed: 3,
+      scored: 1,
+      observed: 2,
+    }
     const html = renderMetrics(
       mixed,
       'completed',
@@ -189,12 +196,22 @@ describe('non-binary quality presentation', () => {
       [
         { ...observation, benchmark: 'cache-token-probe-v1' },
         { ...sessionObservation, benchmark: 'live-session-routing-v1' },
+        {
+          ...observation,
+          benchmark: 'draco-routed-answer-v1',
+          result_kind: 'weighted-rubric-v1',
+          scored: 1,
+          observed: undefined,
+          weighted_rubric: { complete: true, mean_normalized: 0.75 },
+        },
       ],
     )
     expect(html).toContain('Session-routing observations')
     expect(html).toContain('Model continuity')
     expect(html).toContain('Cache evidence qualifications: unknown: 2')
     expect(html).toContain('phase-a: 2')
+    expect(html).toContain('<td>3 / 3 (1 scored, 2 observed)</td>')
+    expect(html).toContain('Weighted rubric score: 75%')
   })
 
   it.each([

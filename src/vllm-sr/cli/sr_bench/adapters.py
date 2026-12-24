@@ -154,7 +154,7 @@ def _initialize():
                 not in {"scicode", "tau3", "terminal-bench-2.1"},
                 weight=BENCHMARK_WEIGHTS[identity],
             )
-        from . import (  # noqa: PLC0415 - adapter initialization cycle
+        from . import (  # noqa: PLC0415 - registry cycle
             agent_task,
             cache_probe,
             draco,
@@ -164,10 +164,10 @@ def _initialize():
         )
 
         for diagnostic in (
+            router_flow_gpqa.ADAPTER,
             draco.adapter(),
             agent_task.adapter(),
             cache_probe.adapter(),
-            router_flow_gpqa.ADAPTER,
             mrcr.adapter(),
             session_routing.adapter(),
         ):

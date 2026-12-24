@@ -62,16 +62,16 @@ def test_catalog_and_clean_command_surface() -> None:
     assert result.exit_code == 0, result.output
     catalog = json.loads(result.output)
     assert catalog["version"] == "sr-bench-1.0"
-    benchmark_ids = {row["id"] for row in catalog["benchmarks"]}
-    assert {item[0] for item in BENCHMARKS} <= benchmark_ids
+    ids = {item["id"] for item in catalog["benchmarks"]}
+    assert {item[0] for item in BENCHMARKS} <= ids
     assert {
+        "tau3",
+        "router-flow-gpqa-evalscope",
+        "draco-routed-answer-v1",
         "agent-task-chat-v1",
         "cache-token-probe-v1",
-        "draco-routed-answer-v1",
-        "router-flow-gpqa-evalscope",
-    } <= benchmark_ids
-    assert "tau3" in benchmark_ids
-    assert "tau2" not in benchmark_ids
+    } <= ids
+    assert "tau2" not in ids
     assert set(benchmark.commands) == {
         "catalog",
         "setup",
