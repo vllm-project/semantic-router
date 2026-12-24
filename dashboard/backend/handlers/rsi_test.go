@@ -400,3 +400,57 @@ func TestRSIHandler_RollbackStopsRunningCanaryAndSanitizesErrors(t *testing.T) {
 		t.Fatalf("expected RunOnce to stop & restore before rollback executed, got %v", gotEvents)
 	}
 }
+
+func TestRSIHandler_StopDoesNotCancelRollback(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var ctxErrDuringRollback error
+
+	h := NewRSIHandler(RSIOptions{
+		Workdir: filepath.Join(t.TempDir(), "rsi-stop-rb"),
+		CommandRunner: func(ctx context.Context, _ string, _ []string, _ []string) ([]byte, error) {
+			close(started)
+			<-release
+			ctxErrDuringRollback = ctx.Err()
+			return []byte(`{"status":"ok","active":"v0"}`), nil
+		},
+	})
+	defer func() { _ = h.Close() }()
+
+	recPut := httptest.NewRecorder()
+	h.SaveIntentHandler(recPut, httptest.NewRequest(http.MethodPut, "/api/rsi/intent", strings.NewReader(`{"preset":"balanced"}`)))
+	if recPut.Code != http.StatusOK {
+		t.Fatalf("save intent: got %d", recPut.Code)
+	}
+
+	rbDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		h.RollbackHandler(rec, httptest.NewRequest(http.MethodPost, "/api/rsi/rollback", nil))
+		rbDone <- rec
+	}()
+	<-started
+
+	// StopLoopHandler must return 409 Conflict and leave the rollback untouched.
+	recStop := httptest.NewRecorder()
+	h.StopLoopHandler(recStop, httptest.NewRequest(http.MethodPost, "/api/rsi/loop/stop", nil))
+	if recStop.Code != http.StatusConflict {
+		t.Fatalf("StopLoopHandler during rollback got %d body=%s, want 409 Conflict", recStop.Code, recStop.Body.String())
+	}
+
+	// A concurrent rollback request must also return 409 Conflict.
+	recSecondRb := httptest.NewRecorder()
+	h.RollbackHandler(recSecondRb, httptest.NewRequest(http.MethodPost, "/api/rsi/rollback", nil))
+	if recSecondRb.Code != http.StatusConflict {
+		t.Fatalf("concurrent RollbackHandler got %d body=%s, want 409 Conflict", recSecondRb.Code, recSecondRb.Body.String())
+	}
+
+	close(release)
+	rbRec := <-rbDone
+	if rbRec.Code != http.StatusOK {
+		t.Fatalf("RollbackHandler after Stop got %d body=%s, want 200 OK", rbRec.Code, rbRec.Body.String())
+	}
+	if ctxErrDuringRollback != nil {
+		t.Fatalf("rollback context was canceled by StopLoopHandler: %v", ctxErrDuringRollback)
+	}
+}

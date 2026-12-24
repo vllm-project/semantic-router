@@ -109,7 +109,8 @@ type RSIOptions struct {
 }
 
 var (
-	rsiAllowedPresets = map[string]bool{
+	errRSIRollbackInProgress = errors.New("rsi rollback is in progress")
+	rsiAllowedPresets        = map[string]bool{
 		"cost_saver":    true,
 		"balanced":      true,
 		"quality_first": true,
@@ -469,7 +470,11 @@ func (h *RSIHandler) StopLoopHandler(w http.ResponseWriter, r *http.Request) {
 		writeRSIError(w, http.StatusForbidden, "dashboard is in read-only mode")
 		return
 	}
-	err := h.stopLoop()
+	err := h.stopNonRollback()
+	if errors.Is(err, errRSIRollbackInProgress) {
+		writeRSIError(w, http.StatusConflict, "rsi rollback is in progress")
+		return
+	}
 	h.mu.Lock()
 	state := h.loopState
 	h.mu.Unlock()
@@ -499,15 +504,11 @@ func (h *RSIHandler) RollbackHandler(w http.ResponseWriter, r *http.Request) {
 		writeRSIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.mu.Lock()
-	if h.rollbackRunning {
-		h.mu.Unlock()
-		writeRSIError(w, http.StatusConflict, "rsi rollback is already in progress")
-		return
-	}
-	h.mu.Unlock()
-
-	if err := h.stopLoop(); err != nil {
+	if err := h.stopNonRollback(); err != nil {
+		if errors.Is(err, errRSIRollbackInProgress) {
+			writeRSIError(w, http.StatusConflict, "rsi rollback is already in progress")
+			return
+		}
 		log.Printf("rsi rollback failed to stop active run: %v", err)
 		writeRSIError(w, http.StatusInternalServerError, "failed to stop active rsi run before rollback")
 		return
@@ -524,7 +525,8 @@ func (h *RSIHandler) RollbackHandler(w http.ResponseWriter, r *http.Request) {
 	seq := h.runSeq
 	done := make(chan struct{})
 	h.runDone = done
-	h.loopCancel = cancel
+	// Do not wire rollback's cancel into loopCancel so Stop cannot SIGTERM an in-flight rollback.
+	h.loopCancel = nil
 	h.rollbackRunning = true
 	h.loopState.Running = true
 	h.loopState.PID = 0
@@ -578,6 +580,26 @@ func (h *RSIHandler) RollbackHandler(w http.ResponseWriter, r *http.Request) {
 		"result": parsed,
 		"state":  h.buildStatus(),
 	})
+}
+
+func (h *RSIHandler) stopNonRollback() error {
+	h.mu.Lock()
+	if h.rollbackRunning {
+		h.mu.Unlock()
+		return errRSIRollbackInProgress
+	}
+	cancel := h.loopCancel
+	done := h.runDone
+	running := h.loopState.Running
+	if cancel != nil {
+		cancel()
+	}
+	h.mu.Unlock()
+
+	if running && done != nil {
+		<-done
+	}
+	return nil
 }
 
 func (h *RSIHandler) stopLoop() error {
