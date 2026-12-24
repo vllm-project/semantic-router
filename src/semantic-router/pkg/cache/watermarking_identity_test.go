@@ -23,11 +23,11 @@ func watermarkingIdentityRequest(watermarking *bool) llmprotocol.Request {
 // A request without watermarking must serialize, and so be cache-keyed,
 // exactly as before the field existed: existing cache entries keep matching.
 // The fingerprints below were computed for the same request on main at
-// 80dffcc, before llmprotocol.Request had the field.
+// 1f9089f70, before llmprotocol.Request had the field.
 func TestRequestWithoutWatermarkingKeepsItsCacheIdentity(t *testing.T) {
 	const (
-		exactBefore         = "4acb466d0dd33f4a4e5c488838f202ee9a87c6b781a9a6aa9abbfc84dae0972e"
-		compatibilityBefore = "89ef2b1c3332e77b6a3ddabe89c44a895d6435b588c0d67c3d544fa3c519f3af"
+		exactBefore         = "5590bd20b21e56c6c5ab1d20eab70ad001072ae83aed7a65c39d5ebe1b9d1d83"
+		compatibilityBefore = "ed80cb75d1e0f5bb126170682d490973bb7e7d3b64e3e57efd9360f1c9774e3c"
 	)
 	identity, err := BuildSemanticRequestIdentity(watermarkingIdentityRequest(nil))
 	if err != nil {
