@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .contracts import digest
-from .setup import PACKAGES, harness_paths
+from .setup import PACKAGES, harness_environment, harness_paths
 from .snapshots import capture_recipes
 
 ENVIRONMENT_PROBE = """
@@ -47,10 +47,11 @@ def capture_runner(manifest):
     }
     harnesses = {}
     if manifest["mode"] == "live":
-        for benchmark in sorted({case["benchmark"] for case in manifest["cases"]}):
-            if benchmark not in PACKAGES:
-                continue
-            root, interpreter = harness_paths(benchmark)
+        environments = {
+            harness_environment(case["benchmark"]) for case in manifest["cases"]
+        }
+        for name in sorted(environments & PACKAGES.keys()):
+            root, interpreter = harness_paths(name)
             try:
                 observed = subprocess.run(
                     [str(interpreter), "-c", ENVIRONMENT_PROBE],
@@ -71,7 +72,7 @@ def capture_runner(manifest):
                 raise ValueError(
                     "Could not capture installed harness provenance"
                 ) from exc
-            harnesses[benchmark] = {
+            harnesses[name] = {
                 "source_revision": revision,
                 "environment": dependencies,
                 "environment_sha256": digest(dependencies),

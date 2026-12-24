@@ -19,6 +19,7 @@ package controllers
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -141,7 +142,6 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 	ctx context.Context,
 	req ctrl.Request,
 	semanticrouter *vllmv1alpha1.SemanticRouter,
-	logger logr.Logger,
 ) (requeue bool, err error) {
 	if len(semanticrouter.Status.Conditions) != 0 {
 		return false, nil
@@ -170,7 +170,9 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 		return r.Status().Update(ctx, current)
 	})
 	if err != nil {
-		logger.Error(err, "Failed to update initial SemanticRouter status, will retry on next reconcile")
+		// Returned so that controller-runtime counts and logs the failure and
+		// retries with its backoff, like any other reconcile error.
+		return false, fmt.Errorf("failed to update initial SemanticRouter status: %w", err)
 	}
 	return true, nil
 }

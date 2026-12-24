@@ -15,7 +15,7 @@ import requests
 from cli.commands.benchmark import benchmark
 from cli.sr_bench import contracts
 from cli.sr_bench.contracts import (
-    MAX_REQUEST_BYTES,
+    MAX_REQUEST_BODY_BYTES,
     canonical,
     digest,
     plan,
@@ -459,12 +459,15 @@ def test_the_service_rejects_a_request_over_the_limit_exports_are_checked_agains
         for name, value in {
             **headers,
             "Content-Type": "application/json",
-            "Content-Length": str(MAX_REQUEST_BYTES + 1),
+            "Content-Length": str(MAX_REQUEST_BODY_BYTES + 1),
         }.items():
             connection.putheader(name, value)
         connection.endheaders()
         response = connection.getresponse()
         assert response.status == 400
-        assert f"{MAX_REQUEST_BYTES // MIB} MiB" in json.loads(response.read())["error"]
+        assert (
+            f"{MAX_REQUEST_BODY_BYTES // MIB} MiB"
+            in json.loads(response.read())["error"]
+        )
     finally:
         connection.close()

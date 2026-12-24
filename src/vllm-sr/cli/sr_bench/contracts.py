@@ -35,10 +35,9 @@ from .legacy_reasoning_modes import validate_conditions
 from .native_output import configure as configure_output_policy
 
 MAX_PARAMETER_BYTES = 65536
+MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
 MAX_INFERENCE_CALLS = 256
 MAX_CONCURRENCY = 32
-# The largest JSON body the service reads, which exporters check plans against.
-MAX_REQUEST_BYTES = 8 * 1024 * 1024
 STATELESS = "stateless"
 SESSION_AWARE = "session_aware"
 
@@ -121,14 +120,14 @@ def compact_manifest(manifest):
     return {key: value for key, value in manifest.items() if key != "cases"}
 
 
-def run_request_bytes(manifest):
+def run_request_body(manifest: dict, idempotency_key: str | None = None) -> dict:
+    return {"manifest": manifest, "idempotency_key": idempotency_key}
+
+
+def run_request_bytes(manifest: dict) -> int:
     """Size of the body `benchmark run` posts for a manifest sent as it is."""
     # The client's JSON encoding, which escapes non-ASCII text.
-    return len(
-        json.dumps(
-            {"manifest": manifest, "idempotency_key": None}, allow_nan=False
-        ).encode()
-    )
+    return len(json.dumps(run_request_body(manifest), allow_nan=False).encode())
 
 
 def catalog():

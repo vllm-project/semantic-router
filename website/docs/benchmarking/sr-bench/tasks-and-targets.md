@@ -1,5 +1,6 @@
 ---
 title: Prepare reusable tasks and targets
+description: Prepare frozen sr-bench tasks, and choose the targets an evaluation runs them against.
 ---
 
 # Prepare reusable tasks and targets
@@ -347,8 +348,12 @@ vllm-sr benchmark plan --manifest legacy-run.json
 The exporter preserves native order and sampling, including GPQA's seeded choice
 shuffle and SciQ's fixed choice order. Repeat `--category` to pass native category
 filters. Omitting `--samples-per-category` keeps every native-selected question,
-within the export bounds of 64 MiB of source/output data and 50,000 cases. The
-export fails rather than silently truncating.
+within the native export bounds of 64 MiB of source/output data and 50,000
+cases. The service accepts at most 8 MiB per request. Before writing the file,
+the exporter checks both the draft and frozen inline run requests as the CLI
+encodes them, including JSON escaping. If either is too large, select fewer
+samples or categories. An optional `--idempotency-key` also counts toward the
+request limit. The exporter never truncates cases.
 
 Native IDs, source digests, selection parameters, protocol and dependency lock
 are frozen in the manifest. Some native IDs are assigned after sampling, so
@@ -359,6 +364,9 @@ These are selection-bound
 identities, not cross-seed task equivalence or exposure-history evidence.
 Reference answers, solutions and native metadata stay inside the private
 `answer` field. The output file is owner-readable and refuses overwrite.
+Live runner provenance records the observed interpreter, installed packages
+and source revision once under `legacy-reasoning`, even when a run uses
+multiple legacy diagnostics.
 
 Run the exported manifest through the ordinary service:
 

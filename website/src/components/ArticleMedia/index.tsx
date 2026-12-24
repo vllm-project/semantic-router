@@ -58,7 +58,8 @@ export function ArticleFigure({ src, alt, width, height, diagram = false, childr
 
   return (
     <figure className={diagram ? `${styles.figure} ${styles.diagramFigure}` : styles.figure}>
-      <a href={imageUrl} target="_blank" rel="noopener noreferrer" className={styles.imageLink}>
+      {/* A frame, not a link: the site's image zoom (docusaurus-plugin-image-zoom) opens the image larger in place. */}
+      <div className={styles.imageLink}>
         <img
           className={styles.image}
           src={imageUrl}
@@ -68,7 +69,7 @@ export function ArticleFigure({ src, alt, width, height, diagram = false, childr
           loading="lazy"
           decoding="async"
         />
-      </a>
+      </div>
       {children && <figcaption className={styles.caption}>{children}</figcaption>}
     </figure>
   )

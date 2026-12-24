@@ -17,7 +17,7 @@ from cli.sr_bench import contracts
 from cli.sr_bench.canonical import digest
 from cli.sr_bench.contracts import (
     DEFAULT_LIMITS,
-    MAX_REQUEST_BYTES,
+    MAX_REQUEST_BODY_BYTES,
     plan,
     run_request_bytes,
 )
@@ -387,7 +387,7 @@ def test_case_sets_no_condition_uses_do_not_count_against_the_export_limit(
 ) -> None:
     # This exercises the worker's own bound, so lift the service's request limit
     # that every export is also checked against.
-    monkeypatch.setattr(contracts, "MAX_REQUEST_BYTES", MAX_EXPORT_BYTES)
+    monkeypatch.setattr(contracts, "MAX_REQUEST_BODY_BYTES", MAX_EXPORT_BYTES)
     entry = next(
         source
         for source in json.loads(bundle.read_text())["sources"]
@@ -1490,7 +1490,7 @@ def test_a_plain_only_export_with_long_explanations_runs_through_the_service(
     assert len(target.requests) == 32
     # The export measures exactly the request the service reads.
     assert sizes == [run_request_bytes(json.loads(frozen.read_text()))]
-    assert sizes[0] <= MAX_REQUEST_BYTES
+    assert sizes[0] <= MAX_REQUEST_BODY_BYTES
 
 
 def test_an_export_the_service_would_reject_fails_before_it_is_written(
@@ -1506,5 +1506,5 @@ def test_an_export_the_service_would_reject_fails_before_it_is_written(
     frozen = tmp_path / "conditions.json"
     exported = export_conditions(sources, source_template, frozen)
     assert exported.returncode != 0
-    assert str(MAX_REQUEST_BYTES) in exported.stderr
+    assert str(MAX_REQUEST_BODY_BYTES) in exported.stderr
     assert not frozen.exists()

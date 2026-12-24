@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -13,7 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 import test_sr_bench
+from cli.commands.benchmark import benchmark
+from cli.sr_bench.canonical import digest
 from cli.sr_bench.contracts import plan
 from cli.sr_bench.engine import Engine
 from cli.sr_bench.legacy_reasoning import (
@@ -21,12 +25,15 @@ from cli.sr_bench.legacy_reasoning import (
     ENVIRONMENT,
     PROTOCOL,
     REQUIREMENTS,
+    SOURCE_REVISION,
     inspect_runtime,
 )
 from cli.sr_bench.legacy_reasoning_export import export_manifest
 from cli.sr_bench.report import make_report
+from cli.sr_bench.service import Server
 from cli.sr_bench.setup import harness_paths
 from cli.sr_bench.store import TERMINAL, Store
+from click.testing import CliRunner
 from test_sr_bench import manifest
 
 target = test_sr_bench.target
@@ -687,6 +694,12 @@ def test_native_grader_error_retains_call_and_all_planned_denominators(
     report = make_report(store, run["id"])
     assert report["summary"]["targets"][0]["total"] == 15
     assert len(report["benchmarks"]) == 15
+    harnesses = report["provenance"]["runner"]["harnesses"]
+    assert set(harnesses) == {ENVIRONMENT}
+    harness = harnesses[ENVIRONMENT]
+    assert harness["source_revision"] == SOURCE_REVISION
+    assert harness["environment_sha256"] == digest(harness["environment"])
+    assert ["vllm-semantic-router-bench", "1.1.0"] in harness["environment"]["packages"]
     assert all(
         metric["total"] == 1 and metric["accuracy"] == 0
         for metric in report["benchmarks"]
@@ -783,6 +796,95 @@ def test_export_cli_writes_private_frozen_cases_and_refuses_overwrite(
     repeated = subprocess.run(command, capture_output=True, text=True, check=False)
     assert repeated.returncode != 0
     assert output.read_bytes() == before
+    assert not target.requests
+
+
+def test_inline_export_fits_frozen_run_request_or_refuses_output(
+    bundle: Path, target, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    maximum = 8 * 1024 * 1024
+    source = next(
+        entry
+        for entry in json.loads(bundle.read_text())["sources"]
+        if entry["dataset"] == "gsm8k"
+    )
+    # The native record and its prompt both expand to ASCII escapes on the wire.
+    question = "\u754c" * (maximum // 12 - 2048)
+    (bundle.parent / source["path"]).write_text(
+        json.dumps({"question": question, "answer": "#### 2"}, ensure_ascii=False)
+        + "\n"
+    )
+    template = manifest(target, name="")
+    del template["cases"]
+    draft = export_manifest(manifest=template, dataset="gsm8k", source_bundle=bundle)
+    frozen = plan(draft)
+    body = {"manifest": frozen, "idempotency_key": None}
+    wire_length = int(
+        requests.Request("POST", "http://localhost", json=body)
+        .prepare()
+        .headers["Content-Length"]
+    )
+    assert wire_length < maximum
+    template["name"] = "x" * (maximum - wire_length)
+    template_path, output = tmp_path / "template.json", tmp_path / "export.json"
+    template_path.write_text(json.dumps(template))
+    command = [
+        sys.executable,
+        "-m",
+        "cli.sr_bench.legacy_reasoning_export",
+        "--dataset",
+        "gsm8k",
+        "--source-bundle",
+        str(bundle),
+        "--manifest",
+        str(template_path),
+        "--output",
+    ]
+    subprocess.run([*command, str(output)], check=True, capture_output=True)
+    assert output.stat().st_size < maximum
+    frozen_path = tmp_path / "frozen.json"
+    runner = CliRunner()
+    planned = runner.invoke(
+        benchmark, ["plan", "--manifest", str(output), "--output", str(frozen_path)]
+    )
+    assert planned.exit_code == 0, planned.output[-500:]
+    store = Store(tmp_path / "store")
+    server = Server(("127.0.0.1", 0), store)
+    monkeypatch.setattr(
+        server.engine, "_run", lambda run_id, *_: store.status(run_id, "completed")
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        submitted = runner.invoke(
+            benchmark,
+            [
+                "--url",
+                f"http://127.0.0.1:{server.server_port}",
+                "--store",
+                str(store.root),
+                "--no-autostart",
+                "run",
+                "--detach",
+                "--manifest",
+                str(frozen_path),
+            ],
+        )
+        assert submitted.exit_code == 0, submitted.output[-500:]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    template["name"] += "x"
+    template_path.write_text(json.dumps(template))
+    oversized = tmp_path / "oversized.json"
+    rejected = subprocess.run(
+        [*command, str(oversized)], capture_output=True, text=True, check=False
+    )
+    assert rejected.returncode != 0
+    assert "8 MiB" in rejected.stderr
+    assert not oversized.exists()
     assert not target.requests
 
 

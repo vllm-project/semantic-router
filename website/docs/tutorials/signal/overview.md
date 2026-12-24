@@ -1,3 +1,8 @@
+---
+title: Signal
+description: Signals turn facts about a request, such as its length, language, subject or risk, into names that routing decisions reuse.
+---
+
 # Signal
 
 ## Overview
