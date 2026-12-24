@@ -111,9 +111,10 @@
   reasoning_effort: max
   subject:
     source_model: Muse Ember 1.1 (Max)
-    source_model_slug: muse-ember-1-1-max
+    source_model_slug: muse-ember-1-1
     run_kind: independent
     methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    published_snapshot_source: https://research.meta.ai/blog/muse-ember-1-1
     implementation: Artificial Analysis
     task_count: 100
     repeats: 5
@@ -139,7 +140,7 @@
   reasoning_effort: max
   subject:
     source_model: Muse Ember 1.1 (Max)
-    source_model_slug: muse-ember-1-1-max
+    source_model_slug: muse-ember-1-1
     run_kind: independent
     methodology_source: https://artificialanalysis.ai/evaluations/terminalbench-4-1
     agent_harness: mini-swe-agent
@@ -167,7 +168,7 @@
   reasoning_effort: max
   subject:
     source_model: Muse Ember 1.1 (Max)
-    source_model_slug: muse-ember-1-1-max
+    source_model_slug: muse-ember-1-1
     run_kind: independent
     methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
     agent_harness: Stirrup
@@ -208,7 +209,7 @@
   reasoning_effort: max
   subject:
     source_model: Muse Ember 1.1 (Max)
-    source_model_slug: muse-ember-1-1-max
+    source_model_slug: muse-ember-1-1
     run_kind: independent
     methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
     implementation: Artificial Analysis
@@ -234,7 +235,7 @@
   reasoning_effort: max
   subject:
     source_model: Muse Ember 1.1 (Max)
-    source_model_slug: muse-ember-1-1-max
+    source_model_slug: muse-ember-1-1
     run_kind: independent
     methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
     implementation: Artificial Analysis

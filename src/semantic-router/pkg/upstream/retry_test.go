@@ -130,7 +130,10 @@ func TestRetryAfterIsHonoredWithinItsBound(t *testing.T) {
 	if wait, ok := policy.retryAfter(withHeader("2"), rnd); !ok || wait < 2*time.Second || wait >= 3*time.Second {
 		t.Fatalf("Retry-After 2 waits %v (%v), want 2s to 3s", wait, ok)
 	}
-	for _, value := range []string{"60", "soon", "-1", ""} {
+	if wait, ok := policy.retryAfter(withHeader("30"), rnd); !ok || wait < 30*time.Second {
+		t.Fatalf("Retry-After at the cap waits %v (%v), want at least 30s", wait, ok)
+	}
+	for _, value := range []string{"60", "soon", "-1", "", "9223372037", "18446744074"} {
 		if _, ok := policy.retryAfter(withHeader(value), rnd); ok {
 			t.Fatalf("Retry-After %q was honored", value)
 		}

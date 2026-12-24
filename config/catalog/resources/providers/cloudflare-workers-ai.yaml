@@ -14,7 +14,7 @@ auth:
   prefix: Bearer
   injected_header: x-user-cloudflare-workers-ai-key
 presentation:
-  logo: monogram
+  logo: package:cloudflare
   monogram: Cf
   monochrome: false
 conformance:

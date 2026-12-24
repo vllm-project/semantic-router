@@ -50,7 +50,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
+  copyTextWithFeedback,
 } from '../ui'
 import { formatDateTime } from '../utils/dateTime'
 
@@ -86,6 +86,7 @@ import {
   countText,
   filterRunCalls,
   formatRunDuration,
+  getRoutingMemoryPath,
   runCostView,
   runCurrency,
   runHeadline,
@@ -447,8 +448,7 @@ function AgentRun() {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => {
-                    void navigator.clipboard?.writeText(window.location.href).catch(() => undefined)
-                    toast.success('Link copied')
+                    void copyTextWithFeedback(window.location.href, 'Link copied')
                   }}
                 >
                   <Link2 />
@@ -456,8 +456,7 @@ function AgentRun() {
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() => {
-                    void navigator.clipboard?.writeText(shownSession).catch(() => undefined)
-                    toast.success('Session ID copied', { description: shownSession })
+                    void copyTextWithFeedback(shownSession, 'Session ID copied', shownSession)
                   }}
                 >
                   <Copy />
@@ -537,6 +536,7 @@ function AgentRun() {
           calls={calls}
           autoplay={replay}
           startAt={step}
+          memoryPath={getRoutingMemoryPath(run)}
           onOpenRecord={(recordId) => navigate(getInsightsRecordPath(recordId))}
         />
       </Suspense>

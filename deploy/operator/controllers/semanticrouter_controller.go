@@ -48,6 +48,7 @@ type SemanticRouterReconciler struct {
 // +kubebuilder:rbac:groups=vllm.ai,resources=semanticrouters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vllm.ai,resources=semanticrouters/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=serviceaccounts,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch;create;update;patch;delete
@@ -76,7 +77,7 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 
-	if requeue, progressErr := r.ensureInitialProgressingStatus(ctx, req, semanticrouter, logger); requeue || progressErr != nil {
+	if requeue, progressErr := r.ensureInitialProgressingStatus(ctx, req, semanticrouter); requeue || progressErr != nil {
 		if progressErr != nil {
 			return ctrl.Result{}, progressErr
 		}
@@ -92,6 +93,7 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	if err := r.updateStatus(ctx, semanticrouter, baseSR); err != nil {
 		logger.Error(err, "Failed to update SemanticRouter status, will retry on next reconcile")
+		return ctrl.Result{}, fmt.Errorf("update SemanticRouter status: %w", err)
 	}
 
 	return ctrl.Result{RequeueAfter: retryAfter}, nil

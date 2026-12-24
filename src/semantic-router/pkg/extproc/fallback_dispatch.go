@@ -80,7 +80,10 @@ func (r *OpenAIRouter) recordPrimarySuccess(ctx *RequestContext) {
 		primaryModel = ctx.RequestModel
 	}
 	backendName := r.primaryBackendForAccounting(ctx, primaryModel)
-	orch.CircuitBreaker().RecordSessionSuccess(backendName, ctx.SessionID)
+	// StartTime tells the breaker whether this request began after the breaker
+	// opened; a late success from an older attempt must not close it. The
+	// session ends its own backoff at the same time.
+	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, ctx.SessionID, ctx.StartTime)
 }
 
 func (r *OpenAIRouter) primaryBackendForAccounting(ctx *RequestContext, primaryModel string) string {
@@ -658,6 +661,9 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	// after the final public wire and the attempt itself are accepted.
 	r.settleFallbackCandidateUsage(ctx, attemptDuration)
 	policyPlan.commit()
+	if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+		return unavailable, evalResult, nil
+	}
 	policyHeaders := policyPlan.headerOptions()
 
 	metrics.RecordModelRouting(primaryModel, candidateModel)
@@ -868,15 +874,17 @@ func (r *OpenAIRouter) prepareFallbackCandidateBody(engine *protocolcodec.Engine
 
 func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) ([]byte, *llmprotocol.Request, dispatchAdmission, error) {
 	dispatchRequest := *request
-	if err := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat); err != nil {
+	model := dispatch.effectiveBackendModel()
+	if err := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat, model); err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
-	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
+	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, model, dispatch.targetFormat)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
-	r.requestUnstoredOnCallerLogin(dispatch.targetFormat, &projected)
+	r.requestClientStore(ctx, dispatch.targetFormat, &projected)
+	r.applyAutomaticPromptCache(&projected, ctx, dispatch.targetFormat, model)
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
@@ -1157,7 +1165,7 @@ func (r *OpenAIRouter) buildFallbackImmediateResponse(
 
 // fallbackOutcomeSource is the source of the outcome the fallback audit
 // appends to a request's replay record.
-const fallbackOutcomeSource = "fallback"
+const fallbackOutcomeSource = routerreplay.OutcomeSourceFallback
 
 // recordFallbackExecution persists one bounded terminal audit record containing
 // every correlated attempt. It runs for success, exhaustion, cancellation, and

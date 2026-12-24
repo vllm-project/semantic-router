@@ -38,20 +38,48 @@ func PutSessionMemo(name, key string, value []byte, ttl time.Duration) {
 	}
 }
 
+// ReplaceSessionMemo updates an outstanding dispatch only while it is still
+// current. Stores without atomic replacement keep the original observation.
+func ReplaceSessionMemo(name, key string, expected, value []byte, ttl time.Duration) {
+	store, release, ok := acquireMemoStore()
+	if !ok {
+		return
+	}
+	defer release()
+	replacer, ok := store.(interface {
+		ReplaceMemo(name, key string, expected, value []byte, ttl time.Duration) error
+	})
+	if !ok {
+		return
+	}
+	if err := replacer.ReplaceMemo(name, key, expected, value, ttl); err != nil {
+		logging.ComponentWarnEvent("router", "session_memo_replace_failed", map[string]interface{}{"memo": name, "error": err.Error()})
+	}
+}
+
 // GetSessionMemo reads a memo from the shared state store; a miss, an error or
 // no shared store all read as absent.
 func GetSessionMemo(name, key string, ttl time.Duration) ([]byte, bool) {
+	value, found, _ := LookupSessionMemo(name, key, ttl)
+	return value, found
+}
+
+// LookupSessionMemo reads a memo from the shared state store as
+// GetSessionMemo does, and says whether a store answered: answered is false
+// without a published store that keeps memos, or when the read failed, so
+// found is false either way.
+func LookupSessionMemo(name, key string, ttl time.Duration) (value []byte, found, answered bool) {
 	store, release, ok := acquireMemoStore()
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
 	defer release()
 	value, found, err := store.GetMemo(name, key, ttl)
 	if err != nil {
 		logging.ComponentWarnEvent("router", "session_memo_read_failed", map[string]interface{}{"memo": name, "error": err.Error()})
-		return nil, false
+		return nil, false, false
 	}
-	return value, found
+	return value, found, true
 }
 
 // DropSessionMemo forgets a memo in the shared state store.
@@ -90,6 +118,17 @@ func (s *redisRouterSessionStore) PutMemo(name, key string, value []byte, ttl ti
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
 	return s.client.Set(ctx, s.memoKey(name, key), value, ttl).Err()
+}
+
+var replaceMemo = redis.NewScript(`
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+return redis.call("SET", KEYS[1], ARGV[2], "PX", ARGV[3])
+`)
+
+func (s *redisRouterSessionStore) ReplaceMemo(name, key string, expected, value []byte, ttl time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	return replaceMemo.Run(ctx, s.client, []string{s.memoKey(name, key)}, expected, value, ttl.Milliseconds()).Err()
 }
 
 func (s *redisRouterSessionStore) GetMemo(name, key string, ttl time.Duration) ([]byte, bool, error) {
