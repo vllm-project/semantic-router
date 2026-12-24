@@ -37,6 +37,7 @@ func TestDashboardHeadReachesReadHandlers(t *testing.T) {
 	client.Timeout = 5 * time.Second
 	for _, path := range []string{
 		"/healthz", "/api/setup/state", "/api/settings", "/api/instance",
+		"/api/setup/recipe", "/api/setup/recipe/connect", "/api/setup/harnesses",
 		"/api/auth/me", "/api/auth/bootstrap/can-register", "/api/auth/invitations/missing",
 		"/api/admin/users", "/api/admin/permissions", "/api/admin/audit-logs", "/api/admin/invitations",
 		"/api/mcp/servers", "/api/mcp/tools",
