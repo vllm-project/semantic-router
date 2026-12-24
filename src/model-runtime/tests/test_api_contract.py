@@ -9,6 +9,7 @@ import jsonschema
 import pytest
 import yaml
 from starlette.testclient import TestClient
+from vllm_srun import errors
 from vllm_srun.api.app import API_VERSION, OPENAPI_PATH, create_app
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.plugins.base import PackageRef
@@ -50,6 +51,16 @@ def client(qwen3_runtime):
 
 def post(client, body, path="/v1/decisions"):
     return client.post(path, json=body)
+
+
+def test_the_contract_lists_every_reason_in_its_order():
+    """The runtime's fixed reason words are the contract's enum, in the same order."""
+    question = [
+        reason for reasons in errors.QUESTION_REASONS.values() for reason in reasons
+    ]
+    words = [*errors.MEDIA_REASONS, *errors.REQUEST_REASONS, *question]
+    reason = SPEC["components"]["schemas"]["ErrorBody"]["properties"]["reason"]
+    assert reason["enum"] == list(dict.fromkeys(words))
 
 
 def test_decisions_response_matches_the_contract(client):
@@ -101,6 +112,8 @@ def test_the_card_reports_the_configured_engine_arguments(qwen3_package):
             "dtype": "auto",
             "enable_shared_context": False,
             "max_model_len": None,
+            "layer_yield_tokens": 0,
+            "batch_invariant": False,
         }
         body = {
             "state": STATE,
@@ -162,7 +175,7 @@ def test_metadata_keeps_loaded_identity_when_model_has_a_public_alias(
             },
             "options": {"return_meta": True},
         }
-        client = TestClient(create_app(runtime))
+        client = TestClient(create_app(runtime, systemone_schema="vllm-sr/4.0"))
         response = post(client, request, "/v1/systemone")
         assert response.status_code == 200
         body = response.json()
@@ -430,6 +443,22 @@ def test_body_that_is_not_json(client):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize("path", ["/v1/decisions", "/v1/bundle"])
+def test_a_body_nested_too_deeply_is_an_invalid_request(client, path):
+    # Python 3.14 still parses 20,000 levels; no supported version parses these.
+    depth = 100_000
+    response = client.post(
+        path,
+        content=b"[" * depth + b"]" * depth,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 400
+    check("ErrorResponse", response.json())
+    error = response.json()["error"]
+    assert error["code"] == "invalid_request"
+    assert error["message"] == "the request body is nested too deeply"
+
+
 @pytest.mark.parametrize(
     "field,old,surrogate",
     [
@@ -496,6 +525,11 @@ def test_escaped_surrogate_pair_is_accepted(client):
         ),
         ("Embedding", {"object": "embedding", "index": 0, "embedding": [0.5, -0.5]}),
         ("Embedding", {"object": "embedding", "index": 0, "embedding": "AAAAPw=="}),
+        ("RerankRequest", {"query": "q", "documents": ["d"]}),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "reject"}},
+        ),
     ],
 )
 def test_surface_payloads_match_the_contract(name, body):
@@ -514,6 +548,14 @@ def test_surface_payloads_match_the_contract(name, body):
         (
             "RerankRequest",
             {"query": "q", "documents": ["d"], "options": {"stream": True}},
+        ),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "truncate"}},
+        ),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "window"}},
         ),
     ],
 )
@@ -536,6 +578,8 @@ def test_models_health_metrics_and_openapi(client):
         "dtype": "auto",
         "enable_shared_context": True,
         "max_model_len": None,
+        "layer_yield_tokens": 0,
+        "batch_invariant": False,
     }
     assert card["numerics"] == "approximate" and "profile" not in card
     assert card["limits"]["max_options"] == 255 and card["limits"]["max_levels"] == 10
@@ -678,3 +722,22 @@ def test_a_client_that_disconnects_cancels_its_call(path):
     assert cancelled == [path]
     assert sent[0]["status"] == 499
     runtime.metrics.requests.labels.assert_called_with(endpoint=path, status="499")
+
+
+@pytest.mark.parametrize("path", ["/v1/classify", "/v1/bundle"])
+def test_an_exception_that_leaves_a_handler_is_counted_as_a_500(path):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    async def work(*args):
+        raise RuntimeError("the forward broke")
+
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(max_request_bytes=1024),
+        metrics=MagicMock(),
+        call=work,
+        bundle=work,
+    )
+    app = TestClient(create_app(runtime), raise_server_exceptions=False)
+    assert app.post(path, json={}).status_code == 500
+    runtime.metrics.requests.labels.assert_called_once_with(endpoint=path, status="500")

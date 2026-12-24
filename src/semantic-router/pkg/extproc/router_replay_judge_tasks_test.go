@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
@@ -38,7 +40,7 @@ func judgedReplayRecord(t *testing.T, id, responseBody, excerpt string) routerre
 }
 
 func judgeTasks(router *OpenAIRouter, query string) *ext_proc.ProcessingResponse {
-	return router.handleRouterReplayAPI("GET", "/api/v1/observability/replays/dataset/judge-tasks"+query)
+	return router.handleRouterReplayAPI(context.Background(), "GET", "/api/v1/observability/replays/dataset/judge-tasks"+query)
 }
 
 func judgeTaskCounts(t *testing.T, response *ext_proc.ProcessingResponse) map[string]interface{} {
@@ -79,12 +81,15 @@ func TestRouterReplayJudgeTasksCarryTheRecordedText(t *testing.T) {
 // digest of the input it shows.
 func TestRouterReplayJudgeTasksHideTheModelTheRequestWasSentTo(t *testing.T) {
 	record := judgedReplayRecord(t, "replay-1", openAIChatBody("primary answer"), "shadow answer")
-	captured := buildReplayRoutingRecord(&RequestContext{SemanticRequest: &llmprotocol.Request{
-		Model: "primary-upstream-id",
-		Messages: []llmprotocol.Message{{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{
-			{Kind: llmprotocol.ContentText, Text: "replay-1"},
-		}}},
-	}}, "public-model", "primary-upstream-id", "route")
+	captured := buildReplayRoutingRecord(&RequestContext{
+		RouterReplayPluginConfig: &config.RouterReplayPluginConfig{PromptCapture: config.PromptCaptureRaw, CaptureRequestBody: true},
+		SemanticRequest: &llmprotocol.Request{
+			Model: "primary-upstream-id",
+			Messages: []llmprotocol.Message{{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{
+				{Kind: llmprotocol.ContentText, Text: "replay-1"},
+			}}},
+		},
+	}, "public-model", "primary-upstream-id", "route")
 	if !strings.Contains(captured.RequestBody, "primary-upstream-id") {
 		t.Fatalf("the captured request should name its model: %s", captured.RequestBody)
 	}
@@ -163,6 +168,6 @@ func TestRouterReplayJudgeTasksRejectAKeyThatBlindsNothing(t *testing.T) {
 			assertDatasetStatus(t, judgeTasks(router, query), typev3.StatusCode_BadRequest)
 		})
 	}
-	response := router.handleRouterReplayAPI("POST", "/api/v1/observability/replays/dataset/judge-tasks"+judgeTasksQuery)
+	response := router.handleRouterReplayAPI(context.Background(), "POST", "/api/v1/observability/replays/dataset/judge-tasks"+judgeTasksQuery)
 	assertDatasetStatus(t, response, typev3.StatusCode_MethodNotAllowed)
 }

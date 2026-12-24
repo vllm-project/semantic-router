@@ -16,3 +16,16 @@ func TestParallelHistoryProviderAssertion(t *testing.T) {
 		t.Fatal("accepted the original split-assistant regression")
 	}
 }
+
+func TestStepHistoryMessagesProviderAssertion(t *testing.T) {
+	const prefix = `{"body":{"messages":[{"role":"user","content":[{"type":"text","text":"Find the lost commit"}]},{"role":"assistant","content":[`
+	const thinking = `{"type":"thinking","thinking":"Check the reflog first"},`
+	const step = `{"type":"text","text":"Let me read the reflog."},{"type":"tool_use","id":"call_a","name":"lookup","input":{"query":"reflog"}}]},`
+	const result = `{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_a","content":[{"type":"text","text":"c499730 HEAD@{1}"}]}]}]}}`
+	if err := assertStepHistoryProviderRequest([]byte(prefix+step+result), "anthropic.messages.v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := assertStepHistoryProviderRequest([]byte(prefix+thinking+step+result), "anthropic.messages.v1"); err == nil {
+		t.Fatal("accepted unsigned reasoning sent back to a Messages backend")
+	}
+}

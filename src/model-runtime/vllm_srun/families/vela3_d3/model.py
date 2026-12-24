@@ -5,12 +5,11 @@ questions itself, marks each decision row with the adapter that answers it
 (``gates.Gates``) and runs a batch's items in ``partition`` order (the base's
 rows, then any replays, then the span questions).
 
-``GatedDecisions`` (vela3-lite, -mini, -flash) runs gated rows inside the
-base's own forward: a forward with gated rows runs once per adapter in the
-package's order over the same rows, the adapter on for its own rows only, and
-each row keeps its own adapter's pass; rows of no adapter keep the first pass,
-where every layer returns the base's values. A forward with every adapter off
-is the base's, unchanged, and gated rows never pack.
+``GatedDecisions`` (vela3-lite, -mini, -flash) runs gated rows inside a single
+base forward via per-row adapter routing (``AdapterGate(per_row=...)``): each
+gated row receives only its own adapter's LoRA delta while rows of no adapter
+keep the base's values untouched. A forward with every adapter off is the
+base's, unchanged, and gated rows never pack.
 
 ``TurboDecisions`` (vela3-turbo) answers every row on d3-turbo's state-once
 path and then replays each gated row alone, noncausally, with its adapter on.
@@ -55,7 +54,9 @@ SPAN_IMAGES = "span questions read text only on this model"
 
 
 def refuse_blank(state: Any) -> None:
-    """Refuse a blank text state, as the other Vela families do (``vela2.request.read_state``)."""
+    """Refuse a blank text state, as the other Vela families do (``vela2.request.read_state``); a request with
+    images, videos or assets does not call it, since its base reads an image-only state as the d3 models do.
+    """
     if isinstance(state, str) and not state.strip():
         raise ValueError("state must not be empty or whitespace")
 
@@ -168,7 +169,8 @@ class Vela3D3Model(Decision3Model):
 
     The base model is whatever follows this class in a size's MRO, so every
     ``super()`` call here reaches the base. Each planning entry point
-    (``plan``, ``plan_images``, ``plan_resolved``) refuses a blank state, plans
+    (``plan``, ``plan_images``, ``plan_resolved``) refuses a blank state unless
+    the request has media, plans
     the span questions itself and hands the others to the base without the
     package's ``decision_adapter`` key; ``_decisions`` says how a size marks its
     gated rows. Span questions with images, videos or assets fail alone
@@ -229,7 +231,8 @@ class Vela3D3Model(Decision3Model):
         images: list[Any],
         videos: list[Any] | None = None,
     ) -> RequestPlan[Item]:
-        refuse_blank(state)
+        if not images and not videos:
+            refuse_blank(state)
         if not isinstance(questions, dict):
             return super().plan_images(state, questions, images, videos)
         asked, rest = split_spans(questions)
@@ -244,7 +247,9 @@ class Vela3D3Model(Decision3Model):
         """A request with assets or Box / track questions: the base's resolved planning for the
         decisions (every adapter off, as the package answers it), the span questions here.
         """
-        refuse_blank(request.state)
+        media = request.images or request.videos or request.uses
+        if not media:
+            refuse_blank(request.state)
         asked, rest = split_spans(request.questions)
         plan = (
             super().plan_resolved(
@@ -258,7 +263,6 @@ class Vela3D3Model(Decision3Model):
             if rest
             else None
         )
-        media = request.images or request.videos or request.uses
         return with_spans(
             plan,
             asked,
@@ -281,7 +285,11 @@ class Vela3D3Model(Decision3Model):
             batches += [[part.base[j] for j in batch] for batch in local]
         for _, rows in part.replays:
             batches += [[rows[j] for j in batch] for batch in passes(len(rows))]
-        return batches + [[i] for i in part.spans]
+        if part.spans:
+            batches += [
+                [part.spans[j] for j in batch] for batch in passes(len(part.spans))
+            ]
+        return batches
 
     def run(self, items: list[Item]) -> list[list[float] | None]:
         return self._run_partition(items, super().run)
@@ -312,15 +320,13 @@ class Vela3D3Model(Decision3Model):
                     for value in self._replay([group[j] for j in chunk], adapter)
                 ],
             )
-        span_items = [items[i] for i in part.spans]
-        put(
-            part.spans,
-            [
-                self.spans.answer(item)
-                for item in span_items
-                if isinstance(item, SpanItem)
-            ],
-        )
+        span_items = [
+            item
+            for item in (items[i] for i in part.spans)
+            if isinstance(item, SpanItem)
+        ]
+        if span_items:
+            put(part.spans, self.spans.answer_batch(span_items))
         return values
 
     def _replay(self, items: list[Item], adapter: str) -> list[list[float] | None]:
@@ -346,10 +352,10 @@ class Vela3D3Model(Decision3Model):
 
 
 class GatedDecisions(Vela3D3Model):
-    """vela3-lite, -mini and -flash: the base's own batches, each gated row with its adapter on.
+    """vela3-lite, -mini and -flash: the base's own batches, each gated row routed to its adapter in one pass.
 
-    A batch with gated rows runs once per adapter in pass order over the same
-    rows, each row keeping its own adapter's pass, and is never packed.
+    A batch with gated rows runs one backbone forward with ``AdapterGate(per_row=...)``
+    so each row receives only its own adapter's LoRA delta, and is never packed.
     """
 
     def _packs(self, items: list[Item]) -> bool:
@@ -369,7 +375,7 @@ class GatedDecisions(Vela3D3Model):
         adapter: AdapterGate | None = None,
         noncausal: bool = False,
     ) -> list[list[float] | None]:
-        """The base's readout, once per adapter its rows name; a gate the caller sets runs as set."""
+        """The base's readout, routing each row to its gated adapter in one pass; a caller gate runs as set."""
         adapters = [adapter_of(item) for item in items]
         order = Gates.pass_order(adapters)
         if not order or adapter is not None or noncausal:
@@ -378,26 +384,20 @@ class GatedDecisions(Vela3D3Model):
             )
         if images is not None or packed:
             raise RuntimeError("rows with a gated adapter run text-only and unpacked")
-        out: list[list[float] | None] | None = None
-        for name in order:
-            rows = tuple(adapter == name for adapter in adapters)
-            probabilities = super()._readout(
-                items, ids, mask, last, None, states, adapter=AdapterGate(name, rows)
-            )
-            out = (
-                probabilities
-                if out is None
-                else [
-                    new if mine else old
-                    for new, old, mine in zip(probabilities, out, rows, strict=True)
-                ]
-            )
-        assert out is not None
-        return out
+        return super()._readout(
+            items,
+            ids,
+            mask,
+            last,
+            None,
+            states,
+            adapter=AdapterGate(per_row=tuple(adapters)),
+        )
 
 
 # Question types d3-turbo answers alone (``system_one`` of the released runtime): a request with one runs adapters off.
-BASE_ONLY_TYPES = frozenset({"box", "track"})
+# A tuple, so a question whose type is a list or an object is looked up by equality and fails alone as invalid.
+BASE_ONLY_TYPES = ("box", "track")
 
 
 class TurboDecisions(Vela3D3Model, StateOnceModel):
@@ -415,6 +415,10 @@ class TurboDecisions(Vela3D3Model, StateOnceModel):
     """
 
     replay_gated = True
+    # Its replay passes are row-count-bounded (``BATCH_SIZE`` per pass), not
+    # token-bounded, so the batcher must not hand it packed over-budget rows:
+    # the base's branched forwards may split them, its replays cannot.
+    splits_forwards: ClassVar[bool] = False
 
     def _decisions(
         self, state: Any, questions: dict[str, Any], scan: int | None

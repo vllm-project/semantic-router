@@ -1,4 +1,6 @@
 ---
+title: 融合
+description: fusion 让多个模型回答同一请求，再由裁判模型合成一个最终答案。
 is_mtpe: false
 translation:
   source_commit: "9156d5bc1ed9edff626b95a2b8260a77cb1712c5"
@@ -116,7 +118,7 @@ recipes:
 | 字段 | 用途 |
 | --- | --- |
 | `output_contract` | 决策范围的提示词文本：应同时作用于 Fusion、Flow 和 ReMoM 的基准或应用格式要求，而不是硬编码进算法的任务特定提示词。 |
-| `output_contract_spec` | 由 Router 执行的类型化归一化和后处理，例如 choice 提取、终端动作 JSON 归一化或引用解引用。 |
+| `output_contract_spec` | 由 Router 执行的类型化归一化和后处理，例如 choice 提取、终端动作 JSON 归一化或引用解引用（返回评审模型按编号选中的面板回答的内容；该回答只有推理内容时保留评审模型的回答）。只有 Fusion、ReMoM 和 Flow 决策接受它。 |
 
 提取默认精确匹配 `content`。仅当决策明确允许更宽的解析器时，才使用 `extract.sources` 或 `extract.mode: json_object`。
 

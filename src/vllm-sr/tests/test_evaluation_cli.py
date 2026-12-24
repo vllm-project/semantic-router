@@ -5,7 +5,7 @@ import threading
 import time
 
 from cli.commands.benchmark import benchmark
-from cli.sr_bench.contracts import plan
+from cli.sr_bench.contracts import BENCHMARKS, plan
 from cli.sr_bench.service import Server
 from cli.sr_bench.store import Store
 from click.testing import CliRunner
@@ -56,15 +56,21 @@ def _run_command(server, store_dir, document, *extra):
     ]
 
 
-def test_catalog_and_clean_command_surface():
+def test_catalog_and_clean_command_surface() -> None:
     runner = CliRunner()
     result = runner.invoke(benchmark, ["catalog"])
     assert result.exit_code == 0, result.output
     catalog = json.loads(result.output)
     assert catalog["version"] == "sr-bench-1.0"
-    assert len(catalog["benchmarks"]) == 9
-    assert "tau3" in {b["id"] for b in catalog["benchmarks"]}
-    assert "tau2" not in {b["id"] for b in catalog["benchmarks"]}
+    ids = {item["id"] for item in catalog["benchmarks"]}
+    assert {item[0] for item in BENCHMARKS} <= ids
+    assert {
+        "tau3",
+        "router-flow-gpqa-evalscope",
+        "draco-routed-answer-v1",
+        "agent-task-chat-v1",
+    } <= ids
+    assert "tau2" not in ids
     assert set(benchmark.commands) == {
         "catalog",
         "setup",

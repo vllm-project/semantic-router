@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
-from collections.abc import Iterable
+import runpy
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -54,6 +57,11 @@ from cli.model_catalog_validation import (
     _validate_compatibility_mapping,
     _validate_manifest_security,
 )
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - native Windows stages the catalog unlocked.
+    fcntl = None  # type: ignore[assignment]
 
 __all__ = [
     "CATALOG_SCHEMA",
@@ -310,7 +318,11 @@ def _parse_catalog_model(
 
 
 def _parse_catalog_protocols(value: Any) -> tuple[str, ...]:
-    """Project v2 protocol definitions onto the CLI virtual-model contract."""
+    """Project v2 protocol definitions onto the CLI virtual-model contract.
+
+    Virtual models answer chat-family protocols only. A protocol without the
+    chat capability, such as the Speech API, needs a dedicated backend.
+    """
 
     if not isinstance(value, list) or not value:
         raise ModelCatalogError("built-in catalog has no protocols")
@@ -445,7 +457,10 @@ def _parse_assets(value: Any, version: str) -> dict[str, dict[str, str]]:
 
 
 def _model_assets_root():
-    """Resolve installed package data, or the canonical source tree in development."""
+    """Resolve the staged package data, whose latest catalog is composed from recipes/ when the CLI is installed
+    or packaged. A source checkout stages it on first use with the repository's own stager, as installing the CLI
+    does; one without that stager reads the released snapshots.
+    """
 
     packaged = resources.files("cli.model_assets")
     try:
@@ -455,24 +470,64 @@ def _model_assets_root():
     module_directory = Path(__file__).resolve().parent
     for repository_root in module_directory.parents:
         source_package = repository_root / "src" / "vllm-sr" / "cli"
-        repository_assets = repository_root / "config" / "recipes" / "built-in"
         try:
             is_source_checkout = source_package.resolve() == module_directory
         except OSError:
             is_source_checkout = False
         if (
             is_source_checkout
-            and repository_assets.is_dir()
             and packaged_path is not None
             and repository_root in packaged_path.parents
         ):
-            return repository_assets
+            if _stage_source_checkout(repository_root, packaged_path):
+                return packaged
+            repository_assets = repository_root / "config" / "recipes" / "built-in"
+            if not _has_staged_catalog(packaged) and repository_assets.is_dir():
+                return repository_assets
+            return packaged
+    return packaged
 
-    if any(
+
+def _has_staged_catalog(assets) -> bool:
+    return any(
         item.is_dir()
         and _CATALOG_RESOURCE_VERSION.fullmatch(item.name)
         and item.joinpath("catalog.yaml").is_file()
-        for item in packaged.iterdir()
-    ):
-        return packaged
-    return packaged
+        for item in assets.iterdir()
+    )
+
+
+def _stage_source_checkout(repository_root: Path, assets: Path) -> bool:
+    """Stage the built-in catalog into a source checkout's package with the repository's stager, once. The lock on
+    the package directory keeps parallel processes from staging twice or reading a half-staged catalog.
+    """
+    stager = repository_root / "tools" / "release" / "stage_model_catalog_package.py"
+    if not stager.is_file():
+        return False
+    with _directory_lock(assets):
+        if _has_staged_catalog(assets):
+            return True
+        try:
+            staged = runpy.run_path(str(stager))["stage"]()
+        except Exception as error:
+            raise ModelCatalogError(
+                f"staging the built-in model catalog from recipes/ failed: {error}"
+            ) from error
+        if staged != 0:
+            raise ModelCatalogError(
+                "staging the built-in model catalog from recipes/ failed"
+            )
+    return _has_staged_catalog(assets)
+
+
+@contextlib.contextmanager
+def _directory_lock(directory: Path) -> Iterator[None]:
+    if fcntl is None:
+        yield
+        return
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)

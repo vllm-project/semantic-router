@@ -29,7 +29,7 @@ import TabItem from '@theme/TabItem'
 | 选定的调用需要校验。 | 运行已配置的、有界的逐级升级、评审组或多模型工作流。 | 决定如何在整个任务中使用返回的回答。 |
 | 敏感工作需要经过批准的执行路径。 | 对本地或远程后端应用明确的资格与数据处理策略。 | 在工具、任务存储和其他服务中执行同样的边界。 |
 
-从 [agent harness 指南](../installation/agent-harness)和 [Agent Routing 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md)开始。
+从 [agent harness 指南](/docs/installation/agent-harness)和一个[路由配方](https://recipes.vllm-sr.ai)开始，例如编程智能体用的 Software Engineering。
 
 ## 部署环境 {#deployment-environments}
 
@@ -124,7 +124,7 @@ Router 让这些选择变得明确：
 | --- | --- | --- |
 | **能力路由** | 在比较成本或延迟之前，排除无法处理请求模态、上下文、工具或语言的模型。 | 候选要求、`input_modality`、`context` |
 | **专项路由** | 把代码、数学、研究或领域工作发往合适的模型池。 | `domain`、`systemone`、`keyword` 信号 |
-| **基于目标的虚拟模型** | 为均衡、快速、经济、精度优先或私有的行为提供稳定的公开名字。 | 入口、[MoM V1](mom-model-family#mom-v1) |
+| **基于目标的虚拟模型** | 为均衡、快速、经济、精度优先或私有的行为提供稳定的公开名字。 | 入口、[路由配方](https://recipes.vllm-sr.ai) |
 | **有界的恢复与编排** | 在置信度低时升级、比较回答或运行工作流，只用在额外调用划算的地方。 | `escalate`、`fusion`、`remom`、`workflows` |
 | **策略优先路由** | 在任何优化器对候选排序之前，先应用授权、位置、数据处理和能力规则。 | `authz` 信号、决策 |
 
@@ -140,4 +140,4 @@ Router 让这些选择变得明确：
 ## 下一步 {#next}
 
 - [路由流水线](signal-driven-decisions)：各策略层如何配合。
-- [配方 Model Card](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)：完整示例。
+- [路由配方](https://recipes.vllm-sr.ai)：完整的智能体原生示例，每个场景一个。

@@ -43,9 +43,20 @@ type IntentRequest struct {
 // PreviewContext supplies routing identity, never credentials or a state update.
 // A sampling seed reproduces this preview's draw, not a later live request.
 type PreviewContext struct {
-	SessionID      string `json:"session_id,omitempty"`
-	ConversationID string `json:"conversation_id,omitempty"`
-	SamplingSeed   *int64 `json:"sampling_seed,omitempty"`
+	SessionID      string        `json:"session_id,omitempty"`
+	ConversationID string        `json:"conversation_id,omitempty"`
+	SamplingSeed   *int64        `json:"sampling_seed,omitempty"`
+	Agent          *PreviewAgent `json:"agent,omitempty"`
+}
+
+// PreviewAgent is the agent a previewed request belongs to, as a harness's
+// headers and built-in prompts name it on a live request: the agent signal
+// reads it. Like those headers, it is a routing hint, never an authorization.
+type PreviewAgent struct {
+	Harness      string `json:"harness,omitempty"`
+	Role         string `json:"role,omitempty"`
+	Type         string `json:"type,omitempty"`
+	RequestClass string `json:"request_class,omitempty"`
 }
 
 // SelectionProvenance distinguishes a stateless route from an observation of
@@ -87,6 +98,7 @@ type MatchedSignals struct {
 	Conversation  []string `json:"conversation,omitempty"`
 	Metadata      []string `json:"metadata,omitempty"`
 	InputModality []string `json:"input_modality,omitempty"`
+	Agent         []string `json:"agent,omitempty"`
 	SystemOne     []string `json:"systemone,omitempty"`
 	Projection    []string `json:"projection,omitempty"`
 }
@@ -130,6 +142,7 @@ type EvalResponse struct {
 	SignalConfidences      map[string]float64                      `json:"signal_confidences,omitempty"` // Real ML confidence scores per signal, e.g. "domain:economics" -> 0.81
 	SignalValues           map[string]float64                      `json:"signal_values,omitempty"`      // Raw signal values per signal when exposed, e.g. "structure:many_questions" -> 4
 	SignalErrors           map[string]string                       `json:"signal_errors,omitempty"`
+	ScanCoverage           map[string]string                       `json:"scan_coverage,omitempty"` // How much of their input the guard rules that read it in windows read
 	AppliedUnknownPolicies map[string]string                       `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking        *decision.RankingTrace                  `json:"decision_ranking,omitempty"` // How selection ordered the matched decisions
 	DecisionError          string                                  `json:"decision_error,omitempty"`

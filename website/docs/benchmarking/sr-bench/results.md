@@ -1,5 +1,6 @@
 ---
 title: Read the results
+description: Read sr-bench reports, scores and paired comparisons, use the Dashboard's evaluation pages, and recover unfinished work.
 ---
 
 # Read the results
@@ -21,6 +22,14 @@ Every report shows:
 
 Missing metrics stay null. Failed and partial runs stay visible, and don't
 qualify as completed evaluations.
+
+An explicitly incomplete `model_usage` receipt in `x-vsr-trace` means that
+accounting is unknown. Usage, cost and inference count remain null, and any
+listed calls are kept only as a partial trace. An incomplete receipt without
+call entries doesn't mean that no inference occurred, even if the trace also
+declares `inference_calls=1`. Capability-only runs can still grade a complete
+answer; priced calls and explicit inference bounds fail when the required
+evidence is unknown.
 
 ### Reconcile usage after a live run
 
@@ -73,10 +82,12 @@ task's subject requests in stored order, without judge or simulator calls:
 Each continuity block reports the target's `session_mode`:
 
 - **`stateless`** is the default.
-- **`session_aware`** sends an opaque `x-session-id` on every subject call in a
+- **`session_aware`** sends an opaque `x-vsr-session-id` and the same value as
+  `x-conversation-id` on every subject call in a
   live run. The value stays the same across calls in one case, and differs
   across runs, cases and targets. Judge and simulator calls never carry the
-  header, and subject call receipts keep the value as `session_id`.
+  headers, and subject call receipts keep both identities as `session_id` and
+  `conversation_id`.
 - **The Router's session policy** must be enabled in its own configuration.
   Preview and replay reports stay `stateless`.
 
@@ -84,6 +95,12 @@ To compare both modes on the same tasks, include a target of each mode against
 the same Router.
 
 ### Phases
+
+A selected-model response header takes precedence over the model named in the
+stream. Successful receipts record `provider_model_observed` separately from
+the requested model used for request and pricing identity. If neither the header
+nor the stream names a model, the selection stays unknown. Reports keep the
+legacy fallback only for older receipts without this observation field.
 
 Subject call receipts include `phase` and `phase_source`. For MoM targets,
 sr-bench requests the Router's `x-vsr-trace` to read its session policy phase:
@@ -133,6 +150,18 @@ complete benchmarks:
 
 A subset macro result keeps its subset label, and is not the full score.
 
+### Router Flow GPQA diagnostic
+
+The opt-in `router-flow-gpqa-evalscope` smoke diagnostic has its own frozen
+adapter version. It applies EvalScope 1.8.1's grader to completed final answers,
+while sr-bench retains streaming, no retries and output-limit failures.
+Its accuracy still divides by all planned cases, including failed and
+undispatched cases. Reports label it an extension diagnostic and leave
+`sr_bench_score` null. This is not unchanged native benchmark parity.
+Retain the frozen manifest for the native source and suite digests, choice
+order, sampling and any smaller-prefix disclosure; the report's plan and case
+hashes identify that manifest. Public reference scores are not included.
+
 ### Paired comparisons
 
 Paired comparison selects the strongest observed single model, by the same
@@ -172,19 +201,89 @@ or tuned-on cases by stable ID and input fingerprint. A different seed or a
 `holdout` split label doesn't establish independence. Retests are still
 useful, but report their exposure separately from unseen validation.
 
+## Scripted agent-task diagnostics
+
+`agent-task-chat-v1` declares `token-coverage-v1`. A task's credit is the native
+case-insensitive substring match fraction, rounded to four decimals. For example,
+three matched terms out of seven earn `0.4286`. These terms are required answer
+strings, not tokenizer usage. Each completed result retains expected, matched and
+missing terms plus an independent `full_credit` flag. Binary `correct` stays null.
+
+The `token_coverage` report block names planned, graded, failed, cancelled and
+pending task instances. `mean_credit` is the native four-decimal mean and appears
+only when the entire planned cohort is graded. A failed or unattempted grade is
+missing, not zero. `full_completion_rate` counts full-credit task completions over
+all planned instances; for an incomplete run it is an observed lower bound, not
+a success-only quality estimate.
+
+Scripted phases stay in `scripted_phase_counts` and each turn's `scripted_phase`.
+`observed_router_phase_counts` includes only Router response evidence;
+`derived_request_phase_counts` identifies the request-based fallback. Each turn
+links its call receipt, session ID, observed model, finish reason and error.
+Unattempted turns remain visible. `scripted_tool_loop_switches` counts observed
+model changes at scripted tool-loop turns, without claiming that tools ran.
+The separate `continuity` block retains request-level model and decision changes.
+
+These cohorts have no binary accuracy, Wilson interval, macro accuracy or
+published sr-bench score. Mixed runs expose each benchmark separately and have no
+combined quality score. Binary-only compare, replay, regrade and training export
+reject this result kind until those protocols are defined for it. The Dashboard
+shows the mean task credit for a fully graded cohort and marks binary accuracy as
+unavailable; an incomplete cohort has no mean credit, not a credit of zero. Read
+the report JSON for completion rates and phase evidence; this slice does not add
+Dashboard charts.
+
+Healthy, fully graded cohorts preserve the native metrics. Streaming,
+visible-final-only grading, strict output limits and stopping after unexpected
+transport failures can change incomplete legacy results. Controlled HTTP fixtures
+establish transport and reporting behavior, not model quality or permission to
+retire the retained runner.
+
+## Weighted rubric diagnostics
+
+DRACO uses the versioned `weighted-rubric-v1` result kind. Its
+`weighted_rubric` report block retains planned, graded, failed, cancelled and
+pending counts, with separate domain summaries. Per-case results retain signed
+totals, positive ceilings, positive rewards, negative penalties and criterion
+verdicts. A valid normalized grade remains clamped to [0, 1]; a negative total
+can therefore produce a valid zero.
+
+For weighted and mixed cohorts, `fault_summary` still counts faulted and
+unfaulted tasks, but both groups report `correct` and `accuracy` as null.
+
+A missing or failed grade is not zero. Invalid rubric denominators, malformed
+judge output and incomplete generations fail explicitly, and the weighted mean
+remains null unless every case in that cohort is graded. The legacy comparison's
+intersection of successful cases is a different denominator and is not used here.
+
+Weighted cohorts have no binary correctness, accuracy, Wilson interval or
+published sr-bench score. Mixed runs retain each binary benchmark's existing
+metrics and each weighted benchmark's separate report; they have no combined
+macro accuracy. Call counts, costs and completion counts still cover all tasks.
+The Dashboard shows the normalized weighted score for a fully graded cohort
+and marks binary accuracy as unavailable. An incomplete weighted cohort has
+no score, not a score of zero. The report JSON also includes the domain breakdown.
+
+Binary-only compare, replay, regrade and training export reject weighted or mixed
+runs. The first DRACO slice covers final-answer execution and reporting, not
+paired policy efficacy. Controlled fixture results do not establish population
+quality or authorize legacy retirement; those require real-corpus, pinned-judge
+qualification and the area's owner review.
+
 ## Use the Dashboard
 
 ### Runs
 
-Dashboard opens on **Runs**, with filters for name or model, status and mode.
-Each row shows the completed denominator, failures, persisted update time and
-target kind. Read-only polling reconnects after a temporary network failure
+**Observe → Evaluations** opens on **Runs**, with a search box and **Status**,
+**Benchmark**, **Profile** and **Type** filters. Each row shows the run, its
+benchmarks and targets, its status, the best score and the cost. Read-only
+polling reconnects after a temporary network failure
 and discovers CLI-created runs; closing or refreshing the page doesn't restart
 a run.
 
 ### Create an evaluation
 
-In **Create evaluation**:
+In **New evaluation**:
 
 1. **Choose a profile:** **smoke**, **quick** or **standard**. These are the
    actual run profiles; standard uses the holdout split.
@@ -198,7 +297,7 @@ In **Create evaluation**:
    - conflicting selections are rejected rather than silently merged.
 4. **Set sampling, budget and request or case limits** with the form
    controls; no JSON editing is needed. Registered target settings override
-   run defaults and stay read-only, and **Route preview** also accepts
+   run defaults and stay read-only, and a **Dry run** also accepts
    optional session and conversation context, for inspecting
    session-dependent routing.
 5. **Review the frozen plan** before starting. Plan review doesn't generate
@@ -232,9 +331,10 @@ standard tasks for tuning.
 
 ### Run details
 
-Run details separate **Results**, **Questions**, **Calls**, **Evidence** and
-**Recipe**. Start with the aggregate results, then inspect individual
-responses, accounting and frozen configuration as needed.
+Opening a run shows its status, progress, best score, cost and duration, then
+**Results**, **Questions**, **Calls**, **Activity** and **Protocol**. Start with
+the aggregate results, then inspect individual responses, live activity and
+events, accounting and the frozen configuration as needed.
 
 While a run is active:
 
@@ -246,10 +346,12 @@ While a run is active:
 - **From the CLI,** `vllm-sr benchmark show RUN_ID --calls --active` reads the
   same activity; `--after` and `--limit` bound each page.
 
-### Compare iterations
+### Compare runs
 
-**Compare iterations** guides two choices: a live single-model baseline with
-compatible saved outcomes, then any number of eligible candidate runs.
+Select runs in the table and choose **Compare**, or open a run and choose
+**Compare with…**. The comparison guides two choices: a live single-model
+baseline with compatible saved outcomes, then any number of eligible candidate
+runs.
 
 - **Baselines** without a compatible candidate are excluded.
 - **Candidates.** Search narrows the list, and **Select all** selects matching
@@ -296,9 +398,9 @@ recipe.
   1,000 events, and **Load more events** reads the next saved page. A full API
   page is labelled as a loaded count, because the endpoint provides no total,
   and filtering applies only to loaded events.
-- **Snapshots.** Events are a snapshot: **Refresh evidence** loads a new one,
-  while run progress keeps polling independently. A failed page read keeps its
-  cursor and existing rows.
+- **Snapshots.** Events are a snapshot: **Reload evidence** in the run's menu
+  loads a new one, while run progress keeps polling independently. A failed
+  page read keeps its cursor and existing rows.
 - **No new calls.** Regrade and training export reuse saved evidence, without
   new model calls.
 

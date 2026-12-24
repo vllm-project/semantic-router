@@ -2,14 +2,14 @@
   "name": "vLLM Semantic Router",
   "short_name": "vLLM-SR",
   "description": "Building Mixture-of-Models: The Next-Generation Model Architecture for Heterogeneous LLM Inference.",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#0a0a0a",
   "theme_color": "#0a0a0a",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/vllm-mobile.png",
+      "src": "vllm-mobile.png",
       "sizes": "any",
       "type": "image/png",
       "purpose": "any maskable"

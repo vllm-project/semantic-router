@@ -177,7 +177,7 @@ func assertNamedToolChoice(t *testing.T, value any, wantName string) {
 }
 
 func TestServiceMaterializationMatchesCanonicalOfflineProbeNormalization(t *testing.T) {
-	service := NewService(Options{Directory: filepath.Join("..", "..", "..", "config", "recipes", "privacy")})
+	service := NewService(Options{Directory: filepath.Join("testdata", "recipes", "privacy")})
 	plan, err := service.RunPlan("local_security_containment", "fenced_override_blob")
 	if err != nil {
 		t.Fatalf("RunPlan(): %v", err)
@@ -208,7 +208,7 @@ func TestServiceMaterializationMatchesCanonicalOfflineProbeNormalization(t *test
 }
 
 func TestServiceUsesManifestEvaluationTimeout(t *testing.T) {
-	service := NewService(Options{Directory: filepath.Join("..", "..", "..", "config", "recipes", "privacy")})
+	service := NewService(Options{Directory: filepath.Join("testdata", "recipes", "privacy")})
 	snapshot, _, err := service.loadSnapshot()
 	if err != nil {
 		t.Fatalf("loadSnapshot(): %v", err)
@@ -591,18 +591,21 @@ func TestHTTPRouterEvaluatorResolvesRequestModelByRecipe(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[
   {"id":"leaf-a","routing":{"resolution":"passthrough","selectable":true}},
   {"id":"vllm-sr/mom-v1-lite","routing":{"resolution":"virtual","selectable":true,"recipe":"cost"}},
-  {"id":"vllm-sr/mom-v1-blend","routing":{"resolution":"virtual","selectable":true,"recipe":"balance"}}
+  {"id":"balance-memory","routing":{"resolution":"virtual","selectable":false,"delegates":["memory"],"recipe":"balance"}},
+  {"id":"vllm-sr/mom-v1-blend","routing":{"resolution":"virtual","selectable":true,"recipe":"balance"}},
+  {"id":"vllm-sr/review","routing":{"resolution":"virtual","selectable":false,"delegates":["review"],"recipe":"review"}}
 ]}`))
 	}))
 	defer server.Close()
 
 	evaluator := &HTTPRouterEvaluator{BaseURL: server.URL, Client: server.Client()}
-	model, err := evaluator.ResolveRequestModel(context.Background(), "balance")
-	if err != nil {
-		t.Fatalf("ResolveRequestModel(): %v", err)
-	}
-	if model != "vllm-sr/mom-v1-blend" {
-		t.Fatalf("model = %q", model)
+	// a model offered for chat comes first, and a recipe only a delegate
+	// entrypoint serves takes requests through it
+	for recipe, want := range map[string]string{"balance": "vllm-sr/mom-v1-blend", "review": "vllm-sr/review"} {
+		model, err := evaluator.ResolveRequestModel(context.Background(), recipe)
+		if err != nil || model != want {
+			t.Fatalf("ResolveRequestModel(%q) = %q, %v, want %q", recipe, model, err, want)
+		}
 	}
 }
 
@@ -625,22 +628,6 @@ func TestHTTPRouterEvaluatorDoesNotForwardProbeAcrossRedirects(t *testing.T) {
 	}
 	if forwarded {
 		t.Fatal("probe payload was forwarded across a Router redirect")
-	}
-}
-
-func TestMaintainedRecipesLoadThroughDashboardService(t *testing.T) {
-	recipeRoot := filepath.Join("..", "..", "..", "config", "recipes")
-	for _, name := range []string{"accuracy", "agent", "balance", "feedback", "knowledge", "multi-objective", "privacy"} {
-		t.Run(name, func(t *testing.T) {
-			service := NewService(Options{Directory: filepath.Join(recipeRoot, name)})
-			descriptor, err := service.Describe()
-			if err != nil {
-				t.Fatalf("Describe(): %v; health=%#v", err, descriptor.SourceHealth)
-			}
-			if !descriptor.Managed || descriptor.Metadata == nil || descriptor.Metadata.ID != name || descriptor.Counts.Probes == 0 || descriptor.Counts.UnifiedModels == 0 {
-				t.Fatalf("descriptor = %#v", descriptor)
-			}
-		})
 	}
 }
 

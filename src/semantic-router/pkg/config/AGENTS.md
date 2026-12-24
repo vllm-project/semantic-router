@@ -1,7 +1,7 @@
 # Router configuration contract
 
 - Steady-state input is canonical
-  `version/listeners/providers/evaluation/routing/entrypoints/recipes/global`.
+  `version/listeners/providers/evaluation/entrypoints/recipes/global`.
   Legacy layouts belong only in migration tooling.
 - `evaluation` owns operator benchmark definitions, index DAGs, and
   model-linked records. Model cards own model identity and capabilities, not

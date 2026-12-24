@@ -204,6 +204,77 @@ class TestMultiFactorSelectionConfig:
         with pytest.raises(PydanticValidationError):
             MultiFactorSelectionConfig(quality=quality)
 
+    def test_estimates_observe_on_the_decision_model_or_a_deployment(self):
+        assert MultiFactorSelectionConfig().estimates is None
+        config = MultiFactorSelectionConfig(estimates={"mode": "observe"})
+        assert config.estimates.mode == "observe"
+        assert config.estimates.deployment is None
+        config = MultiFactorSelectionConfig(
+            estimates={"mode": "observe", "deployment": "decider", "timeout_ms": 300}
+        )
+        assert config.estimates.deployment == "decider"
+        assert config.estimates.timeout_ms == 300
+
+    def test_estimates_apply_mode(self):
+        config = MultiFactorSelectionConfig(estimates={"mode": "apply"})
+        assert config.estimates.mode == "apply"
+
+    @pytest.mark.parametrize(
+        "estimates",
+        [
+            {},
+            {"mode": "enforce"},
+            {"mode": "observe", "deployment": " decider"},
+            {"mode": "observe", "timeout_ms": -1},
+            {"mode": "observe", "timeout_ms": 60_001},
+            {"mode": "observe", "timeout": 300},
+        ],
+    )
+    def test_estimates_reject_what_the_router_rejects(self, estimates):
+        with pytest.raises(PydanticValidationError):
+            MultiFactorSelectionConfig(estimates=estimates)
+
+    @pytest.mark.parametrize("mode", ["observe", "apply"])
+    def test_utility_objective_and_estimated_cost_ceiling(self, mode):
+        config = MultiFactorSelectionConfig(
+            objective={"strategy": "utility", "value_per_success": 0.01},
+            weights={"quality": 1},
+            slo={"max_estimated_cost": 0.002},
+            estimates={"mode": mode},
+        )
+        assert config.objective.strategy == "utility"
+        assert config.objective.value_per_success == 0.01
+        assert config.slo.max_estimated_cost == 0.002
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"objective": {"strategy": "utility", "value_per_success": 0.01}},
+            {"slo": {"max_estimated_cost": 0.002}},
+            {"objective": {"strategy": "utility"}, "estimates": {"mode": "apply"}},
+            {
+                "objective": {"strategy": "utility", "value_per_success": 0},
+                "estimates": {"mode": "apply"},
+            },
+            {
+                "objective": {"strategy": "weighted", "value_per_success": 0.01},
+                "estimates": {"mode": "apply"},
+            },
+            {
+                "objective": {
+                    "strategy": "utility",
+                    "value_per_success": 0.01,
+                    "priorities": [{"factor": "quality"}],
+                },
+                "estimates": {"mode": "apply"},
+            },
+            {"slo": {"max_estimated_cost": -1}, "estimates": {"mode": "apply"}},
+        ],
+    )
+    def test_estimate_readers_reject_what_the_router_rejects(self, fields):
+        with pytest.raises(PydanticValidationError):
+            MultiFactorSelectionConfig(**fields)
+
 
 class TestReMoMAlgorithmConfig:
     """Test ReMoM (Reasoning for Mixture of Models) configuration."""
@@ -217,7 +288,10 @@ class TestReMoMAlgorithmConfig:
         """Test ReMoM config default values."""
         config = ReMoMAlgorithmConfig(breadth_schedule=[32])
         assert config.model_distribution == "weighted"
-        assert config.temperature == 1.0
+        # A remom block's unset fields take the Router's zero values.
+        assert config.temperature is None
+        assert config.shuffle_seed is None
+        assert config.include_intermediate_responses is False
         assert config.include_reasoning is False
         assert config.compaction_strategy == "full"
 

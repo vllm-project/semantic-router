@@ -19,12 +19,14 @@ import (
 // either matches a configured rule on that request or it doesn't. A case
 // carries either Query (a single user prompt) or Messages (a full message
 // array, for signals that read message-envelope facts like role counts,
-// e.g. conversation) - never both.
+// e.g. conversation) - never both. Headers, when set, go with the request, for
+// signals that read caller headers (e.g. agent).
 type SignalRoutingCase struct {
 	Name                  string              `json:"name"`
 	Description           string              `json:"description"`
 	Query                 string              `json:"query,omitempty"`
 	Messages              []map[string]string `json:"messages,omitempty"`
+	Headers               map[string]string   `json:"headers,omitempty"`
 	ExpectedDecision      string              `json:"expected_decision"`
 	ExpectedMatchedSignal string              `json:"expected_matched_signal"`
 	ShouldMatch           bool                `json:"should_match"`
@@ -58,6 +60,15 @@ type signalRoutingConfig struct {
 	ResultsTitle string
 	// LogLabel names the signal in progress/summary log lines (e.g. "Event").
 	LogLabel string
+	// Entrypoint is the model name the requests carry, which selects the
+	// signal's recipe; empty means vllm-sr/auto.
+	Entrypoint string
+	// Cases, when set, are run in place of the cases in TestDataPath, for a
+	// signal whose cases carry values only known at run time.
+	Cases []SignalRoutingCase
+	// RequireTrace makes a negative case pass only when the response carries
+	// an x-vsr-trace, so a missing trace cannot read as "no rule matched".
+	RequireTrace bool
 }
 
 func runSignalRoutingTest(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions, cfg signalRoutingConfig) error {
@@ -71,9 +82,12 @@ func runSignalRoutingTest(ctx context.Context, client *kubernetes.Clientset, opt
 	}
 	defer stopPortForward()
 
-	testCases, err := loadSignalRoutingCases(cfg.TestDataPath)
-	if err != nil {
-		return fmt.Errorf("failed to load test cases: %w", err)
+	testCases := cfg.Cases
+	if testCases == nil {
+		testCases, err = loadSignalRoutingCases(cfg.TestDataPath)
+		if err != nil {
+			return fmt.Errorf("failed to load test cases: %w", err)
+		}
 	}
 
 	var results []SignalRoutingResult
@@ -140,13 +154,17 @@ func testSingleSignalRouting(ctx context.Context, testCase SignalRoutingCase, lo
 		ShouldMatch:           testCase.ShouldMatch,
 	}
 
+	entrypoint := cfg.Entrypoint
+	if entrypoint == "" {
+		entrypoint = "vllm-sr/auto"
+	}
 	var response *localChatCompletionResponse
 	var err error
-	if len(testCase.Messages) > 0 {
-		response, err = sendLocalChatConversation(ctx, localPort, "vllm-sr/auto", testCase.Messages, 30*time.Second)
-	} else {
-		response, err = sendLocalChatCompletion(ctx, localPort, "vllm-sr/auto", testCase.Query, 30*time.Second)
+	messages := testCase.Messages
+	if len(messages) == 0 {
+		messages = []map[string]string{{"role": "user", "content": testCase.Query}}
 	}
+	response, err = sendLocalChatConversationWithHeaders(ctx, localPort, entrypoint, messages, testCase.Headers, 30*time.Second)
 	if err != nil {
 		result.Error = err.Error()
 		return result
@@ -173,7 +191,7 @@ func testSingleSignalRouting(ctx context.Context, testCase SignalRoutingCase, lo
 		} else {
 			result.DecisionCorrect = result.ActualDecision != cfg.TargetDecision
 		}
-		result.MatchCorrect = result.ActualMatchedSignal == ""
+		result.MatchCorrect, result.Error = noRuleMatched(response.Headers, result.ActualMatchedSignal, cfg.RequireTrace)
 	}
 
 	if verbose && (!result.DecisionCorrect || !result.MatchCorrect) {
@@ -213,4 +231,14 @@ func printSignalRoutingResults(title string, results []SignalRoutingResult, tota
 	}
 
 	fmt.Println(separator + "\n")
+}
+
+// noRuleMatched judges a negative case: no rule of the signal matched. With
+// requireTrace, it also needs the response to carry an x-vsr-trace, since a
+// response without one lists no matched rules either.
+func noRuleMatched(h http.Header, matched string, requireTrace bool) (bool, string) {
+	if requireTrace && len(routerTrace(h)) == 0 {
+		return false, "response carries no x-vsr-trace to show that no rule matched"
+	}
+	return matched == "", ""
 }

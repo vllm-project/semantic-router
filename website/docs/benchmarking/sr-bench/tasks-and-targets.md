@@ -1,5 +1,6 @@
 ---
 title: Prepare reusable tasks and targets
+description: Prepare frozen sr-bench tasks, and choose the targets an evaluation runs them against.
 ---
 
 # Prepare reusable tasks and targets
@@ -11,14 +12,14 @@ judges and simulators that some benchmarks require.
 
 ## Prepare tasks
 
-Open **Dashboard → Evaluation → Create evaluation** and choose benchmarks, an
-evaluation size, models or recipes, and limits. Benchmarks don't need to be
-downloaded first:
+In the Dashboard, open **Observe → Evaluations**, choose **New evaluation**, and
+pick benchmarks, an evaluation size, models or recipes, and limits. Benchmarks
+don't need to be downloaded first:
 
 1. **Review plan** reuses verified data, and prepares missing datasets and
    their supported data dependencies.
-2. The creation page shows progress through installation, download and
-   freezing, then presents the frozen plan.
+2. The **New evaluation** sheet shows progress through installation, download
+   and freezing, then presents the frozen plan.
 3. **Start evaluation** begins model requests, only after that review.
 
 For independent data management, **Datasets → Prepare dataset** uses the same
@@ -183,6 +184,31 @@ retest families; these options don't introduce a new unseen-only scoring
 aggregate.
 :::
 
+## Router Flow GPQA diagnostic
+
+The opt-in `router-flow-gpqa-evalscope` adapter reuses the maintained Router Flow
+GPQA smoke prompts and EvalScope 1.8.1 grader through a separate pinned harness.
+It is distinct from the published `gpqa-diamond` adapter. The Dashboard can
+discover it without having its harness or native data installed; discovery
+does not imply readiness.
+
+An operator runs `vllm-sr benchmark setup --benchmark
+router-flow-gpqa-evalscope --install` on the worker, then uses the
+[local Router Flow exporter](https://github.com/vllm-project/semantic-router/tree/main/bench/router_flow/real_eval#evalscope-derived-sr-bench-smoke-diagnostic)
+with an authorized native source snapshot. It emits inline cases for the
+normal plan/run commands, rather than automatically downloading or selecting
+another GPQA dataset. The default selection is the first 20 native cases with
+seed 42; smaller limits are labeled custom smoke subsets.
+
+The frozen manifest carries its source revision and digest, suite digest,
+choice order and generation settings. Keep it with the report. For a managed
+worker, the operator must also register the targets and matching benchmark
+options in its store, as with other optional harnesses.
+
+This diagnostic retains sr-bench's streaming, final-only extraction, no-retry
+behavior and output-limit failures. It does not establish unchanged EvalScope
+parity, an unseen holdout or authority to retire the native runner.
+
 ## Register targets
 
 Register operator-owned targets for Dashboard:
@@ -207,12 +233,57 @@ Record the pricing basis, and use exactly the same rates in paired runs.
 ### MoM targets
 
 - **Runtime binding.** A MoM target also binds the expected runtime
-  `config_hash`; preview uses its `preview_url`.
+  `config_hash`; preview uses its `preview_url`. Registration and live runs
+  reject a MoM target without one.
 - **Pricing.** Priced MoM runs declare `max_inference_calls`. The current
   direct MoM adapter requires one fully accounted inference call; unsupported
   compound usage can't be priced from the final selected model alone.
 - **Read-only in Dashboard.** Dashboard can select registered targets, but
   can't edit their destinations or credentials.
+
+#### Get the runtime `config_hash`
+
+`config_hash` is the lowercase SHA-256 of the configuration document the
+Router serves. Chat responses don't return it. Read `active_runtime_hash` from
+the Router management API, which a local stack serves on `127.0.0.1:8080`:
+
+```bash
+curl -sS http://127.0.0.1:8080/api/v1/config/hash \
+  | jq -r 'select(.activation_status == "active") | .active_runtime_hash'
+```
+
+- **Use it only when active.** An empty result means `activation_status` isn't
+  `active`: a change is still preparing (`pending`), was rejected (`failed`),
+  or needs a restart (`persisted`). See
+  [configuration management](../../installation/configuration-management.md).
+- **Authentication.** When management bearer authentication is enabled, add
+  `-H "Authorization: Bearer $TOKEN"`. See
+  [the API server reference](../../api/apiserver.md).
+- **Same value elsewhere.** `POST /api/v1/routing/preview` acknowledges the
+  generation it used in the `x-vsr-config-hash` response header.
+- **Re-register after a change.** Applying, rolling back or activating another
+  configuration changes the hash. Requests bound to the old hash then fail
+  with HTTP 412 before any model call, so read the hash again and re-register
+  the target.
+
+A `targets.json` with one MoM target for a local stack:
+
+```json
+[
+  {
+    "id": "local-mom",
+    "kind": "mom",
+    "base_url": "http://127.0.0.1:8899/v1",
+    "model": "vllm-sr/auto",
+    "config_hash": "<active_runtime_hash>",
+    "preview_url": "http://127.0.0.1:8080/api/v1/routing/preview"
+  }
+]
+```
+
+Replace `<active_runtime_hash>` with the 64-character value above. Add
+`prices` and `max_inference_calls` for priced runs, and `api_key_env` when the
+router's listener needs a credential.
 
 ### Sessions and generation settings
 
@@ -242,6 +313,118 @@ Record the pricing basis, and use exactly the same rates in paired runs.
   digest-pinned sandbox images are still required.
 
 Preflight reports missing prerequisites before dispatch.
+
+## Scripted agent-task Chat diagnostic
+
+The opt-in `agent-task-chat-v1` adapter runs the maintained tasks from
+`bench/agent_task_live_benchmark.py`. It shares their task definitions, prompts and
+substring grader with the retained script. Each call receives the scripted full
+history, including tool-result fixtures. The diagnostic does not execute tools or
+use earlier model replies to construct later requests.
+
+| Suite | Tasks per repetition | Requests per repetition | Maximum calls per task |
+| --- | --- | --- | --- |
+| `smoke` | 4 | 12 | 3 |
+| `long-horizon` | 28 | 163 | 6 |
+| `all` | 32 | 175 | 6 |
+
+Prepare the bundled tasks locally on the worker host:
+
+```bash
+python -m cli.sr_bench.agent_task \
+  --suite smoke --task-repetitions 2 \
+  --store ./data/sr-bench > agent-task-dataset.json
+```
+
+Use the returned dataset object in a run manifest with `profile: quick` and
+`seed: 0`. Preparation preserves native task order and freezes all scripted turns,
+repetition identities and the bundled kernel digest. Repetitions must be positive
+and fit the dataset case limit; invalid values are rejected rather than clamped.
+The supported profiles are `smoke` and `quick`, not a Standard holdout.
+
+Set the subject target's `session_mode` to `session_aware`. The shared worker
+sends one stable session ID per task instance. Keep `max_calls_per_case` large
+enough for the selected suite, and freeze generation settings in the usual
+`sampling` or target `request_params` fields. The retained defaults are
+`temperature: 0` and `max_tokens: 96`. Set these benchmark options:
+
+```json
+{
+  "agent-task-chat-v1": {
+    "grader_version": "agent-task-native-substrings-v1"
+  }
+}
+```
+
+The shared streaming transport reads visible final content only and stops on
+unexpected failures or truncated output. Failed and unattempted task grades stay
+missing. It does not copy the retained runner's continuation after HTTP failures
+or its grading of truncated or hidden content. Both targets must support streaming
+for a live sr-bench comparison. Missing usage or model observations remain unknown;
+use `capability_only` when complete pricing evidence is unavailable.
+
+The CLI registers this adapter directly, including workers that copy the CLI
+without package metadata. Its shared kernel uses only the standard library.
+The source-only retained runner requires Python 3.10+ and an installed CLI;
+the bench distribution, Looper dependencies and Python floor remain unchanged.
+Responses, previous-response-ID continuation and existing plots remain in the
+retained runner. Real-model qualification and owner review still gate retirement.
+
+See [token-coverage results](./results.md#scripted-agent-task-diagnostics) before
+interpreting the diagnostic.
+
+## DRACO final-answer diagnostic
+
+The opt-in `draco-routed-answer-v1` adapter preserves the existing grounded-fusion
+rubric and runs subject and judge calls through the shared worker. It does not
+change the published benchmark suite or provide a cached-panel policy comparison.
+
+Prepare an existing DRACO JSON export locally on the worker host:
+
+```bash
+python -m cli.sr_bench.draco \
+  --source-path "$DRACO_PATH" --revision "$DRACO_REVISION" \
+  --source-partition "$DRACO_PARTITION" \
+  --domains Medicine,Law --seed 42 --max-samples 8 \
+  --store ./data/sr-bench > draco-dataset.json
+```
+
+The source revision and upstream partition are required. The output freezes
+source bytes, native task identities and the legacy domain filter, shuffle and
+cap. Use its dataset object in a run manifest with the same profile and seed.
+Only smoke/quick diagnostics are supported; missing inputs require local
+preparation, not an automatic download or an inferred holdout.
+
+Register a fixed single-model auxiliary judge and set these benchmark options:
+
+```json
+{
+  "draco-routed-answer-v1": {
+    "judge": "rubric-judge",
+    "grader_version": "draco-legacy-rubric-strict-v1",
+    "batch_size": 8
+  }
+}
+```
+
+Both endpoints must support OpenAI-compatible streaming. The legacy
+grounded-fusion Ollama proxy returns buffered JSON and cannot serve as this
+adapter's judge endpoint. Freeze generation settings rather than bypassing the
+transport's parameter policy. Each case needs one subject call plus one judge
+call per criterion batch; preflight rejects an insufficient call budget.
+
+For a Fusion subject, use `kind: mom`, `cost_policy: capability_only` and omit
+`max_inference_calls`. The Router's priced-call gate supports a direct call limit
+of one, not a Fusion bound. Do not relabel a compound route as a single model to
+obtain a price; missing child usage or prices must remain unknown.
+
+The adapter is registered in the trusted CLI initializer, including worker images
+that copy the CLI without distribution metadata. Python 3.10+ and the updated CLI
+are also required by the retained grounded-fusion commands that share its rubric
+kernel. Reasoning/Looper distribution requirements are unchanged.
+
+See [weighted diagnostic results](./results.md#weighted-rubric-diagnostics) before
+interpreting a run.
 
 ## Next
 

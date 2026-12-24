@@ -1,7 +1,22 @@
 ARG IMAGE_REGISTRY=docker.io/
 ARG VLLM_SR_SOURCE_REVISION=unavailable
-# Stage 0: Build DSL compiler WASM assets
-FROM ${IMAGE_REGISTRY}library/golang:1.25-alpine AS wasm-builder
+# The CLI's built-in catalog: its latest version is composed from recipes/, and the released snapshots are copied.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm AS model-assets
+RUN pip install --no-cache-dir PyYAML==6.0.3 jsonschema==4.26.0
+WORKDIR /src
+COPY config/catalog/ config/catalog/
+COPY config/recipes/built-in/ config/recipes/built-in/
+COPY recipes/ recipes/
+COPY tools/catalog/ tools/catalog/
+COPY tools/release/stage_model_catalog_package.py tools/release/
+COPY src/vllm-sr/pyproject.toml src/vllm-sr/
+COPY src/vllm-sr/cli/__init__.py src/vllm-sr/cli/model_bundle.py src/vllm-sr/cli/
+COPY src/vllm-sr/cli/model_assets/__init__.py src/vllm-sr/cli/model_assets/
+RUN python3 tools/release/stage_model_catalog_package.py
+
+# Stage 0: Build DSL compiler WASM assets, once on the build machine: the
+# output does not depend on the target platform.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/golang:1.25-alpine AS wasm-builder
 WORKDIR /app/src/semantic-router
 
 RUN apk add --no-cache git
@@ -39,8 +54,10 @@ RUN npm config set registry https://registry.npmjs.org/ && \
     npm ci --include=dev  # Use npm ci for deterministic, lockfile-based installs in CI
 RUN npm run build
 
-# Stage 2: Build backend with Go
-FROM ${IMAGE_REGISTRY}library/golang:1.25-bookworm AS backend-builder
+# Stage 2: Build backend with Go on the build machine. cgo links only
+# go-sqlite3's bundled SQLite and glibc, so a build for the other
+# architecture needs the target's C cross compiler and nothing else.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/golang:1.25-bookworm AS backend-builder
 WORKDIR /app
 
 # Use Go proxy for reliable downloads
@@ -65,14 +82,22 @@ RUN set -eux; \
       done; \
       return 1; \
     }; \
-    apt_get_install_with_retry build-essential
+    packages="build-essential"; \
+    case "$TARGETARCH/$(dpkg --print-architecture)" in \
+      arm64/arm64|amd64/amd64) ;; \
+      arm64/*) packages="$packages gcc-aarch64-linux-gnu libc6-dev-arm64-cross" ;; \
+      amd64/*) packages="$packages gcc-x86-64-linux-gnu libc6-dev-amd64-cross" ;; \
+    esac; \
+    apt_get_install_with_retry $packages
 
 # Copy src/semantic-router first (required by dashboard/backend/go.mod replace directive)
 # Only copy the packages we actually need for dashboard backend builds - NOT pkg/cli which has extra deps
 COPY src/semantic-router/go.mod src/semantic-router/go.sum /app/src/semantic-router/
 COPY src/vllm-sr/pyproject.toml /app/src/vllm-sr/pyproject.toml
 COPY src/semantic-router/pkg/admission/ /app/src/semantic-router/pkg/admission/
+COPY src/semantic-router/pkg/apiregistry/ /app/src/semantic-router/pkg/apiregistry/
 COPY src/semantic-router/pkg/catalog/ /app/src/semantic-router/pkg/catalog/
+COPY src/semantic-router/pkg/clientauth/ /app/src/semantic-router/pkg/clientauth/
 COPY src/semantic-router/pkg/config/ /app/src/semantic-router/pkg/config/
 COPY src/semantic-router/pkg/configschema/ /app/src/semantic-router/pkg/configschema/
 COPY src/semantic-router/pkg/consts/ /app/src/semantic-router/pkg/consts/
@@ -90,14 +115,20 @@ COPY src/semantic-router/pkg/observability/ /app/src/semantic-router/pkg/observa
 COPY src/semantic-router/pkg/openapischema/ /app/src/semantic-router/pkg/openapischema/
 COPY src/semantic-router/pkg/presets/ /app/src/semantic-router/pkg/presets/
 COPY src/semantic-router/pkg/principal/ /app/src/semantic-router/pkg/principal/
+COPY src/semantic-router/pkg/publicmodels/ /app/src/semantic-router/pkg/publicmodels/
 COPY src/semantic-router/pkg/routerreplay/redaction/ /app/src/semantic-router/pkg/routerreplay/redaction/
 COPY src/semantic-router/pkg/routing/ /app/src/semantic-router/pkg/routing/
+COPY src/semantic-router/pkg/spendbudget/ /app/src/semantic-router/pkg/spendbudget/
 COPY src/semantic-router/pkg/startupstatus/ /app/src/semantic-router/pkg/startupstatus/
 COPY src/semantic-router/pkg/trainingcontract/ /app/src/semantic-router/pkg/trainingcontract/
 COPY src/semantic-router/pkg/systemone/ /app/src/semantic-router/pkg/systemone/
+COPY src/semantic-router/pkg/systemonecodec/ /app/src/semantic-router/pkg/systemonecodec/
+COPY src/semantic-router/pkg/systemoneprotocol/ /app/src/semantic-router/pkg/systemoneprotocol/
+COPY src/semantic-router/pkg/tokencount/tokenizerspec/ /app/src/semantic-router/pkg/tokencount/tokenizerspec/
 COPY src/semantic-router/pkg/upstream/ /app/src/semantic-router/pkg/upstream/
 COPY src/semantic-router/pkg/utils/contentcoding/ /app/src/semantic-router/pkg/utils/contentcoding/
 COPY src/semantic-router/pkg/configsnapshot/historylock/ /app/src/semantic-router/pkg/configsnapshot/historylock/
+COPY src/semantic-router/pkg/websearch/ /app/src/semantic-router/pkg/websearch/
 
 # Copy go.mod and go.sum first for better caching
 COPY dashboard/backend/go.mod dashboard/backend/go.sum /app/dashboard/backend/
@@ -108,9 +139,23 @@ RUN go mod download
 COPY dashboard/backend/ /app/dashboard/backend/
 RUN PROJECT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' /app/src/vllm-sr/pyproject.toml | head -n1)" && \
     RESOLVED_DASHBOARD_VERSION="${DASHBOARD_VERSION:-${PROJECT_VERSION}-dev.container}" && \
+    case "$TARGETARCH/$(dpkg --print-architecture)" in \
+      arm64/arm64|amd64/amd64) ;; \
+      arm64/*) export CC=aarch64-linux-gnu-gcc ;; \
+      amd64/*) export CC=x86_64-linux-gnu-gcc ;; \
+    esac && \
     CGO_ENABLED=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
       -ldflags="-w -s -X github.com/vllm-project/semantic-router/dashboard/backend/handlers.dashboardStatusVersion=${RESOLVED_DASHBOARD_VERSION}" \
       -o /app/dashboard-backend main.go
+
+# The routing recipes and the catalog resources their composer reads, staged
+# as the CLI's wheel carries them, for the recipe setup's describe and compose.
+FROM --platform=$BUILDPLATFORM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm AS recipe-assets
+WORKDIR /repo
+COPY tools/release/stage_recipe_assets.py tools/release/
+COPY recipes/ recipes/
+COPY config/catalog/resources/ config/catalog/resources/
+RUN python3 tools/release/stage_recipe_assets.py
 
 # Stage 3: Final runtime image
 FROM ${IMAGE_REGISTRY}library/python:3.11-slim-bookworm
@@ -144,7 +189,8 @@ COPY src/vllm-sr/requirements.txt /app/requirements.txt
 COPY --chmod=0444 src/vllm-sr/pyproject.toml /app/pyproject.toml
 COPY src/vllm-sr/cli/ /app/cli/
 COPY src/semantic-router/pkg/configschema/router-config-v0.5.schema.json /app/cli/config_schema/router-config-v0.5.schema.json
-COPY config/recipes/built-in/ /app/cli/model_assets/
+COPY --from=model-assets /src/src/vllm-sr/cli/model_assets/ /app/cli/model_assets/
+COPY --from=recipe-assets /repo/src/vllm-sr/cli/recipe_assets/ /app/cli/recipe_assets/
 COPY config/fragments/algorithm/selection/latency-aware.yaml /app/cli/proposal_assets/fragments/algorithm/selection/latency-aware.yaml
 COPY src/vllm-sr/start-dashboard.sh /app/start-dashboard.sh
 COPY src/vllm-sr/cli/templates/tools_db.json /app/config/tools_db.json
@@ -184,6 +230,11 @@ RUN groupadd --gid 65532 nonroot && \
 # unreadable package data.
 RUN cd /tmp && gosu nonroot python3 -m cli.model_catalog_export >/dev/null
 RUN cd /tmp && gosu nonroot python3 -m cli.builtin_recipes_json list >/dev/null
+# Without its catalog the composer describes models without their facts, so
+# check for a context window.
+RUN cd /tmp && echo '{"selection": {"recipe": "software-engineering"}}' | \
+    gosu nonroot python3 -m cli.recipe_setup_json describe | \
+    python3 -c 'import json, sys; groups = json.load(sys.stdin)["groups"]; sys.exit(0 if any(p.get("facts", {}).get("context_window_size") for g in groups for p in g["positions"]) else "the recipe setup found no model catalog")'
 # This directory contains only bundled public ToolsDB and knowledge-base
 # assets at build time. Keep them readable under a restrictive build context
 # umask without changing mounted runtime configuration or user state.
@@ -191,4 +242,6 @@ RUN gosu nonroot find /app/config -type f -exec head -c 0 {} + >/dev/null
 EXPOSE 8700
 # Note: We run as root initially so entrypoint can fix ownership/permissions, then switch to nonroot
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["/app/dashboard-backend", "-port=8700", "-static=/app/frontend", "-config=/app/config/config.yaml"]
+# The listen port comes from DASHBOARD_PORT (default 8700), so a deployment can
+# move it without replacing this command; -port still overrides it.
+CMD ["/app/dashboard-backend", "-static=/app/frontend", "-config=/app/config/config.yaml"]

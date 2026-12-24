@@ -110,6 +110,9 @@ func fusedClassify(first api.BundleTask, calls []*bundleCall, list api.ClassifyI
 
 // answer hands every call its part of the task's result.
 func (t *bundleTask) answer(result api.BundleResult, err error) {
+	if len(t.calls) > 0 {
+		reportRuntimeCall(t.calls[0].ctx, t.task, result)
+	}
 	if t.decision != nil {
 		t.answerDecision(result, err)
 		return
@@ -154,11 +157,13 @@ func splitClassify(body api.ClassifyResponse, sizes []int) []api.ClassifyRespons
 	for index := range parts {
 		parts[index] = api.ClassifyResponse{Model: body.Model, Head: body.Head, Kind: body.Kind, Labels: body.Labels, Results: make([]api.ClassifyResult, 0, sizes[index])}
 	}
+	seen := make([]bool, len(body.Results))
 	owner := 0
 	for _, result := range body.Results {
-		if result.Index < 0 || result.Index >= starts[len(sizes)] {
+		if result.Index < 0 || result.Index >= len(seen) || seen[result.Index] {
 			return nil
 		}
+		seen[result.Index] = true
 		for result.Index < starts[owner] || result.Index >= starts[owner+1] {
 			owner = (owner + 1) % len(sizes)
 		}
@@ -166,11 +171,6 @@ func splitClassify(body api.ClassifyResponse, sizes []int) []api.ClassifyRespons
 		parts[owner].Results = append(parts[owner].Results, result)
 		if result.Input != nil {
 			parts[owner].Usage.InputTokens += result.Input.Tokens
-		}
-	}
-	for index := range parts {
-		if len(parts[index].Results) != sizes[index] {
-			return nil
 		}
 	}
 	return parts

@@ -12,8 +12,10 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 	// Preserve the provider's actual HTTP status even on the skip-processing
 	// path, without invoking routing, plugins or additional metrics there.
 	if ctx != nil && v != nil {
+		ctx.markFirstByte()
 		ctx.UpstreamStatusCode = getStatusFromHeaders(v.ResponseHeaders.GetHeaders())
 		ctx.UpstreamResponseGzip = isGzipContentEncoding(v.ResponseHeaders.GetHeaders())
+		ctx.UpstreamContentType = headerValueFromMap(v.ResponseHeaders.GetHeaders(), "content-type")
 	}
 	if skipResp := r.handleSkipProcessingResponseHeaders(v, ctx); skipResp != nil {
 		return skipResp, nil
@@ -29,16 +31,25 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 		ctx.UpstreamStatusCode = outcome.statusCode
 	}
 	annotateUpstreamResponseSpan(ctx, outcome)
-	maybeRecordResponseHeaderTTFT(ctx)
+	if outcome.isSuccessful {
+		// A failed response is not the model's time to first token.
+		maybeRecordResponseHeaderTTFT(ctx)
+	}
 	r.updateRouterReplayStatus(ctx, outcome.statusCode, ctx != nil && ctx.IsStreamingResponse)
 	r.observeRouterLearningProviderStatus(ctx, outcome.statusCode)
 
 	if outcome.isSuccessful {
 		r.recordPrimarySuccess(ctx)
 	} else if r.shouldAttemptFallback(ctx) {
-		if fallbackResp := r.maybeExecuteFallback(nil, ctx); fallbackResp != nil {
+		// Headers that end the stream carry the whole reply: an empty body.
+		if fallbackResp := r.maybeExecuteFallback(nil, v != nil && v.ResponseHeaders.GetEndOfStream(), ctx); fallbackResp != nil {
 			return fallbackResp, nil
 		}
+	}
+	if !outcome.isSuccessful {
+		// The failed call's reservation ends before its headers report the
+		// budget.
+		r.releaseFailedSpend(ctx)
 	}
 	// Once response headers are continued to Envoy, Envoy's response_header_mode: SEND
 	// sends the headers downstream to the client, committing the response.
@@ -60,8 +71,8 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 		headerMutation = mergeHeaderMutations(headerMutation,
 			&ext_proc.HeaderMutation{RemoveHeaders: []string{"content-length"}})
 	}
-	response = buildResponseHeadersContinueResponse(headerMutation, ctx != nil && ctx.IsStreamingResponse)
-	holdStreamForResponseGuard(ctx, response)
+	response = buildResponseHeadersContinueResponse(headerMutation, outcome.bodyStreamed)
+	holdStreamedAnswer(ctx, response)
 	return response, nil
 }
 

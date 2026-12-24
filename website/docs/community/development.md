@@ -1,3 +1,8 @@
+---
+title: Development Guide
+description: Build and run the Router and CLI from source with the local image workflow, and run the checks your change needs.
+---
+
 # Development Guide
 
 Use the repository's local image workflow for changes that affect Router or CLI
@@ -9,7 +14,8 @@ local validation.
 - Git
 - GNU Make
 - Docker or Podman
-- Python 3.10 or newer for the CLI, tests, training, and simulator tools
+- Python 3.10 or newer for the CLI, tests, and simulator tools, and Python 3.11
+  or newer for the training projects under `src/training/`
 
 The repository bootstrap target creates its Python environment and installs the
 tooling used by the validation harness:

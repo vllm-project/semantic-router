@@ -50,7 +50,7 @@ func (r *OpenAIRouter) selectionCapabilityRequest(ctx *RequestContext) (*llmprot
 // dispatch. Unannotated models retain the existing wire-only qualification.
 // Without countReserves, the known-limits check uses the input estimate
 // without its reserves.
-func (r *OpenAIRouter) candidateCapabilityMismatch(ref config.ModelRef, request *llmprotocol.Request, decision *config.Decision, requirements *config.CandidateRequirements, automaticDemands map[string]selection.CandidateDemand, countReserves bool) error {
+func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref config.ModelRef, request *llmprotocol.Request, decision *config.Decision, requirements *config.CandidateRequirements, automaticDemands map[string]selection.CandidateDemand, countReserves bool) error {
 	if request == nil {
 		return nil // Eval/selector-only callers have no full inference envelope.
 	}
@@ -70,8 +70,11 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ref config.ModelRef, request 
 			}
 		}
 	}
-	preview, err = r.projectRequestForBackend(preview, ref.Model, format)
+	preview, err = r.projectRequestForBackend(ctx, preview, ref.Model, format)
 	if err != nil {
+		return err
+	}
+	if err = r.modelToolLimitMismatch(ref.Model, len(preview.Tools)); err != nil {
 		return err
 	}
 	demand, err := selection.EffectiveCandidateDemand(&preview, decision)
@@ -112,6 +115,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 	}
 	requirements := r.candidateRequirements(ctx)
 	eligible := make([]config.ModelRef, 0, len(input.CandidateModels))
+	considered := make([]config.ModelRef, 0, len(input.CandidateModels))
 	var unsupported *llmprotocol.ProtocolError
 	onlyUnsupported := true
 	// Context, budget, and hard-policy filters can narrow the decision before
@@ -125,13 +129,14 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		}
 	}
 	for _, ref := range input.CandidateModels {
-		if (!decisionUsesAutomaticOutput(request, ctx.VSRSelectedDecision) && !selection.CandidateRequirementsEnabled(requirements) && r.modelRefExceedsContextWindow(ref, ctx.VSRContextTokenCount)) ||
+		if (!decisionUsesAutomaticOutput(request, ctx.VSRSelectedDecision) && !selection.CandidateRequirementsEnabled(requirements) && r.modelRefExceedsContextWindow(ctx, ref, ctx.VSRContextTokenCount)) ||
 			(ctx.VSREligibleModelRefs != nil && !modelRefInEligibility(ref, ctx.VSREligibleModelRefs)) ||
 			(ctx.VSRPolicyEligibleModelRefs != nil && !modelRefInEligibility(ref, ctx.VSRPolicyEligibleModelRefs)) {
 			onlyUnsupported = false
 			continue
 		}
-		if err := r.candidateCapabilityMismatch(ref, request, ctx.VSRSelectedDecision, requirements, ctx.AutomaticCandidateDemands, contextReservesCounted(ctx)); err != nil {
+		considered = append(considered, ref)
+		if err := r.candidateCapabilityMismatch(ctx, ref, request, ctx.VSRSelectedDecision, requirements, ctx.AutomaticCandidateDemands, contextReservesCounted(ctx)); err != nil {
 			var protocolErr *llmprotocol.ProtocolError
 			if !errors.As(err, &protocolErr) || protocolErr.Category != llmprotocol.ErrorUnsupportedFeature {
 				onlyUnsupported = false
@@ -142,15 +147,26 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		}
 		eligible = append(eligible, ref)
 	}
+	decision := &config.Decision{Name: input.DecisionName, Algorithm: algorithm}
+	eligible = r.preferHostedToolRunners(ctx, request, decision, considered, eligible)
 	if len(eligible) == 0 {
 		// Dispatch to a named model reports this mismatch as a client error, so
 		// auto routing does too when it is the only reason no candidate qualified.
 		if onlyUnsupported && unsupported != nil {
+			if refusal := r.hostedToolRouteRefusal(ctx, request, input.DecisionName, considered); refusal != nil {
+				if executors := r.hostedToolExecutorRefs(ctx, request, requirements); len(executors) > 0 {
+					return hostedToolExecutorSelection(ctx, input, executors, request), nil
+				}
+				return nil, refusal
+			}
 			return nil, unsupported
 		}
-		return nil, fmt.Errorf("%w: decision %q has no candidate supporting the request capabilities", selection.ErrNoEligibleCandidates, input.DecisionName)
+		message := fmt.Sprintf("decision %q has no candidate supporting the request capabilities", input.DecisionName)
+		if unsupported != nil {
+			message += "; candidate incompatibility: " + unsupported.Message
+		}
+		return nil, fmt.Errorf("%w: %s", selection.ErrNoEligibleCandidates, message)
 	}
-	decision := &config.Decision{Name: input.DecisionName, Algorithm: algorithm}
 	if err := validateMinimumEligibleDecisionModels(decision, eligible, ctx.VSRContextTokenCount); err != nil {
 		return nil, fmt.Errorf("%w: %s", selection.ErrNoEligibleCandidates, err.Error())
 	}

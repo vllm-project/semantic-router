@@ -1,10 +1,12 @@
 ---
+title: 投影
 is_mtpe: false
 sidebar_position: 1
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"
   source_file: "docs/tutorials/projection/overview.md"
   outdated: false
+description: 投影位于信号与决策之间，解决信号之间的竞争，并把它们组合成分数和具名输出。
 ---
 
 # 投影
@@ -110,7 +112,7 @@ recipes:
 
 只有映射输出名用 `type: projection` 引用。决策不直接引用分区名或分数名。
 
-DSL 通过 `PROJECTION partition`、`PROJECTION score` 和 `PROJECTION mapping` 块暴露同样的三个概念。控制面板在 **Config > 投影** 下暴露它们。
+DSL 通过 `PROJECTION partition`、`PROJECTION score` 和 `PROJECTION mapping` 块暴露同样的三个概念。控制面板在 **Routing → Projections** 下暴露它们。
 
 ## 依赖与限制 {#dependencies-and-limitations}
 
@@ -118,4 +120,4 @@ DSL 通过 `PROJECTION partition`、`PROJECTION score` 和 `PROJECTION mapping` 
 - 分区默认值是回退，不是其成员已匹配的证据。
 - 加权和不自动校准来自不同信号家族的输入。请在带标签的流量上一起评估权重和映射档。
 - 派生分数之间的环会在校验时被拒绝。
-- 分数和映射的端到端示例见 [`feedback` 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/feedback/config.yaml)，分区示例见 [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml)。
+- 分数和映射的端到端示例见 [`feedback` 配方](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/feedback/config.yaml)，分区示例见 [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml)。

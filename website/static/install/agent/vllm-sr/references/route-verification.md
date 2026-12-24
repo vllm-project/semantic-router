@@ -1,5 +1,10 @@
 # Verify routing and delivery
 
+For model-backed signal readiness and answers, use the
+[decision-model skill](https://vllm-sr.ai/install/agent/vllm-sr-decision-model/SKILL.md).
+For an unexpected route or delivery failure, use the
+[routing-diagnosis skill](https://vllm-sr.ai/install/agent/vllm-sr-diagnose-routing/SKILL.md).
+
 Discover the management origin (`ROUTER_ORIGIN`), the inference base URL and
 the public entrypoint of the stack you verify; `GET /v1/models` on the
 listener lists the entrypoints. Installed `vllm-sr route preview --help` and
@@ -14,7 +19,7 @@ Router's own answers (cache hits, blocks, errors) alike:
 | --- | --- |
 | `x-vsr-schema-version` | The header contract, `3` |
 | `x-vsr-config-version` | The configuration version that served the request |
-| `x-vsr-response-path` | What answered: `upstream`, `cache`, `fast_response`, `looper`, `image_generation`, `blocked`, `rate_limited`, `error` or `fallback` |
+| `x-vsr-response-path` | What answered: `upstream`, `cache`, `fast_response`, `looper`, `blocked`, `rate_limited`, `error` or `fallback` |
 | `x-vsr-selected-recipe`, `x-vsr-selected-decision`, `x-vsr-selected-model` | The routing result; the decision is omitted when no decision matched |
 | `x-vsr-warnings` | Codes of the `response_guard` rules that annotated the answer, and protocol losses |
 | `x-vsr-replay-id`, `x-vsr-cost` | The replay record and the configured price, when enabled |
@@ -125,7 +130,7 @@ curl -s -w ' http=%{http_code}\n' http://127.0.0.1:8899/v1/images/generations \
 ```
 
 Pass, with an image decision: `http=200` and `x-vsr-response-path:
-image_generation`. Without one: `http=400` with
+upstream`. Without one: `http=400` with
 `"code":"image_route_required"`, before any model is called.
 
 ## Token boundaries and public errors

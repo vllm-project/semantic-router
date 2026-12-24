@@ -43,6 +43,16 @@ type catalogReasoningWireCase struct {
 func TestBuiltInCatalogReasoningWireContracts(t *testing.T) {
 	tests := []catalogReasoningWireCase{
 		{
+			name: "Fireworks Muse Spark Open default effort", catalog: "meta/muse-spark-open", provider: "fireworks",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "xhigh"},
+		},
+		{
+			name: "Fireworks Muse Spark Open low effort", catalog: "meta/muse-spark-open", provider: "fireworks",
+			enabled: true, effort: "low", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "low"},
+		},
+		{
 			name: "Azure Astra Chat xhigh effort", catalog: "openai/gpt-6-astra", provider: "azure-openai",
 			providerModelID: "astra-prod",
 			enabled:         true, effort: "xhigh", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
@@ -119,6 +129,51 @@ func TestBuiltInCatalogReasoningWireContracts(t *testing.T) {
 				"thinking": map[string]interface{}{"type": "enabled"}, "reasoning_effort": "high",
 			},
 		},
+		{
+			name: "Z.ai GLM-5.4 enabled-only default max effort", catalog: "zai/glm-5.4", provider: "zai",
+			enabled: true, mode: config.ReasoningModeEnabled,
+			wantTransport: modelcatalog.ReasoningTransportThinkingEffort,
+			wantControls: map[string]interface{}{
+				"thinking": map[string]interface{}{"type": "enabled"}, "reasoning_effort": "max",
+			},
+		},
+		{
+			name: "Baseten DeepSeek default effort", catalog: "deepseek/deepseek-v4.1-flash", provider: "baseten",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "high"},
+		},
+		{
+			name: "Baseten DeepSeek disabled", catalog: "deepseek/deepseek-v4-pro", provider: "baseten",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls:  map[string]interface{}{"reasoning_effort": "none"},
+		},
+		{
+			name: "Baseten GLM 5.2 enabled by effort", catalog: "zai/glm-5.2", provider: "baseten",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "high",
+			wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls:  map[string]interface{}{"reasoning_effort": "high"},
+		},
+		{
+			name: "Baseten Nemotron enabled by effort", catalog: "nvidia/nemotron-3-ultra", provider: "baseten",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "high"},
+		},
+		{
+			name: "Baseten Kimi default effort", catalog: "moonshot/kimi-k3.1-pro", provider: "baseten",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "max"},
+		},
+		{
+			name: "Baseten gpt-oss low effort", catalog: "openai/gpt-oss-120b", provider: "baseten",
+			enabled: true, effort: "low", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "low"},
+		},
+		{
+			name: "Baseten Beam max effort", catalog: "reflection/beam-1.0", provider: "baseten",
+			enabled: true, effort: "max", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "max"},
+		},
 	}
 	runCatalogReasoningWireCases(t, tests)
 }
@@ -131,6 +186,16 @@ func TestBuiltInCatalogLocalRuntimeReasoningWireContracts(t *testing.T) {
 			wantTransport: modelcatalog.ReasoningTransportEffortTemplateSwitch,
 			wantControls: map[string]interface{}{
 				"reasoning_effort":     "xhigh",
+				"chat_template_kwargs": map[string]interface{}{"enable_thinking": true},
+			},
+		},
+		{
+			name: "vLLM Qwen under its served name keeps the mapping", catalog: "qwen/qwen3.8-27b", provider: "vllm",
+			providerModelID: "qwen38",
+			enabled:         true, mode: config.ReasoningModeEnabled, effort: "low",
+			wantTransport: modelcatalog.ReasoningTransportEffortTemplateSwitch,
+			wantControls: map[string]interface{}{
+				"reasoning_effort":     "low",
 				"chat_template_kwargs": map[string]interface{}{"enable_thinking": true},
 			},
 		},
@@ -381,6 +446,70 @@ func TestBuiltInCatalogSpecializedReasoningWireContracts(t *testing.T) {
 			}},
 		},
 		{
+			name: "Nemotron 3.5 Super VL medium effort flag", catalog: "nvidia/nemotron-3.5-super-vl", provider: "vllm",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "medium",
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": true, "medium_effort": true,
+			}},
+		},
+		{
+			name: "Nemotron 3.5 Super VL full effort omits medium flag", catalog: "nvidia/nemotron-3.5-super-vl", provider: "vllm",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "high",
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": true,
+			}},
+		},
+		{
+			name: "Nemotron 3.5 Super VL switch disabled", catalog: "nvidia/nemotron-3.5-super-vl", provider: "vllm",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": false,
+			}},
+		},
+		{
+			name: "Nemotron 3.5 Bolt medium effort flag", catalog: "nvidia/nemotron-3.5-bolt", provider: "vllm",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "medium",
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": true, "medium_effort": true,
+			}},
+		},
+		{
+			name: "Nemotron 3.5 Bolt full effort omits medium flag", catalog: "nvidia/nemotron-3.5-bolt", provider: "vllm",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "high",
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": true,
+			}},
+		},
+		{
+			name: "Nemotron 3.5 Bolt switch disabled", catalog: "nvidia/nemotron-3.5-bolt", provider: "vllm",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": false,
+			}},
+		},
+		{
+			name: "SGLang Ling 3.1 Flash thinking switch", catalog: "inclusionai/ling-3.1-flash", provider: "sglang",
+			enabled: true, mode: config.ReasoningModeEnabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": true,
+			}},
+		},
+		{
+			name: "vLLM Ling 3.0 Flash thinking disabled", catalog: "inclusionai/ling-3.0-flash", provider: "vllm",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": false,
+			}},
+		},
+		{
 			name: "Nemotron Cascade switch disabled", catalog: "nvidia/nemotron-cascade-2-30b-a3b", provider: "vllm",
 			enabled: false, mode: config.ReasoningModeDisabled,
 			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
@@ -397,6 +526,18 @@ func TestBuiltInCatalogSpecializedReasoningWireContracts(t *testing.T) {
 			}},
 		},
 		{
+			name: "Reflection Beam max effort", catalog: "reflection/beam-1.0", provider: "reflection",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "max",
+			wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls:  map[string]interface{}{"reasoning_effort": "max"},
+		},
+		{
+			name: "Reflection Beam low effort", catalog: "reflection/beam-1.0", provider: "reflection",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "low",
+			wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls:  map[string]interface{}{"reasoning_effort": "low"},
+		},
+		{
 			name: "Novita top-level switch", catalog: "xiaomi/mimo-v2-flash", provider: "novita",
 			enabled: false, mode: config.ReasoningModeDisabled,
 			wantTransport: modelcatalog.ReasoningTransportTopLevelBoolean,
@@ -407,6 +548,30 @@ func TestBuiltInCatalogSpecializedReasoningWireContracts(t *testing.T) {
 			enabled: true, mode: config.ReasoningModeEnabled, effort: "medium",
 			wantTransport: modelcatalog.ReasoningTransportReasoningObject,
 			wantControls:  map[string]interface{}{"reasoning": map[string]interface{}{"effort": "medium"}},
+		},
+		{
+			name: "OpenRouter Hy4 high effort reasoning object", catalog: "tencent/hy4", provider: "openrouter",
+			enabled: true, mode: config.ReasoningModeEnabled, effort: "high",
+			wantTransport: modelcatalog.ReasoningTransportReasoningObject,
+			wantControls:  map[string]interface{}{"reasoning": map[string]interface{}{"effort": "high"}},
+		},
+		{
+			name: "OpenRouter Hy4 disabled reasoning object", catalog: "tencent/hy4", provider: "openrouter",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportReasoningObject,
+			wantControls:  map[string]interface{}{"reasoning": map[string]interface{}{"enabled": false}},
+		},
+		{
+			name: "OpenRouter Hy4 flash toggle-only reasoning object", catalog: "tencent/hy4-flash", provider: "openrouter",
+			enabled: true, mode: config.ReasoningModeEnabled,
+			wantTransport: modelcatalog.ReasoningTransportReasoningObject,
+			wantControls:  map[string]interface{}{"reasoning": map[string]interface{}{"enabled": true}},
+		},
+		{
+			name: "OpenRouter Hy4 flash disabled reasoning object", catalog: "tencent/hy4-flash", provider: "openrouter",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportReasoningObject,
+			wantControls:  map[string]interface{}{"reasoning": map[string]interface{}{"enabled": false}},
 		},
 		{
 			name: "OpenRouter GPT-6 Astra Chat reasoning object", catalog: "openai/gpt-6-astra", provider: "openrouter",
@@ -544,27 +709,7 @@ func TestAzureOpenAIProviderDispatch(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			type observation struct {
-				path          string
-				apiKey        string
-				authorization string
-				body          []byte
-			}
-			received := make(chan observation, 1)
-			fixture := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				body, err := io.ReadAll(request.Body)
-				if err != nil {
-					http.Error(writer, err.Error(), http.StatusBadRequest)
-					return
-				}
-				received <- observation{
-					path: request.URL.RequestURI(), apiKey: request.Header.Get("api-key"),
-					authorization: request.Header.Get("Authorization"), body: body,
-				}
-				writer.WriteHeader(http.StatusOK)
-			}))
-			t.Cleanup(fixture.Close)
-
+			fixture, received := newProviderFixture(t)
 			cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(`
 version: v0.5
 providers:
@@ -583,47 +728,7 @@ recipes:
   - name: default
 `, test.apiFormat, fixture.URL)))
 			require.NoError(t, err)
-			router := &OpenAIRouter{
-				Config: cfg,
-				CredentialResolver: authz.NewCredentialResolver(
-					authz.NewStaticConfigProvider(cfg),
-				),
-			}
-			decision := &config.Decision{Name: "azure", ModelRefs: []config.ModelRef{{
-				Model: "routed",
-				ModelReasoningControl: config.ModelReasoningControl{
-					UseReasoning: boolPtr(true), ReasoningEffort: test.effort,
-				},
-			}}}
-			ctx := routingTestContext(llmprotocol.OpenAIChatV1, nil)
-			ctx.VSRSelectedDecision = decision
-			request, immediate := router.prepareProtocolRequest([]byte(test.request), ctx)
-			require.Nil(t, immediate)
-			response, err := router.handleEntrypointModelRouting(
-				request, "routed", decision.Name, entropy.ReasoningDecision{UseReasoning: true}, "routed", ctx,
-			)
-			require.NoError(t, err)
-			require.Nil(t, response.GetImmediateResponse())
-			common := response.GetRequestBody().GetResponse()
-			require.NotNil(t, common)
-			emitted := headerValuesByName(common.GetHeaderMutation().GetSetHeaders())
-			dispatch, err := router.resolveProviderDispatch("routed", decision.Name, true)
-			require.NoError(t, err)
-			baseURL := providerEndpointScheme(cfg, dispatch.backendName, dispatch.profile) + "://" + dispatch.backendAddress
-			require.Equal(t, fixture.URL, baseURL)
-			outbound, err := http.NewRequest(
-				http.MethodPost, baseURL+emitted[":path"], bytes.NewReader(common.GetBodyMutation().GetBody()),
-			)
-			require.NoError(t, err)
-			for name, value := range emitted {
-				if !strings.HasPrefix(name, ":") {
-					outbound.Header.Set(name, value)
-				}
-			}
-			result, err := fixture.Client().Do(outbound)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, result.Body.Close()) })
-			require.Equal(t, http.StatusOK, result.StatusCode)
+			replayProviderDispatch(t, cfg, fixture, test.request, test.effort)
 
 			observed := <-received
 			assert.Equal(t, test.wantPath, observed.path)
@@ -641,6 +746,206 @@ recipes:
 			}
 			t.Logf("path=%s api-key=%s model=%v reasoning=%v tools=%s",
 				observed.path, observed.apiKey, wire["model"], providerReasoningControls(wire), tools)
+		})
+	}
+}
+
+type providerObservation struct {
+	path          string
+	apiKey        string
+	authorization string
+	body          []byte
+}
+
+// newProviderFixture records the one request a provider dispatch sends.
+func newProviderFixture(t *testing.T) (*httptest.Server, <-chan providerObservation) {
+	t.Helper()
+	received := make(chan providerObservation, 1)
+	fixture := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			http.Error(writer, err.Error(), http.StatusBadRequest)
+			return
+		}
+		received <- providerObservation{
+			path: request.URL.RequestURI(), apiKey: request.Header.Get("api-key"),
+			authorization: request.Header.Get("Authorization"), body: body,
+		}
+		writer.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(fixture.Close)
+	return fixture, received
+}
+
+// replayProviderDispatch routes body to the "routed" model with reasoning on
+// at effort, then sends the request the Router emits to fixture.
+func replayProviderDispatch(t *testing.T, cfg *config.RouterConfig, fixture *httptest.Server, body, effort string) {
+	t.Helper()
+	router := &OpenAIRouter{
+		Config:             cfg,
+		CredentialResolver: authz.NewCredentialResolver(authz.NewStaticConfigProvider(cfg)),
+	}
+	decision := &config.Decision{Name: "dispatch", ModelRefs: []config.ModelRef{{
+		Model: "routed",
+		ModelReasoningControl: config.ModelReasoningControl{
+			UseReasoning: boolPtr(true), ReasoningEffort: effort,
+		},
+	}}}
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, nil)
+	ctx.VSRSelectedDecision = decision
+	request, immediate := router.prepareProtocolRequest([]byte(body), ctx)
+	require.Nil(t, immediate)
+	response, err := router.handleEntrypointModelRouting(
+		request, "routed", decision.Name, entropy.ReasoningDecision{UseReasoning: true}, "routed", ctx,
+	)
+	require.NoError(t, err)
+	require.Nil(t, response.GetImmediateResponse())
+	common := response.GetRequestBody().GetResponse()
+	require.NotNil(t, common)
+	emitted := headerValuesByName(common.GetHeaderMutation().GetSetHeaders())
+	dispatch, err := router.resolveProviderDispatch("routed", decision.Name, true)
+	require.NoError(t, err)
+	baseURL := providerEndpointScheme(cfg, dispatch.backendName, dispatch.profile) + "://" + dispatch.backendAddress
+	require.Equal(t, fixture.URL, baseURL)
+	outbound, err := http.NewRequest(
+		http.MethodPost, baseURL+emitted[":path"], bytes.NewReader(common.GetBodyMutation().GetBody()),
+	)
+	require.NoError(t, err)
+	for name, value := range emitted {
+		if !strings.HasPrefix(name, ":") {
+			outbound.Header.Set(name, value)
+		}
+	}
+	result, err := fixture.Client().Do(outbound)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, result.Body.Close()) })
+	require.Equal(t, http.StatusOK, result.StatusCode)
+}
+
+func TestBasetenProviderDispatch(t *testing.T) {
+	tests := []struct {
+		catalog    string
+		modelID    string
+		effort     string
+		wantEffort string
+	}{
+		{catalog: "deepseek/deepseek-v4.1-flash", modelID: "deepseek-ai/DeepSeek-V4.1-Flash", effort: "max", wantEffort: "max"},
+		{catalog: "deepseek/deepseek-v4-pro", modelID: "deepseek-ai/DeepSeek-V4-Pro-0813", effort: "low", wantEffort: "low"},
+		{catalog: "deepseek/deepseek-v4-flash", modelID: "deepseek-ai/DeepSeek-V4-Flash-0731", wantEffort: "high"},
+		{catalog: "zai/glm-5.2", modelID: "zai-org/GLM-5.2", effort: "high", wantEffort: "high"},
+		{catalog: "zai/glm-5.2", modelID: "zai-org/GLM-5.2", effort: "max", wantEffort: "max"},
+		{catalog: "zai/glm-5.3", modelID: "zai-org/GLM-5.3", effort: "low", wantEffort: "low"},
+		{catalog: "zai/glm-5.3-flash", modelID: "zai-org/GLM-5.3-Flash", wantEffort: "max"},
+		{catalog: "moonshot/kimi-k3", modelID: "moonshotai/Kimi-K3", effort: "high", wantEffort: "high"},
+		{catalog: "moonshot/kimi-k3.1-pro", modelID: "moonshotai/Kimi-K3.1-Pro", wantEffort: "max"},
+		{catalog: "meta/muse-spark-open", modelID: "meta-models/muse-spark-open", effort: "medium", wantEffort: "medium"},
+		{catalog: "nvidia/nemotron-3.5-super-vl", modelID: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B", wantEffort: "high"},
+		{catalog: "nvidia/nemotron-3-ultra", modelID: "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B", effort: "high", wantEffort: "high"},
+		{catalog: "openai/gpt-oss-120b", modelID: "openai/gpt-oss-120b", wantEffort: "medium"},
+		{catalog: "reflection/beam-1.0", modelID: "reflection/Beam-1.0", effort: "xhigh", wantEffort: "xhigh"},
+	}
+	for _, test := range tests {
+		t.Run(test.catalog+"/"+test.wantEffort, func(t *testing.T) {
+			fixture, received := newProviderFixture(t)
+			cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(`
+version: v0.5
+providers:
+  models:
+    - name: routed
+      catalog: %s
+      backend_refs:
+        - name: primary
+          provider: baseten
+          endpoint: %s/v1
+          api_key: baseten-fixture-key
+recipes:
+  - name: default
+`, test.catalog, fixture.URL)))
+			require.NoError(t, err)
+			replayProviderDispatch(t, cfg, fixture,
+				`{"model":"routed","messages":[{"role":"user","content":"hello"}]}`, test.effort)
+
+			observed := <-received
+			assert.Equal(t, "/v1/chat/completions", observed.path)
+			assert.Equal(t, "Bearer baseten-fixture-key", observed.authorization)
+			wire := unmarshalReasoningRequest(t, observed.body)
+			assert.Equal(t, test.modelID, wire["model"])
+			assert.Equal(t, map[string]interface{}{"reasoning_effort": test.wantEffort}, providerReasoningControls(wire))
+		})
+	}
+}
+
+func TestBasetenProviderDefaultBaseURL(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - name: routed
+      catalog: openai/gpt-oss-120b
+      backend_refs:
+        - name: primary
+          provider: baseten
+          auth:
+            api_key_env: BASETEN_API_KEY
+recipes:
+  - name: default
+`))
+	require.NoError(t, err)
+	params := cfg.ModelConfig["routed"]
+	require.Len(t, params.PreferredEndpoints, 1)
+	profile, ok := cfg.ProviderProfiles[params.PreferredEndpoints[0]]
+	require.True(t, ok)
+	assert.Equal(t, "https://inference.baseten.co/v1", profile.BaseURL)
+}
+
+func TestBasetenProviderReasoningValidation(t *testing.T) {
+	tests := []struct {
+		name      string
+		catalog   string
+		reasoning string
+		wantError string
+	}{
+		{name: "Nemotron high effort", catalog: "nvidia/nemotron-3-ultra", reasoning: "use_reasoning: true, reasoning_effort: high"},
+		{
+			name: "Nemotron medium effort", catalog: "nvidia/nemotron-3-ultra",
+			reasoning: "use_reasoning: true, reasoning_effort: medium", wantError: `provider "baseten"`,
+		},
+		{name: "DeepSeek disabled", catalog: "deepseek/deepseek-v4-pro", reasoning: "use_reasoning: false"},
+		{
+			name: "GLM 5.2 disabled", catalog: "zai/glm-5.2",
+			reasoning: "use_reasoning: false", wantError: "disabled switch",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(`
+version: v0.5
+providers:
+  models:
+    - name: routed
+      catalog: %s
+      backend_refs:
+        - name: primary
+          provider: baseten
+          auth:
+            api_key_env: BASETEN_API_KEY
+recipes:
+  - name: default
+    decisions:
+      - name: route
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - {model: routed, %s}
+`, test.catalog, test.reasoning)))
+			if test.wantError == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), test.wantError)
 		})
 	}
 }

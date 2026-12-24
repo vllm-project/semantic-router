@@ -1,4 +1,6 @@
 ---
+title: 映射
+description: recipes[].projections.mappings 将投影分数转成决策可以消费的命名路由档位。
 is_mtpe: false
 sidebar_position: 4
 translation:
@@ -119,8 +121,8 @@ ROUTE reasoning_deep {
 
 ## 控制面板 {#dashboard}
 
-- `Config -> Projections` 以规范配置形式编辑映射
-- `Config -> Decisions` 可以用条件类型 `projection` 引用映射输出
+- **Routing → Projections** 以规范配置形式编辑映射
+- **Routing → Decisions** 可以用条件类型 `projection` 引用映射输出
 
 ## 何时使用
 
@@ -139,4 +141,4 @@ ROUTE reasoning_deep {
 - 尚未先定义该映射应读取的分数
 
 映射不做模型或存储调用；它们转换请求上已计算的分数。阈值仍继承其输入信号的不确定性和校准。完整端到端示例见
-[`config/recipes/feedback/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/feedback/config.yaml)。
+[`config/recipes/feedback/config.yaml`](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/feedback/config.yaml)。

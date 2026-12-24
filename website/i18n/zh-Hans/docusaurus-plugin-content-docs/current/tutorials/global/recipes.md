@@ -12,6 +12,8 @@ translation:
 
 ## 概览
 
+如果想从使用场景出发，可以[浏览路由配方](https://recipes.vllm-sr.ai)，查看它们的模型、推荐风格和支持的 harness。`vllm-sr serve --recipe <id>` 启动一个配方，并由 Dashboard 设置它的模型；`vllm-sr recipe export <id>` 写出它的配置。
+
 配方是完整的路由策略边界。它拥有一个目标所用的证据和控制流：信号、投影、决策、路由策略、选择或 looper 算法，以及路由局部插件。
 
 ## 解决什么问题？
@@ -109,4 +111,4 @@ providers:
 - 配方隔离不会隔离 Router 进程、网络、提供商凭据或后台服务。当这些必须成为租户边界时，请使用单独部署。
 - 路由插件和共享服务可能持久化提示词、响应和路由元数据。对每个已启用的存储应用保留、访问和加密策略。
 
-浏览[完整配方示例及其 Model Cards](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)。目录、CLI、后端绑定和服务工作流请从[模型、入口与服务](models-entrypoints-serving)开始。
+浏览[路由配方及其 Model Cards](https://github.com/vllm-project/semantic-router/tree/main/recipes/routing)。目录、CLI、后端绑定和服务工作流请从[模型、入口与服务](models-entrypoints-serving)开始。

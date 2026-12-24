@@ -1,3 +1,8 @@
+---
+title: Escalate
+description: escalate calls a decision's candidates one at a time, in order, and returns the first answer it accepts.
+---
+
 # Escalate
 
 ## Overview
@@ -69,22 +74,23 @@ recipes:
             accept:
               confidence:
                 method: hybrid
-                gte: 0.72
-                hybrid_weights: {logprob_weight: 0.65, margin_weight: 0.35}
+                gte: 0.72 # placeholder: choose it from your own scores, see below
 ```
 
 `order` sets the escalation order: `size` tries the smallest
 `providers.models[].param_size` first, `cost` the cheapest priced model
 first, and omitting it keeps the `modelRefs` order. `size` reads the leading
 count of a size, so `397B (17B active)` is 397B and `1.6T` is 1600B. A model
-without a readable size, or for `cost` without pricing, is tried last.
+without a readable size, or for `cost` without pricing, is tried last; a Model
+whose catalog [list price](../../../installation/catalog-backed-models#list-prices)
+prices it is placed by that price.
 
 `accept` names exactly one check:
 
 | Check | Accepts an answer when |
 | --- | --- |
 | `confidence: {method, gte}` | The answer's confidence is at least `gte` |
-| `systemone: {gte}` | The decision model's `answer_check` question finds the answer acceptable with probability at least `gte` |
+| `systemone: {gte}` | The decision model's, or a named System One deployment's, `answer_check` question finds the answer acceptable with probability at least `gte` |
 | `refusal: false` | The decision model's `refusal` question does not flag the answer as a refusal |
 
 The confidence methods read token log probabilities from the candidate's
@@ -94,16 +100,33 @@ response, so the backend must return them:
 | --- | --- |
 | `avg_logprob` (default) | Average token log probability, mapped from `[-3, 0]` to `[0, 1]` |
 | `margin` | Average margin between the top two token log probabilities, mapped to `[0, 1]` |
-| `hybrid` | `logprob_weight × avg_logprob + margin_weight × margin`; the two weights must sum to `1` |
+| `hybrid` | `logprob_weight × avg_logprob + margin_weight × margin`, with weights from `hybrid_weights`; both default to `0.5`, and the two weights must sum to `1` |
 | `self_verify` | The same model grades its own answer in one extra call |
 
 `gte` is required and lies in `[0, 1]`. `token_filter: tool_call_args`
 scores only the generated tool-call arguments instead of every token;
 `all` (the default) scores every token.
 
+:::warning Confidence ranks answers; it is not a probability
+A higher score means the model was more certain while writing the answer,
+but the value is not calibrated: `gte: 0.72` does not mean "72% likely to be
+correct". Averaged over a whole answer, most tokens are near certain, so
+scores cluster near `1`, and where they fall differs by model, workload and
+answer length. In the measurement reported in
+[#8425](https://github.com/vllm-project/semantic-router/issues/8425)
+(Qwen3-0.6B and Qwen3-1.7B on vLLM, 250 GSM8K and MBPP answers each), no
+`avg_logprob` or `hybrid` score fell below 0.8, so `gte: 0.72` never
+escalated, although the smaller model failed about half of the tasks. Choose
+`gte` from your own scores, as described in [Choose `gte`](#choose-gte).
+:::
+
 `systemone: {gte, deployment, timeout_ms}` asks the decision model, or the
 named System One deployment, its `answer_check` preset question about the
-request and the candidate's answer. `refusal: false` asks the `refusal`
+request and the candidate's answer. The request is the user's own words in the
+last user turn that has some: its string content or its joined text parts,
+without `<system-reminder>` blocks. A turn of reminders only leaves the request
+to an earlier turn, and when no turn has words of its own, the last turn's
+reminders are the request. `refusal: false` asks the `refusal`
 preset question; `refusal: true` is rejected, because it would accept only
 refusals. Both checks are one decision-model call per judged answer; the call
 counts against the executor's `deadline` but not its `max_calls`. An answer
@@ -136,6 +159,129 @@ Every escalation sends the request to another candidate model. Make sure every
 candidate is allowed by the route's data policy, and bound latency and cost for
 the worst-case chain.
 
+#### Choose `gte`
+
+Each attempt record in `route_diagnostics.looper.attempts` carries the judged
+answer's `score`, the `threshold` it was compared with and whether it was
+`accepted`; `ordinal: 1` is the first candidate. To pick a confidence threshold
+from the traffic it will judge:
+
+1. Serve a representative sample of requests with `gte: 0`. Every first answer
+   that is scored is accepted, so it does not escalate, and Replay records its
+   score. A first answer that cannot be scored, such as one returned without
+   the log probabilities the method needs, still escalates, and its attempt has
+   no `score`.
+2. Read the first attempts from the management API (`limit` is capped at 100;
+   page with `offset`). Keep only numeric scores, and report separately the
+   share of first attempts that were not scored:
+
+   ```bash
+   curl -sS 'http://localhost:8080/api/v1/observability/replays?decision=verified-answers&limit=100' \
+     -H "Authorization: Bearer ${VSR_MGMT_TOKEN}" |
+     jq '[.data[].route_diagnostics.looper.attempts[]? | select(.ordinal == 1)]
+       | {first_attempts: length,
+          unscored_pct: (if length == 0 then 0
+            else 100 * (map(select(.score | type != "number")) | length) / length end),
+          scores: (map(.score | select(type == "number")) | sort)}'
+   ```
+
+   Unscored first answers escalate whatever `gte` is, so fix the backend's
+   log probabilities before relying on a threshold if that share is not near
+   zero.
+
+3. Set `gte` to the percentile of those scores that matches the share of
+   requests you are willing to escalate: the 20th percentile escalates about
+   20% of similar traffic.
+4. Check answer quality on graded samples before and after. A low score marks
+   answers that are more often wrong, but it does not say which of them the
+   next candidate answers correctly.
+
+Derive `gte` again when the first candidate, its prompts, the confidence
+method or `token_filter` change.
+
+#### Check answers with your own verifier
+
+When a request carries something an answer can be checked against, such as
+example tests, a JSON schema or a reference value, a deterministic check is a
+stronger accept rule than confidence. Put the check behind a
+[remote System One deployment](../../../system-one/deploy/deployments.md#remote-system-one-apis)
+and name it in `accept.systemone`:
+
+```yaml
+global:
+  model_catalog:
+    deployments:
+      tests-verifier:
+        provider: systemone
+        schema: vllm-sr/5.0
+        endpoint: http://tests-verifier.internal:8006/v1/systemone
+        model: tests-verifier
+        capabilities: {question_types: [noul]}
+recipes:
+  - name: default
+    decisions:
+      - name: code-with-tests
+        priority: 200
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen3-8b
+          - model: qwen3-32b
+        algorithm:
+          type: escalate
+          budget: {deadline: 120s, max_calls: 2}
+          on_error: last_attempt
+          escalate:
+            accept:
+              systemone: {gte: 0.5, deployment: tests-verifier, timeout_ms: 30000}
+```
+
+For each judged answer the Router sends one `answer_check` question. The state
+holds two parts, `request` (the user's words, chosen as described above) and
+`answer` (the candidate's text, then its tool calls), with
+`roles: {request: user, answer: answer}`. The question is a `noul` with
+`require_full_input: true`. The deployment replies like any
+[System One answer](../../../system-one/use/api.md#the-response), with one
+addition:
+
+```json
+{"answers": {"answer_check": {"type": "noul", "noul": 1.0, "input_coverage": "complete"}}}
+```
+
+- `noul` is the probability that the answer is acceptable. A deterministic
+  check returns `1.0` or `0.0`, so any `gte` in `(0, 1]` gives the same
+  decisions. For a model-based checker, choose `gte` from its scores as in
+  [Choose `gte`](#choose-gte).
+- A request with nothing to check should get `1.0`, so its first answer is
+  served, or be kept off the decision by its `rules`.
+- `input_coverage: "complete"` is required. The preset asks for the whole input
+  to be read, so a reply without it, or with `partial`, is not trusted.
+- A reply that is missing, carries an error, lacks `input_coverage`, or
+  arrives after `timeout_ms` means the check could not run. The answer is
+  then unusable, not rejected: the escalation moves on, and `last_attempt`
+  never serves it. When no check runs, the request fails under either
+  `on_error`, so a verifier that is down fails requests rather than letting
+  unchecked answers through.
+- In Replay, a checked attempt has `verifier_type: answer_check` with its
+  `score` and `threshold`. An attempt whose check could not run has reason
+  `unusable_response` and no score.
+
+A verifier that runs model-written code must isolate it: no network, bounded
+memory, CPU and time, a read-only filesystem, and an unprivileged user. Keep
+`timeout_ms` above the slowest check, and the `deadline` above both candidate
+calls plus their checks.
+
+In the measurement reported in
+[#9165](https://github.com/vllm-project/semantic-router/issues/9165)
+(Qwen3-4B escalating to Qwen3-14B-AWQ on MBPP, whose prompts show one of the
+grading asserts), a verifier that ran the 4B answer against that assert
+escalated 12 to 14% of the code requests. Over 400 dev and 400 held-out items
+it gained +0.045 over a random choice of the same share. Escalating the same
+number of lowest-`avg_logprob` answers gained +0.008 and +0.025.
+Requests without a check to run should keep a confidence or decision-model
+rule, or none.
+
 ### On System One
 
 A recipe published with `api: systemone` runs escalate with
@@ -145,8 +291,10 @@ A recipe published with `api: systemone` runs escalate with
   deciding whether to call Vega.
 - There is no separate mandatory Kai classification call, and the recipe does
   not run again after the first answer.
-- It supports `choice`, `score` and `noul` requests, and keeps the original
-  question bundle together.
+- It supports `choice`, `score`, `noul`, `box`, `set` and `span` requests, and
+  keeps the original question bundle together. A stage runs only if its model answers
+  what the request needs; see
+  [Route by what each model answers](#route-by-what-each-model-answers).
 
 #### Connect the models
 
@@ -194,8 +342,9 @@ listeners:
   - name: inference
     address: 127.0.0.1
     port: 8801
-    systemone:
-      models: [vllm-sr/auto]
+    apis:
+      systemone:
+        models: [vllm-sr/auto]
 
 entrypoints:
   - api: systemone
@@ -205,7 +354,7 @@ entrypoints:
 
 Add client authentication to the listener before exposing it beyond a trusted
 development environment. To allow a concrete model as well, add its native
-provider alias to `systemone.models`.
+provider alias to `apis.systemone.models`.
 
 #### Define the stages
 
@@ -355,15 +504,109 @@ for the response fields and error contract.
 
 To try it in Dashboard:
 
-1. Open **System One → Decision Playground**, and choose `vllm-sr/auto` under
-   **Automatic routes**.
+1. Open **Models → Decision models**, select the **Playground** tab, and choose
+   `vllm-sr/auto` under **Automatic routes**.
 2. Load an example your recipe supports, or enter your own questions, then
    select **Run**. Dashboard uses your signed-in management permissions, so no
    public API key is needed.
-3. Open **Decision Monitoring** for stage outcomes, request rates and latency.
+3. Open the **Monitoring** tab for stage outcomes, request rates and latency.
 
 These views describe live execution; evaluate labeled requests separately to
 measure accuracy.
+
+#### Route by what each model answers
+
+Before the first stage, the Router compares what the request needs with what
+each stage's model answers:
+
+- **What a request needs:** its question types; `image` when it carries an
+  image and `video` when it carries a video (in `images`, `videos` or
+  `assets`); and `full_input` when a question sets `require_full_input`.
+- **What a model answers** comes from the first of these that tells:
+  - the card of the deployment its alias names, as the model runtime reports
+    it or a `provider: systemone` API lists it;
+  - the entry its backend lists for its `provider_model_id` (`GET /v1/models`
+    beside the endpoint under `vllm-sr/5.0`, `GET <endpoint>/models` under
+    `vllm-sr/4.0`), read once per configuration;
+  - the deployment's `capabilities` (`question_types`, `modalities`), or the
+    built-in catalog for a model the runtime serves.
+
+  A model that nothing describes is asked as before.
+- **A stage whose model lacks a need is skipped** without a call, and counted
+  in `sr_systemone_stage_total` with `outcome="incapable"`.
+- **When no stage's model can answer**, the request fails with `400` and
+  `unsupported_capability`. Its `detail` names what is missing and each model,
+  with what it lacks and where that came from:
+
+  ```json
+  {
+    "detail": "no candidate model of decision \"answer\" answers this request, which needs box, image: kai lacks box, image (card); vega lacks box (listing)",
+    "code": "unsupported_capability"
+  }
+  ```
+
+- **A request that needs only `choice`, `noul` and `score` over text is not
+  checked**, because every System One model answers it.
+
+So one pool can hold a text model and a vision model: `choice` requests start
+at the first stage as before, and `box` questions go to the vision model
+alone. For an API that lists nothing, declare what its model answers on the
+deployment its alias names:
+
+```yaml
+providers:
+  models:
+    - name: vision
+      api_format: systemone
+      deployment: gateway-vision
+
+global:
+  model_catalog:
+    deployments:
+      gateway-vision:
+        provider: systemone
+        endpoint: https://gateway.example.com/v1/systemone
+        model: vision-27b
+        capabilities:
+          question_types: [choice, noul, score, box]
+          modalities: [text, image]
+```
+
+A `box` answer counts as complete when its box lies within the image.
+Acceptance rules can gate it with
+`{question_type: box, field: confidence, gte: ...}`. A calibrated policy never
+accepts it, because calibration covers `choice`, `score` and `noul`.
+
+Auto needs a `set` question to name its labels in `criteria`. A `set` answer
+counts as complete when `sets` gives every label a probability, selects only
+those labels, and agrees with each label's own `<question>.<label>` answer.
+Selecting no label is a complete answer. Acceptance rules can gate it with
+`{question_type: set, field: probability_margin, gte: ...}`. A calibrated
+policy never accepts it either.
+
+Auto needs a `span` question to name its labels in `criteria`, and needs to
+know the text the question reads: send a text state, or name a text part of an
+object state with `over`. Any other request leaves the part to the model, so
+auto refuses it with `400`. It also refuses two states that models read in
+different ways:
+
+- A text state that holds a JSON object, which some models read as that
+  object. Send the object as the state and name its part with `over`.
+- An object state without roles, which some models read as one text. A
+  `vllm-sr/5.0` request has no roles unless it gives them, so give `roles`
+  there.
+
+A `span` answer counts as complete when the question's own answer is a valid
+`noul` and `spans` lists its spans. Each span names a declared label, a
+probability, and a `start` and an `end` in code points of the text the question
+read, the end excluded, and its `text` is that range of the text. An empty list
+is a complete answer; a missing or `null` list is not. Acceptance rules can
+gate it on that `noul`, with
+`{question_type: span, field: probability_margin, gte: ...}` or
+`top_probability`. A calibrated policy reads that `noul` too.
+
+Auto does not route `track` questions yet, so a request with one is refused
+with `400`.
 
 #### Add routing signals
 
@@ -405,9 +648,9 @@ An uncalibrated rule can inspect these observations:
 
 | Field | Meaning |
 | --- | --- |
-| `top_probability` | Largest probability in the native answer distribution; for `noul`, `max(p, 1-p)` |
+| `top_probability` | Largest probability in the native answer distribution; for `noul`, `max(p, 1-p)`. For `span`, that of the question's `noul` |
 | `confidence` | The confidence reported by the native model, when present: System One's published statistic for Choice and Score (see [Decisions](https://vllm-sr.ai/docs/model-runtime/reference/http-api#decisions)); since runtime contract 3.2.0 its values differ from earlier releases, so recheck thresholds |
-| `probability_margin` | For `noul`, `2 × abs(p - 0.5)`; both confident true and confident false answers have a large margin |
+| `probability_margin` | For `noul`, `2 × abs(p - 0.5)`; both confident true and confident false answers have a large margin. For `set`, the smallest such margin among its labels. For `span`, the margin of the question's `noul` |
 
 - **Bounds.** A rule bounds its field with `gt`, `gte`, `lt` or `lte`, in
   `[0, 1]`.
