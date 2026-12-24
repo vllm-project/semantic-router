@@ -961,3 +961,66 @@ def test_coalesced_forwards_follow_the_measured_cost_per_token_of_their_lane(
         assert model._token_seconds["media"] < 1.0
     finally:
         model._token_seconds = saved
+
+
+def test_plan_tokenizes_shared_state_once_with_exact_token_ids(
+    d3_runtime, png_url, monkeypatch
+):
+    model = d3_runtime.lookup(None).model
+    state = "Summarize this input with <|im_end|> and punctuation!\nSecond line."
+    seen: list[list[prompt.Prompt]] = []
+    real_read_batch = model.prompts.read_batch
+
+    def spy_read_batch(prompts, limit):
+        seen.append(list(prompts))
+        return real_read_batch(prompts, limit)
+
+    monkeypatch.setattr(model.prompts, "read_batch", spy_read_batch)
+    plan = model.plan(state, QUESTIONS)
+    assert len(seen) == 1
+    assert len(seen[0]) == 1 + len(QUESTIONS)
+    # Only the shared state_block prompt contains the request state text.
+    assert sum(state in "".join(parts) for parts in seen[0]) == 1
+    read, _ = model._read(QUESTIONS)
+    header = model._header(read, None)
+    for item, (_, _, instructions, _, texts, _) in zip(plan.items, read, strict=True):
+        whole = model.prompts.encode(
+            prompt.render(
+                prompt.user_prompt(state, instructions, texts, model.codes, header)
+            )
+        )
+        assert item.ids == whole.ids
+
+    # Multimodal planning expands media placeholders once on the shared state block.
+    image = png_url(64, 64, 7)
+    media_plan = model.plan_images(state, QUESTIONS, [image])
+    req_media = model.request_media([image], None)
+    for item, (_, _, instructions, _, texts, _) in zip(
+        media_plan.items, read, strict=True
+    ):
+        whole = model.prompts.encode(
+            prompt.render(
+                prompt.user_prompt(state, instructions, texts, model.codes),
+                images=1,
+            )
+        )
+        assert item.ids == model._expand(whole.ids, req_media)
+
+    # Combined length > room is refused even when state_block and question_block each fit alone.
+    head_len = len(model.prompts.encode(prompt.state_block(state)).ids)
+    max_q_len = max(
+        len(
+            model.prompts.encode(
+                prompt.question_block(instructions, texts, model.codes)
+            ).ids
+        )
+        for _, _, instructions, _, texts, _ in read
+    )
+    tight_cap = max(head_len, max_q_len) + 1
+    assert head_len < tight_cap and head_len + max_q_len > tight_cap
+    monkeypatch.setattr(model, "question_cap", lambda: (tight_cap, False))
+    capped = model.plan(state, QUESTIONS)
+    assert not capped.items
+    assert all(
+        capped.errors[qid]["error"] == "max_length_exceeded" for qid in QUESTIONS
+    )
