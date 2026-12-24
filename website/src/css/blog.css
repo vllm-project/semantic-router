@@ -1195,6 +1195,14 @@ html[data-route-kind='blog'] body,
   text-align: center;
 }
 
+/* MDX wraps a caption's text in a paragraph, which takes the caption's own size and spacing. */
+.site-launch .markdown > figure figcaption > p {
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 /* The byline and tags: one quiet line at the end, on the reading column. */
 .site-launch__end {
   display: flex;
