@@ -1,3 +1,8 @@
+---
+title: Router management API
+description: The router management API provides configuration, routing previews, plugin inspection, model diagnostics, storage, and observability.
+---
+
 # Router management API
 
 The router management API provides configuration, routing previews, plugin
@@ -337,6 +342,13 @@ Recipe operations use the same canonical document:
 | `GET` | `/api/v1/config/recipes/{name}` | Read one recipe |
 | `PUT` | `/api/v1/config/recipes/{name}` | Create or replace one recipe |
 | `DELETE` | `/api/v1/config/recipes/{name}` | Delete an unreferenced named recipe |
+
+A recipe `PUT` with `entrypoints` changes only the public names of the recipe's
+entrypoint. The mapping keeps its other fields: `api`, `client_auth`,
+`review_model`, `memory_model`, `allow_lossy_translation` and
+`reasoning_effort_policy`. Sending the names the recipe already has changes no
+mapping. A recipe with several mappings whose fields differ cannot be renamed
+this way (`400 INVALID_RECIPE`); change those mappings through `/api/v1/config`.
 
 Every config mutation, including rollback and Recipe `PUT`/`DELETE`, requires
 the exact current `ETag` in `If-Match`. The Router does not accept unguarded
@@ -685,7 +697,7 @@ Preview routing behavior without generating an answer.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `POST` | `/api/v1/routing/preview` | Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound. |
+| `POST` | `/api/v1/routing/preview` | Preview configured signals and model selection without generating an answer. Supported native-output requests use backend render APIs to resolve per-candidate capacity; paths requiring execution remain unresolved. Learning uses read-only captured state with selection_provenance; preview_context supplies session identity, the agent a harness would name (harness, role, type, request class), and an optional preview-only sampling seed. A state-dependent or sampled result does not guarantee a later live selection. global.services.api.routing_preview controls the request deadline and concurrent worker bound. |
 
 ### inventory
 

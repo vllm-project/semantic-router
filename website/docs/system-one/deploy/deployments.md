@@ -1,11 +1,11 @@
 ---
-title: Choose a deployment
+title: Choose a System One deployment
 sidebar_label: Choose a deployment
 sidebar_position: 1
 description: Run the decision model locally, attach a runtime you run, or ask a remote System One API, and what the Router checks at load.
 ---
 
-# Choose a deployment
+# Choose a System One deployment {#choose-a-deployment}
 
 Every System One question is answered by a **deployment**: a named entry of
 `global.model_catalog.deployments` that says which model answers and where it

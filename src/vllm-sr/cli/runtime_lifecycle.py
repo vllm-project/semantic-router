@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable
 
+from cli.api_registry import ALIASES
 from cli.consts import (
     DEFAULT_API_PORT,
     DEFAULT_LISTENER_PORT,
@@ -704,6 +705,17 @@ def _takes_keys(listener) -> bool:
     return bool(listener.get("api_keys") or listener.get("api_key_files"))
 
 
+def _chat_listener(listeners):
+    """The first listener serving chat_completions; one without apis serves it."""
+    for listener in listeners:
+        apis = listener.get("apis")
+        if apis is None or any(
+            ALIASES.get(name, name) == "chat_completions" for name in apis
+        ):
+            return listener
+    return None
+
+
 def _published_native_model(listeners):
     """The first listener serving the systemone API, and the first model it names (None for every model)."""
     for listener in listeners:
@@ -750,16 +762,22 @@ def _print_curl_example(
     if _routing_disabled(config):
         _print_native_curl_example(listeners, stack_layout)
         return
-    if not listeners:
+    listener = _chat_listener(listeners)
+    if listener is None:
         return
-    first_port = listeners[0].get("port", DEFAULT_LISTENER_PORT)
-    if isinstance(first_port, int):
-        first_port += stack_layout.port_offset
+    port = listener.get("port", DEFAULT_LISTENER_PORT)
+    if isinstance(port, int):
+        port += stack_layout.port_offset
+    scheme = "https" if listener.get("tls") else "http"
 
     echo()
     heading("Try it")
-    echo(f"  curl -v http://localhost:{first_port}/v1/chat/completions \\")
+    if _takes_keys(listener):
+        echo("  Set VLLM_SR_API_KEY to a key permitted by this listener.")
+    echo(f"  curl -v {scheme}://localhost:{port}/v1/chat/completions \\")
     echo('    -H "Content-Type: application/json" \\')
+    if _takes_keys(listener):
+        echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '{")
     model_json = json.dumps(_example_model(config)).replace("'", "'\"'\"'")
     echo(f'      "model": {model_json},')

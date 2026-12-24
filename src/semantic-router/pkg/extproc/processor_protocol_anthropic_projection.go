@@ -145,6 +145,17 @@ func requestToolNamespaces(ctx *RequestContext) llmprotocol.ToolNamespaces {
 	return llmprotocol.RequestToolNamespaces(ctx.SemanticRequest.Tools)
 }
 
+// requestCustomTools reads the custom tools this request sent a Messages
+// backend as functions (projectCustomToolsForBackend), whose calls go back to
+// the client as custom calls. They are keyed on flat names, so they are
+// restored before namespaces are.
+func requestCustomTools(ctx *RequestContext, backend llmprotocol.WireFormat) llmprotocol.CustomTools {
+	if ctx == nil || ctx.SemanticRequest == nil || backend != llmprotocol.AnthropicMessagesV1 {
+		return nil
+	}
+	return llmprotocol.RequestCustomTools(ctx.SemanticRequest.Tools)
+}
+
 func clientResponseMutation(ctx *RequestContext, backend llmprotocol.WireFormat) protocolcodec.ResponseMutation {
 	return clientResponseMutationWithIDs(ctx, backend, nil)
 }
@@ -156,7 +167,8 @@ func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.Wire
 	responseID := responseObjectPublicID(ctx)
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
-	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0
+	customs := requestCustomTools(ctx, backend)
+	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0 || len(customs) > 0
 	if !rewrites && shorten == nil {
 		return nil
 	}
@@ -169,6 +181,7 @@ func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.Wire
 				response.CreatedAt = time.Now().UTC()
 			}
 		}
+		customs.RestoreResponse(response)
 		namespaces.RestoreResponse(response)
 		if omitReasoning {
 			omitResponseReasoning(response)
@@ -191,7 +204,8 @@ func clientStreamMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFo
 	responseID := responseObjectPublicID(ctx)
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
-	if responseID == "" && !omitReasoning && len(namespaces) == 0 && shorten == nil {
+	customs := requestCustomTools(ctx, backend).Stream()
+	if responseID == "" && !omitReasoning && len(namespaces) == 0 && customs == nil && shorten == nil {
 		return nil
 	}
 	hiddenItems := make(map[int]struct{})
@@ -202,6 +216,7 @@ func clientStreamMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFo
 				event.CreatedAt = time.Now().UTC()
 			}
 		}
+		customs.Restore(event)
 		event.ToolCall = shortenToolCallID(namespaces.RestoreCall(event.ToolCall), shorten)
 		if event.Content != nil && event.Content.ToolCall != nil && shorten != nil {
 			content := *event.Content
