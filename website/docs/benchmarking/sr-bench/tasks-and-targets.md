@@ -488,8 +488,11 @@ also leaves its explicit-CoT cases out of the export, so they do not count
 toward the 64 MiB output bound; an export over the bound fails rather than
 truncating. The compiled plan must also fit the service's 8 MiB request body, as
 `vllm-sr benchmark run` sends it, so an export the service would reject fails
-when it is written rather than when the run is submitted. An XC-only request
-with no eligible questions fails rather than creating an empty run. Once
+when it is written rather than when the run is submitted. The exporter measures
+that body without an idempotency key; an export within a few bytes of the limit
+can still be refused at submission, before the CLI contacts the service, when a
+long `--idempotency-key` pushes it over. An XC-only request with no eligible
+questions fails rather than creating an empty run. Once
 eligible, XC covers the whole selection, including questions without CoT. Some
 native formatters include the supplied explanation; others request steps
 without including it. Plain requests never receive the reference explanation.

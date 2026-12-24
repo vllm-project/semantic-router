@@ -603,6 +603,7 @@ def export_manifest(
             FIELD: section,
         }
     )
+    # Any idempotency key is added at submission, where the client rechecks the body.
     encode_request_body(run_request_body(frozen))
     return frozen
 
