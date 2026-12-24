@@ -292,12 +292,12 @@
   margin-top: 1.75rem;
 }
 
-/* A page of whole slides fills the container exactly: per-view slides and the gaps between them. */
+/* A page of whole slides fills the container exactly: page-size slides and the gaps between them. */
 .galleryTrack {
-  --per-view: 3;
+  --page-size: 3;
   --gallery-gap: 1.5rem;
   display: grid;
-  grid-auto-columns: calc((100% - (var(--per-view) - 1) * var(--gallery-gap)) / var(--per-view));
+  grid-auto-columns: calc((100% - (var(--page-size) - 1) * var(--gallery-gap)) / var(--page-size));
   grid-auto-flow: column;
   column-gap: var(--gallery-gap);
   overflow-x: auto;
@@ -1059,7 +1059,7 @@
 
 @media (max-width: 960px) {
   .galleryTrack {
-    --per-view: 2;
+    --page-size: 2;
   }
 
   .numbers {
