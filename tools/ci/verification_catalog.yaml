@@ -303,6 +303,18 @@ verifications:
     workflow: .github/workflows/test-tools.yml
     target: test-provider-mocker
     inventory: provider-mocker-native-protocol-and-scenario-discovery
+  client-matrix:
+    layer: integrations
+    execution: automatic
+    display_name: Client Matrix
+    activity: test
+    boundary: [integration]
+    executor: tools
+    category: components
+    worker: router
+    workflow: .github/workflows/test-tools.yml
+    target: test-client-matrix
+    inventory: pinned-openai-clients-through-the-standalone-router
   learning-tools:
     layer: router
     execution: automatic
@@ -370,7 +382,7 @@ verifications:
 # public PR-CI deployment must be mapped here, not silently treated as a rotation.
 # Authoring tools remain affected/manual contracts, outside product qualification.
 full_cpu:
-  version: 9
+  version: 10
   required:
     - quality
     - generated-contracts
@@ -390,6 +402,7 @@ full_cpu:
     - agent-plugins
     - model-runtime
     - mock-provider
+    - client-matrix
     - harness-tools
     - e2e-unit
     - e2e.standalone
