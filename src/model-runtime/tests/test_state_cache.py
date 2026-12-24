@@ -243,7 +243,7 @@ def test_cache_can_serve_a_nested_forward_between_layers(tmp_path):
         runtime.stop()
 
 
-def test_state_cache_enforces_bytes_and_is_empty_after_reload(tmp_path):
+def test_state_cache_enforces_bytes_and_is_empty_after_reload(tmp_path, monkeypatch):
     package = write_fixture(tmp_path / "fixture", "prefix_bidir", seed=31)
     # One entry must also be large enough for the startup golden state.
     tokens = [1, 2, 3, 4] * 64
@@ -258,6 +258,15 @@ def test_state_cache_enforces_bytes_and_is_empty_after_reload(tmp_path):
     finally:
         probe.stop()
 
+    large = BranchBatch([[*tokens, 7]], [[5, 6]], [0])
+    mixed = BranchBatch([large.states[0], b.states[0]], [[5, 6], [5, 6]], [0, 1])
+    uncached = start(package, 0)
+    try:
+        want_large = native_model(uncached).branch(large)
+        want_mixed = native_model(uncached).branch(mixed)
+    finally:
+        uncached.stop()
+
     cached = start(package, entry_bytes)
     try:
         model = native_model(cached)
@@ -266,16 +275,42 @@ def test_state_cache_enforces_bytes_and_is_empty_after_reload(tmp_path):
         torch.testing.assert_close(model.branch(a), first)
         stats = model.receipt()["state_cache"]
         assert stats == {"entries": 1, "bytes": entry_bytes, "hits": 0, "misses": 3}
-        # An oversized snapshot can serve this call without evicting the retained one.
-        large = BranchBatch([[*tokens, 7]], [[5, 6]], [0])
-        model.branch(large)
-        model.branch(a)
+
+        captures = []
+        forward = model.backbone.forward_branches
+
+        def observe(embeds, positions, branches, *args, **kwargs):
+            result = forward(embeds, positions, branches, *args, **kwargs)
+            captures.append(
+                None
+                if branches.capture is None
+                else [len(layer) for layer in branches.capture]
+            )
+            return result
+
+        monkeypatch.setattr(model.backbone, "forward_branches", observe)
+        torch.testing.assert_close(
+            model.branch(large), want_large, atol=FP32_TOLERANCE, rtol=0
+        )
+        assert captures == [None]
+        torch.testing.assert_close(model.branch(a), first)
         assert model.receipt()["state_cache"] == {
             "entries": 1,
             "bytes": entry_bytes,
             "hits": 1,
             "misses": 4,
         }
+
+        # Keep one packed forward and cache just the second miss.
+        captures.clear()
+        torch.testing.assert_close(
+            model.branch(mixed), want_mixed, atol=FP32_TOLERANCE, rtol=0
+        )
+        assert captures == [[1] * len(model.backbone.layers)]
+        torch.testing.assert_close(
+            model.branch(b), want_mixed[1:], atol=FP32_TOLERANCE, rtol=0
+        )
+        assert model.receipt()["state_cache"]["hits"] == 2
     finally:
         cached.stop()
 

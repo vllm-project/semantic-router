@@ -2,15 +2,40 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import torch
 
 from ....cache import LRUCache
 from ....plugins.base import BranchBatch
 from .branch import Branches
-from .qwen3_5 import Qwen3_5Backbone
+from .qwen3_5 import Qwen3_5Backbone, Qwen3_5Layer
 from .qwen3_5_decode import LayerState
 
 EncodedState = tuple[LayerState, ...]
+
+
+class StateCache(LRUCache[EncodedState]):
+    """Check the per-state budget before any layer copies a snapshot."""
+
+    def __init__(self, model: Qwen3_5Backbone, max_bytes: int) -> None:
+        super().__init__(max_bytes)
+        width = model.embed_tokens.weight.element_size()
+        self.fixed_bytes = self.bytes_per_token = 0
+        for item in model.layers:
+            layer = cast(Qwen3_5Layer, item)
+            if layer.kind == "full_attention":
+                self.bytes_per_token += 2 * layer.self_attn.k_proj.out_features * width
+            else:
+                delta = layer.linear_attn
+                # The convolution tail uses activation precision, the delta state FP32.
+                self.fixed_bytes += delta.conv_dim * delta.conv_kernel_size * width
+                self.fixed_bytes += (
+                    delta.num_v_heads * delta.head_k_dim * delta.head_v_dim * 4
+                )
+
+    def fits(self, tokens: int) -> bool:
+        return self.fixed_bytes + tokens * self.bytes_per_token <= self.max_bytes
 
 
 class PackedAttention:
@@ -45,10 +70,11 @@ def _branched(
     device: torch.device,
     out: dict[int, torch.Tensor],
     cached: list[EncodedState] | None,
+    capture: list[int] | None = None,
 ) -> list[EncodedState] | None:
     """One branched forward over ``states`` and their blocks; with ``cached``, the blocks alone.
 
-    Without ``cached`` it returns each state's entry, captured from the forward.
+    On a miss, only the selected states are captured, in index order.
     """
     owners = [n for n, rows in enumerate(indices) for _ in rows]
     order = [index for rows in indices for index in rows]
@@ -67,7 +93,9 @@ def _branched(
     if cached is None:
         ids = [token for sequence in (*states, *blocks) for token in sequence]
         positions = [torch.arange(len(tokens)) for tokens in states] + positions
-        layout.capture = []
+        if capture:
+            layout.capture_indices = capture
+            layout.capture = []
         base = layout.state_tokens
     else:
         ids = [token for block in blocks for token in block]
@@ -92,14 +120,17 @@ def _branched(
         raise RuntimeError(
             f"captured {len(layout.capture)} of {len(model.layers)} layers' states"
         )
-    return [tuple(layer[n] for layer in layout.capture) for n in range(len(states))]
+    return [
+        tuple(layer[n] for layer in layout.capture)
+        for n in range(len(layout.capture_indices))
+    ]
 
 
 def branch_cached(
     model: Qwen3_5Backbone,
     batch: BranchBatch,
     device: torch.device,
-    cache: LRUCache[EncodedState],
+    cache: StateCache,
 ) -> torch.Tensor:
     """Missed states run the packed branched forward and keep what it computed for them; hit
     states run all their blocks in one blocks-only forward over the cached entries."""
@@ -116,12 +147,13 @@ def branch_cached(
             hits[tokens] = entry
     out: dict[int, torch.Tensor] = {}
     if misses:
+        keep = [i for i, tokens in enumerate(misses) if cache.fits(len(tokens))]
         captured = _branched(
-            model, batch, misses, [by_state[t] for t in misses], device, out, None
+            model, batch, misses, [by_state[t] for t in misses], device, out, None, keep
         )
-        assert captured is not None
-        for tokens, entry in zip(misses, captured, strict=True):
-            cache.put(tokens, entry, state_bytes(entry))
+        if captured is not None:
+            for index, entry in zip(keep, captured, strict=True):
+                cache.put(misses[index], entry, state_bytes(entry))
     if hits:
         states = list(hits)
         _branched(

@@ -162,10 +162,15 @@ class Branches:
         ).to(device)
         self._gaps: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self._block_gap_index: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
-        # When a list, each layer appends every state's cache entry: (keys, values) or (conv tail, recurrent).
+        # Only cacheable states are copied. All states still participate in the forward.
+        self.capture_indices: Sequence[int] = range(len(states))
         self.capture: list[list[tuple[torch.Tensor, torch.Tensor]]] | None = None
         # When set, the packed row holds only the blocks: each layer takes every state's cached entry from it.
         self.past: Iterator[list[tuple[torch.Tensor, torch.Tensor]]] | None = None
+
+    def capture_segments(self) -> Iterator[tuple[int, int]]:
+        for i in self.capture_indices:
+            yield self.cu_states_host[i], self.cu_states_host[i + 1]
 
     def _gap_index(self, window: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Indices into ``[zero row, packed rows]`` laying out every segment after ``window - 1`` lead rows.
@@ -854,7 +859,7 @@ def branch_attention(
     if not is_static(b) and b.capture is not None:
         b.capture.append([
             (key[:, :, start:end].clone(), value[:, :, start:end].clone())
-            for start, end in _segments(b.cu_states_host)
+            for start, end in b.capture_segments()
         ])  # fmt: skip
     outputs = []
     if split:
@@ -942,7 +947,7 @@ def branch_rule(
         out_states, finals = run(0, split, None, True, b.rule_states)
         assert finals is not None
         if finals_out is not None:
-            finals_out.extend(finals[i : i + 1].clone() for i in range(len(b.states)))
+            finals_out.extend(finals[i : i + 1].clone() for i in b.capture_indices)
         out_blocks, _ = run(
             split, b.total, finals[b.owner].contiguous(), False, b.rule_blocks
         )
@@ -955,7 +960,7 @@ def branch_rule(
         outputs.append(out)
         snapshots.append(final)
     if finals_out is not None:
-        finals_out.extend(snapshots)
+        finals_out.extend(snapshots[i] for i in b.capture_indices)
     for owner, (start, end) in zip(b.owners, _segments(b.cu_blocks_host), strict=True):
         out, _ = run(split + start, split + end, snapshots[owner], False)
         outputs.append(out)
@@ -1022,7 +1027,7 @@ def state_tails(
 ) -> list[torch.Tensor]:
     """Each state's last ``window`` pre-convolution frames ``[1, C, window]``, zeros in front if shorter."""
     tails = []
-    for start, end in _segments(branches.cu_states_host):
+    for start, end in branches.capture_segments():
         tail = mixed[:, max(start, end - window) : end].transpose(1, 2)
         tails.append(F.pad(tail, (window - tail.shape[-1], 0)).contiguous())
     return tails

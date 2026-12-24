@@ -272,18 +272,6 @@ class Decision3Family(ModelFamily):
             **details.config["text_config"],
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
-        if details.weights == (gguf.WEIGHT,):
-            return ModelSpec(
-                name=package.model_name,
-                backbone=BackboneSpec(
-                    model_type="qwen3_5_text_gguf",
-                    config=text,
-                    weight_files=(package.ref.root / gguf.WEIGHT,),
-                ),
-                dtype=DtypePolicy(autocast=None, bf16_resident=False),
-                max_input_tokens=package.max_input_tokens,
-            )
-        quantized = quantization.parse(details.config)
         state_cache_bytes = self.options.model_options.get("state_cache_bytes", 0)
         if type(state_cache_bytes) is not int or state_cache_bytes < 0:
             raise ValueError("state_cache_bytes must be a non-negative integer")
@@ -296,6 +284,18 @@ class Decision3Family(ModelFamily):
             )
         if state_cache_bytes and not pkg.is_state_once(details.decision_config):
             raise ValueError("state_cache_bytes requires a state-once model")
+        if details.weights == (gguf.WEIGHT,):
+            return ModelSpec(
+                name=package.model_name,
+                backbone=BackboneSpec(
+                    model_type="qwen3_5_text_gguf",
+                    config=text,
+                    weight_files=(package.ref.root / gguf.WEIGHT,),
+                ),
+                dtype=DtypePolicy(autocast=None, bf16_resident=False),
+                max_input_tokens=package.max_input_tokens,
+            )
+        quantized = quantization.parse(details.config)
         backbone = BackboneSpec(
             model_type="qwen3_5_text",
             config=text,

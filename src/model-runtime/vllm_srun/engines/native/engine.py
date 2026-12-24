@@ -53,7 +53,7 @@ from .models.branch import (
     pack_layout,
     static_layout,
 )
-from .models.branch_cache import EncodedState, PackedAttention, branch_cached
+from .models.branch_cache import PackedAttention, StateCache, branch_cached
 from .models.branch_lora import Route, attach_branch
 from .models.common import RMS_NORMS
 from .models.forest import ForestShape
@@ -282,7 +282,7 @@ class NativeEngineModel(EngineModel):
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
         self.stage_graphs: fast.StageGraphs | None = None
-        self._state_cache: LRUCache[EncodedState] | None = None
+        self._state_cache: StateCache | None = None
         self._packed_state_cache: LRUCache[tuple[torch.Tensor, ...]] | None = None
         self._packed_bytes_per_row = 0
         self.threads_resolver = (
@@ -587,8 +587,8 @@ class NativeEngineModel(EngineModel):
             for layer in quantized.layers(self.backbone)
         ):
             self._start_packed_state_cache()
-        else:
-            self._state_cache = LRUCache(self.spec.state_cache_bytes)
+        elif isinstance(self.backbone, Qwen3_5Backbone):
+            self._state_cache = StateCache(self.backbone, self.spec.state_cache_bytes)
 
     def verify_state_cache(self, check: Callable[[], None]) -> None:
         """Allow serving only after the actual cache has seen a miss and a hit."""
