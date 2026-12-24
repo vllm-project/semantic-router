@@ -15,8 +15,8 @@ import yaml
 from cli.commands.rsi import rsi
 from cli.main import main
 from cli.rsi.agent_entry import RSI_AGENT_MODEL
-from cli.rsi.engine import EvaluationSession
 from cli.rsi.digest import optional_digest
+from cli.rsi.engine import EvaluationSession
 from cli.rsi.identity import collect_identity
 from cli.rsi.model.overlay import bind_runtime_config
 from cli.rsi.session import RsiSession
@@ -207,7 +207,7 @@ def test_recipe_layer_measures_then_restores_rejected_config(tmp_path, tracked):
 
 
 def test_model_layer_measures_an_adapter_loaded_from_the_project(tmp_path):
-    config, intent, workdir = _project(tmp_path)
+    _config, intent, workdir = _project(tmp_path)
     payload = yaml.safe_load(intent.read_text(encoding="utf-8"))
     payload["layer"] = "model"
     intent.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
