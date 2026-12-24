@@ -168,6 +168,21 @@ def prepare_bench_runtime(
     )
 
 
+def with_workload_database(
+    bench: BenchRuntime, stack: RuntimeStackLayout
+) -> BenchRuntime:
+    dsn = os.getenv("SR_WORKLOAD_DATABASE_URL")
+    if not bench.managed or not dsn:
+        return bench
+    values = {
+        **bench.secrets,
+        "SR_WORKLOAD_DATABASE_URL": dsn,
+        "SR_WORKLOAD_CAPTURE_ORIGIN": os.getenv("SR_WORKLOAD_CAPTURE_ORIGIN")
+        or f"http://127.0.0.1:{stack.sr_bench_port}",
+    }
+    return BenchRuntime(bench.origin, bench.token_env, values, bench.store)
+
+
 def dashboard_bench_env(runtime: BenchRuntime) -> dict[str, str]:
     return {
         "SR_BENCH_URL": runtime.origin,
