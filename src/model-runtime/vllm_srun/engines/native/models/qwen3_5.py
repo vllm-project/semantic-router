@@ -29,6 +29,7 @@ from ....accel.kernels import (
 )
 from ....scheduler import yielding
 from ....split import Split
+from ..encoder import is_stream_capturing
 from ..quantized import project
 from .branch import (
     LAYOUTS,
@@ -427,20 +428,10 @@ class Qwen3_5Layer(nn.Module):
         return prefix, blocks
 
 
-_TEXT_CACHE_MIN_CAP = 4096
-
-
-def _stream_capturing(device: torch.device) -> bool:
-    if device.type == "cuda":
-        return bool(torch.cuda.is_current_stream_capturing())
-    if device.type == "npu":
-        npu = getattr(torch, "npu", None)
-        return bool(
-            npu is not None
-            and hasattr(npu, "is_current_stream_capturing")
-            and npu.is_current_stream_capturing()
-        )
-    return False
+# Cap the initial text RoPE table so typical and graph-captured lengths fit in
+# one ~1 MiB allocation without pre-allocating a full 256K context table;
+# longer requests double the table on demand.
+_TEXT_CACHE_INIT_CAP = 4096
 
 
 class Qwen3_5Rotary(nn.Module):
@@ -463,6 +454,12 @@ class Qwen3_5Rotary(nn.Module):
         inv_freq = 1.0 / (base ** (torch.arange(0, dim, 2, dtype=torch.float) / dim))
         self.register_buffer("inv_freq", inv_freq, persistent=False)
         self.mrope_section = rope.get("mrope_section", [11, 11, 10])
+        max_pos = config.get("max_position_embeddings")
+        self._init_text_cap = (
+            min(max_pos, _TEXT_CACHE_INIT_CAP)
+            if isinstance(max_pos, int) and max_pos > 0
+            else _TEXT_CACHE_INIT_CAP
+        )
         self._text_caches: dict[
             tuple[torch.device, torch.dtype], tuple[torch.Tensor, torch.Tensor]
         ] = {}
@@ -479,7 +476,7 @@ class Qwen3_5Rotary(nn.Module):
         cached = self._text_caches.get(key)
         if cached is not None and cached[0].shape[0] >= min_len:
             return cached
-        cap = max(min_len, _TEXT_CACHE_MIN_CAP)
+        cap = max(min_len, self._init_text_cap)
         if cached is not None:
             cap = max(cap, cached[0].shape[0] * 2)
         pos = torch.arange(cap, device=device, dtype=torch.float32)
@@ -491,7 +488,7 @@ class Qwen3_5Rotary(nn.Module):
             sin = torch.cat((freqs.sin(), freqs.sin()), dim=-1).to(dtype=dtype)
         cos = cos.contiguous()
         sin = sin.contiguous()
-        if not _stream_capturing(device):
+        if not is_stream_capturing(device):
             if cached is not None:
                 self._retired_text_caches.append(cached)
             self._text_caches[key] = (cos, sin)
