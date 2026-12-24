@@ -24,22 +24,24 @@ import (
 	"fmt"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/postgres"
 )
 
 const (
-	defaultStoreTableName = "vector_store_registry"
-	defaultFileTableName  = "file_registry"
+	defaultStoreTableName           = "vector_store_registry"
+	defaultFileTableName            = "file_registry"
+	defaultVectorStoreFileTableName = "vector_store_file_registry"
 )
 
-// PostgresMetadataRegistry persists VectorStore and FileRecord metadata
+// PostgresMetadataRegistry persists store, file, and attachment metadata
 // in PostgreSQL tables so the router can recover its inventory on restart.
 type PostgresMetadataRegistry struct {
 	db             *sql.DB
 	storeTableName string
 	fileTableName  string
+	vsfTableName   string
 }
 
 // NewPostgresMetadataRegistry opens a Postgres connection, creates the
@@ -62,6 +64,7 @@ func NewPostgresMetadataRegistry(cfg *postgres.Config) (*PostgresMetadataRegistr
 		db:             db,
 		storeTableName: rc.TableName,
 		fileTableName:  defaultFileTableName,
+		vsfTableName:   defaultVectorStoreFileTableName,
 	}
 
 	if err := reg.createTables(ctx); err != nil {
@@ -101,6 +104,20 @@ func (r *PostgresMetadataRegistry) createTables(ctx context.Context) error {
 	}
 	if _, err := r.db.ExecContext(ctx, fileQ); err != nil {
 		return fmt.Errorf("create %s: %w", r.fileTableName, err)
+	}
+
+	vsfQ := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+		id                VARCHAR(255) PRIMARY KEY,
+		vector_store_id   VARCHAR(255) NOT NULL,
+		file_id           VARCHAR(255) NOT NULL,
+		status            VARCHAR(50)  NOT NULL DEFAULT 'in_progress',
+		chunking_strategy JSONB,
+		created_at        BIGINT       NOT NULL,
+		last_error        JSONB,
+		UNIQUE (vector_store_id, file_id)
+	)`, pq.QuoteIdentifier(r.vsfTableName))
+	if _, err := r.db.ExecContext(ctx, vsfQ); err != nil {
+		return fmt.Errorf("create %s: %w", r.vsfTableName, err)
 	}
 	return nil
 }
@@ -251,6 +268,85 @@ func (r *PostgresMetadataRegistry) DeleteFile(ctx context.Context, id string) er
 	//nolint:gosec // table name validated at construction
 	q := fmt.Sprintf(`DELETE FROM %s WHERE id = $1`, r.fileTableName)
 	_, err := r.db.ExecContext(ctx, q, id)
+	return err
+}
+
+func optionalJSON[T any](value *T) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	return json.Marshal(value)
+}
+
+func (r *PostgresMetadataRegistry) SaveVectorStoreFile(ctx context.Context, vsf *VectorStoreFile) error {
+	strategy, err := optionalJSON(vsf.ChunkingStrategy)
+	if err != nil {
+		return fmt.Errorf("marshal chunking strategy: %w", err)
+	}
+	lastError, err := optionalJSON(vsf.LastError)
+	if err != nil {
+		return fmt.Errorf("marshal file error: %w", err)
+	}
+	q := fmt.Sprintf(`INSERT INTO %s
+		(id, vector_store_id, file_id, status, chunking_strategy, created_at, last_error)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO UPDATE SET
+		 status=EXCLUDED.status, chunking_strategy=EXCLUDED.chunking_strategy,
+		 last_error=EXCLUDED.last_error`, pq.QuoteIdentifier(r.vsfTableName))
+	_, err = r.db.ExecContext(ctx, q, vsf.ID, vsf.VectorStoreID, vsf.FileID, vsf.Status, strategy, vsf.CreatedAt, lastError)
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return fmt.Errorf("%w: %w", ErrFileAlreadyAttached, err)
+	}
+	return err
+}
+
+func scanVectorStoreFile(s rowScanner) (*VectorStoreFile, error) {
+	vsf := &VectorStoreFile{Object: "vector_store.file"}
+	var strategy, lastError []byte
+	if err := s.Scan(&vsf.ID, &vsf.VectorStoreID, &vsf.FileID, &vsf.Status, &strategy, &vsf.CreatedAt, &lastError); err != nil {
+		return nil, err
+	}
+	if len(strategy) > 0 && string(strategy) != "null" {
+		if err := json.Unmarshal(strategy, &vsf.ChunkingStrategy); err != nil {
+			return nil, fmt.Errorf("decode chunking strategy for %s: %w", vsf.ID, err)
+		}
+	}
+	if len(lastError) > 0 && string(lastError) != "null" {
+		if err := json.Unmarshal(lastError, &vsf.LastError); err != nil {
+			return nil, fmt.Errorf("decode file error for %s: %w", vsf.ID, err)
+		}
+	}
+	return vsf, nil
+}
+
+func (r *PostgresMetadataRegistry) ListVectorStoreFiles(ctx context.Context) ([]*VectorStoreFile, error) {
+	q := fmt.Sprintf(`SELECT id, vector_store_id, file_id, status, chunking_strategy, created_at, last_error FROM %s`, pq.QuoteIdentifier(r.vsfTableName))
+	rows, err := r.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var files []*VectorStoreFile
+	for rows.Next() {
+		vsf, err := scanVectorStoreFile(rows)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, vsf)
+	}
+	return files, rows.Err()
+}
+
+func (r *PostgresMetadataRegistry) DeleteVectorStoreFile(ctx context.Context, id string) error {
+	q := fmt.Sprintf("DELETE FROM %s WHERE id = $1", pq.QuoteIdentifier(r.vsfTableName))
+	_, err := r.db.ExecContext(ctx, q, id)
+	return err
+}
+
+func (r *PostgresMetadataRegistry) DeleteVectorStoreFilesByStore(ctx context.Context, vectorStoreID string) error {
+	q := fmt.Sprintf("DELETE FROM %s WHERE vector_store_id = $1", pq.QuoteIdentifier(r.vsfTableName))
+	_, err := r.db.ExecContext(ctx, q, vectorStoreID)
 	return err
 }
 
