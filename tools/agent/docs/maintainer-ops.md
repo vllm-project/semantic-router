@@ -93,10 +93,10 @@ active release-plan tasks:
 ## Built-in Model Catalog Releases
 
 `config/catalog/manifest.yaml` and `config/catalog/resources/` are the authored
-catalog facts. Generation writes the distributable snapshot beside the recipe
-bundles under `config/recipes/built-in/latest/`. The CLI reads that tree in a
-source checkout; `make model-catalog-package-stage` creates an ignored package
-mirror only while building a wheel or sdist. Never edit or commit that staging
+catalog facts, and the routing recipes in `recipes/` are its virtual models.
+`make model-catalog-package-stage` composes the latest catalog's bundles from
+`recipes/` into an ignored package mirror while building a wheel or sdist, and
+copies the release snapshots beside them. Never edit or commit that staging
 tree.
 
 Immediately before a stable `vX.Y.Z` tag, create the matching catalog snapshot:

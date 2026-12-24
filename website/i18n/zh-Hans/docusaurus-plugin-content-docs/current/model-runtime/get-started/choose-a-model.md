@@ -42,6 +42,13 @@ translation:
 
 在预算有限时回答你自己的问题，Decision 2.0 Kai-0.6B 在 16 个 CPU 核上回答两个问题大约需要 0.2 秒。关于图像和视频的问题，可以使用 Decision 3.0。若在 CPU 上运行，请使用 `--platform cpu`，并在启动前查看所选模型的内存要求。[支持的模型](../supported-models/overview.md)为每个模型提供一页，列出其显存、问题类型和部署片段。
 
+Vela 3.1 可回答纯文本问题并返回 span，其中包括
+[vela3.1-fast](/docs/model-runtime/supported-models/vela-3/vela3-1-fast) 和两个更小的 CPU 选项：
+[vela3.1-pico-150m](/docs/model-runtime/supported-models/vela-3/vela3-1-pico-150m)（至少需要 2 GiB 设备内存）
+和 [vela3.1-pico-380m](/docs/model-runtime/supported-models/vela-3/vela3-1-pico-380m)（3 GiB）。
+这三个模型均需显式选择。内置问题未设置 `predicate` 时，使用 0.5 作为阈值，并报告
+`uncalibrated_preset`。
+
 :::warning
 Decision 1.0、2.0 和 3.0 不回答 span 问题。当其中一个作为默认判断部署时，把 `pii` 和 `hallucination` 绑定到支持 span 的部署；参见 [Span 能力](../../system-one/get-started/concepts.md#span-capability)。
 :::

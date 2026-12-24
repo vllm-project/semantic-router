@@ -1,0 +1,77 @@
+{
+  "operation": "request",
+  "cases": [
+    {
+      "name": "codex_responses_lite",
+      "body": {
+        "model": "client-model",
+        "input": [
+          {
+            "type": "additional_tools",
+            "id": "at_1",
+            "role": "developer",
+            "tools": [
+              {
+                "type": "namespace",
+                "name": "functions",
+                "description": "Tools in the functions namespace.",
+                "tools": [
+                  {
+                    "type": "function",
+                    "name": "exec_command",
+                    "description": "Run a command in a terminal.",
+                    "strict": false,
+                    "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"], "additionalProperties": false}
+                  }
+                ]
+              }
+            ]
+          },
+          {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "You are a coding agent."}]},
+          {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "List the files."}]},
+          {"type": "function_call", "id": "fc_1", "call_id": "call_1", "namespace": "functions", "name": "exec_command", "arguments": "{\"cmd\":\"ls\"}"},
+          {"type": "function_call_output", "call_id": "call_1", "output": "README.md"}
+        ],
+        "reasoning": {"effort": "low", "context": "all_turns"}
+      }
+    },
+    {
+      "name": "later_definition_wins",
+      "body": {
+        "model": "client-model",
+        "input": [
+          {
+            "type": "additional_tools",
+            "role": "developer",
+            "tools": [
+              {"type": "function", "name": "lookup", "description": "Look a word up, newer.", "parameters": {"type": "object", "properties": {"word": {"type": "string"}}}}
+            ]
+          },
+          {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Look up apple."}]}
+        ],
+        "tools": [
+          {"type": "function", "name": "lookup", "description": "Look a word up.", "parameters": {"type": "object", "properties": {"word": {"type": "string"}}}},
+          {"type": "function", "name": "define", "description": "Define a word.", "parameters": {"type": "object", "properties": {"word": {"type": "string"}}}}
+        ]
+      }
+    },
+    {
+      "name": "item_in_history",
+      "body": {
+        "model": "client-model",
+        "input": [
+          {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hello."}]},
+          {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Hi."}]},
+          {
+            "type": "additional_tools",
+            "role": "developer",
+            "tools": [
+              {"type": "function", "name": "lookup", "description": "Look a word up.", "parameters": {"type": "object", "properties": {"word": {"type": "string"}}}}
+            ]
+          },
+          {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Look up apple."}]}
+        ]
+      }
+    }
+  ]
+}

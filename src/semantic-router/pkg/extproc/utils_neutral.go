@@ -20,6 +20,20 @@ func semanticAssistantContent(response *llmprotocol.Response) string {
 	return response.AssistantText(nil)
 }
 
+// semanticAlternativeContents returns each alternative rendered like the
+// primary answer, in order: the choices after the first that a Chat client
+// receives.
+func semanticAlternativeContents(response *llmprotocol.Response) []string {
+	if response == nil {
+		return nil
+	}
+	contents := make([]string, 0, len(response.Alternatives))
+	for _, alternative := range response.Alternatives {
+		contents = append(contents, (&llmprotocol.Response{Output: alternative}).AssistantText(nil))
+	}
+	return contents
+}
+
 func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) bool {
 	changed := false
 	for itemIndex := range output {

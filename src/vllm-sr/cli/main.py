@@ -8,7 +8,12 @@ from cli import __version__
 from cli.commands.benchmark import benchmark
 from cli.commands.completion import completion
 from cli.commands.connect import connect
+from cli.commands.connect_agy import antigravity as connect_antigravity
+from cli.commands.connect_dsh import deepseek_harness as connect_dsh
+from cli.commands.connect_openclaw import openclaw as connect_openclaw
+from cli.commands.connect_opencode import opencode as connect_opencode
 from cli.commands.connect_pi import pi as connect_pi
+from cli.commands.estimate import estimate
 from cli.commands.general import config
 from cli.commands.instance import instance
 from cli.commands.optimize import optimize
@@ -31,8 +36,13 @@ __   _| | |_ _|  \/  |     / ___||  _ \
 vLLM Semantic Router - Intelligent routing for vLLM
 """
 
-# connect pi lives in a module of its own, beside the commands it shares
+# each harness after Claude Code and Codex lives in a module of its own, beside
+# the commands it shares
 connect.add_command(connect_pi)
+connect.add_command(connect_opencode)
+connect.add_command(connect_openclaw)
+connect.add_command(connect_dsh)
+connect.add_command(connect_antigravity)
 
 REGISTERED_COMMANDS = (
     serve,
@@ -42,6 +52,7 @@ REGISTERED_COMMANDS = (
     connect,
     benchmark,
     optimize,
+    estimate,
     rsi,
     status,
     logs,

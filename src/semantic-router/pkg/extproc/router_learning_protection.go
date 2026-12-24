@@ -49,7 +49,7 @@ func (r *OpenAIRouter) applyProtectionPreflight(input routerLearningInput) route
 		if input.ctx != nil {
 			input.ctx.VSRLearningSessionID = identity.memoryKey
 			input.ctx.VSRLearningConversationID = identity.declaredConversationID()
-			input.ctx.protectionKeyApart = identity.agentID != "" || identity.sideClass != ""
+			input.ctx.protectionKeyApart = identity.sideClass != ""
 		}
 	}
 	if mode == config.DecisionAdaptationModeBypass {

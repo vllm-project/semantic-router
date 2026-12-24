@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 受限网络环境
+description: 在网络受限的环境中运行 Router：先找出出错的层，再为镜像、模型下载和提供方配置镜像源或代理。
 sidebar_label: 受限网络
 translation:
   source_commit: "9156d5bc1ed9edff626b95a2b8260a77cb1712c5"

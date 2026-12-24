@@ -16,6 +16,9 @@ import (
 // their prompt and answered with the image an image decision's model generates.
 const imagesGenerationsPath = "/v1/images/generations"
 
+// imagesEditsPath is the Image Edits API entry.
+const imagesEditsPath = "/v1/images/edits"
+
 // audioSpeechPath is the Speech API entry. Unlike images, it is not gated on
 // a decision output kind: a backend that cannot speak fails closed with
 // unsupported_capability.
@@ -42,7 +45,7 @@ func (r *OpenAIRouter) applyDecisionOutput(ctx *RequestContext) error {
 	if err := r.refuseUnreturnableRatings(ctx, decision, client); err != nil {
 		return err
 	}
-	if !decision.Output.GeneratesImages() {
+	if !decision.Output.ProducesImages() {
 		return nil
 	}
 	if request.ImageGeneration == nil && request.ToolChoice.Mode == llmprotocol.ToolChoiceNone {
