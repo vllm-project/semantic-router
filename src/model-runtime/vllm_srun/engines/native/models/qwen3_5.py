@@ -427,6 +427,9 @@ class Qwen3_5Layer(nn.Module):
         return prefix, blocks
 
 
+_TEXT_CACHE_MIN_CAP = 4096
+
+
 class Qwen3_5Rotary(nn.Module):
     """Interleaved multimodal RoPE; text positions are equal across its three sections."""
 
@@ -447,6 +450,57 @@ class Qwen3_5Rotary(nn.Module):
         inv_freq = 1.0 / (base ** (torch.arange(0, dim, 2, dtype=torch.float) / dim))
         self.register_buffer("inv_freq", inv_freq, persistent=False)
         self.mrope_section = rope.get("mrope_section", [11, 11, 10])
+        self._text_cache: (
+            tuple[torch.device, torch.dtype, torch.Tensor, torch.Tensor] | None
+        ) = None
+
+    @torch.no_grad()
+    def _text_table(
+        self, min_len: int, device: torch.device, dtype: torch.dtype
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Cached ``[max_len, rot_dim]`` cos/sin table for standard text positions ``0..max_len-1``."""
+        cached = self._text_cache
+        if (
+            cached is not None
+            and cached[0] == device
+            and cached[1] == dtype
+            and cached[2].shape[0] >= min_len
+        ):
+            return cached[2], cached[3]
+        cap = max(min_len, _TEXT_CACHE_MIN_CAP)
+        if cached is not None and cached[0] == device and cached[1] == dtype:
+            cap = max(cap, cached[2].shape[0] * 2)
+        pos = torch.arange(cap, device=device, dtype=torch.float32)
+        with torch.autocast(device_type=device.type, enabled=False):
+            freqs = torch.outer(
+                pos, self.inv_freq.to(device=device, dtype=torch.float32)
+            )
+            cos = torch.cat((freqs.cos(), freqs.cos()), dim=-1).to(dtype=dtype)
+            sin = torch.cat((freqs.sin(), freqs.sin()), dim=-1).to(dtype=dtype)
+        cos = cos.contiguous()
+        sin = sin.contiguous()
+        if not (device.type == "cuda" and torch.cuda.is_current_stream_capturing()):
+            self._text_cache = (device, dtype, cos, sin)
+        return cos, sin
+
+    @torch.no_grad()
+    def forward_range(
+        self, x: torch.Tensor, batch: int, length: int
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Rotary tables for uniform text positions ``0..length-1`` across ``batch`` rows."""
+        cos_tab, sin_tab = self._text_table(length, x.device, x.dtype)
+        return (
+            cos_tab[:length][None].expand(batch, -1, -1),
+            sin_tab[:length][None].expand(batch, -1, -1),
+        )
+
+    @torch.no_grad()
+    def forward_positions(
+        self, x: torch.Tensor, positions: torch.Tensor, max_length: int
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Rotary tables for text ``positions`` (``[B, L]``) in ``[0, max_length)``."""
+        cos_tab, sin_tab = self._text_table(max_length, x.device, x.dtype)
+        return cos_tab[positions], sin_tab[positions]
 
     @torch.no_grad()
     def forward(
@@ -666,11 +720,6 @@ class Qwen3_5Backbone(nn.Module):
         from ``attention_mask``, which read the mask back to the host."""
         hidden_states = self.embed_tokens(input_ids)
         batch, length = hidden_states.shape[:2]
-        position_ids = (
-            torch.arange(length, device=hidden_states.device)
-            .view(1, 1, -1)
-            .expand(4, batch, -1)
-        )
         if masks is not None:
             full_mask = masks["full"]
             linear_mask = cast(torch.Tensor | None, masks["linear"])
@@ -682,9 +731,26 @@ class Qwen3_5Backbone(nn.Module):
         else:
             full_mask = causal_mask(attention_mask, length)
             linear_mask = recurrent_mask(attention_mask, length)
-        return self.forward_embeds(
-            hidden_states, position_ids[1:], full_mask, linear_mask
-        )
+        rotary = self.rotary_emb.forward_range(hidden_states, batch, length)
+        return self._forward_with_rotary(hidden_states, rotary, full_mask, linear_mask)
+
+    def _forward_with_rotary(
+        self,
+        hidden_states: torch.Tensor,
+        rotary: tuple[torch.Tensor, torch.Tensor],
+        full_mask: torch.Tensor | Tree | Packed | AllKeys | None,
+        linear_mask: torch.Tensor | Tree | Packed | None,
+    ) -> torch.Tensor:
+        assert self.kernels is not None, "bind kernels before running the backbone"
+        for index, layer in enumerate(self.layers):
+            hidden_states, rotary, full_mask, linear_mask = self._stage(
+                index, (hidden_states, rotary, full_mask, linear_mask)
+            )
+            hidden_states = layer(
+                hidden_states, rotary, full_mask, linear_mask, self.kernels
+            )
+        normed: torch.Tensor = self.norm(hidden_states)
+        return self._home(normed)
 
     def forward_embeds(
         self,
@@ -696,15 +762,7 @@ class Qwen3_5Backbone(nn.Module):
         """Every layer and the final norm over input embeddings, with rotary positions ``[3, B, L]``."""
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(hidden_states, rope_positions)
-        for index, layer in enumerate(self.layers):
-            hidden_states, rotary, full_mask, linear_mask = self._stage(
-                index, (hidden_states, rotary, full_mask, linear_mask)
-            )
-            hidden_states = layer(
-                hidden_states, rotary, full_mask, linear_mask, self.kernels
-            )
-        normed: torch.Tensor = self.norm(hidden_states)
-        return self._home(normed)
+        return self._forward_with_rotary(hidden_states, rotary, full_mask, linear_mask)
 
     def embed(
         self,
@@ -806,8 +864,10 @@ class Qwen3_5Backbone(nn.Module):
     def forward_packed(self, input_ids: torch.Tensor, packed: Packed) -> torch.Tensor:
         """Packed text rows (``[1, T]`` ids, ``packed.py``) through every layer; ``[1, T, hidden]``."""
         embeds = self.embed_tokens(input_ids)
-        positions = packed.positions[None, None].expand(3, 1, -1)
-        return self.forward_embeds(embeds, positions, packed, packed)
+        rotary = self.rotary_emb.forward_positions(
+            embeds, packed.positions[None], packed.max_length
+        )
+        return self._forward_with_rotary(embeds, rotary, packed, packed)
 
     def forward_images_packed(
         self,
@@ -848,8 +908,8 @@ class Qwen3_5Backbone(nn.Module):
         the final-normed states of both, ``[B, Lp, hidden]`` and ``[N, Lb, hidden]``.
         """
         assert self.kernels is not None, "bind kernels before running the backbone"
-        rows, width = prefix_ids.shape
-        count, block_width = block_ids.shape
+        width = prefix_ids.shape[1]
+        block_width = block_ids.shape[1]
         device = prefix_ids.device
         prefix_positions = (prefix_mask.cumsum(1) - 1).clamp(min=0)
         block_positions = (
@@ -859,9 +919,9 @@ class Qwen3_5Backbone(nn.Module):
         prefix = self.embed_tokens(prefix_ids)
         blocks = self.embed_tokens(block_ids)
         rotary = (
-            self.rotary_emb(prefix, prefix_positions[None].expand(3, rows, width)),
-            self.rotary_emb(
-                blocks, block_positions[None].expand(3, count, block_width)
+            self.rotary_emb.forward_positions(prefix, prefix_positions, width),
+            self.rotary_emb.forward_positions(
+                blocks, block_positions, width + block_width
             ),
         )
         forest = Forest(prefix_mask, block_mask, owner, shape)
@@ -878,8 +938,10 @@ class Qwen3_5Backbone(nn.Module):
         """The packed shared-context row ([1, L] ids) through every layer; [1, L, hidden]."""
         assert self.kernels is not None, "bind kernels before running the backbone"
         hidden_states = self.embed_tokens(input_ids)
-        rope_positions = tree.positions[None].expand(4, 1, -1)[1:]
-        rotary = self.rotary_emb(hidden_states, rope_positions)
+        max_len = tree.prefix + max(tree.lengths, default=0)
+        rotary = self.rotary_emb.forward_positions(
+            hidden_states, tree.positions, max_len
+        )
         for index, layer in enumerate(self.layers):
             hidden_states, rotary, tree = self._stage(
                 index, (hidden_states, rotary, tree)
