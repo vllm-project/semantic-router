@@ -259,6 +259,7 @@ type rawModelRef struct {
 
 // ModelOpt: key = value inside model options
 type ModelOpt struct {
+	Pos   lexer.Position
 	Key   string `parser:"@Ident '='"`
 	Value *Val   `parser:"@@"`
 }
