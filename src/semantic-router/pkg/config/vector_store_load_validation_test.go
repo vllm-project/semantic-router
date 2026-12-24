@@ -77,13 +77,21 @@ func TestFindVectorStoreConfigIsCheckedWhenTheConfigLoads(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data := []byte(strings.Replace(findVectorStoreBaseConfig, "%s", test.fields, 1))
-			cfg, err := ParseYAMLBytesWithoutEnvExpansion(data)
-			if err != nil {
-				return // the configuration is refused, as it must be
-			}
-			if err := cfg.VectorStore.Validate(); err != nil {
-				t.Fatalf("the configuration loads, and the Router refuses to start with it: %v", err)
+			_, err := ParseYAMLBytesWithoutEnvExpansion(data)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("load error = %v, want error containing %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestFindValidVectorStoreConfigLoads(t *testing.T) {
+	data := []byte(strings.Replace(findVectorStoreBaseConfig, "%s", "backend_type: memory", 1))
+	cfg, err := ParseYAMLBytesWithoutEnvExpansion(data)
+	if err != nil {
+		t.Fatalf("valid vector store failed to load: %v", err)
+	}
+	if cfg.VectorStore == nil || !cfg.VectorStore.Enabled || cfg.VectorStore.BackendType != "memory" {
+		t.Fatalf("vector store was not loaded: %+v", cfg.VectorStore)
 	}
 }
