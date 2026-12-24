@@ -48,15 +48,29 @@ export interface SelectionCandidateEstimate {
   deployment?: string
 }
 
-/** Per-request candidate estimates; observe mode records them only. */
+/** Why the objective could not choose with the estimates. */
+export type SelectionEstimateFallbackReason = 'estimate_unavailable' | 'estimated_cost_unavailable'
+
+/**
+ * Per-request candidate estimates. Observe mode records them and the
+ * candidate the objective would have chosen with them; apply mode chooses
+ * with them unless the selection falls back.
+ */
 export interface SelectionCandidateEstimates {
-  mode: 'observe'
+  mode: 'observe' | 'apply'
+  /** Absent in records made before apply mode existed. */
+  applied?: boolean
+  fallback_reason?: SelectionEstimateFallbackReason
+  /** The candidate chosen without estimates. */
+  base_choice?: SelectionCandidateRef
+  /** The candidate chosen, or that would have been chosen, with them. */
+  estimate_choice?: SelectionCandidateRef
   candidates: SelectionCandidateEstimate[]
 }
 
 /**
- * Base objective evidence, before Learning or session protection. A weighted
- * objective records no stages or survivors, only candidate estimates.
+ * Objective evidence, before Learning or session protection. A weighted or
+ * utility objective records no stages or survivors, only candidate estimates.
  */
 export interface SelectionTrace {
   stages?: SelectionObjectiveStage[]

@@ -7,37 +7,35 @@ mkdir -p "$WORK"
 lab() { python tools/recipe-lab/recipe_lab/loop.py --workspace "$WORK" "$@"; }
 ```
 
-## Serve two models before you have a dataset
+## Serve your models before you have a dataset
 
-A team has one fast text model and one stronger model that can call tools. Its client sends office questions, software design requests and occasional tool calls. It needs one public model name today. Speed provides a starting policy for routine text, reasoning and tools across subjects. Topic-specific guarantees, such as sending every legal question to the stronger model, require a separate rule and examples that exercise it.
+A team has one fast model and one stronger model that reads images; both call tools. Its coding agent sends quick questions, implementation work, design and review, and it needs one public model name today. The Software Engineering routing recipe provides a starting policy: each instruction's decision takes its models from a level (free, fast, general, strong, max) or a pool (free-tier, vision). Topic-specific guarantees, such as sending every legal question to the stronger model, require a separate rule and examples that exercise it.
 
-Use the v0.5 provider configuration for the two connected models. Set `PROVIDERS` to that file, `FAST` and `STRONG` to its provider model names, `PUBLIC` to the name clients will request, and `ROUTER` to the Router executable paired with your `vllm-sr` CLI. The provider entries must declare actual capabilities and context and output limits. This example binds tools to the strong backend.
+Use the v0.5 provider configuration for the connected models. Set `PROVIDERS` to that file, `FAST` and `STRONG` to its provider model names, `PUBLIC` to the name clients will request, and `ROUTER` to the Router executable paired with your `vllm-sr` CLI. The provider entries must declare actual capabilities and context and output limits: every level takes models that call tools with a window of at least 128K tokens (the free level 16K), and the vision pool takes a model that reads images.
 
 ```bash
-python tools/recipe-lab/recipe_lab/speed_draft.py \
-  --providers "$PROVIDERS" --fast "$FAST" --strong "$STRONG" \
-  --tool-model "$STRONG" --public-model "$PUBLIC" \
+recipe-lab draft --recipe software-engineering --providers "$PROVIDERS" \
+  --bind free-tier="$FAST" --bind free="$FAST" --bind fast="$FAST" \
+  --bind general="$FAST,$STRONG" --bind strong="$STRONG" --bind max="$STRONG" \
+  --bind vision="$STRONG" --public-model "$PUBLIC" \
   --vllm-sr vllm-sr --router "$ROUTER" --out "$WORK/draft"
 ```
 
-Use a fresh draft directory. Read `draft/bindings.yaml` for the model order in each lane and `draft/manifest.json` for the template and validators used. A status of `statically_validated` means the CLI and Router accepted the generated configuration. With the configured decision model and generation backends available, start an instance using this exact file.
+A group left out is named with the models its style recommends. Use a fresh draft directory. Read `draft/bindings.yaml` for each group's models and `draft/manifest.json` for the recipe and validators used. A status of `statically_validated` means the CLI and Router accepted the generated configuration. With the recipe's decision model and generation backends available, start an instance using this exact file.
 
 ```bash
 vllm-sr serve --config "$WORK/draft/config.yaml"
 ```
 
-Once the service is ready, run these probes with the same environment. They exercise the public name that the client will use.
+Once the service is ready, run probes with the same environment. They exercise the public name that the client will use.
 
 ```bash
 vllm-sr route probe --config "$WORK/draft/config.yaml" --model "$PUBLIC" \
-  --prompt 'What does HTTP stand for?' \
-  --expect-recipe speed --expect-decision fast --expect-selected-model "$FAST"
-vllm-sr route probe --config "$WORK/draft/config.yaml" --model "$PUBLIC" \
-  --prompt 'Design a multi-region checkout cache. Compare two invalidation protocols and prove which prevents stale prices after an acknowledged update.' \
-  --expect-recipe speed --expect-decision reasoning --expect-selected-model "$STRONG"
+  --prompt 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.' \
+  --expect-recipe software-engineering --expect-decision plan --expect-selected-model "$STRONG"
 ```
 
-For a client that advertises tools, also let it execute a harmless function and return the tool result on the next request. Check which backend actually answered both turns. For example, attaching tool definitions to a routine question can rule out a text-only fast backend. Finally, send a request outside both models' declared capabilities and verify the refusal. These are deployment checks. Record independently graded tasks when you want to measure quality or latency. [Speed probe examples](../../config/recipes/built-in/latest/mom-v1/probes.yaml)
+For a client that advertises tools, also let it execute a harmless function and return the tool result on the next request. Check which backend actually answered both turns. Finally, send a request outside both models' declared capabilities and verify the refusal. These are deployment checks. Record independently graded tasks when you want to measure quality or latency. [Software Engineering's probes](../../recipes/routing/software-engineering/probes.yaml) give a request for each of its decisions.
 
 ## Tune Speed using an existing sr-bench development run
 
@@ -54,22 +52,13 @@ recipe-lab suggest-depth --workspace "$WORK" --config "$PARENT_YAML" \
   --endpoint "$PARENT_ORIGIN" --out "$WORK/candidate.yaml"
 ```
 
-Read the JSON `observations`. A move needs a comparable opening request that used the strong reasoning branch, a correct and faster whole task on the direct fast backend, and no competing conditional branch. A slower or unsuccessful fast result supplies a protected observation. The threshold must leave a protected score on the strong lane. If the result is `keep-parent`, retain the original package and use the recorded observations to decide whether more development evidence is worthwhile. For later tool turns, use the [development ledger](REFERENCE.md#speed-depth-evidence-for-the-development-ledger).
+Read the JSON `observations`. A move needs a comparable opening request that used the strong reasoning branch, a correct and faster whole task on the direct fast backend, and no competing conditional branch. A slower or unsuccessful fast result supplies a protected observation. The threshold must leave a protected score on the strong lane. If the result is `keep-parent`, retain the original package and use the recorded observations to decide whether more development evidence is worthwhile.
 
 Check `output_policy`, the requested output limit and both finish reasons in the proposal receipt. A fast model that reached `length` was graded under that output reservation. To assess its ability to finish naturally, use a separate, comparable run under the deployment's native output policy where supported. Keep the original measurements available.
 
-If the result is `proposed`, deploy the exact output to a test stack, run a public route probe on both sides of the proposed change and register its sr-bench MoM target. Read the new `active_runtime_hash` from that Router's `/api/v1/config/hash`. Set the minimum acceptable speedup in percent before running the comparison. This example uses the original routed target as the baseline.
+If the result is `proposed`, the candidate is a development proposal, not an adoption claim. Freeze it like any other candidate configuration and let it earn a verdict in the recipe-lab loop: evaluate it in the replay tier against the parent's recorded routing (`recipe-lab run` with `--candidates "$WORK/candidate.yaml" --proposer agent:recipe-tuner`), then confirm it live with the sr-bench verifier (`recipe-lab verify`) or compare two recorded runs (`recipe-lab live-verdict`) with the contract's guard floors. The [recipe-lab skill](../agent/skills/recipe-lab-loop/SKILL.md) walks that loop end to end.
 
-```bash
-recipe-lab run --workspace "$WORK" --candidate "$WORK/candidate.yaml" \
-  --proposer agent:recipe-tuner --baseline-run "$DEV_RUN" --baseline-target "$PARENT_TARGET" \
-  --candidate-target "$CANDIDATE_TARGET" --active-runtime-hash "$ACTIVE_HASH" \
-  --min-speedup-pct "$MIN_SPEEDUP_PCT"
-```
-
-Supply `--deployed-config "$CANDIDATE_RUNTIME_YAML"` for a materialized candidate in the same way as for the parent. The receipt names the submitted run. Reuse it with `--candidate-run "$CANDIDATE_RUN"` to read the evidence again or compare against the direct strong target in the same baseline. Exit 0 means `PASS`, 1 means `FAIL`, and 2 means `INCONCLUSIVE` for a valid invocation. Case times are summed on jointly correct tasks. With the default guards, losing any baseline success fails the comparison. The command's wait limit controls how long the client watches the run. The worker follows the benchmark's own execution policy.
-
-Freeze the chosen candidate and the adoption criteria before revealing any holdout grades. Prepare a separate full baseline on the unseen cases, then repeat `run` with its ID and targets. Record both comparisons and deliver the package that satisfies the criteria. The development verdict alone cannot establish a holdout gain.
+Freeze the chosen candidate and the adoption criteria before revealing any holdout grades: only `recipe-lab verify --final` (or `live-verdict --final`) may touch `frozen_test`. Record both comparisons and deliver the package that satisfies the criteria. The development verdict alone cannot establish a holdout gain.
 
 ## Adapt a hand-tuned rule to a new deployment
 
@@ -112,7 +101,7 @@ lab schedule --card "$CARD"
 
 Here `DEV_MANIFEST` points to the audited matrix and `CARD` is the frozen development card for the selected pair. The 600 seconds is a reference for selecting tasks. Each DSH run retains its normal termination conditions. The card budgets whole attempts, including invalid attempts.
 
-For each `run` status, give the adapter the exact task, config fingerprint and `next.assignment_id` **before** it launches the worker. Import the independently graded result. Set `ATTEMPT` to the receipt that binds this assignment to its measurement, then request the next slot. Once the study reaches a terminal decision, read the summary.
+For each `run` status, give the adapter the exact task, config fingerprint and `next.assignment_id` **before** it launches the worker. The adapter writes an assignment-bound `execution-start.json` before launch and the matching `execution-end.json` at exit. Import the independently graded single-task result. Set `ATTEMPT` to the receipt that binds this assignment to its measurement, then request the next slot. Once the study reaches a terminal decision, read the summary.
 
 ```bash
 lab schedule --card "$CARD" --attempt "$ATTEMPT"
@@ -123,12 +112,12 @@ Start with the strict grades on the guard and target. If the guard loses a previ
 
 ## Run the examples with synthetic receipts
 
-With Python, PyYAML and pytest available, these tests exercise the planner, paired scheduling and a frozen three-method comparison in temporary workspaces. They require no serving endpoints or benchmark downloads.
+With Python, PyYAML and pytest available, these tests exercise the planner, paired scheduling and the decision readout in temporary workspaces. They require no serving endpoints or benchmark downloads.
 
 ```bash
 python -m pytest -q \
   tools/recipe-lab/tests/test_planner.py::PlannerTest::test_plan_publish_anchor_and_duplicate_predicate \
   tools/recipe-lab/tests/test_planner.py::PlannerTest::test_ready_plan_enrolls_separately_measured_guard_and_freezes_feedback \
   tools/recipe-lab/tests/test_schedule.py::ScheduleTest::test_opposite_quality_pairs_require_repeat_before_latency_promotion \
-  tools/recipe-lab/tests/test_improver_eval.py
+  tools/recipe-lab/tests/test_decision_summary.py
 ```

@@ -4,16 +4,20 @@
 {{- $repository := toString ($image.repository | default "") -}}
 {{- $tag := toString ($image.tag | default "") -}}
 {{- $digest := toString ($image.digest | default "") -}}
-{{- if contains "@" $repository -}}
-{{- fail (printf "%s.repository must omit the digest; set %s.digest instead" $field $field) -}}
+{{- $repositoryDigest := contains "@sha256:" $repository -}}
+{{- if and (contains "@" $repository) (not (regexMatch "^.+@sha256:[a-f0-9]{64}$" $repository)) -}}
+{{- fail (printf "%s.repository digest must be sha256 followed by 64 lowercase hex characters" $field) -}}
 {{- end -}}
-{{- if and $digest $tag -}}
+{{- if and $repositoryDigest $digest -}}
+{{- fail (printf "%s.repository digest cannot be combined with %s.digest" $field $field) -}}
+{{- end -}}
+{{- if and (or $digest $repositoryDigest) $tag -}}
 {{- fail (printf "%s.digest cannot be set with %s.tag" $field $field) -}}
 {{- end -}}
 {{- if and $digest (not (regexMatch "^sha256:[a-f0-9]{64}$" $digest)) -}}
 {{- fail (printf "%s.digest must be sha256 followed by 64 lowercase hex characters" $field) -}}
 {{- end -}}
-{{- if and $requirePinned (not $digest) -}}
+{{- if and $requirePinned (not (or $digest $repositoryDigest)) -}}
 {{- $effectiveTag := toString ($tag | default $.Chart.AppVersion) -}}
 {{- if or (eq (lower $effectiveTag) "latest") (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" $effectiveTag)) -}}
 {{- fail (printf "production requires pinned Router and Dashboard image tags or digests (%s.tag resolves to %q); set both image tags or digests, or use a versioned release chart" $field $effectiveTag) -}}

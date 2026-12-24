@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/binding"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/serving"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/budget"
 )
 
 // The global services embed with embeddings.default; a recipe's RAG source
@@ -70,5 +72,50 @@ func TestGlobalServicesEmbedWithTheDefaultDeployment(t *testing.T) {
 	}
 	if services.Has("recipe-only") {
 		t.Fatal("the global services prepared a recipe's RAG deployment")
+	}
+}
+
+func TestGlobalServicesHonorEmbeddingDeploymentRetries(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			// The warmup succeeds so the test can exercise the prepared provider.
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0]}]}`))
+			return
+		}
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+
+	retries := 2
+	cfg := &config.RouterConfig{}
+	cfg.EmbeddingDeployment = "remote"
+	cfg.Memory.InUse = true
+	cfg.GlobalPlugins = []config.DecisionPlugin{{Type: config.DecisionPluginContext, Configuration: config.MustStructuredPayload(map[string]any{
+		"enabled": true, "sources": []any{map[string]any{"type": config.ContextSourceMemory}},
+	})}}
+	cfg.ModelDeployments = map[string]config.ModelDeployment{
+		"remote": {
+			Provider: config.OpenAIEmbeddingsProvider, Endpoint: server.URL + "/v1", Model: "remote",
+			TimeoutMs: 2000, MaxRetries: &retries, Capabilities: &config.DeploymentCapabilities{Dimensions: 2},
+		},
+	}
+	services, err := PrepareOwnedGlobalServiceEmbeddings(t.Context(), cfg, serving.New(nil, binding.NewPool()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = services.Close() })
+	provider, err := services.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := calls.Load()
+	ctx, ledger := budget.WithLimit(t.Context(), 16)
+	if _, err = provider.Embed(ctx, "hello"); err == nil {
+		t.Fatal("Embed() succeeded against a service returning 503")
+	}
+	if got, want := int(calls.Load()-before), retries+1; got != want || ledger.Used() != want {
+		t.Fatalf("requests after warmup = %d, ledger used = %d, want %d each", got, ledger.Used(), want)
 	}
 }

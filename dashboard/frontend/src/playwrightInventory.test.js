@@ -6,13 +6,13 @@ import { expect, it } from 'vitest'
 
 const frontend = fileURLToPath(new URL('../', import.meta.url))
 
-function inventoryFiles(config) {
+function inventoryFiles(config, filter = 'e2e/evaluation') {
   const output = execFileSync(
     process.execPath,
     [
       path.join(frontend, 'node_modules/@playwright/test/cli.js'),
       'test',
-      'e2e/evaluation',
+      filter,
       '--config',
       config,
       '--list',
@@ -49,5 +49,14 @@ it('keeps real deployment acceptance out of fixture CI and in dedicated inventor
   )
   expect(inventoryFiles('playwright.sr-bench-lifecycle.config.ts')).toEqual(
     new Set(['sr-bench-lifecycle.spec.ts']),
+  )
+}, 45000)
+
+it('keeps the live recipe setup run out of fixture CI', () => {
+  const fixture = inventoryFiles('playwright.config.ts', 'e2e/recipe-setup')
+  expect(fixture.has('recipe-setup.spec.ts')).toBe(true)
+  expect(fixture.has('recipe-setup-live.spec.ts')).toBe(false)
+  expect(inventoryFiles('playwright.recipe-setup-live.config.ts', 'e2e/recipe-setup')).toEqual(
+    new Set(['recipe-setup-live.spec.ts']),
   )
 }, 45000)

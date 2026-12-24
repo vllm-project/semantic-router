@@ -1,0 +1,243 @@
+id: baseten
+display_name: Baseten
+description: Open models through Baseten Model APIs.
+category: model_api
+support_tier: compatible
+default_base_url: https://inference.baseten.co/v1
+protocols:
+- openai/chat-completions@1
+default_protocol: openai/chat-completions@1
+supported_operations:
+- openai/chat-completions@1#create
+- openai/chat-completions@1#list_models
+reasoning_transport: top_level_effort
+auth:
+  strategy: bearer
+  header: Authorization
+  prefix: Bearer
+presentation:
+  logo: package:baseten
+  monogram: B
+  monochrome: true
+conformance:
+  status: unverified
+models:
+- catalog: deepseek/deepseek-v4.1-flash
+  relationship: managed_cloud
+  id: deepseek-ai/DeepSeek-V4.1-Flash
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.30
+    cached_input_per_1m: 0.007
+    completion_per_1m: 1.20
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+# Baseten's own default effort is low; the Router sends the family default
+# (high) when a decision enables reasoning without naming an effort.
+- catalog: deepseek/deepseek-v4-pro
+  relationship: managed_cloud
+  id: deepseek-ai/DeepSeek-V4-Pro-0813
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 1.32
+    cached_input_per_1m: 0.132
+    completion_per_1m: 3.96
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+# Baseten's own default effort is low; the family default is high.
+- catalog: deepseek/deepseek-v4-flash
+  relationship: managed_cloud
+  id: deepseek-ai/DeepSeek-V4-Flash-0731
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.13
+    cached_input_per_1m: 0.028
+    completion_per_1m: 0.26
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+# Reasoning is off by default on Baseten and turns on with reasoning_effort
+# high or max; top_level_effort cannot send Baseten's off switch, so the
+# mapping is enabled-only.
+- catalog: zai/glm-5.2
+  relationship: managed_cloud
+  id: zai-org/GLM-5.2
+  protocols:
+  - openai/chat-completions@1
+  reasoning_modes: [enabled]
+  reasoning_efforts: [high, max]
+  pricing:
+    currency: USD
+    prompt_per_1m: 1.40
+    cached_input_per_1m: 0.14
+    completion_per_1m: 4.40
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+# Baseten's own default effort is high; the family default is max.
+- catalog: zai/glm-5.3
+  relationship: managed_cloud
+  id: zai-org/GLM-5.3
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 1.40
+    cached_input_per_1m: 0.14
+    completion_per_1m: 4.40
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+- catalog: zai/glm-5.3-flash
+  relationship: managed_cloud
+  id: zai-org/GLM-5.3-Flash
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.15
+    cached_input_per_1m: 0.03
+    completion_per_1m: 0.50
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+- catalog: moonshot/kimi-k3
+  relationship: managed_cloud
+  id: moonshotai/Kimi-K3
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 3.00
+    cached_input_per_1m: 0.30
+    completion_per_1m: 15.00
+  restrictions:
+    input_modalities: [text, image]
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+- catalog: moonshot/kimi-k3.1-pro
+  relationship: managed_cloud
+  id: moonshotai/Kimi-K3.1-Pro
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 2.00
+    cached_input_per_1m: 0.20
+    completion_per_1m: 10.00
+  restrictions:
+    input_modalities: [text, image]
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+- catalog: meta/muse-spark-open
+  relationship: managed_cloud
+  id: meta-models/muse-spark-open
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 1.25
+    cached_input_per_1m: 0.15
+    completion_per_1m: 4.25
+  restrictions:
+    input_modalities: [text, image, audio]
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+# Reasoning is off by default on Baseten and turns on with reasoning_effort
+# high, its only effort there; the mapping is enabled-only.
+- catalog: nvidia/nemotron-3.5-super-vl
+  relationship: managed_cloud
+  id: nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B
+  protocols:
+  - openai/chat-completions@1
+  reasoning_modes: [enabled]
+  reasoning_efforts: [high]
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.20
+    cached_input_per_1m: 0.04
+    completion_per_1m: 0.50
+  restrictions:
+    input_modalities: [text, image]
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+- catalog: nvidia/nemotron-3-ultra
+  relationship: managed_cloud
+  id: nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B
+  protocols:
+  - openai/chat-completions@1
+  reasoning_modes: [enabled]
+  reasoning_efforts: [high]
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.60
+    cached_input_per_1m: 0.12
+    completion_per_1m: 2.40
+  restrictions:
+    context_window_size: 262144
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+- catalog: openai/gpt-oss-120b
+  relationship: managed_cloud
+  id: openai/gpt-oss-120b
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.10
+    completion_per_1m: 0.50
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing
+- catalog: reflection/beam-1.0
+  relationship: managed_cloud
+  id: reflection/Beam-1.0
+  protocols:
+  - openai/chat-completions@1
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.40
+    cached_input_per_1m: 0.04
+    completion_per_1m: 1.20
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-12
+    source: https://www.baseten.co/pricing

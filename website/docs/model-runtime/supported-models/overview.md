@@ -22,6 +22,7 @@ Decision 3.0 for your own questions about images and video.
 
 | Family | What it is for | Spans | Runs on |
 | --- | --- | --- | --- |
+| [MOBIUS](./mobius/overview.md) | MOBIUS-1 (30B): your own questions about text, images, PDFs and video, read once; extension packages verify, extract, relate, find spans and locate things on the System One API | No (labelled spans on the API only) | GPU |
 | [Decision 3.0](./decision-3/overview.md) | Your own questions about text, images and video, zero-shot, from 0.6B to 27B | No | GPU |
 | [Decision 2.0](./decision-2/overview.md) | Your own questions about text, zero-shot, from 0.6B to 27B | No | CPU (Kai-0.6B) or GPU |
 | [Decision 1.0](./decision-1/overview.md) | The first decision models, encoders and decoders from 0.6B to 9B | No | CPU (0.6B) or GPU |
@@ -37,6 +38,12 @@ rest. A model without spans can still be the decision model: bind `pii` and
 
 <!-- BEGIN GENERATED MODEL TABLE -->
 
+### MOBIUS
+
+| Model | Parameters | Answers | Spans | Reads | Device memory |
+| --- | --- | --- | --- | --- | --- |
+| [MOBIUS-1 (30B)](./mobius/mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
+
 ### Decision 3.0
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
@@ -44,6 +51,7 @@ rest. A model without spans can still be the decision model: bind `pii` and
 | [d3-edge](./decision-3/d3-edge) | 0.595B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-lite](./decision-3/d3-lite) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-nano](./decision-3/d3-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
+| [d3.1-nano](./decision-3/d3-1-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
 | [d3-mini](./decision-3/d3-mini) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
 | [d3-flash](./decision-3/d3-flash) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
 | [d3](./decision-3/d3) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
@@ -77,6 +85,7 @@ rest. A model without spans can still be the decision model: bind `pii` and
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
+| [vela3-fast-vision](./vela-3/vela3-fast-vision) | 0.255B | choice, noul | — | text, image | 6 GiB |
 | [vela3-fast](./vela-3/vela3-fast) | 1.52B | choice, noul, span | router | text | 12 GiB |
 | [vela3.1-fast](./vela-3/vela3-1-fast) | 1.93B | choice, noul, span | router | text | 15 GiB |
 | [vela3-lite](./vela-3/vela3-lite) | 0.903B | choice, noul, score, span | router | text, image, video | 4 GiB |

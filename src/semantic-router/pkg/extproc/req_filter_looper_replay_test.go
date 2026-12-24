@@ -451,7 +451,10 @@ func TestLooperHopReplayUsesRecipeScopedDuplicateDecision(t *testing.T) {
 	cfg := looperReplayRecipeConfig()
 	// the hop's record names the algorithm that made the call
 	cfg.Recipes[1].Profile.Decisions[0].Algorithm = &config.AlgorithmConfig{Type: config.DecisionAlgorithmEscalate}
-	recorders := initializeReplayRecorders(cfg)
+	recorders, err := initializeReplayRecorders(cfg)
+	if err != nil {
+		t.Fatalf("initializeReplayRecorders() error = %v", err)
+	}
 	router := &OpenAIRouter{
 		Config:             cfg,
 		Cache:              &spyCache{},

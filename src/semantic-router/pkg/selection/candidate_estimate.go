@@ -28,8 +28,8 @@ type CandidateAnswer struct {
 type CandidateEstimator func(ctx context.Context, request string, candidates []config.ModelRef) []CandidateAnswer
 
 // MultiFactorEstimates turns on per-request candidate estimates. In observe
-// mode, the only mode, they are recorded in the selection trace and the
-// selection is unchanged.
+// mode they are recorded in the selection trace and the selection is
+// unchanged; in apply mode the objective chooses with them.
 type MultiFactorEstimates struct {
 	Mode       string
 	Deployment string
@@ -37,9 +37,10 @@ type MultiFactorEstimates struct {
 }
 
 // estimateCandidates asks for the estimates of the candidates within the SLO
-// ceilings; nil when the decision turns no estimates on. Select calls it once
-// the selection is made, so waiting for the answers cannot change the live
-// signals the selection reads.
+// ceilings; nil when the decision turns no estimates on. In observe mode
+// Select calls it once the selection is made, so waiting for the answers
+// cannot change the live signals the selection reads; in apply mode, before
+// it reads them.
 func (s *MultiFactorSelector) estimateCandidates(
 	ctx context.Context,
 	selCtx *SelectionContext,

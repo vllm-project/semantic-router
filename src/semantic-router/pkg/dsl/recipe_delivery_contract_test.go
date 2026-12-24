@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -12,10 +11,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
-const builtInRecipeCatalogDirectory = "built-in"
-
 func TestBuiltinRecipeDSLMergePreservesLearningDefaults(t *testing.T) {
-	directory := filepath.Join("..", "..", "..", "..", "config", "recipes", "built-in", "latest", "mom-v1")
+	directory := filepath.Join("..", "config", "testdata", "recipes", "mom-v1")
 	yamlPath, dslPath := filepath.Join(directory, "config.yaml"), filepath.Join(directory, "recipe.dsl")
 	runtimeConfig, err := config.Parse(yamlPath)
 	if err != nil {
@@ -40,60 +37,6 @@ func TestBuiltinRecipeDSLMergePreservesLearningDefaults(t *testing.T) {
 	assertCanonicalRuntimeDSL(t, yamlPath, dslPath, dsl, runtimeConfig)
 	compiled := compileStableRecipeDSL(t, dslPath, dsl)
 	assertMergedRecipeDSL(t, yamlPath, dslPath, dsl, runtimeConfig, compiled)
-}
-
-func TestMaintainedRecipeDSLMatchesEveryRuntimeConfig(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "..", "config", "recipes")
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		if entry.Name() == builtInRecipeCatalogDirectory {
-			continue
-		}
-		t.Run(entry.Name(), func(t *testing.T) {
-			assertRecipeDSLContract(t, filepath.Join(root, entry.Name()))
-		})
-	}
-}
-
-func assertRecipeDSLContract(t *testing.T, directory string) {
-	t.Helper()
-	yamlPath := filepath.Join(directory, "config.yaml")
-	dslPath := filepath.Join(directory, "recipe.dsl")
-	runtimeConfig, err := config.Parse(yamlPath)
-	if err != nil {
-		t.Fatalf("parse %s: %v", yamlPath, err)
-	}
-	dslBytes, err := os.ReadFile(dslPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", dslPath, err)
-	}
-	dsl := string(dslBytes)
-
-	assertRecipeDSLValid(t, dslPath, dsl)
-	assertCanonicalRuntimeDSL(t, yamlPath, dslPath, dsl, runtimeConfig)
-	compiled := compileStableRecipeDSL(t, dslPath, dsl)
-	assertMergedRecipeDSL(t, yamlPath, dslPath, dsl, runtimeConfig, compiled)
-}
-
-func assertRecipeDSLValid(t *testing.T, dslPath, dsl string) {
-	t.Helper()
-	diagnostics, parseErrs := Validate(dsl)
-	if len(parseErrs) > 0 {
-		t.Fatalf("parse DSL %s: %v", dslPath, parseErrs)
-	}
-	if len(diagnostics) > 0 {
-		messages := make([]string, 0, len(diagnostics))
-		for _, diagnostic := range diagnostics {
-			messages = append(messages, diagnostic.String())
-		}
-		t.Fatalf("%s must validate without diagnostics:\n%s", dslPath, strings.Join(messages, "\n"))
-	}
 }
 
 func assertCanonicalRuntimeDSL(

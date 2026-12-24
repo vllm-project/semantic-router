@@ -141,6 +141,22 @@ class ProductionImageTests(unittest.TestCase):
             },
         )
 
+    def test_accepts_operator_style_repository_digest(self) -> None:
+        router = "sha256:" + "a" * 64
+        dashboard = "sha256:" + "b" * 64
+        result = self.install(
+            f"image.repository=ghcr.io/example/router@{router},"
+            f"dashboard.image.repository=ghcr.io/example/dashboard@{dashboard}"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.rendered_images(),
+            {
+                "semantic-router": f"ghcr.io/example/router@{router}",
+                "dashboard": f"ghcr.io/example/dashboard@{dashboard}",
+            },
+        )
+
     def test_allows_a_digest_for_one_image_and_a_pinned_tag_for_the_other(self) -> None:
         router = "sha256:" + "a" * 64
         result = self.install(f"image.digest={router},dashboard.image.tag=v0.5.0")
@@ -159,7 +175,9 @@ class ProductionImageTests(unittest.TestCase):
             "image.digest=sha256:abc,dashboard.image.tag=v0.5.0",
             "image.tag=v0.5.0,image.digest=" + digest + ",dashboard.image.tag=v0.5.0",
             "image.digest=" + digest + ",dashboard.image.digest=sha256:ABC",
-            "image.repository=ghcr.io/example/router@" + digest + ",dashboard.image.tag=v0.5.0",
+            "image.repository=ghcr.io/example/router@sha256:abc,dashboard.image.tag=v0.5.0",
+            "image.repository=ghcr.io/example/router@" + digest + ",image.tag=v0.5.0,dashboard.image.tag=v0.5.0",
+            "image.repository=ghcr.io/example/router@" + digest + ",image.digest=" + digest + ",dashboard.image.tag=v0.5.0",
         ):
             with self.subTest(overrides=overrides):
                 result = self.install(overrides)
