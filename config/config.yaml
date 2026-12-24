@@ -412,11 +412,6 @@ recipes:
     # A provider's refusal goes once to the decision's next candidate from
     # another vendor; a decision can set its own.
     on_refusal: switch_vendor
-    # A turn is refused once the prompt and completion tokens of its session
-    # would pass the limit.
-    session_token_budget:
-      limit: 5000000
-      on_exhausted: refuse
 
     signals:
       keywords:
@@ -2410,6 +2405,11 @@ recipes:
     # binding for the same signal type.
     model_bindings:
       pii: primary
+    # A turn is refused once the prompt and completion tokens of its session
+    # would pass the limit. A recipe without this block sets no limit.
+    session_token_budget:
+      limit: 5000000
+      on_exhausted: refuse
     # Overrides global.plugins for this recipe, field by field: its requests
     # keep the shared capture defaults but leave request and response bodies out.
     plugins:

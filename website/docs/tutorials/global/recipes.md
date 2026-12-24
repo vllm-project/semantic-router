@@ -130,14 +130,14 @@ What a limit covers:
 
 - A session is one the client names (`x-vsr-session-id` or a
   `session_id_headers` header), the one a supported harness sends, or a stored
-  Responses chain. A request without one is not limited.
+  Responses chain, from its first turn. A request without one is not limited.
 - Every turn sends the conversation again, and its cached prompt tokens count
   too, so set the limit to many times the context window. An answer from the
   response cache counts as well, but is never refused.
 - A subagent routes in a session of its own and has the whole limit to itself.
   `global.services.budgets.run` caps an agent run with its subagents.
-- A turn whose decision calls several models holds the tokens of one call and is
-  charged for all of them.
+- A turn whose decision calls several models holds the tokens of its largest call
+  and is charged for all of them.
 - A turn that uses more than it held can also end past the limit; the next one
   is refused.
 - Each Router keeps its own holds, so with several replicas send a session's

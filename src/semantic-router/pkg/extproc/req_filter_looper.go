@@ -137,7 +137,7 @@ func (r *OpenAIRouter) handleLooperExecution(
 	if errorResponse != nil {
 		return errorResponse, nil
 	}
-	if refusal := r.reserveSessionTokens(reqCtx, request.Model, request); refusal != nil {
+	if refusal := r.reserveSessionTokens(reqCtx, r.largestLooperCall(looperReq, request), request); refusal != nil {
 		return r.respondSessionTokensRefused(reqCtx, request.Model, "", refusal), nil
 	}
 
@@ -822,7 +822,11 @@ func (r *OpenAIRouter) recordSuccessfulLooperExecution(
 	// Looper usage is an aggregate across potentially differently priced
 	// calls. Preserve continuity, cache buckets, and completeness without
 	// charging the whole cascade at the final response model's price.
-	recordSessionTurn(reqCtx, looperResponseUsageMetrics(resp.Usage), sessiontelemetry.TurnPricing{})
+	usage := looperResponseUsageMetrics(resp.Usage)
+	recordSessionTurn(reqCtx, usage, sessiontelemetry.TurnPricing{})
+	// No upstream status says later that the models answered, so a turn whose
+	// calls left usage out is charged its hold here.
+	endSessionHold(reqCtx, usage.invalid)
 
 	// Update router replay with success status (looper returns immediate response with 200)
 	r.updateRouterReplayStatus(reqCtx, 200, false)

@@ -6,10 +6,14 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
@@ -65,16 +69,20 @@ func TestSessionTokenBudgetRefusesTheTurnThatDoesNotFit(t *testing.T) {
 // for the second turn only when the first left nothing charged.
 func TestSessionTokenHoldEndsWithItsTurn(t *testing.T) {
 	for _, test := range []struct {
-		name, question string
-		charged        bool
+		name, question    string
+		answered, charged bool
 	}{
-		{"an answer without readable usage is charged the hold", "BROKEN question", true},
-		{"a failed call is charged nothing", "FAILONLY question", false},
-		{"a failed fallback chain is charged nothing", "FAILOVER question", false},
+		{"an answer without readable usage is charged the hold", "BROKEN question", false, true},
+		{"a Looper answer without usage is charged the hold", "LOOPER UNCOUNTED question", true, true},
+		{"an answer that used zero tokens is charged nothing", "ZERO question", true, false},
+		{"a Looper answer that used zero tokens is charged nothing", "LOOPER ZERO question", true, false},
+		{"a failed call is charged nothing", "FAILONLY question", false, false},
+		{"a failed fallback chain is charged nothing", "FAILOVER question", false, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h := newSessionTokenRoute(t, 200)
-			require.GreaterOrEqual(t, h.chat(test.question, "s").Status, http.StatusInternalServerError)
+			first := h.chat(test.question, "s")
+			require.Equal(t, test.answered, first.Status == http.StatusOK, "%d %s", first.Status, first.Body)
 			second := h.chat("CHEAP question", "s")
 			if test.charged {
 				requireSessionBudgetRefusal(t, second, "200 has ")
@@ -93,6 +101,54 @@ func TestSessionTokenBudgetCountsEveryLooperCall(t *testing.T) {
 	requireSessionBudgetRefusal(t, h.chat("LOOPER question", "loop"), "4200 has 0 left")
 }
 
+// The entrypoint a Looper request names has no output limit, so the turn holds
+// the most one of its models may write: 1000 tokens here, and 4096 without a
+// limit.
+func TestSessionTokenBudgetHoldsTheLargestLooperCall(t *testing.T) {
+	h := newSessionTokenRoute(t, 3000)
+	response := h.send("/v1/chat/completions", `{"model":"vllm-sr/auto","messages":[{"role":"user","content":"LOOPER question"}]}`,
+		map[string]string{headers.VSRSessionID: t.Name()})
+	require.Equal(t, http.StatusOK, response.Status, string(response.Body))
+
+	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{
+		ModelConfig: map[string]config.ModelParams{"small": {MaxOutputTokens: 1000}, "big": {MaxOutputTokens: 2000}},
+	}}}
+	run := &looper.Request{PermittedModels: []string{"small", "an-adapter", "big", ""}}
+	require.Equal(t, "big", router.largestLooperCall(run, &llmprotocol.Request{Model: "vllm-sr/auto"}))
+}
+
+// A stored Responses chain is one session from its first turn, though that turn
+// ran before the chain had its key.
+func TestSessionTokenBudgetCoversAResponsesChainFromItsFirstTurn(t *testing.T) {
+	for _, test := range []struct {
+		limit, turns int
+		left         string
+	}{
+		{4300, 2, "4300 has 100 left"},
+		{2000, 1, "2000 has 0 left"}, // the first turn alone used more
+	} {
+		t.Run(fmt.Sprint(test.limit), func(t *testing.T) {
+			h := newSessionTokenRoute(t, test.limit)
+			previous := ""
+			turn := func() *routing.Response {
+				response := h.send("/v1/responses", fmt.Sprintf(
+					`{"model":"vllm-sr/auto","max_output_tokens":100,"input":"question","previous_response_id":%q}`, previous), nil)
+				var answer struct{ ID string }
+				require.NoError(t, json.Unmarshal(response.Body, &answer))
+				previous = answer.ID
+				return response
+			}
+			for range test.turns {
+				response := turn()
+				require.Equal(t, http.StatusOK, response.Status, string(response.Body))
+			}
+			refused := turn()
+			require.Equal(t, http.StatusTooManyRequests, refused.Status, string(refused.Body))
+			require.Contains(t, string(refused.Body), test.left)
+		})
+	}
+}
+
 // Codex and Claude Code end the turn on the refusal, as on a spend budget's.
 func TestSessionTokenBudgetRefusalEndsAHarnessTurn(t *testing.T) {
 	h := newSessionTokenRoute(t, 50) // less than a turn holds
@@ -106,25 +162,69 @@ func TestSessionTokenBudgetRefusalEndsAHarnessTurn(t *testing.T) {
 	require.Equal(t, budgetExceededCode, messages.Header.Get(headers.AnthropicOverageDisabledReason))
 }
 
+// reserveTurn holds a turn of the test's session, of about 110 tokens, without
+// sending it.
+func (h *spendRoute) reserveTurn(provenance SessionProvenance) (*RequestContext, *budgetRefusal) {
+	ctx := &RequestContext{SessionID: h.t.Name(), SessionProvenance: provenance, SemanticRequest: spendTestRequest(100)}
+	ctx.Routing.SelectRecipe(h.router.Config.DefaultRecipe())
+	return ctx, h.router.reserveSessionTokens(ctx, "main-model", ctx.SemanticRequest)
+}
+
 // A turn in flight holds its tokens, and the next fits once it ends. A
 // session id the Router derived is not budgeted.
 func TestSessionTokenBudgetHoldsTurnsInFlight(t *testing.T) {
 	h := newSessionTokenRoute(t, 200)
-	turn := func(provenance SessionProvenance) *RequestContext {
-		ctx := &RequestContext{SessionID: t.Name(), SessionProvenance: provenance, SemanticRequest: spendTestRequest(100)}
-		ctx.Routing.SelectRecipe(h.router.Config.DefaultRecipe())
-		return ctx
-	}
-	reserve := func(ctx *RequestContext) *budgetRefusal {
-		return h.router.reserveSessionTokens(ctx, "main-model", ctx.SemanticRequest)
-	}
-	first, second := turn(SessionProvenanceHeader), turn(SessionProvenanceHeader)
-	require.Nil(t, reserve(first))
-	refusal := reserve(second)
+	first, refusal := h.reserveTurn(SessionProvenanceHeader)
+	require.Nil(t, refusal)
+	_, refusal = h.reserveTurn(SessionProvenanceHeader)
 	require.NotNil(t, refusal)
 	require.True(t, refusal.inFlight, "the second turn fits once the first ends")
-	require.Nil(t, reserve(turn(SessionProvenanceMessageHash)), "a derived session is not budgeted")
+	_, refusal = h.reserveTurn(SessionProvenanceMessageHash)
+	require.Nil(t, refusal, "a derived session is not budgeted")
 
 	finishSessionTokens(first) // no provider answered it
-	require.Nil(t, reserve(second))
+	_, refusal = h.reserveTurn(SessionProvenanceHeader)
+	require.Nil(t, refusal)
+}
+
+// The ends the fake backend cannot give a turn: a stream whose usage is zero,
+// and a Looper run that failed.
+func TestSessionTokenHoldEndsWithTheUsageItsTurnReports(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		end     func(*OpenAIRouter, *RequestContext)
+		charged bool
+	}{
+		{"a stream that used zero tokens", func(r *OpenAIRouter, ctx *RequestContext) {
+			ctx.UpstreamStatusCode = http.StatusOK
+			r.reportSemanticStreamingUsage(ctx, time.Second, responseUsageMetrics{promptTokensReported: true, completionTokensReported: true})
+		}, false},
+		{"a stream without usage", func(r *OpenAIRouter, ctx *RequestContext) {
+			ctx.UpstreamStatusCode = http.StatusOK
+			r.reportSemanticStreamingUsage(ctx, time.Second, invalidResponseTerminalUsage("authoritative_usage_missing"))
+		}, true},
+		{"a failed Looper run whose calls left usage out", func(_ *OpenAIRouter, ctx *RequestContext) {
+			recordLooperIntermediateRejectedUsage(ctx, "", "", looperFailureEvidence{usage: looper.TokenUsage{Unreported: true}})
+		}, true},
+		{"a failed Looper run with one call that left usage out", func(_ *OpenAIRouter, ctx *RequestContext) {
+			recordLooperIntermediateRejectedUsage(ctx, "", "", looperFailureEvidence{
+				usage: looper.TokenUsage{PromptTokens: 5, CompletionTokens: 5, TotalTokens: 10, Unreported: true},
+			})
+		}, true},
+		{"a failed Looper run no model answered", func(_ *OpenAIRouter, ctx *RequestContext) {
+			recordLooperIntermediateRejectedUsage(ctx, "", "", looperFailureEvidence{})
+		}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newSessionTokenRoute(t, 200)
+			ctx, refusal := h.reserveTurn(SessionProvenanceHeader)
+			require.Nil(t, refusal)
+			ctx.RequestModel = "main-model"
+			test.end(h.router, ctx)
+			finishSessionTokens(ctx)
+			_, refusal = h.reserveTurn(SessionProvenanceHeader)
+			require.Equal(t, test.charged, refusal != nil)
+			require.False(t, refusal != nil && refusal.inFlight, "the hold is still open")
+		})
+	}
 }

@@ -9,6 +9,7 @@ import (
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/spendbudget"
@@ -37,15 +38,18 @@ func (r *OpenAIRouter) reserveSessionTokens(ctx *RequestContext, model string, r
 		!isTrustedStickySessionProvenance(ctx.SessionProvenance) {
 		return nil
 	}
-	limit := recipe.Profile.SessionTokenBudget.Limit
+	limit, root := recipe.Profile.SessionTokenBudget.Limit, chainRootTokens(ctx)
 	prompt, _ := r.requestDemandTokens(ctx, request, model, nil)
 	hold := &sessionTokenHold{session: routingSessionStateKey(ctx), prompt: prompt, output: int(r.dispatchOutputReserve(model, request))}
 	tokens := int64(hold.prompt) + int64(hold.output)
-	reservation, err := sessiontelemetry.ReserveSessionTokens(sessiontelemetry.SessionReservationParams{
-		SessionID: hold.session, Tokens: tokens, Limit: limit, Timestamp: time.Now(),
-	})
+	reservation, err := uint64(0), sessiontelemetry.ErrSessionBudgetExceeded
+	if root < limit {
+		reservation, err = sessiontelemetry.ReserveSessionTokens(sessiontelemetry.SessionReservationParams{
+			SessionID: hold.session, Tokens: tokens, Limit: limit - root, Timestamp: time.Now(),
+		})
+	}
 	if errors.Is(err, sessiontelemetry.ErrSessionBudgetExceeded) {
-		return refuseSessionTokens(hold.session, limit, tokens)
+		return refuseSessionTokens(hold.session, limit, root, tokens)
 	}
 	if err != nil {
 		// Any other failure lets the turn go on: it holds nothing, and its
@@ -60,13 +64,43 @@ func (r *OpenAIRouter) reserveSessionTokens(ctx *RequestContext, model string, r
 	return nil
 }
 
-// refuseSessionTokens says what the session has left. A turn that fits beside
-// what the session used is refused only for what its other turns hold, so it
-// may fit once they end.
-func refuseSessionTokens(session string, limit, tokens int64) *budgetRefusal {
-	var used int64
+// chainRootTokens is what the first turn of a stored Responses chain used. The
+// chain's session is named after that turn's response, so the turn itself ran
+// in a session of its own, and its usage is read from the stored response.
+func chainRootTokens(ctx *RequestContext) int64 {
+	state := ctx.ResponseObjectState
+	if ctx.SessionProvenance != SessionProvenanceResponseAPI || state == nil || len(state.ConversationHistory) == 0 {
+		return 0
+	}
+	root := state.ConversationHistory[0]
+	if root == nil || root.Usage == nil {
+		return 0
+	}
+	return int64(root.Usage.InputTokens) + int64(root.Usage.OutputTokens)
+}
+
+// largestLooperCall is the model of a Looper run that may write the most
+// output, whose call the turn holds: the request names an entrypoint, which
+// has no output limit of its own.
+func (r *OpenAIRouter) largestLooperCall(run *looper.Request, request *llmprotocol.Request) string {
+	model, most := request.Model, int64(0)
+	for _, candidate := range run.PermittedModels {
+		if _, ok := r.Config.ModelConfig[candidate]; !ok {
+			continue // no backend model, such as a LoRA adapter listed beside its base
+		}
+		if output := r.dispatchOutputReserve(candidate, request); output > most {
+			model, most = candidate, output
+		}
+	}
+	return model
+}
+
+// refuseSessionTokens says what the session has left, used being what it used
+// outside its session memory. A turn that fits beside what the session used is
+// refused only for what its other turns hold, so it may fit once they end.
+func refuseSessionTokens(session string, limit, used, tokens int64) *budgetRefusal {
 	if snapshot, ok := sessiontelemetry.PeekRouterSessionSnapshot(session, time.Now()); ok {
-		used = snapshot.CumulativePromptTokens + snapshot.CumulativeCompletionTokens
+		used += snapshot.CumulativePromptTokens + snapshot.CumulativeCompletionTokens
 	}
 	left := max(limit-used, 0)
 	refusal := &budgetRefusal{
@@ -102,12 +136,20 @@ func (ctx *RequestContext) takeSessionReservation() uint64 {
 // is charged what it held, since its usage never arrived, as for a stream its
 // client cut short; any other turn is charged nothing.
 func finishSessionTokens(ctx *RequestContext) {
-	if ctx == nil || ctx.sessionTokens == nil {
+	if ctx != nil {
+		endSessionHold(ctx, ctx.UpstreamStatusCode >= http.StatusOK && ctx.UpstreamStatusCode < http.StatusMultipleChoices)
+	}
+}
+
+// endSessionHold ends the turn's hold, if it still has one: the session is
+// charged all of it or nothing.
+func endSessionHold(ctx *RequestContext, charge bool) {
+	hold := ctx.sessionTokens
+	if hold == nil {
 		return
 	}
-	hold := ctx.sessionTokens
 	ctx.sessionTokens = nil
-	if ctx.UpstreamStatusCode < http.StatusOK || ctx.UpstreamStatusCode >= http.StatusMultipleChoices {
+	if !charge {
 		sessiontelemetry.ReleaseSessionTokens(hold.session, hold.reservation)
 		return
 	}

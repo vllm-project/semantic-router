@@ -1051,6 +1051,8 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 	}
 	if totalTokens > 0 {
 		recordSessionTurn(ctx, usage, pricing)
+	} else if responseUsageHasPricableBreakdown(usage) {
+		endSessionHold(ctx, false) // the provider counted, and counted nothing
 	}
 	if ctx.RequestModel == "" {
 		return
