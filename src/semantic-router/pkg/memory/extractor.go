@@ -129,10 +129,11 @@ const (
 	sessionTurnSeparator = "\n---\n"
 	turnChunkSource      = "conversation"
 	// Windows stored as "session_window" predate escaped turn boundaries.
-	sessionChunkSource = "session_window_v2"
-	// Only chunks with escaped literal answer labels need these source versions.
-	escapedTurnSource    = "conversation_v2"
-	escapedSessionSource = "session_window_v3"
+	sessionChunkSource         = "session_window_v2"
+	answerEscapedTurnSource    = "conversation_v2"
+	answerEscapedSessionSource = "session_window_v3"
+	escapedTurnSource          = "conversation_v3"
+	escapedSessionSource       = "session_window_v4"
 )
 
 // MemoryExtractor stores conversation turns directly in the vector store.
@@ -468,47 +469,87 @@ func historicalTurnAnswer(messages []openai.ChatCompletionMessageParamUnion) str
 func formatTurnChunk(userMessage, assistantResponse string) string {
 	var parts []string
 	if userMessage != "" {
-		parts = append(parts, turnQuestionPrefix+escapeTurnBoundaries(userMessage))
+		parts = append(parts, turnQuestionPrefix+lineEscapes.encode(userMessage))
 	}
 	if assistantResponse != "" {
-		parts = append(parts, turnAnswerPrefix+escapeTurnBoundaries(assistantResponse))
+		parts = append(parts, turnAnswerPrefix+lineEscapes.encode(assistantResponse))
 	}
 	return strings.Join(parts, "\n")
 }
 
 var (
+	turnLineEscaper = strings.NewReplacer(
+		"\n\\", "\n\\\\",
+		"\n"+turnQuestionPrefix, "\n\\"+turnQuestionPrefix,
+		"\n"+turnAnswerPrefix, "\n\\"+turnAnswerPrefix,
+		"\n---", "\n\\---",
+	)
 	literalAnswerLine = regexp.MustCompile(`\n(\\*A: )`)
 	escapedAnswerLine = regexp.MustCompile(`\n\\(\\*A: )`)
 )
 
-func escapeTurnBoundaries(message string) string {
-	message = strings.ReplaceAll(message, sessionTurnSeparator+turnQuestionPrefix, sessionTurnSeparator+`\`+turnQuestionPrefix)
-	// Escape an existing backslash too, so both "A: " and "\A: " round-trip.
-	return literalAnswerLine.ReplaceAllString(message, "\n"+`\${1}`)
+type turnEscapes uint8
+
+const (
+	noEscapes turnEscapes = iota
+	answerEscapes
+	lineEscapes
+)
+
+func (e turnEscapes) encode(text string) string {
+	switch e {
+	case lineEscapes:
+		return turnLineEscaper.Replace(text)
+	case answerEscapes:
+		return literalAnswerLine.ReplaceAllString(text, "\n"+`\${1}`)
+	default:
+		return text
+	}
+}
+
+func (e turnEscapes) decode(text string) string {
+	switch e {
+	case lineEscapes:
+		// The encoder escapes a literal leading backslash too. Removing exactly
+		// one therefore restores every payload line without touching framing.
+		return strings.ReplaceAll(text, "\n\\", "\n")
+	case answerEscapes:
+		return escapedAnswerLine.ReplaceAllString(text, "\n${1}")
+	default:
+		return text
+	}
+}
+
+func (m *Memory) turnEscapes() turnEscapes {
+	switch m.Source {
+	case escapedTurnSource, escapedSessionSource:
+		return lineEscapes
+	case answerEscapedTurnSource, answerEscapedSessionSource:
+		return answerEscapes
+	default:
+		return noEscapes
+	}
 }
 
 func storedChunkSource(content, plain, escaped string) string {
-	if escapedAnswerLine.MatchString(content) {
+	if strings.Contains(content, "\n\\") {
 		return escaped
 	}
 	return plain
 }
 
 func isTurnChunk(source string) bool {
-	return source == turnChunkSource || source == escapedTurnSource
+	return source == turnChunkSource || source == answerEscapedTurnSource || source == escapedTurnSource
 }
 
 func isTrustedWindow(source string) bool {
-	return source == sessionChunkSource || source == escapedSessionSource
+	return source == sessionChunkSource || source == answerEscapedSessionSource || source == escapedSessionSource
 }
 
-// PromptContent restores literal role labels only for chunks written with
-// that escaping. Older records can contain the same backslash literally.
+// PromptContent restores payload lines according to the stored format. Older
+// formats did not distinguish a literal question escape from a backslash.
 func (m *Memory) PromptContent() string {
-	if m.Source == escapedTurnSource || m.Source == escapedSessionSource {
-		return escapedAnswerLine.ReplaceAllString(m.Content, "\n${1}")
-	}
-	return m.Content
+	return m.turnEscapes().decode(m.Content)
 }
 
 // =============================================================================

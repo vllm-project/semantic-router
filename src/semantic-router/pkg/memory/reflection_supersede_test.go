@@ -377,7 +377,7 @@ func TestIndependentAssistantAnswerDoesNotResolvePronouns(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Empty(t, independentAssistantAnswer(formatTurnChunk(tc.statement, tc.answer), nil))
+			assert.Empty(t, independentAssistantAnswer(tc.statement, tc.answer, nil))
 		})
 	}
 }
@@ -697,6 +697,22 @@ func TestReflectionGateDoesNotGuessHistoricalTurnIdentity(t *testing.T) {
 			assert.Contains(t, injectedContents(t, retrieved), window)
 		})
 	}
+}
+
+func TestReflectionGateRecognizesARepeatedTurnAcrossEscapeFormats(t *testing.T) {
+	const question = "I live in Boston."
+	const answer = "You live in Boston.\n\\example"
+	old := "Q: " + question + "\nA: " + answer
+	window := sessionChunkOf(formatTurnChunk(question, answer), dogTurn)
+	injected := injectedContents(t, []datedContent{
+		{content: old, daysAgo: 30, source: turnChunkSource},
+		{content: denverTurn, daysAgo: 9},
+		{content: window, daysAgo: 1, source: storedChunkSource(window, sessionChunkSource, escapedSessionSource)},
+	})
+	context := strings.Join(injected, "\n")
+	assert.Contains(t, context, denverTurn)
+	assert.Contains(t, context, dogTurn)
+	assert.NotContains(t, context, question)
 }
 
 func TestReflectionGateMatchesOnlyTheChangedFact(t *testing.T) {

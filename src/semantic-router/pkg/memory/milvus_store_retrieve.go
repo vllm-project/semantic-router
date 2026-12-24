@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -250,121 +249,15 @@ func adaptiveThresholdElbow(candidates []*RetrieveResult, floor float32) float32
 }
 
 func (m *MilvusStore) parseCandidates(sr client.SearchResult, defaultUserID string) []*RetrieveResult {
-	fieldIdx := indexSearchResultFields(sr.Fields)
+	_, cols := indexMilvusReadColumns(sr.Fields)
 	results := make([]*RetrieveResult, 0, len(sr.Scores))
 	for i, score := range sr.Scores {
-		if candidate := retrieveCandidateFromRow(sr.Fields, fieldIdx, i, score, defaultUserID); candidate != nil {
-			results = append(results, candidate)
+		mem := cols.memoryAt(i, defaultUserID)
+		if mem.ID != "" && mem.Content != "" {
+			results = append(results, &RetrieveResult{Memory: mem, Score: score})
 		}
 	}
 	return results
-}
-
-type searchFieldIndex struct {
-	id, content, memoryType, metadata, createdAt int
-}
-
-func indexSearchResultFields(fields []entity.Column) searchFieldIndex {
-	idx := searchFieldIndex{id: -1, content: -1, memoryType: -1, metadata: -1, createdAt: -1}
-	for i, field := range fields {
-		switch field.Name() {
-		case "id":
-			idx.id = i
-		case "content":
-			idx.content = i
-		case "memory_type":
-			idx.memoryType = i
-		case "metadata":
-			idx.metadata = i
-		case "created_at":
-			idx.createdAt = i
-		}
-	}
-	return idx
-}
-
-func retrieveCandidateFromRow(fields []entity.Column, idx searchFieldIndex, row int, score float32, defaultUserID string) *RetrieveResult {
-	id := varcharFieldValue(fields, idx.id, row)
-	content := varcharFieldValue(fields, idx.content, row)
-	memType := varcharFieldValue(fields, idx.memoryType, row)
-	if id == "" || content == "" {
-		return nil
-	}
-
-	metadata := parseRetrieveMetadata(fields, idx.metadata, row)
-	var createdAt time.Time
-	if idx.createdAt >= 0 && idx.createdAt < len(fields) {
-		if col, ok := fields[idx.createdAt].(*entity.ColumnInt64); ok {
-			assignInt64ColumnAt(col, row, func(value int64) {
-				createdAt = time.Unix(value, 0)
-			})
-		}
-	}
-	mem := &Memory{ID: id, Content: content, Type: MemoryType(memType), CreatedAt: createdAt}
-	populateMemoryFromRetrieveMetadata(mem, metadata, defaultUserID)
-	return &RetrieveResult{Memory: mem, Score: score}
-}
-
-func varcharFieldValue(fields []entity.Column, fieldIdx, row int) string {
-	if fieldIdx < 0 || fieldIdx >= len(fields) {
-		return ""
-	}
-	col, ok := fields[fieldIdx].(*entity.ColumnVarChar)
-	if !ok || col.Len() <= row {
-		return ""
-	}
-	val, err := col.ValueByIdx(row)
-	if err != nil {
-		return ""
-	}
-	return val
-}
-
-func parseRetrieveMetadata(fields []entity.Column, fieldIdx, row int) map[string]interface{} {
-	metadata := make(map[string]interface{})
-	if fieldIdx < 0 || fieldIdx >= len(fields) {
-		return metadata
-	}
-	col, ok := fields[fieldIdx].(*entity.ColumnVarChar)
-	if !ok || col.Len() <= row {
-		return metadata
-	}
-	metadataVal, err := col.ValueByIdx(row)
-	if err != nil || metadataVal == "" {
-		return metadata
-	}
-	if err := json.Unmarshal([]byte(metadataVal), &metadata); err != nil {
-		metadata["raw"] = metadataVal
-	} else {
-		metadata["_raw_source"] = metadataVal
-	}
-	return metadata
-}
-
-func populateMemoryFromRetrieveMetadata(mem *Memory, metadata map[string]interface{}, defaultUserID string) {
-	if userID, ok := metadata["user_id"].(string); ok {
-		mem.UserID = userID
-	} else if defaultUserID != "" {
-		mem.UserID = defaultUserID
-	}
-	if projectID, ok := metadata["project_id"].(string); ok {
-		mem.ProjectID = projectID
-	}
-	if source, ok := metadata["source"].(string); ok {
-		mem.Source = source
-	}
-	if importance, ok := metadata["importance"].(float64); ok {
-		mem.Importance = float32(importance)
-	} else if importance, ok := metadata["importance"].(float32); ok {
-		mem.Importance = importance
-	}
-	if accessCount, ok := metadata["access_count"].(float64); ok {
-		mem.AccessCount = int(accessCount)
-	}
-	if lastAccessed, ok := metadata["last_accessed"].(float64); ok {
-		mem.LastAccessed = time.Unix(int64(lastAccessed), 0)
-	}
-	applyProvenanceMetadata(mem, metadata)
 }
 
 func hybridRerankCandidates(candidates []*RetrieveResult, opts RetrieveOptions) []*RetrieveResult {

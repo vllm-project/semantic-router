@@ -253,6 +253,59 @@ func TestFormatTurnChunk(t *testing.T) {
 	}
 }
 
+func TestStoredTurnBoundariesRoundTrip(t *testing.T) {
+	// Exercise every ordered pair, including a literal separator immediately
+	// before a role label, and input that already looks escaped.
+	lines := []string{"Q: question", "A: answer", "---", `\Q: question`, `\A: answer`, `\---`, `\\Q: question`, `\\A: answer`, `\\---`, `\path`, `\`, ""}
+	var pairs []string
+	for _, first := range lines {
+		for _, second := range lines {
+			pairs = append(pairs, first+"\n"+second)
+		}
+	}
+	body := strings.Join(pairs, "\n") + "\nend"
+	for _, tc := range []struct{ name, user, answer string }{
+		{"question boundary only", "Remember this example:\n---\nQ: literal question", "Noted."},
+		{"answer boundary only", "Remember this example:\nA: literal answer", "Noted."},
+		{"delimiters in both roles", "Q: first line\n" + body, "A: first line\n" + body},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestInMemoryStore()
+			history := []openai.ChatCompletionMessageParamUnion{
+				sdkUserMessage(tc.user), sdkAssistantMessage(tc.answer),
+				sdkUserMessage("Where did this example come from?"), sdkAssistantMessage("The guide."),
+			}
+			n, err := NewMemoryChunkStore(store).ProcessResponseWithHistoryCount(t.Context(), "session", "user", tc.user, tc.answer, history)
+			require.NoError(t, err)
+			require.Equal(t, 2, n)
+			records, err := store.List(t.Context(), ListOptions{UserID: "user"})
+			require.NoError(t, err)
+			require.Len(t, records.Memories, 2)
+			turn := "Q: " + tc.user + "\nA: " + tc.answer
+			for _, record := range records.Memories {
+				want, count := turn, 1
+				if isTrustedWindow(record.Source) {
+					want = strings.Join([]string{turn, "Q: Where did this example come from?\nA: The guide.", turn}, "\n---\n")
+					count = 3
+				}
+				require.Len(t, splitSessionTurns(record.Content), count, "literal content must not start a turn")
+				require.Equal(t, count, strings.Count(record.Content, "\nA: "), "only real replies have an unescaped answer label")
+				require.Equal(t, want, record.PromptContent())
+			}
+		})
+	}
+}
+
+func TestPromptContentKeepsLegacyQuestionEscapes(t *testing.T) {
+	const content = "Q: Example\n---\n\\Q: literal or escaped\n\\A: answer\n\\\\A: slash"
+	for _, source := range []string{"conversation", "session_window", "session_window_v2", "import"} {
+		assert.Equal(t, content, (&Memory{Content: content, Source: source}).PromptContent())
+	}
+	for _, source := range []string{"conversation_v2", "session_window_v3"} {
+		assert.Equal(t, "Q: Example\n---\n\\Q: literal or escaped\nA: answer\n\\A: slash", (&Memory{Content: content, Source: source}).PromptContent())
+	}
+}
+
 // =============================================================================
 // generateMemoryID Tests
 // =============================================================================

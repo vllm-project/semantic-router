@@ -259,7 +259,7 @@ func TestMemoryRetrievalDropsSupersededFacts(t *testing.T) {
 			name:     "a turn quoted in a reply keeps the user's fact",
 			turns:    []storedMemoryTurn{boston, quotedMove},
 			query:    "Which city do I live in?",
-			injected: []string{"I live in Boston"},
+			injected: []string{"I live in Boston", quotedMove.assistant},
 		},
 		{
 			name:     "a curly single-quoted translation keeps the user's fact",

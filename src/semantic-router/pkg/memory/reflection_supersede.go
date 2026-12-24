@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -64,7 +63,7 @@ type retrievedTurn struct {
 	statementID int
 	anchors     []factAnchor
 	correction  []factAnchor
-	latest      time.Time // exact time when dated; otherwise the window's upper bound
+	latest      *Memory // supplies the original creation time, or the window's upper bound
 	dated       bool
 	// Only a one-sentence, single-fact statement is hidden, since clauses such
 	// as "and work as a nurse" can hold facts the correction doesn't mention.
@@ -173,7 +172,7 @@ func (s *supersession) hideCorrected(injected []*RetrieveResult) ([]*RetrieveRes
 	// newest turns first tells each turn which of its correctors survive.
 	sort.Slice(refs, func(a, b int) bool {
 		ra, rb := refs[a], refs[b]
-		ta, tb := s.turns[ra.memory][ra.turn].latest, s.turns[rb.memory][rb.turn].latest
+		ta, tb := s.turns[ra.memory][ra.turn].latest.CreatedAt, s.turns[rb.memory][rb.turn].latest.CreatedAt
 		if !ta.Equal(tb) {
 			return ta.After(tb)
 		}
@@ -214,8 +213,10 @@ func (s *supersession) hideCorrected(injected []*RetrieveResult) ([]*RetrieveRes
 			if hiddenTurns[ref] {
 				logging.Debugf("ReflectionGate: turn %d of memory id=%s superseded", ti, m.Memory.ID)
 				memoryChanged = true
-				if answer := independentAssistantAnswer(turn.text, hidingCorrections[ref]); answer != "" {
-					live = append(live, turnAnswerPrefix+answer)
+				_, answer, _ := strings.Cut(turn.text, "\n"+turnAnswerPrefix)
+				codec := m.Memory.turnEscapes()
+				if keptAnswer := independentAssistantAnswer(codec.decode(userStatement(turn.text)), codec.decode(answer), hidingCorrections[ref]); keptAnswer != "" {
+					live = append(live, turnAnswerPrefix+codec.encode(keptAnswer))
 				}
 				continue
 			}
@@ -238,13 +239,12 @@ func (s *supersession) hideCorrected(injected []*RetrieveResult) ([]*RetrieveRes
 	return kept, protected
 }
 
-func independentAssistantAnswer(turn string, corrections []factAnchor) string {
-	_, answer, found := strings.Cut(turn, "\n"+turnAnswerPrefix)
-	if !found || strings.TrimSpace(answer) == "" {
+func independentAssistantAnswer(question, answer string, corrections []factAnchor) string {
+	if strings.TrimSpace(answer) == "" {
 		return ""
 	}
 
-	originalWords := statementWords(userStatement(turn))
+	originalWords := statementWords(question)
 	originalActivity := userActivity(originalWords)
 	originalContentWords := make(map[string]bool, len(originalWords))
 	for _, word := range originalWords {
@@ -253,7 +253,7 @@ func independentAssistantAnswer(turn string, corrections []factAnchor) string {
 		}
 	}
 	originalPairs := make(map[wordPair]bool)
-	for _, sentence := range statementSentences(userStatement(turn)) {
+	for _, sentence := range statementSentences(question) {
 		clauses, _ := sentenceClauses(sentence.text)
 		for _, clause := range clauses {
 			for _, pair := range anchorPairs(clause) {
@@ -536,7 +536,13 @@ func supersedes(turns [][]retrievedTurn, newer turnRef, older turnRef) bool {
 	if newer.memory == older.memory {
 		return newer.turn > older.turn
 	}
-	return a.dated && !b.latest.IsZero() && a.latest.After(b.latest)
+	if !a.dated || b.latest.CreatedAt.IsZero() {
+		return false
+	}
+	if a.latest.CreatedAtSecondsOnly || b.latest.CreatedAtSecondsOnly {
+		return a.latest.CreatedAt.Unix() > b.latest.CreatedAt.Unix()
+	}
+	return a.latest.CreatedAt.After(b.latest.CreatedAt)
 }
 
 // A window dates its last turn, not every turn it repeats. Date a historical
@@ -544,37 +550,41 @@ func supersedes(turns [][]retrievedTurn, newer turnRef, older turnRef) bool {
 // in the same scope. Otherwise its next dated turn is just an upper bound.
 func dateRetrievedTurns(memories []*RetrieveResult, turns [][]retrievedTurn) {
 	type identity struct {
-		user, project, conversation, text string
-		escaped                           bool
+		user, project, conversation, question, answer string
+		hasAnswer, legacyQuestionEscape               bool
 	}
 	key := func(m *Memory, text string) identity {
-		escaped := (m.Source == escapedTurnSource || m.Source == escapedSessionSource) && escapedAnswerLine.MatchString(text)
-		return identity{m.UserID, m.ProjectID, m.ConversationID, text, escaped}
+		question, answer, hasAnswer := strings.Cut(text, "\n"+turnAnswerPrefix)
+		codec := m.turnEscapes()
+		// Compare the roles separately across formats. A question escape in
+		// an older record could have been a literal backslash instead.
+		ambiguous := codec != lineEscapes && strings.Contains(text, sessionTurnSeparator+`\`+turnQuestionPrefix)
+		return identity{m.UserID, m.ProjectID, m.ConversationID, codec.decode(question), codec.decode(answer), hasAnswer, ambiguous}
 	}
-	originals := make(map[identity]time.Time)
+	originals := make(map[identity]*Memory)
 	for _, result := range memories {
 		m := result.Memory
 		if isTurnChunk(m.Source) {
 			k := key(m, m.Content)
 			if _, duplicate := originals[k]; duplicate {
-				originals[k] = time.Time{}
+				originals[k] = nil
 			} else {
-				originals[k] = m.CreatedAt
+				originals[k] = m
 			}
 		}
 	}
 	for i, result := range memories {
 		m := result.Memory
-		latest := m.CreatedAt
+		latest := m
 		// Older writers truncated the window's tail at a UTF-8 boundary. At
 		// that limit the last visible turn need not be the one that was saved.
 		window := isTrustedWindow(m.Source) || m.Source == "session_window"
 		knownTail := !window || len(m.Content) <= maxMemoryContentBytes-utf8.UTFMax
 		for j := len(turns[i]) - 1; j >= 0; j-- {
 			t := &turns[i][j]
-			t.dated = j == len(turns[i])-1 && knownTail && !latest.IsZero()
+			t.dated = j == len(turns[i])-1 && knownTail && !latest.CreatedAt.IsZero()
 			if !t.dated && isTrustedWindow(m.Source) {
-				if original := originals[key(m, t.text)]; !original.IsZero() && !original.After(latest) {
+				if original := originals[key(m, t.text)]; original != nil && !original.CreatedAt.IsZero() && !original.CreatedAt.After(latest.CreatedAt) {
 					latest, t.dated = original, true
 				}
 			}

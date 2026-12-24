@@ -115,11 +115,8 @@ func TestMemoryRetrievalDropsSupersededFactsWithLiveMilvus(t *testing.T) {
 
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			for i, turn := range scenario.turns {
+			for _, turn := range scenario.turns {
 				require.NoError(t, chunks.ProcessResponse(ctx, "pr4260-session", scenario.userID, turn.user, turn.assistant))
-				if i < len(scenario.turns)-1 {
-					time.Sleep(time.Second + 100*time.Millisecond)
-				}
 			}
 			time.Sleep(2 * time.Second)
 
