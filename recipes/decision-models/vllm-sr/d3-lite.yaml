@@ -13,13 +13,13 @@ meta:
   description: A small Decision 3.0 model for questions about text, images and video, and the base that vela3-lite's adapters
     were trained on.
   date_added: '2026-10-10'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-24'
   tasks:
   - decision
   hardware:
     cpu: verified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/d3-lite
   family: decision-3
@@ -47,6 +47,8 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - rtx_4090
 variants:
   default:
     precision: bf16
@@ -58,3 +60,8 @@ records:
   hardware:
   - cpu
   - mi325x
+- source: src/model-runtime/docs/records/cuda-rtx4090-decision3-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_4090

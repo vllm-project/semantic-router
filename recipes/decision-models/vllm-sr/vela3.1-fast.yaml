@@ -14,7 +14,7 @@ meta:
     questions such as "can wait" or "needs immediate action". The routing recipes'' default decision model on a CPU. The Router''s
     built-in yes/no signals have no calibrated thresholds for it yet.'
   date_added: '2026-11-02'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-24'
   tasks:
   - decision
   hardware:
@@ -50,6 +50,7 @@ serving:
     replicas: true
     validated_on:
     - h200
+    - rtx_4090
 variants:
   default:
     precision: fp32
@@ -69,3 +70,8 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/cuda-rtx4090-vela3-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_4090

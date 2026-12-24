@@ -13,7 +13,7 @@ meta:
   description: The default decision model of the Router's built-in signals. A CPU-friendly encoder with trained adapters for
     every built-in routing question, calibrated thresholds, and spans for PII and hallucination checks.
   date_added: '2026-10-17'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-24'
   tasks:
   - decision
   hardware:
@@ -49,6 +49,7 @@ serving:
     replicas: true
     validated_on:
     - h200
+    - rtx_4090
 variants:
   default:
     precision: fp32
@@ -73,3 +74,8 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/cuda-rtx4090-vela3-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_4090
