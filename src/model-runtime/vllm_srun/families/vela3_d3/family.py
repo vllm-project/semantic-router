@@ -263,7 +263,7 @@ class Vela3D3Family(ModelFamily):
                     details.span, _names_only if definer is None else definer.define
                 ),
                 renderer=Renderer(model.prompts, model.codes),
-                reader=SpanReader(engine_model, heads),
+                reader=SpanReader(engine_model, heads, pad_id=model.pad_id),
             ),
         )
         model.info = replace(

@@ -149,7 +149,7 @@ def test_conflicting_names_are_refused(monkeypatch):
 
 def test_unknown_plugin_lists_alternatives():
     with pytest.raises(KeyError, match="available"):
-        registry.plugin("engines", "llamacpp")
+        registry.plugin("engines", "missing-engine")
 
 
 def test_kernel_registry_prefers_exact_kernels():

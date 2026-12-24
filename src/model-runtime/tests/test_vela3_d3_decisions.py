@@ -238,8 +238,9 @@ def test_a_pass_without_router_rows_is_one_plain_forward(runtimes, monkeypatch) 
         model.plan("state", {"a": NOUL, "attack": NOUL, "domain": CHOICE}).items
     )
     model.run(mixed)
-    assert [gate.name for gate in seen] == ["decision", "decision_df"]
-    assert seen[0].rows == (False, True, False)
+    assert len(seen) == 1
+    assert seen[0] is not None
+    assert seen[0].per_row == (None, "decision", "decision_df")
 
 
 def test_rows_with_an_adapter_never_pack(runtimes, monkeypatch) -> None:
@@ -267,3 +268,58 @@ def test_gated_answers_match_one_request_through_the_merged_path(runtimes) -> No
     merged = model.run_approximate(items)
     for a, b in zip(exact, merged, strict=True):
         assert torch.allclose(torch.tensor(a), torch.tensor(b), atol=1e-5)
+
+
+def test_per_row_gated_linear_matches_separate_single_adapter_passes() -> None:
+    from vllm_srun.engines.native.models.gated_lora import Gate, GatedLinear
+
+    gen = torch.Generator().manual_seed(11)
+    base = torch.nn.Linear(12, 8, bias=False)
+    gate = Gate()
+    layer = GatedLinear(base, gate)
+    layer.add(
+        "a",
+        torch.randn(4, 12, generator=gen),
+        torch.randn(8, 4, generator=gen),
+        scaling=2.0,
+    )
+    layer.add(
+        "b",
+        torch.randn(4, 12, generator=gen),
+        torch.randn(8, 4, generator=gen),
+        scaling=0.5,
+    )
+    x = torch.randn(5, 6, 12, generator=gen)
+    # Mix base, non-contiguous "a" rows (1, 4), and contiguous "b" rows (2, 3).
+    per_row = (None, "a", "b", "b", "a")
+    with torch.inference_mode():
+        with gate.on(AdapterGate(per_row=per_row)):
+            got = layer(x)
+        with gate.on(None):
+            want_base = layer(x)
+        with gate.on(AdapterGate("a")):
+            want_a = layer(x)
+        with gate.on(AdapterGate("b")):
+            want_b = layer(x)
+    assert torch.equal(got[0], want_base[0])
+    assert torch.allclose(got[1], want_a[1], atol=1e-6)
+    assert torch.allclose(got[2], want_b[2], atol=1e-6)
+    assert torch.allclose(got[3], want_b[3], atol=1e-6)
+    assert torch.allclose(got[4], want_a[4], atol=1e-6)
+
+
+def test_adapter_gate_rejects_both_name_and_per_row(runtimes) -> None:
+    model = runtimes[0].lookup(None).model
+    items = list(model.plan("state", {"attack": NOUL}).items)
+    ids, mask, last = model._padded(items)
+    with pytest.raises(ValueError, match="not both"):
+        model.engine_model.forward(
+            ForwardBatch(
+                input_ids=ids,
+                attention_mask=mask,
+                gather=last[:, None],
+                query=last,
+                lengths=[len(items[0].ids)],
+                adapter=AdapterGate(name="decision", per_row=("decision",)),
+            )
+        )
