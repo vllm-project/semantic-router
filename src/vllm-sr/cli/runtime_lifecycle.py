@@ -698,13 +698,15 @@ def _example_model(config: dict | None, listener) -> str:
         None,
     )
     allowed = (chat or {}).get("models") or []
-    if allowed:
-        return allowed[0]
+    preferred = "vllm-sr/auto"
     for entrypoint in (config or {}).get("entrypoints") or []:
         names = entrypoint.get("model_names") or []
         if names:
-            return names[0]
-    return "vllm-sr/auto"
+            preferred = names[0]
+            break
+    if allowed and preferred not in allowed:
+        return allowed[0]
+    return preferred
 
 
 def _routing_disabled(config: dict | None) -> bool:
