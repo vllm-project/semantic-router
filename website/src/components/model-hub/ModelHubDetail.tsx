@@ -12,6 +12,7 @@ import { modelHubBenchmarkRawValueLabel } from '../../data/modelHubBenchmarkSupp
 import {
   modelHubEvaluationConditionLabel,
   modelHubEvaluationDateLabel,
+  modelHubEvaluationSourceLabel,
 } from '../../data/modelHubEvaluationLabel'
 import { CatalogMark } from './ModelHubMark'
 import {
@@ -277,7 +278,14 @@ export function ModelHubDetail({
                           ? (
                               <footer>
                                 {date ? <small>{date}</small> : null}
-                                {evaluation.evidence.source ? <a href={evaluation.evidence.source} target="_blank" rel="noreferrer">Source ↗</a> : null}
+                                {evaluation.evidence.source
+                                  ? (
+                                      <a href={evaluation.evidence.source} target="_blank" rel="noreferrer">
+                                        {modelHubEvaluationSourceLabel(evaluation)}
+                                        {' ↗'}
+                                      </a>
+                                    )
+                                  : null}
                               </footer>
                             )
                           : null}

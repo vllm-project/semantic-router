@@ -642,6 +642,26 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             ["openai/chat-completions@1", "openai/responses@1"],
         )
         self.assertEqual(ember_1_1["restrictions"], {"service_mode": "standard"})
+        gdp_v1 = next(
+            benchmark
+            for benchmark in resources["benchmarks"]
+            if benchmark["id"] == "artificial-analysis/gdp-pdf@1.0.0"
+        )
+        self.assertEqual(gdp_v1["display_name"], "GDP.pdf v1.0")
+        ember_gdp_v1 = next(
+            record
+            for record in resources["evaluations"]
+            if record["model"] == "meta/muse-ember-1.1"
+            and record["benchmark"] == gdp_v1["id"]
+        )
+        self.assertEqual(
+            ember_gdp_v1["subject"]["source_kind"],
+            "official_vendor_republication",
+        )
+        self.assertEqual(
+            ember_gdp_v1["evidence"]["source"],
+            "https://research.meta.ai/blog/muse-ember-1-1",
+        )
 
         cases = [
             (

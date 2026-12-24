@@ -113,8 +113,8 @@
     source_model: Muse Ember 1.1 (Max)
     source_model_slug: muse-ember-1-1
     run_kind: independent
-    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
-    published_snapshot_source: https://research.meta.ai/blog/muse-ember-1-1
+    source_kind: official_vendor_republication
+    methodology_source: https://research.meta.ai/static/muse-ember-1-1-evaluation-methodology
     implementation: Artificial Analysis
     task_count: 100
     repeats: 5
@@ -131,7 +131,7 @@
   evidence:
     provenance: third_party
     verification: imported
-    source: https://artificialanalysis.ai/models/muse-ember-1-1
+    source: https://research.meta.ai/blog/muse-ember-1-1
     redistributable: true
 - id: independent/muse-ember-1-1-max-terminal-bench@4.1.0
   model: meta/muse-ember-1.1

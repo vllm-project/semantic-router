@@ -988,7 +988,7 @@ const builtInCatalogJSON = `{
     },
     {
       "default_profile": "published-standard",
-      "display_name": "GDP.pdf",
+      "display_name": "GDP.pdf v1.0",
       "domain": "document_reasoning",
       "id": "artificial-analysis/gdp-pdf@1.0.0",
       "metrics": [
@@ -19613,7 +19613,7 @@ const builtInCatalogJSON = `{
       "evidence": {
         "provenance": "third_party",
         "redistributable": true,
-        "source": "https://artificialanalysis.ai/models/muse-ember-1-1",
+        "source": "https://research.meta.ai/blog/muse-ember-1-1",
         "verification": "imported"
       },
       "id": "independent/muse-ember-1-1-max-gdp-pdf@1.0.0",
@@ -19630,10 +19630,10 @@ const builtInCatalogJSON = `{
         "implementation": "Artificial Analysis",
         "judge": "GPT-5.6 Luna (medium)",
         "max_turns": 1,
-        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
-        "published_snapshot_source": "https://research.meta.ai/blog/muse-ember-1-1",
+        "methodology_source": "https://research.meta.ai/static/muse-ember-1-1-evaluation-methodology",
         "repeats": 5,
         "run_kind": "independent",
+        "source_kind": "official_vendor_republication",
         "source_model": "Muse Ember 1.1 (Max)",
         "source_model_slug": "muse-ember-1-1",
         "task_count": 100,
