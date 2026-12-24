@@ -124,7 +124,15 @@ export function LaunchHero({ poster, webm, mp4, alt, width, height }: HeroProps)
   )
 }
 
-type Stat = { value: string, label: string }
+type Stat = {
+  value: string
+  label: string
+  /* A line under the label, ending on the source's link when there is one. */
+  note?: string
+  source?: { text: string, href: string }
+  /* The band's headline number: it spans the row, larger. */
+  headline?: boolean
+}
 type Bar = { label: string, value: number, display: string }
 
 type NumbersProps = {
@@ -163,9 +171,16 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
     <section className={clsx(styles.numbers, WIDE)} aria-label="MOBIUS 1.0 in numbers">
       <dl className={styles.stats}>
         {stats.map(stat => (
-          <div className={styles.stat} key={stat.label}>
+          <div className={clsx(styles.stat, stat.headline && styles.statHeadline)} key={stat.label}>
             <dt>{stat.label}</dt>
             <dd>{stat.value}</dd>
+            {(stat.note || stat.source) && (
+              <dd className={styles.statNote}>
+                {stat.note}
+                {stat.note && stat.source && ' '}
+                {stat.source && <a href={stat.source.href}>{stat.source.text}</a>}
+              </dd>
+            )}
           </div>
         ))}
       </dl>

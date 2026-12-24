@@ -39,6 +39,7 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
 
 <LaunchNumbers
   stats={[
+    { value: '95.14%', label: 'First of 62 on Decision Bench', note: '1,019 of 1,071 on bench-v4, as submitted in', source: { text: '#110', href: 'https://github.com/atlan-oss/decision-bench/pull/110' }, headline: true },
     { value: '333 ms', label: 'Eight questions, one read' },
     { value: '1.5 s', label: '128 questions, one read' },
     { value: '9', label: 'Question types' },
@@ -77,6 +78,28 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
   alt="One read: text, images, video and PDF, each read once; every answer comes out with its probability."
 >
   Text, images, video and PDF: each is read once, and every answer comes out with its probability.
+</ArticleFigure>
+
+## Results
+
+**First of 62 on Decision Bench.** MOBIUS-1 scores 95.14% (1,019 of 1,071) on bench-v4, measured with Decision Bench's own harness through our public API, as submitted in <span className="launch-nowrap">[atlan-oss/decision-bench#110](https://github.com/atlan-oss/decision-bench/pull/110)</span>. The API serves the BF16 build, and three full runs gave identical answers.
+
+<ArticleFigure
+  src="/img/blog/mobius-1/decision-bench-rank-light.png"
+  darkSrc="/img/blog/mobius-1/decision-bench-rank-dark.png"
+  width={2176} height={1508}
+  alt="A bar chart of the top 10 of 62 runs on Decision Bench bench-v4 by accuracy, on an axis starting at 94%: MOBIUS-1 (30B) first at 95.14%, then Microsoft-Decision-1.1 at 94.96%, Amos 1 large and REAX 1.5 at 94.86%."
+>
+  Decision Bench bench-v4, the board as submitted on 24 Dec 2026 (<span className="launch-nowrap">[atlan-oss/decision-bench#110](https://github.com/atlan-oss/decision-bench/pull/110)</span>).
+</ArticleFigure>
+
+<ArticleFigure
+  src="/img/blog/mobius-1/decision-bench-pareto-light.png"
+  darkSrc="/img/blog/mobius-1/decision-bench-pareto-dark.png"
+  width={2176} height={1520}
+  alt="Accuracy against median latency for the runs above 92% on Decision Bench bench-v4, with the frontier: MOBIUS-1 at 95.14% and 208 ms sits in the top-left corner, ahead of Gemini Decision 2, Amos 1 large, REAX 1.5 and Microsoft-Decision-1.1."
+>
+  Accuracy against median latency, the board's runs above 92%.
 </ArticleFigure>
 
 ## What it can do
