@@ -57,6 +57,20 @@ Status: **measured on Ascend 910_9362 (199), CANN 9.1.0, torch_npu 2.10.0.post4*
   so the split's joins became strided copies at 32k; `npu_fla.causal_conv1d`
   marks `channels_last=True`, `_convolve_run` keeps such runs whole, and
   `branch_gated_delta` propagates the attribute to the convolution it passes.
+- **P4a — run the gated-delta chunk through the direct Ascend C composite op.**
+  `accel/npu_fla.py` prefers
+  `fla_npu.ops.ascendc.chunk_gated_delta_rule_fwd` when it is available and the
+  slot inputs are bf16 / K=128 / V in (128, 256) / GVA repeat 1-4 / matching
+  shapes: the q/k L2 normalize runs through `torch_npu.npu_rms_norm` with
+  gamma `128**-0.5` and eps `1e-6/128` (the wrapper's four-op torch
+  `F.normalize` chain becomes one fused op), the op takes head-major strided
+  views with `layout="BNSD"` and `chunk_size=64`, and `use_qk_l2norm_in_kernel`
+  is left false because the CANN 9.1.0 workspace check rejects the in-kernel
+  l2norm flag with `161002` on this SoC. `npu.py` accepts a direct-op-only
+  install, `_probe` exercises the direct path with the l2norm flag the callers
+  request, and any ineligible input or missing op keeps the wrapper/reference
+  path. `chunk_size=128` was measured and rejected: it moved the 60-request
+  label-diff noul/score leaves by up to 0.063 and flipped one score leaf.
 
 ## Why: measurements
 
@@ -74,6 +88,9 @@ Status: **measured on Ascend 910_9362 (199), CANN 9.1.0, torch_npu 2.10.0.post4*
 | P3b | NLC conv T=16,326, no activation | 4.138 ms | **0.823 ms** | **0.0** | 0.0 | 100% |
 | P3b | NLC conv T=16,326, silu | 4.664 ms | **1.127 ms** | 0.03125 | 0.000273 | 75.1% |
 | P3b | NLC conv T=41, silu | 0.404 ms | **0.082 ms** | 0.015625 | 0.000266 | 75.0% |
+| P4a | L2 normalize via `npu_rms_norm` vs `F.normalize` | old chain | fused op | 0.001953 | 0.0000983 | 74.3% |
+| P4a | direct BNSD c64 + rmsnorm vs old wrapper | 8.018 ms | **7.659 ms** | 0.000488 | 0.0000073 | 35.6% |
+| P4a | direct BNSD c128 (rejected) | 8.018 ms | 7.507 ms | 0.000488 | 0.0000074 | 35.4% |
 
 The P1 merged GEMM is not faster by itself (6.915 vs 6.710 ms), but packing
 the weights removes the `cat` the fused SwiGLU would otherwise need (cat +
@@ -99,6 +116,15 @@ vLLM-Ascend baseline (`ascend/results.json`, same card and requests, measured
 +58.4 / +149.4 ms. The comparison was not an alternating SR/Ascend round;
 earlier alternating tests showed same-arm drift <= 0.4–0.7%.
 
+P4a (direct GDN composite + fused L2 normalize) was measured in an alternating
+same-window A/B against P3c (2 rounds x 5 reps, HTTP P50): P3c mean
+1.0383 / 2.3025 / 5.6699 s -> P4a mean **1.0321 / 2.2688 / 5.6249 s**
+(−6.2 / −33.7 / −45.0 ms, −0.6% / −1.5% / −0.8%; rounds: −3.1/−9.2,
+−27.8/−39.6, −17.1/−72.8 ms). Against vLLM-Ascend the P4a ratios are
+**1.027x / 1.014x / 1.023x** (+27.3 / +32.1 / +125.7 ms). A standalone P4a
+run (1.0397 / 2.3084 / 5.6842 s) was discarded because of the same-day drift
+the alternating round controls.
+
 ### Profile deltas (16k in-process profile)
 
 - P2 -> P3a: `RepeatInterleaveV2` 12.2 -> 0 ms, `Transpose` 73.3 -> 53.2,
@@ -110,6 +136,14 @@ earlier alternating tests showed same-arm drift <= 0.4–0.7%.
   `ConcatD` 81.7 ms (24 x 46.38 + 26.63 + 23.65 ms transposes and
   22.43 + 20.51 ms concats); P3c removes the split and brings the 32k HTTP
   P50 from 2.4182 to 2.2951 s.
+- P4a (16k): ops total 983.5 -> 971.8 ms; the `LpNormV2` + `RealDiv` +
+  `ClipByValueV2` + `BroadcastTo` normalize chain (~17.7 ms) becomes 96
+  `RmsNorm` calls (7.7 ms) so total `RmsNorm` rises 19.8 -> 27.6 ms; the q/k
+  copies move inside `npu_rms_norm` (`aclnnContiguous_AsStrided` 8.55 ms) and
+  the v copy inside the composite op
+  (`aclnnChunkGatedDeltaRuleFwd_AsStrided` 8.28 ms), so `AsStrided` stays
+  21.2 ms and the net saving is the normalize chain (~9-10 ms per 16k state
+  pass). 32k ops 2200.5 -> 2182.0 ms; 64k ops 5481.6 -> 5465.9 ms.
 
 ## Numerics
 
@@ -126,6 +160,7 @@ earlier alternating tests showed same-arm drift <= 0.4–0.7%.
   | P3a | 0.000090 | 0.000295 | 0.000204 |
   | P3b | 0.002081 | 0.001207 | 0.002286 |
   | P3c | 0.002081 | 0.001207 | 0.002286 |
+  | P4a | 0.000956 | 0.000225 | 0.002243 |
 
 - 60-request label-diff corpus (`d3-mini`, `ld-p3c/`), exact reference arm vs
   the P3c approximate arm: **0 flips** on 480 choice leaves, 60 noul leaves
@@ -135,16 +170,26 @@ earlier alternating tests showed same-arm drift <= 0.4–0.7%.
   The exact arm is bit-identical (max diff 0.0) to the earlier `exact2.json`
   capture, so the exact path is unchanged. All diffs are under the NPU
   readiness gate's 0.02.
+- P4a label-diff (`ld-p3c/p4a.json`, `diff-p4a.json`): **0 flips** in both
+  rounds; max abs diff 0.013278 / 0.008395 / 0.01595 (round 1) and
+  0.016225 / 0.007877 / 0.01595 (round 2), round 1 vs round 2 0 flips with
+  0.005439 / 0.014306 / 0.005797. The rejected `chunk_size=128` variants gave
+  max abs diff up to 0.06285 / 0.044824 (noul/score) and one `domain-13`
+  difficulty score flip in one round (0.050492), which is why P4a keeps 64.
 
 ## Gating
 
 Every approximate slot stays off by default: `rms_norm_weighted`,
 `add_rms_norm` and `swiglu` register only on `ascend910_93` behind
-`NPU_FUSED_APPROXIMATE=1`; `chunk_gated_delta_rule` (and its GVA path) and
-`causal_conv1d` register only on the measured SoC behind
+`NPU_FUSED_APPROXIMATE=1`; `chunk_gated_delta_rule` (and its GVA/direct-op
+path) and `causal_conv1d` register only on the measured SoC behind
 `FLA_NPU_APPROXIMATE=1` and their self-tests; all require the family's
 `DtypePolicy.approximate_kernels` consent (`KernelSet.select`). Without them
-the reference kernels and the repeated q/k run unchanged.
+the reference kernels and the repeated q/k run unchanged. P4a's L2 normalize
+is part of the direct-op path inside the `chunk_gated_delta_rule` slot, so it
+inherits the same fla opt-in/consent gate; installs with only the wrapper,
+non-bf16 inputs, other head dims or shapes outside the op's guards keep the
+wrapper or reference path.
 
 ## Tests
 
@@ -153,19 +198,23 @@ and `tests/test_state_once.py` add cases for the fused wrappers, module
 binding and fallbacks, SwiGLU weight merging, GatedNorm gating, grouped
 heads (expanded for ungrouped rules, unexpanded for the fla wrapper, expanded
 in the reference fallback), the NLC convolution wrapper's layout/fallbacks
-and registration, and the channels-last whole-run path. On CPU in the
-vllm-ascend image: `test_npu_fla.py + test_state_once.py +
-test_npu_accelerator.py + test_npu_fused.py + test_rms_norm.py +
-test_npu_attention.py + test_packed_forwards.py` give **188 passed, 18
-skipped**; `black --check` / `ruff check` clean.
+and registration, the channels-last whole-run path, and the direct chunk op
+(loader, fused L2 normalize gamma/eps, head-major views, chunk 64, the
+l2norm-flag guard and wrapper fallback). On CPU in the vllm-ascend image:
+`test_npu_fla.py + test_state_once.py + test_npu_accelerator.py +
+test_npu_fused.py + test_rms_norm.py + test_npu_attention.py +
+test_packed_forwards.py` give **193 passed, 18 skipped**; `black --check` /
+`ruff check` clean.
 
 ## Reproduction
 
 Artifacts on 199 under `/home/j00987262/sr-npu/vector-fusion/`:
-`runtime-p0` ... `runtime-p3c` (runtime snapshots), `sr-p0` ... `sr-p3c`
-(`results.json` + serve/bench logs), `probe_p0.py`/`probe_p0b.py`/`probe_p1.py`/
-`probe_p2.py`/`probe_p3.py`/`probe_p3b.py` + `run_probe_*.sh`,
-`probs_p0.json` ... `probs_p3c.json`, `prof-p2.json`/`prof-p3a.json`/
-`prof-p3b.json`/`traces-prof-p3b32/`, `ld-p3c/{exact,approx,diff-p3c}.json`
-and `run_label_diff_p3c.sh`. The vLLM-Ascend baseline is
+`runtime-p0` ... `runtime-p3c` and `runtime-p4a` (runtime snapshots),
+`sr-p0` ... `sr-p3c`, `sr-ab-{p3c,p4a}-{1,2}` (`results.json` + serve/bench
+logs), `probe_p0.py`/`probe_p0b.py`/`probe_p1.py`/`probe_p2.py`/`probe_p3.py`/
+`probe_p3b.py`/`probe_p4*.py` + `run_probe_*.sh`, `probs_p0.json` ...
+`probs_p3c.json`/`probs_p4a.json`, `prof-p2.json`/`prof-p3a.json`/
+`prof-p3b.json`/`prof-p4a.json`/`traces-prof-p3b32/`,
+`ld-p3c/{exact,approx,diff-p3c,p4a,diff-p4a}.json` and
+`run_label_diff_p3c.sh`. The vLLM-Ascend baseline is
 `/home/j00987262/sr-npu/bench/framework-comparison/ascend/results.json`.
