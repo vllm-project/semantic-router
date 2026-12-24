@@ -103,6 +103,7 @@ wieght
 naem
 # Metric acronyms (not spelling errors)
 FPR
+fpr
 # go.sum hash fragment (perf/go.sum, not a spelling error)
 NCe
 # German possessive determiner in multilingual routing rules

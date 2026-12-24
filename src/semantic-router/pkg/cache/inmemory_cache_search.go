@@ -84,6 +84,7 @@ type cacheSearchResult struct {
 	seen                  bool
 	entriesChecked        int
 	expiredCount          int
+	ineligible            int
 	polarityRejected      bool
 	polarityRejectedEntry CacheEntry
 	polarityRejectedScore float32
@@ -144,6 +145,11 @@ func (c *InMemoryCache) scanHNSWCandidates(
 			result.expiredCount++
 		}
 		if !ok {
+			// A rejected entry below the threshold cannot have hidden a hit
+			// the rescan would find, so only count one that could.
+			if embeddingDotProduct(queryEmbedding, entry.Embedding) >= bounds.MinSimilarity {
+				result.ineligible++
+			}
 			continue
 		}
 		c.considerSearchCandidate(&result, queryTokens, bounds.MinSimilarity, entryIndex, entry, queryEmbedding)
@@ -240,9 +246,11 @@ func (c *InMemoryCache) runFindSimilarEmbeddingSearch(
 	if c.useHNSW && c.hnswIndex != nil {
 		c.refreshHNSWIfStaleDuringSearch()
 		result = c.scanHNSWCandidates(queryEmbedding, model, queryTokens, bounds, scopeNamespace, now)
-		if result.polarityRejected && len(result.hits) < max(bounds.TopK, 1) {
-			// HNSW is approximate; scan all entries before a polarity rejection
-			// hides a valid lower-ranked hit.
+		if (result.polarityRejected || result.ineligible > 0) && len(result.hits) < max(bounds.TopK, 1) {
+			// HNSW is approximate; scan all entries before a rejection the
+			// window absorbed (another model, scope or an expired entry, as well
+			// as polarity) hides a valid lower-ranked hit. # ponytail: a full
+			// scan only on a would-be miss, so a hit pays nothing.
 			result = c.scanLinearForSimilarity(queryEmbedding, model, queryTokens, bounds.MinSimilarity, scopeNamespace, now)
 		}
 	} else {
