@@ -34,9 +34,9 @@ ReMoM orchestrates multiple rounds of parallel model calls:
 
 ReMoM candidate-round subrequests are non-streaming so each later round receives
 complete outputs. When `global.integrations.looper.streaming.enabled` is `true`, an
-eligible OpenAI Chat Completions request streams the final synthesis call as it
-is generated. Requests that need a full-response transformation, including an
-`output_contract`, remain buffered deliberately.
+eligible OpenAI Chat Completions or Anthropic Messages request streams the final
+synthesis call as it is generated. Requests that need a full-response
+transformation, including an `output_contract`, remain buffered deliberately.
 
 The breadth schedule controls how many calls happen per round. For example `[32, 4]` means 32 calls in round 1, 4 in round 2, then 1 final synthesis call.
 
@@ -213,6 +213,9 @@ and reason `router_extension_unsupported_protocol` or
 `router_extension_size_limit`. The warning also accompanies immediate Looper
 responses. Required answer content remains subject to the normal protocol
 limits; an answer that cannot fit is rejected.
+
+A final stage the Router streams natively to a Messages client omits the trace
+without a warning. Router Replay keeps it with the captured response body.
 
 Provider fields do not acquire router provenance by using the same name. The
 router validates provider content separately from its internal trace data.
