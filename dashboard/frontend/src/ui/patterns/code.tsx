@@ -1,16 +1,19 @@
 import * as React from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Check, Copy } from 'lucide-react'
+import { copyTextWithFeedback } from '../lib/clipboard'
 import { cn } from '../lib/cn'
 import { Tooltip } from '../components/overlays'
 
 export function useCopy(timeout = 1600) {
   const [copied, setCopied] = React.useState(false)
   const copy = React.useCallback(
-    (text: string) => {
-      void navigator.clipboard?.writeText(text).catch(() => undefined)
+    async (text: string, feedback?: { success: string; description?: string }) => {
+      const succeeded = await copyTextWithFeedback(text, feedback?.success, feedback?.description)
+      if (!succeeded) return false
       setCopied(true)
       window.setTimeout(() => setCopied(false), timeout)
+      return true
     },
     [timeout],
   )
@@ -33,13 +36,13 @@ export function CopyButton({
         type="button"
         onClick={(event) => {
           event.stopPropagation()
-          copy(value)
+          void copy(value)
         }}
         className={cn(
           'grid size-7 shrink-0 place-items-center rounded-md text-subtle-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 focus-visible:outline-none',
           className,
         )}
-        aria-label={label}
+        aria-label={copied ? `${label} copied` : label}
       >
         <AnimatePresence mode="wait" initial={false}>
           <motion.span

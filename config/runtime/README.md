@@ -10,6 +10,6 @@ not reusable routing-schema fragments and they are not deployment manifests.
 - `tools/`: local tools database examples
 - `vector-store/`: vector store backend configuration references
 
-Start with `config/config.yaml` or `config/recipes/` for a complete router
+Start with `config/config.yaml` or a routing recipe in `recipes/` for a complete router
 configuration, then reference or copy only the runtime backend example needed
 by that configuration.

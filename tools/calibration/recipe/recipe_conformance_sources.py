@@ -8,8 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generic, Protocol, TypeVar
 
-BUILT_IN_LATEST_SUBDIR = Path("built-in") / "latest"
-CI_SHARDS_PER_SOURCE = 3
+# Where make recipes-bundles composes the recipes tree's routing recipes, under
+# the repository root, and where their reports go.
+RECIPE_BUNDLES_SUBDIR = Path(".agent-harness") / "recipes" / "bundles"
+RECIPES_REPORT_SUBDIR = Path("recipes")
+# One live CPU job per recipe: a routing recipe's probes take about 40 minutes on a
+# 4-vCPU hosted runner, so two recipes would not fit one 90-minute job.
+CI_SHARDS_PER_SOURCE: int | None = None
 MAX_PROBE_SHARDS = 16
 # A routing question reads at most its model's first 16,384 tokens, so a longer
 # text costs about as much as one of this size.
@@ -47,39 +52,30 @@ class RecipeSourceInventory(Generic[RecipeType]):
     recipes: tuple[RecipeType, ...]
 
 
-def discover_recipe_sources(root: Path) -> list[RecipeSource]:
-    """Return live conformance sources without including release snapshots."""
+def discover_recipe_sources(bundles: Path) -> list[RecipeSource]:
+    """Return the live conformance sources: the recipes tree's routing recipes,
+    composed into bundles (make recipes-bundles)."""
 
-    sources = [
+    return [
         RecipeSource(
-            name="standalone",
-            recipes_root=root,
-            report_subdir=Path("."),
+            name="recipes",
+            recipes_root=bundles,
+            report_subdir=RECIPES_REPORT_SUBDIR,
             validate_readme=True,
         )
     ]
-    built_in_latest = root / BUILT_IN_LATEST_SUBDIR
-    if built_in_latest.is_dir():
-        sources.append(
-            RecipeSource(
-                name="built-in-latest",
-                recipes_root=built_in_latest,
-                report_subdir=BUILT_IN_LATEST_SUBDIR,
-                validate_readme=False,
-            )
-        )
-    return sources
 
 
 def discover_source_inventories(
-    root: Path, discover_inventory: Callable[[Path], list[RecipeType]]
+    bundles: Path,
+    discover_inventory: Callable[[Path], list[RecipeType]],
 ) -> list[RecipeSourceInventory[RecipeType]]:
     return [
         RecipeSourceInventory(
             source=source,
             recipes=tuple(discover_inventory(source.recipes_root)),
         )
-        for source in discover_recipe_sources(root)
+        for source in discover_recipe_sources(bundles)
     ]
 
 

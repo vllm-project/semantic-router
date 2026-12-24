@@ -116,6 +116,8 @@ providers:
 
 提供方模型的 `reliability` 块控制 Router 如何与该模型的后端通信：负载均衡、超时、重试、熔断、异常剔除和主动健康检查。每个字段都是可选的，省略的字段保持下表所示的默认值。
 
+CLI 和 Router 都允许在时长开头加一个 `+`。例如，`connect_timeout: "+3s"` 和 `connect_timeout: 3s` 都将连接超时设为 3 秒。
+
 ```yaml
 providers:
   models:

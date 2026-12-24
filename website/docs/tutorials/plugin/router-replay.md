@@ -1,3 +1,8 @@
+---
+title: Router Replay
+description: "Use Router Replay to inspect requests in the Dashboard's Requests page: the selected route, model, token usage, response, and tool trajectory."
+---
+
 # Router Replay
 
 ## Overview
@@ -866,9 +871,15 @@ Each record's `route_diagnostics` explains the route:
 | `signal_deployments` | For each answered request-stage custom System One signal with [deployment failover](../../system-one/reference/configuration#decision-deployment-fallbacks), maps `systemone:<rule>` to the deployment that answered. |
 | `stage_timings` | The stages the request went through, each with its `start_ms`, in milliseconds from the record's `timestamp`, and its `duration_ms`: `memory_load`, `signals`, `decision`, `session_policy`, `selection`, `upstream` and `memory_update`. A stage the request did not go through is absent. |
 | `skipped_questions` | The recipe's request-stage System One questions (`systemone` rules) the request did not ask, by rule, with why: `not_needed` when no decision and not the session policy reads the rule, `tool_turn` when a tool turn held its decision and asked none, or `no_input` when the rule had nothing to read. |
+| `upstream_error` | The upstream error reply the request got, the routed model's when a fallback followed, without its text: `status`, `content_type`, `bytes`, the backend's `wire_format`, the `model`, whether the Router `decoded` it as that format's error, the error's `type`, `code` and `param` where the reply names them, and its `message` cut to 160 characters with what it quotes replaced by `…`. A reply the Router could not decode keeps its top-level JSON `keys` instead of its text. |
 
 - `prepared_dispatch` is derived from content, so responses without
   `replay.detail` omit it.
+- `upstream_error` never holds the reply's body, which may repeat the prompt.
+  It reads the error from a provider's own shape, a gateway's envelope around
+  the provider's reply, or a provider's error a gateway quotes in its message.
+  The same fields go to the Router's log as the `upstream_error_reply` event.
+  Restricted views keep its status, type and code and clear its `message`.
 - The record's `timestamp` is taken when it is written, after routing, so the
   routing stages start at negative offsets. `upstream` and `memory_update`
   are added when the request ends.
@@ -879,8 +890,8 @@ Each record's `route_diagnostics` explains the route:
   - `memory_load` and `memory_update` appear for sessions the session policy
     keeps a routing memory for. Their `outcome` says how the memory was read
     (`hit`, `miss` or `error`) and written back after the response (`stored`,
-    `newer_kept` when another Router had stored a later instruction's memory,
-    or `error`).
+    `newer_kept` when another Router had stored a later memory, of a later
+    instruction or a later response to the same one, or `error`).
   - `session_policy` runs inside `selection` for a decision in apply mode,
     and after it in observe mode.
   - The times come from the monotonic clock, to the microsecond.
@@ -971,7 +982,7 @@ routing, authorization or masking. The default record keeps each review's
 status, verdict, risk, tool and sessions; the action's summary, directory and
 arguments and the rationale need `prompt_capture: raw` with body capture on,
 on the recipe that answers reviews; see
-[Approve for me reviews](../../installation/agent-harness#approve-for-me-reviews).
+[Approve for me reviews](../../installation/agent-harness-features#approve-for-me-reviews).
 
 | Field | Holds |
 | --- | --- |
@@ -1069,7 +1080,7 @@ not send, is filed under its `session-id`. Each record keeps its agent in
 
 | Field | Holds |
 | --- | --- |
-| `harness` | `claude_code` or `codex` when the request carries their identity headers, `opencode`, `antigravity`, `deepseek_harness` or `cursor` when its User-Agent names OpenCode, Antigravity, DeepSeek Harness or Cursor, `openclaw` when its system prompt opens with OpenClaw's `<!-- openclaw:` comment, or for OpenClaw's compaction, a call without tools whose system prompt opens with `You are a context summarization assistant.`, sent with `User-Agent: OpenAI/JS` and a `prompt_cache_key`. |
+| `harness` | `claude_code` or `codex` when the request carries their identity headers, `opencode`, `antigravity`, `copilot_cli`, `deepseek_harness` or `cursor` when its User-Agent names OpenCode, Antigravity, Copilot CLI, DeepSeek Harness or Cursor, `openclaw` when its system prompt opens with OpenClaw's `<!-- openclaw:` comment, or for OpenClaw's compaction, a call without tools whose system prompt opens with `You are a context summarization assistant.`, sent with `User-Agent: OpenAI/JS` and a `prompt_cache_key`. |
 | `id` | The short SHA-256 hash of the agent id, empty for the main agent. |
 | `parent_id` | The hash of the agent that spawned it, empty when the main agent did. |
 | `kind` | The subagent kind the harness sends: Codex's `x-openai-subagent`, such as `collab_spawn` or `review`, or Claude Code's `x-claude-code-agent-type`, such as `Explore`. Kept unless `capture_tool_names: false`. |
@@ -1100,7 +1111,7 @@ recipes: the same summary in `run` and every call in time order in `calls`.
 | `harness`, `models`, `duration_ms` | The harness, the calls each model answered, and the time from the first call's start to the last one's end. A Looper call counts its hops, which answered it; a call refused or failed before any usage came back counts none; a fallback counts the candidate that answered. |
 | `agents` | Each agent: its `label` (`main`, then `subagent 1`, `subagent 2` by first call), the `parent` agent's label, `kind`, `type`, `id`, `calls`, first and last call, `spawned_after_record_id` (the parent's last call before this agent's first), `task` (the summary of the parent's spawn tool call, Claude Code's `Agent` or Codex's `spawn_agent`, matched to its subagents in the order both happened), `returned_to_record_id` (the parent's first call after this agent's last one, which took its result) with `return_status` (`succeeded`, or `failed` when its last call or its spawn tool's result failed), `offered_tools` (the tools its first turn offered the model, by name, an MCP tool with its server), `models` (the models of its turns, its side requests left out) and `cost`. |
 | `outcome` | `status` from the main agent's last call: `answered` when it gave a final answer, `failed`, `aborted`, `in_progress`, or `unknown` when it asked for a tool and no call followed, or its record says neither. A call gave a final answer when its tool trace ends with one, or, where Replay kept no tool trace, when the stop reason its `primary_response` outcome records is `end_turn`, `stop_sequence` or `max_tokens` rather than `tool_call`. With it `final_answer_record_id`, the tool results the calls carried and how many failed, each counted once on the call that first carried it, and `reported`, the outcomes posted to `/api/v1/observability/outcomes` for the run's calls. |
-| `cost` | Spend per currency as the aggregate's `total_spend` adds it, the Router's own calls apart, with the calls missing a price counted, never as free, and the tokens. A call the Router refused, or that ended with a `4xx`, before any model answered, and a call no provider answered, whose upstream connection failed, was reset or timed out before any response, cost nothing and are not counted as missing a price, nor is a call the Router made itself that no deployment answered (see `router_calls` in the [Router API](../../api/router.md)). |
+| `cost` | Spend per currency as the aggregate's `total_spend` adds it, the Router's own calls apart, with the calls missing a price counted, never as free, and the tokens. A call the Router refused, or that ended with a `4xx`, before any model answered, and a call no provider answered, whose upstream connection failed, was reset or timed out before any response, cost nothing and are not counted as missing a price, nor is a call the Router made itself that no deployment answered (see `router_calls` in the [Router API](../../api/router)). |
 | `events` | Calls per marker: `switch` (another model than the agent's previous call to the same entrypoint; a side request neither switches nor is switched from), `escalation` (an `escalate` Looper answered by a later model than its first), `guard` (jailbreak, PII or hallucination detected), `block` (the Router refused the call itself: a guard, with an error status or with a guard decision's fast response, a `fast_response` block, a response guard, also in a stream it had begun, a rate limit or a spend budget), `fallback` (a cross-model fallback tried another candidate), `failure` (any other failed call or error status; a failed side request, such as Claude Code's quota probe, keeps the marker on its call but is not counted, since it fails no turn), `tool_failure` (a call that sent a failed tool result: a result counts on the call that first carried it, as `tool_results` and `tool_failures` do, and not on a later call, side request or Looper hop that carries it again in its history), `subagent_start` (a subagent's first call), `compaction` (request class `compaction`), `housekeeping` (request class `auxiliary`, or a session title), `tool_loop` (the call carried tool results, counted as `tool_results` is), `image` (its newest turn holds an image). |
 | `calls` | Each call's `agent` label, `decision`, matched `signals` as `type:name`, `entrypoint`, `model` (after a fallback, the candidate that answered), `previous_model` on a switch, `effort`, `selection_method`, `session_action`, `reason` (protection's reason, and the Looper algorithm with its final attempt's reason), `request_class`, `agent_type`, `image_count`, lifecycle and status, tokens, `cost` with `pricing_source` (`configured`, or `catalog_list_price` for the catalog's list price estimate), `router_calls`, `looper_attempts`, `tool_results`, `tool_failures`, `final_answer`, `outcomes`, `markers`, `tool_calls`, `offered_tools_added` and `offered_tools_removed` (the tools this turn offered beyond, or no longer offered after, the agent's previous turn, as when Claude Code's ToolSearch loads deferred tools), and the Looper `hops` it made. `tool_calls` lists the tool calls of the call's turn, from its response or else from the agent's next request when that request continues the same user turn, each tool call under one call only, each with `name`, `id`, a short `summary` (a command, a file name, a subagent's type and description), its `arguments` on one bounded line, `status`, `succeeded` or `failed`, once the agent's next request carried the result, and its timing: see [Tool timing](#tool-timing). |
 
@@ -1226,7 +1237,7 @@ no later request carried has no `returned_at`.
 
 The vSR plugins for Claude Code and Codex report each tool call as the
 harness ran it to `POST /api/v1/observability/tool-events`
-([Tool timing in the run view](../../installation/agent-harness#tool-timing-in-the-run-view)).
+([Tool timing in the run view](../../installation/agent-harness-features#tool-timing-in-the-run-view)).
 A report joins the call of the same tool call id (Claude Code's `tool_use`
 id, Codex's `call_id`) in the run's session and sets `timing_source: plugin`
 with the plugin's times: `started_at` and `ended_at`, when the tool started

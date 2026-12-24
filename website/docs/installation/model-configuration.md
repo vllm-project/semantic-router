@@ -177,6 +177,9 @@ that model's backends: load balancing, timeouts, retries, circuit breaking,
 outlier ejection, and active health checks. Every field is optional, and a
 field you leave out keeps the default shown below.
 
+The CLI and Router accept an optional leading `+` on a duration. For example,
+`connect_timeout: "+3s"` and `connect_timeout: 3s` set the same timeout.
+
 ```yaml
 providers:
   models:
@@ -337,6 +340,37 @@ Envoy cannot apply an idle timeout, a first-byte timeout, a back-off, or a
 `first_byte_timeout`, `retry_back_off_base`, `retry_back_off_max`, or
 `retry_after_max` fails validation unless the Router serves with
 `--gateway standalone`.
+
+## Cache prompts on Anthropic Messages models
+
+Anthropic caches a prompt only up to the breakpoints a request marks with
+`cache_control`. Claude Code marks its own, but a Chat Completions or
+Responses client marks none, so every turn of its conversation is billed as
+new input. Turn on `prompt_cache.automatic` for a model the Router reaches over
+Anthropic Messages, and the Router marks such requests itself:
+
+```yaml
+providers:
+  models:
+    - name: claude-sonnet
+      api_format: messages
+      prompt_cache:
+        automatic: true
+        ttl: 5m   # optional: 5m (the default) or 1h
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `providers.models[].prompt_cache.automatic` | `false` | Add breakpoints to each request for this model that carries no `cache_control` of the client's: the end of the tools and system prompt, the end of the conversation, and the end of the previous user turn. |
+| `providers.models[].prompt_cache.ttl` | `5m` | How long the provider keeps what the breakpoints mark: `5m` or `1h`. |
+
+The switch belongs to the model, so it applies whichever route chose the
+model, and on a fallback to it. A request whose client placed a breakpoint
+anywhere keeps its own and gets none. A model reached over another API gets
+none either, and the Router warns with `prompt_cache_not_messages` when it
+loads that configuration. See [Prompt Cache](../tutorials/plugin/prompt-cache.md#a-models-automatic-breakpoints)
+for where the breakpoints go and how they relate to a route's `prompt_cache`
+plugin.
 
 ## Check prompts against the context window
 
@@ -669,6 +703,51 @@ standalone mode:
   `total_timeout`, so make `total_timeout` longer than the `per_try_timeout`.
 - A decision's own `per_try_timeout` bounds every candidate it tries, so a
   slower candidate fails the same way.
+
+### Answer a provider's refusal
+
+A provider can answer with a refusal: Anthropic ends such a reply with
+`stop_reason: refusal`, OpenAI with `finish_reason: content_filter` or a
+refusal in place of the answer. The reply is a success, so the fallback
+above does not act on it. `on_refusal` on a recipe, or on a decision in its
+place, says what to do:
+
+```yaml
+recipes:
+  - name: default
+    on_refusal: switch_vendor   # pass, the default, hands the refusal to the client
+    decisions:
+      - name: plan
+        modelRefs:
+          - model: claude-opus
+          - model: gpt-strong
+```
+
+- **Before the client receives any of it,** a refusal is asked once of the
+  decision's candidate from another vendor, nearest in rung to the model
+  that refused, and the client gets that answer: a buffered reply, and in
+  standalone mode a stream that ends refused before its answer starts. The
+  request's history goes to that model as to any other, so thinking another
+  vendor's model signed is projected as for a fallback.
+- **After a stream's answer has started,** the client already holds part of
+  it. Under protection's key, the instruction's next turn, such as the
+  continuation Claude Code sends once, goes to the held decision's candidate
+  from another vendor, and holds it for the rest of the instruction; the
+  next instruction starts again from the model the session was held on.
+  Claude Code's continuation note is a turn its harness wrote, so it is
+  held rather than decided.
+- **Recorded either way:** `x-vsr-finish-reason` is `refusal` when the
+  client's answer is the refusal and `refusal_retried` when another vendor
+  answered, where the Router knows it before the response starts; Router
+  Replay's terminal reason is `provider_refusal` when the client got the
+  refusal, a retry's refused call is in the fallback audit, and
+  `llm_provider_refusals_total{model, outcome}` counts each refusal by what
+  the Router did: `retried`, `retry_failed`, `no_other_vendor`, `passed` or
+  `next_turn`.
+
+A model's vendor is its card's publisher, else the backend its requests
+reach. Behind Envoy a stream's refusal is recorded and, after its answer
+started, switches the next turn, but is not asked again.
 
 ### Carry client headers on a fallback attempt
 

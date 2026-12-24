@@ -1,3 +1,8 @@
+---
+title: Turn Relation Signal
+description: turn_relation asks the decision model how the current user turn relates to the conversation before it.
+---
+
 # Turn Relation Signal
 
 ## Overview
