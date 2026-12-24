@@ -846,6 +846,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		ctx.observeProjection(record)
 	}
 
+	r.noteSentPrompt(ctx, dispatch, requestBody)
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
 		engine: engine, projectedRequest: projected,

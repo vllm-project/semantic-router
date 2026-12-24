@@ -48,6 +48,9 @@ config:
           - {name: pi-housekeeping, harness: pi, request_classes: [compaction, auxiliary]}
           - {name: pi-subagent, harness: pi, role: subagent}
           - {name: pi-call, harness: pi}
+          - {name: copilot_cli-housekeeping, harness: copilot_cli, request_classes: [compaction, auxiliary]}
+          - {name: copilot_cli-subagent, harness: copilot_cli, role: subagent}
+          - {name: copilot_cli-call, harness: copilot_cli}
       decisions:
         - {name: claude_code-housekeeping, priority: 300, rules: {type: agent, name: claude_code-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
         - {name: claude_code-subagent, priority: 200, rules: {type: agent, name: claude_code-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
@@ -70,6 +73,9 @@ config:
         - {name: pi-housekeeping, priority: 300, rules: {type: agent, name: pi-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
         - {name: pi-subagent, priority: 200, rules: {type: agent, name: pi-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
         - {name: pi-call, priority: 100, rules: {type: agent, name: pi-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: copilot_cli-housekeeping, priority: 300, rules: {type: agent, name: copilot_cli-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: copilot_cli-subagent, priority: 200, rules: {type: agent, name: copilot_cli-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: copilot_cli-call, priority: 100, rules: {type: agent, name: copilot_cli-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
         - {name: other-client, priority: 1, rules: {operator: AND, conditions: []}, modelRefs: [{model: openai/gpt-oss-20b}]}
   global:
     # Codex CLI speaks the Responses API, which the Router serves only with it on.

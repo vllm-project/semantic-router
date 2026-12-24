@@ -67,7 +67,7 @@ var agentHarnessEndpoints = []string{"/v1/chat/completions", "/v1/messages", "/v
 
 func init() {
 	pkgtestcases.Register("agent-harness-recordings", pkgtestcases.TestCase{
-		Description: "Sessions recorded from official installs of Claude Code, Codex CLI, OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi are routed by harness, subagent and housekeeping class, name each turn's kind, and hold their tool turns, the turns their harness wrote and the first request after a compaction on the instruction's step",
+		Description: "Sessions recorded from official installs of Claude Code, Codex CLI, OpenCode, OpenClaw, Antigravity, DeepSeek Harness, Pi and Copilot CLI are routed by harness, subagent and housekeeping class, name each turn's kind, and hold their tool turns, the turns their harness wrote and the first request after a compaction on the instruction's step",
 		Tags:        []string{"agents", "session", "learning", "harness", "functional"},
 		Fn:          testAgentHarnessRecordings,
 	})

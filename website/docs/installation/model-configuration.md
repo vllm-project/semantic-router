@@ -363,6 +363,9 @@ providers:
 | --- | --- | --- |
 | `providers.models[].prompt_cache.automatic` | `false` | Add breakpoints to each request for this model that carries no `cache_control` of the client's: the end of the tools and system prompt, the end of the conversation, and the end of the previous user turn. |
 | `providers.models[].prompt_cache.ttl` | `5m` | How long the provider keeps what the breakpoints mark: `5m` or `1h`. |
+| `providers.models[].prompt_cache.keep_warm.enabled` | `false` | Read a prompt again while the client runs the tools its answer asked for, shortly before the provider would drop it. |
+| `providers.models[].prompt_cache.keep_warm.max_reads` | `4` | How many times a prompt is read again after one answer, at most 12. Four cover a tool that runs for 23 minutes. |
+| `providers.models[].prompt_cache.keep_warm.min_prompt_tokens` | `20000` | The smallest cached prompt worth reading again. |
 
 The switch belongs to the model, so it applies whichever route chose the
 model, and on a fallback to it. A request whose client placed a breakpoint
@@ -371,6 +374,11 @@ none either, and the Router warns with `prompt_cache_not_messages` when it
 loads that configuration. See [Prompt Cache](../tutorials/plugin/prompt-cache.md#a-models-automatic-breakpoints)
 for where the breakpoints go and how they relate to a route's `prompt_cache`
 plugin.
+
+The provider keeps a prompt for five minutes from its last read. An agent whose
+build or test suite runs longer pays to write its whole conversation again with
+the tool's result. `keep_warm` avoids that for a small part of the price; see
+[Keep a prompt cached while tools run](../tutorials/plugin/prompt-cache.md#keep-a-prompt-cached-while-tools-run).
 
 ## Check prompts against the context window
 
@@ -678,6 +686,9 @@ recipes:
   standalone mode a stream that ends refused before its answer starts. The
   request's history goes to that model as to any other, so thinking another
   vendor's model signed is projected as for a fallback.
+- **An answer starts with its reasoning.** Until then the client receives
+  nothing, so the Router waits no longer than the model's first thinking block
+  or reasoning item, even one whose text the provider leaves out.
 - **After a stream's answer has started,** the client already holds part of
   it. Under protection's key, the instruction's next turn, such as the
   continuation Claude Code sends once, goes to the held decision's candidate

@@ -514,6 +514,10 @@ type RequestContext struct {
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
+	// sentPrompt is the request as the provider of a model that keeps its
+	// prompts warm was last sent it, until the answer settles.
+	sentPrompt *sentPrompt
+
 	// contentHold is what a stream sends its client before the model's first
 	// answer; nil until the stream's first part.
 	contentHold *contentHold
