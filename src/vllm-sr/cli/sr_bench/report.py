@@ -158,7 +158,11 @@ def continuity(
         if len(requests) < MIN_CONTINUITY_REQUESTS:
             continue
         # One request with several inference calls hides its own model sequence.
-        if any((c.get("inference_call_count") or 0) > 1 for c in requests):
+        # An incomplete trace has no count, but its listed calls are a lower bound.
+        if any(
+            (c.get("inference_call_count") or len(c.get("model_usage") or ())) > 1
+            for c in requests
+        ):
             multi_inference += 1
             continue
         known_requests = []
@@ -264,7 +268,7 @@ def fault_summary(
     total=None,
     *,
     planned_case_ids=None,
-    binary_accuracy: bool = True,
+    binary_grades: bool = True,
 ):
     """Separate faulted and unfaulted tasks, reporting Router decisions, models, and outcomes."""
     execution_calls: dict[tuple[Any, str], list[dict]] = {}
@@ -383,10 +387,10 @@ def fault_summary(
             "total": faulted_total,
             "completed": faulted_completed,
             "failed": faulted_total - faulted_completed,
-            "correct": faulted_correct if binary_accuracy else None,
+            "correct": faulted_correct if binary_grades else None,
             "accuracy": (
                 faulted_correct / faulted_total
-                if binary_accuracy and faulted_total
+                if binary_grades and faulted_total
                 else None
             ),
             "tasks": faulted_task_records,
@@ -395,10 +399,10 @@ def fault_summary(
             "total": unfaulted_total,
             "completed": len(unfaulted_completed),
             "failed": unfaulted_total - len(unfaulted_completed),
-            "correct": unfaulted_correct if binary_accuracy else None,
+            "correct": unfaulted_correct if binary_grades else None,
             "accuracy": (
                 unfaulted_correct / unfaulted_total
-                if binary_accuracy and unfaulted_total
+                if binary_grades and unfaulted_total
                 else None
             ),
             "case_ids": unfaulted_case_ids,
@@ -415,8 +419,11 @@ def metric(
     planned_case_ids: Collection[str] | None = None,
     session_mode: str = STATELESS,
     result_kinds: dict[str, ResultKind] | None = None,
+    preview: bool = False,
     mode: str = "live",
 ) -> dict[str, Any]:
+    if preview:
+        mode = "preview"
     result_kinds = {} if mode == "preview" else result_kinds or {}
     non_binary = any(kind != BINARY_RESULT for kind in result_kinds.values())
     completed = [r for r in results if r["status"] == "completed"]
@@ -521,7 +528,7 @@ def metric(
             subject,
             total,
             planned_case_ids=planned_case_ids,
-            binary_accuracy=mode == "live" and not non_binary,
+            binary_grades=mode == "live" and not non_binary,
         ),
         "queue_wait_p50_s": percentile(
             [r["queue_wait_s"] for r in results if r.get("queue_wait_s") is not None],
@@ -1304,7 +1311,7 @@ def make_report(store, run_id):
             results,
             [c for c in calls if c["role"] == "subject"],
             len(cells),
-            binary_accuracy=manifest["mode"] == "live"
+            binary_grades=manifest["mode"] == "live"
             and all(
                 m.get("result_kind", BINARY_RESULT) == BINARY_RESULT for m in metrics
             ),

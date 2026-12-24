@@ -18,13 +18,34 @@ UNKNOWN_RECEIPT: dict[str, object] = {
     "complete": False,
     "calls": [],
 }
+PARTIAL_RECEIPT: dict[str, object] = {
+    "version": 1,
+    "complete": False,
+    "calls": [
+        {
+            "model": "model",
+            "role": "subject",
+            "stage": "generation",
+            "status": "succeeded",
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 3,
+                "total_tokens": 13,
+                "cached_input_tokens": 0,
+                "cache_write_tokens": 0,
+            },
+        }
+    ],
+}
 
 
 class UnknownUsageTarget(Target):
+    receipt: dict[str, object] = UNKNOWN_RECEIPT
+
     def end_headers(self) -> None:
         self.send_header(
             keyword=TRACE_HEADER,
-            value=usage_trace(UNKNOWN_RECEIPT) + ", inference_calls=1",
+            value=usage_trace(self.receipt) + ", inference_calls=1",
         )
         self.send_header("x-vsr-selected-model", "model")
         super().end_headers()
@@ -54,6 +75,20 @@ def test_incomplete_empty_receipt_is_unknown_and_never_a_direct_call() -> None:
     }
 
 
+def test_incomplete_receipt_keeps_listed_calls_without_a_count() -> None:
+    result = mom_usage(
+        response_headers={TRACE_HEADER: usage_trace(PARTIAL_RECEIPT)},
+        response_usage=None,
+        prices={
+            "model": {"input": 1, "cached_input": 1, "cache_write": 1, "output": 1}
+        },
+    )
+    assert [call["model"] for call in result["model_usage"]] == ["model"]
+    assert result["usage"] is result["cost_usd"] is None
+    assert result["inference_call_count"] is None
+    assert result["usage_complete"] is False
+
+
 @pytest.mark.parametrize(
     "receipt",
     [
@@ -80,6 +115,9 @@ def test_unknown_receipt_does_not_admit_invalid_contracts(receipt: object) -> No
 
 
 @pytest.mark.parametrize(
+    "receipt", [UNKNOWN_RECEIPT, PARTIAL_RECEIPT], ids=["no-calls", "partial-calls"]
+)
+@pytest.mark.parametrize(
     ("policy", "bound", "status"),
     [
         ("capability_only", None, "completed"),
@@ -90,11 +128,14 @@ def test_unknown_receipt_does_not_admit_invalid_contracts(receipt: object) -> No
 def test_unknown_accounting_respects_frozen_bounds(
     tmp_path: Path,
     target: ThreadingHTTPServer,
+    receipt: dict[str, object],
     policy: str,
     bound: int | None,
     status: str,
 ) -> None:
-    target.RequestHandlerClass = UnknownUsageTarget
+    target.RequestHandlerClass = type(
+        "ReceiptTarget", (UnknownUsageTarget,), {"receipt": receipt}
+    )
     target.ack = "a" * 64
     document = manifest(target)
     document["cost_policy"] = policy
@@ -116,7 +157,7 @@ def test_unknown_accounting_respects_frozen_bounds(
     assert "x-sr-bench-expected-config-hash" not in headers
     assert "x-sr-bench-max-inference-calls" not in headers
     call = store.calls(run["id"])[0]
-    assert call["model_usage"] == []
+    assert len(call["model_usage"]) == len(receipt["calls"])
     assert call["usage"] is call["cost_usd"] is call["inference_call_count"] is None
     if status == "completed":
         assert store.results(run["id"])[0]["correct"] is True

@@ -14,6 +14,8 @@ from .branch import Branches, StaticBranches
 from .clap import ClapAudioBackbone
 from .forest import ForestShape
 from .modernbert import Layout, ModernBertBackbone
+from .muse_glimmer import MuseGlimmerBackbone
+from .muse_glimmer_vision import MuseGlimmerVisionBackbone
 from .qwen3 import Qwen3Backbone
 from .qwen3_5 import Qwen3_5Backbone
 from .qwen3_5_vision import Qwen3_5VisionBackbone
@@ -27,6 +29,8 @@ ARCHITECTURES: dict[str, type[nn.Module]] = {
     BertBackbone.model_type: BertBackbone,
     ClapAudioBackbone.model_type: ClapAudioBackbone,
     ModernBertBackbone.model_type: ModernBertBackbone,
+    MuseGlimmerBackbone.model_type: MuseGlimmerBackbone,
+    MuseGlimmerVisionBackbone.model_type: MuseGlimmerVisionBackbone,
     Qwen3Backbone.model_type: Qwen3Backbone,
     Qwen3_5Backbone.model_type: Qwen3_5Backbone,
     Qwen3_5VisionBackbone.model_type: Qwen3_5VisionBackbone,

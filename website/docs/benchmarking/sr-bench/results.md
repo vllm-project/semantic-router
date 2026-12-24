@@ -23,12 +23,13 @@ Every report shows:
 Missing metrics stay null. Failed and partial runs stay visible, and don't
 qualify as completed evaluations.
 
-An explicitly incomplete `model_usage` receipt with no call entries in
-`x-vsr-trace` means that accounting is unknown, not that no inference occurred.
-Usage, cost and inference count remain null, even if the trace also declares
-`inference_calls=1`. Capability-only runs can still grade a complete answer;
-priced calls and explicit inference bounds fail when the required evidence is
-unknown.
+An explicitly incomplete `model_usage` receipt in `x-vsr-trace` means that
+accounting is unknown. Usage, cost and inference count remain null, and any
+listed calls are kept only as a partial trace. An incomplete receipt without
+call entries doesn't mean that no inference occurred, even if the trace also
+declares `inference_calls=1`. Capability-only runs can still grade a complete
+answer; priced calls and explicit inference bounds fail when the required
+evidence is unknown.
 
 ### Reconcile usage after a live run
 
@@ -285,11 +286,11 @@ the exact declarations and digest that were reviewed.
 
 Cache and mixed cohorts have no combined quality, Wilson interval or published
 sr-bench score. Their `fault_summary` counts faulted and unfaulted tasks, but
-leaves each group's `correct` and `accuracy` null. The Dashboard shows binary
-accuracy as **Not applicable** for these cohorts, weighted rubrics and token
-coverage, independently of execution status. Observed cases do not become
-scored cases. Binary-only
-comparison, replay, regrade and training export reject
+leaves each group's `correct` and `accuracy` null. The Dashboard shows
+**Not applicable** for cache-only quality. Mixed cohorts have no combined
+accuracy; graded rubric and token-coverage benchmarks retain their own scores.
+Observed cases do not become scored cases. Binary-only comparison, replay,
+regrade and training export reject
 them. Latency, URL differences and a stable session ID do not prove cache reuse,
 model equivalence or savings. Local HTTP fixtures establish observation behavior;
 real runtime/model qualification, downstream compatibility and owner review still
@@ -371,8 +372,11 @@ The separate `continuity` block retains request-level model and decision changes
 These cohorts have no binary accuracy, Wilson interval, macro accuracy or
 published sr-bench score. Mixed runs expose each benchmark separately and have no
 combined quality score. Binary-only compare, replay, regrade and training export
-reject this result kind until those protocols are defined for it. Read the report
-JSON for these metrics; this slice does not add Dashboard charts.
+reject this result kind until those protocols are defined for it. The Dashboard
+shows the mean task credit for a fully graded cohort and marks binary accuracy as
+unavailable; an incomplete cohort has no mean credit, not a credit of zero. Read
+the report JSON for completion rates and phase evidence; this slice does not add
+Dashboard charts.
 
 Healthy, fully graded cohorts preserve the native metrics. Streaming,
 visible-final-only grading, strict output limits and stopping after unexpected
@@ -389,6 +393,9 @@ totals, positive ceilings, positive rewards, negative penalties and criterion
 verdicts. A valid normalized grade remains clamped to [0, 1]; a negative total
 can therefore produce a valid zero.
 
+For weighted and mixed cohorts, `fault_summary` still counts faulted and
+unfaulted tasks, but both groups report `correct` and `accuracy` as null.
+
 A missing or failed grade is not zero. Invalid rubric denominators, malformed
 judge output and incomplete generations fail explicitly, and the weighted mean
 remains null unless every case in that cohort is graded. The legacy comparison's
@@ -398,8 +405,9 @@ Weighted cohorts have no binary correctness, accuracy, Wilson interval or
 published sr-bench score. Mixed runs retain each binary benchmark's existing
 metrics and each weighted benchmark's separate report; they have no combined
 macro accuracy. Call counts, costs and completion counts still cover all tasks.
-Read the report JSON for weighted metrics; this slice does not add Dashboard
-charts for them.
+The Dashboard shows the normalized weighted score for a fully graded cohort
+and marks binary accuracy as unavailable. An incomplete weighted cohort has
+no score, not a score of zero. The report JSON also includes the domain breakdown.
 
 Binary-only compare, replay, regrade and training export reject weighted or mixed
 runs. The first DRACO slice covers final-answer execution and reporting, not
