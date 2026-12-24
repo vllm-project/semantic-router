@@ -106,7 +106,13 @@ def _verified(doc, raw, rows, base, public, strong, fast, scope):
     proof = packet.get("delivery_replay")
     check(isinstance(proof, dict), "native delivery replay required")
     candidates = delivery_replay.inventory(
-        doc, public, strong, fast, base, search=proof.get("search_options"), rows=rows
+        doc,
+        public,
+        strong,
+        fast,
+        base,
+        search=delivery_replay.recorded_options(proof),
+        rows=rows,
     )
     routes = _verify(packet, candidates, rows, base, public, strong, fast)
     return candidates, routes, packet["delivery_replay"]

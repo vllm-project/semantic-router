@@ -6,7 +6,7 @@ import tempfile
 from collections import Counter, defaultdict
 from copy import deepcopy
 from http import HTTPStatus
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from pathlib import Path
 
 import yaml
@@ -25,13 +25,16 @@ from recipe_lab.search import exposure, parameter_space
 
 SCHEMA = "recipe-lab-delivery-replay-v1"
 MAX_CANDIDATES = 128
+DEFAULT_BOUNDARY_PROBES = 2
+MAX_BOUNDARY_PROBES = 8
+REGULAR_EDITS_PER_PROBE = 3
 
 
 def fingerprint(value):
     return digest(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
 
 
-def proposals(doc, public, strong, fast, base, options, rows):
+def _regular(doc, public, strong, fast, base, options, rows):
     scores = defaultdict(list)
     for row in rows:
         for key, v in (row.get("signal_values") or {}).items():
@@ -70,12 +73,39 @@ def _by_decision(items, hits):
     return _interleave(lanes[lane] for lane in order)
 
 
+def proposals(doc, public, strong, fast, base, options, rows):
+    """Interleave local relaxations with the original round-robin inventory."""
+    probes = options.get("boundary_probes", DEFAULT_BOUNDARY_PROBES)
+    check(
+        type(probes) is int and 0 <= probes <= MAX_BOUNDARY_PROBES,
+        "invalid boundary probe count",
+    )
+    families = defaultdict(list)
+    for proposal in _regular(doc, public, strong, fast, base, options, rows):
+        action = proposal["space"]["action"]
+        families[parameter_space.ACTION_FAMILY[action]].append(proposal)
+    hits = Counter(row.get("decision") for row in rows)
+    stream = _interleave(_by_decision(items, hits) for items in families.values())
+    if probes:
+        extra = maintained.proposals(doc, public, base, options, rows, probes=probes)
+        for proposal in extra:
+            yield from islice(stream, REGULAR_EDITS_PER_PROBE)
+            yield proposal
+    yield from stream
+
+
+def recorded_options(proof):
+    """Old pinned delivery packets predate boundary probes."""
+    return {"boundary_probes": 0, **proof.get("search_options", {})}
+
+
 def inventory(doc, public, strong, fast, base, *, search=None, rows=()):
     """Use the shared editors for every family. Bound the union, never its product."""
     options = {} if search is None else search
     check(
         isinstance(options, dict)
-        and set(options) <= {"max_candidates", "generation", "source"},
+        and set(options)
+        <= {"max_candidates", "generation", "source", "boundary_probes"},
         "unknown native search option",
     )
     limit = options.get("max_candidates", 32)
@@ -83,14 +113,8 @@ def inventory(doc, public, strong, fast, base, *, search=None, rows=()):
         type(limit) is int and 1 <= limit <= MAX_CANDIDATES,
         "invalid replay candidate budget",
     )
-    families = defaultdict(list)
-    for proposal in proposals(doc, public, strong, fast, base, options, rows):
-        action = proposal["space"]["action"]
-        families[parameter_space.ACTION_FAMILY[action]].append(proposal)
     result = {}
-    hits = Counter(row.get("decision") for row in rows)
-    stream = _interleave(_by_decision(items, hits) for items in families.values())
-    for proposal in stream:
+    for proposal in proposals(doc, public, strong, fast, base, options, rows):
         child, edit = native_action.apply(
             doc,
             json.dumps(proposal["space"]).encode(),
@@ -388,7 +412,10 @@ def replay(
         "requests_sha256": fingerprint(rows),
         "prefixes_sha256": manifest,
         "helper_sha256": sha,
-        "search_options": search or {},
+        "search_options": {
+            "boundary_probes": DEFAULT_BOUNDARY_PROBES,
+            **(search or {}),
+        },
         "routes": routes,
     }
     packet["delivery_replay"] = {**proof, "sha256": fingerprint(proof)}

@@ -59,6 +59,93 @@ def inputs(tmp, doc, scenarios):
     return config, packet, prefixes
 
 
+def test_boundary_probes_follow_observed_negative_choices_only():
+    from recipe_lab.actions import maintained
+
+    key = "systemone:topic:detail"
+    observed = [
+        {"signals": {"decision": ["topic:other"]}, "signal_values": {key: i / 100}}
+        for i in range(1, 33)
+    ]
+    extra = [
+        {"signals": {"decision": ["topic:detail"]}, "signal_values": {key: 0.85}},
+        {"signals": {"decision": ["unrelated:a"]}, "signal_values": {key: 0.41}},
+        {"ladder_move": "hold", **observed[0], "signal_values": {key: 0.37}},
+        {"signal_values": {key: None}},
+    ]
+    cuts = list(maintained._boundaries(observed, key, None, 2))
+    assert len(cuts) == 2 and 0 < cuts[1] < cuts[0] < 0.32
+    assert cuts == list(
+        maintained._boundaries(extra + observed[::-1] + observed, key, None, 2)
+    )
+    assert not list(maintained._boundaries(extra, key, None, 2))
+    assert not list(maintained._boundaries(observed[:1], key, None, 2))
+    assert all(cut < 0.2 for cut in maintained._boundaries(observed, key, 0.2, 2))
+
+
+def test_boundary_probes_diversify_shared_scores_before_repeating_consumers():
+    from recipe_lab.actions import maintained
+
+    def site(key, rank, size, lane):
+        return key, rank, size, {"space": {"target": [lane]}}
+
+    shared = [
+        site("first", 0, 4, "nested"),
+        site("first", 1, 2, "short"),
+        site("first", 0, 2, "short"),
+        site("other", 0, 5, "independent"),
+    ]
+    order = list(maintained._probe_order(shared, [{"decision": "nested"}]))
+    assert [p["space"]["target"][0] for p in order] == [
+        "short",
+        "independent",
+        "nested",
+        "short",
+    ]
+
+
+def test_boundary_menu_is_bounded_reproducible_and_old_proofs_keep_their_menu():
+    from recipe_lab.actions import native_action
+
+    doc, _, _ = bound()
+    rows = [
+        {
+            "decision": "implement",
+            "signals": {"decision": ["complexity:medium"]},
+            "signal_values": {"systemone:complexity:hard": i / 100},
+        }
+        for i in range(1, 33)
+    ]
+    sha = native_action.config_hash(doc)
+
+    def menu(options):
+        return dr.inventory(doc, PUBLIC, STRONG, FAST, sha, search=options, rows=rows)
+
+    options = {"max_candidates": 16}
+    old = menu({**options, "boundary_probes": 0})
+    current = menu(options)
+    assert len(old) == len(current) == 16
+    assert list(old) == list(menu(dr.recorded_options({"search_options": options})))
+    assert list(old) != list(current)
+    assert list(current) == list(
+        menu(
+            dr.recorded_options(
+                {
+                    "search_options": {
+                        **options,
+                        "boundary_probes": dr.DEFAULT_BOUNDARY_PROBES,
+                    }
+                }
+            )
+        )
+    )
+    new = [v["proposal"] for k, v in current.items() if k not in old]
+    assert new and all(p["space"]["action"] == "rule_probability" for p in new)
+    for value in (True, -1, 1.25, dr.MAX_BOUNDARY_PROBES + 1):
+        with pytest.raises(ValueError, match="boundary probe"):
+            menu({**options, "boundary_probes": value})
+
+
 def test_native_replay_binds_parent_and_projects_one_tree(tmp_path, monkeypatch):
     doc, t, b = bound()
     steps = [("plan-hard", STRONG, [{"role": "user", "content": "private"}])] * 24
@@ -83,6 +170,11 @@ def test_native_replay_binds_parent_and_projects_one_tree(tmp_path, monkeypatch)
     result = dr.replay(
         config, path, prefixes, Path(__file__), PUBLIC, STRONG, FAST, search=opts
     )
+    assert (
+        result["delivery_replay"]["search_options"]["boundary_probes"]
+        == dr.DEFAULT_BOUNDARY_PROBES
+    )
+    assert "boundary_probes" not in opts
     assert "private" not in json.dumps(result)
     packet = tmp_path / "proof.json"
     packet.write_text(json.dumps(result))

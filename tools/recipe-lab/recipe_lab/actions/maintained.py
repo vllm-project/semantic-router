@@ -2,6 +2,7 @@
 
 import json
 import runpy
+from collections import Counter
 from copy import deepcopy
 from functools import lru_cache
 from importlib import import_module
@@ -206,15 +207,70 @@ def _logical(node):
     )
 
 
-def _questions(recipe, rows, make):
+def _boundaries(rows, key, current, limit):
+    """Space additional cutoffs by the number of distinct excluded scores admitted."""
+    label = key.removeprefix("systemone:")
+    rejected = set()
+    for row in rows:
+        if row.get("ladder_move") == "hold":
+            continue
+        value = (row.get("signal_values") or {}).get(key)
+        if not is_number(value) or not 0 <= value <= 1:
+            continue
+        if current is None:
+            # With no predicate the official choice rule uses the winning
+            # label. Only an observed answer can identify a near miss.
+            answers = (row.get("signals") or {}).get("decision") or []
+            prefix = label.split(":", 1)[0] + ":"
+            if label in answers or not any(
+                isinstance(v, str) and v.startswith(prefix) for v in answers
+            ):
+                continue
+        elif value >= current:
+            continue
+        rejected.add(value)
+    cuts = classes({"before": current}, rejected)
+    if not cuts:
+        return
+    # Geometric ranks preserve resolution near the active boundary while
+    # also probing intermediate changes. Actual delivery needs native replay.
+    for rank in dict.fromkeys(
+        round(len(cuts) ** (i / (limit + 1))) for i in range(1, limit + 1)
+    ):
+        yield cuts[-rank]
+
+
+def _probe_order(items, rows):
+    """Visit different label distributions before revisiting one in another rule."""
+    hits = Counter(row.get("decision") for row in rows)
+
+    def priority(item):
+        _, rank, width, proposal = item
+        lane = proposal["space"]["target"][0]
+        return rank, width, -hits[lane]
+
+    # For a shared score try the least constrained consumer first. If
+    # several decisions read the same label, avoid spending all probes on it.
+    seen = Counter()
+    ordered = []
+    for key, _, _, proposal in sorted(items, key=priority):
+        ordered.append((seen[key], proposal))
+        seen[key] += 1
+    for _, proposal in sorted(ordered, key=lambda pair: pair[0]):
+        yield proposal
+
+
+def _questions(recipe, rows, make, *, probes=0):
     questions = {
         s["name"]: s for s in (recipe.get("signals") or {}).get("systemone", [])
     }
     readers = set()
+    pending = []
     for d in recipe.get("decisions", []):
-        for path, node in _nodes(d.get("rules")):
+        nodes = list(_nodes(d.get("rules")))
+        for path, node in nodes:
             target = [d["name"], *path]
-            if _logical(node):
+            if not probes and _logical(node):
                 op = node["operator"]
                 yield make("rule_logic", target, op, "OR" if op == "AND" else "AND")
             if node.get("type") != "systemone" or node.get("name") not in questions:
@@ -232,8 +288,24 @@ def _questions(recipe, rows, make):
             elif q.get("type") not in ("noul", "score"):
                 continue
             before = (predicate or {}).get("gte")
-            for cutoff in _probabilities(rows, key, before):
-                yield make("rule_probability", target, before, cutoff)
+            usual = list(_probabilities(rows, key, before))
+            if not probes:
+                for cutoff in usual:
+                    yield make("rule_probability", target, before, cutoff)
+                continue
+            guard = node.get("predicate", questions[name].get("predicate"))
+            if guard is not None and set(guard) != {"gte"}:
+                continue
+            current = (guard or {}).get("gte")
+            if current is None and q.get("type") != "choice":
+                continue
+            for rank, cutoff in enumerate(_boundaries(rows, key, current, probes)):
+                if cutoff not in usual:
+                    proposal = make("rule_probability", target, before, cutoff)
+                    pending.append((key, rank, len(nodes), proposal))
+    if probes:
+        yield from _probe_order(pending, rows)
+        return
     for name in sorted(readers):
         s = questions[name]
         pred = s.get("predicate") or {}
@@ -243,12 +315,15 @@ def _questions(recipe, rows, make):
             yield make("signal_probability", [name], pred["gte"], cutoff)
 
 
-def proposals(doc, public, base, options, rows):
+def proposals(doc, public, base, options, rows, *, probes=0):
     recipe = require_isolated(doc, public)
 
     def make(*args, **kwargs):
         return _declared(public, recipe, base, *args, **kwargs)
 
+    if probes:
+        yield from _questions(recipe, rows, make, probes=probes)
+        return
     if options.get("source"):
         for family, name, before, item in variants.choices(
             doc, recipe, options["source"]

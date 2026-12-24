@@ -48,6 +48,18 @@ before passing `deliveries.json` as `--signal-evidence` to `loop search-stage`.
 Candidate enumeration interleaves families. Within a family it visits observed
 branches first, then other branches before revisiting a branch. It caps the combined list at
 32 by default (1 to 128). Thresholds use observed scores or token counts.
+The optional `boundary_probes` setting adds up to two probability cutoffs
+per rule condition by default (0 to disable, maximum 8). New cutoffs use
+distinct scores below a threshold or scores for an observed non-winning
+choice. Held turns do not supply new observations. Geometrically spaced
+ranks sample both near misses and wider changes. Visit distinct signal and
+label distributions before repeating a shared one, starting with simpler
+consumers of each score. One probe follows every
+three regular proposals while both pools last, within the same total cap.
+The Router evaluates the unchanged session ladder and tool protection.
+Only native replay establishes whether a cutoff affects delivery. The
+proof records the setting. Older proofs keep the original inventory.
+
 Fresh Gate needs an existing calibrated policy and matching observations.
 Edits retain unrelated recipes, aliases and provider settings. Save each
 decision receipt with the resulting deployment. Re-export and replay each

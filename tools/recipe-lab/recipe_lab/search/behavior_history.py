@@ -153,7 +153,7 @@ def _update(parent, packet, policies, candidates, helper, original, anchor, old)
             proof["strong"],
             proof["fast"],
             parent["config_sha256"],
-            search=proof.get("search_options"),
+            search=native.recorded_options(proof),
             rows=packet["requests"],
         )
         subset = {h: policies[h] for refs in matches.values() for h in refs}
