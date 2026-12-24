@@ -5,4 +5,4 @@ huggingface-hub==0.34.4
 numpy==2.2.6
 peft==0.17.1
 safetensors==0.6.2
-transformers==4.55.2
+transformers==5.25.0
