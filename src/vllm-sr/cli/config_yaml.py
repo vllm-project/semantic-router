@@ -15,6 +15,13 @@ and, before construction, replaces each plain token-count scalar with the
 text yaml.v2 would hand the Router. Quoted scalars are already literal on
 both sides. If an alias shares a scalar with a normalized token count, the
 Router schema determines where to retain its numeric or boolean type.
+
+The same difference applies to every field the schema types as a number,
+integer or boolean: ``1e-1`` is a string to PyYAML but 0.1 to yaml.v2, and
+``1:22`` is 82 to PyYAML but a string the Router cannot decode into an
+integer. Those plain scalars are retyped as yaml.v2 resolves them, so the CLI
+accepts and rejects the same values as the Router. Fields typed as strings,
+and fields that also accept a string, keep PyYAML's reading.
 """
 
 from __future__ import annotations
@@ -50,6 +57,7 @@ def safe_load_router_config(stream: str | bytes | IO[str] | IO[bytes]) -> Any:
         node = loader.get_single_node()
         if node is None:
             return None
+        node = type_numbers_like_router(node, loader)
         return loader.construct_document(type_token_counts_like_router(node, loader))
     finally:
         loader.dispose()
@@ -90,6 +98,97 @@ def type_token_counts_like_router(
         value_node.tag = _NULL_TAG if text is None else _STR_TAG
         value_node.value = "" if text is None else text
     return root
+
+
+def type_numbers_like_router(root: yaml.Node, loader: yaml.SafeLoader) -> yaml.Node:
+    """Retype plain scalars in number, integer and boolean fields as yaml.v2 does.
+
+    A field qualifies when the schema allows a number, integer or boolean
+    there and does not also allow a string. Nulls keep PyYAML's reading, which
+    matches yaml.v2's. Only the paths that change are copied, so an alias
+    shared with a string field keeps its text.
+    """
+    schema = schema_document()
+    return _type_numbers(root, (schema,), schema["$defs"], loader, set())
+
+
+def _schema_types(variants: Iterable[_Schema]) -> set[str]:
+    types: set[str] = set()
+    for variant in variants:
+        declared = variant.get("type")
+        if isinstance(declared, str):
+            types.add(declared)
+        elif isinstance(declared, list):
+            types.update(t for t in declared if isinstance(t, str))
+    return types
+
+
+def _type_numbers(
+    node: yaml.Node,
+    schemas: Iterable[_Schema | bool | None],
+    definitions: dict[str, _Schema],
+    loader: yaml.SafeLoader,
+    ancestors: set[yaml.Node],
+) -> yaml.Node:
+    if node in ancestors:
+        return node
+    variants = tuple(
+        variant
+        for schema in schemas
+        for variant in _schema_variants(node, schema, definitions, loader)
+    )
+    if not variants:
+        return node
+    if isinstance(node, yaml.ScalarNode):
+        types = _schema_types(variants)
+        if (
+            not types & {"integer", "number", "boolean"}
+            or "string" in types
+            or not _is_plain_typed_scalar(node, loader)
+        ):
+            return node
+        kind, text = router_scalar(node.value)
+        if kind == "null":
+            return node
+        tag = f"tag:yaml.org,2002:{kind}" if kind in _NATIVE_TYPES else _STR_TAG
+        if (node.tag, node.value) == (tag, text):
+            return node
+        typed = copy(node)
+        typed.tag, typed.value = tag, text
+        return typed
+
+    ancestors.add(node)
+    try:
+        if isinstance(node, yaml.MappingNode):
+            loader.flatten_mapping(node)
+            children = []
+            for key, value in node.value:
+                fields = (
+                    (
+                        variant.get("properties", {}).get(
+                            key.value, variant.get("additionalProperties")
+                        )
+                        for variant in variants
+                    )
+                    if isinstance(key, yaml.ScalarNode)
+                    else ()
+                )
+                children.append(
+                    (key, _type_numbers(value, fields, definitions, loader, ancestors))
+                )
+        else:
+            items = tuple(variant.get("items") for variant in variants)
+            children = [
+                _type_numbers(item, items, definitions, loader, ancestors)
+                for item in node.value
+            ]
+    finally:
+        ancestors.remove(node)
+    if children == node.value:
+        return node
+    result = copy(node)
+    result.value = children
+    return result
 
 
 def _schema_variants(
