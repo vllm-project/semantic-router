@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import logging
 import math
 import re
 from collections.abc import Callable, Hashable, Mapping, Sequence
@@ -59,7 +60,12 @@ from ...plugins.base import (
 )
 from ...plugins.decisions import SURFACE, DecisionModel, RequestPlan
 from ...registry import builtin
-from ...registry.artifacts import named_files, read_json, sha256_json
+from ...registry.artifacts import (
+    named_files,
+    read_json,
+    safetensors_elements,
+    sha256_json,
+)
 from ...systemone import GOLDEN_STATE, golden_questions
 from . import extensions as ext
 from . import mobius_box_release as BX
@@ -78,6 +84,8 @@ from .prompt import (
 )
 
 __all__ = ["MobiusFamily", "MobiusModel"]
+
+log = logging.getLogger("vllm_srun")
 
 FORMAT = "d4-code-readout-v1"
 LAYOUTS = ("prefix_bidir", "causal")
@@ -503,12 +511,20 @@ class MobiusFamily(ModelFamily):
                 layers - extension.fork if extension.fork else None,
             )
         parameters = engine_model.parameter_count() + readout.numel()
-        if (
-            package.loaded_parameters is not None
-            and parameters != package.loaded_parameters
-        ):
+        expected, without = package.loaded_parameters, ""
+        if details.vision is not None and images is None:
+            log.warning(
+                "%s reads no images, video or PDF pages, and answers no box or track question: "
+                "their resize needs PyTorch 2.12 or later, and this is %s",
+                package.model_name,
+                torch.__version__,
+            )
+            if expected is not None:
+                expected -= safetensors_elements(details.vision)
+                without = " without its vision tower"
+        if expected is not None and parameters != expected:
             raise PackageError(
-                f"loaded {parameters:,} parameters; the pinned revision has {package.loaded_parameters:,}"
+                f"loaded {parameters:,} parameters; the pinned revision has {expected:,}{without}"
             )
         info = ModelInfo(
             id=package.model_name,
