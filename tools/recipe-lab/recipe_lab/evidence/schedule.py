@@ -20,7 +20,7 @@ from recipe_lab.core.loop_evidence import (
     sha,
     submission_fields,
 )
-from recipe_lab.evidence import execution_usage
+from recipe_lab.evidence import execution_usage, recovery
 from recipe_lab.evidence.legacy_invalid import invalid_attempt
 from recipe_lab.evidence.schedule_io import canonical, meaningful, parse
 from recipe_lab.evidence.signature import signature
@@ -30,6 +30,18 @@ def add_arguments(parser):
     parser.add_argument("--card", type=Path, required=True)
     parser.add_argument(
         "--attempt", type=Path, help="import one completed or invalid attempt"
+    )
+
+    parser.add_argument(
+        "--claim", help="reserve a prospective assignment before starting it"
+    )
+    parser.add_argument(
+        "--session-id", help="fingerprint of this continuous execution session"
+    )
+    parser.add_argument(
+        "--reconcile",
+        action="store_true",
+        help="import completed receipts from the schedule inbox",
     )
 
 
@@ -293,6 +305,7 @@ def _protocol(ledger, path):
         "unknown experiment card schema",
     )
     component(card["study"])
+    check("_recovery" not in card, "recovery is derived from enrollment")
     from recipe_lab.search.search_accounting import bind_cohort  # noqa: PLC0415
 
     if ledger is not None:
@@ -570,14 +583,15 @@ def collect(ledger, attempt, parent, report):
         else report["candidate_sha256"]
     )
     check(
-        ("measurement" in attempt) != ("invalid_run" in attempt),
-        "supply one audited measurement or one invalid_run with arm",
+        len({"measurement", "invalid_run", "interruption"}.intersection(attempt)) == 1,
+        "supply one audited measurement or one invalid_run with arm or one interruption",
     )
-    result = (
-        measurements_for(ledger, attempt, parent, config_hash)
-        if "measurement" in attempt
-        else invalid_attempt(attempt, parent, config_hash)
-    )
+    if "measurement" in attempt:
+        result = measurements_for(ledger, attempt, parent, config_hash)
+    elif "interruption" in attempt:
+        result = recovery.interruption(attempt, parent, config_hash)
+    else:
+        result = invalid_attempt(attempt, parent, config_hash)
     seconds = result["seconds"]
     check(
         type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0,
@@ -644,6 +658,7 @@ def _parallel_window(card, report, history, strict):
 def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None):
     from recipe_lab.search import objectives  # noqa: PLC0415
 
+    card = recovery.window(card, history)
     cohort = card.get("_cohort")
     tasks = trial_tasks(card)
     strict = not cohort or report["base_config_sha256"] in cohort["strict_parents"]
@@ -895,26 +910,56 @@ def historical_episodes(ledger):
 
 def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
     """Recheck a snapshot and optional new observation without writing state."""
+    policy = card.get("_recovery")
+    if policy:
+        seen = set(state["historical_episodes"])
+        nonce = None
+        for old in state.get("abandoned", []):
+            check(
+                recovery.retryable(card, old)
+                and (nonce is None or nonce == old["enrollment"]),
+                "invalid archived trial",
+            )
+            earlier = _replay(ledger, card, report, parent, old, seen, None)
+            seen.update(r["episode_sha256"] for r in earlier)
+            nonce = recovery.new_nonce(old)
+        check(nonce is None or nonce == state["enrollment"], "restart nonce mismatch")
+        recovery.spend(state, policy)
+    else:
+        check(
+            not {"launches", "abandoned"}.intersection(state), "unregistered recovery"
+        )
+        seen = state["historical_episodes"]
+    return _replay(ledger, card, report, parent, state, seen, attempt_file)
+
+
+def _replay(ledger, card, report, parent, state, seen, attempt_file):
     history = state["attempts"]
     enrollment = sha(state["enrollment"])
     inputs = []
     for previous in history:
         ref = {
             k: previous["evidence"][k]
-            for k in ("measurement", "invalid_run", "arm")
+            for k in ("measurement", "invalid_run", "arm", "interruption")
             if k in previous["evidence"]
         }
         inputs.append(({**previous, **ref}, previous))
-    if attempt_file:
+    if isinstance(attempt_file, dict):
+        inputs.append((attempt_file, None))
+    elif attempt_file:
         new = parse(attempt_file.read_bytes())
-        if "invalid_run" in new:
-            new["invalid_run"] = str(
-                (attempt_file.parent / new["invalid_run"]).resolve()
-            )
+        for key in ("invalid_run", "interruption"):
+            if key in new:
+                new[key] = str((attempt_file.parent / new[key]).resolve())
         inputs.append((new, None))
     replay = []
     physical = {}
+    windows = []
     for attempt, old in inputs:
+        check(
+            "interruption" not in attempt or "_recovery" in card,
+            "interruption requires enrolled recovery",
+        )
         check(
             attempt["task"] in trial_tasks(card),
             "task outside development card",
@@ -928,8 +973,10 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
             item.pop("usage", None)
             item.pop("termination", None)
         identity = item["episode_sha256"]
+        if old is None and identity in seen and item in recovery.superseded(state):
+            continue
         check(
-            identity not in state["historical_episodes"],
+            identity not in seen,
             "physical episode predates this prospective enrollment",
         )
         if old is None and physical.get(identity) == item:
@@ -946,7 +993,19 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
             "attempt does not match next scheduled slot",
         )
         physical[identity] = item
+        if "_recovery" in card:
+            windows.append({s["assignment_id"] for s in _slots(plan)})
         replay.append(item)
+    if "_recovery" in card:
+        last = assigned_plan(card, report, replay, enrollment)
+        windows.append(
+            {s["assignment_id"] for s in _slots(last)}
+            if last["status"] == "run"
+            else set()
+        )
+        recovery.validate_launches(
+            dict(state, attempts=replay), card["_recovery"], windows
+        )
     return replay
 
 
@@ -1034,7 +1093,22 @@ def schedule(ledger, args):
                 state.get("search_enrollment") == search_token,
                 "search enrollment differs from scheduled study",
             )
-        replay = replay_attempts(ledger, card, report, parent, state, args.attempt)
+        policy = card.get("_recovery")
+        if enroll and policy:
+            state["launches"] = {}
+        for attempt in recovery.observations(
+            ledger, report["candidate_sha256"], state, args, workspace, policy
+        ):
+            state["attempts"] = replay_attempts(
+                ledger, card, report, parent, state, attempt
+            )
+        replay = state["attempts"]
+        changed = enroll or len(replay) != len(history)
+        if policy and recovery.retryable(card, state):
+            terminal = decision(card, report, replay)
+            if not terminal.get("regressed_task") and recovery.restart(card, state):
+                replay = state["attempts"]
+                changed = True
         context = schedule_context(
             ledger, card, parent, replay, report["candidate_sha256"]
         )
@@ -1046,7 +1120,19 @@ def schedule(ledger, args):
             feedback=context,
             legacy_prefix_reason="prefix_diagnostics_version" not in state,
         )
-        if enroll or len(replay) != len(history):
+        if policy:
+            key = getattr(args, "claim", None)
+            recovery.dispatch(
+                plan,
+                state,
+                policy,
+                workspace,
+                key,
+                getattr(args, "session_id", None),
+                _slots(plan) if plan["status"] == "run" else [],
+            )
+            changed = changed or bool(key)
+        if changed:
             state["attempts"] = replay
             if plan["status"] != "run":
                 state["completed_after_record"] = ledger.rows()[-1]["record_id"]
@@ -1069,6 +1155,7 @@ def schedule(ledger, args):
             feedback=context.get("baseline_feedback"),
             sample=context.get("sample"),
             promotion=context.get("local_feedback", {}).get("immediate_parent"),
+            recovery_cost=plan.get("recovery"),
         )
         return {
             "study": card["study"],

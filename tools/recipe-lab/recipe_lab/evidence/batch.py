@@ -1,13 +1,34 @@
 """Drive one candidate with an external evaluator and a single schedule writer."""
 
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from queue import SimpleQueue
 
-from recipe_lab.core.loop_evidence import check
-from recipe_lab.evidence.schedule import _slots
+from recipe_lab.core.loop_evidence import check, sha
+from recipe_lab.evidence.schedule import _slots, canonical
 
 
-def run_batch(plan, *, prepare, execute, submit):
+def save_completion(inbox, slot, result):
+    """Durable before returning to the single writer. Identical receipts are safe."""
+    from recipe_lab.loop import publish_config  # noqa: PLC0415
+
+    key = sha(slot["assignment_id"])
+    check(
+        isinstance(result, dict) and result.get("assignment_id") == key,
+        "completion must bind its assignment",
+    )
+    path = Path(inbox) / (key + ".json")
+    data = canonical(result) + "\n"
+    try:
+        publish_config(path, data)
+    except FileExistsError:
+        check(
+            path.read_text(encoding="utf-8") == data, "conflicting completion receipt"
+        )
+    return path
+
+
+def run_batch(plan, *, prepare, execute, submit, claim=None):
     """Consume a verified-parent schedule, including retries and draining.
 
     The caller owns the card exclusively. prepare(config_sha256, width) is a
@@ -19,6 +40,19 @@ def run_batch(plan, *, prepare, execute, submit):
     """
     if plan["status"] != "run":
         return plan
+    checkpoint = plan.get("checkpoint")
+    if checkpoint:
+        check(
+            claim and not checkpoint["completed"] and not checkpoint["unresolved"],
+            "reconcile open assignments before starting a batch",
+        )
+
+    def perform(resource, slot):
+        result = execute(resource, slot)
+        if checkpoint:
+            save_completion(checkpoint["inbox"], slot, result)
+        return result
+
     width = plan.get("max_concurrency", 1)
     check(type(width) is int and width > 0, "invalid batch width")
     slots = _slots(plan)
@@ -42,7 +76,8 @@ def run_batch(plan, *, prepare, execute, submit):
             and all(by_id.get(key) == row for key, row in active.items()),
             "inconsistent batch assignments",
         )
-        new = {k: row for k, row in by_id.items() if k not in active}
+        eligible = snapshot.get("checkpoint", {}).get("assigned", by_id)
+        new = {k: row for k, row in by_id.items() if k not in active and k in eligible}
         check(not seen.intersection(new), "completed assignment reissued")
         return new
 
@@ -51,14 +86,20 @@ def run_batch(plan, *, prepare, execute, submit):
         while True:
             for key, slot in new.items():
                 seen.add(key)
+                if checkpoint:
+                    claim(resource, dict(slot))
                 active[key] = slot
-                future = pool.submit(execute, resource, dict(slot))
+                future = pool.submit(perform, resource, dict(slot))
                 future.add_done_callback(
                     lambda done, assignment=key: completed.put((assignment, done))
                 )
+            check(active, "no dispatchable assignments, reconcile the schedule")
             key, future = completed.get()
             plan = submit(active.pop(key), future.result())
-            if plan["status"] != "run":
+            if plan["status"] != "run" or (
+                checkpoint
+                and checkpoint["generation"] != plan["checkpoint"]["generation"]
+            ):
                 check(not active, "trial closed with outstanding assignments")
                 return plan
             new = pending(plan)

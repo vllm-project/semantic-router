@@ -105,6 +105,7 @@ def enroll(ledger, args):
             {
                 "baselines": report["baselines"],
                 **({"ranking": report["ranking"]} if "ranking" in report else {}),
+                **({"recovery": report["recovery"]} if "recovery" in report else {}),
                 **({"promotion": report["promotion"]} if "promotion" in report else {}),
                 **({"stability": report["stability"]} if "stability" in report else {}),
                 **(
@@ -239,6 +240,7 @@ def load_enrollment(ledger, report):
             enrollment["baselines"] == report["baselines"]
             and enrollment.get("ranking") == report.get("ranking")
             and enrollment.get("promotion") == report.get("promotion")
+            and enrollment.get("recovery") == report.get("recovery")
             and enrollment.get("stability") == report.get("stability")
             and enrollment.get("parent_selection") == report.get("parent_selection")
             and enrollment.get("max_concurrency") == report.get("max_concurrency")
@@ -340,6 +342,11 @@ def scoped_budget(card, registration):
         return card
     return dict(
         card,
+        **(
+            {"_recovery": registration["recovery"]}
+            if "recovery" in registration
+            else {}
+        ),
         budget_episodes=min(
             card["budget_episodes"], registration["remaining_method_episodes"]
         ),
@@ -467,6 +474,7 @@ def before_trial(
                 "proposer budget already exceeded before this trial",
             )
         remaining = enrollment["budget"]["episodes"] - stages.prefix_cost(events)
+        reserve = enrollment.get("recovery", {}).get("extra_episodes", 0)
         for earlier in slots[:position]:
             closed = folder / (earlier + ".closed.json")
             check(
@@ -485,7 +493,8 @@ def before_trial(
                 ),
                 "candidate already used by this method",
             )
-            remaining -= past["spent_episodes"]
+            remaining -= past["spent_episodes"] - past.get("recovery_episodes", 0)
+            reserve -= past.get("recovery_episodes", 0)
         check(remaining >= 0, "previous trials exceeded the enrolled episode budget")
         if adaptive or enrollment.get("cohort_evaluation"):
             controls = stage["controls_sha256"]
@@ -535,6 +544,9 @@ def before_trial(
                 "trial differs from frozen random order",
             )
         receipt = dict(identity, remaining_method_episodes=remaining)
+        if "recovery" in enrollment:
+            check(reserve >= 0, "recovery budget exceeded")
+            receipt["recovery"] = dict(enrollment["recovery"], extra_episodes=reserve)
         if adaptive:
             receipt["card_path"] = str(binding[4].resolve())
         if stage is not None and not stage_path.exists():
@@ -556,6 +568,7 @@ def after_trial(
     feedback=None,
     sample=None,
     promotion=None,
+    recovery_cost=None,
 ):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
@@ -570,11 +583,25 @@ def after_trial(
             check(
                 start["card_sha256"] == card_hash
                 and start["enrollment"] == enrollment["enrollment"]
-                and 0 <= spent <= start["remaining_method_episodes"],
+                and 0
+                <= spent - (recovery_cost or {}).get("recovery_episodes", 0)
+                <= start["remaining_method_episodes"],
                 "trial started outside search enrollment",
             )
             closed = folder / (study + ".closed.json")
             receipt = dict(start, status=status, spent_episodes=spent)
+            if "recovery" in enrollment:
+                check(
+                    recovery_cost
+                    and recovery_cost["physical_episodes"] == spent
+                    and recovery_cost["recovery_episodes"]
+                    <= start["recovery"]["extra_episodes"],
+                    "recovery cost exceeds enrollment",
+                )
+                receipt.update(
+                    recovery_cost=recovery_cost,
+                    recovery_episodes=recovery_cost["recovery_episodes"],
+                )
             if sample is not None:
                 receipt["sample"] = sample
             if "promotion" in enrollment and promotion is not None:
@@ -594,11 +621,17 @@ def after_trial(
                 ("stage_sha256" in start or "ranking" in enrollment)
                 and status == "advance"
                 and ranked
+                and not (recovery_cost or {}).get("segmented")
             ):
                 cases = [a for a in history if a["valid"] and a["role"] == "candidate"]
                 check(cases, "advancing stage trial lacks paired candidate evidence")
                 timed = (
-                    [a for a in history if a["role"] == "candidate"]
+                    [
+                        a
+                        for a in history
+                        if a["role"] == "candidate"
+                        and "interruption" not in a.get("evidence", {})
+                    ]
                     if "baseline_acceptance" in receipt
                     else cases
                 )
@@ -643,14 +676,16 @@ def check_trial_slots(ledger, enrollment, method, listed_study_ids):
             "trial state is not bound to search enrollment",
         )
         check(
-            receipt["spent_episodes"] == len(state["attempts"]),
+            receipt["spent_episodes"]
+            == len(state["attempts"])
+            + sum(len(old["attempts"]) for old in state.get("abandoned", [])),
             "closed trial episode count changed",
         )
         states.append(
             {
                 "study": study,
                 "status": receipt["status"],
-                "episodes": len(state["attempts"]),
+                "episodes": receipt["spent_episodes"],
                 "card_sha256": state["card_sha256"],
             }
         )

@@ -88,6 +88,11 @@ def read_point(ledger, card_path, count):
         "cutoff outside the recorded development history",
     )
     prefix = dict(state, attempts=state["attempts"][:count])
+    if "launches" in state:
+        visible = {r["assignment_id"] for r in prefix["attempts"]}
+        prefix["launches"] = {
+            k: v for k, v in state["launches"].items() if k in visible
+        }
     past = replay_attempts(ledger, card, report, parent, prefix)
     check(
         decision(card, report, past)["status"] == "run",

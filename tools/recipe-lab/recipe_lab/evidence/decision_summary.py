@@ -181,6 +181,8 @@ def actual_observations(ledger, history, tasks):
             routes[task, rep][role] = bodies
         else:
             row["invalid_reason"] = item["reason"]
+            if "interruption" in item["evidence"]:
+                row["infrastructure_interruption"] = True
         results[task]["attempts"].append(row)
     for (task, rep), roles in sorted(routes.items()):
         if roles.keys() != {"baseline", "candidate"}:
@@ -214,6 +216,8 @@ REOPEN = {
     "no observed target predicate change": "Collect a relevant development prefix or test a different action.",
     "insufficient target prefix coverage": "Supply verifiable target request evidence for the unknown predicate values.",
     "episode budget exhausted before complete pairs": "Register more budget for the missing pairs.",
+    "insufficient recovery budget": "Re-enroll with an explicit infrastructure reserve.",
+    "incomplete promotion evidence": "Supply comparable evidence for the promotion guards.",
     "incomplete declared baseline evidence": "Collect comparable evidence for all declared objectives.",
     "the fresh guard baseline did not reproduce": "Reproduce guard baseline success before retesting the edit.",
     "opposite paired quality outcomes at equal pass counts": "Repeat the affected tasks before using latency to advance the candidate.",
@@ -343,6 +347,11 @@ def summarize(ledger, card_path):
             feedback=result,
             legacy_prefix_reason="prefix_diagnostics_version" not in state,
         )
+        if "_recovery" in card:
+            from recipe_lab.evidence import recovery  # noqa: PLC0415
+
+            recovery.apply_costs(plan, state, card["_recovery"])
+            result["recovery"] = plan["recovery"]
         if "regressed_task" in plan:
             result["regressed_task"] = plan["regressed_task"]
         if "objective_reward" in plan:

@@ -630,6 +630,8 @@ def schedule_context(ledger, card, parent, history, candidate_sha256):
     if reference:
         by_role["baseline"] = [dict(row, valid=True) for row in reference]
     for item in history:
+        if "interruption" in item.get("evidence", {}):
+            continue
         case = parent["cases"][item["task"]]
         by_role[item["role"]].append(
             {

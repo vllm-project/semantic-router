@@ -72,6 +72,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
     allowed_selection = {parent["config_sha256"]}
     trials, evidence = [], []
     spend, invalid, valid_seconds, invalid_seconds = 0, 0, 0.0, 0.0
+    recovery_spend = 0
     slots = enrollment["methods"][method]
     stage_folder = search_accounting.enrollment_root(ledger) / enrollment["study"]
     adaptive = "stage_transitions" in enrollment
@@ -105,6 +106,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 for item in outcome["by_task"].values()
                 for attempt in item["attempts"]
                 if attempt["role"] == "candidate"
+                and not attempt.get("infrastructure_interruption")
             ]
             expected = (
                 objectives.rank(
@@ -112,6 +114,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 )
                 if outcome["decision"] == "advance"
                 and outcome["baseline_acceptance"] == "met"
+                and not outcome.get("recovery", {}).get("segmented")
                 else None
             )
             check(
@@ -122,6 +125,17 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 and registered.get("rank") == expected,
                 "closed ranking differs from replayed development evidence",
             )
+        if "recovery" in enrollment:
+            detail = outcome["recovery"]
+            check(
+                registered["recovery_cost"] == detail
+                and registered["recovery_episodes"] == detail["recovery_episodes"]
+                and registered["spent_episodes"] == detail["physical_episodes"],
+                "closed recovery differs from replayed evidence",
+            )
+            for value in detail["superseded_ids"]:
+                check(sha(value) not in used, "superseded execution reused")
+                used.add(value)
         if adaptive:
             stage = stage_history[registered["stage_sha256"]]
             parent_sha = stage["parent"]["config_sha256"]
@@ -173,6 +187,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
             check(task in allocation, "unallocated trial task")
         costs = outcome["cost"]
         spend += costs["spent_episodes"]
+        recovery_spend += outcome.get("recovery", {}).get("recovery_episodes", 0)
         invalid += costs["invalid_attempts"]
         valid_seconds += costs["valid_agent_seconds"]
         invalid_seconds += costs["invalid_attempt_wall_seconds"]
@@ -218,7 +233,9 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
     )
     spend += stage_summary.get("prefix_episodes", 0)
     check(
-        spend <= budget["episodes"] and tokens <= budget["proposal_model_tokens"],
+        spend - recovery_spend <= budget["episodes"]
+        and recovery_spend <= enrollment.get("recovery", {}).get("extra_episodes", 0)
+        and tokens <= budget["proposal_model_tokens"],
         "method exceeds its budget",
     )
     return {
@@ -227,6 +244,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         "trial_evidence": evidence,
         "slots": slots,
         "dev_episodes": spend,
+        **({"recovery_episodes": recovery_spend} if "recovery" in enrollment else {}),
         "invalid_dev_episodes": invalid,
         "valid_agent_seconds": valid_seconds,
         "invalid_attempt_wall_seconds": invalid_seconds,

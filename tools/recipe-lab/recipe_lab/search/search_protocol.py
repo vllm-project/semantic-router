@@ -19,6 +19,7 @@ from recipe_lab.core.loop_evidence import (
     require_isolated,
     sha,
 )
+from recipe_lab.evidence import recovery
 from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
 from recipe_lab.planning.planning_space import native_edits, window_targets
@@ -371,6 +372,7 @@ def preflight(ledger, args, *, exploration=None):
                     "stability",
                     "parent_selection",
                     "promotion",
+                    "recovery",
                     "stage_transitions",
                     "protected_tasks",
                     "parent_evaluation",
@@ -682,6 +684,14 @@ def preflight(ledger, args, *, exploration=None):
             ids["holdout"],
             folder=args.protocol.parent,
         )
+        if "recovery" in protocol:
+            check(
+                staged
+                and protocol.get("parent_evaluation", "reuse_verified")
+                == "reuse_verified",
+                "recovery requires a staged search with verified parent reuse",
+            )
+            declared["recovery"] = recovery.resolve(protocol["recovery"])
         policy = ranking.resolve(protocol, declared["baselines"])
         if policy:
             declared["ranking"] = policy

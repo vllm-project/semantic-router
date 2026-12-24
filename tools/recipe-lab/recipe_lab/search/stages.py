@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, component, digest, sha
-from recipe_lab.evidence import decision_summary, execution_usage
+from recipe_lab.evidence import decision_summary, execution_usage, recovery
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
 from recipe_lab.search import (
     allocator,
@@ -401,10 +401,18 @@ def _selection(enrollment, stage, closed, cohort):
 def status(folder, enrollment, events):
     closed, open_slots = trial_receipts(folder, enrollment)
     spent = sum(r["spent_episodes"] for r in closed.values())
+    extra = sum(r.get("recovery_episodes", 0) for r in closed.values())
     for slot in open_slots:
         state = folder.parents[1] / "schedules" / slot / "state.json"
         if state.is_file():
-            spent += len(parse(state.read_bytes())["attempts"])
+            snapshot = parse(state.read_bytes())
+            if "recovery" in enrollment:
+                registered = parse((folder / (slot + ".started.json")).read_bytes())
+                cost = recovery.spend(snapshot, registered["recovery"])
+                spent += cost["physical_episodes"]
+                extra += cost["recovery_episodes"]
+            else:
+                spent += len(snapshot["attempts"])
     stage = events[-1] if events else {}
     path = folder / "stage.json"
     cohort = parse(path.read_bytes()) if path.is_file() else {}
@@ -455,9 +463,19 @@ def status(folder, enrollment, events):
             enrollment=enrollment,
         ),
         "trial_episodes": spent,
+        **(
+            {
+                "search_episodes": spent - extra,
+                "recovery_episodes": extra,
+                "remaining_recovery_episodes": enrollment["recovery"]["extra_episodes"]
+                - extra,
+            }
+            if "recovery" in enrollment
+            else {}
+        ),
         "prefix_episodes": prefix_cost(events),
         "remaining_episodes": enrollment["budget"]["episodes"]
-        - spent
+        - (spent - extra)
         - prefix_cost(events),
     }
     if portfolio.enabled(enrollment):
@@ -481,6 +499,7 @@ def _indices(tree):
 def _paid_prefixes(ledger, enrollment, folder, events, parent):
     """Charge new physical episodes once; a merged view of paid trials costs no extra."""
     known = set(enrollment["stage_transitions"]["initial_episodes"])
+    discarded = set()
     known.update(
         a["episode_sha256"] for e in events for a in e.get("new_prefix_attempts", [])
     )
@@ -490,6 +509,7 @@ def _paid_prefixes(ledger, enrollment, folder, events, parent):
             (ledger.path.parent / "schedules" / study / "state.json").read_bytes()
         )
         known.update(a["episode_sha256"] for a in state["attempts"])
+        discarded.update(a["episode_sha256"] for a in recovery.superseded(state))
     attempts = []
     for task, case in parent["cases"].items():
         evidence = parent["evidence"]
@@ -506,6 +526,9 @@ def _paid_prefixes(ledger, enrollment, folder, events, parent):
                 k: evidence[str(result.with_name(k))]
                 for k in ("result.json", "requests.jsonl")
             }
+        )
+        check(
+            physical not in discarded, "superseded trial cannot supply parent evidence"
         )
         if physical not in known:
             attempts.append(

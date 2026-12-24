@@ -1279,12 +1279,76 @@ On a strict regression, `draining` stops new assignments. Finish and submit
 every outstanding slot before closing the trial. Record wall time for the
 batch separately from the sum of task durations used by the objective.
 
+### Recover an interrupted development trial
+
+For a staged v3 study with `reuse_verified`, declare the recovery policy in
+the preflight protocol before enrollment. Unchanged protocols keep their
+original assignment and budget semantics. The example reserves up to one
+extra batch of 20 executions across the entire method.
+
+```json
+{"recovery": {"mode": "restart_trial", "extra_episodes": 20}}
+```
+
+| Mode | After verified infrastructure loss |
+| --- | --- |
+| `resume` | Retry missing tasks within the same continuous execution session. |
+| `segmented` | Reconcile previous launches first. Keep completed grades and allow a new session for the remaining work. A mixed trial can inform development but receives no final rank or positive reward. Batch-wide timing and counter deltas are incomparable. |
+| `restart_trial` | Stop dispatch, reconcile all outstanding launches, archive the interrupted attempts and issue fresh IDs for the same enrolled card and candidate. Start the replacement in a fresh session. |
+
+A session ID is a SHA-256 fingerprint supplied by the evaluator. Bind it to
+the actual execution environment and a unique service lifetime. The evaluator
+owns environment checks, independent grading and evidence retention. Recipe Lab
+checks assignment identity, session continuity and frozen controls. A
+coordinator restart by itself never requires a new batch.
+
+1. On `resume_open_trial`, poll the original card with `schedule --card CARD`.
+   Keep the workspace, protocol, assignment bindings and pinned evidence.
+2. Before launching a worker, call `schedule --card CARD --claim ID --session-id SHA`
+   for an ID in `checkpoint.assigned`. Wait for success. A second claim fails.
+   Unconfirmed launches count against the physical budget. Verify them with
+   the evaluator before taking further action.
+3. Persist each ordinary attempt object as `<checkpoint.inbox>/<ID>.json`
+   before notifying the writer. Use absolute paths for referenced evidence.
+   The Python helper `recipe_lab.evidence.batch.run_batch` takes a
+   `claim(resource, slot)` callback for this mode, publishes the object returned
+   by `execute` and calls the existing `submit` callback. Claim failures must
+   raise. If `checkpoint.generation` changes, start the next batch separately.
+4. Run `schedule --card CARD --reconcile` after a crash. It validates queued
+   completions and checks for matching single-task grades already in the
+   ledger, even if no inbox file was published. Exact re-delivery is
+   safe. `checkpoint.completed` lists pending files, `ingested` lists valid
+   grades, `invalid` lists rejected executions and `unresolved` lists launches
+   without a file. For missing files, recover an existing measurement from the
+   evaluator or supply a verified interruption via `--attempt`. Never infer a
+   grade or retry solely because a process exited.
+5. Continue the open trial until it closes. Then use `search-stage --decide`
+   as usual. Keep all archived segments available for audit and replay.
+
+For a verified outage, the attempt object carries the usual task, repeat,
+role and assignment ID plus `interruption`, a path to a JSON receipt. Use
+`schema=recipe-lab-interruption-v1`, `split=dev`, the `task`, `assignment_id`,
+`config_sha256`, `controls_sha256` (canonical JSON), `session_id`, a unique
+SHA-256 `execution_id`, integer `started_ns` and `ended_ns` on one clock,
+and an `evidence` object containing the sibling incident `file` and its
+`sha256`. The evaluator attests the `reason` as `provider_unavailable`,
+`worker_lost`, `evaluator_unavailable` or `external_stop`. An ordinary task
+timeout with a valid grade remains a measured result.
+
+The additional reserve defaults to zero. Each verified interruption can
+release one replacement slot. A full restart must cover all discarded launches
+from the reserve. Insufficient budget defers a trial without inventing a loss.
+See `recovery` for physical, search, replacement and valid episode counts,
+session fingerprints and superseded time. Outage duration and abandoned
+executions remain in cost reporting, outside the candidate quality sample.
+
 ### Batch objectives
 
 `penalized_seconds` charges the elapsed time of each successful task and
 the full frozen agent budget of each failed task, including an early stop.
-Invalid attempts add their actual elapsed time once. Real `seconds` and usage
-still include every attempt. The budget comes from `controls.case.author_agent_timeout_s`,
+Ordinary invalid attempts add their actual elapsed time once. Real `seconds`
+and usage include retries except verified infrastructure interruptions and
+superseded sessions under the recovery policy above. The budget comes from `controls.case.author_agent_timeout_s`,
 `controls.case.timeout_seconds` or `controls.timeout_seconds`, in that order.
 For packets without a deadline, declare a positive `failure_seconds` fallback
 on the metric rule before enrollment. Every valid task-repeat pair needs

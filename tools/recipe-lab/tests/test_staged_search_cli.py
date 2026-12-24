@@ -643,6 +643,13 @@ def test_reuse_binds_verified_parent_and_charges_only_new_attempts(trial, capsys
     )
 
 
+def set_parallelism(root, width):
+    for arm in ("fixed", "draft"):
+        for task in ("guard", "task"):
+            path = root / arm / "dsh/runs" / task / arm / "main/protocol.json"
+            put(path, {**get(path), "concurrency": width})
+
+
 def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)
@@ -659,10 +666,7 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
         enroll(trial, max_concurrency=2)
     assert "frozen development controls" in capsys.readouterr().err
 
-    for arm in ("fixed", "draft"):
-        for task in ("guard", "task"):
-            path = root / arm / "dsh/runs" / task / arm / "main/protocol.json"
-            put(path, {**get(path), "concurrency": 2})
+    set_parallelism(root, 2)
     trial.base = trial.run.record("fixed")
     _, _, enrollment = enroll(trial, episodes=3, max_concurrency=2)
     stage = ["search-stage", "--study", STUDY]

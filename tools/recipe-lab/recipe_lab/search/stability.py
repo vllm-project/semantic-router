@@ -99,6 +99,8 @@ def _historical_sample(ledger, controls, initial, archive, slot, record):
     raw = (archive.path.parent / "schedules" / slot / "state.json").read_bytes()
     state = schedule.parse(raw)
     history = schedule.replay_attempts(archive, card, report, parent, state)
+    if record.get("recovery_cost", {}).get("segmented"):
+        return None
     if record["status"] == "defer":
         check(
             {a["task"] for a in history if a["valid"] and a["role"] == "candidate"}
@@ -108,7 +110,7 @@ def _historical_sample(ledger, controls, initial, archive, slot, record):
         return None
     attempts = []
     for row in history:
-        if row["role"] != "candidate":
+        if row["role"] != "candidate" or "interruption" in row["evidence"]:
             continue
         frozen = parent["cases"][row["task"]]["controls"]
         attempts.append(
@@ -291,7 +293,14 @@ def observations(enrollment, closed):
 
 def selection(enrollment, closed, candidates):
     """Exclude lucky single trials from the final choice. Never promote history alone."""
-    groups = observations(enrollment, closed)
+    groups = observations(
+        enrollment,
+        {
+            k: v
+            for k, v in closed.items()
+            if not v.get("recovery_cost", {}).get("segmented")
+        },
+    )
     contenders = {}
     for row in candidates:
         contenders.setdefault(row["config_sha256"], row)
