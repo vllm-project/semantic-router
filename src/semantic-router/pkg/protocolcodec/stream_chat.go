@@ -260,11 +260,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 			}
 			decoder.deferredToolCompletion = false
 		}
-		events, doneErr := decoder.nextAfterHeld(llmprotocol.Event{
-			Type: llmprotocol.EventResponseCompleted, StopReason: decoder.stop,
-			SourceStopReason: decoder.sourceStop, MatchedStopSequence: decoder.stopSequence,
-			Usage: &decoder.usage,
-		})
+		events, doneErr := decoder.completeResponse()
 		return append(completed, events...), nil, doneErr
 	}
 	if decoder.terminal {
@@ -1088,6 +1084,8 @@ func (decoder *chatStreamDecoder) completeActiveChatItems() ([]llmprotocol.Event
 }
 
 func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
+	// Bytes after the last complete frame mean the stream was cut mid-frame.
+	cutFrame := len(bytes.TrimSpace(decoder.framer.buffer)) > 0
 	events, diagnostics, frameErr := finalizeDecoderFrames(decoder.framer.Finalize, decoder.pushFrame, decoder.policy.Limits.Diagnostics)
 	held, heldErr := decoder.releaseHeld(nil)
 	events = append(events, held...)
@@ -1105,10 +1103,40 @@ func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, l
 		failed, err := decoder.next(llmprotocol.Event{Type: llmprotocol.EventResponseFailed, Error: failure, StopReason: llmprotocol.StopError})
 		return append(events, failed), diagnostics, err
 	}
+	if reason == nil && !cutFrame && decoder.finishedWithoutSentinel() {
+		// Some OpenAI-compatible upstreams close the stream cleanly after the
+		// finish reason without sending [DONE]. The finish reason already ended
+		// every item, so a clean EOF on a frame boundary completes the response
+		// as [DONE] would. A transport error or a cut frame still fails it below.
+		completed, err := decoder.completeResponse()
+		return append(events, completed...), diagnostics, err
+	}
 	terminalEvents, finalizeDiagnostics, err := decoder.finalize(reason)
 	events = append(events, terminalEvents...)
 	diagnostics = appendDiagnostics(diagnostics, finalizeDiagnostics, decoder.policy.Limits.Diagnostics)
 	return events, diagnostics, err
+}
+
+func (decoder *chatStreamDecoder) completeResponse() ([]llmprotocol.Event, error) {
+	return decoder.nextAfterHeld(llmprotocol.Event{
+		Type: llmprotocol.EventResponseCompleted, StopReason: decoder.stop,
+		SourceStopReason: decoder.sourceStop, MatchedStopSequence: decoder.stopSequence,
+		Usage: &decoder.usage,
+	})
+}
+
+// finishedWithoutSentinel reports a stream that received a finish reason
+// which completed every output item but has not seen [DONE].
+func (decoder *chatStreamDecoder) finishedWithoutSentinel() bool {
+	if decoder.terminal || decoder.sourceStop == "" || len(decoder.items) == 0 {
+		return false
+	}
+	for index := range decoder.items {
+		if !decoder.completedItems[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func (encoder *chatStreamEncoder) Push(event llmprotocol.Event) ([][]byte, llmprotocol.Diagnostics, error) {

@@ -312,6 +312,25 @@ const movedDocs: { from: string[], to: string }[] = [
     from: ['model-runtime/reference'],
     to: 'model-runtime/reference/http-api',
   },
+  // Getting Started regrouped: the skill guide joined Install with an agent,
+  // and a third-party client's page left the docs.
+  {
+    from: ['installation/agent-skills'],
+    to: 'installation/agent',
+  },
+  {
+    from: ['installation/jev-duo-desktop-client'],
+    to: 'installation/agent-harness',
+  },
+  // Paths that shipped code still links to.
+  {
+    from: ['tutorials/observability/dashboard'],
+    to: 'tutorials/global/api-and-observability',
+  },
+  {
+    from: ['installation/k8s'],
+    to: 'installation/k8s/operator',
+  },
 ]
 
 // Pages the current docs dropped without a replacement. The v0.4 docs still
@@ -359,6 +378,7 @@ const config: Config = {
     },
   },
 
+  onBrokenAnchors: 'throw',
   markdown: {
     mermaid: true,
     format: 'mdx',
@@ -487,6 +507,10 @@ const config: Config = {
             from: '/blog/multi-objective-mom-on-amd-developer-cloud',
             to: '/docs/overview/mom-model-family',
           },
+          {
+            from: '/docs',
+            to: '/docs/intro',
+          },
           ...movedDocs.map(({ from, to }) => ({
             from: from.flatMap(path => [`/docs/${path}`, `/docs/next/${path}`]),
             to: `/docs/${to}`,
@@ -506,6 +530,8 @@ const config: Config = {
         },
       },
     ],
+    // Opens images in blog posts and docs larger on click or tap (themeConfig.zoom).
+    'docusaurus-plugin-image-zoom',
   ],
 
   themeConfig: {
@@ -646,7 +672,7 @@ const config: Config = {
             },
             {
               label: 'Quick Start',
-              to: '/docs/installation',
+              to: '/docs/installation/quickstart',
             },
             {
               label: 'Contributor Guide',
@@ -724,6 +750,12 @@ const config: Config = {
       // navbar button a three-way cycle; the swizzle in
       // `src/theme/Navbar/ColorModeToggle` keeps it at two states.
       respectPrefersColorScheme: true,
+    },
+    zoom: {
+      // An image inside a link keeps the link's click.
+      selector: '.markdown img:not(a img)',
+      background: { light: 'rgba(255, 255, 255, 0.96)', dark: 'rgba(12, 14, 20, 0.96)' },
+      config: { margin: 24, scrollOffset: 40 },
     },
     mermaid: {
       theme: {
