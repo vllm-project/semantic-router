@@ -39,9 +39,19 @@ jobs:
     steps:
       - name: Check out the trusted status publisher
         uses: actions/checkout@v4
-        with:
+        # All three jobs start pr_ci_status.py, including the read-only resolver.
+        with: &publisher-checkout
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |-
+            tools/ci/manual_ci.py
+            tools/ci/manual_ci_feedback.py
+            tools/ci/pr_ci_events.py
+            tools/ci/pr_ci_pending.py
+            tools/ci/pr_ci_shared.py
+            tools/ci/pr_ci_status.py
+            tools/ci/pr_ci_status_suites.py
       - name: Resolve the current qualification run
         id: qualification
         env:
@@ -80,9 +90,7 @@ jobs:
     steps:
       - name: Check out the trusted resolver
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+        with: *publisher-checkout
       - name: Resolve the current qualification run
         id: qualification
         env:
@@ -113,9 +121,7 @@ jobs:
     steps:
       - name: Check out the trusted status publisher
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+        with: *publisher-checkout
       - name: Reconcile the current run and update PR guidance
         env:
           GH_TOKEN: ${{ github.token }}
