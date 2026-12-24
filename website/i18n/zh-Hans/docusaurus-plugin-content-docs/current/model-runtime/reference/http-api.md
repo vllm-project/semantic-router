@@ -110,7 +110,7 @@ vllm-srun serve vllm-sr/Vela-1.0-Encoder-307M-Reranker \
  "documents": ["Open Settings, then Security.", "Our offices are closed on Sunday."], "top_n": 1}
 ```
 
-worker 会拒绝超出 token 上限的查询与文档组合。`options.overflow` 仅支持 `reject`。
+查询与文档组合超过 `options.max_tokens`（默认为模型的 `max_input_tokens`，参见[长输入](#long-inputs)）时不打分，请求照常成功：该组合以 `{"index": <i>, "error": "max_length_exceeded"}` 列在排序结果之后，因此 `results` 可能多于 `top_n` 条。`options.overflow` 只接受默认值 `reject`。
 
 ## 打包 {#bundle}
 

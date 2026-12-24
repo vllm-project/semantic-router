@@ -206,8 +206,11 @@ Send the following request to the worker's `http://127.0.0.1:8100`.
  "documents": ["Open Settings, then Security.", "Our offices are closed on Sunday."], "top_n": 1}
 ```
 
-The worker rejects query-document pairs that exceed the token limit.
-If you set `options.overflow`, its only supported value is `reject`.
+A query-document pair longer than `options.max_tokens` (default: the model's
+`max_input_tokens`; see [Long inputs](#long-inputs)) is not scored, and the
+request still succeeds: the pair comes back after the ranked results as
+`{"index": <i>, "error": "max_length_exceeded"}`, so `results` can hold more
+than `top_n` entries. `options.overflow` accepts only `reject`, the default.
 
 ## Bundle
 
