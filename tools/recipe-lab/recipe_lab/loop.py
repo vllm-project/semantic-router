@@ -578,15 +578,8 @@ def next_context(ledger, extra, schedule_cards=()):
             continue
         # An assigned arm may reach the ledger before its pair. Only its
         # completed schedule can release that arm, even for an unscoped next.
-        for name, expected in row["evidence"].items():
-            path = Path(name)
-            if path.parent.parent.name == "bindings" and path.suffix == ".json":
-                raw = path.read_bytes()
-                check(digest(raw) == expected, "development binding changed")
-                if json.loads(raw).get("assignment_id"):
-                    assigned.add(row["record_id"])
-                    break
-        if row["record_id"] in assigned:
+        if planner.pending_assignment(row, set()):
+            assigned.add(row["record_id"])
             continue
         try:
             verify(row)

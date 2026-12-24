@@ -17,6 +17,7 @@ from recipe_lab.core.loop_evidence import (
     require_isolated,
     target,
 )
+from recipe_lab.evidence.schedule_io import assignment_ids
 from recipe_lab.evidence.signature import prefix_receipts
 from recipe_lab.planning.planning_replay import replay_task
 from recipe_lab.planning.planning_space import (
@@ -563,15 +564,7 @@ def preserves_parent(parent, child):
 
 
 def pending_assignment(row, released):
-    for name, fingerprint in row["evidence"].items():
-        path = Path(name)
-        if path.parent.parent.name == "bindings" and path.suffix == ".json":
-            raw = path.read_bytes()
-            check(digest(raw) == fingerprint, "development binding changed")
-            assignment = json.loads(raw).get("assignment_id")
-            if assignment and (row["record_id"], assignment) not in released:
-                return True
-    return False
+    return any((row["record_id"], key) not in released for key in assignment_ids(row))
 
 
 def independent_dev_row(row, released):
