@@ -32,8 +32,11 @@ ReMoM orchestrates multiple rounds of parallel model calls:
 3. **Round 2**: Launch `breadth_schedule[1]` calls, feeding compacted responses as context.
 4. **Final Synthesis**: One final call synthesizes all intermediate results into a coherent answer.
 
-ReMoM backend subrequests are non-streaming so each round receives complete
-outputs. A streaming client response is emitted only after final synthesis.
+ReMoM candidate-round subrequests are non-streaming so each later round receives
+complete outputs. When `global.integrations.looper.streaming.enabled` is `true`, an
+eligible OpenAI Chat Completions request streams the final synthesis call as it
+is generated. Requests that need a full-response transformation, including an
+`output_contract`, remain buffered deliberately.
 
 The breadth schedule controls how many calls happen per round. For example `[32, 4]` means 32 calls in round 1, 4 in round 2, then 1 final synthesis call.
 

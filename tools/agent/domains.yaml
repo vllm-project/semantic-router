@@ -837,6 +837,14 @@ domains:
     checks: [make test-coding-agent-live]
     verifications: [bench-tools]
 
+  agent-run-replay-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/agent_run_replay/**
+      - tools/make/tooling.mk
+    checks: [make test-agent-run-replay-bench]
+    verifications: [bench-tools]
+
   paper:
     owner: paper
     paths: [paper/**]
@@ -1295,6 +1303,7 @@ profiles:
     selection: pr
     paths:
       - e2e/testcases/authz*.go
+      - e2e/testcases/testdata/authz_routing_cases.json
       - e2e/profiles/authz-rbac/**
       - e2e/config/config.authz-rbac.yaml
       - src/semantic-router/pkg/classification/authz*.go
