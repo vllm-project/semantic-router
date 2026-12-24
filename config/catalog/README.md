@@ -67,7 +67,7 @@ a row that leaves one out.
 | Field | Meaning |
 | --- | --- |
 | `router` | The Router build: the 40-hex source commit that Router images and wheels record, or a `sha256:` image, wheel or source-tree digest. |
-| `client.package`, `client.version` | The client package as `npm/<name>`, `npm/@<scope>/<name>` or `pypi/<name>`, named as its registry names it (PyPI names in normalized form), such as `pypi/openai` or `npm/@openai/codex`, and one exact version: a full semver release for npm, such as `7.82.1` or `1.0.0-rc.1`, and a normalized PEP 440 release for PyPI, such as `3.76.1` or `1.0.0rc1`. npm reads `7` or `7.82` as a range, so neither is an npm version. |
+| `client.package`, `client.version` | The client package as `npm/<name>`, `npm/@<scope>/<name>` or `pypi/<name>`, named as its registry names it (PyPI names in normalized form), such as `pypi/openai` or `npm/@openai/codex`, and one exact version, written as its registry records it: npm's semver form without build metadata, such as `7.82.1` or `1.0.0-rc.1`, or the PEP 440 normal form, such as `3.76.1`, `1!2.0` or `1.0.0rc1`. So `7` and `7.82`, which npm reads as ranges, are not npm versions, and `01.2`, which PEP 440 writes as `1.2`, is not a PyPI version. |
 | `backend` | The backend the check reached or replayed, with its version when it has one, such as `ollama 0.40.17`. |
 | `operation` | One of the provider's `supported_operations`. |
 | `stream` | Whether the client streamed the response. |

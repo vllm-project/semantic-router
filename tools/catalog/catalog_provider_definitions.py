@@ -36,33 +36,39 @@ ROUTER_DIGEST = re.compile(r"[0-9a-f]{40}|sha256:[0-9a-f]{64}")
 
 
 class ClientRegistry(NamedTuple):
-    """How one package registry names a client and pins one exact release."""
+    """How one package registry names a client and writes one exact release."""
 
     name: re.Pattern[str]
     version: re.Pattern[str]
     version_rule: str
 
 
-SEMVER_IDENTIFIER = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-# A client package is <registry>/<name>. npm reads 7 or 7.82 as a range, so an
-# npm version is a full semver release; PEP 440 versions are always exact.
+NUMBER = r"(?:0|[1-9][0-9]*)"
+SEMVER_IDENTIFIER = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+PEP440_LOCAL_SEGMENT = rf"(?:{NUMBER}|[a-z0-9]*[a-z][a-z0-9]*)"
+# A client package is <registry>/<name>, and its version is the one string the
+# registry records for that release: npm's semver form without the build
+# metadata npm drops (npm reads 7 or 7.82 as a range), or the PEP 440 normal
+# form, which has no leading zeros. The generator also runs in the CLI's
+# isolated build, which declares no semver or PEP 440 library, so these grammars
+# decide it, and the resource schema repeats them.
 CLIENT_REGISTRIES = {
     "npm": ClientRegistry(
         name=re.compile(r"(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*"),
         version=re.compile(
-            r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+            rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
             rf"(?:-{SEMVER_IDENTIFIER}(?:\.{SEMVER_IDENTIFIER})*)?"
-            r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
         ),
-        version_rule="a full semver release such as 7.82.1",
+        version_rule="npm's semver form without build metadata, such as 7.82.1",
     ),
     "pypi": ClientRegistry(
         name=re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),
         version=re.compile(
-            r"[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?"
-            r"(?:\.dev[0-9]+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?"
+            rf"(?:[1-9][0-9]*!)?{NUMBER}(?:\.{NUMBER})*(?:(?:a|b|rc){NUMBER})?"
+            rf"(?:\.post{NUMBER})?(?:\.dev{NUMBER})?"
+            rf"(?:\+{PEP440_LOCAL_SEGMENT}(?:\.{PEP440_LOCAL_SEGMENT})*)?"
         ),
-        version_rule="a normalized PEP 440 release such as 3.76.1",
+        version_rule="the PEP 440 normal form, such as 3.76.1 or 1!2.0",
     ),
 }
 # A fixture file, or one named case of a golden file after #.
@@ -268,8 +274,8 @@ def _conformance_check_client(value: Any, label: str) -> tuple[str, str]:
         )
     if not isinstance(version, str) or not registry.version.fullmatch(version):
         raise CatalogBuildError(
-            f"{label}.client.version must be one exact version, "
-            f"{registry.version_rule}, not a range"
+            f"{label}.client.version must be one exact version in "
+            f"{registry.version_rule}"
         )
     return package, version
 

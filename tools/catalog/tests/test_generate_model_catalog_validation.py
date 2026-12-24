@@ -15,6 +15,8 @@ catalog = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = catalog
 SPEC.loader.exec_module(catalog)
 
+from catalog_provider_definitions import CLIENT_REGISTRIES  # noqa: E402
+
 CLIENT_CHECK_FIELDS = ("router", "client", "backend", "operation", "stream", "obtained")
 
 
@@ -588,14 +590,63 @@ class ModelCatalogValidationTests(unittest.TestCase):
         with self.assertRaises(catalog.CatalogBuildError):
             self._validate_provider_schema(provider)
 
-    def test_conformance_check_client_version_is_one_exact_release(self) -> None:
+    def test_conformance_check_client_version_is_written_as_its_registry_records_it(
+        self,
+    ) -> None:
         accepted = {
-            "npm/openai": ("7.82.1", "1.0.0-rc.1", "1.0.0-beta", "2.0.0+build.5"),
-            "pypi/openai": ("3.76.1", "7", "1.0.0rc1", "2.0.0.post1", "2.1.0+cu121"),
+            "npm/openai": (
+                "7.82.1",
+                "1.0.0-rc.1",
+                "1.0.0-beta",
+                "1.0.0-0",
+                "1.0.0-RC.1",
+            ),
+            "pypi/openai": (
+                "3.76.1",
+                "7",
+                "1!2.0",
+                "1.0.0rc1",
+                "1.0a0",
+                "2.0.0.post1",
+                "1.0.dev2",
+                "1.0rc1.post2.dev3+abc.5",
+                "2.1.0+cu121",
+                "1.0+0a",
+            ),
         }
+        # Ranges, tags and strings the registry would record differently: npm
+        # strips v and drops build metadata, and PEP 440 writes 01.2 as 1.2.
         rejected = {
-            "npm/openai": ("7", "7.82", "^7.0.0", "latest", "3.x", "v7.82.1", "1.2.3-"),
-            "pypi/openai": (">=3", "3.x", "1.latest", "1..2", "1.0.0-rc.1", "v1.0"),
+            "npm/openai": (
+                "7",
+                "7.82",
+                "^7.0.0",
+                "latest",
+                "3.x",
+                "v7.82.1",
+                "01.2.3",
+                "1.0.0-01",
+                "1.2.3-",
+                "2.0.0+build.5",
+            ),
+            "pypi/openai": (
+                ">=3",
+                "3.x",
+                "1.latest",
+                "1..2",
+                "v1.0",
+                "01.2",
+                "1.02",
+                "0!1.0",
+                "1.0.0-rc.1",
+                "1.0RC1",
+                "1.0a01",
+                "1.0-1",
+                "1.0.post",
+                "1.0+01",
+                "1.0+ABC",
+                "1.0+a-b",
+            ),
         }
         for package, versions in accepted.items():
             for version in versions:
@@ -605,6 +656,31 @@ class ModelCatalogValidationTests(unittest.TestCase):
             for version in versions:
                 with self.subTest(package=package, version=version):
                     self._assert_client_rejected(package, version, "one exact version")
+
+    def test_resource_schema_repeats_the_client_grammar(self) -> None:
+        schema = catalog._load_json(catalog.RESOURCE_SCHEMA_PATH)
+        client = schema["$defs"]["conformanceCheck"]["properties"]["client"]
+        self.assertEqual(
+            client["properties"]["package"]["pattern"],
+            "^(?:"
+            + "|".join(
+                f"{key}/{registry.name.pattern}"
+                for key, registry in CLIENT_REGISTRIES.items()
+            )
+            + ")$",
+        )
+        self.assertEqual(
+            {
+                branch["if"]["properties"]["package"]["pattern"]: branch["then"][
+                    "properties"
+                ]["version"]["pattern"]
+                for branch in client["allOf"]
+            },
+            {
+                f"^{key}/": f"^{registry.version.pattern}$"
+                for key, registry in CLIENT_REGISTRIES.items()
+            },
+        )
 
     def test_conformance_check_client_package_is_named_as_its_registry_names_it(
         self,
