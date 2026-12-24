@@ -741,6 +741,7 @@ type RequestContext struct {
 	// Protocol codecs never read or mutate admission state.
 	RateLimitCtx         *ratelimit.Context
 	rateLimitReservation *ratelimit.Reservation
+	immediateCharges     ratelimit.LocalCharges
 
 	// Retention is a deep-clone snapshot of the matched Decision's retention
 	// attribute. The clone owns its own pointer fields so that any later

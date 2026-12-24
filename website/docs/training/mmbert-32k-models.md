@@ -1,5 +1,6 @@
 ---
 title: Train Vela Embedding
+description: "Vela Embedding finds candidates for the Router's recall features: the response cache, memory and RAG."
 sidebar_label: Embedding
 ---
 
