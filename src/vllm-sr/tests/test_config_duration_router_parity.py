@@ -1,15 +1,13 @@
-"""The CLI's duration check must accept exactly the strings the Router loads.
+"""Cover Go-compatible int64 duration limits and microsecond units in the CLI.
 
 `cli.durations.parse_duration` documents itself as Go's `time.ParseDuration`,
 and every duration field it validates is read by the Router through that
 function (src/semantic-router/pkg/config/provider_reliability.go,
-validator_native_algorithm.go). The two disagree today: the CLI accepts
-durations past `time.Duration`'s int64 nanosecond range, and refuses Go's
-`μs` spelling of a microsecond.
+validator_native_algorithm.go). These tests cover the int64 nanosecond range and Go's two microsecond
+spellings, not every detail of Go's scanner or fractional conversion.
 """
 
 import pytest
-
 from cli.durations import parse_duration
 from cli.parser import ConfigParseError, parse_user_config
 from cli.validator import validate_user_config
@@ -25,16 +23,19 @@ def test_duration_past_go_int64_range_is_rejected():
         parse_duration("10000000000s")
 
 
-def test_microsecond_spelled_with_greek_mu_is_accepted():
+@pytest.mark.parametrize("unit", ["\u00b5s", "\u03bcs"])
+def test_microsecond_spellings_are_accepted(unit):
     # Go accepts both U+00B5 MICRO SIGN and U+03BC GREEK SMALL LETTER MU
     # before "s"; the Router therefore loads "1μs".
-    assert parse_duration("1\u03bcs") * 10**9 == 1000
+    assert parse_duration(f"1{unit}") * 10**9 == 1000
 
 
 def test_boundary_values_agree_with_go():
     assert (
         parse_duration("9223372036.854775807s") * 10**9 == GO_MAX_DURATION_NANOSECONDS
     )
+    with pytest.raises(ValueError, match=r"longer than a time\.Duration"):
+        parse_duration("9223372036.854775808s")
 
 
 CONFIG = """\
@@ -74,14 +75,15 @@ def _verdict(tmp_path, value: str) -> list[str]:
     return [error.message for error in validate_user_config(config, log_summary=False)]
 
 
-def test_validate_rejects_a_duration_go_cannot_load(tmp_path):
+@pytest.mark.parametrize("value", ["10000000000s", "9223372036.854775808s"])
+def test_validate_rejects_a_duration_go_cannot_load(tmp_path, value):
     # The Router refuses this value at load; the CLI must not call it valid.
-    errors = _verdict(tmp_path, "10000000000s")
+    errors = _verdict(tmp_path, value)
     assert any(
         "reliability" in message and "duration" in message for message in errors
     ), errors
 
 
-def test_validate_accepts_a_duration_go_loads(tmp_path):
-    # Go loads "1μs", so `vllm-sr serve` must not refuse the config.
-    assert _verdict(tmp_path, "1\u03bcs") == []
+@pytest.mark.parametrize("value", ["1\u00b5s", "1\u03bcs", "9223372036.854775807s"])
+def test_validate_accepts_a_duration_go_loads(tmp_path, value):
+    assert _verdict(tmp_path, value) == []
