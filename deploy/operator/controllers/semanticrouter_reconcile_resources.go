@@ -607,6 +607,15 @@ func (r *SemanticRouterReconciler) reconcileService(ctx context.Context, sr *vll
 			}
 			svc.Spec.Ports[i].Name = old.Name
 			svc.Spec.Ports[i].TargetPort = old.TargetPort
+			if old.TargetPort != intstr.FromInt32(DefaultListenerPort) &&
+				old.TargetPort != intstr.FromString(DefaultListenerName) {
+				// An extproc Service port on 8801 targets the Router's "grpc"
+				// container port by name, or the port legacy Pods serve by
+				// number. Standalone Pods declare neither and listen on 8801,
+				// so copying that target would leave the port without
+				// endpoints once the old Pods are gone.
+				svc.Spec.Ports[i].TargetPort = intstr.FromInt32(DefaultListenerPort)
+			}
 			if old.NodePort != 0 {
 				svc.Spec.Ports[i].NodePort = old.NodePort
 			}

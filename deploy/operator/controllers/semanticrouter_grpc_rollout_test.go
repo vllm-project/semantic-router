@@ -1290,3 +1290,98 @@ func TestRefusedSpecKeepsLegacyPodsReachable(t *testing.T) {
 		t.Fatalf("%s = %q after the fix, want %q", extProcTargetAnnotation, got, "50061")
 	}
 }
+
+// listenerTargetOn is the container port the Service port on 8801 resolves
+// to for the Pods of a ReplicaSet: the number, or the port the Pods declare
+// with that name (0 when they declare none).
+func (c *rolloutCluster) listenerTargetOn(rsName string) int32 {
+	c.t.Helper()
+	var target *intstr.IntOrString
+	for _, port := range c.service().Spec.Ports {
+		if port.Port == DefaultListenerPort {
+			target = &port.TargetPort
+		}
+	}
+	if target == nil {
+		c.t.Fatalf("the Service has no port %d: %+v", DefaultListenerPort, c.service().Spec.Ports)
+	}
+	if target.Type == intstr.Int {
+		return target.IntVal
+	}
+	rs := &appsv1.ReplicaSet{}
+	if err := c.cl.Get(c.ctx, types.NamespacedName{Name: rsName, Namespace: c.key.Namespace}, rs); err != nil {
+		c.t.Fatal(err)
+	}
+	for _, container := range rs.Spec.Template.Spec.Containers {
+		for _, port := range container.Ports {
+			if port.Name == target.StrVal {
+				return port.ContainerPort
+			}
+		}
+	}
+	return 0
+}
+
+// An extproc Router that serves ext_proc on 8801 (Service port and
+// targetPort 8801) switches to standalone. The Service port on 8801 keeps
+// its name for Ingress rules and NodePorts, but its target must reach the
+// standalone listener: the standalone Pods do not declare a "grpc" port.
+func TestStandaloneSwitchFromExtProcOn8801(t *testing.T) {
+	disabled := false
+	sr := rolloutRouter(vllmv1alpha1.PortSpec{Port: DefaultListenerPort, TargetPort: DefaultListenerPort}, nil, "-port=8801")
+	for _, probe := range []**vllmv1alpha1.ProbeSpec{&sr.Spec.StartupProbe, &sr.Spec.LivenessProbe, &sr.Spec.ReadinessProbe} {
+		*probe = &vllmv1alpha1.ProbeSpec{Enabled: &disabled}
+	}
+	c := newRolloutCluster(t, sr)
+	c.reconcile()
+	c.startReplicaSet("router-extproc", 1, 1)
+	c.reconcile()
+	c.expectGRPCTarget("extproc on 8801", intstr.FromString("grpc"))
+
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) { sr.Spec.Gateway = nil })
+	c.reconcile()
+	c.startReplicaSet("router-standalone", 1, 1)
+	c.reconcile()
+	if got := c.listenerTargetOn("router-standalone"); got != DefaultListenerPort {
+		t.Fatalf("both Pods ready: the Service port on %d resolves to %d on the standalone Pods, want %d",
+			DefaultListenerPort, got, DefaultListenerPort)
+	}
+
+	c.scaleReplicaSet("router-extproc", 0, 0)
+	for _, step := range []string{"old Pods gone", "reconciled again"} {
+		c.reconcile()
+		if got := c.listenerTargetOn("router-standalone"); got != DefaultListenerPort {
+			t.Fatalf("%s: the Service port on %d resolves to %d on the standalone Pods (ports %+v), want %d",
+				step, DefaultListenerPort, got, c.service().Spec.Ports, DefaultListenerPort)
+		}
+	}
+	if _, ok := servicePortNamed(c.service(), "grpc"); !ok {
+		t.Fatalf("Service ports = %+v, want the port name grpc kept for Ingress rules and NodePorts", c.service().Spec.Ports)
+	}
+}
+
+// The same switch from Pods that worked around #8078: they serve 50061 and
+// the Service port on 8801 targets 50061 by number. After the switch the
+// standalone Pods listen on 8801, so that number must not be copied.
+func TestStandaloneSwitchFromLegacyNumericTarget(t *testing.T) {
+	sr := rolloutRouter(vllmv1alpha1.PortSpec{Port: DefaultListenerPort, TargetPort: 50061}, nil, "-port=50061")
+	sr.Spec.StartupProbe, sr.Spec.LivenessProbe, sr.Spec.ReadinessProbe = nil, nil, nil
+	c := newRolloutCluster(t, sr, legacyRouterObjects(t, sr)...)
+	c.reconcile()
+	c.expectGRPCTarget("legacy Pods serve 50061", intstr.FromInt32(50061))
+
+	c.edit(func(sr *vllmv1alpha1.SemanticRouter) {
+		sr.Spec.Gateway = nil
+		sr.Spec.Args = []string{"-port=8801"}
+	})
+	c.reconcile()
+	c.startReplicaSet("router-standalone", 1, 1)
+	c.scaleReplicaSet("router-legacy", 0, 0)
+	for _, step := range []string{"old Pods gone", "reconciled again"} {
+		c.reconcile()
+		if got := c.listenerTargetOn("router-standalone"); got != DefaultListenerPort {
+			t.Fatalf("%s: the Service port on %d resolves to %d on the standalone Pods (ports %+v), want %d",
+				step, DefaultListenerPort, got, c.service().Spec.Ports, DefaultListenerPort)
+		}
+	}
+}
