@@ -107,10 +107,12 @@ type observedReplayRecord struct {
 	ScanCoverage       map[string]string  `json:"scan_coverage"`
 	SignalConfidences  map[string]float64 `json:"signal_confidences"`
 	SignalValues       map[string]float64 `json:"signal_values"`
+	JailbreakType      string             `json:"jailbreak_type"`
 	RouteDiagnostics   *struct {
 		SignalErrors       map[string]string `json:"signal_errors"`
 		SignalErrorMatches map[string]bool   `json:"signal_error_matches"`
 		SignalDeployments  map[string]string `json:"signal_deployments"`
+		SkippedQuestions   map[string]string `json:"skipped_questions"`
 	} `json:"route_diagnostics"`
 	CostAccounting *struct {
 		RouterCalls []struct {
@@ -126,6 +128,38 @@ func isDecisionCallKind(kind string) bool {
 	return kind == systemOneCallKind || kind == decisionModelCallKind
 }
 
+func (r observedReplayRecord) hasSignalEvidence(keys ...string) bool {
+	for _, key := range keys {
+		if _, ok := r.SignalConfidences[key]; ok {
+			return true
+		}
+		if _, ok := r.SignalValues[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (r observedReplayRecord) isSkippedNoInput(signalKey string) bool {
+	if r.RouteDiagnostics == nil || len(r.RouteDiagnostics.SkippedQuestions) == 0 {
+		return false
+	}
+	if r.RouteDiagnostics.SkippedQuestions[signalKey] == "no_input" {
+		return true
+	}
+	if _, rest, ok := strings.Cut(signalKey, ":"); ok && rest != "" {
+		if r.RouteDiagnostics.SkippedQuestions[rest] == "no_input" {
+			return true
+		}
+		if base, _, ok := strings.Cut(rest, ":"); ok && base != "" {
+			if r.RouteDiagnostics.SkippedQuestions[base] == "no_input" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r observedReplayRecord) isPolicyOnlyMatch(question, label string, policyMatches map[string]bool) bool {
 	ruleName := label
 	if base, _, ok := strings.Cut(label, ":"); ok && base != "" {
@@ -139,6 +173,14 @@ func (r observedReplayRecord) isPolicyOnlyMatch(question, label string, policyMa
 	if question == "decision" && (policyMatches[label] || policyMatches[ruleName]) {
 		return true
 	}
+	// Single-window unread jailbreak guards resolve via on_unscanned: match
+	// without populating ScanCoverage or calling applyRuleAnswer; summarizeJailbreak
+	// marks the record as "unscanned" (or "unavailable") with no model score.
+	if question == "jailbreak" && (r.JailbreakType == "unscanned" || r.JailbreakType == "unavailable") {
+		if !r.hasSignalEvidence(fullKey, ruleKey, label, ruleName) {
+			return true
+		}
+	}
 	// applyUnscanned resolves an incomplete/unread scan via on_unscanned: match
 	// without calling applyRuleAnswer (so no model confidence/value is recorded)
 	// and without setting SignalErrorMatches.
@@ -147,9 +189,7 @@ func (r observedReplayRecord) isPolicyOnlyMatch(question, label string, policyMa
 		if cov == "" || cov == "full" {
 			continue
 		}
-		_, hasConf := r.SignalConfidences[key]
-		_, hasVal := r.SignalValues[key]
-		if !hasConf && !hasVal {
+		if !r.hasSignalEvidence(key) {
 			return true
 		}
 	}
@@ -358,6 +398,9 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 		failed, timedOut := false, false
 		for key, value := range record.effectiveSignalErrors() {
 			if !strings.HasPrefix(value, systemOneErrorPrefix) {
+				continue
+			}
+			if record.isSkippedNoInput(key) {
 				continue
 			}
 			reason := strings.TrimPrefix(value, systemOneErrorPrefix)

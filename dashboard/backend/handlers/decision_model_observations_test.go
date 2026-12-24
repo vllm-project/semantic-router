@@ -387,3 +387,82 @@ func TestDecisionObservationsExcludeUnscannedPolicyMatchesFromModelAnswers(t *te
 		t.Errorf("genuine model answer should still be counted: %v", answers)
 	}
 }
+
+func TestDecisionObservationsExcludeSingleWindowUnscannedPolicyMatchButKeepGenuineMatch(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-25T07:00:00Z",
+			"signals": {"jailbreak": ["guard"]},
+			"jailbreak_type": "unscanned",
+			"cost_accounting": {
+				"router_calls": [
+					{"model": "kai", "kind": "systemone", "calls": 1}
+				]
+			}
+		},
+		{
+			"timestamp": "2026-12-25T07:01:00Z",
+			"signals": {"jailbreak": ["guard"]},
+			"jailbreak_type": "jailbreak",
+			"signal_confidences": {"jailbreak:guard": 0.96},
+			"signal_values": {"jailbreak:guard": 0.96},
+			"cost_accounting": {
+				"router_calls": [
+					{"model": "kai", "kind": "systemone", "calls": 1}
+				]
+			}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Requests != 2 || observed.Failed != 0 {
+		t.Fatalf("expected 2 requests and 0 failures, got %+v", observed)
+	}
+	answers := map[string]int{}
+	for _, a := range observed.Answers {
+		answers[a.Question+"="+a.Answer] = a.Count
+	}
+	if answers["jailbreak=guard"] != 1 {
+		t.Fatalf("expected only the genuine single-window match to be counted (count=1), got %v", answers)
+	}
+}
+
+func TestDecisionObservationsHonorSkippedNoInputInMixedRuleRequest(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{
+			"timestamp": "2026-12-25T07:05:00Z",
+			"signals": {"domain": ["math"]},
+			"route_diagnostics": {
+				"signal_errors": {"systemone:tool_guard": "systemone_unreadable_tool_result"},
+				"skipped_questions": {"tool_guard": "no_input"}
+			},
+			"cost_accounting": {
+				"router_calls": [
+					{"model": "primary", "kind": "systemone", "calls": 1}
+				]
+			}
+		}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Requests != 1 || observed.Failed != 0 || observed.TimedOut != 0 {
+		t.Fatalf("expected successful call preserved with Failed=0, got %+v", observed)
+	}
+	if len(observed.Questions) != 0 {
+		t.Fatalf("skipped no_input rule should not be recorded as a failed question: %+v", observed.Questions)
+	}
+	if len(observed.Models) != 1 || observed.Models[0] != (decisionModelCalls{Model: "primary", Calls: 1, Requests: 1, Failed: 0, TimedOut: 0}) {
+		t.Fatalf("expected primary model call preserved without failure, got %+v", observed.Models)
+	}
+	answers := map[string]int{}
+	for _, a := range observed.Answers {
+		answers[a.Question+"="+a.Answer] = a.Count
+	}
+	if answers["domain=math"] != 1 {
+		t.Fatalf("expected domain=math answer preserved, got %v", answers)
+	}
+}
