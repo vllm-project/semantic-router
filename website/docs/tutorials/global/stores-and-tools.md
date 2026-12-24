@@ -211,10 +211,9 @@ already ran.
 
 Memory stores each turn as it was said, so a fact and its later correction can
 both be retrieved for the same request. The default memory filter
-(`reflection.algorithm: heuristic`) then drops the older turn when a sentence in
-the newer one says the user changed something, as in "I moved", "we've
-switched", "I'm no longer" or "I don't ... anymore", and the part about the
-change matches the subject and fact in the older message. A move changes the
+(`reflection.algorithm: heuristic`) drops the older turn when the user reports
+a change to the same subject and fact. That can be a move, a job change or a
+statement that something is no longer true. A move changes the
 speaker's residence, not their parents' residence or their own work location.
 A workplace type ("in a hospital") doesn't replace a work city ("in Boston").
 A negative correction only rules out what it names: "I don't live in Boston
@@ -224,8 +223,8 @@ or another dog's breed.
 A shared verb must keep its complement and a shared noun its purpose, so
 "I work as a paramedic now" doesn't correct "I work out every
 morning" and "my budget for groceries" doesn't correct "my budget for the Japan
-trip". The destination in "I moved to Denver" doesn't match other facts about
-Denver either. A quoted example (including a Markdown blockquote), a question,
+trip". Moving to Denver does not change unrelated facts about Denver.
+A quoted example (including a Markdown blockquote), a question,
 a change made by someone else, or one that is
 negated, hypothetical or only planned doesn't count. A session-window memory
 loses only the corrected turn. New writes escape literal `Q:`, `A:` and `---`
