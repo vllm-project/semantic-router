@@ -26,7 +26,7 @@ and fields that also accept a string, keep PyYAML's reading.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from copy import copy, deepcopy
 from typing import IO, Any
 
@@ -109,7 +109,14 @@ def type_numbers_like_router(root: yaml.Node, loader: yaml.SafeLoader) -> yaml.N
     shared with a string field keeps its text.
     """
     schema = schema_document()
-    return _type_numbers(root, (schema,), schema["$defs"], loader, set())
+    return _rewrite_scalars(
+        root,
+        (schema,),
+        schema["$defs"],
+        loader,
+        lambda node, variants: _retype_number(node, variants, loader),
+        set(),
+    )
 
 
 def _schema_types(variants: Iterable[_Schema]) -> set[str]:
@@ -123,72 +130,26 @@ def _schema_types(variants: Iterable[_Schema]) -> set[str]:
     return types
 
 
-def _type_numbers(
-    node: yaml.Node,
-    schemas: Iterable[_Schema | bool | None],
-    definitions: dict[str, _Schema],
-    loader: yaml.SafeLoader,
-    ancestors: set[yaml.Node],
+def _retype_number(
+    node: yaml.ScalarNode, variants: tuple[_Schema, ...], loader: yaml.SafeLoader
 ) -> yaml.Node:
-    if node in ancestors:
+    """Scalar step of type_numbers_like_router."""
+    types = _schema_types(variants)
+    if (
+        not types & {"integer", "number", "boolean"}
+        or "string" in types
+        or not _is_plain_typed_scalar(node, loader)
+    ):
         return node
-    variants = tuple(
-        variant
-        for schema in schemas
-        for variant in _schema_variants(node, schema, definitions, loader)
-    )
-    if not variants:
+    kind, text = router_scalar(node.value)
+    if kind == "null":
         return node
-    if isinstance(node, yaml.ScalarNode):
-        types = _schema_types(variants)
-        if (
-            not types & {"integer", "number", "boolean"}
-            or "string" in types
-            or not _is_plain_typed_scalar(node, loader)
-        ):
-            return node
-        kind, text = router_scalar(node.value)
-        if kind == "null":
-            return node
-        tag = f"tag:yaml.org,2002:{kind}" if kind in _NATIVE_TYPES else _STR_TAG
-        if (node.tag, node.value) == (tag, text):
-            return node
-        typed = copy(node)
-        typed.tag, typed.value = tag, text
-        return typed
-
-    ancestors.add(node)
-    try:
-        if isinstance(node, yaml.MappingNode):
-            loader.flatten_mapping(node)
-            children = []
-            for key, value in node.value:
-                fields = (
-                    (
-                        variant.get("properties", {}).get(
-                            key.value, variant.get("additionalProperties")
-                        )
-                        for variant in variants
-                    )
-                    if isinstance(key, yaml.ScalarNode)
-                    else ()
-                )
-                children.append(
-                    (key, _type_numbers(value, fields, definitions, loader, ancestors))
-                )
-        else:
-            items = tuple(variant.get("items") for variant in variants)
-            children = [
-                _type_numbers(item, items, definitions, loader, ancestors)
-                for item in node.value
-            ]
-    finally:
-        ancestors.remove(node)
-    if children == node.value:
+    tag = f"tag:yaml.org,2002:{kind}" if kind in _NATIVE_TYPES else _STR_TAG
+    if (node.tag, node.value) == (tag, text):
         return node
-    result = copy(node)
-    result.value = children
-    return result
+    typed = copy(node)
+    typed.tag, typed.value = tag, text
+    return typed
 
 
 def _schema_variants(
@@ -227,6 +188,33 @@ def _preserve_scalar_aliases(
     ancestors: set[yaml.Node],
 ) -> yaml.Node:
     """Copy only paths that need a native scalar, leaving string aliases shared."""
+
+    def step(scalar: yaml.ScalarNode, variants: tuple[_Schema, ...]) -> yaml.Node:
+        if scalar not in native:
+            return scalar
+        kind, text = native[scalar]
+        if any(variant.get("type") in _NATIVE_TYPES[kind] for variant in variants):
+            typed = copy(scalar)
+            typed.tag, typed.value = f"tag:yaml.org,2002:{kind}", text
+            return typed
+        return scalar
+
+    return _rewrite_scalars(node, schemas, definitions, loader, step, ancestors)
+
+
+def _rewrite_scalars(
+    node: yaml.Node,
+    schemas: Iterable[_Schema | bool | None],
+    definitions: dict[str, _Schema],
+    loader: yaml.SafeLoader,
+    step: Callable[[yaml.ScalarNode, tuple[_Schema, ...]], yaml.Node],
+    ancestors: set[yaml.Node],
+) -> yaml.Node:
+    """Walk node with its schema and replace each scalar by step(scalar, variants).
+
+    Only the paths a step changes are copied, so nodes shared through aliases
+    elsewhere keep their value.
+    """
     if node in ancestors:
         return node
     variants = tuple(
@@ -237,14 +225,7 @@ def _preserve_scalar_aliases(
     if not variants:
         return node
     if isinstance(node, yaml.ScalarNode):
-        if node not in native:
-            return node
-        kind, text = native[node]
-        if any(variant.get("type") in _NATIVE_TYPES[kind] for variant in variants):
-            typed = copy(node)
-            typed.tag, typed.value = f"tag:yaml.org,2002:{kind}", text
-            return typed
-        return node
+        return step(node, variants)
 
     ancestors.add(node)
     try:
@@ -265,17 +246,15 @@ def _preserve_scalar_aliases(
                 children.append(
                     (
                         key,
-                        _preserve_scalar_aliases(
-                            value, fields, definitions, loader, native, ancestors
+                        _rewrite_scalars(
+                            value, fields, definitions, loader, step, ancestors
                         ),
                     )
                 )
         else:
             items = tuple(variant.get("items") for variant in variants)
             children = [
-                _preserve_scalar_aliases(
-                    item, items, definitions, loader, native, ancestors
-                )
+                _rewrite_scalars(item, items, definitions, loader, step, ancestors)
                 for item in node.value
             ]
     finally:
