@@ -13,6 +13,7 @@ import pytest
 from cli.sr_bench import cache_probe
 from cli.sr_bench.contracts import SESSION_AWARE, plan
 from cli.sr_bench.service import Server
+from cli.sr_bench.transport import normalize_usage
 from test_sr_bench_cache_probe import (
     ROOT,
     Provider,
@@ -218,13 +219,136 @@ def test_native_summary_turns_and_release_consumers_match_on_complete_evidence(
         assert json.loads(reread.stdout)["cache_probe_compatibility"] == export
 
 
+def _cache_write_snapshot(**counts: int) -> dict[str, Any]:
+    return {
+        **counts,
+        "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
+    }
+
+
+@pytest.mark.parametrize(
+    ("first", "final", "expected"),
+    [
+        (_cache_write_snapshot(prompt_tokens=100), usage(cached=None), "qualified"),
+        (_cache_write_snapshot(prompt_tokens=120), usage(cached=None), "conflicting"),
+        (_cache_write_snapshot(), usage(cached=None), "incomplete"),
+        (
+            _cache_write_snapshot(prompt_tokens=100, completion_tokens=3),
+            {**usage(cached=None), "prompt_tokens_details": {"cache_write_tokens": 80}},
+            "conflicting",
+        ),
+        (
+            _cache_write_snapshot(prompt_tokens=100),
+            {**usage(cached=None), "prompt_tokens_details": {"cache_write_tokens": 0}},
+            "conflicting",
+        ),
+        (
+            _cache_write_snapshot(prompt_tokens=100),
+            {**usage(cached=None), "prompt_tokens_details": {"cache_write_tokens": 10}},
+            "qualified",
+        ),
+        (
+            {**usage(source="deepseek"), "prompt_cache_miss_tokens": 60},
+            {**usage(cached=None), "prompt_cache_miss_tokens": 100},
+            "conflicting",
+        ),
+        (
+            {**usage(source="deepseek"), "prompt_cache_miss_tokens": 60},
+            {**usage(cached=None), "prompt_cache_miss_tokens": 60},
+            "qualified",
+        ),
+        (
+            {**usage(source="deepseek"), "prompt_cache_miss_tokens": 60},
+            {**usage(cached=None), "prompt_cache_miss_tokens": None},
+            "malformed",
+        ),
+        (
+            _cache_write_snapshot(prompt_tokens=100),
+            {"completion_tokens": 3},
+            "qualified",
+        ),
+    ],
+    ids=[
+        "omitted-writes",
+        "prompt-drift",
+        "missing-prompt",
+        "write-drift",
+        "zero-writes",
+        "matching-writes",
+        "miss-drift",
+        "matching-misses",
+        "null-misses",
+        "completion-only",
+    ],
+)
+def test_final_usage_qualifies_only_matching_cache_snapshots(
+    tmp_path: Path,
+    provider: Provider,
+    service: Server,
+    first: dict[str, Any],
+    final: dict[str, Any],
+    expected: str,
+) -> None:
+    provider.usage_events = [first, final]
+    with running_provider() as backend:
+        value = paired_document(root=tmp_path, router=provider, backend=backend)
+        value["benchmark_options"] = {
+            cache_probe.BENCHMARK_ID: {
+                "evidence_ref": DECLARED_REF,
+                "evidence_image_tag": DECLARED_IMAGE,
+                "thresholds": {"min_cached_prompt_ratio": 0.3},
+            }
+        }
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    matches = expected == "qualified"
+    probe = report["benchmarks"][0]["cache_observation"]
+    assert probe["cached_prompt_ratio"] == (0.4 if matches else None)
+    assert probe["validation"]["status"] == ("pass" if matches else "incomplete")
+    observation = probe["repeats"][0]["provider_cache_observation"]
+    assert observation["usage_event_index"] == 0
+    assert observation["qualification"] == expected
+    if matches:
+        written = first.get("prompt_tokens_details", {}).get("cache_write_tokens", 0)
+        assert observation["usage"] == {
+            "input_tokens": 60 - written,
+            "cached_input_tokens": 40,
+            "cache_write_tokens": written,
+            "output_tokens": 3,
+        }
+    export = report["cache_probe_compatibility"]
+    assert export["status"] == ("complete" if matches else "incomplete")
+    assert export["router"]["cached_prompt_ratio"] == probe["cached_prompt_ratio"]
+    artifact = tmp_path / "cache.json"
+    artifact.write_text(json.dumps(export))
+    branch, ga = consume_cache_artifact(artifact=artifact, output=tmp_path / "consumer")
+    assert branch["checks"]["cache_token_probe_ok"] is matches
+    assert ga["status"] == ("passed" if matches else "blocked")
+    reread = benchmark_cli(service=service, args=["report", report["run_id"]])
+    assert reread.returncode == 0, reread.stderr
+    assert json.loads(reread.stdout)["cache_probe_compatibility"] == export
+    stored = service.store.calls(report["run_id"])[0]
+    assert stored["raw_usage"] == final
+    assert stored["response_usage"] == normalize_usage(final)
+    retained = stored["provider_cache_observation"]
+    if "completion_tokens" in first:
+        assert retained["qualification"] == "qualified"
+        assert retained["usage"]["cached_input_tokens"] == 40
+    else:
+        assert retained["qualification"] == "incomplete"
+        assert retained["usage"] is None
+
+
 @pytest.mark.parametrize(
     "problem",
     [
         "cache_missing",
         "root_unqualified",
         "usage_partial",
+        "write_aliases",
         "model_missing",
+        "selection_header_missing",
         "config_missing",
     ],
 )
@@ -247,19 +371,47 @@ def test_unknown_evidence_cannot_pass_release_readers_via_native_defaults(
             raw = usage()
             raw.pop("completion_tokens")
             provider.usage_events = [raw]
+        elif problem == "write_aliases":
+            raw = usage(cached=40)
+            raw["prompt_tokens_details"]["cache_write_tokens"] = 10
+            raw["input_tokens_details"] = {
+                "cached_tokens": 40,
+                "created_cache_tokens": 80,
+            }
+            provider.usage_events = [raw]
+            value["benchmark_options"][cache_probe.BENCHMARK_ID]["thresholds"] = {
+                "min_cached_prompt_ratio": 0.3
+            }
         elif problem == "model_missing":
             provider.omit_model = True
+        elif problem == "selection_header_missing":
+            provider.omit_selection_header = backend.omit_selection_header = True
         else:
             provider.config_hash = None
         result = run_cli(service=service, value=value)
         assert result.returncode == (
             2 if problem == "config_missing" else 0
         ), result.stderr
-        export = json.loads(result.stdout)["cache_probe_compatibility"]
+        report = json.loads(result.stdout)
+        export = report["cache_probe_compatibility"]
         assert export["status"] == "incomplete"
         assert export["validation_failures"]
-        if problem in {"cache_missing", "root_unqualified", "usage_partial"}:
+        if problem in {
+            "cache_missing",
+            "root_unqualified",
+            "usage_partial",
+            "write_aliases",
+        }:
             assert export["router"]["cached_prompt_ratio"] is None
+        if problem == "write_aliases":
+            assert (
+                report["benchmarks"][0]["cache_observation"]["validation"]["status"]
+                == "incomplete"
+            )
+            observation = export["router"]["turns"][0]["provider_cache_observation"]
+            assert observation["qualification"] == "conflicting"
+            call = service.store.calls(report["run_id"])[0]
+            assert call["response_usage"]["cache_write_tokens"] == 10
         if problem == "cache_missing":
             assert export["router"]["prompt_tokens"] == 300
             assert export["router"]["cached_tokens"] is None
@@ -270,6 +422,22 @@ def test_unknown_evidence_cannot_pass_release_readers_via_native_defaults(
             assert all(
                 row["response_model"] is None for row in export["router"]["turns"]
             )
+        if problem == "selection_header_missing":
+            assert (
+                "router: Router selection header is missing"
+                in export["validation_failures"]
+            )
+            calls = service.store.calls(report["run_id"])
+            assert all(
+                call["selected_model"] is None and call["provider_model_observed"]
+                for call in calls
+                if call["target_id"] == "router"
+            )
+            for turn in export["router"]["turns"]:
+                assert turn["response_model"] == "reported-model"
+                assert turn["selected_model"] is None
+                assert turn["cached_tokens"] == 40
+            assert not export["baseline"]["validation_failures"]
         artifact = tmp_path / "incomplete.json"
         artifact.write_text(json.dumps(export))
         branch, ga = consume_cache_artifact(
@@ -280,12 +448,78 @@ def test_unknown_evidence_cannot_pass_release_readers_via_native_defaults(
         assert ga["failures"]
 
 
+def test_cache_fault_report_separates_selection_from_backend_and_quality(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    with running_provider() as backend:
+        provider.omit_selection_header = True
+        provider.fault = "acknowledged_delay"
+        receipt = {"call_index": provider.fault_at, "delay": 0}
+        value = paired_document(root=tmp_path, router=provider, backend=backend)
+        value["fault_schedules"] = {
+            cache_probe.BENCHMARK_ID + "/repeated-prefix": [receipt]
+        }
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 0, result.stderr
+        report = json.loads(result.stdout)
+
+    summary = report["fault_summary"]
+    for group in ("faulted_tasks", "unfaulted_tasks"):
+        assert summary[group]["total"] == summary[group]["completed"] == 1
+        assert summary[group]["correct"] is None
+        assert summary[group]["accuracy"] is None
+    (task,) = summary["faulted_tasks"]["tasks"]
+    (call,) = task["faulted_calls"]
+    assert task["target_id"] == "router"
+    assert call["injected_fault"] == receipt
+    assert call["selected_model"] is None
+    turn = report["cache_probe_compatibility"]["router"]["turns"][call["call_index"]]
+    assert turn["call_id"] == call["call_id"]
+    assert turn["response_model"] == "reported-model" and turn["cached_tokens"] == 40
+    assert turn["selected_model"] is None
+
+
+@pytest.mark.parametrize(
+    ("fault", "status", "selected"),
+    [("routed_error", 429, "reported-model"), ("unrouted_error", 404, None)],
+)
+def test_failed_repeat_keeps_only_the_reported_router_selection(
+    tmp_path: Path,
+    provider: Provider,
+    service: Server,
+    fault: str,
+    status: int,
+    selected: str | None,
+) -> None:
+    with running_provider() as backend:
+        provider.fault = fault
+        value = paired_document(root=tmp_path, router=provider, backend=backend)
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 2, result.stderr
+        report = json.loads(result.stdout)
+        export = report["cache_probe_compatibility"]
+        assert export["status"] == "incomplete"
+        _, error, undispatched = export["router"]["turns"]
+        assert error["status"] == status and error["success"] is False
+        assert error["selected_model"] == selected
+        assert error["response_model"] is None and error["cached_tokens"] is None
+        assert undispatched["status"] is None and undispatched["selected_model"] is None
+        assert (
+            "router: Router selection header is missing"
+            in export["validation_failures"]
+        ) == (selected is None)
+        reread = benchmark_cli(service=service, args=["report", report["run_id"]])
+        assert reread.returncode == 0, reread.stderr
+        assert json.loads(reread.stdout)["cache_probe_compatibility"] == export
+
+
 @pytest.mark.parametrize("fault", ["http", "connection", "truncated", "length"])
 def test_failed_calls_and_unstarted_baseline_remain_in_compatibility_output(
     tmp_path: Path, provider: Provider, service: Server, fault: str
 ) -> None:
     with running_provider() as backend:
         provider.fault = fault
+        provider.omit_selection_header = fault == "truncated"
         value = paired_document(root=tmp_path, router=provider, backend=backend)
         result = run_cli(service=service, value=value)
         assert result.returncode == 2, result.stderr
@@ -314,6 +548,12 @@ def test_failed_calls_and_unstarted_baseline_remain_in_compatibility_output(
         if fault == "connection":
             assert export["router"]["turns"][1]["status"] is None
             assert "0" not in export["router"]["status_counts"]
+        failed_turn = export["router"]["turns"][1]
+        assert failed_turn["response_model"] == (
+            "reported-model" if fault in {"truncated", "length"} else None
+        )
+        if fault == "truncated":
+            assert failed_turn["selected_model"] is None
         assert backend.requests == []
 
 
@@ -362,9 +602,12 @@ def test_direct_only_and_mixed_runs_do_not_claim_a_native_router_pair(
         "conflicting_cache",
         "malformed_cache",
         "null_cache",
+        "null_cache_alias",
         "zero_prompt",
         "prompt_aliases",
+        "output_aliases",
         "snapshot_drift",
+        "snapshot_aliases",
     ],
 )
 def test_unsupported_usage_never_becomes_complete_compatibility(
@@ -378,14 +621,27 @@ def test_unsupported_usage_never_becomes_complete_compatibility(
             raw = usage(source="deepseek", cached="40")
         elif problem == "null_cache":
             raw["prompt_tokens_details"]["cached_tokens"] = None
+        elif problem == "null_cache_alias":
+            raw["input_tokens_details"] = {"cached_tokens": None}
         elif problem == "zero_prompt":
             raw.update(prompt_tokens=0, prompt_tokens_details={"cached_tokens": 0})
         elif problem == "prompt_aliases":
-            raw["input_tokens"] = 101
+            raw["input_tokens"] = 200
+        elif problem == "output_aliases":
+            raw["output_tokens"] = 4
         provider.usage_events = [raw]
         if problem == "snapshot_drift":
-            provider.usage_events.append({"prompt_tokens": 110, "completion_tokens": 3})
+            provider.usage_events.append(
+                {"prompt_tokens": 1000, "completion_tokens": 3}
+            )
+        elif problem == "snapshot_aliases":
+            provider.usage_events.append(
+                {"prompt_tokens": 100, "input_tokens": 200, "completion_tokens": 3}
+            )
         value = paired_document(root=tmp_path, router=provider, backend=backend)
+        value["benchmark_options"] = {
+            cache_probe.BENCHMARK_ID: {"thresholds": {"min_cached_prompt_ratio": 0.3}}
+        }
         result = run_cli(service=service, value=value)
         assert result.returncode == (2 if problem == "null_cache" else 0), result.stderr
         report = json.loads(result.stdout)
@@ -396,21 +652,148 @@ def test_unsupported_usage_never_becomes_complete_compatibility(
             "conflicting_cache",
             "malformed_cache",
             "null_cache",
+            "null_cache_alias",
             "zero_prompt",
             "snapshot_drift",
         }:
             assert export["router"]["cached_prompt_ratio"] is None
+        if problem == "null_cache_alias":
+            turn = export["router"]["turns"][0]
+            observation = turn["provider_cache_observation"]
+            assert observation["qualification"] == "malformed"
+            assert turn["cached_token_field_present"] is True
+            assert observation["values"] == {
+                "usage.prompt_tokens_details.cached_tokens": 40,
+                "usage.input_tokens_details.cached_tokens": None,
+            }
         if problem == "prompt_aliases":
             assert export["router"]["prompt_tokens"] is None
+        if problem == "output_aliases":
+            assert export["router"]["completion_tokens"] is None
         if problem == "snapshot_drift":
-            assert export["router"]["prompt_tokens"] == 330
+            assert export["router"]["prompt_tokens"] == 3000
             assert any(
                 "snapshots differ" in reason for reason in export["validation_failures"]
             )
+        if problem in {
+            "prompt_aliases",
+            "output_aliases",
+            "snapshot_drift",
+            "snapshot_aliases",
+        }:
+            router, direct = [row["cache_observation"] for row in report["benchmarks"]]
+            assert router["cached_prompt_ratio"] is None
+            assert router["validation"]["status"] == "incomplete"
+            assert (
+                router["validation"]["predicates"]["min_cached_prompt_ratio"]["status"]
+                == "incomplete"
+            )
+            assert direct["cached_prompt_ratio"] == 0.4
+            assert direct["validation"]["status"] == "pass"
+            if problem.startswith("snapshot_"):
+                observation = router["repeats"][0]["provider_cache_observation"]
+                assert observation["usage_event_index"] == 0
+                assert (
+                    observation["values"]["usage.prompt_tokens_details.cached_tokens"]
+                    == 40
+                )
         original_calls = service.store.calls(report["run_id"])
         rendered = benchmark_cli(service=service, args=["report", report["run_id"]])
         assert rendered.returncode == 0, rendered.stderr
+        assert json.loads(rendered.stdout)["benchmarks"] == report["benchmarks"]
         assert service.store.calls(report["run_id"]) == original_calls
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"input_tokens": 200},
+        {
+            "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
+            "input_tokens_details": {"cached_tokens": 40, "created_cache_tokens": 80},
+        },
+        {"prompt_tokens_details": {}, "prompt_cache_miss_tokens": 100},
+        {"prompt_tokens_details": {"cached_tokens": 41}},
+    ],
+    ids=["prompt-aliases", "write-aliases", "miss-drift", "hit-drift"],
+)
+def test_report_rechecks_final_counts_in_previously_qualified_receipts(
+    tmp_path: Path, provider: Provider, service: Server, fields: dict[str, Any]
+) -> None:
+    value = document(root=tmp_path, provider=provider, repeats=1)
+    value["benchmark_options"] = {
+        cache_probe.BENCHMARK_ID: {"thresholds": {"min_cached_prompt_ratio": 0.3}}
+    }
+    result = run_cli(service=service, value=value)
+    assert result.returncode == 0, result.stderr
+    run_id = json.loads(result.stdout)["run_id"]
+    (call,) = service.store.calls(run_id)
+    observation = call["provider_cache_observation"].copy()
+    assert observation["qualification"] == "qualified"
+    # Older collectors saved only the selected snapshot.
+    observation.pop("stream_prompt_buckets")
+    service.store.finish_call(
+        call["id"],
+        "completed",
+        {
+            "raw_usage": {**call["raw_usage"], **fields},
+            "provider_cache_observation": observation,
+        },
+    )
+    saved = service.store.calls(run_id)
+    reopened = benchmark_cli(service=service, args=["report", run_id])
+    assert reopened.returncode == 0, reopened.stderr
+    probe = json.loads(reopened.stdout)["benchmarks"][0]["cache_observation"]
+    assert probe["cached_prompt_ratio"] is None
+    assert probe["validation"]["status"] == "incomplete"
+    assert service.store.calls(run_id) == saved
+
+
+def test_report_reconciles_separately_saved_cache_read_usage(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    provider.usage_events = [
+        {**usage(cached=0), "completion_tokens": 1},
+        {**usage(source="deepseek", cached=40), "completion_tokens": 2},
+        {"completion_tokens": 3},
+    ]
+    value = document(root=tmp_path, provider=provider, repeats=1)
+    value["benchmark_options"] = {
+        cache_probe.BENCHMARK_ID: {"thresholds": {"min_cached_prompt_ratio": 0.3}}
+    }
+    result = run_cli(service=service, value=value)
+    assert result.returncode == 0, result.stderr
+    run_id = json.loads(result.stdout)["run_id"]
+    (call,) = service.store.calls(run_id)
+    assert call["cache_read_usage"] == {
+        "input_tokens": 100,
+        "cached_input_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 1,
+    }
+    assert call["raw_usage"] == {"completion_tokens": 3}
+    selected = call["provider_cache_observation"].copy()
+    assert selected["usage_event_index"] == 1
+    assert selected["cached_tokens"] == 40
+    assert selected["source"] == "usage.prompt_cache_hit_tokens"
+    # Older collectors kept the selected event without checking it against earlier reads.
+    selected.pop("stream_prompt_buckets")
+    selected["event_issues"] = {}
+    service.store.finish_call(
+        call["id"], "completed", {"provider_cache_observation": selected}
+    )
+    saved = service.store.calls(run_id)
+
+    reread = benchmark_cli(service=service, args=["report", run_id])
+    assert reread.returncode == 0, reread.stderr
+    probe = json.loads(reread.stdout)["benchmarks"][0]["cache_observation"]
+    assert probe["cached_prompt_ratio"] is None
+    assert probe["validation"]["status"] == "incomplete"
+    assert (
+        probe["repeats"][0]["provider_cache_observation"]["qualification"]
+        == "conflicting"
+    )
+    assert service.store.calls(run_id) == saved
 
 
 def test_declared_evidence_is_frozen_and_not_runtime_provenance(

@@ -22,10 +22,12 @@ type chatStreamDecoder struct {
 	providerReported       bool
 	nativeReasonReported   bool
 	reportedOmissions      map[string]bool
+	sourceStop             string
 	stopSequence           string
 	deferredToolCompletion bool         // empty calls wait for trailing output-limit usage
 	nullToolArguments      map[int]bool // raw null placeholders, indexed by neutral item
 	reasoningDetails       *chatReasoningDetailState
+	toolIndexes            chatToolIndexAssigner // positions for tool calls that omit "index"
 }
 
 type chatContentKey struct {
@@ -258,7 +260,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 			}
 			decoder.deferredToolCompletion = false
 		}
-		events, doneErr := decoder.nextAfterHeld(llmprotocol.Event{Type: llmprotocol.EventResponseCompleted, StopReason: decoder.stop, MatchedStopSequence: decoder.stopSequence, Usage: &decoder.usage})
+		events, doneErr := decoder.completeResponse()
 		return append(completed, events...), nil, doneErr
 	}
 	if decoder.terminal {
@@ -274,6 +276,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 	}
 	var diagnostics llmprotocol.Diagnostics
 	decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIChatV1, unknownFields)
+	decoder.toolIndexes.assign(parsed.Data, chunk.Choices)
 	if err := validateChatStreamChunk(chunk); err != nil {
 		return nil, diagnostics, err
 	}
@@ -281,7 +284,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 		return nil, diagnostics, normalizeErr
 	}
 	if decoder.context.Target == llmprotocol.OpenAIResponsesV1 && len(chunk.Choices) == 1 && len(chunk.Choices[0].Delta.ToolCalls) > 0 {
-		if nullErr := decoder.observeNullChatStreamArguments(parsed.Data); nullErr != nil {
+		if nullErr := decoder.observeNullChatStreamArguments(parsed.Data, chunk.Choices[0].Delta.ToolCalls); nullErr != nil {
 			return nil, diagnostics, nullErr
 		}
 	}
@@ -644,12 +647,11 @@ func validateChatChunkToolIndexes(calls []chatChunkToolCallWire) error {
 
 // Go decodes JSON null into a string's zero value. Record the placeholder per
 // call, but allow subsequent argument text before deciding at completion.
-func (decoder *chatStreamDecoder) observeNullChatStreamArguments(data []byte) error {
+func (decoder *chatStreamDecoder) observeNullChatStreamArguments(data []byte, calls []chatChunkToolCallWire) error {
 	var chunk struct {
 		Choices []struct {
 			Delta struct {
 				ToolCalls []struct {
-					Index    int `json:"index"`
 					Function struct {
 						Arguments json.RawMessage `json:"arguments"`
 					} `json:"function"`
@@ -660,14 +662,18 @@ func (decoder *chatStreamDecoder) observeNullChatStreamArguments(data []byte) er
 	if err := json.Unmarshal(data, &chunk); err != nil {
 		return err // the provider wire parser has already validated this JSON
 	}
-	for _, choice := range chunk.Choices {
-		for _, call := range choice.Delta.ToolCalls {
-			if bytes.Equal(bytes.TrimSpace(call.Function.Arguments), []byte("null")) {
-				if decoder.nullToolArguments == nil {
-					decoder.nullToolArguments = make(map[int]bool)
-				}
-				decoder.nullToolArguments[call.Index+1] = true
+	if len(chunk.Choices) != 1 || len(chunk.Choices[0].Delta.ToolCalls) != len(calls) {
+		return nil
+	}
+	// The raw chunk only tells which arguments are null. The call they belong
+	// to is the decoded one, whose index the decoder has already completed for
+	// providers that leave it out.
+	for position, raw := range chunk.Choices[0].Delta.ToolCalls {
+		if bytes.Equal(bytes.TrimSpace(raw.Function.Arguments), []byte("null")) {
+			if decoder.nullToolArguments == nil {
+				decoder.nullToolArguments = make(map[int]bool)
 			}
+			decoder.nullToolArguments[calls[position].Index+1] = true
 		}
 	}
 	return nil
@@ -991,7 +997,7 @@ func (decoder *chatStreamDecoder) completeChoice(reason *string, detail *chatSto
 	}
 	stop, matched := decodeChatStopWithMatch(*reason, detail, decoder.policy)
 	if len(decoder.items) == 0 {
-		decoder.stop, decoder.stopSequence = stop, matched
+		decoder.stop, decoder.sourceStop, decoder.stopSequence = stop, *reason, matched
 		if stop == llmprotocol.StopToolCall {
 			return nil, invalidProviderResponse("stream_tool_output_missing", "Chat stream ended with tool_calls but emitted no tool call")
 		}
@@ -1022,15 +1028,15 @@ func (decoder *chatStreamDecoder) completeChoice(reason *string, detail *chatSto
 			// A repeat may omit stop_reason or send null; one that names it must agree.
 			return nil, nil
 		}
-		if decoder.stop != stop || decoder.stopSequence != matched {
+		if decoder.finishReasonChanged(stop, *reason, matched) {
 			return nil, invalidProviderResponse("stream_finish_reason_changed", "Chat stream changed its finish reason")
 		}
 		return nil, nil
 	}
-	if decoder.deferredToolCompletion && (decoder.stop != stop || decoder.stopSequence != matched) {
+	if decoder.deferredToolCompletion && decoder.finishReasonChanged(stop, *reason, matched) {
 		return nil, invalidProviderResponse("stream_finish_reason_changed", "Chat stream changed its finish reason")
 	}
-	decoder.stop, decoder.stopSequence = stop, matched
+	decoder.stop, decoder.sourceStop, decoder.stopSequence = stop, *reason, matched
 	if decoder.context.Target == llmprotocol.OpenAIResponsesV1 && stop == llmprotocol.StopToolCall && decoder.policy.RequestOutputLimit > 0 {
 		for _, index := range active {
 			if decoder.itemKinds[index] == llmprotocol.ContentToolCall && decoder.toolCalls[index].Kind == "" &&
@@ -1043,6 +1049,13 @@ func (decoder *chatStreamDecoder) completeChoice(reason *string, detail *chatSto
 		}
 	}
 	return decoder.completeActiveChatItems()
+}
+
+func (decoder *chatStreamDecoder) finishReasonChanged(stop llmprotocol.StopReason, source, matched string) bool {
+	if decoder.stop != stop || decoder.stopSequence != matched {
+		return true
+	}
+	return (isProviderChatFinishReason(decoder.sourceStop) || isProviderChatFinishReason(source)) && decoder.sourceStop != source
 }
 
 func (decoder *chatStreamDecoder) completeActiveChatItems() ([]llmprotocol.Event, error) {
@@ -1071,6 +1084,8 @@ func (decoder *chatStreamDecoder) completeActiveChatItems() ([]llmprotocol.Event
 }
 
 func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
+	// Bytes after the last complete frame mean the stream was cut mid-frame.
+	cutFrame := len(bytes.TrimSpace(decoder.framer.buffer)) > 0
 	events, diagnostics, frameErr := finalizeDecoderFrames(decoder.framer.Finalize, decoder.pushFrame, decoder.policy.Limits.Diagnostics)
 	held, heldErr := decoder.releaseHeld(nil)
 	events = append(events, held...)
@@ -1088,10 +1103,40 @@ func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, l
 		failed, err := decoder.next(llmprotocol.Event{Type: llmprotocol.EventResponseFailed, Error: failure, StopReason: llmprotocol.StopError})
 		return append(events, failed), diagnostics, err
 	}
+	if reason == nil && !cutFrame && decoder.finishedWithoutSentinel() {
+		// Some OpenAI-compatible upstreams close the stream cleanly after the
+		// finish reason without sending [DONE]. The finish reason already ended
+		// every item, so a clean EOF on a frame boundary completes the response
+		// as [DONE] would. A transport error or a cut frame still fails it below.
+		completed, err := decoder.completeResponse()
+		return append(events, completed...), diagnostics, err
+	}
 	terminalEvents, finalizeDiagnostics, err := decoder.finalize(reason)
 	events = append(events, terminalEvents...)
 	diagnostics = appendDiagnostics(diagnostics, finalizeDiagnostics, decoder.policy.Limits.Diagnostics)
 	return events, diagnostics, err
+}
+
+func (decoder *chatStreamDecoder) completeResponse() ([]llmprotocol.Event, error) {
+	return decoder.nextAfterHeld(llmprotocol.Event{
+		Type: llmprotocol.EventResponseCompleted, StopReason: decoder.stop,
+		SourceStopReason: decoder.sourceStop, MatchedStopSequence: decoder.stopSequence,
+		Usage: &decoder.usage,
+	})
+}
+
+// finishedWithoutSentinel reports a stream that received a finish reason
+// which completed every output item but has not seen [DONE].
+func (decoder *chatStreamDecoder) finishedWithoutSentinel() bool {
+	if decoder.terminal || decoder.sourceStop == "" || len(decoder.items) == 0 {
+		return false
+	}
+	for index := range decoder.items {
+		if !decoder.completedItems[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func (encoder *chatStreamEncoder) Push(event llmprotocol.Event) ([][]byte, llmprotocol.Diagnostics, error) {
@@ -1305,10 +1350,10 @@ func (encoder *chatStreamEncoder) encodeCompletion(
 ) ([][]byte, llmprotocol.Diagnostics, error) {
 	encoder.terminal = true
 	var diagnostics llmprotocol.Diagnostics
-	if err := appendChatStopReasonDiagnostic(&diagnostics, event.StopReason, encoder.context.Source, encoder.policy); err != nil {
+	reason, err := resolveChatFinishReason(&diagnostics, event.StopReason, event.SourceStopReason, encoder.context.Source, encoder.policy)
+	if err != nil {
 		return nil, diagnostics, err
 	}
-	reason := encodeChatStop(event.StopReason)
 	finishFrame, err := encodeChatStreamFrame(encoder.context, chatChunkWire{
 		ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model,
 		Choices: []chatChunkChoiceWire{{Index: 0, Delta: chatChunkDeltaWire{}, FinishReason: &reason}},

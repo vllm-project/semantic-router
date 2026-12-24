@@ -151,6 +151,7 @@ def _initialize():
             cache_probe,
             draco,
             mrcr,
+            router_flow_gpqa,
             session_routing,
         )
 
@@ -158,6 +159,7 @@ def _initialize():
             draco.adapter(),
             agent_task.adapter(),
             cache_probe.adapter(),
+            router_flow_gpqa.ADAPTER,
             mrcr.adapter(),
             session_routing.adapter(),
         ):

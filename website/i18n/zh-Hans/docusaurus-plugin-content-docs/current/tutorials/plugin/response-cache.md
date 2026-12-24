@@ -1,4 +1,6 @@
 ---
+title: 响应缓存
+description: response_cache 是路由局部插件，用于复用精确或语义兼容的先前响应。
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"

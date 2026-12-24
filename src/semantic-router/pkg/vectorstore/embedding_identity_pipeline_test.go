@@ -36,7 +36,8 @@ func TestEmbeddingIdentityProtectsIngestionAndAllowsReembedding(t *testing.T) {
 		t.Fatalf("attachment used incompatible store: %v", err)
 	}
 	// A job accepted by an earlier runtime cannot bypass the worker-side guard.
-	pipeline.fileStatuses["old-job"] = &VectorStoreFile{ID: "old-job", Status: "in_progress"}
+	pipeline.fileStatuses["old-job"] = &VectorStoreFile{ID: "old-job", VectorStoreID: historical.ID, Status: "in_progress"}
+	pipeline.jobs["old-job"] = &jobControl{}
 	pipeline.processJob(ctx, IngestionJob{VectorStoreFileID: "old-job", VectorStoreID: historical.ID, FileID: file.ID})
 	status, err := pipeline.GetFileStatus("old-job")
 	if err != nil || status.Status != "failed" || status.LastError.Code != "embedding_incompatible" || embedder.called != 0 {

@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import yaml
@@ -29,6 +30,7 @@ from .dataset_io import (
     verified_lines,
 )
 from .experiments import validate_membership, validate_role
+from .fault_contract import validate_fault_schedule_entry
 from .grading import BINARY_RESULT
 from .native_output import configure as configure_output_policy
 
@@ -115,6 +117,24 @@ def compact_manifest(manifest):
     if not isinstance(manifest, dict) or "dataset" not in manifest:
         return manifest
     return {key: value for key, value in manifest.items() if key != "cases"}
+
+
+def runtime_manifest(frozen: dict[str, Any]) -> dict[str, Any]:
+    """Resolve implicit binary kinds for consumers, leaving the reviewed input intact."""
+    declared = frozen.get("result_kinds", {})
+    if not isinstance(declared, dict):
+        raise ValueError("Frozen result kinds must be an object")
+    if not declared:
+        return frozen
+    benchmarks = frozen.get("adapter_versions") or {
+        case["benchmark"] for case in frozen["cases"]
+    }
+    if all(name in declared for name in benchmarks):
+        return frozen
+    return {
+        **frozen,
+        "result_kinds": dict.fromkeys(benchmarks, BINARY_RESULT) | declared,
+    }
 
 
 def catalog():
@@ -591,6 +611,49 @@ def plan(manifest, *, policy=None):
     m["sampling"] = sampling
     if "experiment" in m:
         validate_role(m, m["experiment"]["role"])
+    case_ids = {c["id"] for c in cases}
+    for c in cases:
+        if "fault_schedule" in c:
+            fs = c["fault_schedule"]
+            if not isinstance(fs, list):
+                raise ValueError(
+                    f"case {c['id']} fault_schedule must be a list of entries"
+                )
+            c["fault_schedule"] = [
+                validate_fault_schedule_entry(entry, f"case {c['id']} fault_schedule")
+                for entry in fs
+            ]
+
+    raw_schedules = m.get("fault_schedules") or m.get("fault_schedule")
+    if raw_schedules is not None:
+        if not isinstance(raw_schedules, dict):
+            raise ValueError(
+                "fault_schedules must be an object mapping task IDs to lists of fault entries"
+            )
+        normalized_schedules = {}
+        for task_id, entries in raw_schedules.items():
+            if task_id not in case_ids:
+                raise ValueError(
+                    f"fault_schedule task ID '{task_id}' not found in manifest cases"
+                )
+            if isinstance(entries, list):
+                norm_entries = [
+                    validate_fault_schedule_entry(e, f"task {task_id} fault_schedule")
+                    for e in entries
+                ]
+            elif isinstance(entries, dict):
+                norm_entries = [
+                    validate_fault_schedule_entry(
+                        {"call_index": int(k), **v}, f"task {task_id} fault_schedule"
+                    )
+                    for k, v in entries.items()
+                ]
+            else:
+                raise ValueError(
+                    f"task {task_id} fault_schedule must be a list of entries"
+                )
+            normalized_schedules[task_id] = norm_entries
+        m["fault_schedules"] = normalized_schedules
     m["case_sha256"] = digest(cases)
     expected_weights = {
         **BENCHMARK_WEIGHTS,
@@ -606,13 +669,18 @@ def plan(manifest, *, policy=None):
     if m.get("adapter_versions", versions) != versions:
         raise ValueError("Frozen adapter versions differ from installed adapters")
     m["adapter_versions"] = versions
-    result_kinds = {
-        c["benchmark"]: get_adapter(c["benchmark"]).result_kind
-        for c in cases
-        if get_adapter(c["benchmark"]).result_kind != BINARY_RESULT
-    }
+    result_kinds = {name: get_adapter(name).result_kind for name in versions}
+    if all(kind == BINARY_RESULT for kind in result_kinds.values()):
+        result_kinds = {}
     if m.get("result_kinds", result_kinds) != result_kinds:
-        raise ValueError("Frozen result kinds differ from installed adapters")
+        sparse = {
+            name: kind for name, kind in result_kinds.items() if kind != BINARY_RESULT
+        }
+        if m["result_kinds"] != sparse:
+            raise ValueError("Frozen result kinds differ from installed adapters")
+        # Reopening a previously reviewed sparse plan must not change its identity.
+        if "plan_sha256" in m and m["plan_sha256"] == plan_digest(m):
+            result_kinds = sparse
     if result_kinds:
         m["result_kinds"] = result_kinds
     else:

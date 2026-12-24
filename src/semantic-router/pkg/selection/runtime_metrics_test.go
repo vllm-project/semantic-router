@@ -14,6 +14,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 	_ "github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics/vllmrouter"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
 type metricsSourceFunc func(context.Context) (runtimemetrics.Snapshot, error)
@@ -182,6 +183,54 @@ func TestRuntimeMetricsPreservesQualityAndConcurrentSelectorState(t *testing.T) 
 
 func f64Ptr(v float64) *float64 { return &v }
 func u64Ptr(v uint64) *uint64   { return &v }
+
+// Admit runs before estimates/utility: an infeasible pool is dropped, then
+// utility ranks only the Admit survivors with applied candidate estimates.
+func TestAdmitThenUtilityEstimatesCompose(t *testing.T) {
+	healthy := func(inflight int, p runtimemetrics.Pressure) runtimemetrics.Model {
+		return runtimemetrics.Model{HealthyReplicas: 1, Inflight: inflight, Load: float64(inflight), Pressure: p}
+	}
+	models := map[string]runtimemetrics.Model{
+		"qwen": healthy(1, runtimemetrics.Pressure{KVUsage: f64Ptr(0.97), HeadroomTokens: u64Ptr(200)}),
+		"tiny": healthy(1, runtimemetrics.Pressure{KVUsage: f64Ptr(0.2), HeadroomTokens: u64Ptr(9000)}),
+	}
+	recorder := &estimateRecorder{answers: map[string]CandidateAnswer{
+		// Without Admit, high success probability would prefer qwen.
+		"qwen/": {Status: selectiontrace.EstimateAvailable, SuccessProbability: .95, OutputLength: lengths(1, 0, 0, 0)},
+		"tiny/": {Status: selectiontrace.EstimateAvailable, SuccessProbability: .4, OutputLength: lengths(1, 0, 0, 0)},
+	}}
+	cfg := DefaultMultiFactorConfig()
+	cfg.Objective = MultiFactorObjective{Strategy: config.MultiFactorObjectiveUtility, ValuePerSuccess: .01}
+	cfg.Estimates = recorder.estimates()
+	cfg.Estimates.Mode = config.MultiFactorEstimatesModeApply
+	cfg.RuntimeMetrics = metricsSourceFunc(func(context.Context) (runtimemetrics.Snapshot, error) {
+		return runtimemetrics.Snapshot{ObservedAt: time.Now(), Models: models}, nil
+	})
+	selector := buildMFSelector(cfg, map[string]config.ModelParams{
+		"qwen": {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 2}},
+		"tiny": {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: .1, CompletionPer1M: .2}},
+	}, func(string) int { return 0 }, nil, func(string, int) (float64, bool) { return 0, false })
+
+	result, err := selector.Select(t.Context(), &SelectionContext{
+		Query:                "If 3x + 7 = 22, what is x?",
+		CandidateModels:      candidates("qwen", "tiny"),
+		InputTokens:          400,
+		ExpectedOutputTokens: 400,
+	})
+	if err != nil || result.SelectedModel != "tiny" {
+		t.Fatalf("Admit survivor was not ranked by utility: %+v %v", result, err)
+	}
+	if !strings.Contains(result.Reasoning, "admit=") || !strings.Contains(result.Reasoning, "qwen=") {
+		t.Fatalf("admit diagnostic missing after compose: %s", result.Reasoning)
+	}
+	if len(recorder.asked) != 1 || len(recorder.asked[0]) != 1 || recorder.asked[0][0].Model != "tiny" {
+		t.Fatalf("estimates must run only on Admit survivors: %+v", recorder.asked)
+	}
+	estimates := result.MultiFactor.Estimates
+	if estimates == nil || !estimates.Applied {
+		t.Fatalf("utility estimates were not applied after Admit: %+v", estimates)
+	}
+}
 
 func TestAdmitExcludesInfeasibleCapacityOnLargeRequests(t *testing.T) {
 	healthy := func(p runtimemetrics.Pressure) runtimemetrics.Model {

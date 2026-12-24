@@ -28,7 +28,7 @@ import {
   KeyValueGrid,
   Progress,
   Skeleton,
-  toast,
+  copyTextWithFeedback,
   useRetainedValue,
 } from '../../ui'
 import { benchApi, SR_BENCH_API } from './api'
@@ -270,8 +270,7 @@ function RunSheetContent({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() => {
-                    void navigator.clipboard?.writeText(run.id).catch(() => undefined)
-                    toast.success('Run ID copied')
+                    void copyTextWithFeedback(run.id, 'Run ID copied')
                   }}
                 >
                   <Copy aria-hidden="true" /> Copy run ID

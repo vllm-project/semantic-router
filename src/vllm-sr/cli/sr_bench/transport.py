@@ -19,6 +19,18 @@ from cli.vsr_trace import TRACE_HEADER, parse_trace
 
 from . import native_output
 from .activity import CHECKPOINT_SECONDS
+from .cache_usage import (  # noqa: F401 - retain the existing transport imports
+    CACHE_OBSERVATION_VERSION,
+    CACHE_READ_PATHS,
+    CACHE_REPORTING_STATES,
+    CACHE_SNAPSHOT_MISMATCH,
+    CACHE_WRITE_CONFLICT,
+    CacheUsageStream,
+    observe_cache_usage,
+    reported_cache_write_tokens,
+    reported_token_counts,
+)
+from .fault_contract import validate_fault_receipt
 
 MAX_USAGE_RECEIPT_BYTES = 12288
 MAX_RECEIPT_CALLS = 256
@@ -29,16 +41,9 @@ UNKNOWN_PHASE = "unknown"
 SESSION_PHASES = frozenset({USER_TURN_PHASE, TOOL_LOOP_PHASE, PROVIDER_STATE_PHASE})
 SESSION_ID_HEADER = "x-vsr-session-id"
 CONVERSATION_ID_HEADER = "x-conversation-id"
-CACHE_OBSERVATION_VERSION: str = "provider-cache-observation-v1"
-CACHE_REPORTING_STATES: tuple[str, ...] = ("missing", "reported_zero", "positive")
-# Native precedence: https://github.com/vllm-project/semantic-router/blob/a6d23eaff862a9d24dc10ccb778ad0618a839ef7/bench/cache_token_probe.py#L26-L37
-CACHE_READ_PATHS: tuple[tuple[str, ...], ...] = (
-    ("prompt_tokens_details", "cached_tokens"),
-    ("input_tokens_details", "cached_tokens"),
-    ("cached_tokens",),
-    ("prompt_cache_hit_tokens",),
-)
-CACHE_WRITE_CONFLICT: str = "Conflicting cache-write token usage"
+FAULT_INJECTED_HEADER = "x-mock-fault-injected"
+FAULT_RECEIPT_HEADER = "x-mock-fault-receipt"
+FAULT_CALL_INDEX_HEADER = "x-vsr-fault-call-index"
 
 
 # Shared internal transport/harness contract; preserving its exception identity.
@@ -46,6 +51,20 @@ class CallFailure(RuntimeError):  # noqa: N818
     def __init__(self, message, partial=None):
         super().__init__(message)
         self.partial = partial or {}
+
+
+def fault_receipt(headers: Mapping[str, str]) -> dict[str, Any] | None:
+    raw = headers.get(FAULT_RECEIPT_HEADER)
+    if headers.get(FAULT_INJECTED_HEADER) != "true":
+        if raw is not None:
+            raise CallFailure("Provider fault receipt has no injection acknowledgement")
+        return None
+    if raw is None or len(raw.encode("utf-8")) > MAX_USAGE_RECEIPT_BYTES:
+        raise CallFailure("Provider fault receipt is missing or oversized")
+    try:
+        return validate_fault_receipt(json.loads(raw))
+    except (TypeError, ValueError) as exc:
+        raise CallFailure("Provider fault receipt is invalid") from exc
 
 
 def final_content(content):
@@ -165,133 +184,6 @@ def normalize_usage(raw):
         "cache_write_tokens": written,
         "output_tokens": output,
     }
-
-
-def observe_cache_usage(raw: object) -> dict[str, Any]:
-    observation: dict[str, Any] = {
-        "version": CACHE_OBSERVATION_VERSION,
-        "scope": "response_usage",
-        "field_present": False,
-        "source": None,
-        "sources": [],
-        "values": {},
-        "qualification": "missing",
-        "state": "missing",
-        "cached_tokens": None,
-        "usage": None,
-        "reasons": [],
-    }
-    if raw is None:
-        return {**observation, "reasons": ["usage_missing"]}
-    if not isinstance(raw, dict):
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["invalid_usage_object"],
-        }
-    fields: dict[str, Any] = {}
-    malformed_details = False
-    for path in CACHE_READ_PATHS:
-        value: Any = raw
-        for part in path:
-            if not isinstance(value, dict):
-                malformed_details |= value is not None
-                value = None
-                break
-            value = value.get(part)
-        if value is not None:
-            fields["usage." + ".".join(path)] = value
-    observation.update(
-        field_present=bool(fields),
-        sources=list(fields),
-        values={
-            source: value if type(value) is int else None
-            for source, value in fields.items()
-        },
-    )
-    total = raw.get("prompt_tokens", raw.get("input_tokens"))
-    output = raw.get("completion_tokens", raw.get("output_tokens"))
-    missed = raw.get("prompt_cache_miss_tokens")
-    if any(
-        value is not None and (type(value) is not int or value < 0)
-        for value in (total, output, missed)
-    ):
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["invalid_reported_token_count"],
-        }
-    if malformed_details or any(
-        type(value) is not int or value < 0 for value in fields.values()
-    ):
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["invalid_cache_field"],
-        }
-    if not fields:
-        return {**observation, "reasons": ["cache_field_missing"]}
-    if len(set(fields.values())) != 1:
-        return {
-            **observation,
-            "qualification": "conflicting",
-            "state": None,
-            "reasons": ["cache_read_aliases_disagree"],
-        }
-    verified = {
-        source: value
-        for source, value in fields.items()
-        if source != "usage.cached_tokens"
-    }
-    if not verified:
-        return {
-            **observation,
-            "qualification": "unqualified",
-            "state": None,
-            "reasons": ["unverified_legacy_cache_field"],
-        }
-    source, cached = next(iter(verified.items()))
-    if total is not None and cached > total:
-        return {
-            **observation,
-            "qualification": "malformed",
-            "state": None,
-            "reasons": ["cache_read_exceeds_prompt"],
-        }
-    if total is not None and missed is not None and cached + missed != total:
-        return {
-            **observation,
-            "qualification": "conflicting",
-            "state": None,
-            "reasons": ["cache_hit_miss_total_disagree"],
-        }
-    # DeepSeek's hit field duplicates the nested count; this projection is not billing.
-    # https://api-docs.deepseek.com/api/create-chat-completion/
-    details = raw.get("prompt_tokens_details") or raw.get("input_tokens_details") or {}
-    projection = {**raw, "prompt_tokens_details": {**details, "cached_tokens": cached}}
-    try:
-        normalized = normalize_usage(projection)
-    except CallFailure as exc:
-        return {
-            **observation,
-            "qualification": (
-                "conflicting" if str(exc) == CACHE_WRITE_CONFLICT else "malformed"
-            ),
-            "state": None,
-            "reasons": [str(exc)],
-        }
-    observation.update(
-        source=source,
-        qualification="qualified" if normalized is not None else "incomplete",
-        state="positive" if cached else "reported_zero",
-        cached_tokens=cached,
-        usage=normalized,
-        reasons=[] if normalized is not None else ["incomplete_usage"],
-    )
-    return observation
 
 
 def cost_for(usage, model, prices):
@@ -462,6 +354,9 @@ def chat(
     activity=None,
     session_id: str | None = None,
     conversation_id: str | None = None,
+    fault_schedule_id=None,
+    fault_session_id=None,
+    fault_call_index: int | None = None,
 ):
     started = time.monotonic()
     endpoint = target["base_url"].rstrip("/") + "/chat/completions"
@@ -488,11 +383,18 @@ def chat(
         headers["X-VSR-Bench-Expected-Config-Hash"] = target["config_hash"]
     if target.get("max_inference_calls"):
         headers["X-VSR-Bench-Max-Inference-Calls"] = str(target["max_inference_calls"])
+    if fault_schedule_id:
+        headers["x-vsr-fault-schedule-id"] = fault_schedule_id
+    if fault_session_id:
+        headers["x-vsr-fault-session-id"] = fault_session_id
+    if fault_call_index is not None:
+        headers[FAULT_CALL_INDEX_HEADER] = str(fault_call_index)
     content = ""
     reasoning = ""
     usage = None
     model = target["model"]
     provider_model_observed = False
+    injected_fault: dict[str, Any] | None = None
     finish = None
     ttft = None
     tool_calls = {}
@@ -500,13 +402,12 @@ def chat(
     cache_read_usage: dict[str, int] | None = None
     cache_read_reported: bool | None = None
     cache_write_reported: bool | None = None
-    cache_observation = observe_cache_usage(raw=None)
-    cache_observation_issues: dict[str, int] = {}
-    usage_event_index = 0
+    cache_stream = CacheUsageStream()
     observed_session_phase = request_phase(messages)
     observed_phase_source = "request"
     done = False
     response = None
+    selection_header: str | None = None
     stop = threading.Event()
     guard_error = []
     # The finalizer fsyncs partial evidence before closing on every exit path.
@@ -519,20 +420,40 @@ def chat(
         stream_file = open(stream_path, "xb", buffering=8192)  # noqa: SIM115
 
     def partial():
+        selected_model = selection_header
+        if (
+            target["kind"] == "single"
+            and selected_model is None
+            and provider_model_observed
+        ):
+            selected_model = model
+        resp_decision = (
+            response.headers.get("x-vsr-selected-decision")
+            if response is not None
+            else None
+        )
+        resp_status = response.status_code if response is not None else None
         return {
             "final": final_content(content),
             "reasoning": reasoning,
             "model": model,
+            "provider_model_observed": provider_model_observed,
+            "selected_model": selected_model,
+            **(
+                {"router_selected_model": selection_header}
+                if target["kind"] == "mom"
+                else {}
+            ),
+            "decision": resp_decision,
+            "response_status": resp_status,
+            "fault_injected": injected_fault is not None,
+            "injected_fault": injected_fault,
             "usage": usage,
             "latency_s": time.monotonic() - started,
             "ttft_s": ttft,
             "finish_reason": finish,
             "raw_usage": raw_usage,
-            "response_status": response.status_code if response is not None else None,
-            "provider_cache_observation": {
-                **cache_observation,
-                "event_issues": cache_observation_issues,
-            },
+            "provider_cache_observation": cache_stream.receipt(),
             "cache_read_usage": cache_read_usage,
             "tool_calls": list(tool_calls.values()),
             "phase": observed_session_phase,
@@ -577,6 +498,8 @@ def chat(
                 min(limits["idle_timeout_s"], limits["total_timeout_s"]),
             ),
         )
+        selection_header = response.headers.get("x-vsr-selected-model") or None
+        injected_fault = fault_receipt(response.headers)
         if response.status_code >= HTTPStatus.BAD_REQUEST:
             raise CallFailure(f"Target HTTP {response.status_code}")
         if "text/event-stream" not in response.headers.get("content-type", ""):
@@ -613,7 +536,6 @@ def chat(
             nonlocal content, reasoning, usage, model, finish, ttft, raw_usage, done
             nonlocal provider_model_observed
             nonlocal cache_read_usage, cache_read_reported, cache_write_reported
-            nonlocal cache_observation, usage_event_index
             data = "\n".join(x[5:].lstrip() for x in lines if x.startswith("data:"))
             if not data:
                 return
@@ -630,22 +552,7 @@ def chat(
                     provider_model_observed = True
             model = obj.get("model") or model
             if "usage" in obj:
-                observed = observe_cache_usage(raw=obj["usage"])
-                qualification = observed["qualification"]
-                if qualification in {"malformed", "conflicting", "unqualified"}:
-                    cache_observation_issues[qualification] = (
-                        cache_observation_issues.get(qualification, 0) + 1
-                    )
-                if (
-                    observed["field_present"]
-                    or observed["qualification"] in {"malformed", "conflicting"}
-                    or not cache_observation["field_present"]
-                ):
-                    cache_observation = {
-                        **observed,
-                        "usage_event_index": usage_event_index,
-                    }
-                usage_event_index += 1
+                cache_stream.observe(obj["usage"])
             if obj.get("usage"):
                 raw_usage = obj["usage"]
                 usage = normalize_usage(raw_usage)
@@ -777,11 +684,6 @@ def chat(
             result["inference_call_count"] = 1
         result["cost_complete"] = result["cost_usd"] is not None
         result["config_hash"] = router_receipts(response.headers).get("config_hash")
-        result["provider_model_observed"] = provider_model_observed
-        result["selected_model"] = response.headers.get("x-vsr-selected-model") or (
-            model if provider_model_observed else None
-        )
-        result["decision"] = response.headers.get("x-vsr-selected-decision")
         if target.get("config_hash") and result["config_hash"] != target["config_hash"]:
             if response.headers.get(TRACE_HEADER) is None:
                 # The Router sends x-vsr-trace only to a caller its

@@ -2,6 +2,7 @@
 
 import copy
 
+from .contracts import runtime_manifest
 from .native_output import model_limits
 from .store import TERMINAL
 from .target_contracts import auxiliary_bindings, effective_auxiliary_targets
@@ -38,6 +39,7 @@ def candidate_manifest(baseline, targets, mode="live", name=None, experiment=Non
             "benchmark_weights",
             "cost_policy",
             "output_policy",
+            "limitations",
         )
         if key in source
     }
@@ -82,7 +84,11 @@ def validate_candidate_protocol(baseline, candidate):
         "output_policy",
     ):
         default = {} if key == "benchmark_options" else None
-        if candidate.get(key, default) != source.get(key, default):
+        expected = source.get(key, default)
+        actual = candidate.get(key, default)
+        if key == "result_kinds" and isinstance(expected, dict) and actual != expected:
+            expected = runtime_manifest(source)[key]
+        if actual != expected:
             raise ValueError(
                 f"Baseline protocol changed ({key}); prepare a new baseline before comparing this configuration"
             )

@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from cli.sr_bench import session_routing
+from cli.sr_bench.cache_usage import observe_cache_usage
 from cli.sr_bench.contracts import SESSION_AWARE, plan
 from cli.sr_bench.engine import Engine
 from cli.sr_bench.grading import SESSION_OBSERVATION_RESULT, validate_result
@@ -408,6 +409,48 @@ def test_preflight_rejects_unsupported_controls(
         }
     with pytest.raises(ValueError, match=message):
         plan(value)
+
+
+@pytest.mark.parametrize(
+    ("final_hits", "qualification"), [(3, "qualified"), (4, "conflicting")]
+)
+def test_session_report_rechecks_saved_cache_usage(
+    tmp_path: Path, provider: Provider, final_hits: int, qualification: str
+) -> None:
+    frozen = plan(
+        manifest(
+            store_path=tmp_path / "prepared", provider=provider, scenarios=("balanced",)
+        )
+    )
+    usage = {"prompt_tokens": 12, "completion_tokens": 2, "prompt_cache_hit_tokens": 3}
+    store = Store(tmp_path / "journal")
+    try:
+        run, _ = store.create(frozen)
+        call_id = store.start_call(
+            run["id"], frozen["cases"][0]["id"], "subject", "subject", {}
+        )
+        store.finish_call(
+            call_id,
+            "completed",
+            {
+                "provider_cache_observation": observe_cache_usage(usage),
+                "raw_usage": {**usage, "prompt_cache_hit_tokens": final_hits},
+            },
+        )
+        saved = store.call(run["id"], call_id)
+        report = make_report(store, run["id"])
+        session = report["summary"]["targets"][0]["session_observation"]
+        assert (
+            session["turns"][0]["provider_cache_observation"]["qualification"]
+            == qualification
+        )
+        assert session["cache_evidence_qualification_counts"] == {
+            qualification: 1,
+            "unknown": 5,
+        }
+        assert store.call(run["id"], call_id) == saved
+    finally:
+        store.db.close()
 
 
 def test_missing_usage_stays_unknown_and_failed_turn_keeps_planned_denominator(

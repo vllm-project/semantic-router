@@ -1,0 +1,122 @@
+# How OpenClaw connects to a Router: a vllm-sr provider in its openclaw.json, on Chat Completions, which its gateway
+# loads when it restarts. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: openclaw
+router_id: openclaw
+title: OpenClaw
+vendor: OpenClaw Foundation
+homepage: https://openclaw.ai
+protocol: chat
+identity: >-
+  No session header: its system prompt opens with an <!-- openclaw: comment,
+  and its session rides in prompt_cache_key, which the provider connect writes
+  turns on, and which session protection and Router Replay key on. A subagent
+  shares it and is named by the internal context that opens its task.
+connect:
+  command: vllm-sr connect openclaw --check
+  undo: vllm-sr connect openclaw --undo
+  then: openclaw gateway restart
+docs: https://vllm-sr.ai/docs/installation/agent-harness#openclaw
+verified_with: [OpenClaw 2026.12.16]
+# What OpenClaw needs from the Router: connect's configuration check reads it,
+# and the recipes' composer satisfies it.
+router:
+  identity:
+    # the Router reads the session from prompt_cache_key, and a subagent's from
+    # the internal context that opens its task
+    session: builtin
+    agent: builtin
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect:
+      status: done
+      note: a vllm-sr provider in openclaw.json, its key as ${VLLM_SR_API_KEY}, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[openclaw]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#openclaw
+        versions: [OpenClaw 2026.12.16]
+    self-check:
+      status: done
+      note: the probes; --check runs openclaw agent --local in a state directory of its own. No --launch, since its agents run in its long-running gateway, which reads providers only from its configuration.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_openclaw_document_gives_each_row
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#openclaw
+        versions: [OpenClaw 2026.12.16]
+    limits:
+      status: done
+      note: contextWindow and maxTokens on the model; the entrypoint is agents.defaults.model.primary, and every call named it; its tools run in OpenClaw.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_openclaw_names_the_variable_and_carries_the_session_in_the_cache_key
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#openclaw
+        versions: [OpenClaw 2026.12.16]
+    identity:
+      status: done
+      note: "The <!-- openclaw: comment its system prompt opens with."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [OpenClaw 2026.12.16]
+    session:
+      status: done
+      note: "prompt_cache_key, openclaw-<hash>."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [OpenClaw 2026.12.16]
+    subagents:
+      status: done
+      note: "The session its internal context names in a subagent's task."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [OpenClaw 2026.12.16]
+    housekeeping:
+      status: done
+      note: "Its context checkpoint and the memory flush before it."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [OpenClaw 2026.12.16]
+    harness-turns:
+      status: done
+      note: "Runtime context, inter-session messages, yields, system prompt updates, tool output as text."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns
+        versions: [OpenClaw 2026.12.16]
+    compaction:
+      status: done
+      note: "Compressed history, then its turn that goes on with the instruction in flight."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/openclaw-2026.12.16
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
+        versions: [OpenClaw 2026.12.16]
+    api:
+      status: done
+      note: connect's probes speak Chat Completions through the gateway, a basic reply then a streamed tool loop with its tool result. The Router translates Chat Completions to Responses and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go).
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[openclaw]
+        docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
+        versions: [OpenClaw 2026.12.16]
+    recipes:
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for OpenClaw with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [OpenClaw 2026.12.16]
+    recording:
+      status: done
+      note: "A real session from the official install, replayed in CI."
+      evidence:
+        test: e2e/testcases/agent_harness_recordings.go::agent-harness-recordings
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [OpenClaw 2026.12.16]

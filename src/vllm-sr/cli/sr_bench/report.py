@@ -15,7 +15,8 @@ from typing import Any
 
 from . import VERSION, cache_probe_compatibility
 from .accounting import cache_neutral_cost, correction_metadata, effective_calls
-from .contracts import BENCHMARK_WEIGHTS, STATELESS, planned_cells
+from .cache_usage import CACHE_REPORTING_STATES, final_cache_observation
+from .contracts import BENCHMARK_WEIGHTS, STATELESS, planned_cells, runtime_manifest
 from .failures import first_saved_failure
 from .grading import (
     BINARY_RESULT,
@@ -34,7 +35,7 @@ from .grading import (
 )
 from .native_output import model_limits
 from .target_contracts import effective_auxiliary_targets, target_inventory
-from .transport import CACHE_REPORTING_STATES, TOOL_LOOP_PHASE
+from .transport import TOOL_LOOP_PHASE
 
 BUCKETS = ("input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens")
 COMPARABLE_STATUSES = frozenset({"completed", "failed"})
@@ -119,6 +120,8 @@ def output_diagnostics(results, subject_calls, total):
 
 
 def _observed_model(call: dict[str, Any]) -> str | None:
+    if "router_selected_model" in call:
+        return call["router_selected_model"]
     if call.get("selected_model"):
         return call["selected_model"]
     if call.get("provider_model_observed") is False:
@@ -260,6 +263,154 @@ def cache_read_metrics(subject_calls: list[dict]) -> dict:
     }
 
 
+def fault_summary(
+    results,
+    subject_calls,
+    total=None,
+    *,
+    planned_case_ids=None,
+    binary_accuracy: bool = True,
+):
+    """Separate faulted and unfaulted tasks, reporting Router decisions, models, and outcomes."""
+    execution_calls: dict[tuple[Any, str], list[dict]] = {}
+    for call in subject_calls:
+        cid = call.get("case_id")
+        if cid:
+            tid = call.get("target_id")
+            execution_calls.setdefault((tid, cid), []).append(call)
+
+    results_by_execution: dict[tuple[Any, str], dict] = {}
+    for r in results:
+        cid = r.get("case_id")
+        if cid:
+            tid = r.get("target_id")
+            results_by_execution[(tid, cid)] = r
+
+    if planned_case_ids:
+        tid = next((r.get("target_id") for r in results if r.get("target_id")), None)
+        if tid is None:
+            tid = next(
+                (c.get("target_id") for c in subject_calls if c.get("target_id")),
+                None,
+            )
+        all_executions = [(tid, cid) for cid in sorted(planned_case_ids)]
+    else:
+        seen = set()
+        all_executions = []
+        for r in results:
+            cid = r.get("case_id")
+            if cid:
+                key = (r.get("target_id"), cid)
+                if key not in seen:
+                    seen.add(key)
+                    all_executions.append(key)
+        for key in execution_calls:
+            if key not in seen:
+                seen.add(key)
+                all_executions.append(key)
+
+    faulted_task_records = []
+    unfaulted_executions = []
+
+    for tid, case_id in all_executions:
+        c_calls = execution_calls.get((tid, case_id), [])
+        c_res = results_by_execution.get((tid, case_id), {})
+
+        faulted_calls = []
+        for idx, call in enumerate(c_calls):
+            is_fault = call.get("fault_injected") is True
+            if is_fault:
+                fault_info = call.get("injected_fault")
+                if fault_info is None:
+                    fault_info = {
+                        "status": call.get("response_status"),
+                        "injected": True,
+                    }
+                selected_model = _observed_model(call)
+                faulted_calls.append(
+                    {
+                        "call_id": call.get("id"),
+                        "call_index": call.get("call_index", idx),
+                        "injected_fault": fault_info,
+                        "selected_model": selected_model,
+                        "router_response": {
+                            "status": call.get("response_status"),
+                            "call_status": call.get("status"),
+                            "decision": call.get("decision"),
+                            "error": call.get("error") or call.get("failure"),
+                        },
+                    }
+                )
+
+        if faulted_calls:
+            record = {
+                "case_id": case_id,
+                "outcome": c_res.get("status", "unknown"),
+                "status": c_res.get("status", "unknown"),
+                "correct": c_res.get("correct"),
+                "error": c_res.get("error") or c_res.get("failure"),
+                "quality_failure": c_res.get("quality_failure"),
+                "latency_s": c_res.get("latency_s"),
+                "total_calls": len(c_calls),
+                "fault_count": len(faulted_calls),
+                "faulted_calls": faulted_calls,
+            }
+            if tid is not None:
+                record["target_id"] = tid
+            faulted_task_records.append(record)
+        else:
+            unfaulted_executions.append((tid, case_id))
+
+    unfaulted_results = [
+        results_by_execution[key]
+        for key in unfaulted_executions
+        if key in results_by_execution
+    ]
+    unfaulted_completed = [
+        r for r in unfaulted_results if r.get("status") == "completed"
+    ]
+    unfaulted_correct = sum(1 for r in unfaulted_completed if r.get("correct") is True)
+    faulted_completed = sum(
+        1 for t in faulted_task_records if t.get("outcome") == "completed"
+    )
+    faulted_correct = sum(1 for t in faulted_task_records if t.get("correct") is True)
+    faulted_total = len(faulted_task_records)
+    unfaulted_total = (
+        max(0, total - faulted_total)
+        if total is not None and total >= faulted_total
+        else len(unfaulted_executions)
+    )
+
+    unfaulted_case_ids = [cid for _, cid in unfaulted_executions]
+
+    return {
+        "faulted_tasks": {
+            "total": faulted_total,
+            "completed": faulted_completed,
+            "failed": faulted_total - faulted_completed,
+            "correct": faulted_correct if binary_accuracy else None,
+            "accuracy": (
+                faulted_correct / faulted_total
+                if binary_accuracy and faulted_total
+                else None
+            ),
+            "tasks": faulted_task_records,
+        },
+        "unfaulted_tasks": {
+            "total": unfaulted_total,
+            "completed": len(unfaulted_completed),
+            "failed": unfaulted_total - len(unfaulted_completed),
+            "correct": unfaulted_correct if binary_accuracy else None,
+            "accuracy": (
+                unfaulted_correct / unfaulted_total
+                if binary_accuracy and unfaulted_total
+                else None
+            ),
+            "case_ids": unfaulted_case_ids,
+        },
+    }
+
+
 def metric(
     target_id: str,
     results: list[dict[str, Any]],
@@ -269,8 +420,9 @@ def metric(
     planned_case_ids: Collection[str] | None = None,
     session_mode: str = STATELESS,
     result_kinds: dict[str, ResultKind] | None = None,
+    mode: str = "live",
 ) -> dict[str, Any]:
-    result_kinds = result_kinds or {}
+    result_kinds = {} if mode == "preview" else result_kinds or {}
     non_binary = any(kind != BINARY_RESULT for kind in result_kinds.values())
     completed = [r for r in results if r["status"] == "completed"]
     scored: list[dict[str, Any]] = []
@@ -312,9 +464,12 @@ def metric(
         else None
     )
     latencies = [
-        r.get("subject_latency_s", r["latency_s"])
+        value
         for r in completed
-        if r.get("latency_s") is not None
+        for value in [
+            r["subject_latency_s"] if "subject_latency_s" in r else r.get("latency_s")
+        ]
+        if value is not None
     ]
     known = sum(c["cost_usd"] for c in subject if _known_cost(c.get("cost_usd")))
     result = {
@@ -366,6 +521,13 @@ def metric(
         ),
         "decisions": dict(Counter(c["decision"] for c in subject if c.get("decision"))),
         "continuity": continuity(results, subject, session_mode),
+        "fault_summary": fault_summary(
+            results,
+            subject,
+            total,
+            planned_case_ids=planned_case_ids,
+            binary_accuracy=mode == "live" and not non_binary,
+        ),
         "queue_wait_p50_s": percentile(
             [r["queue_wait_s"] for r in results if r.get("queue_wait_s") is not None],
             0.5,
@@ -737,7 +899,11 @@ def cache_observation_report(
                     "latency_s": call.get("latency_s"),
                     "error": call.get("error"),
                     "session_id": call.get("session_id"),
-                    "selected_model": _observed_model(call),
+                    "selected_model": (
+                        call.get("router_selected_model")
+                        if target["kind"] == "mom"
+                        else _observed_model(call)
+                    ),
                     "config_hash": call.get("config_hash"),
                     "router_phase": (
                         call.get("phase")
@@ -745,9 +911,7 @@ def cache_observation_report(
                         else None
                     ),
                     "phase_source": call.get("phase_source"),
-                    "provider_cache_observation": call.get(
-                        "provider_cache_observation"
-                    ),
+                    "provider_cache_observation": final_cache_observation(call),
                 }
             )
     completed = [
@@ -1249,7 +1413,7 @@ def session_routing_report(
 
 def make_report(store, run_id):
     run = store.get(run_id)
-    manifest = run["manifest"]
+    manifest = runtime_manifest(run["manifest"])
     results = store.results(run_id)
     calls = effective_calls(store, run_id, summary=True)
     calls = [
@@ -1259,6 +1423,7 @@ def make_report(store, run_id):
     metrics = []
     benchmarks = []
     cells = planned_cells(manifest)
+    cache_calls: dict[str, dict[str, Any]] = {}
     for target in manifest["targets"]:
         selected_ids = {
             cell["case_id"] for cell in cells if cell["target_id"] == target["id"]
@@ -1285,7 +1450,8 @@ def make_report(store, run_id):
                 len(selected_ids),
                 planned_case_ids=selected_ids,
                 session_mode=session_mode,
-                result_kinds={} if manifest["mode"] == "preview" else kinds,
+                result_kinds=kinds,
+                mode=manifest["mode"],
             )
         )
         for benchmark in sorted({c["benchmark"] for c in manifest["cases"]}):
@@ -1307,11 +1473,8 @@ def make_report(store, run_id):
                         len(ids),
                         planned_case_ids=ids,
                         session_mode=session_mode,
-                        result_kinds=(
-                            {}
-                            if manifest["mode"] == "preview"
-                            else {benchmark: kinds[benchmark]}
-                        ),
+                        result_kinds={benchmark: kinds[benchmark]},
+                        mode=manifest["mode"],
                     ),
                 }
             )
@@ -1350,10 +1513,16 @@ def make_report(store, run_id):
                 kinds[benchmark] == CACHE_OBSERVATION_RESULT
                 and manifest["mode"] != "preview"
             ):
+                subject_calls = [
+                    store.call(run_id=run_id, call_id=call["id"])
+                    for call in tcalls
+                    if call["role"] == "subject" and call["case_id"] in ids
+                ]
+                cache_calls.update((call["id"], call) for call in subject_calls)
                 benchmarks[-1]["cache_observation"] = cache_observation_report(
                     cases=[c for c in manifest["cases"] if c["id"] in ids],
                     results=rows,
-                    calls=tcalls,
+                    calls=subject_calls,
                     thresholds=manifest["benchmark_options"][benchmark]["thresholds"],
                     target=target,
                 )
@@ -1368,7 +1537,16 @@ def make_report(store, run_id):
                 benchmarks[-1]["session_observation"] = session_routing_report(
                     cases=[c for c in manifest["cases"] if c["id"] in ids],
                     results=rows,
-                    calls=tcalls,
+                    calls=[
+                        {
+                            **call,
+                            "provider_cache_observation": final_cache_observation(
+                                store.call(run_id=run_id, call_id=call["id"])
+                            ),
+                        }
+                        for call in tcalls
+                        if call["role"] == "subject" and call["case_id"] in ids
+                    ],
                     thresholds=manifest["benchmark_options"][benchmark]["thresholds"],
                     target=target,
                 )
@@ -1576,6 +1754,19 @@ def make_report(store, run_id):
         datetime.fromisoformat(run["updated_at"])
         - datetime.fromisoformat(run["created_at"])
     ).total_seconds()
+    overall_faults = (
+        metrics[0]["fault_summary"]
+        if len(metrics) == 1
+        else fault_summary(
+            results,
+            [c for c in calls if c["role"] == "subject"],
+            len(cells),
+            binary_accuracy=manifest["mode"] == "live"
+            and all(
+                m.get("result_kind", BINARY_RESULT) == BINARY_RESULT for m in metrics
+            ),
+        )
+    )
     report: dict[str, Any] = {
         "version": VERSION,
         "run_id": run_id,
@@ -1604,7 +1795,9 @@ def make_report(store, run_id):
                     else None
                 )
             ),
+            "fault_summary": overall_faults,
         },
+        "fault_summary": overall_faults,
         "benchmarks": benchmarks,
         "limitations": limitations,
         "provenance": {
@@ -1645,16 +1838,12 @@ def make_report(store, run_id):
         report["cache_probe_compatibility"] = cache_probe_compatibility.project(
             run=run,
             benchmarks=benchmarks,
-            calls={
-                call["id"]: store.call(run_id=run_id, call_id=call["id"])
-                for call in calls
-                if call["case_id"] in cache_case_ids and call["role"] == "subject"
-            },
+            calls=cache_calls,
         )
     return report
 
 
-def _comparison_protocol(baseline, candidate):
+def _comparison_protocol(baseline: dict[str, Any], candidate: dict[str, Any]) -> None:
     if baseline.get("output_policy", "bounded") != candidate.get(
         "output_policy", "bounded"
     ):
@@ -1675,6 +1864,11 @@ def _comparison_protocol(baseline, candidate):
     ):
         if baseline.get(key) != candidate.get(key):
             raise ValueError(f"Cannot compare different {key}")
+
+    if (baseline.get("fault_schedules") or {}) != (
+        candidate.get("fault_schedules") or {}
+    ):
+        raise ValueError("Cannot compare different fault_schedules")
 
     if effective_auxiliary_targets(baseline) != effective_auxiliary_targets(candidate):
         raise ValueError("Cannot compare changed effective judge/simulator targets")

@@ -1,5 +1,6 @@
 ---
 title: Read the results
+description: Read sr-bench reports, scores and paired comparisons, use the Dashboard's evaluation pages, and recover unfinished work.
 ---
 
 # Read the results
@@ -148,6 +149,18 @@ complete benchmarks:
 
 A subset macro result keeps its subset label, and is not the full score.
 
+### Router Flow GPQA diagnostic
+
+The opt-in `router-flow-gpqa-evalscope` smoke diagnostic has its own frozen
+adapter version. It applies EvalScope 1.8.1's grader to completed final answers,
+while sr-bench retains streaming, no retries and output-limit failures.
+Its accuracy still divides by all planned cases, including failed and
+undispatched cases. Reports label it an extension diagnostic and leave
+`sr_bench_score` null. This is not unchanged native benchmark parity.
+Retain the frozen manifest for the native source and suite digests, choice
+order, sampling and any smaller-prefix disclosure; the report's plan and case
+hashes identify that manifest. Public reference scores are not included.
+
 ### Paired comparisons
 
 Paired comparison selects the strongest observed single model, by the same
@@ -207,14 +220,33 @@ detail and bounded SSE files retain the raw evidence. The diagnostic recognizes
 the two nested cached-token paths and the verified DeepSeek hit alias.
 [DeepSeek's schema](https://api-docs.deepseek.com/api/create-chat-completion/)
 defines that alias as the nested cached count and requires hit plus miss tokens
-to equal prompt tokens. Duplicate fields must agree, and each count is used once.
+to equal prompt tokens. Duplicate fields must agree, including aliases for prompt
+and output token counts and cache writes across both token-detail objects.
+Each count is used once.
 The root `usage.cached_tokens` field remains unqualified legacy evidence.
+An omitted count supplies no evidence. Any prompt, completion, hit, miss or write
+count explicitly set to `null` is malformed, even when another alias reports a
+valid count. This includes counts in either token-detail object.
 
 Malformed, conflicting, incomplete and unqualified observations carry distinct
 reasons. Earlier malformed/conflicting/unqualified events remain in `event_issues`
-even if a later event supplies valid values. Repeated SSE usage snapshots are not
-added together. A later event without cache fields does not erase the last
-cache-bearing snapshot.
+even if a later event supplies valid values. A call has one set of prompt
+counts across SSE usage events: prompt total, cache hits, cache misses and
+cache writes. Each event constrains only the counts it reports. An omission
+does not assert zero; an explicit zero must agree. Hits plus misses must equal
+the prompt total, and writes are part of misses, not an additional bucket.
+For example, 40 hits out of 100 prompt tokens cannot agree with a later report
+of 100 misses, even if that event omits hits.
+
+Once a verified cache read and its prompt total have been reported together,
+the report combines consistent prompt buckets with the final completion count;
+it never adds repeated snapshots together. A contradictory event leaves the
+ratio unknown and cache-dependent checks incomplete, even if a subsequent
+event repeats the original values. For older receipts, the report checks the
+selected observation against both the separately saved cache read and the final
+usage. A saved read of zero conflicts with a later hit count of 40 even if the
+final event reports only completion tokens. Reporting does not change the stored
+provider snapshot or billing.
 
 The full-cohort `cached_prompt_ratio` is available only when every planned repeat
 completed and has qualified, complete usage. Its denominator includes fresh input,
@@ -245,9 +277,18 @@ jq -e '.status == "completed" and
    length > 0 and all(.[]; .cache_observation.validation.status == "pass"))' report.json
 ```
 
+For new plans that include a non-binary benchmark, `result_kinds` in the frozen
+manifest and report provenance lists every benchmark, including binary ones.
+Binary-only plans still omit the field. Workers, run summaries and reports expand
+implicit binary kinds when loading older mixed plans. The saved manifest retains
+the exact declarations and digest that were reviewed.
+
 Cache and mixed cohorts have no combined quality, Wilson interval or published
-sr-bench score. Dashboard labels their accuracy as **Not applicable**, independently
-of execution status; observed cases do not become scored cases. Binary-only
+sr-bench score. Their `fault_summary` counts faulted and unfaulted tasks, but
+leaves each group's `correct` and `accuracy` null. The Dashboard shows binary
+accuracy as **Not applicable** for these cohorts, weighted rubrics and token
+coverage, independently of execution status. Observed cases do not become
+scored cases. Binary-only
 comparison, replay, regrade and training export reject
 them. Latency, URL differences and a stable session ID do not prove cache reuse,
 model equivalence or savings. Local HTTP fixtures establish observation behavior;
@@ -268,17 +309,24 @@ transport status and existing provider observation.
 For complete, qualified observations, the two nested cached-token paths and the
 DeepSeek hit field reproduce the native token totals, reporting states,
 source counts and threshold decisions. Repeated aliases and SSE snapshots still
-count once. Raw input/output counts are projected independently, so a missing
-completion count does not erase a reported prompt count. A missing count remains
-null, and contradictory count aliases cannot supply a total. A cache-bearing
-snapshot and final usage with different prompt totals cannot supply a ratio.
+count once. Input and output counts are projected independently. A completion-only
+final event can use the prompt total from a qualified cache observation.
+A count without evidence stays null, and contradictory aliases cannot supply
+a total. Conflicting prompt buckets cannot supply a cache ratio.
 
 Every planned repeat stays present, including an unstarted baseline. Unknown
 HTTP status, usage, latency and model names remain null rather than adopting the
 native runner's zero or empty-string defaults. `response_model` requires an actual
-provider model field; a requested model or selected-model header does not fill it.
-The configured `model`, observed `response_model`, and `selected_model` remain
-separate. Latency and requests-per-second describe this streaming execution,
+provider model field and retains it even if the stream ends early. A requested
+model or selected-model header does not fill it.
+For a MoM target, `selected_model` requires the recorded `x-vsr-selected-model`
+response header, including when a routed request returns an HTTP error. A model
+in the SSE body identifies the backend response, not the Router's selection.
+A request refused before routing and a repeat never sent have no selection.
+A failed repeat still makes the sequence incomplete. Older calls without header
+evidence cannot qualify the Router arm. Direct baselines can still use their
+observed response model.
+Latency and requests-per-second describe this streaming execution,
 not the buffered native run or a cache-performance comparison.
 
 The projection carries `validation_failures` for incomplete execution, unknown
@@ -309,7 +357,9 @@ undispatched turn counts separate. The HTTP success rate uses every frozen turn
 as its denominator, so a partial run is a lower bound. Latency uses successful
 responses; p95 is assessable only for a complete session run. Selected-model
 continuity and tool-loop switch violations use only transitions with known
-models. Missing model, usage and cache evidence remains unknown.
+models. Missing model, usage and cache evidence remains unknown. Each turn's
+cache qualification is checked against the saved call's final usage without
+changing the original provider receipt.
 
 Each turn records three distinct phase values: `benchmark_phase` comes from the
 frozen schedule, `request_phase` is derived from the messages actually sent, and

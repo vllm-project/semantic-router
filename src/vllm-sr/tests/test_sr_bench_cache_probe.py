@@ -18,6 +18,8 @@ from typing import Any
 import pytest
 from cli.sr_bench import cache_probe
 from cli.sr_bench.adapters import get_adapter
+from cli.sr_bench.candidate_plans import validate_candidate_protocol
+from cli.sr_bench.canonical import plan_digest
 from cli.sr_bench.contracts import BENCHMARK_WEIGHTS, SESSION_AWARE, plan
 from cli.sr_bench.datasets import DatasetReader
 from cli.sr_bench.grading import CACHE_OBSERVATION_RESULT, validate_result
@@ -72,6 +74,7 @@ class Provider(ThreadingHTTPServer):
         self.fault: str | None = None
         self.fault_at: int = 1
         self.omit_model: bool = False
+        self.omit_selection_header: bool = False
         self.config_hash: str | None = "fixture-config"
         self.legacy_receipts: bool = False
         self.entered = threading.Event()
@@ -117,6 +120,14 @@ class Handler(BaseHTTPRequestHandler):
         if fault == "http":
             self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
             return
+        if fault in {"routed_error", "unrouted_error"}:
+            if fault == "routed_error":
+                self.send_response(HTTPStatus.TOO_MANY_REQUESTS)
+                self.send_header("x-vsr-selected-model", "reported-model")
+            else:
+                self.send_response(HTTPStatus.NOT_FOUND)
+            self.end_headers()
+            return
         streamed = body.get("stream") is True and fault != "buffered"
         self.send_response(HTTPStatus.OK)
         self.send_header(
@@ -132,8 +143,13 @@ class Handler(BaseHTTPRequestHandler):
             if provider.config_hash is not None:
                 trace.append(f"config_hash={json.dumps(provider.config_hash)}")
             self.send_header(keyword=TRACE_HEADER, value=", ".join(trace))
-        if not provider.omit_model:
+        if not provider.omit_model and not provider.omit_selection_header:
             self.send_header("x-vsr-selected-model", "reported-model")
+        if fault == "acknowledged_delay":
+            self.send_header("x-mock-fault-injected", "true")
+            self.send_header(
+                "x-mock-fault-receipt", json.dumps({"call_index": index, "delay": 0})
+            )
         self.end_headers()
         if fault == "cancel":
             self.wfile.write(b": waiting for cancellation\n\n")
@@ -480,7 +496,11 @@ def test_explicit_null_preserves_the_existing_transport_contract(
     probe = json.loads(result.stdout)["summary"]["targets"][0]["cache_observation"]
     assert probe["cached_tokens"] is None
     assert probe["cached_prompt_ratio"] is None
-    assert probe["repeats"][0]["provider_cache_observation"]["field_present"] is False
+    observation = probe["repeats"][0]["provider_cache_observation"]
+    assert observation["field_present"] is True
+    assert observation["qualification"] == "malformed"
+    path = f"{parent}.{key}" if parent else key
+    assert observation["values"] == {"usage." + path: None}
     if exit_code:
         assert probe["repeats"][0]["error"] == "Invalid token usage buckets"
         assert probe["undispatched_repeats"] == 5
@@ -723,29 +743,43 @@ def test_stream_snapshots_and_duplicate_aliases_are_not_added(
     raw["prompt_tokens_details"]["cache_write_tokens"] = 10
     raw["prompt_cache_hit_tokens"] = 40
     raw["prompt_cache_miss_tokens"] = 60
-    provider.usage_events = [raw, usage(cached=None) if later_omission else raw]
-    result = run_cli(
-        service=service, value=document(root=tmp_path, provider=provider, repeats=1)
-    )
+    final = {**usage(cached=None), "completion_tokens": 13} if later_omission else raw
+    provider.usage_events = [raw, final]
+    value = document(root=tmp_path, provider=provider, repeats=1)
+    value["targets"][0].update(kind="mom", config_hash="fixture-config")
+    result = run_cli(service=service, value=value)
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     probe = report["summary"]["targets"][0]["cache_observation"]
     assert probe["cached_tokens"] == 40
     assert probe["prompt_tokens"] == 100
     assert probe["cached_prompt_ratio"] == 0.4
+    assert probe["completion_tokens"] == final["completion_tokens"]
+    assert (
+        report["cache_probe_compatibility"]["router"]["completion_tokens"]
+        == probe["completion_tokens"]
+    )
     observation = probe["repeats"][0]["provider_cache_observation"]
     assert observation["source"] == "usage.prompt_tokens_details.cached_tokens"
     assert observation["usage_event_index"] == (0 if later_omission else 1)
-    assert service.store.calls(report["run_id"])[0]["usage"] == normalize_usage(
-        provider.usage_events[-1]
-    )
-    assert "cache_write_tokens" in observation["usage"]
+    assert observation["usage"]["cache_write_tokens"] == 10
+    assert observation["usage"]["output_tokens"] == final["completion_tokens"]
+    reread = make_report(service.store, report["run_id"])
+    assert reread["benchmarks"][0]["cache_observation"] == probe
+    (call,) = service.store.calls(report["run_id"])
+    assert call["raw_usage"] == final
+    assert call["response_usage"] == normalize_usage(final)
+    assert call["provider_cache_observation"]["usage"]["output_tokens"] == 3
 
 
+@pytest.mark.parametrize("invalid_count", ["40", None], ids=["string", "null"])
 def test_later_valid_event_does_not_hide_an_invalid_alias(
-    tmp_path: Path, provider: Provider, service: Server
+    tmp_path: Path, provider: Provider, service: Server, invalid_count: str | None
 ) -> None:
-    provider.usage_events = [usage(source="deepseek", cached="40"), usage(cached=40)]
+    provider.usage_events = [
+        {**usage(cached=None), "prompt_cache_hit_tokens": invalid_count},
+        usage(cached=40),
+    ]
     value = document(root=tmp_path, provider=provider, repeats=1)
     value["benchmark_options"] = {
         cache_probe.BENCHMARK_ID: {"thresholds": {"min_cached_prompt_ratio": 0.1}}
@@ -937,10 +971,8 @@ def test_preparation_and_copy_only_discovery_do_not_need_bench(
     assert discovered.stdout.strip() == CACHE_OBSERVATION_RESULT
 
 
-def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
-    tmp_path: Path, provider: Provider, service: Server
-) -> None:
-    value = plan(document(root=tmp_path, provider=provider, repeats=1))
+def _mixed_cache_document(root: Path, provider: Provider) -> dict[str, Any]:
+    value = plan(document(root=root, provider=provider, repeats=1))
     for key in ("dataset", "adapter_versions", "plan_sha256"):
         value.pop(key)
     value["cases"].append(
@@ -951,11 +983,51 @@ def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
             "answer": "A",
         }
     )
+    return value
+
+
+def test_legacy_mixed_plan_round_trip(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    full = plan(_mixed_cache_document(tmp_path, provider))
+    legacy = {
+        **full,
+        "result_kinds": {cache_probe.BENCHMARK_ID: CACHE_OBSERVATION_RESULT},
+    }
+    legacy["plan_sha256"] = plan_digest(legacy)
+    assert plan(legacy) == legacy
+    validate_candidate_protocol({"manifest": legacy}, full)
+
+    started = run_cli(service=service, value=legacy)
+    assert started.returncode == 0, started.stderr
+    run_id = json.loads(started.stdout)["run_id"]
+    reread = benchmark_cli(service=service, args=["report", run_id])
+    assert reread.returncode == 0, reread.stderr
+    report = json.loads(reread.stdout)
+    target = report["summary"]["targets"][0]
+    assert target["result_kind"] == "mixed"
+    assert target["scored"] == target["observed"] == 1
+    assert report["provenance"]["plan_sha256"] == legacy["plan_sha256"]
+    kinds = {cache_probe.BENCHMARK_ID: CACHE_OBSERVATION_RESULT, "mmlu-pro": "binary"}
+    assert report["provenance"]["result_kinds"] == kinds
+    (summary,) = service.store.list(summary=True)
+    assert summary["manifest"]["result_kinds"] == kinds
+    assert service.store.get(run_id)["manifest"] == legacy
+
+
+def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    value = _mixed_cache_document(tmp_path, provider)
     result = run_cli(service=service, value=value)
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     target = report["summary"]["targets"][0]
     assert target["result_kind"] == "mixed"
+    kinds = {cache_probe.BENCHMARK_ID: CACHE_OBSERVATION_RESULT, "mmlu-pro": "binary"}
+    frozen = service.store.get(report["run_id"])["manifest"]
+    assert frozen["result_kinds"] == kinds
+    assert report["provenance"]["result_kinds"] == kinds
     assert target["scored"] == target["observed"] == 1
     assert target["complete"] is True
     assert "cache_observation" not in target
@@ -971,6 +1043,8 @@ def test_mixed_observations_have_no_combined_quality_or_binary_only_exports(
     )
     by_benchmark = {row["benchmark"]: row for row in report["benchmarks"]}
     assert by_benchmark["mmlu-pro"]["accuracy"] == 1
+    assert by_benchmark["mmlu-pro"]["fault_summary"]["unfaulted_tasks"]["accuracy"] == 1
+    assert target["fault_summary"]["unfaulted_tasks"]["accuracy"] is None
     assert (
         by_benchmark[cache_probe.BENCHMARK_ID]["cache_observation"]["planned_repeats"]
         == 1

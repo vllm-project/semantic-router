@@ -31,6 +31,10 @@ describe('harness logos', () => {
       ['codex', 'Codex'],
       ['opencode', 'OpenCode'],
       ['deepseek_harness', 'DeepSeek Harness'],
+      ['openclaw', 'OpenClaw'],
+      ['antigravity', 'Antigravity'],
+      ['pi', 'Pi'],
+      ['copilot_cli', 'Copilot CLI'],
     ]) {
       const html = render(<HarnessLogo harness={harness} />)
       expect(html).toContain(`aria-label="${label}"`)
@@ -87,6 +91,22 @@ describe('agent context of a record', () => {
     expect(html).toContain('>main<')
     expect(html).toContain('Started a subagent on this call')
     expect(html).toContain('Picked the session model')
+  })
+
+  it('leaves the mark off a later call whose history repeats the spawn', () => {
+    const later = {
+      ...claudeSpawnCall,
+      tool_trace: {
+        tool_names: ['Agent', 'Read'],
+        steps: [
+          { type: 'assistant_tool_call', source: 'request', tool_name: 'Agent' },
+          { type: 'client_tool_result', source: 'request', tool_name: 'Agent' },
+          { type: 'assistant_tool_call', source: 'response', tool_name: 'Read' },
+        ],
+      },
+    }
+    const html = render(<InsightsAgentContext record={later} run={claudeRun.run} />)
+    expect(html).not.toContain('Started a subagent on this call')
   })
 
   it('shows a Codex subagent kind and an OpenCode title call as housekeeping', () => {

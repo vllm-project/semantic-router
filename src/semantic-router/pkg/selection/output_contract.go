@@ -13,10 +13,14 @@ import (
 // already chooses its tools; one that also answers in text leaves the call to
 // the model. It reports whether the request changed.
 func ApplyDecisionOutput(request *llmprotocol.Request, decision *config.Decision) bool {
-	if request == nil || decision == nil || !decision.Output.GeneratesImages() || request.ImageGeneration != nil {
+	if request == nil || decision == nil || !decision.Output.ProducesImages() || request.ImageGeneration != nil {
 		return false
 	}
-	request.ImageGeneration = &llmprotocol.ImageGenerationOptions{}
+	opts := &llmprotocol.ImageGenerationOptions{}
+	if decision.Output.EditsImages() {
+		opts.Action = config.OutputActionEdit
+	}
+	request.ImageGeneration = opts
 	if decision.Output.ImageOnly() && (request.ToolChoice.Mode == "" || request.ToolChoice.Mode == llmprotocol.ToolChoiceAuto) && request.ToolChoice.Name == "" {
 		request.ToolChoice = llmprotocol.ToolChoice{Mode: llmprotocol.ToolChoiceImageGeneration}
 	}

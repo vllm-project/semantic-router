@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/parity"
@@ -229,6 +230,7 @@ func TestUnknownAndUnpublishedModelsOnAListener(t *testing.T) {
 		{"unpublished", "/v1/chat/completions", "other-model", http.StatusForbidden, "permission_error", "model_not_allowed", `The model "other-model" is not available on this endpoint.`},
 		{"unknown", "/v1/chat/completions", "no-such-model", http.StatusNotFound, "invalid_request_error", "model_not_found", "The model `no-such-model` does not exist or you do not have access to it."},
 		{"unknown to a Messages client", "/v1/messages", "no-such-model", http.StatusNotFound, "not_found_error", "", "The model `no-such-model` does not exist or you do not have access to it."},
+		{"retired", "/v1/chat/completions", "vllm-sr/mom-v1-blend", http.StatusNotFound, "invalid_request_error", "model_not_found", "The model `vllm-sr/mom-v1-blend` does not exist: " + modelcatalog.RetiredBuiltInModelMessage("vllm-sr/mom-v1-blend")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			record := runClientErrorCase(t, listener, test.path, request(test.model), nil)
