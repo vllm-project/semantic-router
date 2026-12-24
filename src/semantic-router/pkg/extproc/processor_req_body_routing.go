@@ -525,6 +525,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 		}
 	}
 	bindPreparedDispatchArtifact(common, ctx, prepared)
+	r.noteSentPrompt(ctx, dispatch, prepared.body)
 	logging.ComponentDebugEvent("extproc", "provider_dispatch_encoded", map[string]interface{}{
 		"request_id":  ctx.RequestID,
 		"model":       dispatch.logicalModel,
