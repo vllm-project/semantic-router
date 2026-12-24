@@ -42,11 +42,12 @@ type chatStreamEncoder struct {
 
 // chatStreamToolCall is what a Chat client already holds of one call. Clients
 // join the string fields of a call's deltas, so each identity field goes out
-// once: the ID and type with the first delta, the name with the first delta
-// that knows it.
+// once: the ID and type with the first delta, the name and extra_content with
+// the first delta that knows them.
 type chatStreamToolCall struct {
 	index                          int
 	announced, named, hasArguments bool
+	hasExtraContent                bool
 }
 
 func (OpenAIChatCodec) NewDecoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamDecoder {
@@ -196,6 +197,8 @@ type chatChunkToolCallWire struct {
 	Type     string               `json:"type,omitempty"`
 	Function chatFunctionCallWire `json:"function,omitzero"`
 	Custom   *chatCustomCallWire  `json:"custom,omitempty"`
+	// Gemini's thought signature, as on a buffered call.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 func (decoder *chatStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
@@ -1264,7 +1267,9 @@ func (encoder *chatStreamEncoder) applyToolCallDelta(event llmprotocol.Event, ch
 	}
 	state := encoder.toolCall(event.ToolCall.ID)
 	call := encodeChatToolCall(*event.ToolCall)
-	delta := chatChunkToolCallWire{Index: state.index, Function: call.Function, Custom: call.Custom}
+	delta := chatChunkToolCallWire{
+		Index: state.index, Function: call.Function, Custom: call.Custom, ExtraContent: state.takeExtraContent(*event.ToolCall),
+	}
 	if !state.announced {
 		delta.ID, delta.Type = call.ID, call.Type
 	}

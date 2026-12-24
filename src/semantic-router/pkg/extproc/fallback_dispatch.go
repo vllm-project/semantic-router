@@ -548,6 +548,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	ctx.SemanticResponse = &candidateResponse
 	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
+	r.recordToolCallExtraContent(ctx, &candidateResponse, candidateModel)
 	// The call was buffered, but the client still reads its own stream, which
 	// is rendered with its own stream options.
 	reqCopy.Stream, reqCopy.StreamOptions = origSemanticRequest.Stream, origSemanticRequest.StreamOptions

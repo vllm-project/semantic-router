@@ -167,6 +167,8 @@ type chatToolCallWire struct {
 	Custom   *chatCustomCallWire  `json:"custom,omitempty"`
 	// Ollama sends the stream-only index on buffered tool calls too.
 	Index *int `json:"index,omitempty"`
+	// Gemini signs a call here and requires the object back with the call.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 type chatFunctionCallWire struct {
@@ -233,10 +235,12 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 		envelope.OutputLimitField = "max_tokens"
 	}
 	metadata.noteProviderSpecificFields(wire.Messages)
-	// Decoding drops client metadata, no-op values and the text alias beside
-	// typed reasoning blocks and replaces null tool schemas, so the source
-	// bytes no longer describe the request and must not be replayed upstream.
-	if metadata.removed || len(dropped) > 0 || chatMessagesDropReasoningAlias(wire.Messages) || chatToolsHaveNullSchema(wire.Tools) {
+	// Decoding drops client metadata, no-op values, a null extra_content and
+	// the text alias beside typed reasoning blocks and replaces null tool
+	// schemas, so the source bytes no longer describe the request and must not
+	// be replayed upstream.
+	if metadata.removed || len(dropped) > 0 || chatMessagesDropReasoningAlias(wire.Messages) || chatToolsHaveNullSchema(wire.Tools) ||
+		chatCallsHaveNullExtraContent(wire.Messages) {
 		envelope.Request = nil
 	}
 	diagnostics := metadata.diagnostics(policy)
@@ -420,6 +424,9 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 				"messages.tool_calls.function.TokenizedArguments is provider execution metadata and is not accepted from clients",
 				nil,
 			)
+		}
+		if err := validateChatExtraContent(call.ExtraContent); err != nil {
+			return llmprotocol.Message{}, err
 		}
 	}
 	role, err := validateChatMessageEnvelope(wire)

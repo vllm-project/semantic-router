@@ -208,6 +208,11 @@ type ToolCall struct {
 	// Name is then the tool's name inside it. A backend receives it only where
 	// the request keeps namespaces; others get the flat name of the tool.
 	Namespace string
+	// ExtraContent is the Chat extra_content object a provider put on the call,
+	// where Gemini puts its thought signature. It is provider state and no part
+	// of the conversation, so whatever serializes a neutral request or response,
+	// such as a cache identity or a token count, leaves it out.
+	ExtraContent json.RawMessage `json:"-"`
 }
 
 type ToolResult struct {

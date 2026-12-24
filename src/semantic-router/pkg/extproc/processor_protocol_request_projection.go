@@ -59,11 +59,12 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
 	projected = projectReasoningDisplay(projected, target)
 	projected = r.projectControlTokens(projected, model)
+	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		customToolDiagnostics, otherDiagnostics), err
+		customToolDiagnostics, otherDiagnostics, extraContentDiagnostics), err
 }
 
 // projectCustomToolsForBackend sends a Messages backend each custom tool as a
