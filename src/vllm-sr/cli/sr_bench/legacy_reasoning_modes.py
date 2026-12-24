@@ -9,6 +9,7 @@ import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .canonical import digest
 from .dataset_io import MAX_ROWS, read_small
@@ -126,12 +127,35 @@ def _without_controls(params: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443}
+
+
+def _endpoint(base_url: Any) -> Any:
+    """The chat endpoint that requests reach, whichever way its URL is spelled."""
+    if not isinstance(base_url, str):
+        return base_url
+    try:
+        parts = urlsplit(chat_endpoint(base_url))
+        port = parts.port
+    except ValueError:
+        return base_url
+    if parts.scheme not in DEFAULT_PORTS or not parts.hostname:
+        return base_url
+    # urlsplit lowercases the scheme and host; an explicit default port is the same.
+    return [
+        parts.scheme,
+        parts.hostname,
+        DEFAULT_PORTS[parts.scheme] if port is None else port,
+        parts.path,
+    ]
+
+
 def _group(target: dict[str, Any]) -> str:
     """One endpoint and model is one group, whatever the target kind or URL spelling."""
-    base_url = target.get("base_url")
     # Plan validation, which runs later, rejects a missing or malformed URL.
-    endpoint = chat_endpoint(base_url) if isinstance(base_url, str) else base_url
-    return digest({"endpoint": endpoint, "model": target.get("model")})
+    return digest(
+        {"endpoint": _endpoint(target.get("base_url")), "model": target.get("model")}
+    )
 
 
 def _execution_settings(target: dict[str, Any]) -> dict[str, Any]:

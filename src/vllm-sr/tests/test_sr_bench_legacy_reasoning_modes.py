@@ -445,6 +445,44 @@ def test_a_trailing_slash_does_not_make_another_endpoint(url: str) -> None:
         _template(condition_pair("NR", base_url=url))
 
 
+def endpoint_pair(mode: str, first: str, second: str) -> dict[str, Any]:
+    source = condition_pair(mode, base_url=second)
+    source["targets"][0]["base_url"] = first
+    return source
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("http://host/v1", "http://host:80/v1"),
+        ("https://host/v1", "https://host:443/v1/"),
+        ("http://host/v1", "HTTP://HOST/v1"),
+        ("http://[::1]/v1", "http://[::1]:80/v1"),
+    ],
+)
+def test_spellings_of_one_endpoint_share_a_group(first: str, second: str) -> None:
+    one, other = _template(endpoint_pair("NR_REASONING", first, second))
+    assert one["group"] == other["group"]
+    with pytest.raises(ValueError, match="duplicate"):
+        _template(endpoint_pair("NR", first, second))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("http://host/v1", "http://host:8080/v1"),
+        ("http://host/v1", "https://host/v1"),
+        ("https://host/v1", "https://host:80/v1"),
+        ("http://host/v1", "http://other/v1"),
+        ("http://host/v1", "http://host/v2"),
+        ("http://host/V1", "http://host/v1"),
+    ],
+)
+def test_different_endpoints_do_not_share_a_group(first: str, second: str) -> None:
+    one, other = _template(endpoint_pair("NR", first, second))
+    assert one["group"] != other["group"]
+
+
 @pytest.mark.parametrize("seed", [True, -1, 2**32])
 def test_mode_export_retains_native_seed_bounds(seed: Any, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unsigned 32-bit"):

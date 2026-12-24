@@ -438,8 +438,10 @@ Create a run template with a target profile for each condition:
 
 Use `api_key_env` when a target needs credentials. Every target must have one
 condition; aliases cannot duplicate a mode on the same endpoint/model, whatever
-the target's `kind` or `config_hash`. A trailing slash on `base_url` doesn't make
-another endpoint, because requests go to the same chat URL. Keep non-reasoning
+the target's `kind` or `config_hash`. A trailing slash, the case of the scheme
+or host, and an explicit default port (`:80` for `http`, `:443` for `https`) in
+`base_url` don't make another endpoint, because requests reach the same one.
+Keep non-reasoning
 request settings equal within that group; a default stated on one target, such
 as `temperature: 0`, matches the same default omitted from another.
 Those targets must also share `session_mode`, `max_inference_calls`,
