@@ -110,11 +110,14 @@ func (r *OpenAIRouter) prepareAlternateDispatch(
 		bindProviderRequest(&view, alternate, request)
 		view.structuredOutputPass = nil
 		dispatch.restoreCaller(request)
+		ctx.callerRequestParams.restore(request, ctx.appliedRequestParams, true)
 		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
 		r.applyDispatchReasoning(request, alternate, &view)
-		if _, policyErr := pluginruntime.ApplyRequestParams(request, r.dispatchRequestParams(&view)); policyErr != nil {
+		alternatePolicy := r.dispatchRequestParamsForRef(&view, &ref)
+		if _, policyErr := pluginruntime.ApplyRequestParams(request, alternatePolicy); policyErr != nil {
 			return dispatchCandidate{}, admission, policyErr
 		}
+		view.appliedRequestParams = alternatePolicy
 		alternate.compressionPending = dispatch.compressionPending
 		candidateRequest, candidateAdmission, candidateErr := r.prepareFinalCandidate(alternate, &view)
 		candidateAdmission.ExcludedCandidates = admission.ExcludedCandidates
@@ -187,6 +190,7 @@ func commitDispatchCandidate(ctx *RequestContext, dispatch *providerDispatch, ca
 	ctx.VSRReasoningMode, ctx.VSRReasoningReason = view.VSRReasoningMode, view.VSRReasoningReason
 	ctx.PromptCacheAction, ctx.PromptCacheReason = view.PromptCacheAction, view.PromptCacheReason
 	ctx.PromptCacheInserted, ctx.PromptCachePreserved = view.PromptCacheInserted, view.PromptCachePreserved
+	ctx.appliedRequestParams = view.appliedRequestParams
 	ctx.TraceContext = view.TraceContext
 	ctx.copyDispatchCompression(view)
 	ctx.PluginBackendModel = model

@@ -604,6 +604,7 @@ _Appears in:_
 | `use_reasoning` _boolean_ | UseReasoning enables reasoning mode for this model |  | Optional: \{\} <br /> |
 | `reasoning_mode` _string_ | ReasoningMode selects the model's reasoning activation mode when the<br />family supports more than a boolean switch. |  | Enum: [enabled disabled adaptive] <br />Optional: \{\} <br /> |
 | `reasoning_effort` _string_ | ReasoningEffort selects one of the model family's declared effort levels. |  | Optional: \{\} <br /> |
+| `request_params` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#json-v1-apiextensions-k8s-io)_ | RequestParams overrides request_params defaults, caps, or blocked_params<br />for this candidate model over the decision's effective request_params. |  | Type: object <br />Optional: \{\} <br /> |
 
 #### ObservabilityConfig
 

@@ -59,10 +59,8 @@ var pluginConfigCompilers = map[string]pluginConfigCompiler{
 	"fast_response": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
 		return c.compileFastResponsePluginConfig(fields), true
 	},
-	"request_params": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return c.compileRequestParamsPluginConfig(fields), true
-	},
-	"tools": compileToolsPluginConfig,
+	"request_params": compileRequestParamsPluginConfig,
+	"tools":          compileToolsPluginConfig,
 }
 
 // compileToolsPluginConfig keeps the tools plugin's fields as written, its
@@ -224,25 +222,40 @@ func (c *Compiler) compileFastResponsePluginConfig(fields map[string]Value) conf
 	return cfg
 }
 
-func (c *Compiler) compileRequestParamsPluginConfig(fields map[string]Value) config.RequestParamsPluginConfig {
-	cfg := config.RequestParamsPluginConfig{}
+func compileRequestParamsPluginConfig(c *Compiler, fields map[string]Value) (interface{}, bool) {
+	cfg, err := decodeRequestParamsPluginFields(fields)
+	if err != nil {
+		c.addError(Position{}, "%v", err)
+		return nil, false
+	}
+	return cfg, true
+}
+
+func decodeRequestParamsPluginFields(fields map[string]Value) (*config.RequestParamsPluginConfig, error) {
 	if value, exists := fields["default_max_tokens"]; exists {
-		if integer, ok := value.(IntValue); ok && integer.V > 0 {
-			cfg.DefaultMaxTokens = config.FixedOutputTokenDefault(integer.V)
-		} else if text, ok := value.(StringValue); ok && text.V == "auto" {
-			cfg.DefaultMaxTokens = &config.OutputTokenDefault{Auto: true}
-		} else {
-			c.addError(Position{}, "request_params.default_max_tokens must be a positive integer or auto")
+		switch typed := value.(type) {
+		case IntValue:
+			if typed.V <= 0 {
+				return nil, fmt.Errorf("request_params.default_max_tokens must be a positive integer or auto")
+			}
+		case StringValue:
+			if typed.V != "auto" {
+				return nil, fmt.Errorf("request_params.default_max_tokens must be a positive integer or auto")
+			}
+		default:
+			return nil, fmt.Errorf("request_params.default_max_tokens must be a positive integer or auto")
 		}
 	}
-	if v, ok := getStringArrayField(fields, "blocked_params"); ok {
-		cfg.BlockedParams = v
+	payload, err := config.NewStructuredPayload(fieldsToMap(fields))
+	if err != nil {
+		return nil, fmt.Errorf("invalid request_params configuration: %w", err)
 	}
-	if v, ok := getIntField(fields, "max_tokens_limit"); ok {
-		cfg.MaxTokensLimit = &v
+	cfg := &config.RequestParamsPluginConfig{}
+	if err := payload.DecodeIntoStrict(cfg); err != nil {
+		return nil, fmt.Errorf("invalid request_params configuration: %w", err)
 	}
-	if v, ok := getIntField(fields, "max_n"); ok {
-		cfg.MaxN = &v
+	if err := config.ValidateRequestParamsPluginConfig(cfg); err != nil {
+		return nil, fmt.Errorf("invalid request_params configuration: %w", err)
 	}
-	return cfg
+	return cfg, nil
 }

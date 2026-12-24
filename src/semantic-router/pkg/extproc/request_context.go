@@ -695,7 +695,9 @@ type RequestContext struct {
 	fallbackNeedsCompression bool
 	// firstDispatch has what the client asked for before anything was written for a
 	// model. Every model that is asked after the first one starts from that.
-	firstDispatch            *providerDispatch
+	firstDispatch        *providerDispatch
+	callerRequestParams  *callerRequestParamsState
+	appliedRequestParams *config.RequestParamsPluginConfig
 	OriginalContextHistory   *contextcompression.HistorySnapshot
 	ContextRequestIR         *contextcompression.RequestIR
 	ContextHistorySteps      []contextcompression.TransformationStep

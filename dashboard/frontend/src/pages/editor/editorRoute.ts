@@ -19,9 +19,12 @@ export function astModelToInput(model: ASTModelRef): RouteModelInput {
     reasoning: model.reasoning,
     effort: model.effort,
     mode: model.mode,
+    reasoningDescription: model.reasoningDescription,
     lora: model.lora,
     paramSize: model.paramSize,
     weight: model.weight,
+    rung: model.rung,
+    requestParams: model.requestParams ? { ...model.requestParams } : undefined,
     reasoningFamily: model.reasoningFamily,
   }
 }

@@ -109,22 +109,62 @@ func emitRequestParamsPluginConfig(sb *strings.Builder, p *config.DecisionPlugin
 	if !ok {
 		return
 	}
+	for _, field := range formatRequestParamsConfigEntries(cfg) {
+		fmt.Fprintf(sb, "    %s\n", field)
+	}
+}
+
+func formatRequestParamsConfigEntries(cfg *config.RequestParamsPluginConfig) []string {
+	if cfg == nil {
+		return nil
+	}
+	var fields []string
 	if len(cfg.BlockedParams) > 0 {
-		fmt.Fprintf(sb, "    blocked_params: %s\n", formatStringArray(cfg.BlockedParams))
+		fields = append(fields, fmt.Sprintf("blocked_params: %s", formatStringArray(cfg.BlockedParams)))
 	}
 	if cfg.DefaultMaxTokens != nil {
 		if cfg.DefaultMaxTokens.Auto {
-			fmt.Fprintln(sb, "    default_max_tokens: \"auto\"")
+			fields = append(fields, `default_max_tokens: "auto"`)
 		} else {
-			fmt.Fprintf(sb, "    default_max_tokens: %d\n", cfg.DefaultMaxTokens.Value)
+			fields = append(fields, fmt.Sprintf("default_max_tokens: %d", cfg.DefaultMaxTokens.Value))
 		}
 	}
 	if cfg.MaxTokensLimit != nil {
-		fmt.Fprintf(sb, "    max_tokens_limit: %d\n", *cfg.MaxTokensLimit)
+		fields = append(fields, fmt.Sprintf("max_tokens_limit: %d", *cfg.MaxTokensLimit))
 	}
 	if cfg.MaxN != nil {
-		fmt.Fprintf(sb, "    max_n: %d\n", *cfg.MaxN)
+		fields = append(fields, fmt.Sprintf("max_n: %d", *cfg.MaxN))
 	}
+	if cfg.Temperature != nil {
+		fields = append(fields, "temperature: "+formatDSLFloat(*cfg.Temperature))
+	}
+	if cfg.TopP != nil {
+		fields = append(fields, "top_p: "+formatDSLFloat(*cfg.TopP))
+	}
+	if cfg.TopK != nil {
+		fields = append(fields, fmt.Sprintf("top_k: %d", *cfg.TopK))
+	}
+	if cfg.MinP != nil {
+		fields = append(fields, "min_p: "+formatDSLFloat(*cfg.MinP))
+	}
+	if cfg.RepetitionPenalty != nil {
+		fields = append(fields, "repetition_penalty: "+formatDSLFloat(*cfg.RepetitionPenalty))
+	}
+	if cfg.FrequencyPenalty != nil {
+		fields = append(fields, "frequency_penalty: "+formatDSLFloat(*cfg.FrequencyPenalty))
+	}
+	if cfg.PresencePenalty != nil {
+		fields = append(fields, "presence_penalty: "+formatDSLFloat(*cfg.PresencePenalty))
+	}
+	return fields
+}
+
+func formatInlineRequestParamsConfig(cfg *config.RequestParamsPluginConfig) string {
+	entries := formatRequestParamsConfigEntries(cfg)
+	if len(entries) == 0 {
+		return "{}"
+	}
+	return "{ " + strings.Join(entries, ", ") + " }"
 }
 
 func emitHeaderMutationPluginConfig(sb *strings.Builder, p *config.DecisionPlugin) {

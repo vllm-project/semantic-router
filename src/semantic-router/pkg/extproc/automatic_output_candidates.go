@@ -10,14 +10,32 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
-func decisionUsesAutomaticOutput(request *llmprotocol.Request, decision *config.Decision) bool {
-	if request == nil || decision == nil {
+func decisionDeclaresAutomaticOutput(decision *config.Decision) bool {
+	if decision == nil {
+		return false
+	}
+	if params := decision.GetRequestParamsConfig(); params != nil && params.DefaultMaxTokens.IsAuto() {
+		return true
+	}
+	for i := range decision.ModelRefs {
+		if params := decision.EffectiveRequestParams(&decision.ModelRefs[i]); params != nil && params.DefaultMaxTokens.IsAuto() {
+			return true
+		}
+	}
+	return false
+}
+
+func candidateUsesAutomaticOutput(request *llmprotocol.Request, decision *config.Decision, ref *config.ModelRef) bool {
+	if request == nil {
 		return false
 	}
 	if request.Sampling.AutomaticOutput {
 		return true
 	}
-	params := decision.GetRequestParamsConfig()
+	if decision == nil {
+		return false
+	}
+	params := decision.EffectiveRequestParams(ref)
 	if params == nil || !params.DefaultMaxTokens.IsAuto() {
 		return false
 	}
@@ -25,11 +43,26 @@ func decisionUsesAutomaticOutput(request *llmprotocol.Request, decision *config.
 		return true
 	}
 	// Request params remove blocked fields before applying defaults. Recognize
-	// that policy here without mutating ingress; EffectiveCandidateRequest still
-	// validates and applies the complete policy before any provider render.
+	// that policy here without mutating ingress; EffectiveCandidateRequestForRef
+	// still validates and applies the complete policy before any provider render.
 	for _, field := range params.BlockedParams {
 		switch strings.TrimSpace(field) {
 		case "max_tokens", "max_completion_tokens", "max_output_tokens":
+			return true
+		}
+	}
+	return false
+}
+
+func decisionUsesAutomaticOutput(request *llmprotocol.Request, decision *config.Decision) bool {
+	if request == nil || decision == nil {
+		return false
+	}
+	if candidateUsesAutomaticOutput(request, decision, nil) {
+		return true
+	}
+	for i := range decision.ModelRefs {
+		if candidateUsesAutomaticOutput(request, decision, &decision.ModelRefs[i]) {
 			return true
 		}
 	}
@@ -80,9 +113,17 @@ func (r *OpenAIRouter) renderAutomaticCandidates(ctx *RequestContext, refs []con
 		if err := selectionRequestContext(ctx).Err(); err != nil {
 			return nil, nil, err
 		}
-		view, err := selection.EffectiveCandidateRequest(ctx.SemanticRequest, ctx.VSRSelectedDecision)
+		view, err := selection.EffectiveCandidateRequestForRef(ctx.SemanticRequest, ctx.VSRSelectedDecision, &ref)
 		if err != nil {
 			return nil, nil, err
+		}
+		if !view.Sampling.AutomaticOutput {
+			demand := selection.DemandForRequest(view)
+			if demandErr := r.validateModelDemand(r.candidateRequirements(ctx), ref.Model, demand); demandErr != nil {
+				continue
+			}
+			demands[ref.Model] = demand
+			continue
 		}
 		// Preserve the existing capability/known-metadata filter before the
 		// provider call. A one-token minimum tests admission, not a forecast.

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { DECISION_FALLBACK_SCHEMA, DECISION_RELIABILITY_SCHEMA } from './decisionSchemas'
+import {
+  DECISION_FALLBACK_SCHEMA,
+  DECISION_MODEL_REF_SCHEMA,
+  DECISION_RELIABILITY_SCHEMA,
+} from './decisionSchemas'
 import { mergeDecisionForSave, type DecisionConfig } from '../pages/configPageSupport'
 
 describe('decision fallback', () => {
@@ -92,5 +96,27 @@ describe('decision reliability', () => {
       modelRefs: [],
     })
     expect(untouched.reliability).toEqual({ total_timeout: '600s', retry_count: 1 })
+  })
+})
+
+describe('decision modelRef request_params', () => {
+  it('exposes request_params object schema with sampling defaults on modelRefs', () => {
+    const rpField = DECISION_MODEL_REF_SCHEMA.find((field) => field.key === 'request_params')
+    expect(rpField?.type).toBe('object')
+    const nestedKeys = rpField?.fields?.map((field) => field.key) ?? []
+    expect(nestedKeys).toEqual(
+      expect.arrayContaining([
+        'blocked_params',
+        'default_max_tokens',
+        'max_tokens_limit',
+        'temperature',
+        'top_p',
+        'top_k',
+        'min_p',
+        'repetition_penalty',
+        'frequency_penalty',
+        'presence_penalty',
+      ]),
+    )
   })
 })

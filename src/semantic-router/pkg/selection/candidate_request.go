@@ -1,16 +1,21 @@
 package selection
 
 import (
-	"strings"
-
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/pluginruntime"
 )
 
 // EffectiveCandidateRequest returns a detached text-edit view with deterministic
 // decision mutations. Tool schemas and metadata remain immutable shared values.
 // The ingress request stays untouched for signals, retention and actual plugins.
 func EffectiveCandidateRequest(request *llmprotocol.Request, decision *config.Decision) (*llmprotocol.Request, error) {
+	return EffectiveCandidateRequestForRef(request, decision, nil)
+}
+
+// EffectiveCandidateRequestForRef returns EffectiveCandidateRequest with
+// candidate-specific request_params layered over the decision's policy.
+func EffectiveCandidateRequestForRef(request *llmprotocol.Request, decision *config.Decision, ref *config.ModelRef) (*llmprotocol.Request, error) {
 	if request == nil {
 		return nil, nil
 	}
@@ -23,12 +28,18 @@ func EffectiveCandidateRequest(request *llmprotocol.Request, decision *config.De
 	for i := range view.Messages {
 		view.Messages[i].Content = cloneCandidateContents(request.Messages[i].Content)
 	}
-	return CandidateView(&view, decision)
+	return CandidateViewForRef(&view, decision, ref)
 }
 
 // CandidateView is EffectiveCandidateRequest to be read and not edited: what the decision
 // leaves as it is, it shares with request, which for a long conversation is nearly all.
 func CandidateView(request *llmprotocol.Request, decision *config.Decision) (*llmprotocol.Request, error) {
+	return CandidateViewForRef(request, decision, nil)
+}
+
+// CandidateViewForRef is CandidateView with candidate-specific request_params
+// layered over the decision's policy.
+func CandidateViewForRef(request *llmprotocol.Request, decision *config.Decision, ref *config.ModelRef) (*llmprotocol.Request, error) {
 	if request == nil {
 		return nil, nil
 	}
@@ -42,19 +53,14 @@ func CandidateView(request *llmprotocol.Request, decision *config.Decision) (*ll
 			llmprotocol.StripTools(&view, policy.StripToolHistory)
 		}
 		ApplyDecisionOutput(&view, decision)
-		if params := decision.GetRequestParamsConfig(); params != nil {
-			for _, field := range params.BlockedParams {
-				if _, err := llmprotocol.BlockRequestField(&view, strings.TrimSpace(field)); err != nil {
-					return nil, err
-				}
+		if params := decision.EffectiveRequestParams(ref); params != nil {
+			if _, err := pluginruntime.ApplyRequestParams(&view, params); err != nil {
+				return nil, err
 			}
-			if params.DefaultMaxTokens.IsAuto() {
-				llmprotocol.DefaultAutomaticOutput(&view)
-			} else {
-				llmprotocol.DefaultOutputTokens(&view, params.DefaultMaxTokens.Fixed())
-			}
-			llmprotocol.CapOutputTokens(&view, params.MaxTokensLimit)
-			llmprotocol.CapCandidateCount(&view, params.MaxN)
+		}
+	} else if ref != nil && ref.RequestParams != nil {
+		if _, err := pluginruntime.ApplyRequestParams(&view, ref.RequestParams); err != nil {
+			return nil, err
 		}
 	}
 	return &view, nil

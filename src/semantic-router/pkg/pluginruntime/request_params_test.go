@@ -44,3 +44,50 @@ func TestRequestParamsBlocksPromptCacheKey(t *testing.T) {
 		t.Fatalf("request params did not block prompt_cache_key: request=%+v result=%+v", request, result)
 	}
 }
+
+func TestRequestParamsSamplingDefaultsPreserveExplicitCallerAndApplyAfterBlock(t *testing.T) {
+	tempDefault := 1.0
+	topPDefault := 0.95
+	topKDefault := int64(64)
+	minPDefault := 0.05
+	repDefault := 1.1
+	freqDefault := 0.2
+	presDefault := 1.5
+
+	callerTemp := 0.2
+	callerTopP := 0.5
+	request := &llmprotocol.Request{
+		Sampling: llmprotocol.Sampling{
+			Temperature: &callerTemp,
+			TopP:        &callerTopP,
+		},
+	}
+	result, err := ApplyRequestParams(request, &config.RequestParamsPluginConfig{
+		BlockedParams:     []string{"top_p"},
+		Temperature:       &tempDefault,
+		TopP:              &topPDefault,
+		TopK:              &topKDefault,
+		MinP:              &minPDefault,
+		RepetitionPenalty: &repDefault,
+		FrequencyPenalty:  &freqDefault,
+		PresencePenalty:   &presDefault,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Explicit caller temperature (0.2) is preserved; blocked top_p (0.5) is cleared and replaced by default (0.95).
+	if *request.Sampling.Temperature != 0.2 {
+		t.Fatalf("explicit caller temperature overwritten: got %v, want 0.2", *request.Sampling.Temperature)
+	}
+	if *request.Sampling.TopP != 0.95 {
+		t.Fatalf("blocked top_p was not defaulted: got %v, want 0.95", *request.Sampling.TopP)
+	}
+	if *request.Sampling.TopK != 64 || *request.Sampling.MinP != 0.05 ||
+		*request.Sampling.RepetitionPenalty != 1.1 || *request.Sampling.FrequencyPenalty != 0.2 ||
+		*request.Sampling.PresencePenalty != 1.5 {
+		t.Fatalf("sampling defaults were not applied: %+v", request.Sampling)
+	}
+	if !result.Changed || len(result.DefaultedParams) != 6 {
+		t.Fatalf("unexpected DefaultedParams: %+v", result)
+	}
+}
