@@ -422,5 +422,23 @@ class TestEngineModePortAllocation(unittest.TestCase):
         self.assertEqual(socket.return_value.close.call_count, 5)
 
 
+class TestKubernetesSchedulingInventory(unittest.TestCase):
+    def test_disposable_cluster_suite_is_separate_from_local_stack(self):
+        local = list(
+            run_cli_tests.flatten_tests(
+                run_cli_tests.discover_tests(integration_only=True)
+            )
+        )
+        self.assertTrue(local)
+        self.assertFalse(any("TestKubernetesPlatform" in test.id() for test in local))
+        kubernetes = unittest.TestLoader().discover(
+            str(Path(__file__).parent / "kubernetes"),
+            pattern="test_platform_scheduling.py",
+        )
+        cases = list(run_cli_tests.flatten_tests(kubernetes))
+        self.assertEqual(len(cases), 2)
+        self.assertTrue(all("TestKubernetesPlatform" in test.id() for test in cases))
+
+
 if __name__ == "__main__":
     unittest.main()

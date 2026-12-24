@@ -39,6 +39,9 @@ def _capture_serve_deployment(monkeypatch, tmp_path: Path):
     captured: dict[str, object] = {}
 
     class _StubBackend:
+        def router_tolerations(self):
+            return []
+
         def deploy(self, **kwargs):
             captured.update(kwargs)
 
