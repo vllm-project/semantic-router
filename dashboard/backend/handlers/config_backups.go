@@ -287,10 +287,9 @@ func readLiveConfig(configPath string) ([]byte, error) {
 }
 
 func readConfigBackup(configDir string, version string) ([]byte, error) {
-	// A version names one stored backup, nothing else: a value carrying a
-	// separator or ".." would resolve outside the backup directory and read a
-	// file no backup wrote.
-	if version == "" || version != filepath.Base(version) || strings.Contains(version, "..") {
+	// A version names one stored backup, not a path. The filename prefix and
+	// suffix mean dots within a bare version name are literal.
+	if version != filepath.Base(version) {
 		return nil, fmt.Errorf("no backup named %q", version)
 	}
 	backupFile := filepath.Join(configBackupDir(configDir), fmt.Sprintf("config.%s.yaml", version))

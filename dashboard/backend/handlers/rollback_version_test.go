@@ -34,3 +34,22 @@ func TestFindRollbackVersionCannotEscapeBackupDir(t *testing.T) {
 			recorder.Code, strings.TrimSpace(recorder.Body.String()), http.StatusNotFound)
 	}
 }
+
+func TestReadConfigBackupAcceptsStoredBareName(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.MkdirAll(configBackupDir(configDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"20261224-123456", "legacy..version"} {
+		t.Run(version, func(t *testing.T) {
+			want := "stored backup " + version
+			if err := os.WriteFile(filepath.Join(configBackupDir(configDir), "config."+version+".yaml"), []byte(want), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readConfigBackup(configDir, version)
+			if err != nil || string(got) != want {
+				t.Fatalf("readConfigBackup(%q) = %q, %v; want %q", version, got, err, want)
+			}
+		})
+	}
+}
