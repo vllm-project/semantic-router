@@ -10,6 +10,7 @@ import (
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
@@ -112,4 +113,87 @@ func TestFallbackReplayRecordsTheStatusTheClientReceived(t *testing.T) {
 			require.Equal(t, 5, *record.TotalTokens)
 		})
 	}
+}
+
+// A Responses stream held by the response guard still reaches the client as
+// a completed stream even if its retained response object cannot be written.
+// Replay records the answer actually delivered, not an aborted stream.
+func TestHeldResponsesReplayRecordsTheAnswerDespiteStoreFailure(t *testing.T) {
+	for _, failWrite := range []bool{false, true} {
+		name := "successful write"
+		if failWrite {
+			name = "failed write"
+		}
+		t.Run(name, func(t *testing.T) {
+			memory, err := responsestore.NewMemoryStore(responsestore.StoreConfig{Enabled: true})
+			require.NoError(t, err)
+			var store responsestore.ResponseStore = memory
+			if failWrite {
+				store = failingWriteStore{memory}
+			}
+			router, ctx := guardedStreamingRouter(t, 0.01, config.ResponseGuardBlock, llmprotocol.OpenAIResponsesV1)
+			router.ResponseAPIFilter = NewResponseAPIFilter(store)
+			ctx.RequestID = t.Name()
+			openReplay(t, router, ctx, ctx.RequestModel, ctx.VSRSelectedDecisionName)
+			storeTrue := true
+			ctx.SemanticRequest.Store = &storeTrue
+			ctx.ResponseObjectState, err = router.prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
+			require.NoError(t, err)
+
+			require.Nil(t, answerHeaders(t, router, ctx, "text/event-stream").GetImmediateResponse())
+			require.NotNil(t, ctx.ResponseGuardHold)
+			client, replies := answerBody(t, router, ctx, whole(streamOf(llmprotocol.OpenAIResponsesV1, benignAnswer)))
+			for _, reply := range replies {
+				require.Nil(t, reply.GetImmediateResponse())
+			}
+			require.Contains(t, client, benignAnswer)
+			require.Contains(t, client, "event: response.completed")
+			require.NotContains(t, client, "event: response.failed")
+			require.True(t, ctx.StreamingComplete)
+			require.False(t, ctx.StreamingAborted)
+			require.True(t, ctx.ResponseObjectState.PersistenceAttempted)
+			if failWrite {
+				require.ErrorContains(t, ctx.ResponseObjectState.PersistenceErr, "NOREPLICAS")
+			} else {
+				require.NoError(t, ctx.ResponseObjectState.PersistenceErr)
+				_, err := memory.GetResponse(t.Context(), ctx.ResponseObjectState.GeneratedResponseID)
+				require.NoError(t, err)
+			}
+
+			require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
+			requireReplayEnd(t, router, ctx, routerreplay.LifecycleCompleted, "response_complete", http.StatusOK)
+			record, ok := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
+			require.True(t, ok)
+			require.Contains(t, record.ResponseBody, benignAnswer)
+			require.NotNil(t, record.TotalTokens)
+			require.Equal(t, 3, *record.TotalTokens)
+		})
+	}
+}
+
+// A held stream interrupted before its terminal event does not release a
+// completed answer. The store-failure exception must not complete its record.
+func TestInterruptedHeldResponsesReplayRemainsAborted(t *testing.T) {
+	memory, err := responsestore.NewMemoryStore(responsestore.StoreConfig{Enabled: true})
+	require.NoError(t, err)
+	router, ctx := guardedStreamingRouter(t, 0.01, config.ResponseGuardBlock, llmprotocol.OpenAIResponsesV1)
+	router.ResponseAPIFilter = NewResponseAPIFilter(failingWriteStore{memory})
+	ctx.RequestID = t.Name()
+	openReplay(t, router, ctx, ctx.RequestModel, ctx.VSRSelectedDecisionName)
+	ctx.ResponseObjectState, err = router.prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
+	require.NoError(t, err)
+	answerHeaders(t, router, ctx, "text/event-stream")
+	require.NotNil(t, ctx.ResponseGuardHold)
+	parts := streamOf(llmprotocol.OpenAIResponsesV1, benignAnswer)
+	reply, err := router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{
+		ResponseBody: &ext_proc.HttpBody{Body: whole(parts[:len(parts)-1])[0], EndOfStream: false},
+	}, ctx)
+	require.NoError(t, err)
+	require.Nil(t, reply.GetImmediateResponse())
+	require.False(t, ctx.ResponseObjectState.PersistenceAttempted)
+	require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
+	record, ok := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
+	require.True(t, ok)
+	require.Equal(t, routerreplay.LifecycleAborted, record.LifecycleState)
+	require.Equal(t, http.StatusOK, record.ResponseStatus)
 }

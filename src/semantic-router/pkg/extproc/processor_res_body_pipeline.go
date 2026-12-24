@@ -249,9 +249,9 @@ func (r *OpenAIRouter) prepareResponsePolicy(
 		r.scheduleSemanticResponseMemoryStore(ctx, memoryResponse)
 		addResponseCostHeaders(ctx, response)
 		r.persistResponseObject(ctx)
-		// A turn whose store write failed is not a completed replay: leave it
-		// non-final so the 503 the client receives is what it records.
-		r.attachRouterReplayResponse(ctx, plan.finalBody, ctx.ResponseObjectState == nil || ctx.ResponseObjectState.PersistenceErr == nil)
+		// A buffered turn whose store write failed records the 503 that
+		// replaces the answer. A held stream still releases its answer.
+		r.attachRouterReplayResponse(ctx, plan.finalBody, ctx.IsStreamingResponse || ctx.ResponseObjectState == nil || ctx.ResponseObjectState.PersistenceErr == nil)
 	}
 	return plan
 }
