@@ -126,19 +126,16 @@ func Validate(input string) ([]Diagnostic, []error) {
 // successfully parsed declarations still appear in the AST.
 func ValidateWithSymbols(input string) ([]Diagnostic, *SymbolTable, []error) {
 	prog, parseErrors := Parse(input)
-	if len(parseErrors) > 0 {
+	if len(parseErrors) > 0 && prog == nil {
 		var diags []Diagnostic
 		for _, e := range parseErrors {
 			diags = append(diags, Diagnostic{
 				Level:   DiagError,
 				Message: e.Error(),
-				Pos:     Position{},
+				Pos:     parseErrorPosition(e.Error()),
 			})
 		}
-		// Still try to build symbol table from partial AST if available
-		if prog == nil {
-			return diags, &SymbolTable{}, parseErrors
-		}
+		return diags, &SymbolTable{}, parseErrors
 	}
 
 	v := newValidator(prog)
