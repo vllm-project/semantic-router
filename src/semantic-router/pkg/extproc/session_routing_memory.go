@@ -158,7 +158,8 @@ func recordRoutingMemoryUsage(ctx *RequestContext, usage responseUsageMetrics, c
 	started := time.Now()
 	request.memory.Served(sessionpolicy.Usage{
 		At: started, Model: ctx.RequestModel, Effort: ctx.dispatchReasoningEffort,
-		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, OutputTokens: usage.completionTokens,
+		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, CacheWriteTokens: usage.cacheWriteTokens,
+		OutputTokens: usage.completionTokens,
 		CostMicroUSD: int64(cost * 1e6), FailedOver: request.failedOver,
 	})
 	ctx.timeStage(stageMemoryUpdate, started, request.store())
