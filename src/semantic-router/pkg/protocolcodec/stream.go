@@ -58,9 +58,15 @@ func (indexes *streamWireIndexes) translate(event llmprotocol.Event) int {
 // sseFramer turns arbitrary transport chunks into complete SSE events. It is
 // request-scoped, retains at most one bounded unfinished event, and accepts LF,
 // CRLF, or CR line endings without assuming network read boundaries.
+//
+// The scan cursor and the start of the current line survive Push calls, so the
+// bytes already examined are never rescanned, and the unwritten tail is
+// compacted once per Push instead of once per frame.
 type sseFramer struct {
-	buffer []byte
-	limit  int
+	buffer    []byte
+	limit     int
+	scan      int
+	lineStart int
 }
 
 func newSSEFramer(limit int) sseFramer { return sseFramer{limit: limit} }
@@ -71,19 +77,23 @@ func (framer *sseFramer) Push(chunk []byte) ([][]byte, error) {
 	}
 	framer.buffer = append(framer.buffer, chunk...)
 	frames := make([][]byte, 0, 1)
+	consumed := 0
 	for {
-		end, complete := completeSSEFrame(framer.buffer)
+		end, complete := framer.completeFrame()
 		if !complete {
 			break
 		}
-		if end > framer.limit {
+		if end-consumed > framer.limit {
 			// Keep the frames this read already accepted so a coalesced read
 			// loses nothing a split read would have delivered.
+			framer.dropPrefix(consumed)
+			framer.scan, framer.lineStart = 0, 0
 			return frames, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "sse_frame_limit", "SSE frame is too large", nil)
 		}
-		frames = append(frames, append([]byte(nil), framer.buffer[:end]...))
-		framer.buffer = append(framer.buffer[:0], framer.buffer[end:]...)
+		frames = append(frames, append([]byte(nil), framer.buffer[consumed:end]...))
+		consumed = end
 	}
+	framer.dropPrefix(consumed)
 	if len(framer.buffer) > framer.limit {
 		// An unfinished oversized frame still fails the read, but the
 		// accepted frames ahead of it keep flowing.
@@ -92,9 +102,66 @@ func (framer *sseFramer) Push(chunk []byte) ([][]byte, error) {
 	return frames, nil
 }
 
+// completeFrame advances the scan over one frame, resuming where the previous
+// Push stopped. A CR that ends the buffer is left for the next Push unless it
+// already terminates an empty line: a following LF turns it into CRLF.
+//
+// The cursors stay in locals while scanning and are written back on return, so
+// a frame read from its own chunk does not pay a field store per byte.
+func (framer *sseFramer) completeFrame() (int, bool) {
+	scan := framer.scan
+	lineStart := framer.lineStart
+	for scan < len(framer.buffer) {
+		index := scan
+		switch framer.buffer[index] {
+		case '\n':
+			scan = index + 1
+			if index == lineStart {
+				framer.scan, framer.lineStart = scan, scan
+				return scan, true
+			}
+			lineStart = scan
+		case '\r':
+			terminator := 1
+			if index+1 < len(framer.buffer) {
+				if framer.buffer[index+1] == '\n' {
+					terminator = 2
+				}
+			} else if index != lineStart {
+				// Leave the CR unresolved: the next chunk decides whether it
+				// ends the line or pairs with an LF.
+				framer.scan, framer.lineStart = scan, lineStart
+				return 0, false
+			}
+			scan = index + terminator
+			if index == lineStart {
+				framer.scan, framer.lineStart = scan, scan
+				return scan, true
+			}
+			lineStart = scan
+		default:
+			scan = index + 1
+		}
+	}
+	framer.scan, framer.lineStart = scan, lineStart
+	return 0, false
+}
+
+// dropPrefix removes the frames accepted during this Push and moves the scan
+// cursor with the bytes that remain.
+func (framer *sseFramer) dropPrefix(consumed int) {
+	if consumed == 0 {
+		return
+	}
+	framer.buffer = append(framer.buffer[:0], framer.buffer[consumed:]...)
+	framer.scan -= consumed
+	framer.lineStart -= consumed
+}
+
 func (framer *sseFramer) Finalize() ([][]byte, error) {
 	if len(bytes.TrimSpace(framer.buffer)) == 0 {
 		framer.buffer = nil
+		framer.scan, framer.lineStart = 0, 0
 		return nil, nil
 	}
 	if len(framer.buffer) > framer.limit {
@@ -102,6 +169,7 @@ func (framer *sseFramer) Finalize() ([][]byte, error) {
 	}
 	frame := append([]byte(nil), framer.buffer...)
 	framer.buffer = nil
+	framer.scan, framer.lineStart = 0, 0
 	return [][]byte{frame}, nil
 }
 

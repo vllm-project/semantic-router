@@ -945,6 +945,8 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
         }
     if entry.get("stored_key"):
         return {"state": "failed", "detail": hp.STORED_KEY}
+    if harness == "opencode" and ho.stored_key(env):
+        return {"state": "failed", "detail": ho.STORED_KEY}
     key_env = entry.get("key_env")
     if key_env and not env.get(key_env):
         name = _title(harness)
@@ -2045,11 +2047,15 @@ def _caller_login(harness: str, doc: dict | None, model: str, **called) -> bool:
                 f" for {entrypoint}, the {setting} of {model}," if setting else ","
             )
             calls = "every call to it" if setting else "every call"
+            sends, fix = (
+                (f"sends its {own} login", f"whose caller backends name {own}")
+                if own
+                else ("sends no login of its own", "that takes a key")
+            )
             raise click.ClickException(
                 f"The gateway presents each client's own {provider} login upstream"
-                f"{reached} and {name} sends its {own} login, so {calls} would be"
-                f" refused. Point {name} at a gateway whose caller backends name"
-                f" {own}."
+                f"{reached} and {name} {sends}, so {calls} would be refused. Point"
+                f" {name} at a gateway {fix}. Nothing was written."
             )
         login = login or provider == own
     return login

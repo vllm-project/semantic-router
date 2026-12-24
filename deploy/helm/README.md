@@ -75,6 +75,16 @@ Create a separate values file for environment-specific endpoints, images,
 resources, Secret references, storage classes, and ingress. Avoid editing
 `values.yaml` for one cluster.
 
+`global.namespace` selects the Router and Dashboard namespace. Bundled
+observability Services default to the Helm release namespace. The chart uses
+the DNS name `<service>.<namespace>` for callers in another namespace and the
+short Service name for callers in the same namespace. The Prometheus datasource
+ConfigMap is placed in Grafana's namespace.
+
+Upgrades preserve the live Router configuration. If an existing split-namespace
+release still has a short Jaeger exporter address, update that endpoint in the
+live config or set a new `configMap.applyValuesRevision` to reapply Helm values.
+
 ## Model storage
 
 When the chart creates a model PVC on install or upgrade, an empty

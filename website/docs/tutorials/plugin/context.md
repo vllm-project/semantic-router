@@ -1,3 +1,8 @@
+---
+title: Context
+description: context assembles a request's context from retrieval sources and memory, and compresses it to a budget.
+---
+
 # Context
 
 ## Overview
