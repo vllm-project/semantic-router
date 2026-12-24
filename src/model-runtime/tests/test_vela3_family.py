@@ -832,6 +832,87 @@ def test_the_result_cache_answers_repeated_decisions(
         runtime.stop()
 
 
+def test_a_partly_evicted_call_runs_again_whole(package, monkeypatch) -> None:
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu"),),
+            result_cache_entries=16,
+        )
+    )
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        served = runtime.lookup(None)
+        engine_model = served.model.engine_model
+        shapes: list[tuple[int, ...]] = []
+        original = engine_model.encode
+        monkeypatch.setattr(
+            engine_model,
+            "encode",
+            lambda batch: shapes.append(tuple(batch.input_ids.shape))
+            or original(batch),
+        )
+        questions = {
+            f"q{i}": {
+                "type": "noul",
+                "instructions": "Is it urgent? " + "Read every word. " * (i * 12),
+            }
+            for i in range(3)
+        }
+        body = {"state": STATE, "questions": questions}
+        first = client.post("/v1/decisions", json=body)
+        assert first.status_code == 200, first.text
+        whole, stored = list(shapes), dict(served.cache._values)
+        assert len(whole) == 1 and len(stored) == len(questions)
+        for key in stored:
+            del served.cache._values[key]
+            shapes.clear()
+            again = client.post("/v1/decisions", json=body)
+            assert again.json()["answers"] == first.json()["answers"]
+            assert shapes == whole
+    finally:
+        runtime.stop()
+
+
+def test_lookup_reruns_only_the_groups_with_a_miss() -> None:
+    def item(key, group=None):
+        return SimpleNamespace(cache_key=key, cache_group=group)
+
+    cached = {"a0": 1, "b0": 2, "b1": 3, "alone": 4}
+    outcomes: list[str] = []
+    runtime = SimpleNamespace(
+        metrics=SimpleNamespace(
+            result_cache=SimpleNamespace(
+                labels=lambda model, outcome: SimpleNamespace(
+                    inc=lambda: outcomes.append(outcome)
+                )
+            )
+        )
+    )
+    served = SimpleNamespace(
+        label="m",
+        cache=SimpleNamespace(
+            entries=16, get=lambda key: (key in cached, cached.get(key))
+        ),
+    )
+    items = [
+        item("a0", "a"),
+        item("a1", "a"),
+        item("b0", "b"),
+        item("b1", "b"),
+        item("alone"),
+        item(None),
+    ]
+    prepared = SimpleNamespace(
+        served=served, plan=SimpleNamespace(items=items, cache_lookups={})
+    )
+    lookup = Runtime._lookup(runtime, [(0, prepared)])
+    assert lookup.values == {(0, 2): 2, (0, 3): 3, (0, 4): 4}
+    assert lookup.misses == [[items[0], items[1], items[5]]]
+    assert lookup.slots == [[(0, 0, "a0"), (0, 1, "a1"), (0, 5, None)]]
+    assert outcomes == ["miss", "miss", "hit", "hit", "hit"]
+
+
 def test_routing_regexes_are_the_released_ones() -> None:
     assert routing.RELATION_WORDING.pattern == (
         r"\bspans? (?:are|is) the .+ (?:of|for)\b|\brelat(?:ed|ion|ions|es|ing)?\b|\b(?:head|tail)\b|\bstands? in\b"

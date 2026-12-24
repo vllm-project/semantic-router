@@ -63,6 +63,7 @@ class Vela3Item:
     call: Call
     ids: list[int] = field(init=False)
     cache_key: str | None = field(default=None, init=False)
+    cache_group: str | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.ids = self.sequence.ids
@@ -72,10 +73,11 @@ Output = tuple[list["NDArray[np.float32]"], "NDArray[np.float32] | None"]
 
 
 def key_calls(items: list[Vela3Item]) -> None:
-    """Set each item's ``cache_key``: its call's network and limits, and every input of its call.
+    """Set each item's ``cache_key`` (its call's network and limits, and every input of its call) and ``cache_group`` (its call).
 
     A call's inputs pad together in its forwards, so an item's result depends
-    on all of them; the key also holds the readout positions each input's heads read.
+    on all of them, and a call with an evicted input runs again whole; the key
+    also holds the readout positions each input's heads read.
     """
     calls: dict[int, list[Vela3Item]] = {}
     for item in items:
@@ -96,6 +98,7 @@ def key_calls(items: list[Vela3Item]) -> None:
         base = digest.hexdigest()
         for position, member in enumerate(members):
             member.cache_key = f"{base}:{position}"
+            member.cache_group = base
 
 
 def batches(items: list[Vela3Item], merged: bool = False) -> list[list[int]]:

@@ -1728,6 +1728,7 @@ class Runtime:
         slots: list[list[tuple[int, int, str | None]]] = []
         for member, (_, prepared) in enumerate(members):
             items, member_slots = [], []
+            found: list[tuple[Any, str | None, bool, Any]] = []
             for position, item in enumerate(prepared.plan.items):
                 observed = prepared.plan.cache_lookups.get(position)
                 key = (
@@ -1735,16 +1736,24 @@ class Runtime:
                     if served.cache.entries > 0 or observed is not None
                     else None
                 )
+                hit, value = (
+                    (False, None) if key is None else observed or served.cache.get(key)
+                )
+                found.append((item, key, hit, value))
+            partial = {
+                getattr(item, "cache_group", None)
+                for item, _, hit, _ in found
+                if not hit
+            } - {None}
+            for position, (item, key, hit, value) in enumerate(found):
+                hit = hit and getattr(item, "cache_group", None) not in partial
                 if key is not None:
-                    hit, value = (
-                        observed if observed is not None else served.cache.get(key)
-                    )
                     self.metrics.result_cache.labels(
                         model=served.label, outcome="hit" if hit else "miss"
                     ).inc()
-                    if hit:
-                        values[(member, position)] = value
-                        continue
+                if hit:
+                    values[(member, position)] = value
+                    continue
                 items.append(item)
                 member_slots.append((member, position, key))
             misses.append(items)

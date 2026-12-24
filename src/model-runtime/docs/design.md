@@ -1117,7 +1117,10 @@ in host memory. Each input's `cache_key` hashes its call's network and limits
 and every input of the call (their token IDs and readout positions), since a
 call's rows pad together: a request repeated whole, such as a guard state an
 agent's tool loop sends again at each step, is answered from the result
-cache. The padded
+cache. The call is also each input's `cache_group`: if any of its inputs was
+evicted, the whole call runs again, with the same padding. A request over the
+scheduler's token budget can still split differently when only some of its
+calls run again. The padded
 layout passes the modeling code's additive float masks, so the forwards are
 bit-identical to the package's on a CPU ([record](records/vela3-parity.md)).
 The CPU never holds those masks at `[rows, 1, width, width]`: global layers
