@@ -49,11 +49,11 @@ func TestOutcomeRecoveryGuardIsGateScoped(t *testing.T) {
 			hydrateRouterSessionSnapshot(RouterSessionSnapshot{
 				SessionID: tc.name, CurrentModel: "local", LastSeen: now,
 				OutcomeWindowSize: tc.localSize,
-			})
+			}, now)
 			hydrateRouterSessionSnapshot(RouterSessionSnapshot{
 				SessionID: tc.name, CurrentModel: "shared", LastSeen: now.Add(-time.Second),
 				OutcomeWindowSize: tc.sharedSize,
-			})
+			}, now)
 			got, ok := GetRouterSessionSnapshot(tc.name, now)
 			if !ok || got.CurrentModel != tc.wantModel {
 				t.Fatalf("recovery changed outside its gate scope: %+v", got)

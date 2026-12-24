@@ -275,7 +275,7 @@ func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrat
 	snapshot.SwitchTimestamps = cloneInt64Slice(snapshot.SwitchTimestamps)
 	snapshot.LastCacheReceipt = cloneCacheReceipt(snapshot.LastCacheReceipt)
 	if hydrate {
-		hydrateRouterSessionSnapshot(snapshot)
+		hydrateRouterSessionSnapshot(snapshot, now)
 	}
 	return snapshot, true
 }
@@ -292,13 +292,13 @@ func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time
 	if mutate {
 		s := globalRouterSessionMemory
 		s.mu.Lock()
-		s.replaceSessionLocked(shared)
+		s.replaceSessionLocked(shared, now)
 		s.mu.Unlock()
 	}
 	return shared, true
 }
 
-func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
+func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot, now time.Time) {
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -306,23 +306,20 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 		(st.outcomeWindowSize > 0 || snapshot.OutcomeWindowSize > 0) {
 		return
 	}
-	s.replaceSessionLocked(snapshot)
+	s.replaceSessionLocked(snapshot, now)
 }
 
 // replaceSessionLocked sets the session's entry to the snapshot. Open
 // reservations are local only, so no snapshot carries them: the entry's are
 // kept. Callers must hold s.mu.
-func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSnapshot) {
-	var reservations map[uint64]int64
-	var reservedTokens int64
-	if st := s.sessions[snapshot.SessionID]; st != nil {
-		reservations, reservedTokens = st.reservations, st.reservedTokens
-	}
+func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSnapshot, now time.Time) {
+	s.evictExpiredLocked(now)
+	st := s.sessionLocked(snapshot.SessionID, now)
 	modelTurns := cloneIntMap(snapshot.ModelTurns)
 	if modelTurns == nil {
 		modelTurns = make(map[string]int)
 	}
-	s.sessions[snapshot.SessionID] = &routerSessionState{
+	*st = routerSessionState{
 		sessionID:                       snapshot.SessionID,
 		userID:                          snapshot.UserID,
 		currentModel:                    snapshot.CurrentModel,
@@ -352,8 +349,8 @@ func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSn
 		decisionTurn:                    snapshot.DecisionTurn,
 		recentOutcomes:                  cloneTurnOutcomes(snapshot.RecentOutcomes),
 		lastCacheReceipt:                cloneCacheReceipt(snapshot.LastCacheReceipt),
-		reservations:                    reservations,
-		reservedTokens:                  reservedTokens,
+		reservations:                    st.reservations,
+		reservedTokens:                  st.reservedTokens,
 	}
 }
 

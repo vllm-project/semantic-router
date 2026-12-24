@@ -256,3 +256,32 @@ func steppedRef(model, effort string) *config.ModelRef {
 	ref.UseReasoning, ref.ReasoningEffort = &on, effort
 	return ref
 }
+
+func TestHydrationEnforcesSessionCap(t *testing.T) {
+	ResetForTesting()
+	orig := maxRouterSessions
+	maxRouterSessions = 1
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		maxRouterSessions = orig
+		ResetForTesting()
+	})
+
+	now := time.Now()
+	RecordSessionDecision(SessionDecisionParams{
+		SessionID: "old", SelectedModel: "local", Timestamp: now.Add(-time.Minute),
+	})
+	SetRouterSessionStateStore(&fakeRouterSessionStateStore{
+		found: true, snapshot: RouterSessionSnapshot{SessionID: "new", LastSeen: now, CurrentModel: "shared"},
+	})
+	if _, ok := GetRouterSessionSnapshot("new", now); !ok {
+		t.Fatal("shared session was not loaded")
+	}
+	SetRouterSessionStateStore(nil)
+	if got := routerSessionCount(); got != maxRouterSessions {
+		t.Fatalf("hydration left %d sessions, want %d", got, maxRouterSessions)
+	}
+	if got, ok := GetRouterSessionSnapshot("new", now); !ok || got.CurrentModel != "shared" {
+		t.Fatal("hydrated session did not replace the oldest session")
+	}
+}
