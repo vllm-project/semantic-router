@@ -27,6 +27,7 @@ describe('harness registry', () => {
       'DeepSeek Harness',
       'Antigravity',
       'Pi',
+      'Copilot CLI',
     ])
     // Vite inlines a small SVG as a data URI; the icon's own title names it.
     const title = (id: string) =>

@@ -56,15 +56,17 @@ PRECISION = {
     ("vela3", "ultrabert"): ("FP32", "FP32"),
     ("vela3", "ultravbert"): ("FP32", "FP32"),
     ("vela3_pico", "ultrabert"): ("FP32", "FP32"),
+    ("mobius", "muse_glimmer_text"): ("BF16", "FP32"),
 }
 CPU_BF16_FAMILIES = frozenset({"decision3", "vela3_d3"})
-BYTES = {"BF16": 2, "FP32": 4}
+BYTES = {"FP8": 1, "BF16": 2, "FP32": 4}
 BACKBONES = {
     "qwen3": "Qwen3",
     "qwen3_5_text": "Qwen3.5 text",
     "modernbert": "ModernBERT",
     "ultrabert": "UltraBERT",
     "ultravbert": "UltraVBERT",
+    "muse_glimmer_text": "Muse Glimmer 1.5 text",
 }
 # The device-class and hardware keys of recorded reference answers
 # (``Accelerator.golden_reference``); a reference recorded at another
@@ -172,7 +174,14 @@ class Model:
 
     @property
     def label(self) -> str:
-        return re.sub(r"^Decision-\d\.\d-", "", self.name)
+        return self.editorial.get("title") or re.sub(
+            r"^Decision-\d\.\d-", "", self.name
+        )
+
+    @property
+    def title(self) -> str:
+        """The model's name on its page and in the tables: its card's (editorial ``title``), else the repository's."""
+        return self.editorial.get("title") or self.name
 
     @property
     def family_doc(self) -> str:
@@ -182,6 +191,12 @@ class Model:
     @property
     def precision(self) -> tuple[str, str]:
         return PRECISION[(self.family, self.backbone)]
+
+    @property
+    def quantized(self) -> str | None:
+        """The format of a built-in quantized package's projections (its editorial
+        ``precision``): it runs on a GPU with that format's matrix units only."""
+        return self.editorial.get("precision")
 
     @property
     def cpu_bf16(self) -> list[str]:
@@ -532,7 +547,7 @@ def front_matter(model: Model) -> str:
     description = summary.split(". ")[0].rstrip(".") + "."
     return (
         "---\n"
-        f"title: {json.dumps(model.name)}\n"
+        f"title: {json.dumps(model.title)}\n"
         f"sidebar_label: {json.dumps(model.label)}\n"
         f"sidebar_position: {model.position}\n"
         f"description: {json.dumps(description)}\n"
@@ -547,7 +562,7 @@ def deploy_section(model: Model) -> list[str]:
         ("cpu", "CPU", "cpu"),
         ("rocm", "AMD GPU", "rocm"),
         ("cuda", "NVIDIA GPU", "cuda"),
-    ]
+    ][1 if model.quantized else 0 :]
     default = "rocm" if gpu_first else "cpu"
     lines = [
         "## Deploy it",
@@ -652,7 +667,7 @@ def render_page(model: Model) -> str:
         "import Tabs from '@theme/Tabs'",
         "import TabItem from '@theme/TabItem'",
         "",
-        f"# {model.name}",
+        f"# {model.title}",
         "",
         summary,
         "",
@@ -667,21 +682,29 @@ def render_page(model: Model) -> str:
         lines.append(
             f"| Base package | [`{model.base[0]}`](https://huggingface.co/{model.base[0]}) at `{model.base[1][:12]}` |"
         )
-    lines += [
-        "| Precision (`--dtype auto`) | "
-        + (
-            f"{gpu} on every device"
-            if gpu == cpu
-            else (
-                f"{gpu} on a GPU and on {' or '.join(f'an {DEVICES[key]}' for key in model.cpu_bf16)}, {cpu} on other CPUs"
-                if model.cpu_bf16
-                else f"{gpu} on a GPU, {cpu} on a CPU"
+    if model.quantized:
+        lines += [
+            f"| Precision | {model.quantized} projections, on a GPU with {model.quantized} matrix units only |",
+            f"| Weights | about {gigabytes(model.parameters, model.quantized)} at {model.quantized} |",
+        ]
+    else:
+        lines += [
+            "| Precision (`--dtype auto`) | "
+            + (
+                f"{gpu} on every device"
+                if gpu == cpu
+                else (
+                    f"{gpu} on a GPU and on {' or '.join(f'an {DEVICES[key]}' for key in model.cpu_bf16)}, {cpu} on other CPUs"
+                    if model.cpu_bf16
+                    else f"{gpu} on a GPU, {cpu} on a CPU"
+                )
             )
-        )
-        + " |",
-        f"| Weights | about {gigabytes(model.parameters, gpu)} at {gpu}"
-        + (f", {gigabytes(model.parameters, cpu)} at {cpu}" if cpu != gpu else "")
-        + " |",
+            + " |",
+            f"| Weights | about {gigabytes(model.parameters, gpu)} at {gpu}"
+            + (f", {gigabytes(model.parameters, cpu)} at {cpu}" if cpu != gpu else "")
+            + " |",
+        ]
+    lines += [
         f"| Device memory | {memory(model.memory)} or more |",
         f"| Reads | {', '.join(model.modalities)} |",
         "",
@@ -785,7 +808,11 @@ def render_page(model: Model) -> str:
                         "in BF16 and compares them with its own BF16 reference.",
                     ]
         classes = {key.split(":", 1)[0] for key in published}
-        missing = [CLASSES[c] for c in CLASSES if c not in classes]
+        missing = [
+            CLASSES[c]
+            for c in CLASSES
+            if c not in classes and not (model.quantized and c == "cpu")
+        ]
         if class_and_hardware(model.references):
             lines += [
                 "",
@@ -868,7 +895,7 @@ def table(models: list[Model], locale: str, prefix: str) -> str:
             "| "
             + " | ".join(
                 [
-                    f"[{model.name}]({prefix}{model.page})",
+                    f"[{model.title}]({prefix}{model.page})",
                     billions(model.parameters),
                     ", ".join(model.question_types),
                     spans,

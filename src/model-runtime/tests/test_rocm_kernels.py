@@ -10,6 +10,7 @@ import types
 
 import pytest
 from vllm_srun.accel import gpu, rocm
+from vllm_srun.accel.kernels import INVARIANT
 from vllm_srun.plugins.base import DeviceInfo
 
 
@@ -23,7 +24,13 @@ def stand_ins(monkeypatch):
     fp64.FP64_NAIVE = "fp64_naive"
     fp64.fp64_conv = lambda default, minimum=None: default
     fp64.gdn_prep_fp64 = lambda *args: "gdn_prep_fp64"
-    for name, module in (("triton_gfx942", fused), ("triton_fp64_conv", fp64)):
+    rms = types.ModuleType("vllm_srun.accel.triton_rms_norm")
+    rms.rms_norm = lambda *args: "rms_norm"
+    for name, module in (
+        ("triton_gfx942", fused),
+        ("triton_fp64_conv", fp64),
+        ("triton_rms_norm", rms),
+    ):
         monkeypatch.setitem(sys.modules, f"vllm_srun.accel.{name}", module)
         monkeypatch.setattr(f"vllm_srun.accel.{name}", module, raising=False)
     monkeypatch.setattr(rocm, "_optional", lambda module, attribute: "3.6.0")
@@ -59,3 +66,12 @@ def test_the_default_conv_gated_delta_prep_runs_only_where_it_was_checked(
     # Decision 3.0's FP64 convolution variant has its own prep on every fused arch.
     selected.use_variants({"gdn_prep": "fp64_naive"})
     assert selected.select("gdn_prep").source == "triton-gfx942-fp64-naive"
+
+
+@pytest.mark.parametrize("arch", rocm.FUSED_ARCHS)
+def test_the_invariant_rms_norm_runs_only_on_gfx942(stand_ins, arch):
+    selected = kernels(arch)
+    assert selected.select("rms_norm").source == "torch-reference"
+    selected.use_variants({"rms_norm": INVARIANT})
+    source = "triton" if arch == "gfx942" else "torch-reference"
+    assert selected.select("rms_norm").source == source

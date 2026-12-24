@@ -321,6 +321,15 @@ func (encoder *responsesStreamEncoder) encodeResponsesToolProgress(
 	if emitted == len(allArguments) {
 		return frames, nil
 	}
+	if encoder.context.Source == llmprotocol.AnthropicMessagesV1 && event.Type == llmprotocol.EventToolCallDelta &&
+		event.ToolCall.Arguments == "" && emitted == 0 && strings.TrimSpace(allArguments) == "{}" {
+		// Anthropic starts a tool_use with an input of {}, a placeholder the
+		// first input_json_delta replaces, and Claude sends an empty one first.
+		// Emitted here, the placeholder would precede the arguments, and every
+		// later delta would start two bytes late. Completion emits {} when no
+		// argument follows.
+		return frames, nil
+	}
 	if encoder.context.Source == llmprotocol.OpenAIChatV1 && event.ToolCall.Kind == "" && event.Type == llmprotocol.EventToolCallDelta &&
 		emitted == 0 && strings.TrimSpace(allArguments) == "" {
 		// Keep an empty/whitespace prefix private until the call finishes.

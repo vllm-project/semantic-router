@@ -57,7 +57,8 @@
             "cursor",
             "openclaw",
             "antigravity",
-            "pi"
+            "pi",
+            "copilot_cli"
           ]
         },
         "types": {
@@ -630,7 +631,8 @@
               "reasoning.signature",
               "reasoning_budget_tokens",
               "store",
-              "tools.web_search"
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -1218,7 +1220,8 @@
               "reasoning.signature",
               "reasoning_budget_tokens",
               "store",
-              "tools.web_search"
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"

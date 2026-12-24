@@ -1,3 +1,8 @@
+---
+title: Protection
+description: Protection keeps agent conversations stable without making continuity a semantic route.
+---
+
 # Protection
 
 ## Overview
@@ -221,19 +226,16 @@ lists the headers read by default. `identity.headers` replaces them: naming
 does not send holds every subagent on the model its parent was given, even
 when a decision routes the subagent's request elsewhere.
 
-These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
-2.1.325 and OpenCode 1.18.10, configured as the
+Configure each harness as the
 [protocol compatibility guide](../../installation/protocol-compatibility)
-requires, and with Claude Code 2.1.353, Codex CLI 0.179.0, OpenCode 2.6.6,
-OpenClaw 2026.12.16, Antigravity (agy) 1.6.1, DeepSeek Harness 0.3.0-rc.4 and
-Pi 1.10.0 through the settings `vllm-sr connect` writes, from sessions recorded
-with each and replayed in CI.
+requires, or with the settings `vllm-sr connect` writes. CI replays a recorded
+session of each supported harness to keep these headers current.
 
 One gateway can name each harness's headers on its own entrypoint:
 `entrypoints[].protection.identity` replaces `identity.headers` for the
 requests that name the entrypoint, while `identity.body` and
 `identity.synthesize` stay global. See
-[One gateway for Claude Code and Codex](../../installation/agent-harness#one-gateway-for-claude-code-and-codex).
+[One gateway for Claude Code and Codex](../../installation/agent-harness-router#one-gateway-for-claude-code-and-codex).
 
 To choose a subagent's model and effort by its kind, for example exploration
 subagents on a small model at low effort and reviews on a strong model at high

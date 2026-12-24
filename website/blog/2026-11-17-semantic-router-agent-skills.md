@@ -20,7 +20,7 @@ process does not prove a request took the intended route, a correct route does
 not prove an answer arrived, and an improved benchmark score does not prove two
 runs were comparable.
 
-We have started publishing focused [agent skills](/docs/installation/agent-skills)
+We have started publishing focused [agent skills](/docs/installation/agent#focused-skills)
 for those jobs. They give a coding assistant a short workflow, point to the
 current commands and contracts, and say which evidence to preserve. This work
 was inspired by [llm-d's skills article](https://llm-d.ai/blog/skills-for-accelerated-llm-d-development-evaluation-and-configuration).
@@ -172,7 +172,7 @@ the maintainer what evidence to collect next.
 
 ## What we have verified
 
-The [workflow guide](/docs/installation/agent-skills) records offline fixture
+The skills' [fixtures](https://github.com/vllm-project/semantic-router/tree/main/tools/agent/skills) record offline fixture
 digests and a [local live smoke receipt](https://github.com/vllm-project/semantic-router/blob/main/tools/agent/skills/vllm-sr-benchmark/fixtures/local-ollama-smoke-receipt.json).
 On a CPU Colima VM, a v0.5 Router loaded Vela 2.0 0.3B for a model-backed
 signal and routed to a local Ollama `qwen3:8b` backend. A public listener probe

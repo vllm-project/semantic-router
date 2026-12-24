@@ -449,7 +449,7 @@ someone else, or be used without the person's request:
   of one model share one credential, so failing over between them never moves
   a request from the person's plan to a key. Other models may sit beside the
   caller's, with a key of their own or none, such as a local model for easy
-  turns ([mixing a login with other models](agent-harness#mixing-a-login-with-other-models)).
+  turns ([mixing a login with other models](agent-harness-router#mixing-a-login-with-other-models)).
   They never receive the login, nor the `chatgpt-account-id` that names the
   ChatGPT account it acts for.
 - **The issuer only.** The endpoint is `https://api.anthropic.com` for
