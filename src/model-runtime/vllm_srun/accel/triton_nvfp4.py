@@ -109,7 +109,8 @@ def quantize(x: torch.Tensor, global_scale: float) -> tuple[torch.Tensor, torch.
     s = torch.empty(n_blocks, dtype=torch.float8_e4m3fn, device=x.device)
     args = (x, q, s, global_scale, rows, n_blocks)
     grid = triton.cdiv(n_blocks, BLOCKS)
-    # every argument Triton specializes on: the shape constants and pointer alignment
+    # every argument Triton specializes on: the shape constants, pointer alignment and each
+    # tensor's 2**31-byte class (on AMD it reads a smaller tensor with 32-bit buffer offsets)
     key = (
         x.device,
         x.dtype,
@@ -117,6 +118,7 @@ def quantize(x: torch.Tensor, global_scale: float) -> tuple[torch.Tensor, torch.
         x.data_ptr() % 16,
         q.data_ptr() % 16,
         s.data_ptr() % 16,
+        tuple(t.numel() * t.element_size() >= 2**31 for t in (x, q, s)),
     )
     kernel = _launches.get(key)
     # Triton before 3.4 has no knobs; its launches take the JIT path only
