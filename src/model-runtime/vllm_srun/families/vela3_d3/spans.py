@@ -220,3 +220,13 @@ class Spans:
 
     def answer(self, item: SpanItem) -> dict[str, Any]:
         return span_answer(item, *self.reader.logits(item))
+
+    def answer_batch(self, items: list[SpanItem]) -> list[dict[str, Any]]:
+        if not items:
+            return []
+        return [
+            span_answer(item, offsets, logits)
+            for item, (offsets, logits) in zip(
+                items, self.reader.logits_batch(items), strict=True
+            )
+        ]

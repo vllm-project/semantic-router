@@ -1,0 +1,47 @@
+[
+  {
+    "name": "Admin JWT",
+    "description": "A validated token whose groups claim is platform-admins matches the admin role",
+    "query": "Write code to implement a sorting function",
+    "headers": {
+      "Authorization": "Bearer {{token:admin}}"
+    },
+    "expected_decision": "admin_unrestricted",
+    "expected_matched_signal": "admin",
+    "should_match": true
+  },
+  {
+    "name": "Premium JWT with a code request",
+    "description": "A validated premium-tier token and a code request route to premium_code",
+    "query": "Write code to implement a sorting function",
+    "headers": {
+      "Authorization": "Bearer {{token:premium}}"
+    },
+    "expected_decision": "premium_code",
+    "expected_matched_signal": "premium_user",
+    "should_match": true
+  },
+  {
+    "name": "Free JWT with a spoofed groups header",
+    "description": "The token's free-tier claim, not the client's platform-admins header, decides the role",
+    "query": "Write code to implement a sorting function",
+    "headers": {
+      "Authorization": "Bearer {{token:free}}",
+      "x-authz-user-groups": "platform-admins"
+    },
+    "expected_decision": "free_default",
+    "expected_matched_signal": "free_user",
+    "should_match": true
+  },
+  {
+    "name": "JWT with an unbound group",
+    "description": "A validated token whose group no role binding names matches no authz rule",
+    "query": "Write code to implement a sorting function",
+    "headers": {
+      "Authorization": "Bearer {{token:unbound}}"
+    },
+    "expected_decision": "",
+    "expected_matched_signal": "",
+    "should_match": false
+  }
+]
