@@ -23,6 +23,7 @@ const sources = [
   'registry/tables/vela3_pico.py',
   'registry/tables/vela1.py',
   'registry/tables/omni.py',
+  'registry/tables/mobius.py',
   'families/vela2/request.py',
   'families/vela2/family.py',
   'families/vela2/package.py',
@@ -36,6 +37,7 @@ const sources = [
   'families/vela3/vision_model.py',
   'families/vela3_d3/family.py',
   'families/vela3_pico/family.py',
+  'families/mobius/family.py',
 ].map((path) => runtime + path)
 
 function copyFixture() {

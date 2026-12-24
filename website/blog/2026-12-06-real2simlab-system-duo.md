@@ -22,7 +22,7 @@ import { ArticleFigure } from '@site/src/components/ArticleMedia';
 This is a first attempt at agentic robotics on System Duo. Below are the results, the steps to run it yourself, and what System Duo could do next in this direction.
 
 :::tip
-**Try it:** take a free key at [app.vllm-sr.ai](https://app.vllm-sr.ai/#key), add the ten lines of [Running it yourself](#running-it-yourself) to `~/.codex/config.toml`, and run any Real2SimLab task with `r2s eval`.
+**Try it:** take a free key at [app.vllm-sr.ai](https://app.vllm-sr.ai/#key), add the ten lines of [Running it yourself](/blog/real2simlab-system-duo#running-it-yourself) to `~/.codex/config.toml`, and run any Real2SimLab task with `r2s eval`.
 :::
 
 <!-- truncate -->

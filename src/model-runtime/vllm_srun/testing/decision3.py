@@ -486,11 +486,14 @@ def write_quantized_fixture(
     group: int = 32,
     symmetric: bool = True,
     dequantized: bool = False,
+    share_sibling_scales: bool = False,
 ) -> Path:
     """``source`` with its projections in compressed-tensors int4 (W4A16), FP8 (``scheme="float8"``,
     FP8_DYNAMIC) or NVFP4 (``scheme="nvfp4"``), or (``dequantized``) a BF16 package holding exactly the
     weights the quantized one holds. NVFP4 activations get a calibrated global scale of
-    ``NVFP4_INPUT_GLOBAL`` (blocks up to 32 in magnitude quantize without saturating).
+    ``NVFP4_INPUT_GLOBAL`` (blocks up to 32 in magnitude quantize without saturating). With
+    ``share_sibling_scales``, NVFP4 sibling projections (``q/k/v`` and ``gate/up``) share one
+    ``weight_global_scale``, as compressed-tensors checkpoints do so ``quantized.merge_siblings`` merges them.
     """
     import shutil
 
@@ -504,9 +507,28 @@ def write_quantized_fixture(
         if path.is_file() and path.name not in ("model.safetensors", pkg.MANIFEST_NAME):
             shutil.copy(path, root / path.name)
     holds = QuantizedWeights(INT4, targets=INT4_TARGETS, ignore=()).holds
+    raw = load_file(str(source / "model.safetensors"))
+    sibling_globals: dict[str, torch.Tensor] = {}
+    if scheme == "nvfp4" and share_sibling_scales:
+        from ..accel import nvfp4
+        from ..engines.native.quantized import SIBLINGS
+
+        for name in raw:
+            if not name.endswith(".weight"):
+                continue
+            layer = name.removesuffix(".weight")
+            prefix, _, leaf = layer.rpartition(".")
+            for names in SIBLINGS:
+                if leaf != names[0]:
+                    continue
+                keys = [f"{prefix}.{part}.weight" for part in names]
+                if all(k in raw and holds(k.removesuffix(".weight")) for k in keys):
+                    shared = nvfp4.global_scale(torch.cat([raw[k] for k in keys]))
+                    for k in keys:
+                        sibling_globals[k] = shared.clone()
     tensors: dict[str, torch.Tensor] = {}
     counts = {"text": 0, "vision": 0}
-    for name, tensor in load_file(str(source / "model.safetensors")).items():
+    for name, tensor in raw.items():
         counts["vision" if name.startswith("visual.") else "text"] += tensor.numel()
         layer = name.removesuffix(".weight")
         if not (name.endswith(".weight") and holds(layer)):
@@ -515,7 +537,9 @@ def write_quantized_fixture(
         if scheme == "nvfp4":
             from ..accel import nvfp4
 
-            global_ = nvfp4.global_scale(tensor)
+            global_ = sibling_globals.get(name)
+            if global_ is None:
+                global_ = nvfp4.global_scale(tensor)
             packed, scale = nvfp4.quantize(tensor, global_)
             if dequantized:
                 weight = nvfp4.dequantize(packed, scale, global_)
