@@ -4,6 +4,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from recipe_lab.core import workset
 from recipe_lab.core.loop_evidence import (
     AGENT_BUDGET_STOPS,
     RECEIPT_STOPS,
@@ -258,6 +259,7 @@ def explanation_class(summary):
     return "other" if status in ("drop", "defer") else None
 
 
+@workset.operation("summary")
 def summarize(ledger, card_path):
     raw_card = card_path.read_bytes()
     study = component(parse(raw_card)["study"])

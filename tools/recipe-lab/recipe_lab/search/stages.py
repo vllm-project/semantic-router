@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from recipe_lab.core import workset
 from recipe_lab.core.loop_evidence import check, component, digest, sha
 from recipe_lab.evidence import decision_summary, execution_usage, recovery
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
@@ -72,6 +73,7 @@ def _read_pin(ref):
     return path
 
 
+@workset.operation("allocation")
 def decide(ledger, folder, enrollment, events):
     summary = status(folder, enrollment, events)
     if (

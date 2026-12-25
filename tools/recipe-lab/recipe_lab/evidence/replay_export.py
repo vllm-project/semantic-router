@@ -5,7 +5,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from recipe_lab.core import durable
+from recipe_lab.core import durable, workset
 from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.decision_summary import pinned_episode_file
@@ -115,6 +115,7 @@ def _write_task(row, task, stream, sequence, user_agent):
     return packet["requests"]
 
 
+@workset.operation("export")
 def export(row, destination, *, user_agent=None):
     """Publish a private, complete pair or nothing. Caller verifies the ledger release."""
     check(

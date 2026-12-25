@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.core import workset
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
 from recipe_lab.evidence import replay_export
 from recipe_lab.search import delivery_replay as native
@@ -96,6 +97,7 @@ def _confirm(matches, first, second):
     }
 
 
+@workset.operation("history_replay")
 def _vectors(row, packet, configs, helper):
     proof = packet["delivery_replay"]
     with tempfile.TemporaryDirectory() as folder:

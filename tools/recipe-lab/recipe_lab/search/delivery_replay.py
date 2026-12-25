@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from recipe_lab.actions import generation, maintained, native_action
+from recipe_lab.core import workset
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
 from recipe_lab.evidence.replay_export import replay_user_agent
 from recipe_lab.evidence.signal_evidence import (
@@ -101,6 +102,26 @@ def recorded_options(proof):
 
 def inventory(doc, public, strong, fast, base, *, search=None, rows=()):
     """Use the shared editors for every family. Bound the union, never its product."""
+    if workset.option("memo") is None:
+        return _inventory(doc, public, strong, fast, base, search, rows)
+    # Preserve declaration order for editors that use it to break ties.
+    key = digest(
+        json.dumps(
+            [doc, public, strong, fast, base, search, rows],
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+    )
+    return deepcopy(
+        workset.reuse(
+            "inventory",
+            key,
+            lambda: _inventory(doc, public, strong, fast, base, search, rows),
+        )
+    )
+
+
+def _inventory(doc, public, strong, fast, base, search, rows):
     options = {} if search is None else search
     check(
         isinstance(options, dict)

@@ -15,6 +15,7 @@ import yaml
 from recipe_lab.actions import edit_spaces as space_inputs
 from recipe_lab.actions import generation, projection_action, semantic_space
 from recipe_lab.actions.window_action import space_mapping, window_bounds
+from recipe_lab.core import workset
 from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.evidence import decision_summary
 from recipe_lab.planning.planning_space import build_space, native_edits
@@ -1333,6 +1334,7 @@ def delivery_preview(config, packet, *, public, strong, fast):
     }
 
 
+@workset.operation("tree")
 def build(
     ledger,
     parent_id,
@@ -1354,7 +1356,8 @@ def build(
     loop.verify_evidence(parent)
     parent_warnings = [str(error) for error in loop.history_warnings(parent)]
     paths = [Path(path) for path in cards]
-    loop.check_visible([parent], loop.released_assignments(ledger, paths))
+    summaries = [decision_summary.summarize(ledger, path) for path in paths]
+    loop.check_visible([parent], loop.released_from_summaries(summaries))
     scoped_measurements = [parent]
     prefix_cards = paths if include_trial_prefixes else ()
     for card_path in prefix_cards:
@@ -1468,8 +1471,7 @@ def build(
     ledger_order = {}
     scheduled_baselines = {}
 
-    for index, path in enumerate(paths):
-        summary = decision_summary.summarize(ledger, path)
+    for index, (path, summary) in enumerate(zip(paths, summaries, strict=True)):
         check(summary["complete"], f"incomplete schedule card: {path}")
         card = json.loads(path.read_bytes())
         study = _study(summary, card)

@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
-from recipe_lab.core import durable
+from recipe_lab.core import durable, workset
 from recipe_lab.core.loop_evidence import (
     HTTP_OK,
     check,
@@ -1029,6 +1029,7 @@ def trial_stage(card, report, parent, *, episode_cap):
     }
 
 
+@workset.operation("schedule")
 def schedule(ledger, args):
     from recipe_lab.loop import writer_lock  # noqa: PLC0415
     from recipe_lab.search.baselines import schedule_context  # noqa: PLC0415

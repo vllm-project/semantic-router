@@ -11,6 +11,7 @@ import json
 import os
 import sys
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -18,7 +19,7 @@ import yaml
 from recipe_lab.actions import edit_spaces, native_action
 from recipe_lab.actions.maintained import gate_config, score_owner
 from recipe_lab.actions.window_action import space_mapping
-from recipe_lab.core import durable
+from recipe_lab.core import durable, workset
 from recipe_lab.core.loop_evidence import (
     AGENT_BUDGET_STOPS,
     HTTP_OK,
@@ -108,9 +109,18 @@ class Ledger:
         return record
 
     def measure(self, ident, *, kind="measurement"):
-        for row in self.rows():
-            if row["kind"] == kind and row["record_id"] == ident:
-                return row
+        if self.path.exists() and workset.option("memo") is not None:
+
+            def index():
+                return {(r["kind"], r["record_id"]): r for r in reversed(self.rows())}
+
+            rows = workset.reuse("ledger_index", workset.identity(self.path), index)
+            if (kind, ident) in rows:
+                return deepcopy(rows[kind, ident])
+        else:
+            for row in self.rows():
+                if row["kind"] == kind and row["record_id"] == ident:
+                    return row
         raise ValueError(f"unknown measurement: {ident}")
 
 
@@ -132,6 +142,13 @@ def verify_evidence(row):
     for name, expected in row["evidence"].items():
         path = Path(name)
         if path.name == "frozen.json" and not _terminal_source(path):
+            continue
+        if path.name == "requests.jsonl" and not _terminal_source(path):
+            workset.reuse(
+                "request_check",
+                (workset.identity(path), expected),
+                lambda path=path, expected=expected: _verify_requests(path, expected),
+            )
             continue
         raw = path.read_bytes()
         check(digest(raw) == expected, f"evidence changed: {path}")
@@ -156,22 +173,26 @@ def verify_evidence(row):
                 row["public_model"],
                 row["cases"][case]["controls"]["client_window"],
             )
-        if path.name == "requests.jsonl":
-            for line in raw.splitlines():
-                reply = json.loads(line)
-                # A harness request log is evidence too, but it has no DSH
-                # dispatch/response events; only the receipt is checked here.
-                if "event" not in reply:
-                    continue
-                if (
-                    reply["event"] == "response"
-                    and reply.get("http") == HTTP_OK
-                    and reply.get("done") is True
-                ):
-                    check(
-                        reply.get("selected_model") and reply.get("returned_model"),
-                        "complete stream lacks selected or returned model",
-                    )
+
+
+def _verify_requests(path, expected):
+    raw = path.read_bytes()
+    check(digest(raw) == expected, f"evidence changed: {path}")
+    for line in raw.splitlines():
+        reply = json.loads(line)
+        # A harness request log is evidence too, but it has no DSH
+        # dispatch/response events; only the receipt is checked here.
+        if "event" not in reply:
+            continue
+        if (
+            reply["event"] == "response"
+            and reply.get("http") == HTTP_OK
+            and reply.get("done") is True
+        ):
+            check(
+                reply.get("selected_model") and reply.get("returned_model"),
+                "complete stream lacks selected or returned model",
+            )
 
 
 def history_warnings(row):
@@ -237,9 +258,14 @@ def comparable(base, candidate):
 
 
 def released_assignments(ledger, cards):
+    return released_from_summaries(
+        decision_summary.summarize(ledger, path) for path in cards
+    )
+
+
+def released_from_summaries(summaries):
     released = set()
-    for path in cards:
-        result = decision_summary.summarize(ledger, path)
+    for result in summaries:
         check(
             result["complete"], "assigned episodes require a completed --schedule-card"
         )
@@ -880,6 +906,7 @@ def build_parser(*, prog=None):
     return parser
 
 
+@workset.operation("command")
 def main(argv=None, *, prog=None):
     parser = build_parser(prog=prog)
     args = parser.parse_args(argv)

@@ -8,6 +8,7 @@ from unittest import mock
 
 import test_schedule
 import test_window_action
+
 from recipe_lab import loop
 from recipe_lab.actions.window_action import apply_window
 from recipe_lab.search import (
@@ -219,7 +220,7 @@ class SearchTreeTest(unittest.TestCase):
             verify=lambda row: None,
             verify_evidence=lambda row: None,
             history_warnings=lambda row: [],
-            released_assignments=lambda ledger, paths: set(),
+            released_from_summaries=lambda summaries: set(),
             check_visible=lambda rows, released: None,
             baseline_config=lambda row: {},
         )
@@ -957,7 +958,7 @@ class SearchTreeTest(unittest.TestCase):
             verify=lambda row: None,
             verify_evidence=lambda row: None,
             history_warnings=lambda row: [],
-            released_assignments=lambda ledger, paths: set(),
+            released_from_summaries=lambda summaries: set(),
             check_visible=lambda rows, released: None,
             baseline_config=lambda row: {},
         )

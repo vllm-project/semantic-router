@@ -691,6 +691,7 @@ def _post_messages(
     conversation_identity: bool | str = True,
     user_agent: str | None = None,
     body_fields: dict | None = None,
+    timings: dict | None = None,
 ) -> int:
     """Send one recorded request through the router, identity headers on.
 
@@ -700,6 +701,7 @@ def _post_messages(
     `session_only_identity` omits the conversation header. With a recognized
     session, conversation scope can derive the conversation from its start.
     """
+    started = time.monotonic()
     payload = {"max_tokens": 64} if body_fields is None else dict(body_fields)
     payload.update(model=model, messages=messages)
     body = json.dumps(payload).encode("utf-8")
@@ -723,6 +725,9 @@ def _post_messages(
         data=body,
         headers=headers,
     )
+    sent = time.monotonic()
+    if timings is not None:
+        timings["encode_s"] = timings.get("encode_s", 0.0) + sent - started
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             if body_fields is not None:
@@ -732,6 +737,9 @@ def _post_messages(
             return int(response.status)
     except urllib.error.HTTPError as exc:
         return int(exc.code)
+    finally:
+        if timings is not None:
+            timings["http_s"] = timings.get("http_s", 0.0) + time.monotonic() - sent
 
 
 def probe_route_replay(
@@ -847,6 +855,7 @@ def probe_route_replay(
                     request["messages"],
                     request_timeout,
                     request_id=request_id,
+                    timings=timings,
                     session_identity=identity,
                     **(
                         {"user_agent": request["user_agent"]}
@@ -867,7 +876,9 @@ def probe_route_replay(
 
         check_deadline("replay fetch")
         fetch_started = time.monotonic()
-        records = fetch_replays(management_url, api_key_env=env.api_key_env)
+        records = fetch_replays(
+            management_url, api_key_env=env.api_key_env, page_size=100
+        )
         if request_id_prefix is not None:
             records = [
                 record
@@ -877,7 +888,9 @@ def probe_route_replay(
         timings["fetch_s"] = time.monotonic() - fetch_started
         return records, statuses, timings
     finally:
+        stop_started = time.monotonic()
         _stop_procs(procs)
+        timings["shutdown_s"] = time.monotonic() - stop_started
 
 
 def route_replay_phases(
