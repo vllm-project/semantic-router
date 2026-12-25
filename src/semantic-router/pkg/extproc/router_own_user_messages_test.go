@@ -3,6 +3,7 @@ package extproc
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -159,6 +160,28 @@ func TestOtherTextAmongToolResultsContinuesTheToolLoop(t *testing.T) {
 	}))
 	require.True(t, resumed.LastMessageFlowToolResult, "the workflow was not resumed")
 	require.Equal(t, "Plan the cache migration.", resumed.UserContent)
+}
+
+// The tool decides how many reminders its output ends with, and routing reads
+// them again on every later turn. So the time to read them is linear in the
+// text: milliseconds for these, and seconds as soon as finding one reminder
+// searches all the text before it.
+func TestALongRunOfRemindersIsReadInLinearTime(t *testing.T) {
+	const run = 5000
+	for _, tc := range []struct {
+		name, reminder string
+		queued         int
+	}{
+		{"queued messages", queuedReminder("Use a map instead."), run},
+		{"other reminders", claudeCodeTokensReminder, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := "package cache" + strings.Repeat("\n\n"+tc.reminder, run)
+			start := time.Now()
+			require.Len(t, queuedAtEnd(text), tc.queued)
+			require.Less(t, time.Since(start), 2*time.Second)
+		})
+	}
 }
 
 // The user's own message among tool results is decided once, on the user's

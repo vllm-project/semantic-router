@@ -15,19 +15,17 @@ import (
 // when the reminder delivers a message the user sent while the agent worked.
 const claudeCodeQueuedUserNote = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn"
 
+// claudeCodeReminderTag closes a Claude Code system reminder that ends a text.
+const claudeCodeReminderTag = `</system-reminder(?: id="[0-9a-f]{16,32}")?>$`
+
 var (
-	// claudeCodeReminderClosing closes a Claude Code system reminder that ends
-	// a text.
-	claudeCodeReminderClosing = regexp.MustCompile(`</system-reminder(?: id="[0-9a-f]{16,32}")?>$`)
-	// claudeCodeQueuedUserOpening and claudeCodeQueuedUserClosing are the line
-	// that opens a reminder that delivers a message, and its note and closing
-	// at the end of a text.
-	claudeCodeQueuedUserOpening = regexp.MustCompile(`(?m)^` + claudeCodeQueuedUserMessage.String())
-	claudeCodeQueuedUserClosing = regexp.MustCompile(claudeCodeQueuedUserNote + `[^<]*` + claudeCodeReminderClosing.String())
+	claudeCodeReminderClosing = regexp.MustCompile(`^` + claudeCodeReminderTag)
+	// claudeCodeQueuedUserOpening opens a reminder that delivers a message.
+	claudeCodeQueuedUserOpening = regexp.MustCompile(`^` + claudeCodeQueuedUserMessage.String())
 	// claudeCodeQueuedUserWords is the whole reminder that delivers a message.
 	// It captures the user's words, without the note.
 	claudeCodeQueuedUserWords = regexp.MustCompile(`(?s)^` + claudeCodeQueuedUserMessage.String() +
-		`(.*?)(?:` + claudeCodeQueuedUserNote + `[^<]*)?` + claudeCodeReminderClosing.String())
+		`(.*?)(?:` + claudeCodeQueuedUserNote + `[^<]*)?` + claudeCodeReminderTag)
 )
 
 // ownUserMessages returns messages as routing reads them: what the user wrote
@@ -85,7 +83,8 @@ func queuedInToolResults(message llmprotocol.Message) []llmprotocol.Content {
 // user's words quote is the user's.
 func queuedAtEnd(text string) []string {
 	var queued []string
-	for text = strings.TrimSpace(text); claudeCodeReminderClosing.MatchString(text); text = strings.TrimSpace(text) {
+	for {
+		text = strings.TrimSpace(text)
 		start := lastReminder(text)
 		if start < 0 {
 			break
@@ -99,23 +98,36 @@ func queuedAtEnd(text string) []string {
 	return queued
 }
 
-// lastReminder is where the reminder that ends text opens, -1 when no line of
-// text opens one. When it delivers a message, the openings after its own are
-// words of the user, who may quote an opening or a whole reminder on lines of
-// their own. So this goes back over them until a note, which closes another
-// message, comes between two.
+// lastReminder is where the reminder that ends text opens, -1 when none does.
+// When it delivers a message, the openings after its own are words of the
+// user, who may quote an opening or a whole reminder on lines of their own. So
+// this goes back over them until a note, which closes another message, comes
+// between two. It walks back from the end and reads no further than that, so
+// reading every reminder a text ends with takes time linear in the text.
 func lastReminder(text string) int {
-	if !claudeCodeQueuedUserClosing.MatchString(text) {
-		return strings.LastIndex("\n"+text, "\n<system-reminder")
+	closing := strings.LastIndexByte(text, '<')
+	if closing < 0 || !claudeCodeReminderClosing.MatchString(text[closing:]) {
+		return -1
 	}
+	// Nothing in the note opens a tag, so it is all that follows the last one.
+	note := strings.LastIndexByte(text[:closing], '<') + 1
+	delivers := strings.Contains(text[note:closing], claudeCodeQueuedUserNote)
 	start := -1
-	for _, opening := range slices.Backward(claudeCodeQueuedUserOpening.FindAllStringIndex(text, -1)) {
-		if start >= 0 && strings.Contains(text[opening[0]:start], claudeCodeQueuedUserNote) {
-			break
+	for opening := closing; ; {
+		opening = strings.LastIndex(text[:opening], "<system-reminder")
+		switch {
+		case opening < 0:
+			return start
+		case opening > 0 && text[opening-1] != '\n':
+		case !delivers:
+			return opening
+		case !claudeCodeQueuedUserOpening.MatchString(text[opening:]):
+		case start >= 0 && strings.Contains(text[opening:start], claudeCodeQueuedUserNote):
+			return start
+		default:
+			start = opening
 		}
-		start = opening[0]
 	}
-	return start
 }
 
 // ownBesideToolResults returns a user message that came beside tool results as
