@@ -584,7 +584,7 @@ providers:
   | 不是 JSON 的请求体 | `invalid_json` | `request JSON is invalid` |
   | Router 认识但无法携带的成员 | `unsupported_<field>` | 指出该字段 |
 
-  Anthropic Messages 客户端在 Anthropic 的 `invalid_request_error` 中收到同样的消息，该错误没有错误码字段。
+  Anthropic Messages 客户端在 Anthropic 的 `invalid_request_error` 中收到同样的消息，该错误没有错误码字段。例外是带有 `thread` 的 Messages 请求：Router 会在选择后端之前以 `{"type":"error","error":{"type":"invalid_request_error","message":"...","details":{"error_code":"thread_unsupported_request"}}}` 拒绝它。Anthropic SDK 根据 `details.error_code` 作出反应，去掉 `thread` 并发送完整对话后重试。
 - 历史中含有之后没有任何工具结果作答的工具调用的请求，会以 `400` `unanswered_tool_call` 失败，不会到达任何后端，否则后端可能会代替工具作答。消息与客户端 API 对这种历史给出的消息相同，并指出该调用：
 
   | 客户端 API | `param` | 消息 |

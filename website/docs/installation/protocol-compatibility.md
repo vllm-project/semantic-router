@@ -1245,7 +1245,12 @@ tools or error translation.
   | A member the Router knows but cannot carry | `unsupported_<field>` | Names the field |
 
   Anthropic Messages clients get the same message in Anthropic's
-  `invalid_request_error`, which has no code field.
+  `invalid_request_error`, which has no code field. The exception is a Messages
+  request that carries `thread`: the Router refuses it before selecting a
+  backend with
+  `{"type":"error","error":{"type":"invalid_request_error","message":"...","details":{"error_code":"thread_unsupported_request"}}}`.
+  Anthropic's SDKs act on `details.error_code` and retry without `thread`,
+  sending the full conversation.
 - A request whose history holds a tool call that no later tool result
   answers fails with `400` `unanswered_tool_call` and reaches no backend,
   which could otherwise answer in place of the tool. The message is the one
