@@ -416,8 +416,13 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 	routing := selector.Walk(intentUserTexts(selector, messages)...)
 
 	for index, msg := range messages {
-		history.images = append(history.images, intentMessageImages(msg.Content)...)
+		images := intentMessageImages(msg.Content)
+		history.images = append(history.images, images...)
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
+		history.conversationFacts.TurnImages += len(images)
+		if role == "assistant" {
+			history.conversationFacts.TurnImages = 0
+		}
 		rawText := extractIntentMessageRawText(msg.Content)
 		if role == "user" {
 			textOnly := selector != nil && intentMessageTextOnly(msg.Content)

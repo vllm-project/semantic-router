@@ -32,7 +32,7 @@ vllm-sr serve vllm-sr/d3-FP8 --revision 2fb271adbdaf6dc969ca1ca746b61a6a5127ed62
 
 - **FP8 保留的答案最多**，并节省 39% 的显存。使用 graph 时它比 BF16 快（在 MI300X 上每个请求 36.8 ms 对 46.4 ms）；不使用 graph 时，其逐层启动花费的主机时间比节省的更多。
 - **int4 把 FP8 的显存再减半**，但它节省的是显存而不是时间：其层在每次调用时把权重解包为 BF16，因此一个请求比 BF16 稍慢（使用 graph 时 62.0 ms 对 48.2 ms）。在 NVIDIA GPU 上，`--dtype auto` 对最多 256 行的输入运行融合的 int4 内核，缩小这一差距。
-- **NVFP4 最快、最小**，前提是 GPU 有 FP4 张量核心：在 RTX PRO 6000 Blackwell 上每个请求 23.2 ms，BF16 为 62.6 ms，占用 17.2 GB。它在三者中改变的答案最多。
+- **NVFP4 可加快 Blackwell 上的推理**：在 RTX PRO 6000 Blackwell 上，每个请求耗时 23.2 ms，BF16 为 62.6 ms，NVFP4 占用 17.2 GB 显存。它在三者中改变的答案最多。
 
 :::note
 在 `--dtype auto` 下，量化包还会运行其记录所允许的近似融合内核（norm、残差加法和门控）；BF16 包在任何 dtype 下都保持精确内核。显式的 `--dtype` 会让量化包只使用精确内核运行。

@@ -50,6 +50,9 @@ runs none of its packages.
   rows on. There `--dtype auto` multiplies FP8 products of 256 rows or more
   unscaled into FP32 and applies the scales after; an explicit `--dtype` keeps
   the per-row product.
+- On compute capability 12.1 (GB10) the CUDA image's PyTorch has no per-row
+  kernel and later ones turn slow at long inputs, so every FP8 product there is
+  unscaled: into BF16 at `--dtype auto`, into FP32 at an explicit `--dtype`.
 - On compute capability 12.x, graph captures of up to 512 rows multiply NVFP4 in
   FlashInfer's FP4 GEMM, which needs a CUDA toolkit of 12.9 or later with Ninja
   to build its timing kernel; without one, the runtime keeps cuBLAS and says
@@ -66,7 +69,7 @@ has the measurements.
 
 | Family | Quantized packages | Notes |
 | --- | --- | --- |
-| [Decision 3.0](../supported-models/decision-3/overview.md) | Yes: FP8, int4 (GPTQ, AWQ) and NVFP4 in the compressed-tensors format | Every size's family loads them; packages are published for `vllm-sr/d3` |
+| [Decision 3.0](../supported-models/decision-3/overview.md) | Yes: FP8, int4 (GPTQ, AWQ) and NVFP4 in the compressed-tensors format | Every size's family loads them; published packages are listed below |
 | [Vela 3.0](../supported-models/vela-3/overview.md) | No | The larger sizes run a pinned BF16 Decision 3.0 package with adapters |
 | [Decision 2.0](../supported-models/decision-2/overview.md), [Decision 1.0](../supported-models/decision-1/overview.md) | No | Run at their published precision |
 | [Vela 2.0](../supported-models/vela-2/overview.md) | No | Vela 2.0 0.3B runs a pre-packed FP32 copy on x86 CPUs |
@@ -81,6 +84,16 @@ measured:
 | [`vllm-sr/d3-W4A16-AWQ`](https://huggingface.co/vllm-sr/d3-W4A16-AWQ) | int4, AWQ (asymmetric, group 128) | `39ffacd3644dad729b6885ac986e740e8db7e22d` |
 | [`vllm-sr/d3-NVFP4`](https://huggingface.co/vllm-sr/d3-NVFP4) | NVFP4 | `07fa5a04859155eb99a034e2e424d423dd50ce1d` |
 | [`vllm-sr/d3-NVFP4-AWQ`](https://huggingface.co/vllm-sr/d3-NVFP4-AWQ) | NVFP4 with AWQ smoothing | `27dbfdc48957f9cbc3b83ac49a58d3434451a0a9` |
+
+The published package of `vllm-sr/d3.1-nano` (2.21B):
+
+| Package | Format | Revision |
+| --- | --- | --- |
+| [`vllm-sr/d3.1-nano-INT4`](https://huggingface.co/vllm-sr/d3.1-nano-INT4) | int4, AWQ + GPTQ (asymmetric, group 32) | `5cf3f1bd463d0ff9f2375ae1a3e74022900054b4` |
+
+On an AMD Instinct MI300X, peak memory in the runtime fell from 7.13 GB
+with BF16 to 5.28 GB with INT4. The INT4 package took longer on the recorded
+requests. See the [d3.1-nano INT4 record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3.1-nano-int4.md) for latency and agreement.
 
 :::note
 These packages are not built in, so they have no recorded reference answers:

@@ -28,6 +28,13 @@ const (
 	maxHeaderSessionBytes = 128
 )
 
+// copilotSummaryOpenings open the summary Copilot CLI starts a compacted
+// conversation from, after a compaction mid instruction and after /compact.
+var copilotSummaryOpenings = []string{
+	"Some of the conversation history has been summarized to free up context.",
+	"The conversation history has been summarized to free up context.",
+}
+
 func isCopilotCLI(ctx *RequestContext) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent))), copilotUserAgentPrefix)
 }

@@ -219,6 +219,8 @@ function getCuratedSignalFieldSchema(signalType: string): FieldSchema[] {
                     'failed_test_result',
                     'interrupted_turn',
                     'repeated_instruction',
+                    'turn_image',
+                    'session_idle_seconds',
                   ],
                   required: true,
                 },
