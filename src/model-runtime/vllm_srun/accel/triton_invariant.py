@@ -56,6 +56,7 @@ def _matmul(
     GROUP_M: tl.constexpr,
     NUM_SMS: tl.constexpr,
     HAS_BIAS: tl.constexpr,
+    IEEE: tl.constexpr,
 ):
     tiles_m = tl.cdiv(M, BLOCK_M)
     tiles_n = tl.cdiv(N, BLOCK_N)
@@ -84,7 +85,10 @@ def _matmul(
                 mask=offs_k[:, None] < K,
                 other=0.0,
             )
-            acc = tl.dot(a, w, acc)
+            if IEEE:
+                acc = tl.dot(a, w, acc, input_precision="ieee")
+            else:
+                acc = tl.dot(a, w, acc)
         if HAS_BIAS:
             acc += tl.load(bias_ptr + offs_n, mask=offs_n < N, other=0.0).to(tl.float32)
         tl.store(
@@ -127,6 +131,7 @@ def matmul(
         GROUP_M=GROUP_M,
         NUM_SMS=sms,
         HAS_BIAS=bias is not None,
+        IEEE=rows.dtype == torch.float32,
         num_warps=8,
         num_stages=3,
         **config,
