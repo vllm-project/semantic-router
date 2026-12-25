@@ -178,7 +178,7 @@ def test_a_verified_hardware_needs_a_record_of_a_run_on_it(tree):
     )
     edit(
         models / "d3-edge.yaml",
-        lambda doc: doc["meta"]["hardware"].update(nvidia="verified"),
+        lambda doc: doc["serving"]["nvidia"]["validated_on"].append("h200"),
     )
     problems = check._decision_models(tree())
     assert (
