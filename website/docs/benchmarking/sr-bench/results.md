@@ -243,8 +243,12 @@ measure request and routing behavior, not answer correctness. Accuracy and score
 are null, and the Dashboard labels quality **Not applicable**. They do not change
 the published benchmark IDs or weights.
 
-The `session_observation` report keeps planned, attempted, completed, failed and
-undispatched turn counts separate. The HTTP success rate uses every frozen turn
+The `session_observation` report keeps planned, attempted, completed, failed,
+unknown and undispatched turn counts separate. Completed, failed, unknown and
+undispatched turns add up to the planned turns. An unknown turn was sent but has
+no recorded outcome, such as one still in flight or a call left `sent_unknown`
+by a service restart; the Dashboard notes these turns. The HTTP success rate
+uses every frozen turn
 as its denominator, so a partial run is a lower bound. A length-truncated HTTP
 success still counts as a failed turn, not an undispatched turn. Latency uses
 successful responses; p95 is assessable only for a complete session run. The

@@ -239,6 +239,9 @@ function SessionObservationDetails({ targets }: { targets: TargetMetrics[] }) {
             {number(metrics.session_recovery.idle_resumption.planned)} planned; the request reused
             the same session ID{' '}
             {number(metrics.session_recovery.idle_resumption.request_session_id_reused)} times.
+            {metrics.unknown_turns > 0
+              ? ` Outcome unknown for ${number(metrics.unknown_turns)} attempted turns.`
+              : ''}
             {metrics.unknown_selected_model_turns > 0
               ? ` Selected model was unknown for ${number(metrics.unknown_selected_model_turns)} attempted turns.`
               : ''}

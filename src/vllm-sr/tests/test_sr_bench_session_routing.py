@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -533,6 +533,46 @@ def test_output_truncation_fails_closed_and_keeps_all_turns_planned(
         assert observation["execution_complete"] is False
     finally:
         store.db.close()
+
+
+def test_restart_counts_sent_unknown_turns_separately(
+    tmp_path: Path, provider: Provider
+) -> None:
+    frozen = plan(
+        manifest(
+            store_path=tmp_path / "prepared",
+            provider=provider,
+            scenarios=("balanced",),
+        )
+    )
+    case = frozen["cases"][0]
+    store = Store(tmp_path / "journal")
+    with closing(store.db):
+        run, _ = store.create(frozen)
+        store.status(run["id"], "running")
+        benchmark = {"benchmark": case["benchmark"]}
+        store.result(run["id"], case["id"], "subject", "running", benchmark)
+        store.start_call(run["id"], case["id"], "subject", "subject", {})
+
+    reopened = Store(tmp_path / "journal")
+    with closing(reopened.db):
+        reopened.recover()
+        observation = make_report(reopened, run["id"])["summary"]["targets"][0][
+            "session_observation"
+        ]
+    assert observation["turns"][0]["transport_status"] == "sent_unknown"
+    for summary in (observation, observation["sessions"][0]):
+        assert summary["planned_turns"] == 6
+        assert summary["attempted_turns"] == 1
+        assert summary["unknown_turns"] == 1
+        assert summary["planned_turns"] == (
+            summary["completed_turns"]
+            + summary["failed_turns"]
+            + summary["unknown_turns"]
+            + summary["undispatched_turns"]
+        )
+        assert summary["execution_complete"] is False
+    assert observation["validation"]["status"] == "incomplete"
 
 
 def test_pause_cancellation_stops_before_dispatching_the_next_turn(

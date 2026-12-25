@@ -33,6 +33,7 @@ const sessionObservation = {
     attempted_turns: 2,
     completed_turns: 2,
     failed_turns: 0,
+    unknown_turns: 0,
     undispatched_turns: 0,
     execution_complete: true,
     success_rate: 1,
@@ -173,6 +174,26 @@ describe('non-binary quality presentation', () => {
     expect(html).toContain('Cache evidence qualifications:')
     expect(html).toContain('missing: 36')
     expect(html).toContain('Cache evidence unknown for 0 planned turns.')
+  })
+
+  it('notes session turns that were sent without a recorded outcome', () => {
+    const session = sessionObservation.session_observation
+    const html = renderMetrics(
+      {
+        ...sessionObservation,
+        session_observation: {
+          ...session,
+          attempted_turns: 1,
+          completed_turns: 0,
+          unknown_turns: 1,
+          undispatched_turns: 1,
+          execution_complete: false,
+        },
+      },
+      'interrupted',
+    )
+    expect(html).toContain('Outcome unknown for 1 attempted turns.')
+    expect(renderMetrics(sessionObservation)).not.toContain('Outcome unknown')
   })
 
   it('labels mixed rows with scored or observed counts over their planned denominators', () => {

@@ -1246,6 +1246,8 @@ def session_routing_report(
             )
             for row in rows
         )
+        # Sent turns without a recorded outcome, such as sent_unknown after a restart.
+        unknown_calls = len(requests) - completed_calls - failed_calls
         session_complete = (
             result.get("status") == "completed"
             and len(requests) == len(planned)
@@ -1288,6 +1290,7 @@ def session_routing_report(
                 "attempted_turns": len(requests),
                 "completed_turns": completed_calls,
                 "failed_turns": failed_calls,
+                "unknown_turns": unknown_calls,
                 "undispatched_turns": len(planned) - len(requests),
                 "execution_complete": session_complete,
                 "request_session_id_preserved": request_session_id_preserved,
@@ -1307,6 +1310,7 @@ def session_routing_report(
     attempted_turns = sum(row["call_id"] is not None for row in turns)
     completed_turns = sum(session["completed_turns"] for session in sessions)
     failed_turns = sum(session["failed_turns"] for session in sessions)
+    unknown_turns = sum(session["unknown_turns"] for session in sessions)
     usage_complete = (
         execution_complete
         and len(usage_rows) == planned_turns
@@ -1357,6 +1361,7 @@ def session_routing_report(
         "attempted_turns": attempted_turns,
         "completed_turns": completed_turns,
         "failed_turns": failed_turns,
+        "unknown_turns": unknown_turns,
         "undispatched_turns": planned_turns - attempted_turns,
         "execution_complete": execution_complete and completed_turns == planned_turns,
         "http_successes": len(successful_turns),

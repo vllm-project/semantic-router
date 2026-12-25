@@ -205,6 +205,7 @@ export interface SessionObservationMetrics {
   attempted_turns: number
   completed_turns: number
   failed_turns: number
+  unknown_turns: number
   undispatched_turns: number
   execution_complete: boolean
   success_rate: number | null
