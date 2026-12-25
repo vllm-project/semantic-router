@@ -20,9 +20,8 @@ import (
 )
 
 // retrieveMemorySource recalls the user's memories for a memory source, or
-// lists the newest for a judge without recall, keeps them by the source's
-// match block after its reflection filter, and injects them. A failed
-// retrieval goes on without memories.
+// lists the newest for a judge without recall. Reflection hides a corrected
+// turn only after the source's match block selects the memories for injection.
 func (r *OpenAIRouter) retrieveMemorySource(
 	ctx *RequestContext,
 	plugin *config.ContextPluginConfig,
@@ -93,7 +92,7 @@ type memoryIndex struct {
 	source    *config.ContextSource
 	store     memory.Store
 	userID    string
-	recalled  []*memory.RetrieveResult
+	recalled  memory.MatchCandidates
 	retrieved int
 }
 
@@ -119,10 +118,9 @@ func (x *memoryIndex) Recall(ctx context.Context, query string, recall config.Ma
 	if err != nil {
 		return nil, err
 	}
-	x.retrieved = len(results)
-	x.recalled = memory.NewMemoryFilter(cfg.Memory.Reflection, x.source.Reflection).Filter(results)
-	scored := make([]match.Scored, 0, len(x.recalled))
-	for index, result := range x.recalled {
+	x.prepare(results)
+	scored := make([]match.Scored, 0, len(x.recalled.Results))
+	for index, result := range x.recalled.Results {
 		if result == nil || result.Memory == nil {
 			continue
 		}
@@ -136,8 +134,8 @@ func (x *memoryIndex) Recall(ctx context.Context, query string, recall config.Ma
 
 // List lists the user's memories, newest first and at most limit of them,
 // for a memory source whose judge reads them without recall, filtered by
-// the source's reflection. held counts the user's memories, but the ones
-// the reflection dropped.
+// the source's reflection. The count excludes candidates blocked before
+// matching; the judge need not select a recalled correction.
 func (x *memoryIndex) List(ctx context.Context, limit int) ([]match.Candidate, int, error) {
 	var listed []*memory.RetrieveResult
 	total := 0
@@ -154,10 +152,9 @@ func (x *memoryIndex) List(ctx context.Context, limit int) ([]match.Candidate, i
 			break
 		}
 	}
-	x.retrieved = len(listed)
-	x.recalled = memory.NewMemoryFilter(x.router.Config.Memory.Reflection, x.source.Reflection).Filter(listed)
-	candidates := make([]match.Candidate, 0, len(x.recalled))
-	for index, result := range x.recalled {
+	x.prepare(listed)
+	candidates := make([]match.Candidate, 0, len(x.recalled.Results))
+	for index, result := range x.recalled.Results {
 		if result != nil && result.Memory != nil {
 			candidates = append(candidates, match.Candidate{ID: strconv.Itoa(index), Text: result.Memory.Content})
 		}
@@ -165,15 +162,21 @@ func (x *memoryIndex) List(ctx context.Context, limit int) ([]match.Candidate, i
 	return candidates, max(total, len(listed)) - (len(listed) - len(candidates)), nil
 }
 
+func (x *memoryIndex) prepare(results []*memory.RetrieveResult) {
+	x.retrieved = len(results)
+	filter := memory.NewMemoryFilter(x.router.Config.Memory.Reflection, x.source.Reflection)
+	x.recalled = memory.PrepareForMatch(filter, results)
+}
+
 // kept are the recalled memories a match kept, best first.
 func (x *memoryIndex) kept(scored []match.Scored) []*memory.RetrieveResult {
 	memories := make([]*memory.RetrieveResult, 0, len(scored))
 	for _, candidate := range scored {
-		if index, err := strconv.Atoi(candidate.ID); err == nil && index < len(x.recalled) {
-			memories = append(memories, x.recalled[index])
+		if index, err := strconv.Atoi(candidate.ID); err == nil && index >= 0 && index < len(x.recalled.Results) {
+			memories = append(memories, x.recalled.Results[index])
 		}
 	}
-	return memories
+	return x.recalled.ForInjection(memories)
 }
 
 func (r *OpenAIRouter) prepareMemorySearchQuery(
