@@ -580,6 +580,18 @@ class ModelCatalogValidationTests(unittest.TestCase):
         catalog._validate_providers([provider], self.protocols)
         self._validate_provider_schema(provider)
 
+    def test_catalog_build_judges_a_fixture_by_its_form_alone(self) -> None:
+        # Image builds run the generator without the protocol codec testdata, so
+        # the generator reads no fixture; the codec package's tests check them.
+        provider = self._provider_with_checks(
+            _client_check(fixture="providers/ollama-0.40.17-no-such-capture.sse"),
+            _client_check(
+                fixture="providers/ollama-0.40.17-chat-tool-call-stream.sse#first"
+            ),
+        )
+        catalog._validate_providers([provider], self.protocols)
+        self._validate_provider_schema(provider)
+
     def test_a_not_run_check_has_no_other_row(self) -> None:
         for first, second in (
             ("not_run", "replayed"),
@@ -790,25 +802,6 @@ class ModelCatalogValidationTests(unittest.TestCase):
             "fixture outside testdata": (
                 _client_check(fixture="../../llmprotocol/policy.go"),
                 "path under the protocol codec",
-            ),
-            "fixture that does not exist": (
-                _client_check(fixture="providers/ollama-0.40.17-no-such-capture.sse"),
-                "is not a protocol codec fixture",
-            ),
-            "golden case that does not exist": (
-                _client_check(
-                    fixture=(
-                        "golden/capability/061-chat-openrouter-reasoning-details-"
-                        "stream-in.json#no_such_case"
-                    )
-                ),
-                "names a case the fixture lacks",
-            ),
-            "case on a single capture": (
-                _client_check(
-                    fixture="providers/ollama-0.40.17-chat-tool-call-stream.sse#first"
-                ),
-                "names a case the fixture lacks",
             ),
             "unknown field": (_client_check(result="passed"), "unknown fields: result"),
         }

@@ -72,7 +72,7 @@ a row that leaves one out.
 | `operation` | One of the provider's `supported_operations`. |
 | `stream` | Whether the client streamed the response. |
 | `obtained` | `replayed` from a protocol codec fixture, `observed_live` against a running backend, or `not_run`. |
-| `fixture` | Replayed rows only: the fixture's path under `src/semantic-router/pkg/protocolcodec/testdata/`, with `#<case>` for one named case of a golden file. |
+| `fixture` | Replayed rows only: the fixture's path under `src/semantic-router/pkg/protocolcodec/testdata/`, with `#<case>` for one named case of a golden file. Image builds compile the catalog without that testdata, so generation checks only the form, and `TestCatalogReplayedChecksNameCodecFixtures` in that package checks that the file and case exist. |
 
 A check that was skipped, such as a live check without a credential, is
 `not_run` and names no fixture; it never counts as passed. A `not_run` row is

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import re
-from pathlib import Path
 from typing import Any, NamedTuple
 
 from catalog_common import ASCII_DELETE, ASCII_SPACE, SLUG, CatalogBuildError
@@ -14,15 +12,6 @@ from catalog_common import reject_unknown as _reject_unknown
 from catalog_common import sequence as _sequence
 from catalog_common import validate_https_url as _validate_https_url
 
-# A replayed conformance check names one of the protocol codec's fixtures.
-CODEC_FIXTURE_ROOT = (
-    Path(__file__).resolve().parents[2]
-    / "src"
-    / "semantic-router"
-    / "pkg"
-    / "protocolcodec"
-    / "testdata"
-)
 CONFORMANCE_CHECK_FIELDS = (
     "router",
     "client",
@@ -71,10 +60,12 @@ CLIENT_REGISTRIES = {
         version_rule="the PEP 440 normal form, such as 3.76.1 or 1!2.0",
     ),
 }
-# A fixture file, or one named case of a golden file after #.
+# A path under the protocol codec's testdata, with #<case> for one named case of
+# a golden file. Image builds run this generator without that testdata, so the
+# generator checks only the form, and the protocol codec's tests check the file.
 CODEC_FIXTURE = re.compile(
-    r"(?P<path>[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+)"
-    r"(?:#(?P<case>[A-Za-z0-9][A-Za-z0-9._-]*))?"
+    r"[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+"
+    r"(?:#[A-Za-z0-9][A-Za-z0-9._-]*)?"
 )
 
 PROVIDER_FIELDS = {
@@ -292,28 +283,11 @@ def _conformance_check_client(value: Any, label: str) -> tuple[str, str]:
 
 
 def _validate_codec_fixture(value: Any, label: str) -> None:
-    match = CODEC_FIXTURE.fullmatch(value) if isinstance(value, str) else None
-    if match is None:
+    if not isinstance(value, str) or not CODEC_FIXTURE.fullmatch(value):
         raise CatalogBuildError(
             f"{label} must be a path under the protocol codec testdata, "
             "such as providers/<capture>, with #<case> for one golden case"
         )
-    path = CODEC_FIXTURE_ROOT / match["path"]
-    if not path.is_file():
-        raise CatalogBuildError(f"{label} is not a protocol codec fixture: {value}")
-    if match["case"] is not None and match["case"] not in _golden_case_names(path):
-        raise CatalogBuildError(f"{label} names a case the fixture lacks: {value}")
-
-
-def _golden_case_names(path: Path) -> set[Any]:
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return set()
-    cases = document.get("cases") if isinstance(document, dict) else None
-    if not isinstance(cases, list):
-        return set()
-    return {case.get("name") for case in cases if isinstance(case, dict)}
 
 
 def _validate_provider_operations(
