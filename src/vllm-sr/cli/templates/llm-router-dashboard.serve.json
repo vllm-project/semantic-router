@@ -1570,14 +1570,194 @@
       "description": "Instrumented model error events. Use Inference outcomes for request-level denominators; these diagnostic events are not a disjoint terminal-request counter."
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "tooltip": false,
+              "viz": false,
+              "legend": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "tps"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 63
+      },
+      "id": 22,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.5.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(rate(llm_provider_cache_read_tokens_total{job=\"semantic-router\",instance=~\"${router_instance:regex}\"}[$__rate_interval])) by (model)",
+          "legendFormat": "{{model}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Provider prompt-cache reads by model",
+      "type": "timeseries",
+      "description": "Prompt tokens the provider served from its own prompt cache, from settled usage that reports them. Router response-cache hits are not provider reads. Responses without read usage add nothing, so read a gap with the usage states."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "tooltip": false,
+              "viz": false,
+              "legend": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 63
+      },
+      "id": 23,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.5.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(rate(llm_provider_cache_responses_total{job=\"semantic-router\",instance=~\"${router_instance:regex}\"}[$__rate_interval])) by (model, state)",
+          "legendFormat": "{{model}} / {{state}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Provider prompt-cache usage states",
+      "type": "timeseries",
+      "description": "Settled responses by provider prompt-cache usage: complete, partial (some cache fields not reported, such as writes on OpenAI Chat), unavailable or invalid. Reads count only under complete and partial."
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 63
+        "y": 71
       },
-      "id": 22,
+      "id": 24,
       "panels": [],
       "title": "Plugins and response cache",
       "type": "row"
@@ -1641,9 +1821,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 64
+        "y": 72
       },
-      "id": 23,
+      "id": 25,
       "options": {
         "legend": {
           "calcs": [],
@@ -1731,9 +1911,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 64
+        "y": 72
       },
-      "id": 24,
+      "id": 26,
       "options": {
         "legend": {
           "calcs": [],
@@ -1821,9 +2001,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 72
+        "y": 80
       },
-      "id": 25,
+      "id": 27,
       "options": {
         "legend": {
           "calcs": [],
@@ -1911,9 +2091,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 72
+        "y": 80
       },
-      "id": 26,
+      "id": 28,
       "options": {
         "legend": {
           "calcs": [],
@@ -1948,9 +2128,9 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 80
+        "y": 88
       },
-      "id": 27,
+      "id": 29,
       "panels": [
         {
           "datasource": {
@@ -2011,9 +2191,9 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 81
+            "y": 89
           },
-          "id": 28,
+          "id": 30,
           "options": {
             "legend": {
               "calcs": [],
@@ -2101,9 +2281,9 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 81
+            "y": 89
           },
-          "id": 29,
+          "id": 31,
           "options": {
             "legend": {
               "calcs": [],
@@ -2200,9 +2380,9 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 89
+            "y": 97
           },
-          "id": 30,
+          "id": 32,
           "options": {
             "legend": {
               "calcs": [],
@@ -2290,9 +2470,9 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 89
+            "y": 97
           },
-          "id": 31,
+          "id": 33,
           "options": {
             "legend": {
               "calcs": [],
@@ -2380,9 +2560,9 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 97
+            "y": 105
           },
-          "id": 32,
+          "id": 34,
           "options": {
             "legend": {
               "calcs": [],
@@ -2470,9 +2650,9 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 97
+            "y": 105
           },
-          "id": 33,
+          "id": 35,
           "options": {
             "legend": {
               "calcs": [],
@@ -2511,9 +2691,9 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 81
+        "y": 89
       },
-      "id": 34,
+      "id": 36,
       "panels": [],
       "title": "Telemetry health",
       "type": "row"
@@ -2577,9 +2757,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 82
+        "y": 90
       },
-      "id": 35,
+      "id": 37,
       "options": {
         "legend": {
           "calcs": [],
@@ -2667,9 +2847,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 82
+        "y": 90
       },
-      "id": 36,
+      "id": 38,
       "options": {
         "legend": {
           "calcs": [],

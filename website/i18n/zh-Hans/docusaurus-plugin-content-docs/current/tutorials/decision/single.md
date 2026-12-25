@@ -1,4 +1,6 @@
 ---
+title: 单条件决策
+description: 单条件决策是最简单的路由策略：一个信号或投影输出决定路由是否有资格。
 is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"

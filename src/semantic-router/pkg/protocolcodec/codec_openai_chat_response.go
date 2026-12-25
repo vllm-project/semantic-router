@@ -3,7 +3,9 @@ package protocolcodec
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -24,6 +26,7 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
 	}
 	response := decodeChatResponseEnvelope(wire)
+	response.Reported.Provider = reportedProvider(wire.Provider, policy.Limits)
 	var diagnostics llmprotocol.Diagnostics
 	appendUnknownFieldDiagnostics(&diagnostics, policy, llmprotocol.OpenAIChatV1, unknownFields)
 	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, map[string]bool{
@@ -211,7 +214,8 @@ func chatUsageFieldOmissions(wire chatUsageWire, prefix string) map[string]bool 
 func decodeChatResponseEnvelope(wire chatResponseWire) llmprotocol.Response {
 	response := llmprotocol.Response{
 		Generation: 1, ID: wire.ID, Model: wire.Model,
-		Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Usage:    llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Reported: llmprotocol.ReportedIdentity{Model: wire.Model},
 	}
 	if wire.Created > 0 {
 		response.CreatedAt = time.Unix(wire.Created, 0).UTC()
@@ -494,6 +498,7 @@ func encodeChatOutput(items []llmprotocol.OutputItem, index int, finishReason st
 		}
 		combined.Content = append(combined.Content, item.Content...)
 	}
+	combined.Content = joinChatResponseText(combined.Content)
 	message, err := encodeChatMessage(combined)
 	if err != nil {
 		return chatChoiceWire{}, err
@@ -505,6 +510,43 @@ func encodeChatOutput(items []llmprotocol.OutputItem, index int, finishReason st
 	}
 	reason := finishReason
 	return chatChoiceWire{Index: index, Message: message, FinishReason: &reason}, nil
+}
+
+// joinChatResponseText gives a reply in several text blocks, such as a
+// Messages answer in two text blocks or a Responses answer in two message
+// items, the one string a Chat Completions message carries: the text a
+// streamed reply's deltas add up to. A request message may hold an array of
+// text parts; a response message may not, and the Chat decoder refuses one.
+// Citations move with their text: their offsets count code points from the
+// start of the joined string.
+func joinChatResponseText(contents []llmprotocol.Content) []llmprotocol.Content {
+	joined := make([]llmprotocol.Content, 0, len(contents))
+	first := -1
+	var text strings.Builder
+	var length int64
+	var citations []llmprotocol.Citation
+	for _, content := range contents {
+		if content.Kind != llmprotocol.ContentText {
+			joined = append(joined, content)
+			continue
+		}
+		if first < 0 {
+			first = len(joined)
+			joined = append(joined, content)
+		}
+		for _, citation := range content.Citations {
+			citation.StartIndex += length
+			citation.EndIndex += length
+			citations = append(citations, citation)
+		}
+		text.WriteString(content.Text)
+		length += int64(utf8.RuneCountInString(content.Text))
+	}
+	if first >= 0 {
+		joined[first].Text = text.String()
+		joined[first].Citations = citations
+	}
+	return joined
 }
 
 func encodeChatUsage(usage llmprotocol.Usage) *chatUsageWire {

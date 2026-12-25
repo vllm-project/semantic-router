@@ -22,6 +22,9 @@ export const SESSION_ID = 'session-id'
 /** Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`, and protection reads as the conversation under `scope: conversation` when the request carries no conversation header; providers receive it. Surface: control. */
 export const THREAD_ID = 'thread-id'
 
+/** Chat id Cursor CLI sends on every call, its subagents' included, which protection and Router Replay read as the session for Cursor CLI when `identity.headers.session` is unset and the request pins no session; providers receive it. Surface: control. */
+export const X_AGENT_ID = 'x-agent-id'
+
 /** Provider credential of Anthropic-style APIs. Surface: internal. */
 export const X_API_KEY = 'x-api-key'
 
@@ -48,6 +51,9 @@ export const X_CLAUDE_CODE_REQUEST_CLASS = 'x-claude-code-request-class'
 
 /** Conversation id Claude Code sends, which `session_id_headers` accepts by default after `x-session-id`; providers receive it. Surface: control. */
 export const X_CLAUDE_CODE_SESSION_ID = 'x-claude-code-session-id'
+
+/** Session id Copilot CLI sends on every call, which protection and Router Replay read for Copilot CLI when `identity.headers.session` is unset and the request pins no session; providers receive it. Surface: control. */
+export const X_CLIENT_SESSION_ID = 'x-client-session-id'
 
 /** Thread that spawned a Codex subagent's thread, which Router Replay records as the agent's parent in its run unless it is the root thread; providers receive it. Surface: control. */
 export const X_CODEX_PARENT_THREAD_ID = 'x-codex-parent-thread-id'
@@ -127,13 +133,19 @@ export const X_FORWARDED_PROTO = 'x-forwarded-proto'
 /** Provider credential of Google APIs. Surface: internal. */
 export const X_GOOG_API_KEY = 'x-goog-api-key'
 
+/** Kind of call Copilot CLI sends: `conversation-subagent` puts the call under the one agent its subagents share and `conversation-compaction` makes it the `compaction` request class; providers receive it. Surface: control. */
+export const X_INTERACTION_TYPE = 'x-interaction-type'
+
 /** Conversation id LiteLLM-compatible clients send, which `session_id_headers` accepts by default after `x-claude-code-session-id`; providers receive it. Surface: control. */
 export const X_LITELLM_SESSION_ID = 'x-litellm-session-id'
 
 /** Kind of child thread Codex sends a request for, `collab_spawn` for a `spawn_agent` child whatever its role and `review` for a review child, which `agent` signal rules match as a type and Router Replay records with the agent; providers receive it. Surface: control. */
 export const X_OPENAI_SUBAGENT = 'x-openai-subagent'
 
-/** Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-session-id`; with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it. Surface: control. */
+/** Session an OpenCode 2.x call belongs to, which on a subagent's calls is the child's own session beside `x-parent-session-id`; protection and Router Replay read it as the subagent's agent id; providers receive it. Surface: control. */
+export const X_OPENCODE_SESSION_ID = 'x-opencode-session-id'
+
+/** Session that spawned an OpenCode subagent's session, which OpenCode sends on every call of the child beside the child's own `x-opencode-session-id` (OpenCode 1.x: `x-session-id`); with `identity.headers` unset and no `x-vsr-session-id`, protection and Router Replay key the call by that session and the child as its agent, and the `agent` signal reads it as a subagent's; providers receive it. Surface: control. */
 export const X_PARENT_SESSION_ID = 'x-parent-session-id'
 
 /** Limit of the rate-limit window that rejected the request. Surface: public. */
@@ -304,7 +316,7 @@ export const X_VSR_TURN_KIND = 'x-vsr-turn-kind'
 /** Endpoint Envoy reports on the provider response for KV registry writes; removed before the client. Surface: internal. */
 export const X_VSR_UPSTREAM_HOST = 'x-vsr-upstream-host'
 
-/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `search_unavailable` member with its `reason` when no model runs the web search the request is made for, a `fallback` member for each model that failed before the fallback candidate that answered, or, when none answered, for each model that failed, with its `model` and HTTP `status`, and one for each candidate the chain passed over, with its `model` and the reason it was `skipped`, such as `circuit_open`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. Surface: public. */
+/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `passed_over` member for each candidate passed over for one that runs the hosted tool the request is made for, with its `model`, `field` and `reason`, a `search_unavailable` member with its `reason` when no model runs the web search the request is made for, a `signal_failed` member when one or more routing signals failed or timed out at runtime during classification (per-signal details stay in the replay record), a `fallback` member for each model that failed before the fallback candidate that answered, or, when none answered, for each model that failed, with its `model` and HTTP `status`, and one for each candidate the chain passed over, with its `model` and the reason it was `skipped`, such as `circuit_open`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. Surface: public. */
 export const X_VSR_WARNINGS = 'x-vsr-warnings'
 
 // The members of x-vsr-trace, from src/semantic-router/pkg/headers/trace.go.

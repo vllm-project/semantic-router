@@ -1,3 +1,8 @@
+---
+title: User Feedback Signal
+description: user_feedbacks reads what the current user turn says about the previous answer.
+---
+
 # User Feedback Signal
 
 ## Overview

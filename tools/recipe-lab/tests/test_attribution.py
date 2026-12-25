@@ -513,3 +513,76 @@ def test_load_records_rejects_missing_field(tmp_path):
     path.write_text(json.dumps({"case_id": "a", "truth": "math"}), encoding="utf-8")
     with pytest.raises(ContractError, match="required field"):
         load_records(path)
+
+
+@pytest.mark.parametrize(
+    (
+        "case_id",
+        "truth",
+        "decision",
+        "signals",
+        "expected_class",
+        "e1_signal",
+        "e1_observed",
+    ),
+    [
+        (
+            "sys-choice-e1",
+            {"domain": "physics", "difficulty": 3},
+            "domain_chemistry",
+            {
+                "systemone:domain:physics": 0.3,
+                "systemone:domain:chemistry": 0.7,
+                "systemone:difficulty": 3.0,
+            },
+            E1_SIGNAL,
+            "domain",
+            "chemistry",
+        ),
+        (
+            "sys-score-e1",
+            {"domain": "code", "difficulty": 3},
+            "domain_code_complex",
+            {"systemone:domain:code": 0.9, "systemone:difficulty": 2.4},
+            E1_SIGNAL,
+            "difficulty",
+            2.4,
+        ),
+        (
+            "sys-e2",
+            {"domain": "code", "difficulty": 3},
+            "domain_code",
+            {"systemone:domain:code": 0.9, "systemone:difficulty": 3.0},
+            E2_POLICY,
+            None,
+            None,
+        ),
+        (
+            "sys-wins",
+            {"domain": "code", "difficulty": 3},
+            "domain_code_complex",
+            {
+                "systemone:domain:code": 0.9,
+                "systemone:difficulty": 2.0,
+                "decision:difficulty": 3.0,
+            },
+            E1_SIGNAL,
+            "difficulty",
+            2.0,
+        ),
+    ],
+)
+def test_systemone_score_and_choice_signals_classify_e1_e2_and_family(
+    case_id, truth, decision, signals, expected_class, e1_signal, e1_observed
+):
+    result = classify_case(
+        make_signal_case(
+            case_id, truth, decision, "m/routed", False, signal_values=signals
+        ),
+        RULES_POLICY,
+    )
+    assert result["error_class"] == expected_class
+    assert result["family"] == "vela_decisions"
+    if e1_signal is not None:
+        assert result["e1_signal"] == e1_signal
+        assert result["e1_observed"] == e1_observed

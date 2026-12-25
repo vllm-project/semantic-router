@@ -190,6 +190,13 @@ func TestAClaudeCodeTurnAfterItsCompactionKeepsTheInstructionsStep(t *testing.T)
 			agentToolCall("toolu_2", "Read"), agentToolResult("toolu_2", "package cache"),
 		}},
 		{name: "with nothing after the summary", messages: []map[string]any{agentUserText(claudeCodeSummary)}},
+		{name: "with system reminders before the summary, as 2.1.353 sends it", messages: []map[string]any{
+			{"role": "user", "content": []map[string]any{
+				{"type": "text", "text": "<system-reminder>\nAttribution for git commits you create from here on.\n</system-reminder>\n"},
+				{"type": "text", "text": claudeCodeSummary},
+			}},
+			agentToolCall("toolu_2", "Read"), agentToolResult("toolu_2", "package cache"),
+		}},
 	} {
 		t.Run(sent.name, func(t *testing.T) {
 			router, decider := compactionRouter(t, "start", "up", "elsewhere")

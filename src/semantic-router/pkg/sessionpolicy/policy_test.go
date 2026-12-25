@@ -170,6 +170,44 @@ func TestHysteresisHoldsAFreshSwitch(t *testing.T) {
 	}
 }
 
+// Where the held model's provider renders the effort into the prompt, a step
+// of that model at another effort writes the conversation again after the
+// static prefix, relative to keep, and its first byte waits for that part;
+// elsewhere it reads the held model's cache. The other actions cost the same
+// either way.
+func TestAnEffortChangeIsColdWhereTheEffortIsInThePrompt(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := heldSession(sonnetMed, 3, now)
+	s := around(sonnetMed, opusHigh, now)
+	s.Continuity, s.Feedback = continuing(0.95), negative(0.9)
+	elsewhere := m.Decide(s, DefaultParams(), DefaultPriors())
+	s.EffortInPrompt = true
+	inPrompt := m.Decide(s, DefaultParams(), DefaultPriors())
+
+	if got := elsewhere.Actions[ActionEffortUp].Cache; got != 0 {
+		t.Fatalf("an effort change elsewhere costs %v in cache, want 0", got)
+	}
+	// The held memory's prompt is 30,800 tokens, 90% read from cache: keep
+	// writes 3,080 of them, the effort change all 9,000 after the static
+	// prefix.
+	prefix, warm := float64(inPrompt.Evidence.Prefix), float64(s.StaticPrefix)
+	if prefix != 30800 || inPrompt.Evidence.PWarm != 0.9 {
+		t.Fatalf("evidence %+v", inPrompt.Evidence)
+	}
+	want := round((prefix - warm - 0.1*prefix) * (sonnetHigh.Prices.CacheWrite - sonnetHigh.Prices.CacheRead))
+	if got := inPrompt.Actions[ActionEffortUp].Cache; got != want || want <= 0 {
+		t.Fatalf("an effort change in the prompt costs %v in cache, want %v", got, want)
+	}
+	if got, want := inPrompt.Actions[ActionEffortUp].Latency, round(DefaultParams().LatencyUSDPerSec*(prefix-warm)/DefaultParams().PrefillTokensPerS); got != want {
+		t.Fatalf("its first byte costs %v, want %v", got, want)
+	}
+	for _, action := range []string{ActionKeep, ActionDown, ActionFresh} {
+		if inPrompt.Actions[action] != elsewhere.Actions[action] {
+			t.Fatalf("%s: %+v in the prompt, %+v elsewhere", action, inPrompt.Actions[action], elsewhere.Actions[action])
+		}
+	}
+}
+
 // An action whose gain over keep is inside the margin is not taken.
 func TestTheMarginKeepsCloseCalls(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
