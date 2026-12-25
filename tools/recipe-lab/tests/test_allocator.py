@@ -995,5 +995,45 @@ def test_coverage_pressure_depends_on_remaining_deficit():
     assert allocator.select(tree, state(), mode("STOP"))["selected"] is None
 
 
+def test_quality_anchor_and_savings_share_normal_eligibility():
+    options = []
+    for name, added, removed, coverage, collateral in (
+        ("local", 1, 0, 1, 0),
+        ("broad", 80, 0, 6, 4),
+        ("lean", 1, 9, 0, 0),
+        ("risky", 0, 20, 0, 17),
+    ):
+        node = replay_node(name, removed, added)
+        node["intervention"] = {
+            "cost": {
+                "removed_strong_calls": removed,
+                "added_strong_calls": added,
+                "passed_task_changes": collateral,
+            }
+        }
+        if coverage:
+            node["quality_opportunity"] = {
+                "gap_tasks": coverage,
+                "passed_tasks": collateral,
+                "remaining_share": 0.9,
+            }
+        options.append(node)
+    source = replay_tree(options)
+    goal = {"passed": 4, "requests": 100, "shortfall": 6}
+    source["evidence"]["quality_goal"] = goal
+
+    def choice(direction):
+        goal["direction"] = direction
+        return allocator.select(source, state(), mode("EXPLORE"))["selected"][
+            "class_id"
+        ]
+
+    assert choice("balanced") == "local"
+    assert choice("quality_anchor") == "broad"
+    assert choice("reduce_cost") == "lean"
+    options[2]["stage_exclusion"] = "previously_measured_behavior"
+    assert choice("reduce_cost") == "risky"
+
+
 if __name__ == "__main__":
     unittest.main()

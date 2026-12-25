@@ -295,3 +295,27 @@ def test_sensitive_step_reserves_confirmation_without_consuming_last_expansion()
     assert describe(1)["confirmation"] is None
     closed["second"]["promotion_acceptance"] = "not_met"
     assert describe(1)["prepare"] is None
+
+
+def test_direction_respects_remaining_budget_and_measured_quality():
+    info = summary(3)["parent_search"]
+    policy = {
+        "stability": {"confirmation_trials": 1},
+        "initial_parent_sha256": "old",
+        "initial_assessment": {"sample": {"x": {"resolved": 0}}},
+    }
+    goal = {"shortfall": 2, "passed": 0}
+
+    def direction(key):
+        return portfolio.direction(policy, info, {"stage_sha256": key}, goal)
+
+    assert direction("old") == "quality_anchor"
+    info["available_trials"] = 2
+    assert direction("old") == "balanced"
+    assert direction("new") == "balanced"
+    goal["passed"] = 1
+    assert direction("new") == "reduce_cost"
+    info["branches"]["new"]["trials"] += 1
+    assert direction("new") == "balanced"
+    goal["shortfall"] = 0
+    assert direction("new") == "reduce_cost"

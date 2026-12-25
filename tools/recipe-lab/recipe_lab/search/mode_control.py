@@ -193,7 +193,13 @@ def _alternatives(tree, state, reversions):
                 ),
                 "restored_fraction": (item.get("reversion") or {}).get("ratio"),
             }
-            if mode == "EXPLORE" and item.get("quality_opportunity"):
+            saving = (preview.get("quality_goal") or {}).get(
+                "direction"
+            ) == "reduce_cost"
+            if mode == "EXPLORE" and (
+                item.get("quality_opportunity")
+                or (saving and item is preview["candidates"][0])
+            ):
                 return option
             options.append(option)
     choices, _ = portfolio.frontier(

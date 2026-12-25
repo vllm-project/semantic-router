@@ -88,8 +88,9 @@ label distributions before repeating a shared one, starting with simpler
 consumers of each score. The optional `session_probes` setting (default 2,
 range 0 to 8) adds cutoffs at intermediate fractions of independent sessions
 on other backends. Each session contributes its largest eligible score.
-Rows with no session identity and held turns contribute nothing. One boundary probe and one session probe can share a group of four
-proposals, within the same total cap.
+Rows with no session identity and held turns contribute nothing. One
+boundary probe and one session probe can share a group of four proposals,
+within the same total cap.
 The Router evaluates the unchanged session ladder and tool protection.
 Only native replay establishes whether a cutoff affects delivery. The
 proof records the setting. Older proofs keep the original inventory.
@@ -1546,6 +1547,19 @@ of the shortfall still uncovered, the share of passing tasks disturbed and
 the share of requests newly sent to the strong backend. These are exposure
 estimates. Decisions and receipts still require measured outcomes.
 Earlier enrollments keep their pinned allocator revision.
+
+The `quality_goal.direction` in an exploration receipt describes how
+the scheduler uses the same admissible edits in both directions. A seed
+with a deficit starts balanced. Its second trial can target a wider quality
+anchor if the budget still allows a child and reserved confirmations.
+This single exploratory trial can approach the cost of the strong control.
+Coverage beyond the deficit earns no additional preference. A measured
+child with more solved tasks alternates cost reduction and balanced repair.
+After reaching the quality floors, prefer net reductions in strong calls
+with minimal disruption to successful tasks. Both branches retain the
+same promotion, deduplication, evidence and final acceptance requirements.
+A direct endpoint can be a control. Only a measured recipe with development
+prefixes can become a search parent.
 
 **Cross-stage history.** A new stage excludes previously measured configurations
 from exploration, including rejected trials. To compare distinct configurations

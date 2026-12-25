@@ -217,6 +217,24 @@ def describe(enrollment, events, closed, summary):
     }
 
 
+def direction(enrollment, info, stage, goal):
+    """Explore a quality anchor once. Reuse measured stronger parents to save cost."""
+    branch = info["branches"][stage["stage_sha256"]]
+    trials = branch["trials"]
+    if not goal["shortfall"]:
+        return "reduce_cost"
+    seed = enrollment["initial_parent_sha256"]
+    if branch["config_sha256"] == seed:
+        reserve = enrollment["stability"]["confirmation_trials"]
+        if trials == 1 and info["available_trials"] > reserve + 1:
+            return "quality_anchor"
+    elif trials % 2 == 0:
+        initial = enrollment["initial_assessment"].get("sample") or {}
+        if initial and goal["passed"] > sum(t["resolved"] for t in initial.values()):
+            return "reduce_cost"
+    return "balanced"
+
+
 def _proposal(decision, info):
     r = decision["receipt"]
     stage = decision["search_stage_sha256"]
@@ -287,6 +305,15 @@ def _proposal(decision, info):
         "candidate_sha256": selected["config_sha256"],
         "new_first_tasks": coverage.get("new_first_tasks"),
         "added_strong_calls": cost.get("added_strong_calls"),
+        **(
+            {
+                "search_direction": r["quality_goal"]["direction"],
+                "removed_strong_calls": cost.get("removed_strong_calls"),
+                "gap_tasks": (c.get("quality_opportunity") or {}).get("gap_tasks", 0),
+            }
+            if (r.get("quality_goal") or {}).get("direction")
+            else {}
+        ),
         "paired": c.get("timing_evidence") == "paired",
         "restored_fraction": change.get("ratio"),
     }
@@ -311,6 +338,8 @@ def _choose(proposals, remaining):
         options,
         [
             ("paired", 1),
+            ("gap_tasks", 1),
+            ("removed_strong_calls", 1),
             ("new_first_tasks", 1),
             ("added_strong_calls", -1),
             ("restored_fraction", -1),

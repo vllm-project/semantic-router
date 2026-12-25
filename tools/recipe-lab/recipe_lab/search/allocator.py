@@ -591,6 +591,34 @@ def _balance(option, goal):
     return max(uncovered, collateral, added)
 
 
+def _saving_first(scored):
+    """Look for actual removals on prefixes of a measured parent."""
+    choices = []
+    for item in scored:
+        cost = item.get("intervention_cost")
+        if item["N"] or item["partial"] or not cost:
+            continue
+        saving = cost["removed_strong_calls"] - cost["added_strong_calls"]
+        if saving > 0:
+            choices.append(
+                {
+                    "saved": saving,
+                    "risk": cost["passed_task_changes"],
+                    "changed": item["changed_requests"],
+                    "item": item,
+                }
+            )
+    if not choices:
+        return False
+    front, _ = portfolio.frontier(
+        choices, [("saved", 1), ("risk", -1), ("changed", -1)]
+    )
+    best = min(front, key=lambda p: (p["risk"], -p["saved"], p["changed"]))["item"]
+    scored.remove(best)
+    scored.insert(0, best)
+    return True
+
+
 def _quality_first(scored, goal=None):
     """Prefer a non-dominated repair opportunity during untried exploration."""
     options = []
@@ -622,11 +650,13 @@ def _quality_first(scored, goal=None):
     if goal and goal["shortfall"]:
         for option in options:
             option["item"]["quality_balance"] = round(_balance(option, goal), 8)
+    anchor = goal and goal.get("direction") == "quality_anchor"
     # Preserve the PUCT order on equal evidence. Never filter out ordinary
     # exploration, change rewards or override a scheduled confirmation.
     best = min(
         front,
         key=lambda p: (
+            -min(goal["shortfall"], p["gap_tasks"]) if anchor else 0,
             p["item"].get("quality_balance", 0),
             p["passed_tasks"],
             -p["remaining_share"],
@@ -754,7 +784,8 @@ def select(tree, state, mode, *, reversions=None):
         scored, classes, explore=current == "EXPLORE", reversions=reversions
     )
     goal = (tree.get("evidence") or {}).get("quality_goal")
-    if current == "EXPLORE":
+    saving = goal and goal.get("direction") == "reduce_cost"
+    if current == "EXPLORE" and not (saving and _saving_first(scored)):
         _quality_first(scored, goal)
     opportunity = mode.get("untried_coverage", {})
     if opportunity.get("proposal_mode") and not insufficient:

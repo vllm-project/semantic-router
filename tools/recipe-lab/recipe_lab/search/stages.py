@@ -145,6 +145,11 @@ def _local(ledger, events, closed, stage, enrollment, summary):
         balance_quality=enrollment.get("portfolio_revision") == portfolio.REVISION,
     )
     search_tree.require_sufficient_evidence(tree)
+    goal = (tree.get("evidence") or {}).get("quality_goal")
+    if goal:
+        goal["direction"] = portfolio.direction(
+            enrollment, summary["parent_search"], stage, goal
+        )
     visited = {e["parent"]["config_sha256"] for e in events}
     comparison = _comparison(events, stage)
     if comparison.get("status") == "compared":
