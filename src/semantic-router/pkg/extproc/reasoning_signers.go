@@ -78,17 +78,17 @@ func (r *OpenAIRouter) projectReasoningSigners(ctx *RequestContext, request llmp
 	if scope == "" || model == "" {
 		return request
 	}
-	ttl, now := r.sessionMemoTTL(), time.Now()
-	signedByAnother := func(content llmprotocol.Content) bool {
-		signature := reasoningSignature(content)
-		if signature == "" {
-			return false
-		}
-		entry, ok := routerReasoningSigners.get(sessionMemoKey{scope: scope, id: reasoningSignatureKey(signature)}, ttl, now)
-		return ok && entry.model != model
-	}
+	ttl, now, newest := r.sessionMemoTTL(), time.Now(), newestReply(request.Messages)
 	var messages []llmprotocol.Message
 	for index, message := range request.Messages[:turnInProgress(request.Messages)] {
+		signedByAnother := func(content llmprotocol.Content) bool {
+			signature := reasoningSignature(content)
+			if signature == "" {
+				return false
+			}
+			entry, ok := routerReasoningSigners.getHeld(sessionMemoKey{scope: scope, id: reasoningSignatureKey(signature)}, index >= newest, ttl, now)
+			return ok && entry.model != model
+		}
 		if message.Role != llmprotocol.RoleAssistant || !slices.ContainsFunc(message.Content, signedByAnother) {
 			continue
 		}
