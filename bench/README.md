@@ -262,7 +262,7 @@ and unqualified legacy aliases differ from the buffered native tool. The native
 probe and its branch-image/GA consumers stay until runtime qualification and owner
 review establish replacement compatibility. See the
 [task guide](../website/docs/benchmarking/sr-bench/tasks-and-targets.md#repeated-prefix-cache-diagnostic)
-and [result contract](../website/docs/benchmarking/sr-bench/results.md#cache-observation-diagnostics).
+and [result contract](../website/docs/benchmarking/sr-bench/cache-probe-results.md).
 Its versioned `cache_probe_compatibility` report projection supplies the native
 Router/baseline summary and turn fields to the existing release-report readers.
 Extract that object as the `--cache-aggregate` input. Unknown or unqualified

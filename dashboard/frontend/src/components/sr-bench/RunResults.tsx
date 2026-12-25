@@ -138,10 +138,12 @@ export function MetricsTable({
                   'Preview only'
                 ) : gradedQuality(target) ? (
                   <QualityScore target={target} running={running} />
-                ) : target.result_kind === 'mixed' ? (
-                  'Binary accuracy unavailable'
                 ) : !binaryAccuracyApplies(target) ? (
-                  'Not applicable'
+                  target.result_kind === 'mixed' && target.observed === undefined ? (
+                    'Binary accuracy unavailable'
+                  ) : (
+                    'Not applicable'
+                  )
                 ) : hasScoredOutcomes(target) ? (
                   percent(summary ? target.macro_accuracy : target.accuracy)
                 ) : running ? (
