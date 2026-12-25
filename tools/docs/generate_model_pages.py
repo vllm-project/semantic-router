@@ -88,6 +88,10 @@ DEVICES = {
     "cuda": "NVIDIA GPU (CUDA)",
     "cuda:sm_89": "NVIDIA Ada (sm_89)",
     "cuda:sm_90": "NVIDIA Hopper (sm_90)",
+    "cuda:sm_100": "NVIDIA Blackwell (sm_100)",
+    "cuda:sm_103": "NVIDIA Blackwell Ultra (sm_103)",
+    "cuda:sm_120": "NVIDIA Blackwell RTX PRO (sm_120)",
+    "cuda:sm_121": "NVIDIA GB10 (sm_121)",
     "npu": "Ascend NPU",
     "npu:Ascend950DT": "Ascend 950DT",
 }

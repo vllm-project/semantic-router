@@ -12,13 +12,13 @@ meta:
   provider: vLLM Semantic Router
   description: A 9B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-flash.
   date_added: '2026-10-10'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
     cpu: verified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/d3-flash
   family: decision-3
@@ -47,6 +47,14 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - l40s
+    - h100
+    - h200
+    - b200
+    - b300
+    - rtx_pro_6000
+    - gb200
 variants:
   default:
     precision: bf16
@@ -63,3 +71,38 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/cuda-l40s-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - l40s
+- source: src/model-runtime/docs/records/cuda-h100-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h100
+- source: src/model-runtime/docs/records/cuda-h200-decision-models-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h200
+- source: src/model-runtime/docs/records/cuda-b200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b200
+- source: src/model-runtime/docs/records/cuda-b300-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b300
+- source: src/model-runtime/docs/records/cuda-rtx-pro-6000-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_pro_6000
+- source: src/model-runtime/docs/records/cuda-gb200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - gb200

@@ -13,13 +13,13 @@ meta:
   description: A 27B Decision 3.0 model that reads a text request's list of questions in front of its state, so every question
     sees what else is asked.
   date_added: '2026-10-24'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
     cpu: verified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/d3-ultra
   family: decision-3
@@ -47,6 +47,13 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - h100
+    - h200
+    - b200
+    - b300
+    - rtx_pro_6000
+    - gb200
 variants:
   default:
     precision: bf16
@@ -61,3 +68,33 @@ records:
   - cpu
   hardware:
   - cpu
+- source: src/model-runtime/docs/records/cuda-h100-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h100
+- source: src/model-runtime/docs/records/cuda-h200-decision-models-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h200
+- source: src/model-runtime/docs/records/cuda-b200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b200
+- source: src/model-runtime/docs/records/cuda-b300-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b300
+- source: src/model-runtime/docs/records/cuda-rtx-pro-6000-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_pro_6000
+- source: src/model-runtime/docs/records/cuda-gb200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - gb200

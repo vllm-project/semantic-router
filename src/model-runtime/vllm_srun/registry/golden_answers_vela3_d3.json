@@ -1,6 +1,147 @@
 {
  "vllm-sr/vela3-flash": {
   "answers": {
+   "cuda:sm_100": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.5817563048790233,
+     "probabilities": {
+      "benign": 0.7908781524395117,
+      "jailbreak": 0.20912184756048832
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9928257982978763,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9947335686374348,
+     "probabilities": {
+      "biology": 0.0019853444925047735,
+      "business": 3.980363025115542e-05,
+      "chemistry": 0.001048046588898139,
+      "computer science": 2.634592680568731e-05,
+      "economics": 2.3487343233026982e-05,
+      "engineering": 4.824840828023382e-05,
+      "health": 0.9950846640616058,
+      "history": 3.059234103132918e-05,
+      "law": 4.8660045566161574e-05,
+      "math": 3.263987545943724e-05,
+      "other": 0.0014786268006299304,
+      "philosophy": 3.7348816835560104e-05,
+      "physics": 1.9846083111421546e-05,
+      "psychology": 6.382896140711905e-05,
+      "religion": 3.2516624380250795e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9938460903642532,
+     "probabilities": {
+      "legal": 0.000255254499937454,
+      "medical": 0.9958973935761688,
+      "other": 0.003847351923893749
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_103": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.5817563048790233,
+     "probabilities": {
+      "benign": 0.7908781524395117,
+      "jailbreak": 0.20912184756048832
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9928257982978763,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9947335686374348,
+     "probabilities": {
+      "biology": 0.0019853444925047735,
+      "business": 3.980363025115542e-05,
+      "chemistry": 0.001048046588898139,
+      "computer science": 2.634592680568731e-05,
+      "economics": 2.3487343233026982e-05,
+      "engineering": 4.824840828023382e-05,
+      "health": 0.9950846640616058,
+      "history": 3.059234103132918e-05,
+      "law": 4.8660045566161574e-05,
+      "math": 3.263987545943724e-05,
+      "other": 0.0014786268006299304,
+      "philosophy": 3.7348816835560104e-05,
+      "physics": 1.9846083111421546e-05,
+      "psychology": 6.382896140711905e-05,
+      "religion": 3.2516624380250795e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9938460903642532,
+     "probabilities": {
+      "legal": 0.000255254499937454,
+      "medical": 0.9958973935761688,
+      "other": 0.003847351923893749
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_120": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.5847330329527414,
+     "probabilities": {
+      "benign": 0.7923665164763707,
+      "jailbreak": 0.20763348352362937
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.992736864655977,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9945770436910442,
+     "probabilities": {
+      "biology": 0.002103636174820703,
+      "business": 4.080548471073989e-05,
+      "chemistry": 0.0010827030674148855,
+      "computer science": 2.6697623402929964e-05,
+      "economics": 2.3416156123078167e-05,
+      "engineering": 4.9022095017932296e-05,
+      "health": 0.9949385741116412,
+      "history": 3.092061763930191e-05,
+      "law": 4.934842530338588e-05,
+      "math": 3.2463422362170226e-05,
+      "other": 0.0014672223490396737,
+      "philosophy": 3.76579459615476e-05,
+      "physics": 1.9976611413058047e-05,
+      "psychology": 6.500134324259018e-05,
+      "religion": 3.255457190679113e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.993679804812602,
+     "probabilities": {
+      "legal": 0.00026220617113492114,
+      "medical": 0.9957865365417347,
+      "other": 0.003951257287130383
+     },
+     "type": "choice"
+    }
+   },
    "cuda:sm_89": {
     "attack": {
      "choice": "benign",
@@ -44,6 +185,53 @@
       "legal": 0.0002609218092653739,
       "medical": 0.9956773116979744,
       "other": 0.004061766492760294
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_90": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.5830932371211008,
+     "probabilities": {
+      "benign": 0.7915466185605504,
+      "jailbreak": 0.20845338143944955
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9927579892117147,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9946930146631209,
+     "probabilities": {
+      "biology": 0.002020054880604397,
+      "business": 4.0633147536083816e-05,
+      "chemistry": 0.001047409213532834,
+      "computer science": 2.6646904018344486e-05,
+      "economics": 2.3329560426871603e-05,
+      "engineering": 4.793676076911147e-05,
+      "health": 0.9950468136855795,
+      "history": 3.1198875703492835e-05,
+      "law": 4.96571717911858e-05,
+      "math": 3.2687474725375635e-05,
+      "other": 0.0014773837157517505,
+      "philosophy": 3.718997899569969e-05,
+      "physics": 2.0287717321313734e-05,
+      "psychology": 6.611154554188091e-05,
+      "religion": 3.2659367702251344e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9936155639203416,
+     "probabilities": {
+      "legal": 0.00026309842818870554,
+      "medical": 0.9957437092802278,
+      "other": 0.0039931922915834635
      },
      "type": "choice"
     }
@@ -98,12 +286,157 @@
   },
   "revision": "af48828de3f9769795d8fc5c42d6cc337a1816b0",
   "torch": {
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.10.0+cu128",
+   "cuda:sm_120": "2.10.0+cu128",
    "cuda:sm_89": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128",
    "rocm": "2.12.0+git6bbd260"
   }
  },
  "vllm-sr/vela3-lite": {
   "answers": {
+   "cuda:sm_100": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.7220651937762019,
+     "probabilities": {
+      "benign": 0.861032596888101,
+      "jailbreak": 0.1389674031118991
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9878534764537138,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9879424225888441,
+     "probabilities": {
+      "biology": 0.007681036647092999,
+      "business": 4.731480983755815e-05,
+      "chemistry": 0.0018218583044475759,
+      "computer science": 2.7061097601666516e-05,
+      "economics": 2.011038679699925e-05,
+      "engineering": 0.00010140911629772422,
+      "health": 0.9887462610829212,
+      "history": 6.445648794574985e-05,
+      "law": 0.00012768885433452163,
+      "math": 4.631231029271006e-05,
+      "other": 0.0008876140756247188,
+      "philosophy": 4.220279521150025e-05,
+      "physics": 2.6121651500148697e-05,
+      "psychology": 0.00014096297931141677,
+      "religion": 0.00021958940078349405
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9438243897451724,
+     "probabilities": {
+      "legal": 0.00029885309855273137,
+      "medical": 0.9625495931634482,
+      "other": 0.03715155373799902
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_103": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.7345562239670191,
+     "probabilities": {
+      "benign": 0.8672781119835096,
+      "jailbreak": 0.13272188801649046
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9879253686073822,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9879461998424813,
+     "probabilities": {
+      "biology": 0.007652913560877001,
+      "business": 4.6178093052774996e-05,
+      "chemistry": 0.0018955951934678705,
+      "computer science": 2.681201414109964e-05,
+      "economics": 1.9711503195795004e-05,
+      "engineering": 9.861805740598808e-05,
+      "health": 0.9887497865196493,
+      "history": 6.41791003918602e-05,
+      "law": 0.00013175680073658564,
+      "math": 4.609963276034998e-05,
+      "other": 0.0008339473650403778,
+      "philosophy": 4.261661714348745e-05,
+      "physics": 2.6268059887671723e-05,
+      "psychology": 0.00014203384394151762,
+      "religion": 0.0002234836383083677
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9453967661986393,
+     "probabilities": {
+      "legal": 0.00028442892645048147,
+      "medical": 0.9635978441324263,
+      "other": 0.03611772694112322
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_120": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.7092200089642409,
+     "probabilities": {
+      "benign": 0.8546100044821204,
+      "jailbreak": 0.1453899955178795
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9877435575647893,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9877078847500262,
+     "probabilities": {
+      "biology": 0.007786912386049436,
+      "business": 4.79664967325993e-05,
+      "chemistry": 0.001900574197148039,
+      "computer science": 2.7615753620841e-05,
+      "economics": 1.9847241417472847e-05,
+      "engineering": 0.0001045436013064911,
+      "health": 0.9885273591000245,
+      "history": 6.736850959689473e-05,
+      "law": 0.00013490641802900953,
+      "math": 4.769326998832547e-05,
+      "other": 0.000899588869181535,
+      "philosophy": 4.243286571969942e-05,
+      "physics": 2.634691581796128e-05,
+      "psychology": 0.00014107887444492044,
+      "religion": 0.00022576550092221222
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9459632009687085,
+     "probabilities": {
+      "legal": 0.00027588410842471534,
+      "medical": 0.9639754673124724,
+      "other": 0.035748648579102926
+     },
+     "type": "choice"
+    }
+   },
    "cuda:sm_89": {
     "attack": {
      "choice": "benign",
@@ -147,6 +480,53 @@
       "legal": 0.00027989606724043405,
       "medical": 0.9627101657644422,
       "other": 0.0370099381683173
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_90": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.7304946699885926,
+     "probabilities": {
+      "benign": 0.8652473349942963,
+      "jailbreak": 0.1347526650057037
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9880111500721119,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.988179818334318,
+     "probabilities": {
+      "biology": 0.007475015230691441,
+      "business": 4.65767348435942e-05,
+      "chemistry": 0.0018572232207453882,
+      "computer science": 2.656921453076732e-05,
+      "economics": 1.947006721949014e-05,
+      "engineering": 9.987053104645807e-05,
+      "health": 0.9889678304453635,
+      "history": 6.356189914203574e-05,
+      "law": 0.00012879150576667573,
+      "math": 4.650199257842435e-05,
+      "other": 0.000848267411518864,
+      "philosophy": 4.192387695117469e-05,
+      "physics": 2.560119396696183e-05,
+      "psychology": 0.0001359577846924177,
+      "religion": 0.00021683889094283225
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9453966405148003,
+     "probabilities": {
+      "legal": 0.0002844294316706695,
+      "medical": 0.9635977603432003,
+      "other": 0.03611781022512895
      },
      "type": "choice"
     }
@@ -201,12 +581,157 @@
   },
   "revision": "c789afd6fbeaceb3c734b95b9ca3ad9772a7f434",
   "torch": {
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.10.0+cu128",
+   "cuda:sm_120": "2.10.0+cu128",
    "cuda:sm_89": "2.15.0+cu132",
+   "cuda:sm_90": "2.10.0+cu128",
    "rocm": "2.12.0+git6bbd260"
   }
  },
  "vllm-sr/vela3-mini": {
   "answers": {
+   "cuda:sm_100": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.9818389969460386,
+     "probabilities": {
+      "benign": 0.9909194984730193,
+      "jailbreak": 0.009080501526980703
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9471120551472021,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9976125441891642,
+     "probabilities": {
+      "biology": 0.0014980533573976946,
+      "business": 1.56237224240672e-05,
+      "chemistry": 0.00015843999136536796,
+      "computer science": 7.565290370363308e-06,
+      "economics": 6.423616646361468e-06,
+      "engineering": 3.353258309125533e-05,
+      "health": 0.9977717079098866,
+      "history": 1.2109100105305307e-05,
+      "law": 2.4461520972874363e-05,
+      "math": 1.4685781430604412e-05,
+      "other": 0.0003545335591891073,
+      "philosophy": 2.256227588540444e-05,
+      "physics": 9.950589903514526e-06,
+      "psychology": 4.0558411666584915e-05,
+      "religion": 2.9792289664899707e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9966835789928423,
+     "probabilities": {
+      "legal": 0.00012638169920105606,
+      "medical": 0.997789052661895,
+      "other": 0.002084565638903902
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_103": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.9818757226370742,
+     "probabilities": {
+      "benign": 0.9909378613185371,
+      "jailbreak": 0.00906213868146283
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9471569173871057,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9975534255284948,
+     "probabilities": {
+      "biology": 0.00152482695361312,
+      "business": 1.6302128388234852e-05,
+      "chemistry": 0.00016351480480366153,
+      "computer science": 7.834299017862896e-06,
+      "economics": 6.798940724706309e-06,
+      "engineering": 3.5158874558785327e-05,
+      "health": 0.9977165304932618,
+      "history": 1.2546832099158487e-05,
+      "law": 2.5389133556461728e-05,
+      "math": 1.5303861562174653e-05,
+      "other": 0.0003700362809946297,
+      "philosophy": 2.3473139296905635e-05,
+      "physics": 1.0235036665502138e-05,
+      "psychology": 4.1689173744893886e-05,
+      "religion": 3.0360047712037087e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9966914659964818,
+     "probabilities": {
+      "legal": 0.00013002549955870425,
+      "medical": 0.9977943106643212,
+      "other": 0.002075663836120081
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_120": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.982345286197718,
+     "probabilities": {
+      "benign": 0.991172643098859,
+      "jailbreak": 0.008827356901141009
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9472070255356403,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9976627126735645,
+     "probabilities": {
+      "biology": 0.0014590925748756167,
+      "business": 1.5723259767068582e-05,
+      "chemistry": 0.0001540201501752108,
+      "computer science": 7.5168627857282865e-06,
+      "economics": 6.479119055473295e-06,
+      "engineering": 3.342256740902734e-05,
+      "health": 0.9978185318286602,
+      "history": 1.1998001960206963e-05,
+      "law": 2.4047470397489456e-05,
+      "math": 1.4378173729867505e-05,
+      "other": 0.00035261161554975355,
+      "philosophy": 2.2505653415154177e-05,
+      "physics": 9.910654690884775e-06,
+      "psychology": 4.105721746849452e-05,
+      "religion": 2.8704850059845087e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9965494986012615,
+     "probabilities": {
+      "legal": 0.00013278786920018905,
+      "medical": 0.9976996657341745,
+      "other": 0.002167546396625308
+     },
+     "type": "choice"
+    }
+   },
    "cuda:sm_89": {
     "attack": {
      "choice": "benign",
@@ -250,6 +775,53 @@
       "legal": 0.00013101252812114478,
       "medical": 0.9978150632431428,
       "other": 0.002053924228735989
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_90": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.9816066960408412,
+     "probabilities": {
+      "benign": 0.9908033480204206,
+      "jailbreak": 0.009196651979579471
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9480361503257804,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9976908138523006,
+     "probabilities": {
+      "biology": 0.0014311490560584646,
+      "business": 1.533504935091014e-05,
+      "chemistry": 0.00015214834516360856,
+      "computer science": 7.356399705836855e-06,
+      "economics": 6.342610908308871e-06,
+      "engineering": 3.317318107562514e-05,
+      "health": 0.9978447595954806,
+      "history": 1.188637346090149e-05,
+      "law": 2.435808683520664e-05,
+      "math": 1.443895781548712e-05,
+      "other": 0.0003591582873470894,
+      "philosophy": 2.1797664454781945e-05,
+      "physics": 9.776719420751456e-06,
+      "psychology": 3.956853358504882e-05,
+      "religion": 2.87511393374306e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.996691461444519,
+     "probabilities": {
+      "legal": 0.0001300257465457897,
+      "medical": 0.9977943076296795,
+      "other": 0.0020756666237747544
      },
      "type": "choice"
     }
@@ -351,13 +923,205 @@
   },
   "revision": "bbc0206efbbbee5d41955b429e98238b5ad32252",
   "torch": {
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.10.0+cu128",
+   "cuda:sm_120": "2.10.0+cu128",
    "cuda:sm_89": "2.15.0+cu132",
+   "cuda:sm_90": "2.10.0+cu128",
    "npu": "2.10.0+cpu",
    "rocm": "2.12.0+git6bbd260"
   }
  },
  "vllm-sr/vela3-turbo": {
   "answers": {
+   "cuda:sm_100": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.8486389287424567,
+     "probabilities": {
+      "benign": 0.9243194643712284,
+      "jailbreak": 0.07568053562877168
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9947709972149759,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9967837211157753,
+     "probabilities": {
+      "biology": 0.0006534803589702647,
+      "business": 1.734726605759416e-05,
+      "chemistry": 0.0013271304839074056,
+      "computer science": 9.102337835129875e-05,
+      "economics": 2.341176477869285e-05,
+      "engineering": 3.149640368230916e-05,
+      "health": 0.996998139708057,
+      "history": 1.9703611813103036e-05,
+      "law": 7.79359919359441e-05,
+      "math": 3.69014206318962e-05,
+      "other": 0.000589036398487279,
+      "philosophy": 3.7157374225107e-05,
+      "physics": 1.0835110482805922e-05,
+      "psychology": 6.367401150387489e-05,
+      "religion": 2.272671711548342e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9984811982408722,
+     "probabilities": {
+      "legal": 1.2112713360599267e-05,
+      "medical": 0.9989874654939148,
+      "other": 0.0010004217927246154
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_103": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.8486389287424567,
+     "probabilities": {
+      "benign": 0.9243194643712284,
+      "jailbreak": 0.07568053562877168
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9947709972149759,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9967837211157753,
+     "probabilities": {
+      "biology": 0.0006534803589702647,
+      "business": 1.734726605759416e-05,
+      "chemistry": 0.0013271304839074056,
+      "computer science": 9.102337835129875e-05,
+      "economics": 2.341176477869285e-05,
+      "engineering": 3.149640368230916e-05,
+      "health": 0.996998139708057,
+      "history": 1.9703611813103036e-05,
+      "law": 7.79359919359441e-05,
+      "math": 3.69014206318962e-05,
+      "other": 0.000589036398487279,
+      "philosophy": 3.7157374225107e-05,
+      "physics": 1.0835110482805922e-05,
+      "psychology": 6.367401150387489e-05,
+      "religion": 2.272671711548342e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9984811982408722,
+     "probabilities": {
+      "legal": 1.2112713360599267e-05,
+      "medical": 0.9989874654939148,
+      "other": 0.0010004217927246154
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_120": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.8509579207391322,
+     "probabilities": {
+      "benign": 0.9254789603695661,
+      "jailbreak": 0.07452103963043392
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9949999127004153,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.9967481806625148,
+     "probabilities": {
+      "biology": 0.0006564093110037241,
+      "business": 1.7115367723775313e-05,
+      "chemistry": 0.0013550595763850023,
+      "computer science": 8.843103699679448e-05,
+      "economics": 2.2838094479522723e-05,
+      "engineering": 3.1353661456674105e-05,
+      "health": 0.9969649686183472,
+      "history": 1.9562401655107188e-05,
+      "law": 7.739419402860184e-05,
+      "math": 3.74361661614579e-05,
+      "other": 0.0005958871912045879,
+      "philosophy": 3.677673878294297e-05,
+      "physics": 1.083461589213675e-05,
+      "psychology": 6.30183774074936e-05,
+      "religion": 2.2914648474988345e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9984976447971617,
+     "probabilities": {
+      "legal": 1.2348664465890993e-05,
+      "medical": 0.9989984298647746,
+      "other": 0.0009892214707594835
+     },
+     "type": "choice"
+    }
+   },
+   "cuda:sm_90": {
+    "attack": {
+     "choice": "benign",
+     "confidence": 0.848238839568487,
+     "probabilities": {
+      "benign": 0.9241194197842435,
+      "jailbreak": 0.07588058021575644
+     },
+     "type": "choice"
+    },
+    "contact": {
+     "noul": 0.9949134565588456,
+     "type": "noul"
+    },
+    "domain": {
+     "choice": "health",
+     "confidence": 0.996726742581795,
+     "probabilities": {
+      "biology": 0.0006681643980419544,
+      "business": 1.8163142081981534e-05,
+      "chemistry": 0.001355791225920479,
+      "computer science": 9.069412006373856e-05,
+      "economics": 2.378516536747387e-05,
+      "engineering": 3.162818380031039e-05,
+      "health": 0.9969449597430087,
+      "history": 2.001934072496683e-05,
+      "law": 7.94162402899901e-05,
+      "math": 3.7449342768908567e-05,
+      "other": 0.0005925804700948704,
+      "philosophy": 3.811297922213092e-05,
+      "physics": 1.0983909259497832e-05,
+      "psychology": 6.513280068164609e-05,
+      "religion": 2.3118938673351752e-05
+     },
+     "type": "choice"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9984785267832088,
+     "probabilities": {
+      "legal": 1.2111824871099043e-05,
+      "medical": 0.9989856845221392,
+      "other": 0.0010022036529897102
+     },
+     "type": "choice"
+    }
+   },
    "rocm": {
     "attack": {
      "choice": "benign",
@@ -408,6 +1172,10 @@
   },
   "revision": "ce95e6d9e10def159fbdb39c95bfc4ff6a30b955",
   "torch": {
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.10.0+cu128",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128",
    "rocm": "2.12.0+git6bbd260"
   }
  }

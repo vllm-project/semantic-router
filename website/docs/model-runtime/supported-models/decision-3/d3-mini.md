@@ -58,6 +58,11 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
+- NVIDIA Blackwell (sm_100) (`cuda:sm_100`)
+- NVIDIA Blackwell Ultra (sm_103) (`cuda:sm_103`)
+- NVIDIA Blackwell RTX PRO (sm_120) (`cuda:sm_120`)
+- NVIDIA Ada (sm_89) (`cuda:sm_89`)
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - Ascend NPU (`npu`)
 - Ascend 950DT (`npu:Ascend950DT`)
 - AMD GPU (ROCm) (`rocm`)
@@ -75,9 +80,6 @@ in BF16 and compares them with its own BF16 reference.
 
 Where a hardware reference and its device class's are both recorded, the
 hardware one is checked.
-
-On an NVIDIA GPU no reference is recorded, so the model serves
-there with its self-check reported as `unverified`.
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
 validated hardware.
@@ -172,4 +174,11 @@ Then set `endpoint: http://<host>:8100` and
 - [Model card](https://huggingface.co/vllm-sr/d3-mini) on Hugging Face
 - [decision3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-parity.md) record
 - [npu-bf16-ascend950dt](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/npu-bf16-ascend950dt.md) record
+- [cuda-l40s-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-l40s-parity.md) record
+- [cuda-h100-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-h100-parity.md) record
+- [cuda-h200-decision-models-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-h200-decision-models-parity.md) record
+- [cuda-b200-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-b200-parity.md) record
+- [cuda-b300-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-b300-parity.md) record
+- [cuda-rtx-pro-6000-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-rtx-pro-6000-parity.md) record
+- [cuda-gb200-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-gb200-parity.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ

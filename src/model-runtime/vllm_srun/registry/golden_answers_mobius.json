@@ -1,6 +1,130 @@
 {
  "vllm-sr/mobius-1": {
   "answers": {
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.6207404173910618,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.166383296251297,
+      "1": 0.7471602559089661,
+      "2": 0.08645642548799515
+     },
+     "score": 0.9200731068849564,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9903559221381822,
+     "probabilities": {
+      "code": 0.9935706147587883,
+      "math": 0.0037039452614733626,
+      "other": 0.0027254399797384346
+     },
+     "type": "choice"
+    },
+    "reasoning": {
+     "noul": 0.583814769899421,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.6207404173910618,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.166383296251297,
+      "1": 0.7471602559089661,
+      "2": 0.08645642548799515
+     },
+     "score": 0.9200731068849564,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9903559221381822,
+     "probabilities": {
+      "code": 0.9935706147587883,
+      "math": 0.0037039452614733626,
+      "other": 0.0027254399797384346
+     },
+     "type": "choice"
+    },
+    "reasoning": {
+     "noul": 0.583814769899421,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.621242493391037,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.1654638797044754,
+      "1": 0.7474949359893799,
+      "2": 0.08704112470149994
+     },
+     "score": 0.9215771853923798,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9903322972038724,
+     "probabilities": {
+      "code": 0.9935548648025816,
+      "math": 0.0037167121646464046,
+      "other": 0.0027284230327719867
+     },
+     "type": "choice"
+    },
+    "reasoning": {
+     "noul": 0.5855014678526808,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.6198405474424362,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.1662481129169464,
+      "1": 0.7465603351593018,
+      "2": 0.08719152212142944
+     },
+     "score": 0.9209433794021606,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9904715687667527,
+     "probabilities": {
+      "code": 0.9936477125111685,
+      "math": 0.0036388517099143793,
+      "other": 0.0027134357789171176
+     },
+     "type": "choice"
+    },
+    "reasoning": {
+     "noul": 0.5804807255069052,
+     "type": "noul"
+    }
+   },
    "rocm:gfx942": {
     "difficulty": {
      "confidence": 0.6227964535355568,
@@ -35,6 +159,10 @@
   },
   "revision": "e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
   "torch": {
+   "cuda:sm_100": "2.14.1+cu130",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.14.1+cu130",
+   "cuda:sm_90": "2.14.1+cu130",
    "rocm:gfx942": "2.13.0+git733fca1"
   }
  }

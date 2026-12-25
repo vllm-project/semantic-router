@@ -57,7 +57,11 @@ This model has no calibrated thresholds: a built-in question without a
 Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
+- NVIDIA Blackwell (sm_100) (`cuda:sm_100`)
+- NVIDIA Blackwell Ultra (sm_103) (`cuda:sm_103`)
+- NVIDIA Blackwell RTX PRO (sm_120) (`cuda:sm_120`)
 - NVIDIA Ada (sm_89) (`cuda:sm_89`)
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - AMD GPU (ROCm) (`rocm`)
 
 On a CPU no reference is recorded, so the model serves
@@ -133,4 +137,11 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/vela3-flash) on Hugging Face
 - [vela3-d3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3-d3-parity.md) record
+- [cuda-l40s-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-l40s-parity.md) record
+- [cuda-h100-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-h100-parity.md) record
+- [cuda-h200-decision-models-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-h200-decision-models-parity.md) record
+- [cuda-b200-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-b200-parity.md) record
+- [cuda-b300-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-b300-parity.md) record
+- [cuda-rtx-pro-6000-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-rtx-pro-6000-parity.md) record
+- [cuda-gb200-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-gb200-parity.md) record
 - [Vela 3.0](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ

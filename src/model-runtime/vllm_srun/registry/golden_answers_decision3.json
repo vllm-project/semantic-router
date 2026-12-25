@@ -231,6 +231,190 @@
      "type": "noul"
     }
    },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.8224444785896278,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10857044986315406,
+      "1": 0.8816296523930851,
+      "2": 0.009799897743760777
+     },
+     "score": 0.9012294478806067,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9988422853041253,
+     "probabilities": {
+      "code": 0.9992281902027503,
+      "math": 0.0004467335602235869,
+      "other": 0.0003250762370261341
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.8500424800432757,
+     "probabilities": {
+      "blue": 0.01597135298007442,
+      "green": 0.07606249160948225,
+      "other": 0.8875318600324568,
+      "red": 0.02043429537798659
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.009333876265851472,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.8066929458574512,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.8232813839406276,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10784544604917665,
+      "1": 0.8821875892937516,
+      "2": 0.009966964657071671
+     },
+     "score": 0.902121518607895,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9988007174350698,
+     "probabilities": {
+      "code": 0.9992004782900467,
+      "math": 0.0004574513964549859,
+      "other": 0.00034207031349838186
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.8461787217310346,
+     "probabilities": {
+      "blue": 0.015835668242751247,
+      "green": 0.07779246994958382,
+      "other": 0.8846340412982759,
+      "red": 0.02173782050938895
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.01055083723884782,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.8090354800224304,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.8209960528964054,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10947938068945572,
+      "1": 0.8806640352642703,
+      "2": 0.009856584046273993
+     },
+     "score": 0.9003772033568183,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9988401417979618,
+     "probabilities": {
+      "code": 0.9992267611986413,
+      "math": 0.0004487778382879344,
+      "other": 0.0003244609630708303
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.8446759953379183,
+     "probabilities": {
+      "blue": 0.015783565883287626,
+      "green": 0.08066597971565179,
+      "other": 0.8835069965034387,
+      "red": 0.020043457897621964
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.010750690054587104,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.8095152016200781,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.8208516077411991,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.1090865071862485,
+      "1": 0.8805677384941327,
+      "2": 0.010345754319618733
+     },
+     "score": 0.9012592471333702,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9988658420223531,
+     "probabilities": {
+      "code": 0.9992438946815687,
+      "math": 0.00043376534614687355,
+      "other": 0.0003223399722844693
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.8489656206121882,
+     "probabilities": {
+      "blue": 0.016126587656526893,
+      "green": 0.07593046718233239,
+      "other": 0.8867242154591412,
+      "red": 0.021218729701999527
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.009986209208800764,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.808703887332918,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.6371796660677074,
@@ -289,7 +473,11 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-edge": {
@@ -524,6 +712,144 @@
      "type": "noul"
     }
    },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.7072908128728255,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.8394477273585529,
+      "1": 0.1259650871981112,
+      "2": 0.03458718544333594
+     },
+     "score": 0.19513945808478306,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.8567662779543066,
+     "probabilities": {
+      "code": 0.9045108519695378,
+      "math": 9.71075128860573e-05,
+      "other": 0.0953920405175761
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.5251417471845897,
+     "probabilities": {
+      "blue": 0.013720564111230895,
+      "green": 0.31627134637402604,
+      "other": 0.6438563103884423,
+      "red": 0.026151779126300834
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.03011094620554658,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.062162364143369536,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.7051399148617692,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.8389496144730626,
+      "1": 0.12552738096172078,
+      "2": 0.035523004565216565
+     },
+     "score": 0.1965733900921539,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.8622444019749853,
+     "probabilities": {
+      "code": 0.9081629346499903,
+      "math": 9.652731841935301e-05,
+      "other": 0.09174053803159028
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.5082538653037906,
+     "probabilities": {
+      "blue": 0.012158799743875473,
+      "green": 0.33069016612716123,
+      "other": 0.6311903989778429,
+      "red": 0.02596063515112042
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.029134156128141738,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06460292926145773,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.707560202598416,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.8404638485454968,
+      "1": 0.1241124379746171,
+      "2": 0.035423713479886126
+     },
+     "score": 0.19495986493438935,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.8595562813989908,
+     "probabilities": {
+      "code": 0.906370854265994,
+      "math": 0.00010288299058582522,
+      "other": 0.0935262627434202
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.5185240085960937,
+     "probabilities": {
+      "blue": 0.01212981991806118,
+      "green": 0.3246602108944388,
+      "other": 0.6388930064470703,
+      "red": 0.02431696274042978
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.030272976919157816,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06553866567748787,
+     "type": "noul"
+    }
+   },
    "cuda:sm_89": {
     "difficulty": {
      "confidence": 0.5261988142793741,
@@ -567,6 +893,52 @@
     },
     "reasoning": {
      "noul": 0.06246915971975178,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.7072907365509828,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.8394476898323173,
+      "1": 0.125965111369354,
+      "2": 0.03458719879832871
+     },
+     "score": 0.19513950896601143,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.8567661698025251,
+     "probabilities": {
+      "code": 0.90451077986835,
+      "math": 9.710759070312314e-05,
+      "other": 0.09539211254094686
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.5251416285353873,
+     "probabilities": {
+      "blue": 0.01372056069112792,
+      "green": 0.316271451150333,
+      "other": 0.6438562214015404,
+      "red": 0.026151766756998686
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.03011095885146052,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06216227987125979,
      "type": "noul"
     }
    },
@@ -628,7 +1000,11 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-flash": {
@@ -863,6 +1239,236 @@
      "type": "noul"
     }
    },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.8115404663462555,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10221336689332845,
+      "1": 0.8743603108975037,
+      "2": 0.023426322209167894
+     },
+     "score": 0.9212129553158395,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9868616544838714,
+     "probabilities": {
+      "code": 0.9912411029892476,
+      "math": 0.002812020496346171,
+      "other": 0.0059468765144061846
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.7563715694618356,
+     "probabilities": {
+      "blue": 0.02317517233509442,
+      "green": 0.12875187301075552,
+      "other": 0.8172786770963767,
+      "red": 0.03079427755777331
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.015308417722025909,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.3936961654605767,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.8083889896637804,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10464301081639464,
+      "1": 0.8722593264425202,
+      "2": 0.02309766274108513
+     },
+     "score": 0.9184546519246906,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9874718418537703,
+     "probabilities": {
+      "code": 0.9916478945691802,
+      "math": 0.0026233161964263063,
+      "other": 0.005728789234393414
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.7656420358499919,
+     "probabilities": {
+      "blue": 0.02148910667905117,
+      "green": 0.12355039590914835,
+      "other": 0.8242315268874939,
+      "red": 0.03072897052430657
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.015310675366546692,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.39570506785542175,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.8104899623281506,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10339523183848881,
+      "1": 0.8736599748854337,
+      "2": 0.022944793276077458
+     },
+     "score": 0.9195495614375886,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9872694417410725,
+     "probabilities": {
+      "code": 0.991512961160715,
+      "math": 0.0026799240336748123,
+      "other": 0.005807114805610255
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.7689079587329596,
+     "probabilities": {
+      "blue": 0.019427903249851098,
+      "green": 0.12409163428217442,
+      "other": 0.8266809690497197,
+      "red": 0.029799493418254802
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.014482943854321483,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.38980396420347796,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.8071106593385263,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10498387542526215,
+      "1": 0.8714071062256842,
+      "2": 0.023609018349053646
+     },
+     "score": 0.9186251429237915,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9873293856186974,
+     "probabilities": {
+      "code": 0.9915529237457983,
+      "math": 0.0025767053905709422,
+      "other": 0.005870370863630729
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.7605708562398177,
+     "probabilities": {
+      "blue": 0.021220200000929088,
+      "green": 0.1264669462271066,
+      "other": 0.8204281421798633,
+      "red": 0.031884711592101066
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.014061816012009449,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.3928967299194118,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.80885995543923,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10397338683759462,
+      "1": 0.8725733036261533,
+      "2": 0.023453309536252128
+     },
+     "score": 0.9194799226986575,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.987549100551503,
+     "probabilities": {
+      "code": 0.9916994003676687,
+      "math": 0.002627443371724554,
+      "other": 0.00567315626060673
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.7576789652740156,
+     "probabilities": {
+      "blue": 0.023371671822449716,
+      "green": 0.1276172226738702,
+      "other": 0.8182592239555116,
+      "red": 0.03075188154816848
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.014840227847313061,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.3904107031348557,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.6024126468763933,
@@ -921,7 +1527,12 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_89": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-lite": {
@@ -1156,6 +1767,236 @@
      "type": "noul"
     }
    },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.5348191233170134,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.7167220920604828,
+      "1": 0.25643523142371005,
+      "2": 0.026842676515807178
+     },
+     "score": 0.3101205844553244,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9819559733101055,
+     "probabilities": {
+      "code": 0.9879706488734038,
+      "math": 0.0005688876255249828,
+      "other": 0.01146046350107117
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "green",
+     "confidence": 0.556378862943982,
+     "probabilities": {
+      "blue": 0.014589628557982242,
+      "green": 0.6672841472079865,
+      "other": 0.2505306066142356,
+      "red": 0.06759561761979578
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.021836369058523836,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.04603641514507245,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.5344225759753896,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.7164101298172453,
+      "1": 0.2567947910157692,
+      "2": 0.026795079166985567
+     },
+     "score": 0.3103849493497403,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.981748600431421,
+     "probabilities": {
+      "code": 0.9878324002876141,
+      "math": 0.000576905948793209,
+      "other": 0.01159069376359271
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "green",
+     "confidence": 0.5794216511265861,
+     "probabilities": {
+      "blue": 0.013992999250284419,
+      "green": 0.6845662383449396,
+      "other": 0.24858074616346076,
+      "red": 0.052860016241315255
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.021288801222541943,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.04551829769684915,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.5361188213860637,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.717516026422859,
+      "1": 0.25571382807832443,
+      "2": 0.026770145498816535
+     },
+     "score": 0.3092541190759575,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9815671004346723,
+     "probabilities": {
+      "code": 0.9877114002897817,
+      "math": 0.0005571451791105506,
+      "other": 0.011731454531107828
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "green",
+     "confidence": 0.5561489338725871,
+     "probabilities": {
+      "blue": 0.01403815962964989,
+      "green": 0.6671117004044403,
+      "other": 0.25983822563527526,
+      "red": 0.059011914330634505
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.020311041144280454,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.04603922286133017,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.5400449259960916,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.7196349053010046,
+      "1": 0.25409347339538524,
+      "2": 0.026271621303610194
+     },
+     "score": 0.3066367160026056,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9814753831645063,
+     "probabilities": {
+      "code": 0.9876502554430042,
+      "math": 0.000568369648831519,
+      "other": 0.011781374908164216
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "green",
+     "confidence": 0.5727577175718134,
+     "probabilities": {
+      "blue": 0.014548372423096104,
+      "green": 0.6795682881788601,
+      "other": 0.24695365038903933,
+      "red": 0.0589296890090045
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.021282454516539352,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.04574535144296329,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.5348192718928029,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.7167221810351028,
+      "1": 0.25643515252499643,
+      "2": 0.026842666439900797
+     },
+     "score": 0.31012048540479803,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9819559650290314,
+     "probabilities": {
+      "code": 0.9879706433526877,
+      "math": 0.0005688876223460755,
+      "other": 0.011460469024966249
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "green",
+     "confidence": 0.5563788430573645,
+     "probabilities": {
+      "blue": 0.014589643133039853,
+      "green": 0.6672841322930234,
+      "other": 0.2505305116074728,
+      "red": 0.06759571296646393
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.021836338085002256,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.0460363902685326,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.3760726907836498,
@@ -1214,7 +2055,12 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_89": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-mini": {
@@ -1449,6 +2295,236 @@
      "type": "noul"
     }
    },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.6762440721736116,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.20656852808908613,
+      "1": 0.7841627147824077,
+      "2": 0.0092687571285061
+     },
+     "score": 0.80270022903942,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9949575239758969,
+     "probabilities": {
+      "code": 0.9966383493172646,
+      "math": 0.002824557159148886,
+      "other": 0.0005370935235865575
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.4811959524583032,
+     "probabilities": {
+      "blue": 0.06633099378575924,
+      "green": 0.3005519604485171,
+      "other": 0.6108969643437274,
+      "red": 0.02222008142199625
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.07606314689391455,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.3914756774902344,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.6736982708158983,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.20826534829910218,
+      "1": 0.7824655138772656,
+      "2": 0.009269137823632277
+     },
+     "score": 0.8010037895245301,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.994941750188818,
+     "probabilities": {
+      "code": 0.996627833459212,
+      "math": 0.0028374082378943223,
+      "other": 0.0005347583028936449
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.4919762400818935,
+     "probabilities": {
+      "blue": 0.0665316852334962,
+      "green": 0.2922490445998752,
+      "other": 0.6189821800614201,
+      "red": 0.022237090105208426
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.07892505255919068,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.3924111904975417,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.6799415142486713,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.20444715637288133,
+      "1": 0.7866276761657809,
+      "2": 0.008925167461337797
+     },
+     "score": 0.8044780110884565,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9950964979790423,
+     "probabilities": {
+      "code": 0.9967309986526949,
+      "math": 0.002721573571101817,
+      "other": 0.0005474277762032599
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.45890755720926996,
+     "probabilities": {
+      "blue": 0.07301695199007717,
+      "green": 0.30951119737559246,
+      "other": 0.5941806679069525,
+      "red": 0.023291182727377898
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0897468788884115,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.3875216841697693,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.6826047708805432,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.2026564101672612,
+      "1": 0.7884031805870287,
+      "2": 0.008940409245710022
+     },
+     "score": 0.8062839990784488,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9949868326678349,
+     "probabilities": {
+      "code": 0.9966578884452233,
+      "math": 0.0027947922895663344,
+      "other": 0.0005473192652103964
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.48448660122133624,
+     "probabilities": {
+      "blue": 0.0657298433039669,
+      "green": 0.29924026911959756,
+      "other": 0.6133649509160022,
+      "red": 0.021664936660433398
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.07880194151113622,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.397202450120376,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.6762436065159094,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.20656883774297918,
+      "1": 0.7841624043439396,
+      "2": 0.009268757913081231
+     },
+     "score": 0.802699920170102,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9949575433809078,
+     "probabilities": {
+      "code": 0.9966383622539385,
+      "math": 0.002824546485602213,
+      "other": 0.0005370912604592755
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.48119603193116545,
+     "probabilities": {
+      "blue": 0.06633093418111258,
+      "green": 0.30055199025084045,
+      "other": 0.6108970239483741,
+      "red": 0.022220051619672918
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.07606294289465781,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.3914759159088135,
+     "type": "noul"
+    }
+   },
    "npu": {
     "difficulty": {
      "confidence": 0.6818449684338312,
@@ -1599,7 +2675,12 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_89": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-nano": {
@@ -1834,6 +2915,236 @@
      "type": "noul"
     }
    },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.3482202502615538,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.4286903397034912,
+      "1": 0.5654801668410359,
+      "2": 0.005829493455472935
+     },
+     "score": 0.5771391537519818,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9935801509797939,
+     "probabilities": {
+      "code": 0.995720100653196,
+      "math": 0.0008379923049347932,
+      "other": 0.003441907041869154
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6131856255014192,
+     "probabilities": {
+      "blue": 0.00991487380501469,
+      "green": 0.27436091278763763,
+      "other": 0.7098892191260644,
+      "red": 0.0058349942812832125
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0020736369948658553,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06209711823012111,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.3537531181168684,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.4247448436454966,
+      "1": 0.5691687454112456,
+      "2": 0.006086410943257788
+     },
+     "score": 0.5813415672977612,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9935963341966142,
+     "probabilities": {
+      "code": 0.9957308894644095,
+      "math": 0.0008434969533165261,
+      "other": 0.0034256135822740485
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6133925825401582,
+     "probabilities": {
+      "blue": 0.008458665271003937,
+      "green": 0.2760875430768388,
+      "other": 0.7100444369051186,
+      "red": 0.005409354747038689
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0020447451285967055,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06366921168812206,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.3498443602540817,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.4276094854141442,
+      "1": 0.5665629068360545,
+      "2": 0.005827607749801345
+     },
+     "score": 0.5782181223356572,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9935787385343833,
+     "probabilities": {
+      "code": 0.9957191590229223,
+      "math": 0.0008417520218277604,
+      "other": 0.00343908895524994
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6340632234058726,
+     "probabilities": {
+      "blue": 0.010605633905780521,
+      "green": 0.2572461523577785,
+      "other": 0.7255474175544044,
+      "red": 0.006600796182036539
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0019429872138775992,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06287614396682703,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.35136105572650755,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.4265585341031515,
+      "1": 0.5675740371510051,
+      "2": 0.005867428745843474
+     },
+     "score": 0.579308894642692,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9936997972397837,
+     "probabilities": {
+      "code": 0.9957998648265226,
+      "math": 0.0008429449149621026,
+      "other": 0.0033571902585153085
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.612325717214567,
+     "probabilities": {
+      "blue": 0.009454303909757981,
+      "green": 0.27514015070188635,
+      "other": 0.7092442879109252,
+      "red": 0.006161257477430431
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0020048267380922847,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06251337937970819,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.3482202502615538,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.4286903397034912,
+      "1": 0.5654801668410359,
+      "2": 0.005829493455472935
+     },
+     "score": 0.5771391537519818,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9935801607168284,
+     "probabilities": {
+      "code": 0.9957201071445524,
+      "math": 0.0008379923103978813,
+      "other": 0.00344190054504969
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6131848644069172,
+     "probabilities": {
+      "blue": 0.009914885432043162,
+      "green": 0.2743614657448092,
+      "other": 0.7098886483051879,
+      "red": 0.005835000517959715
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0020736351360831364,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06209717804208673,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.3483450639850084,
@@ -1892,7 +3203,12 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_89": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-turbo": {
@@ -2127,6 +3443,190 @@
      "type": "noul"
     }
    },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.8463900860859651,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.09580183154086176,
+      "1": 0.8975933907239767,
+      "2": 0.006604777735161491
+     },
+     "score": 0.9108029461942997,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.99903284999956,
+     "probabilities": {
+      "code": 0.99935523333304,
+      "math": 0.00020703860601292904,
+      "other": 0.00043772806094709505
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.8973439951001804,
+     "probabilities": {
+      "blue": 0.023439106742394602,
+      "green": 0.04229001198376492,
+      "other": 0.9230079963251353,
+      "red": 0.011262884948705134
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.002491688183887689,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.656679093837738,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.8448543075211716,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.09682027869347119,
+      "1": 0.8965695383474477,
+      "2": 0.006610182959081082
+     },
+     "score": 0.9097899042656098,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9990588234365498,
+     "probabilities": {
+      "code": 0.9993725489577,
+      "math": 0.00020349900440046648,
+      "other": 0.00042395203789953286
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.8973168600821567,
+     "probabilities": {
+      "blue": 0.02214738180198175,
+      "green": 0.044060953207654616,
+      "other": 0.9229876450616176,
+      "red": 0.010804019928746036
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0023565939506876594,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.6486793756484985,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.8415636716433539,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.09896338509850089,
+      "1": 0.8943757810955693,
+      "2": 0.006660833805929859
+     },
+     "score": 0.907697448707429,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9990797310435542,
+     "probabilities": {
+      "code": 0.9993864873623695,
+      "math": 0.00019640134673031473,
+      "other": 0.0004171112909002637
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.8952452346944053,
+     "probabilities": {
+      "blue": 0.02395576643482979,
+      "green": 0.04298730290855849,
+      "other": 0.921433926020804,
+      "red": 0.01162300463580776
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.002426095753329048,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.6523733540662123,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.8441816626118389,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.0972310563726952,
+      "1": 0.8961211084078926,
+      "2": 0.00664783521941219
+     },
+     "score": 0.909416778846717,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9990556237858171,
+     "probabilities": {
+      "code": 0.9993704158572114,
+      "math": 0.0002018868148117111,
+      "other": 0.0004276973279768947
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.8959123220069424,
+     "probabilities": {
+      "blue": 0.023912902461842498,
+      "green": 0.04277425137793444,
+      "other": 0.9219342415052068,
+      "red": 0.0113786046550163
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0022454667333812153,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.6529451608657837,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.844391051216426,
@@ -2185,7 +3685,11 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-ultra": {
@@ -2420,6 +3924,190 @@
      "type": "noul"
     }
    },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.9840223653610479,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.009992105393710472,
+      "1": 0.989348243574032,
+      "2": 0.0006596510322575676
+     },
+     "score": 0.9906675456385471,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9999966935088994,
+     "probabilities": {
+      "code": 0.9999977956725997,
+      "math": 8.450412638828259e-07,
+      "other": 1.359286136429204e-06
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.9784939514512615,
+     "probabilities": {
+      "blue": 0.003240108043466715,
+      "green": 0.011288212558781494,
+      "other": 0.9838704635884461,
+      "red": 0.0016012158093056828
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0036695024519954687,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.8956661553482367,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.9839723261395849,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.010029722635790987,
+      "1": 0.9893148840930566,
+      "2": 0.0006553932711524229
+     },
+     "score": 0.9906256706353614,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9999967435272732,
+     "probabilities": {
+      "code": 0.9999978290181822,
+      "math": 8.480825854239059e-07,
+      "other": 1.3228992323312829e-06
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.9788626810302404,
+     "probabilities": {
+      "blue": 0.002872821696659787,
+      "green": 0.011526227213502965,
+      "other": 0.9841470107726803,
+      "red": 0.0014539403171569354
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.004059950658513347,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.8988235994647562,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.9839476468805656,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.010091738452880852,
+      "1": 0.9892984312537104,
+      "2": 0.0006098302934087795
+     },
+     "score": 0.990518091840528,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9999965265571297,
+     "probabilities": {
+      "code": 0.9999976843714198,
+      "math": 8.968143607503682e-07,
+      "other": 1.418814219459531e-06
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.9786984541227551,
+     "probabilities": {
+      "blue": 0.0030741492328430283,
+      "green": 0.01136599423963931,
+      "other": 0.9840238405920664,
+      "red": 0.0015360159354512969
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0038050779604347613,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.8976863622665405,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.983731978608274,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.010202541176386068,
+      "1": 0.989154652405516,
+      "2": 0.0006428064180979117
+     },
+     "score": 0.9904402652417118,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9999967716033137,
+     "probabilities": {
+      "code": 0.9999978477355425,
+      "math": 8.301522544293657e-07,
+      "other": 1.322112203120085e-06
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.9785224022431738,
+     "probabilities": {
+      "blue": 0.003228294288991176,
+      "green": 0.011427165440212213,
+      "other": 0.9838918016823803,
+      "red": 0.0014527385884162843
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.003959828318234357,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.8972873091697693,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.9847374018440912,
@@ -2524,7 +4212,11 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3.1-nano": {
@@ -2572,6 +4264,236 @@
     },
     "reasoning": {
      "noul": 0.14316395351779324,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_100": {
+    "difficulty": {
+     "confidence": 0.4851444826488286,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6663707022810486,
+      "1": 0.3240215838704553,
+      "2": 0.009607713848496114
+     },
+     "score": 0.34323701156744757,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9818723093038203,
+     "probabilities": {
+      "code": 0.9879148728692136,
+      "math": 0.006530702125895877,
+      "other": 0.005554425004890526
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6464172688826418,
+     "probabilities": {
+      "blue": 0.01937713226413122,
+      "green": 0.2104165487418299,
+      "other": 0.7348129516619814,
+      "red": 0.03539336733205757
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.006766458775451871,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14550967297688613,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_103": {
+    "difficulty": {
+     "confidence": 0.48527780073850113,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6664171256111029,
+      "1": 0.32401761593679496,
+      "2": 0.009565258452102123
+     },
+     "score": 0.3431481328409992,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9819654034359641,
+     "probabilities": {
+      "code": 0.9879769356239761,
+      "math": 0.006663046091293789,
+      "other": 0.005360018284730009
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6501184524373861,
+     "probabilities": {
+      "blue": 0.019445538955454655,
+      "green": 0.20804986822716598,
+      "other": 0.7375888393280395,
+      "red": 0.034915753489339806
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.007211491110724959,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14534401893615723,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_120": {
+    "difficulty": {
+     "confidence": 0.48488157987594604,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6661446690559387,
+      "1": 0.3242983818054199,
+      "2": 0.009556949138641357
+     },
+     "score": 0.34341228008270264,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9815475729568552,
+     "probabilities": {
+      "code": 0.9876983819712369,
+      "math": 0.006816408691220071,
+      "other": 0.005485209337543001
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6512977728471326,
+     "probabilities": {
+      "blue": 0.020418008066821557,
+      "green": 0.20480307211865043,
+      "other": 0.7384733296353495,
+      "red": 0.03630559017917847
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0068477036092771115,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14310178587143976,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.4803930348899279,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.663298963882682,
+      "1": 0.3269974288279215,
+      "2": 0.009703607289396593
+     },
+     "score": 0.3464046434067147,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9817703494736395,
+     "probabilities": {
+      "code": 0.9878468996490931,
+      "math": 0.006850463673145829,
+      "other": 0.005302636677761027
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6516131560007731,
+     "probabilities": {
+      "blue": 0.02049076557159424,
+      "green": 0.20148073136806488,
+      "other": 0.7387098670005798,
+      "red": 0.03931863605976105
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.007338010510291359,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14590995634138845,
+     "type": "noul"
+    }
+   },
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.48107732950712223,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.663931052345334,
+      "1": 0.32618944831408014,
+      "2": 0.009879499340585858
+     },
+     "score": 0.34594844699525185,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9817826625012127,
+     "probabilities": {
+      "code": 0.9878551083341419,
+      "math": 0.006681797370505687,
+      "other": 0.0054630942953523475
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6441041664932078,
+     "probabilities": {
+      "blue": 0.020483035670530184,
+      "green": 0.21063368100909025,
+      "other": 0.7330781248699059,
+      "red": 0.03580515845047369
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.006747923178061661,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14567420725490715,
      "type": "noul"
     }
    },
@@ -2625,6 +4547,11 @@
   "revision": "2235850e24a41221d669e87578e87f845dd3388b",
   "torch": {
    "cpu": "2.14.1+cpu",
+   "cuda:sm_100": "2.10.0+cu128",
+   "cuda:sm_103": "2.14.1+cu130",
+   "cuda:sm_120": "2.10.0+cu128",
+   "cuda:sm_89": "2.10.0+cu128",
+   "cuda:sm_90": "2.10.0+cu128",
    "rocm:gfx942": "2.14.0+rocm10.1.0"
   }
  }

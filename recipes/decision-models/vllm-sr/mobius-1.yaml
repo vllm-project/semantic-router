@@ -10,17 +10,17 @@ meta:
   title: MOBIUS-1 (30B)
   slug: mobius-1
   provider: vLLM Semantic Router
-  description: MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and
-    answers every question from that reading with calibrated probabilities, and its extension packages verify answers,
-    extract values, name relations, find spans and locate things in images and videos on the System One API.
+  description: MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and answers
+    every question from that reading with calibrated probabilities, and its extension packages verify answers, extract values,
+    name relations, find spans and locate things in images and videos on the System One API.
   date_added: '2026-12-23'
-  date_updated: '2026-12-23'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
     cpu: unverified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/mobius-1
   family: mobius
@@ -43,6 +43,23 @@ serving:
     validated_on:
     - mi300x
     - mi325x
+  nvidia:
+    args:
+    - --platform
+    - cuda
+    - --max-num-batched-tokens
+    - '16384'
+    - --max-num-seqs
+    - '64'
+    device: cuda:0
+    replicas: true
+    validated_on:
+    - h100
+    - h200
+    - b200
+    - b300
+    - rtx_pro_6000
+    - gb200
 variants:
   default:
     precision: bf16
@@ -58,3 +75,33 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/cuda-h100-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h100
+- source: src/model-runtime/docs/records/cuda-h200-decision-models-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h200
+- source: src/model-runtime/docs/records/cuda-b200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b200
+- source: src/model-runtime/docs/records/cuda-b300-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b300
+- source: src/model-runtime/docs/records/cuda-rtx-pro-6000-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_pro_6000
+- source: src/model-runtime/docs/records/cuda-gb200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - gb200

@@ -13,13 +13,13 @@ meta:
   description: The 27B Decision 3.0 model, the family's largest, for your own questions about text, images and video. Its
     quantized packages hold it in a third to three fifths of the memory.
   date_added: '2026-10-10'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
     cpu: verified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/d3
   family: decision-3
@@ -48,6 +48,13 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - h100
+    - h200
+    - b200
+    - b300
+    - rtx_pro_6000
+    - gb200
 variants:
   default:
     precision: bf16
@@ -69,3 +76,33 @@ records:
   - amd
   hardware:
   - mi325x
+- source: src/model-runtime/docs/records/cuda-h100-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h100
+- source: src/model-runtime/docs/records/cuda-h200-decision-models-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h200
+- source: src/model-runtime/docs/records/cuda-b200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b200
+- source: src/model-runtime/docs/records/cuda-b300-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b300
+- source: src/model-runtime/docs/records/cuda-rtx-pro-6000-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_pro_6000
+- source: src/model-runtime/docs/records/cuda-gb200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - gb200

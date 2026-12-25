@@ -13,7 +13,7 @@ meta:
   description: The default decision model of the Router's built-in signals. A CPU-friendly encoder with trained adapters for
     every built-in routing question, calibrated thresholds, and spans for PII and hallucination checks.
   date_added: '2026-10-17'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
@@ -49,6 +49,12 @@ serving:
     replicas: true
     validated_on:
     - h200
+    - l40s
+    - h100
+    - b200
+    - b300
+    - rtx_pro_6000
+    - gb200
 variants:
   default:
     precision: fp32
@@ -73,3 +79,33 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/cuda-l40s-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - l40s
+- source: src/model-runtime/docs/records/cuda-h100-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h100
+- source: src/model-runtime/docs/records/cuda-b200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b200
+- source: src/model-runtime/docs/records/cuda-b300-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - b300
+- source: src/model-runtime/docs/records/cuda-rtx-pro-6000-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_pro_6000
+- source: src/model-runtime/docs/records/cuda-gb200-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - gb200

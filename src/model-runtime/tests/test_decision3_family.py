@@ -710,22 +710,31 @@ FLA_KERNELS = {
 
 @pytest.mark.parametrize("model", DECISION3_MODELS, ids=lambda model: model.repo_id)
 def test_every_model_records_goldens_and_kernel_choices(model):
-    expected = {*CPU_REFERENCES, "rocm"}
-    devices = {"rocm:gfx942"}
+    cuda_all = {"cuda:sm_90", "cuda:sm_100", "cuda:sm_103", "cuda:sm_120"}
+    cuda_sm89 = {
+        "vllm-sr/d3-edge",
+        "vllm-sr/d3-lite",
+        "vllm-sr/d3-nano",
+        "vllm-sr/d3.1-nano",
+        "vllm-sr/d3-mini",
+        "vllm-sr/d3-flash",
+    }
+    expected = {*CPU_REFERENCES, "rocm", *cuda_all}
+    devices = {"rocm:gfx942", *cuda_all}
     bf16 = {
         "cpu:x86_64:avx512:bf16_native:amd",
         "cpu:x86_64:avx512:bf16_native:amd:zentorch",
         "cpu:x86_64:avx2:bf16_emulated",
     }
     if model.repo_id == "vllm-sr/d3.1-nano":
-        expected, bf16 = {"cpu", "rocm:gfx942"}, set()
-    elif model.repo_id == "vllm-sr/d3-edge":
-        expected.add("cuda:sm_89")
-        devices.add("cuda:sm_89")
+        expected, bf16 = {"cpu", "rocm:gfx942", *cuda_all}, set()
     elif model.repo_id == "vllm-sr/d3-ultra":
         expected.add("rocm:gfx942")
     elif model.repo_id == "vllm-sr/d3-mini":
         expected.update({"npu", "npu:Ascend950DT"})
+    if model.repo_id in cuda_sm89:
+        expected.add("cuda:sm_89")
+        devices.add("cuda:sm_89")
     assert set(model.golden_answers) == expected
     for answers in model.golden_answers.values():
         assert set(answers) == {
@@ -747,8 +756,11 @@ def test_every_model_records_goldens_and_kernel_choices(model):
         choices = model.kernel_choices[device]
         assert choices["fla"] == "0.5.2"
         assert set(choices["kernels"]) == FLA_KERNELS
-    if "cuda:sm_89" in devices:
-        assert model.kernel_choices["cuda:sm_89"]["triton"] == "3.6.0"
+    for device in ("cuda:sm_89", "cuda:sm_90", "cuda:sm_100", "cuda:sm_120"):
+        if device in devices:
+            assert model.kernel_choices[device]["triton"] == "3.6.0"
+    if "cuda:sm_103" in devices:
+        assert model.kernel_choices["cuda:sm_103"]["triton"] == "3.8.0"
 
 
 def test_cpu_references_are_recorded_with_the_pinned_pytorch():
