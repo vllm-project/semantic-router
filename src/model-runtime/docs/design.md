@@ -1063,6 +1063,25 @@ differ only by rounding ([record](records/state-once.md)). A question costs its
 block and its share of the state, so `usage.input_tokens` counts the state once
 and each question's block.
 
+**A request over the token budget.** The MOBIUS family splits a request of
+more tokens than `max_num_batched_tokens` into forwards within it
+(`LoadedModel.context_split`), and its state is still encoded once: the first
+forward keeps the state's keys and values in every layer (`branch.Context`,
+53 KB a token on MOBIUS-1), and the others branch their blocks from them
+without the state's rows. The engine holds kept states up to a quarter of the
+free device memory and 8 GiB, least recently used first
+(`engines/native/contexts.py`); one that was dropped is encoded again, and a
+forward that runs out of memory drops them all and runs once more. Between
+two forwards of a long request the scheduler runs shorter ones, so a request
+of thousands of questions does not hold the device. On gfx942 a layer's
+attention is one launch over a work list (`models/branch_tiles.py`,
+`accel/triton_branch_attention.py`): each tile of queries reads its state's
+keys in place, where a variable-length kernel needs a copy of them in front of
+every block's own. Requests of up to 128 questions list them in front of the
+state, as the model was trained to read them; longer ones don't, which
+answers better than a list that long
+([record](records/rocm-mobius-1-many-questions.md)).
+
 **Prompt layout and temperature per request.** Two optional
 `decision_config.json` fields, both covered by the identity, change how a
 package reads a request. `prompt_layout` `header-v1` puts a text-only
@@ -1310,10 +1329,12 @@ travel with jobs; a job whose deadline passes before its next batch runs, or
 during its last one, is answered `deadline_exceeded` and its remaining batches
 are skipped. A client that disconnects before its answer cancels its jobs the
 same way: they leave the queue at once and stop counting against admission,
-and the request is counted with status 499 in the metrics. A forward stops at
-its next layer (`EngineModel.stop_points`) once every job in it is cancelled or
-past its deadline, so the next request does not wait for it; a batch run inside
-a pause stops on its own jobs, not the paused forward's. Admission
+and the request is counted with status 499 in the metrics. A client that leaves
+while still sending its body never queues any jobs and is counted as 499 too.
+A forward stops at its next layer (`EngineModel.stop_points`) once every job
+in it is cancelled or past its deadline, so the next request does not wait
+for it; a batch run inside a pause stops on its own jobs, not the paused
+forward's. Admission
 bounds, per model, the jobs not yet answered (queued, planned or running) and
 their tokens, and answers 429 at once, for a whole group or none of it. On
 CPU, workers of different models share the process's intra-op thread pool
