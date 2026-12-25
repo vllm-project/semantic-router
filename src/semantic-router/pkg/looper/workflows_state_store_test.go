@@ -450,14 +450,14 @@ func TestStateStore_RejectsEmptyClaimTokenOnUnclaimedState(t *testing.T) {
 			recipe := config.RecipeName(orig.RecipeName)
 			updated := makeTestState("unclaimed-empty-token")
 			updated.AssistantRaw = []byte("overwritten")
-			if err := s.Replace(ctx, recipe, id, "", updated); err == nil || !strings.Contains(err.Error(), "claim is not held") {
-				t.Fatalf("Replace with empty token: got %v, want claim-not-held error", err)
+			if replaceErr := s.Replace(ctx, recipe, id, "", updated); replaceErr == nil || !strings.Contains(replaceErr.Error(), "claim is not held") {
+				t.Fatalf("Replace with empty token: got %v, want claim-not-held error", replaceErr)
 			}
-			if err := s.Renew(ctx, recipe, id, ""); err == nil || !strings.Contains(err.Error(), "claim is not held") {
-				t.Fatalf("Renew with empty token: got %v, want claim-not-held error", err)
+			if renewErr := s.Renew(ctx, recipe, id, ""); renewErr == nil || !strings.Contains(renewErr.Error(), "claim is not held") {
+				t.Fatalf("Renew with empty token: got %v, want claim-not-held error", renewErr)
 			}
-			if err := s.Release(ctx, recipe, id, ""); err == nil || !strings.Contains(err.Error(), "claim is not held") {
-				t.Fatalf("Release with empty token: got %v, want claim-not-held error", err)
+			if releaseErr := s.Release(ctx, recipe, id, ""); releaseErr == nil || !strings.Contains(releaseErr.Error(), "claim is not held") {
+				t.Fatalf("Release with empty token: got %v, want claim-not-held error", releaseErr)
 			}
 
 			claim, ok, err := s.Claim(ctx, recipe, id)
