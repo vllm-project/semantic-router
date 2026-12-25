@@ -1,12 +1,17 @@
+---
+title: Agent Signal
+description: "agent matches the agent a request belongs to: the main agent or a subagent, the harness that sent it, the type the harness gives the subagent, and the request's class, such as a compaction."
+---
+
 # Agent Signal
 
 ## Overview
 
 `agent` matches the agent a request belongs to: the main agent or a subagent,
 the harness that sent it, the type the harness gives the subagent, and the
-request's class, such as a compaction. It reads the identity headers Claude
-Code, Codex and OpenCode send, with no model inference. Define these rules
-under `recipes[].signals.agent`.
+request's class, such as a compaction. It reads what each supported harness
+sends, its identity headers and the formats of its own calls, with no model
+inference. Define these rules under `recipes[].signals.agent`.
 
 ## Key Advantages
 
@@ -34,7 +39,7 @@ Use `agent` when:
 
 - subagents of different kinds need different models or efforts;
 - a policy applies only to subagents, or only to the main agent;
-- Claude Code, Codex and OpenCode traffic share a recipe but need different
+- traffic from several harnesses shares a recipe but needs different
   routes.
 
 ## Configuration
@@ -55,16 +60,16 @@ recipes:
         - name: any_subagent
           role: subagent
         - name: housekeeping
-          description: Claude Code and OpenCode compactions and side requests such as session titles.
+          description: Compactions and side requests such as session titles, from any harness.
           request_classes: [compaction, auxiliary]
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `role` | `main` or `subagent`. |
-| `harness` | `claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw` or `antigravity`. |
+| `harness` | `claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity`, `pi` or `copilot_cli`. |
 | `types` | Subagent types, any of which matches. The comparison ignores case. A rule with `types` matches subagents only, so `role: main` is refused with it. |
-| `request_classes` | Request classes, any of which matches: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`. Claude Code sends the class, and OpenCode, Codex, OpenClaw and Antigravity calls get one as the table below shows; DeepSeek Harness and Cursor calls carry none, so `harness: deepseek_harness` and `harness: cursor` are refused with it. |
+| `request_classes` | Request classes, any of which matches: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`. Claude Code sends the class, and the calls of the other harnesses the table below lists get one as it shows; Cursor calls carry none, so `harness: cursor` is refused with it. |
 
 A rule matches when every field it sets matches, and must set at least one.
 Rule names are unique within a recipe.
@@ -80,8 +85,13 @@ decides the role.
 | --- | --- | --- | --- | --- |
 | Claude Code | `x-claude-code-session-id` and no agent id | `x-claude-code-agent-id` | `x-claude-code-agent-type`: a built-in agent's name, such as `Explore`, `Plan` or `general-purpose`, or `custom` for every custom agent, `teammate` for an agent team member and `fork` for a fork | `x-claude-code-request-class`: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`, on every request |
 | Codex CLI | `thread-id` equal to `session-id` | `thread-id` not equal to `session-id` | `x-openai-subagent`: `collab_spawn` for a `spawn_agent` child, whatever its role, and `review` for a review child | none sent: its title thread (turn metadata `thread_title`) is `auxiliary`, a call without tools whose last user message opens with its checkpoint prompt, `You are performing a CONTEXT CHECKPOINT COMPACTION.`, is `compaction`, and every other call is `main` or `subagent` |
-| OpenCode | `x-session-id` and no `x-parent-session-id` | `x-parent-session-id`: the session that spawned the subagent, whose own session is in `x-session-id` | none | none sent: a call without tools that opens with OpenCode's built-in title instructions is `auxiliary`, one that opens with its summary instructions is `compaction`, and every other call is `main` or `subagent` |
-| Antigravity | `Conversation ID: <id>` in its system prompt, and no caller | its system prompt's `invoked by a caller agent (name: "…", id: "<id>")`: the conversation that invoked the subagent, whose own conversation is its `Conversation ID` | none | none sent: a call whose last user message opens with its continuation-summary request, `You have been working on the task described above but have not yet completed it. Write a continuation summary`, is `compaction`, and every other call is `main` or `subagent` |
+| OpenCode | `x-session-id` and no `x-parent-session-id` | `x-parent-session-id`: the session that spawned the subagent, whose own session OpenCode 2.x sends in `x-opencode-session-id` (OpenCode 1.x: `x-session-id`) | none | none sent: a call without tools that opens with OpenCode's built-in title instructions is `auxiliary`, a call whose last user message asks for its summary is `compaction`, as was OpenCode 1.x's call without tools that opens with its summary instructions, and every other call is `main` or `subagent` |
+| OpenClaw | its session in `prompt_cache_key`, `openclaw-<hash>`, and no subagent context | the internal context OpenClaw opens a subagent's task with, `[Subagent Context] You are running as a subagent`, which names the subagent's session in `- Your session: <key>.`; the subagent shares its requester's `prompt_cache_key` | none | none sent: a call whose last user message asks for its context checkpoint, `Write the context checkpoint for this session now.`, is `compaction`, as are its memory flush and, before OpenClaw 2026.12.16, its call without tools that opens with its summary instructions; every other call is `main` or `subagent` |
+| Antigravity | `Conversation ID: <id>` in its system prompt, and no caller | its system prompt's `invoked by a caller agent (name: "…", id: "<id>")`: the conversation that invoked the subagent, whose own conversation is its `Conversation ID` | none | none sent: a call without tools that opens with its title instructions, `You are a conversation title generator.`, is `auxiliary`, a call whose last user message opens with its continuation-summary request, `You have been working on the task described above but have not yet completed it. Write a continuation summary`, is `compaction`, and every other call is `main` or `subagent` |
+| DeepSeek Harness | its session in `prompt_cache_key`, with the provider compat `vllm-sr connect deepseek-harness` writes | a session of its own, whose first user message opens with its parent's message, `Agent <parent> sent a message:` | none | none sent: a call without tools that opens with its title instructions, `Create a concise title for an AI coding-assistant session`, is `auxiliary`, a call whose last user message opens with its checkpoint request, `You are performing a CONTEXT CHECKPOINT COMPACTION.`, is `compaction`, and every other call is `main` or `subagent` |
+| Pi | `x-session-id`, with the provider `vllm-sr connect pi` writes | none: Pi runs no subagents | none | none sent: a call without tools that opens with its summary instructions, `You are a context summarization assistant.`, a compaction or the summary of a branch the user leaves, is `compaction`; Pi titles no session, and every other call is `main` |
+| Copilot CLI | `x-client-session-id`, with `User-Agent: copilot-agent-runtime/<version>` | `x-interaction-type: conversation-subagent`: one agent its subagents share | none | `x-interaction-type: conversation-compaction` is `compaction`; every other call is `main` or `subagent` |
+| Cursor CLI | `x-agent-id`, with `User-Agent: Cursor-CLI/<version>` | none: its subagents send the same `x-agent-id` | none | none sent |
 
 Claude Code sends the type and the class only when
 `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` is set in its environment, as
@@ -90,24 +100,38 @@ documents; `vllm-sr connect claude-code` sets it in the `env` block of the
 settings it writes. Without it, a rule with `role` or `harness` still matches,
 and a rule with `types` or `request_classes` does not. The type comes only with
 a subagent's own turns: a subagent's compaction or side request keeps its
-agent id, so its role, and carries its class but no type. These headers were
-checked with Claude Code 2.1.325 and Codex CLI 0.166.0.
+agent id, so its role, and carries its class but no type. CI replays a
+recorded session of each harness to keep this list current.
 
 OpenCode is known by its User-Agent, `opencode/<version>`. A subagent runs in a
 child session of its own, so the Router files its calls under the session that
 spawned it, with the child as the agent, unless the request pins a session in
 `x-vsr-session-id`; its subagents cannot start subagents of their own by
-default, so a run has one level. OpenCode marks no request class, so its two
-side requests are known by the instructions they open with: `You are a title
-generator.` for a session title and `You are an anchored context summarization
-assistant` (OpenCode 1.19: `You are a context summarization agent.`) for a
-summary of the session. A project that replaces those prompts
-sends calls that read as `main`. This was checked with OpenCode 1.18.10.
+default, so a run has one level. OpenCode 2.x runs a subagent in the
+background and sends its calls the parent's session in `x-session-id` too, so
+the child is read from `x-opencode-session-id`. OpenCode marks no request
+class, so its side requests are known by the instructions they carry. A
+session title opens with `You name conversations so the user can find them
+later` (OpenCode 1.x: `You are a title generator.`). OpenCode 2.x compacts in
+the conversation itself, with its tools: its last user message asks for the
+summary, `You MUST summarize the conversation above into a structured
+summary`, again when the answer missed its template (`The previous response
+did not fill in the required summary template.`), or to update the checkpoint
+a compacted conversation starts with (`Update the existing checkpoint in the
+conversation above into one consolidated summary.`). OpenCode 1.x made a call
+of its own that opened with `You are an anchored context summarization
+assistant` (OpenCode 1.19: `You are a context summarization agent.`). A
+project that replaces those prompts sends calls that read as `main`.
 
 DeepSeek Harness is known by its User-Agent, `deepseek-harness/<version>`. It
-names no session, subagent or request class, so `request_classes` cannot go
-with `harness: deepseek_harness`, and its calls take the `main` role only when
-the request pins a session in `x-vsr-session-id`.
+sends no session header. With `compat.promptCacheKeyMode: enabled` on its
+provider, which `vllm-sr connect deepseek-harness` writes, it sends its own
+session id in `prompt_cache_key` on every call, its titles and compactions
+included, and the Router keys its session on it; without it, its calls take
+the `main` role only when the request pins a session in `x-vsr-session-id`. A
+subagent runs in a session of its own, which opens with its parent's message,
+`Agent <parent> sent a message:`, the root agent being `lead`; its parent's
+session is not in the request, so Replay files it as a run of its own.
 
 Antigravity is known by its User-Agent, which starts with `antigravity/`, as
 in `antigravity/cli/1.5.31 (aidev_client; …; auth_method=gateway)`. It sends
@@ -116,25 +140,65 @@ names the conversation, and a subagent's `<subagent_reminder>` block names the
 agent that invoked it. The Router files a subagent's calls under the
 conversation that invoked it, with the subagent's own conversation as the
 agent. A subagent that a subagent invoked is filed under that subagent. Its
-`/compact` summary keeps the conversation and is `compaction`. This was
-checked with agy 1.5.31 in enterprise gateway mode.
+`/compact` summary keeps the conversation and is `compaction`.
 
-OpenClaw marks no request class either: a call without tools whose system
-prompt opens with its summary instructions, `You are a context summarization
-assistant.`, is `compaction`, and every other call is `main` or `subagent`.
+Copilot CLI is known by its User-Agent, which starts with
+`copilot-agent-runtime/`. It sends its session in `x-client-session-id`, and
+`x-interaction-type` names a call's kind: `conversation-subagent` for a call of
+a subagent its `task` tool launched, which is `subagent`, and
+`conversation-compaction` for its summary of the history, which is
+`compaction`; every other call is `main`. Its subagents name no id of their
+own, so they share one agent beside the main agent, and no subagent type. Run
+with `-p` it makes no title call.
+
+OpenClaw marks no request class either. OpenClaw 2026.12.16 compacts in the
+conversation itself, with its tools: its last user message, after the minute
+OpenClaw puts before each message, asks for the session's context checkpoint,
+`Write the context checkpoint for this session now.`, and is `compaction`.
+Earlier versions made a call without tools whose system prompt opens with its
+summary instructions, `You are a context summarization assistant.`, also
+`compaction`. So is its memory flush, the turn it runs before it compacts,
+whose instruction opens with `Pre-compaction memory flush.`. Every other call
+is `main` or `subagent`.
+
+OpenClaw names its session in `prompt_cache_key` when its model entry sets
+`compat.supportsPromptCacheKey: true`, as `vllm-sr connect openclaw` writes:
+`openclaw-<hash>` since 2026.12.16, earlier `<session>:<compaction
+generation>`. Protection keys its session on it. OpenClaw runs a subagent,
+which `sessions_spawn` starts, in a session of its own that shares its
+requester's `prompt_cache_key`, and names it only in the internal context it
+opens the subagent's task with: `[Subagent Context] You are running as a
+subagent` beside `- Your session: <key>.`. The Router reads the subagent's
+session there as its agent, and never from text outside that block.
+
+Pi, the coding agent, is known by its User-Agent, `pi/<version> (<platform>;
+<runtime>; <arch>)`, the detailed identity of the pi-ai library it calls
+through. An application built on pi-ai that keeps the library's default
+identity sends the same agent and reads as Pi; DeepSeek Harness and OpenClaw
+set their own. Pi sends its session in `x-session-id` when its provider turns
+session affinity headers on, as the provider `vllm-sr connect pi` writes does.
+It runs no subagents and titles no session. Its compaction, and the summary of
+a branch the user leaves with `/tree`, are calls without tools whose system
+prompt opens with `You are a context summarization assistant.`, sent with no
+session header; both are `compaction`.
 
 Cursor, with a custom OpenAI base URL, sends its calls from Cursor's servers
 with `User-Agent: Cursor/<version>`; an agent that only contains `Cursor/`,
 such as the browser built into the Cursor desktop app, is not Cursor. OpenClaw
 sends the generic agent of the OpenAI SDK it calls through, so it is known by
-the comment its system prompt opens with, `<!-- openclaw:`. Its compaction
-carries no such comment and is known as a call without tools whose system
-prompt opens with its summary instructions, sent with `User-Agent: OpenAI/JS`
-and a `prompt_cache_key`. Neither sends a session header or names a
-subagent, Cursor names no request class, so `request_classes`
-cannot go with `harness: cursor`, and their calls take the `main` role only
+the comment its system prompt opens with, `<!-- openclaw:`. Before 2026.12.16
+its compaction carried no such comment and was known as a call without tools
+whose system prompt opens with its summary instructions, sent with
+`User-Agent: OpenAI/JS` and a `prompt_cache_key`. Neither sends a session
+header, Cursor names no subagent or request class, so `request_classes`
+cannot go with `harness: cursor`, and its calls take the `main` role only
 when the request pins a session in `x-vsr-session-id`. This was checked
 with OpenClaw 2026.11.5 and with Cursor's recorded calls.
+
+Cursor CLI, run as `cursor-agent-local`, calls the gateway itself with
+`User-Agent: Cursor-CLI/<version>` and names its chat in `x-agent-id`. It is
+also `harness: cursor`, and that chat is its session, so its calls take the
+`main` role; its subagents send the same `x-agent-id` and take it too.
 
 ## Decision Usage
 

@@ -1,0 +1,100 @@
+replicaCount: 1
+image:
+  repository: ghcr.io/vllm-project/semantic-router/vllm-sr
+  tag: latest
+  pullPolicy: Never
+config:
+  version: v0.5
+  listeners: []
+  providers:
+    defaults:
+      model: openai/gpt-oss-20b
+    models:
+      - name: openai/gpt-oss-20b
+        backend_refs:
+          - name: primary-endpoint
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+  entrypoints:
+    - model_names: [vllm-sr/auto]
+      recipe: harnesses
+      default: true
+  recipes:
+    # One decision per harness and kind of call, so the decision a recorded
+    # request gets names what the Router read from it: a housekeeping class,
+    # a subagent, or any other call of the harness.
+    - name: harnesses
+      signals:
+        agent:
+          - {name: claude_code-housekeeping, harness: claude_code, request_classes: [compaction, auxiliary]}
+          - {name: claude_code-subagent, harness: claude_code, role: subagent}
+          - {name: claude_code-call, harness: claude_code}
+          - {name: codex-housekeeping, harness: codex, request_classes: [compaction, auxiliary]}
+          - {name: codex-subagent, harness: codex, role: subagent}
+          - {name: codex-call, harness: codex}
+          - {name: opencode-housekeeping, harness: opencode, request_classes: [compaction, auxiliary]}
+          - {name: opencode-subagent, harness: opencode, role: subagent}
+          - {name: opencode-call, harness: opencode}
+          - {name: openclaw-housekeeping, harness: openclaw, request_classes: [compaction, auxiliary]}
+          - {name: openclaw-subagent, harness: openclaw, role: subagent}
+          - {name: openclaw-call, harness: openclaw}
+          - {name: antigravity-housekeeping, harness: antigravity, request_classes: [compaction, auxiliary]}
+          - {name: antigravity-subagent, harness: antigravity, role: subagent}
+          - {name: antigravity-call, harness: antigravity}
+          - {name: deepseek_harness-housekeeping, harness: deepseek_harness, request_classes: [compaction, auxiliary]}
+          - {name: deepseek_harness-subagent, harness: deepseek_harness, role: subagent}
+          - {name: deepseek_harness-call, harness: deepseek_harness}
+          - {name: pi-housekeeping, harness: pi, request_classes: [compaction, auxiliary]}
+          - {name: pi-subagent, harness: pi, role: subagent}
+          - {name: pi-call, harness: pi}
+          - {name: copilot_cli-housekeeping, harness: copilot_cli, request_classes: [compaction, auxiliary]}
+          - {name: copilot_cli-subagent, harness: copilot_cli, role: subagent}
+          - {name: copilot_cli-call, harness: copilot_cli}
+      decisions:
+        - {name: claude_code-housekeeping, priority: 300, rules: {type: agent, name: claude_code-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: claude_code-subagent, priority: 200, rules: {type: agent, name: claude_code-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: claude_code-call, priority: 100, rules: {type: agent, name: claude_code-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: codex-housekeeping, priority: 300, rules: {type: agent, name: codex-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: codex-subagent, priority: 200, rules: {type: agent, name: codex-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: codex-call, priority: 100, rules: {type: agent, name: codex-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: opencode-housekeeping, priority: 300, rules: {type: agent, name: opencode-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: opencode-subagent, priority: 200, rules: {type: agent, name: opencode-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: opencode-call, priority: 100, rules: {type: agent, name: opencode-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: openclaw-housekeeping, priority: 300, rules: {type: agent, name: openclaw-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: openclaw-subagent, priority: 200, rules: {type: agent, name: openclaw-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: openclaw-call, priority: 100, rules: {type: agent, name: openclaw-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: antigravity-housekeeping, priority: 300, rules: {type: agent, name: antigravity-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: antigravity-subagent, priority: 200, rules: {type: agent, name: antigravity-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: antigravity-call, priority: 100, rules: {type: agent, name: antigravity-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: deepseek_harness-housekeeping, priority: 300, rules: {type: agent, name: deepseek_harness-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: deepseek_harness-subagent, priority: 200, rules: {type: agent, name: deepseek_harness-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: deepseek_harness-call, priority: 100, rules: {type: agent, name: deepseek_harness-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: pi-housekeeping, priority: 300, rules: {type: agent, name: pi-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: pi-subagent, priority: 200, rules: {type: agent, name: pi-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: pi-call, priority: 100, rules: {type: agent, name: pi-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: copilot_cli-housekeeping, priority: 300, rules: {type: agent, name: copilot_cli-housekeeping}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: copilot_cli-subagent, priority: 200, rules: {type: agent, name: copilot_cli-subagent}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: copilot_cli-call, priority: 100, rules: {type: agent, name: copilot_cli-call}, modelRefs: [{model: openai/gpt-oss-20b}]}
+        - {name: other-client, priority: 1, rules: {operator: AND, conditions: []}, modelRefs: [{model: openai/gpt-oss-20b}]}
+  global:
+    # Codex CLI speaks the Responses API, which the Router serves only with it on.
+    services:
+      response_api:
+        enabled: true
+        store_backend: memory
+    router:
+      strategy: priority
+      # Protection reads each harness's own identity (no identity.headers),
+      # per conversation, and holds an instruction's decision through its tool
+      # turns, as AutoMix runs it.
+      learning:
+        enabled: true
+        adaptation: {enabled: false}
+        protection:
+          enabled: true
+          scope: conversation
+          hold_decision_on_tool_turns: true
+resources:
+  limits: {cpu: '2', memory: 4Gi}
+  requests: {cpu: 500m, memory: 1Gi}

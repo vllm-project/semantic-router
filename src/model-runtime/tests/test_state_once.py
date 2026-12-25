@@ -15,6 +15,7 @@ import random
 import shutil
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -25,6 +26,8 @@ from vllm_srun.engines.native import engine
 from vllm_srun.engines.native.models.branch import (
     Branches,
     StaticBranches,
+    _attend,
+    _sdpa_attention,
     branch_attention,
     pack_layout,
     reference_attention,
@@ -266,6 +269,52 @@ def test_the_block_mask_follows_its_definition():
                     assert bool(mask[row, i, j]) is expected, (layout, row, i, j)
 
 
+def test_the_branched_convolution_matches_the_gapped_layout():
+    torch.manual_seed(2)
+    states, blocks, owners = [6, 5], [2, 3, 1], [0, 0, 1]
+    total = sum(states) + sum(blocks)
+    channels, window = 6, 4
+    x = torch.randn(1, total, channels)
+    weight, bias = torch.randn(channels, window), torch.randn(channels)
+
+    def conv(value):
+        return causal_conv1d_ref(value, weight, bias)
+
+    for layout in LAYOUTS:
+        branches = Branches(states, blocks, owners, layout, torch.device("cpu"))
+        gapped = branches.gapped(x, window)
+        want = branches.ungapped(conv(gapped.transpose(1, 2)).transpose(1, 2), window)
+        got = branches.convolved(x, window, conv)
+        assert got.shape == want.shape == (1, total, channels)
+        assert torch.allclose(got, want, atol=1e-6)
+        # Only the blocks' lead rows and rows are gathered: not the states' rows.
+        source, real = branches._block_gaps(window)
+        assert len(source) == len(blocks) * (window - 1) + sum(blocks)
+        assert len(real) == sum(blocks)
+        assert int(source.max()) < total and int(real.max()) < len(source)
+
+
+def test_a_state_shorter_than_the_window_keeps_its_zero_leads():
+    torch.manual_seed(3)
+    states, blocks, owners = [2, 5], [1, 3], [0, 1]
+    total = sum(states) + sum(blocks)
+    channels, window = 4, 4
+    x = torch.randn(1, total, channels)
+    weight, bias = torch.randn(channels, window), torch.randn(channels)
+
+    def conv(value):
+        return causal_conv1d_ref(value, weight, bias)
+
+    for layout in LAYOUTS:
+        branches = Branches(states, blocks, owners, layout, torch.device("cpu"))
+        gapped = branches.gapped(x, window)
+        want = branches.ungapped(conv(gapped.transpose(1, 2)).transpose(1, 2), window)
+        got = branches.convolved(x, window, conv)
+        assert torch.allclose(got, want, atol=1e-6)
+        # The short state's missing history is zeros, so nothing was gathered for it.
+        assert window - 1 not in branches._block_gap_index
+
+
 def test_branched_attention_is_the_masked_softmax():
     torch.manual_seed(0)
     heads, kv_heads, dim = 4, 2, 8
@@ -314,6 +363,86 @@ def test_a_causal_segment_is_aligned_at_the_end_of_its_keys():
         scores = (q[row] @ k[:seen, 0].T) * 0.5
         want = scores.softmax(-1) @ v[:seen, 0]
         assert torch.allclose(out[row], want, atol=1e-6)
+
+
+def test_sdpa_attention_matches_the_reference_on_square_and_block_segments():
+    torch.manual_seed(2)
+    for causal in (False, True):
+        q = torch.randn(14, 4, 16)
+        k = torch.randn(17, 2, 16)
+        v = torch.randn(17, 2, 16)
+        # Two square states (9, 3) and one block (2 queries over 5 keys).
+        cu_q, cu_k = [0, 9, 12, 14], [0, 9, 12, 17]
+        got = _sdpa_attention(q, k, v, cu_q, cu_k, causal=causal, scale=0.25, groups=2)
+        want = reference_attention(
+            q, k, v, cu_q, cu_k, causal=causal, scale=0.25, groups=2
+        )
+        assert torch.allclose(got, want, atol=1e-5)
+
+
+def test_sdpa_attention_aligns_a_causal_block_at_the_end_of_its_keys():
+    torch.manual_seed(1)
+    q = torch.randn(4, 2, 8)
+    k, v = torch.randn(10, 1, 8), torch.randn(10, 1, 8)
+    got = _sdpa_attention(q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2)
+    want = reference_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    assert torch.allclose(got, want, atol=1e-6)
+
+
+def test_attend_dispatches_half_precision_npu_segments_to_sdpa(monkeypatch):
+    from vllm_srun.engines.native.models import branch as branched
+
+    calls = []
+
+    def fake(query, key, value, cu_q, cu_k, *, causal, scale, groups):
+        calls.append((cu_q, cu_k, causal, scale, groups))
+        return "sdpa-out"
+
+    monkeypatch.setattr(branched, "_sdpa_attention", fake)
+    query = SimpleNamespace(
+        device=SimpleNamespace(type="npu"), is_cuda=False, dtype=torch.bfloat16
+    )
+    out = _attend(
+        query,
+        None,
+        None,
+        (None, [0, 4], 4),
+        (None, [0, 6], 6),
+        causal=True,
+        scale=0.5,
+        groups=2,
+    )
+    assert out == "sdpa-out"
+    assert calls == [([0, 4], [0, 6], True, 0.5, 2)]
+
+
+def test_attend_keeps_the_reference_attention_on_cpu(monkeypatch):
+    from vllm_srun.engines.native.models import branch as branched
+
+    calls = []
+
+    def fake(query, key, value, cu_q, cu_k, *, causal, scale, groups):
+        calls.append((cu_q, cu_k))
+        return "reference-out"
+
+    monkeypatch.setattr(branched, "reference_attention", fake)
+    query = SimpleNamespace(
+        device=SimpleNamespace(type="cpu"), is_cuda=False, dtype=torch.bfloat16
+    )
+    out = _attend(
+        query,
+        None,
+        None,
+        (None, [0, 4], 4),
+        (None, [0, 4], 4),
+        causal=True,
+        scale=0.5,
+        groups=1,
+    )
+    assert out == "reference-out"
+    assert calls == [([0, 4], [0, 4])]
 
 
 # ----------------------------------------------------------------------- parity

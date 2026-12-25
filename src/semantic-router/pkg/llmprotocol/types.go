@@ -29,6 +29,10 @@ const (
 	// to /v1/images/generations, and the generated image is decoded back into
 	// the protocol-neutral GeneratedImage output item.
 	OpenAIImagesV1 WireFormat = "openai.images.v1"
+	// OpenAIImageEditsV1 is the OpenAI image-edit multipart dialect
+	// (POST /v1/images/edits) served by diffusion edit backends such as
+	// vLLM-Omni Qwen-Image-Edit.
+	OpenAIImageEditsV1 WireFormat = "openai.image_edits.v1"
 	// OpenAISpeechV1 is the OpenAI Speech API dialect (POST /v1/audio/speech)
 	// served by TTS backends such as vLLM-Omni. It is a sink dialect: the
 	// router reads the input text and forwards the other request fields, and
@@ -48,6 +52,8 @@ func (format WireFormat) APIName() string {
 		return "Anthropic Messages"
 	case OpenAIImagesV1:
 		return "Images"
+	case OpenAIImageEditsV1:
+		return "Image Edits"
 	default:
 		return string(format)
 	}
@@ -250,6 +256,13 @@ type Tool struct {
 	// RawFormat is the wire format Raw is written in. Empty is Anthropic
 	// Messages, whose server tools were the first carried.
 	RawFormat WireFormat `json:",omitempty"`
+	// InputItem is the 1-based index in Request.InputToolItems of the
+	// additional_tools item that declared the tool, 0 for a top-level tool.
+	InputItem int `json:",omitempty"`
+	// Replaced is the top-level definition of the same name that this later
+	// one takes the place of, which a backend that receives the items in place
+	// still receives among the top-level tools.
+	Replaced *Tool `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -364,6 +377,10 @@ type Request struct {
 	// ReasoningSummary asks a Responses provider for a reasoning summary: auto,
 	// concise or detailed. Chat Completions and Messages cannot carry it.
 	ReasoningSummary string
+	// ReasoningContext tells a Responses provider which turns' reasoning the
+	// model reads: auto, current_turn or all_turns. Chat Completions and
+	// Messages cannot carry it.
+	ReasoningContext string
 	// IncludeEncryptedReasoning requests Responses encrypted continuation state.
 	IncludeEncryptedReasoning bool
 	// IncludeWebSearchSources asks a Responses provider for the sources each
@@ -418,6 +435,22 @@ type Request struct {
 	// namespace under that namespace again, to a Responses backend that reads
 	// namespaces. A backend projection sets it; no wire carries it.
 	KeepToolNamespaces bool
+	// InputToolItems are the additional_tools items of a Responses input, as
+	// sent. Their tools are among Tools as well, marked with InputItem, so
+	// every backend and routing signal sees them. A Responses backend that
+	// keeps namespaces receives the items themselves, in place.
+	InputToolItems []InputToolItem
+}
+
+// InputToolItem is a Responses additional_tools input item as sent, and where
+// it stood: after Instructions instruction blocks when no message came before
+// it, else after Messages messages.
+type InputToolItem struct {
+	Raw          json.RawMessage
+	Instructions int
+	Messages     int
+	// Names are the flat names of the tools the item declares.
+	Names []string
 }
 
 type StopReason string
@@ -509,11 +542,24 @@ type Response struct {
 	MatchedStopSequence string
 	Usage               Usage
 	ProviderRequestID   string
+	// Reported is what the reply says about who answered it. The Router keeps
+	// it for its own records; no encoder writes it into a reply.
+	Reported ReportedIdentity
 	// Evidence is bounded, protocol-neutral model evidence for Router
 	// algorithms. It is never usage evidence and codecs do not publish it unless
 	// the target protocol explicitly represents the same semantic field.
 	Evidence ResponseEvidence
 	Error    *ProtocolError
+}
+
+// ReportedIdentity is what a provider's reply says about who answered it: the
+// model the reply names and, from a gateway that passes calls on to other
+// providers, the provider it names, such as OpenRouter's provider. A field the
+// reply leaves out is empty: not reported. A provider a gateway names is its
+// claim, not proof of where the call ran.
+type ReportedIdentity struct {
+	Model    string
+	Provider string
 }
 
 type ResponseEvidence struct {

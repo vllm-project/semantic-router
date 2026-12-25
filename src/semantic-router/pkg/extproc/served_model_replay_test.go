@@ -222,6 +222,8 @@ type servedModelBackend struct {
 	// failedOnce holds the models that already answered a request bearing
 	// failingOnceMarker(model) with their one empty 500.
 	failedOnce map[string]bool
+	// thought is closed when think-long-model may stop thinking and answer.
+	thought chan struct{}
 }
 
 // failingOnceMarker in the last message makes model answer its first such
@@ -247,6 +249,15 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "empty-model":
 		writeEmptyAnthropicAnswer(w, body["stream"] == true)
 		return
+	case "refuse-model", "refuse-late-model":
+		writeAnthropicRefusal(w, body["stream"] == true, model == "refuse-late-model")
+		return
+	case "think-long-model":
+		writeAnthropicLongThinking(w, r, b.thought)
+		return
+	case "wrapped-error-model":
+		writeGatewayWrappedRefusal(w)
+		return
 	case "slow-model", "cut-model":
 		writeStalledAnthropicStream(w, r, model == "cut-model")
 		return
@@ -265,6 +276,12 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "search-gpt", "plain-responses":
 		writeResponsesSearchAnswer(w, r, body, model)
+		return
+	case "image-gpt":
+		writeGatewayImageAnswer(w, body)
+		return
+	case "reason-gpt", "continuity-gpt":
+		writeReasoningSearchAnswer(w, r, body, model)
 		return
 	case "search-claude":
 		writeAnthropicSearchAnswer(w, r, body)

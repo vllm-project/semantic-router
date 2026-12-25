@@ -1,3 +1,8 @@
+---
+title: System Prompt
+description: system_prompt is a route-local plugin for inserting or modifying the system prompt on matched traffic.
+---
+
 # System Prompt
 
 ## Overview

@@ -82,6 +82,11 @@ metadata:
   labels:
     {{- include "semantic-router.labels" . | nindent 4 }}
     service: metrics
+  {{- if .Values.dependencies.observability.prometheus.enabled }}
+  # The bundled Prometheus only discovers Services that opt in with this annotation.
+  annotations:
+    prometheus.io/scrape: "true"
+  {{- end }}
 spec:
   type: {{ .Values.service.type }}
   ports:

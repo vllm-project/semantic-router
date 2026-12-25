@@ -314,6 +314,10 @@ func TestHandleLooperExecutionRecordsFinalModelInReplay(t *testing.T) {
 	appendRoutedResponseHeaders(response, ctx)
 	record, found := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
 	assertFinalLooperReplay(t, response, ctx, record, found)
+	// The answer spans both models' calls, so its record names no upstream.
+	if record.RouteDiagnostics.Upstream != nil {
+		t.Fatalf("a Looper answer named one upstream: %+v", record.RouteDiagnostics.Upstream)
+	}
 }
 
 // Every Looper algorithm prices each call it makes at its model's rates, so
@@ -451,7 +455,10 @@ func TestLooperHopReplayUsesRecipeScopedDuplicateDecision(t *testing.T) {
 	cfg := looperReplayRecipeConfig()
 	// the hop's record names the algorithm that made the call
 	cfg.Recipes[1].Profile.Decisions[0].Algorithm = &config.AlgorithmConfig{Type: config.DecisionAlgorithmEscalate}
-	recorders := initializeReplayRecorders(cfg)
+	recorders, err := initializeReplayRecorders(cfg)
+	if err != nil {
+		t.Fatalf("initializeReplayRecorders() error = %v", err)
+	}
 	router := &OpenAIRouter{
 		Config:             cfg,
 		Cache:              &spyCache{},
