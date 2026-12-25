@@ -13,13 +13,18 @@ onnx-artifact-deps: harness-venv-install ## Install the ONNX artifact test depen
 onnx-artifact-test: onnx-artifact-deps ## Verify external ONNX weight packing with real CPU inference
 	@"$(AGENT_PYTHON)" -m unittest discover -s tools/models/onnx/artifact_tests -p 'test_*.py'
 
+# multimodal/large decodes audio with datasets 2.x (datasets 4 needs torchcodec), so its tests run
+# in their own locked environment. It lives under .agent-harness so a developer's large/.venv is untouched.
 test-training-contracts: harness-venv-install ## Run dependency-light model training contract tests
 	@"$(AGENT_PYTHON)" -m unittest src.training.control_plane.test_contracts
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s tools/models/onnx/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_embeddings/mmbert_32k/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_embeddings/multimodal/small/tests -p 'test_*.py'
-	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_embeddings/multimodal/large/tests -p 'test_*.py'
+	@PATH="$(AGENT_VENV)/bin:$$PATH" UV_PROJECT_ENVIRONMENT="$(CURDIR)/.agent-harness/venvs/multimodal-large" \
+		uv run --locked --project src/training/model_embeddings/multimodal/large \
+		--python "$(AGENT_PYTHON)" --extra cpu --group download \
+		python -m unittest discover -s src/training/model_embeddings/multimodal/large/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_classifier/safety_classifier/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_classifier/user_feedback_classifier/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_classifier/escalation_risk/tests -p 'test_*.py'

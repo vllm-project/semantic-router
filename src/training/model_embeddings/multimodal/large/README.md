@@ -79,6 +79,10 @@ uv run --locked --project src/training/model_embeddings/multimodal/large \
   python -m unittest src.training.model_embeddings.multimodal.large.tests.test_audio_records
 ```
 
+`make test-training-contracts` runs every test in this directory in that locked
+environment, kept at `.agent-harness/venvs/multimodal-large`. CI therefore runs
+the audio test instead of skipping it. The first run downloads the CPU PyTorch wheels.
+
 ## Production command
 
 Set all storage locations explicitly and run from the repository root:
