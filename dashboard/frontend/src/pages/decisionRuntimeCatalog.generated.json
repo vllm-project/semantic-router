@@ -45,7 +45,7 @@
         "text"
       ],
       "spanHeads": [],
-      "summary": "One of the three 0.6B Decision 1.0 encoders (Kai, Lex and Route), on the Vela encoder backbone. It runs well on a CPU."
+      "summary": "One of the three 0.6B Decision 1.0 encoders (Kai, Lex and Route), on the Vela encoder backbone. It runs well"
     },
     {
       "id": "vllm-sr/Decision-1.0-Lex-0.6B",
@@ -66,7 +66,7 @@
         "text"
       ],
       "spanHeads": [],
-      "summary": "One of the three 0.6B Decision 1.0 encoders (Kai, Lex and Route), on the Vela encoder backbone. It runs well on a CPU."
+      "summary": "One of the three 0.6B Decision 1.0 encoders (Kai, Lex and Route), on the Vela encoder backbone. It runs well"
     },
     {
       "id": "vllm-sr/Decision-1.0-Lux-9B",
@@ -129,7 +129,7 @@
         "text"
       ],
       "spanHeads": [],
-      "summary": "One of the three 0.6B Decision 1.0 encoders (Kai, Lex and Route), on the Vela encoder backbone. It runs well on a CPU."
+      "summary": "One of the three 0.6B Decision 1.0 encoders (Kai, Lex and Route), on the Vela encoder backbone. It runs well"
     },
     {
       "id": "vllm-sr/Decision-1.0-Sol-2B",
@@ -192,7 +192,7 @@
         "text"
       ],
       "spanHeads": [],
-      "summary": "The smallest Decision 2.0 model, for fast, simple routing questions: the size to try first in this family. Two questions take about 0.2 s on 16 CPU cores."
+      "summary": "'The smallest Decision 2.0 model, for fast, simple routing questions: the size to try first in this family. Two"
     },
     {
       "id": "vllm-sr/Decision-2.0-Lux-9B",
@@ -301,7 +301,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "The previous default decision model, a ModernBERT encoder for a CPU. It answers set and span questions as well, with calibrated thresholds for the built-in questions."
+      "summary": "The previous default decision model, a ModernBERT encoder for a CPU. It answers set and span questions as well,"
     },
     {
       "id": "vllm-sr/Vela-2.0-0.8B",
@@ -327,7 +327,7 @@
         "router",
         "broad"
       ],
-      "summary": "The smallest Vela 2.0 decoder. On a GPU it is ahead of the Vela 1.0 specialists on most built-in signals; on a CPU a request takes seconds."
+      "summary": "The smallest Vela 2.0 decoder. On a GPU it is ahead of the Vela 1.0 specialists on most built-in signals; on"
     },
     {
       "id": "vllm-sr/Vela-2.0-4B",
@@ -402,7 +402,7 @@
         "video"
       ],
       "spanHeads": [],
-      "summary": "The 27B Decision 3.0 model, the family's largest, for your own questions about text, images and video. Its quantized packages hold it in a third to three fifths of the memory."
+      "summary": "The 27B Decision 3.0 model, the family's largest, for your own questions about text, images and video. Its quantized"
     },
     {
       "id": "vllm-sr/d3-edge",
@@ -425,7 +425,7 @@
         "video"
       ],
       "spanHeads": [],
-      "summary": "The smallest Decision 3.0 model, a pruned d3-lite. It answers your own questions about text, images and video on a small GPU."
+      "summary": "The smallest Decision 3.0 model, a pruned d3-lite. It answers your own questions about text, images and video"
     },
     {
       "id": "vllm-sr/d3-flash",
@@ -471,7 +471,7 @@
         "video"
       ],
       "spanHeads": [],
-      "summary": "A small Decision 3.0 model for questions about text, images and video, and the base that vela3-lite's adapters were trained on."
+      "summary": "A small Decision 3.0 model for questions about text, images and video, and the base that vela3-lite's adapters"
     },
     {
       "id": "vllm-sr/d3-mini",
@@ -540,7 +540,7 @@
         "video"
       ],
       "spanHeads": [],
-      "summary": "A 27B Decision 3.0 model that reads a request's input once and answers every question from that reading, so asking many questions about one input costs little more than asking one. It also locates things in images and videos."
+      "summary": "A 27B Decision 3.0 model that reads a request's input once and answers every question from that reading, so asking"
     },
     {
       "id": "vllm-sr/d3-ultra",
@@ -563,7 +563,7 @@
         "video"
       ],
       "spanHeads": [],
-      "summary": "A 27B Decision 3.0 model that reads a text request's list of questions in front of its state, so every question sees what else is asked. It is also offered as a hosted System One API."
+      "summary": "A 27B Decision 3.0 model that reads a text request's list of questions in front of its state, so every question"
     },
     {
       "id": "vllm-sr/d3.1-nano",
@@ -586,7 +586,7 @@
         "video"
       ],
       "spanHeads": [],
-      "summary": "A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads a request's input once and answers every question from that reading."
+      "summary": "A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads"
     },
     {
       "id": "vllm-sr/mobius-1",
@@ -610,7 +610,7 @@
         "video"
       ],
       "spanHeads": [],
-      "summary": "MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and answers every question from that reading, with calibrated probabilities, and its six extension packages verify answers, extract values, name relations, find spans and locate things in images and videos."
+      "summary": "MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and answers"
     },
     {
       "id": "vllm-sr/vela3-fast",
@@ -633,7 +633,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "The default decision model. A CPU-friendly encoder with trained adapters for every built-in routing question, calibrated thresholds, and spans for PII and hallucination checks."
+      "summary": "The default decision model. A CPU-friendly encoder with trained adapters for every built-in routing question,"
     },
     {
       "id": "vllm-sr/vela3-fast-vision",
@@ -654,7 +654,7 @@
         "image"
       ],
       "spanHeads": [],
-      "summary": "A CPU-friendly encoder that reads images: it answers choice and noul questions about a state and up to three images. It answers no span or score questions, and needs PyTorch 2.12 or newer."
+      "summary": "'A CPU-friendly encoder that reads images: it answers choice and noul questions about a state and up to three"
     },
     {
       "id": "vllm-sr/vela3-flash",
@@ -680,7 +680,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "Vela 3.0 on d3-flash: a 9B decision model with trained adapters for the built-in questions and spans."
+      "summary": "'Vela 3.0 on d3-flash: a 9B decision model with trained adapters for the built-in questions and spans.'"
     },
     {
       "id": "vllm-sr/vela3-lite",
@@ -706,7 +706,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans, and image input, with lower latency on a small GPU."
+      "summary": "'Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans, and image input, with lower latency"
     },
     {
       "id": "vllm-sr/vela3-mini",
@@ -732,7 +732,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "Vela 3.0 on d3-mini: more accuracy than vela3-lite, with the built-in questions still on trained adapters and spans."
+      "summary": "'Vela 3.0 on d3-mini: more accuracy than vela3-lite, with the built-in questions still on trained adapters and"
     },
     {
       "id": "vllm-sr/vela3-turbo",
@@ -758,7 +758,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "Vela 3.0 on d3-turbo, the largest Vela: it answers each request on d3-turbo's state-once path, then asks the router questions again with their adapters on."
+      "summary": "'Vela 3.0 on d3-turbo, the largest Vela: it answers each request on d3-turbo''s state-once path, then asks the"
     },
     {
       "id": "vllm-sr/vela3.1-fast",
@@ -781,7 +781,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "The Vela 3.1 release of vela3-fast: the same router questions and spans with new weights, and described yes/no questions such as \"can wait\" or \"needs immediate action\". Opt-in; it has no calibrated thresholds yet."
+      "summary": "'The Vela 3.1 release of vela3-fast: the same router questions and spans with new weights, and described yes/no"
     },
     {
       "id": "vllm-sr/vela3.1-pico-150m",
@@ -804,7 +804,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "The smallest Vela 3.1 model, a 150M encoder for small CPU hosts, with the same questions and spans as vela3.1-pico-380m. Opt-in; it has no calibrated thresholds yet."
+      "summary": "The smallest Vela 3.1 model, a 150M encoder for small CPU hosts, with the same questions and spans as vela3.1-pico-380m."
     },
     {
       "id": "vllm-sr/vela3.1-pico-380m",
@@ -827,7 +827,7 @@
       "spanHeads": [
         "router"
       ],
-      "summary": "A small Vela 3.1 model: one 380M encoder answers the built-in routing questions and the PII and hallucination spans, a whole call in one pass when it fits 8,192 tokens. Opt-in; it has no calibrated thresholds yet."
+      "summary": "'A small Vela 3.1 model: one 380M encoder answers the built-in routing questions and the PII and hallucination"
     }
   ]
 }
