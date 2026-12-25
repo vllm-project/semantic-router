@@ -58,11 +58,13 @@ def _context_token_count(prompt: str, encoding: TokenEncoding) -> int:
         return 0
     if not isinstance(messages, list):
         return 0
-    return sum(
-        _token_count(message.get("content", ""), encoding)
-        for message in messages
-        if isinstance(message, dict)
-    )
+    contents = [
+        message.get("content", "") for message in messages if isinstance(message, dict)
+    ]
+    # EvalScope's tokenizer raises TypeError here, so no native run accepts this row.
+    if not all(isinstance(content, str) for content in contents):
+        raise ValueError("MRCR messages must contain plain text")
+    return sum(_token_count(content, encoding) for content in contents)
 
 
 def _messages(prompt: str) -> list[dict[str, Any]]:

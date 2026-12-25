@@ -350,7 +350,11 @@ always covers the entire file. Context sizes use the native `o200k_base`
 content-token count; bin assignment adds reference-answer tokens and uses the
 native inclusive edge rules.
 
-The adapter passes native role/content messages through `context.call` and
+As in EvalScope, the context size counts the content of every message object,
+but `context.call` receives only system, user and assistant messages that have
+content. A developer message therefore counts toward the context size without
+being sent. A row with the selected needle count fails preparation if any
+message content is null or not text. The adapter
 grades its final visible text. The registered EvalScope adapter sets
 `prefix_filter` to `None`, so its `lstrip(None)` removes leading whitespace
 before the prefix check, prefix removal and `SequenceMatcher` ratio. Trailing

@@ -425,6 +425,32 @@ def test_smoke_preparation_ignores_malformed_rows_after_the_raw_limit(
     )
 
 
+def test_preparation_counts_native_messages_and_rejects_null_content() -> None:
+    def prepare_prompt(prompt: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        record = _record(source_id="row", prompt=[], answer="answer", n_needles=8)
+        cases, _ = mrcr.prepare_records(
+            records=[{**record, "prompt": json.dumps(prompt)}],
+            profile="quick",
+            limit=None,
+            encoding=FixtureEncoding(),
+            source_sha256="d" * 64,
+            revision="fixture-revision",
+        )
+        return cases
+
+    (case,) = prepare_prompt(
+        [
+            {"role": "developer", "content": "red"},
+            {"role": "assistant"},
+            {"role": "user", "content": "blue"},
+        ]
+    )
+    assert case["messages"] == [{"role": "user", "content": "blue"}]
+    assert case["metadata"]["mrcr"]["raw_input_tok_cnt"] == len("redblue")
+    with pytest.raises(ValueError, match="plain text"):
+        prepare_prompt([{"role": "user", "content": None}])
+
+
 @pytest.mark.parametrize(
     ("token_count", "expected_index"),
     [(4096, 0), (8192, 0), (8193, 1), (16384, 2), (1048576, 7), (1048577, 0)],
