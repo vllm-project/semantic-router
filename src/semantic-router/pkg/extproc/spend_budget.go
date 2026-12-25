@@ -420,6 +420,27 @@ func (s *requestSpend) settle(actual float64, settlement string) {
 	s.updateReport(status)
 }
 
+// reservation is the hold of the request's call in flight, nil without one.
+func (s *requestSpend) reservation() *spendbudget.Hold {
+	if s == nil {
+		return nil
+	}
+	return s.hold
+}
+
+// restore makes hold the request's reservation again, in place of that of a
+// retry that failed: the client gets the answer of the call hold covers.
+func (s *requestSpend) restore(hold *spendbudget.Hold) {
+	if s == nil || hold == nil || s.hold == hold {
+		return
+	}
+	s.hold.Release()
+	hold.Restore()
+	s.hold, s.estimate = hold, hold.Estimate()
+	status, _ := spendbudget.Process().Tightest(s.limits)
+	s.setReport(status, s.estimate)
+}
+
 func (s *requestSpend) setReport(status spendbudget.Status, estimate float64) {
 	s.report = &store.BudgetAccounting{Currency: s.currency, Estimate: spendbudget.Round(estimate)}
 	s.updateReport(status)

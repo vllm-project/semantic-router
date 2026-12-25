@@ -68,6 +68,30 @@ func TestSettleReplacesTheReservationWithTheActualCost(t *testing.T) {
 	}
 }
 
+// A call whose reservation was released and that was answered after all takes
+// it back, also when other calls have taken its room since.
+func TestRestoreTakesAReleasedReservationBack(t *testing.T) {
+	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
+	ledger := testLedger(&now)
+	limits := []Limit{run(1)}
+	hold, _ := ledger.Reserve(limits, 0.8)
+	hold.Release()
+	other, refusal := ledger.Reserve(limits, 0.9)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	hold.Restore()
+	hold.Restore() // a reservation still held is not taken twice
+	if status, _ := ledger.Tightest(limits); status.Reserved != 1.7 || status.Remaining != -0.7 {
+		t.Fatalf("with both calls in flight: %+v", status)
+	}
+	hold.Settle(0.2)
+	other.Release()
+	if status, _ := ledger.Tightest(limits); status.Reserved != 0 || status.Spent != 0.2 {
+		t.Fatalf("after both calls: %+v", status)
+	}
+}
+
 func TestReleaseReturnsTheReservation(t *testing.T) {
 	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
 	ledger := testLedger(&now)

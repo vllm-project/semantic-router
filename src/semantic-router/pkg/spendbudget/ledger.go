@@ -153,7 +153,8 @@ var process = NewLedger()
 // configuration reload changes the limits, not the spend.
 func Process() *Ledger { return process }
 
-// Hold is a reservation; the first Settle or Release ends it.
+// Hold is a reservation; the first Settle or Release ends it, and Restore
+// takes a released one back.
 type Hold struct {
 	ledger   *Ledger
 	limits   []Limit
@@ -173,12 +174,9 @@ func (l *Ledger) Reserve(limits []Limit, estimate float64) (*Hold, *Refusal) {
 	if refusal := l.admit(limits, estimate); refusal != nil {
 		return nil, refusal
 	}
-	for _, limit := range limits {
-		acct := l.account(limit)
-		acct.reserved += estimate
-		acct.holds++
-	}
-	return &Hold{ledger: l, limits: limits, estimate: estimate}, nil
+	hold := &Hold{ledger: l, limits: limits, estimate: estimate}
+	hold.take()
+	return hold, nil
 }
 
 // Check refuses when a budget in limits has nothing left, reserving nothing.
@@ -253,6 +251,27 @@ func (h *Hold) Settle(actual float64) { h.finish(actual) }
 
 // Release returns the reservation: the call cost nothing.
 func (h *Hold) Release() { h.finish(0) }
+
+// Restore takes a released reservation back, whether it fits or not: the call
+// was answered after all, so its cost is spent either way.
+func (h *Hold) Restore() {
+	h.ledger.mu.Lock()
+	defer h.ledger.mu.Unlock()
+	if !h.done {
+		return
+	}
+	h.done = false
+	h.take()
+}
+
+// take counts the reservation in every budget, under the ledger's lock.
+func (h *Hold) take() {
+	for _, limit := range h.limits {
+		acct := h.ledger.account(limit)
+		acct.reserved += h.estimate
+		acct.holds++
+	}
+}
 
 func (h *Hold) finish(actual float64) {
 	if h == nil {

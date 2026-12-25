@@ -371,6 +371,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	origRateLimitCtx := ctx.RateLimitCtx
 	origDiags, origReplyLosses := ctx.ProtocolDiagnostics, ctx.replyLosses
 	origTargetFormat := ctx.TargetFormat
+	origRefusal := ctx.providerRefusal
 	var candidateSucceeded bool
 	defer func() {
 		ctx.TraceContext = origTraceContext
@@ -380,6 +381,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			ctx.responseGroundingRequest = origGroundingRequest
 			ctx.RateLimitCtx = origRateLimitCtx
 			ctx.ProtocolDiagnostics, ctx.replyLosses = origDiags, origReplyLosses
+			ctx.providerRefusal = origRefusal
 		}
 	}()
 	primaryModel := ctx.FallbackRecord.InitialModel
@@ -520,7 +522,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	}
 
 	before := dispatchState{rateLimit: origRateLimitCtx, diagnostics: origDiags}
-	if retried, evalResult := r.retryRefusedCandidate(callCtx, ctx, orch, &candidateResponse, attemptOutcome, commit, before); retried != nil {
+	if retried, evalResult := r.retryRefusedCandidate(callCtx, ctx, orch, &candidateResponse, &attemptOutcome, commit, before); retried != nil {
 		candidateSucceeded = true
 		return retried, evalResult, nil
 	}

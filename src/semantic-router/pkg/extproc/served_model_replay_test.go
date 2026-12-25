@@ -303,7 +303,7 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "refuse-text-chat-model":
-		writeChatStream(w, r, model, chatStreamDelta{delta: `{"refusal":"` + refusalText + `"}`})
+		writeChatRefusalText(w, r, model, raw)
 		return
 	case "refuse-text-responses-model":
 		writeResponsesRefusalText(w, model)
