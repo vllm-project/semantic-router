@@ -5,7 +5,7 @@ sidebar_position: 2
 description: System One 给一个请求带来的成本，以及限定成本的批处理、上限、预算和放置选择。
 is_mtpe: false
 translation:
-  source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
+  source_commit: "fbe9ff5ed2c3ffa030d19fcac2d8d1920b726913"
   source_file: "docs/system-one/deploy/performance.md"
   outdated: false
 ---
