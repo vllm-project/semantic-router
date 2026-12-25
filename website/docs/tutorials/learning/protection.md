@@ -192,7 +192,9 @@ protection:
   agent's. Each class keeps the model its first request got, and a side
   request never sets or moves its agent's model or replaces its cache
   receipt, even when the title request is the session's first call. Route
-  them with the `agent` signal's `request_classes`.
+  them with the `agent` signal's `request_classes`; a
+  [`move: keep`](../decision/retention#move-along-a-ladder) decision serves an
+  auxiliary request on its agent's conversation on the agent's model.
 - **OpenCode** sends its session in `x-session-id` on every request. A
   subagent runs in a child session of its own and also sends the session that
   spawned it in `x-parent-session-id`; OpenCode 2.x sends the child's id in
