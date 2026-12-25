@@ -1348,6 +1348,7 @@ def build(
     include_trial_prefixes=True,
     prior_configs=(),
     acceptance_baselines=None,
+    balance_quality=False,
 ):
     """Project the evidence bundle into one deterministic search tree."""
     loop = _loop()
@@ -1416,6 +1417,7 @@ def build(
         if signal_evidence is not None and parent_scope and scope == parent_scope
         else None
     )
+    quality_goal = {} if balance_quality else None
     if native_delivery:
         result, classes, families = delivery_search.project(
             doc,
@@ -1837,8 +1839,12 @@ def build(
             if interventions and acceptance_baselines:
                 interventions.annotate_quality(
                     classes,
-                    baselines.quality_gaps(ledger, acceptance_baselines, parent),
+                    baselines.quality_gaps(
+                        ledger, acceptance_baselines, parent, goal=quality_goal
+                    ),
                 )
+                if quality_goal:
+                    quality_goal["requests"] = len(parent_scope)
 
     for family in families:
         nodes = sorted(
@@ -1926,6 +1932,7 @@ def build(
                 }
             ),
             "correctness_headroom": _correctness_headroom(parent, studies),
+            **({"quality_goal": quality_goal} if quality_goal else {}),
             "legacy_comparisons": legacy_report,
         },
         "control_map": control_report,

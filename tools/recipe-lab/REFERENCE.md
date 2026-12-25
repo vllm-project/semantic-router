@@ -1535,6 +1535,15 @@ Global qualification alone does not force expansion. Check `local_feedback`,
 `baseline_acceptance` and `parent_search.comparisons` separately. A new policy
 requires a new enrollment.
 
+New portfolios size exploration against the largest remaining quality
+shortfall across comparable baselines, after tolerances. They count a task
+once at its first direction-compatible intervention. Among non-dominated
+options the allocator minimizes the largest of three fractions: the share
+of the shortfall still uncovered, the share of passing tasks disturbed and
+the share of requests newly sent to the strong backend. These are exposure
+estimates. Decisions and receipts still require measured outcomes.
+Earlier enrollments keep their pinned allocator revision.
+
 **Cross-stage history.** A new stage excludes previously measured configurations
 from exploration, including rejected trials. To compare distinct configurations
 with native replay, pass `--replay-bin /path/to/router` to

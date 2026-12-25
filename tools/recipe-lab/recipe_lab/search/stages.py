@@ -142,6 +142,7 @@ def _local(ledger, events, closed, stage, enrollment, summary):
         edit_spaces=[_read_pin(ref) for ref in inputs["spaces"]],
         prior_configs=same_packet,
         acceptance_baselines=enrollment.get("baselines"),
+        balance_quality=enrollment.get("portfolio_revision") == portfolio.REVISION,
     )
     search_tree.require_sufficient_evidence(tree)
     visited = {e["parent"]["config_sha256"] for e in events}
@@ -742,6 +743,8 @@ def transition(ledger, args):
                 edit_spaces=args.edit_space,
                 cards=cards,
                 acceptance_baselines=enrollment.get("baselines"),
+                balance_quality=enrollment.get("portfolio_revision")
+                == portfolio.REVISION,
                 include_trial_prefixes=False,
             )
             search_tree.require_sufficient_evidence(tree)

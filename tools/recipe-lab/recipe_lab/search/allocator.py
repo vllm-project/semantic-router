@@ -582,7 +582,16 @@ def _rank_candidates(scored, classes, *, explore, reversions=None):
         )
 
 
-def _quality_first(scored):
+def _balance(option, goal):
+    """Minimize the largest uncovered fraction or intervention burden."""
+    need = goal["shortfall"]
+    uncovered = max(0, need - option["gap_tasks"]) / need
+    collateral = option["passed_tasks"] / max(1, goal["passed"])
+    added = option["added_strong_calls"] / goal["requests"]
+    return max(uncovered, collateral, added)
+
+
+def _quality_first(scored, goal=None):
     """Prefer a non-dominated repair opportunity during untried exploration."""
     options = []
     for item in scored:
@@ -610,11 +619,15 @@ def _quality_first(scored):
             ("changed_requests", -1),
         ],
     )
+    if goal and goal["shortfall"]:
+        for option in options:
+            option["item"]["quality_balance"] = round(_balance(option, goal), 8)
     # Preserve the PUCT order on equal evidence. Never filter out ordinary
     # exploration, change rewards or override a scheduled confirmation.
     best = min(
         front,
         key=lambda p: (
+            p["item"].get("quality_balance", 0),
             p["passed_tasks"],
             -p["remaining_share"],
             p["added_strong_calls"],
@@ -740,8 +753,9 @@ def select(tree, state, mode, *, reversions=None):
     _rank_candidates(
         scored, classes, explore=current == "EXPLORE", reversions=reversions
     )
+    goal = (tree.get("evidence") or {}).get("quality_goal")
     if current == "EXPLORE":
-        _quality_first(scored)
+        _quality_first(scored, goal)
     opportunity = mode.get("untried_coverage", {})
     if opportunity.get("proposal_mode") and not insufficient:
         # Bind the receipt to the actual independent proposal from the preview.
@@ -794,6 +808,7 @@ def select(tree, state, mode, *, reversions=None):
             else None
         ),
         "candidates": scored,
+        **({"quality_goal": goal} if goal else {}),
         "excluded": excluded,
         "pruning": sorted(pruned.values(), key=lambda item: item["class_id"]),
         "direction_bias": bias,

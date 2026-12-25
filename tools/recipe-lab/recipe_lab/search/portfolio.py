@@ -2,7 +2,7 @@
 
 from recipe_lab.search import objectives, parent_comparison, ranking, stability
 
-REVISION = 2
+REVISION = 3
 
 
 def enabled(enrollment):
@@ -10,7 +10,7 @@ def enabled(enrollment):
 
 
 def adaptive(enrollment):
-    return enrollment.get("portfolio_revision") == REVISION
+    return enrollment.get("portfolio_revision") in (2, REVISION)
 
 
 def measured_frontier(enrollment, closed):

@@ -407,7 +407,28 @@ def development_feedback(
     return result
 
 
-def quality_gaps(ledger, declared, parent):
+def _shortfall(feedback, size):
+    """Maximum net deficit on the same tasks. Overlapping controls get one vote."""
+    if not feedback or any(f.get("paired_cells") != size for f in feedback.values()):
+        return None
+    deficits = {}
+    for result in feedback.values():
+        for rule in result.get("guards", []):
+            name = rule["metric"]
+            if name not in (*objectives.MAXIMIZE, *objectives.PAIRED_LOSSES):
+                continue
+            if rule["passed"] is None:
+                return None
+            scale = abs(rule["reference"]) if rule.get("scale") == "relative" else 1
+            gap = -rule["gain"] - rule["tolerance"] * scale
+            field = objectives.PAIRED_LOSSES.get(name, name)
+            if field == "strict":
+                field = objectives.QUALITY
+            deficits[field] = max(deficits.get(field, 0), math.ceil(gap))
+    return deficits or None
+
+
+def quality_gaps(ledger, declared, parent, *, goal=None):
     """Locate losses behind failed, required development guards on this parent."""
     if not declared:
         return {}
@@ -428,6 +449,15 @@ def quality_gaps(ledger, declared, parent):
         **objectives.PAIRED_LOSSES,
     }
     current = {a["task"]: a for a in attempts}
+    focus = None
+    if goal is not None and (deficits := _shortfall(feedback, len(current))):
+        focus = next((m for m in objectives.MAXIMIZE if deficits.get(m)), None)
+        goal.update(
+            metric=focus,
+            shortfall=deficits.get(focus, 0),
+            passed=sum(r["strict"] is True for r in attempts),
+            tasks=len(current),
+        )
     gaps = {}
     for name, result in feedback.items():
         if result.get("paired_cells") != len(current):
@@ -435,7 +465,9 @@ def quality_gaps(ledger, declared, parent):
         failed = {
             fields[r["metric"]]
             for r in result.get("guards", [])
-            if r["metric"] in fields and r["passed"] is False
+            if r["metric"] in fields
+            and r["passed"] is False
+            and (not focus or fields[r["metric"]] == fields[focus])
         }
         if not failed:
             continue

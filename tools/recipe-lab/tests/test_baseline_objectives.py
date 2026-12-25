@@ -401,3 +401,22 @@ def test_cohort_charges_failed_attempts_and_rejects_ambiguous_evidence():
                 )
             },
         )
+
+
+def test_shortfall_counts_net_tasks_across_multiple_controls():
+    guard = {
+        "metric": "resolved",
+        "reference": 8,
+        "gain": -4,
+        "passed": False,
+        "tolerance": 0.25,
+        "scale": "relative",
+    }
+    feedback = {
+        "control": {"paired_cells": 10, "guards": [guard]},
+        "other": {"paired_cells": 10, "guards": [dict(guard, gain=-3)]},
+    }
+    assert baselines._shortfall(feedback, 10) == {"resolved": 2}
+    assert baselines._shortfall(feedback, 9) is None
+    guard["passed"] = None
+    assert baselines._shortfall(feedback, 10) is None

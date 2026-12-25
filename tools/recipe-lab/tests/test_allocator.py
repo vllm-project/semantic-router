@@ -966,5 +966,34 @@ class AllocatorTest(unittest.TestCase):
         self.assertEqual(first["prior_trust"], "insufficient_samples")
 
 
+def test_coverage_pressure_depends_on_remaining_deficit():
+    candidates = []
+    for name, gaps, passed, added in (
+        ("small", 1, 0, 1),
+        ("middle", 4, 1, 16),
+        ("blanket", 6, 4, 90),
+    ):
+        node = replay_node(name, 0, added)
+        node["quality_opportunity"] = {
+            "gap_tasks": gaps,
+            "passed_tasks": passed,
+            "remaining_share": 0.8,
+        }
+        node["intervention"] = {"cost": {"added_strong_calls": added}}
+        candidates.append(node)
+    tree = replay_tree(candidates)
+    goal = {"shortfall": 6, "passed": 4, "requests": 100}
+    tree.setdefault("evidence", {})["quality_goal"] = goal
+    large = allocator.select(tree, state(), mode("EXPLORE"))
+    assert large["selected"]["class_id"] == "middle"
+    assert len(large["candidates"]) == 3
+    goal["shortfall"] = 1
+    assert (
+        allocator.select(tree, state(), mode("EXPLORE"))["selected"]["class_id"]
+        == "small"
+    )
+    assert allocator.select(tree, state(), mode("STOP"))["selected"] is None
+
+
 if __name__ == "__main__":
     unittest.main()
