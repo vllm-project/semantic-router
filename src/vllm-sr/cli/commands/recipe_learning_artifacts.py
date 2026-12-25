@@ -8,8 +8,12 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
-from cli.commands.recipe_learning_metrics import numeric
-from cli.models import DEFAULT_RECIPE_NAME
+from cli.commands.recipe_learning_metrics import (
+    DecisionScope,
+    ExperienceCounts,
+    escape_path_segment,
+    numeric,
+)
 
 _RECIPE_DECISION_PATH_MIN_PARTS = 2
 _PRIORITY_STEP = 10
@@ -34,7 +38,7 @@ def empty_recipe_patch(mode: str) -> dict[str, Any]:
 def build_recipe_patch_suggestions(findings: list[dict[str, Any]]) -> dict[str, Any]:
     suggestions = []
     for item in findings:
-        decision = item.get("decision", "")
+        decision = escape_path_segment(item.get("decision", ""))
         finding_type = item.get("type")
         if finding_type == "wrong_decision":
             suggestions.append(
@@ -143,6 +147,11 @@ def build_candidate_recipes(
         }
         if recipe is not None:
             candidate["recipe"] = apply_recipe_suggestion(recipe, suggestion)
+            if candidate["recipe"] is None:
+                candidate["note"] = (
+                    "The suggestion does not identify a unique decision in "
+                    "--recipe-file. No candidate YAML was written."
+                )
         else:
             candidate["recipe"] = None
             candidate["note"] = (
@@ -155,45 +164,54 @@ def build_candidate_recipes(
 def apply_recipe_suggestion(
     recipe: dict[str, Any],
     suggestion: dict[str, Any],
-) -> dict[str, Any]:
-    candidate = deepcopy(recipe)
-    path = parse_decision_patch_path(str(suggestion.get("path") or ""))
+) -> dict[str, Any] | None:
+    path = parse_decision_patch_path(suggestion)
     if path is None:
-        return candidate
-    decision = find_recipe_decision(candidate, path.decision)
-    if decision is None:
-        return candidate
-    adaptations = decision.setdefault("adaptations", {})
-    apply_decision_patch(decision, adaptations, path, suggestion)
+        return None
+    candidate = deepcopy(recipe)
+    target = find_recipe_decision(candidate, path.scope)
+    if target is None:
+        return None
+    # deepcopy preserves YAML aliases. Detach the target even if recipes
+    # share a decisions list or an individual decision through an anchor.
+    owner, index = target
+    decisions = owner["decisions"].copy()
+    decisions[index] = deepcopy(decisions[index])
+    owner["decisions"] = decisions
+    apply_decision_patch(decisions[index], path, suggestion)
     return candidate
 
 
 @dataclass(frozen=True)
 class DecisionPatchPath:
-    decision: str
+    scope: DecisionScope
     parts: tuple[str, ...]
 
     def endswith(self, *suffix: str) -> bool:
         return self.parts[-len(suffix) :] == suffix
 
 
-def parse_decision_patch_path(path: str) -> DecisionPatchPath | None:
+def parse_decision_patch_path(suggestion: dict[str, Any]) -> DecisionPatchPath | None:
+    path = str(suggestion.get("path") or "")
     parts = tuple(part for part in path.split("/") if part)
     if len(parts) < _RECIPE_DECISION_PATH_MIN_PARTS or parts[0] != "decisions":
         return None
-    return DecisionPatchPath(decision=parts[1], parts=parts)
+    decision = parts[1].replace("~1", "/").replace("~0", "~")
+    scope = DecisionScope(suggestion.get("recipe", ""), decision)
+    return DecisionPatchPath(scope=scope, parts=parts)
 
 
 def apply_decision_patch(
     decision: dict[str, Any],
-    adaptations: dict[str, Any],
     path: DecisionPatchPath,
     suggestion: dict[str, Any],
 ) -> None:
     action = str(suggestion.get("action") or "")
     if path.endswith("priority"):
         apply_priority_patch(decision, action)
-    elif path.endswith("protection", "stability_weight"):
+        return
+    adaptations = decision.setdefault("adaptations", {})
+    if path.endswith("protection", "stability_weight"):
         apply_protection_stability_weight_patch(adaptations, action)
     elif path.endswith("adaptation", "candidate_set"):
         apply_adaptation_candidate_set_patch(adaptations, action, suggestion)
@@ -253,34 +271,31 @@ def apply_protection_mode_patch(
 
 
 def find_recipe_decision(
-    recipe: dict[str, Any], decision_name: str
-) -> dict[str, Any] | None:
-    decisions = _patched_recipe(recipe).get("decisions")
-    if not isinstance(decisions, list):
-        return None
-    for decision in decisions:
-        if not isinstance(decision, dict):
-            continue
-        if str(decision.get("name") or decision.get("id") or "") == decision_name:
-            return decision
-    return None
-
-
-def _patched_recipe(document: dict[str, Any]) -> dict[str, Any]:
-    """The recipe a patch applies to: the document itself when it is one
-    recipe, else the default recipe of the configuration it is."""
+    document: dict[str, Any], scope: DecisionScope
+) -> tuple[dict[str, Any], int] | None:
+    """Match one decision, respecting the replay recipe when the file names it."""
     recipes = document.get("recipes")
+    required_name = scope.recipe
     if not isinstance(recipes, list):
-        return document
-    named = {
-        recipe.get("name"): recipe for recipe in recipes if isinstance(recipe, dict)
-    }
-    if len(named) == 1:
-        return next(iter(named.values()))
-    for entrypoint in document.get("entrypoints") or []:
-        if isinstance(entrypoint, dict) and entrypoint.get("default"):
-            return named.get(entrypoint.get("recipe"), {})
-    return named.get(DEFAULT_RECIPE_NAME, {})
+        recipes = [document]
+        if "name" not in document:
+            required_name = ""
+    matches = []
+    for recipe in recipes:
+        if not isinstance(recipe, dict):
+            continue
+        if required_name and recipe.get("name") != required_name:
+            continue
+        decisions = recipe.get("decisions")
+        if not isinstance(decisions, list):
+            continue
+        matches.extend(
+            (recipe, index)
+            for index, decision in enumerate(decisions)
+            if isinstance(decision, dict)
+            and str(decision.get("name") or decision.get("id") or "") == scope.decision
+        )
+    return matches[0] if len(matches) == 1 else None
 
 
 def build_recipe_learning_experiments(
@@ -313,16 +328,16 @@ def run_candidate_recipe_experiment(
     for suggestion in suggestions:
         if not isinstance(suggestion, dict):
             continue
-        decision = decision_from_patch_path(str(suggestion.get("path") or ""))
-        if not decision:
+        path = parse_decision_patch_path(suggestion)
+        if path is None:
             limitations.append(
                 f"Suggestion path {suggestion.get('path')!r} is not replay-evaluable."
             )
             continue
-        metrics = candidate_metrics.get("per_decision", {}).get(decision)
+        metrics = candidate_metrics.get("per_decision", {}).get(path.scope.key)
         if not isinstance(metrics, dict):
             limitations.append(
-                f"No replay metrics exist for decision {decision!r}; suggestion kept as a patch only."
+                f"No replay metrics exist for decision {path.scope.key!r}. Suggestion kept as a patch only."
             )
             continue
         if apply_replay_counterfactual(metrics, suggestion):
@@ -505,16 +520,11 @@ def recipe_digest(recipe: Any) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
-def decision_from_patch_path(path: str) -> str:
-    parsed = parse_decision_patch_path(path)
-    return parsed.decision if parsed is not None else ""
-
-
 def build_experience_seed_pack(
-    experience_counts: dict[tuple[str, int, str], dict[str, int]],
+    experience_counts: ExperienceCounts,
 ) -> dict[str, Any]:
     records = []
-    for (decision, tier, model), counts in sorted(experience_counts.items()):
+    for (scope, tier, model), counts in sorted(experience_counts.items()):
         good_fit = counts["good_fit"]
         underpowered = counts["underpowered"]
         fit_total = good_fit + underpowered
@@ -526,7 +536,8 @@ def build_experience_seed_pack(
             seed_weight = fit_total
         records.append(
             {
-                "decision_id": decision,
+                **({"recipe": scope.recipe} if scope.recipe else {}),
+                "decision_id": scope.decision,
                 "decision_tier": tier,
                 "model": model,
                 "quality_seed": round(quality_seed, 4),
@@ -565,4 +576,6 @@ def patch_suggestion(
         suggestion["finding_id"] = finding.get("id")
         suggestion["finding_type"] = finding.get("type")
         suggestion["decision"] = finding.get("decision")
+        if finding.get("recipe"):
+            suggestion["recipe"] = finding["recipe"]
     return suggestion
