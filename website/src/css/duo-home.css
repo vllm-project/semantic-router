@@ -38,7 +38,7 @@ html.duo-home body {
 }
 
 html.duo-home ::selection {
-  background: rgba(217, 68, 31, 0.22);
+  background: rgba(36, 98, 232, 0.22);
   color: var(--ink);
 }
 

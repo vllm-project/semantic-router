@@ -331,6 +331,20 @@ def backend_projection(data):
                 "span_heads": vela3_heads,
             }
         )
+    # The MOBIUS-1 packages answer their family's System One types about what
+    # it reads. Its extension types are asked on the System One API, never by a
+    # rule, and its span package has no router or broad head.
+    mobius_kinds = list(ast.literal_eval(descriptor_question_types("mobius")))
+    for repo, facts in registry_releases().items():
+        if facts["family"] == "mobius":
+            models.append(
+                {
+                    "id": repo,
+                    "family": "mobius",
+                    "question_types": mobius_kinds,
+                    "modalities": descriptor_modalities("mobius"),
+                }
+            )
     return {"models": models}
 
 

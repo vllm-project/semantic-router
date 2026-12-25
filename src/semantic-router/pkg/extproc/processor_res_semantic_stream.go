@@ -32,6 +32,8 @@ import (
 type semanticResponseStreamState struct {
 	responseID string
 	model      string
+	// reported is what the provider's stream said about who answered it.
+	reported llmprotocol.ReportedIdentity
 	// sawContent marks the first model content, including a choice held by
 	// the decoder for ordering. It ignores keepalive and metadata frames.
 	sawContent bool
@@ -476,6 +478,9 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 		if event.Model != "" {
 			state.model = event.Model
 		}
+		if event.Reported != (llmprotocol.ReportedIdentity{}) {
+			state.reported = event.Reported
+		}
 		if state.createdAt.IsZero() {
 			state.createdAt = event.CreatedAt
 		}
@@ -750,7 +755,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 		Generation: 1, ID: state.responseID, CreatedAt: createdAt,
 		Model: state.model, Output: output, StopReason: state.stop,
 		SourceStopReason:    state.sourceStop,
-		MatchedStopSequence: state.stopSeq, Usage: state.usage,
+		MatchedStopSequence: state.stopSeq, Usage: state.usage, Reported: state.reported,
 	}, nil
 }
 
@@ -831,6 +836,10 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		responseModel = state.model
 	}
 	observeUpstreamResponse(ctx, responseModel, usage)
+	if responseErr == nil {
+		// The stream's answer, or the second call's that replaced it.
+		r.recordReplayUpstream(ctx, semanticResponse)
+	}
 	r.reportSemanticStreamingUsage(ctx, completionLatency, usage)
 	if ctx.LooperStreamingActive {
 		if !usage.invalid {
@@ -984,6 +993,8 @@ func attachLooperTraceToReplaySnapshot(ctx *RequestContext, encoded []byte) []by
 		field = "fusion"
 	case config.DecisionAlgorithmWorkflows:
 		field = "flow"
+	case config.DecisionAlgorithmReMoM:
+		field = llmprotocol.RouterExtensionReMoM
 	}
 	return restoreLooperFieldJSON(encoded, traceJSON, field)
 }
@@ -1071,4 +1082,5 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 	r.settleRequestSpend(ctx, &replayUsage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
 	r.observeRouterLearningUsageTelemetry(ctx, completionLatency, usage, replayUsage)
+	r.keepPromptWarm(ctx, usage)
 }

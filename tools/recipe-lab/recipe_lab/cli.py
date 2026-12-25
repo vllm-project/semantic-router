@@ -1280,8 +1280,14 @@ def cmd_propose_rule(args: argparse.Namespace) -> int:
         recipe = select_recipe(base, recipe=args.recipe, public_model=args.public_model)
         if args.list_sites:
             sites = rule_threshold.find_threshold_sites(base, recipe)
+            filter_label = args.label
             if args.signal:
-                sites = [s for s in sites if s.signal == args.signal]
+                filter_signal, filter_label = rule_threshold.parse_signal_label(
+                    args.signal, args.label
+                )
+                sites = [s for s in sites if s.signal == filter_signal]
+            if filter_label is not None:
+                sites = [s for s in sites if s.label == filter_label]
             _print_json(
                 {
                     "recipe": recipe.name,
@@ -1289,6 +1295,7 @@ def cmd_propose_rule(args: argparse.Namespace) -> int:
                         {
                             "decision": s.decision,
                             "signal": s.signal,
+                            **({"label": s.label} if s.label else {}),
                             "op": s.op,
                             "value": s.value,
                             "negated": s.negated,
@@ -1333,6 +1340,7 @@ def cmd_propose_rule(args: argparse.Namespace) -> int:
             args.signal,
             values=values,
             deltas=deltas,
+            label=args.label,
             decisions=decisions,
             allow_partial=args.allow_partial,
             from_value=args.from_value,
@@ -1390,6 +1398,7 @@ def cmd_propose_calibrated(args: argparse.Namespace) -> int:
             args.signal,
             diagnosis_ref=f"diag:{args.diagnosis}@{diagnosis_hash}",
             config_hash=config_hash,
+            label=args.label,
             quantiles=quantiles,
             target_share=args.target_share,
             from_value=args.from_value,
@@ -3589,7 +3598,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rule.add_argument(
         "--signal",
         default=None,
-        help="decision signal name whose rule predicates to move (optional with --list-sites)",
+        help="decision signal name (or signal:label) whose rule predicates to move (optional with --list-sites)",
+    )
+    p_rule.add_argument(
+        "--label",
+        default=None,
+        help="restrict to rule sites matching this label (for labelled choice/set signals)",
     )
     p_rule.add_argument(
         "--from",
@@ -3666,7 +3680,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="base recipe config YAML the diagnosis was made over",
     )
     p_cal.add_argument(
-        "--signal", required=True, help="decision signal name to calibrate"
+        "--signal",
+        required=True,
+        help="decision signal name (or signal:label) to calibrate",
+    )
+    p_cal.add_argument(
+        "--label",
+        default=None,
+        help="restrict calibration to rule sites matching this label (for labelled choice/set signals)",
     )
     p_cal.add_argument(
         "--from",

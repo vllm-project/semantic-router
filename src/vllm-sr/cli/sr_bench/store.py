@@ -45,6 +45,7 @@ def run_summary(run):
             "preview_context",
             "benchmark_weights",
             "adapter_versions",
+            "result_kinds",
             "experiment",
             "plan_sha256",
             "case_sha256",

@@ -120,7 +120,7 @@ func (r *OpenAIRouter) heldToolTurn(
 		return toolTurnHold{}, false
 	}
 	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey))
-	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
+	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1 && !ctx.toolLoopAnswersHarnessTurn()) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
 		snapshot.UserID != extractUserID(ctx) {
 		return toolTurnHold{}, false
 	}

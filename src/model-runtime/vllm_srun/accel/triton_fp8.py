@@ -6,7 +6,8 @@ the FP8 format's largest value. Written with PyTorch operations the scaling
 takes five kernels per call, which costs more than the FP8 matrix product
 saves at the row counts the decision models run; this kernel reads each row
 twice (its maximum, then the scaled values) and writes the FP8 row and its
-scale.
+scale, both equal bit for bit to the PyTorch quantization the released
+remote code of FP8 packages runs (``mobius_quant.quantize_rows``).
 
 Triton's launcher binds and specializes the arguments on every call, about
 17 us of host time on an MI300X, more than the kernel itself takes, and
@@ -28,7 +29,7 @@ _launches: dict[tuple, object] = {}
 
 @triton.jit
 def _quantize_rows(
-    X, Q, S, n_cols, stride_x, stride_q, fmax, BLOCK: tl.constexpr
+    X, Q, S, n_cols, stride_x, stride_q, fmax, inverse_fmax, BLOCK: tl.constexpr
 ):  # fmt: skip
     row = tl.program_id(0).to(tl.int64)  # rows * stride passes 2**31 on long prompts
     x_row = X + row * stride_x
@@ -37,9 +38,11 @@ def _quantize_rows(
         cols = start + tl.arange(0, BLOCK)
         x = tl.load(x_row + cols, mask=cols < n_cols, other=0.0).to(tl.float32)
         peak = tl.maximum(peak, tl.abs(x))
-    scale = tl.maximum(tl.max(peak, axis=0), 1e-12) / fmax
+    # PyTorch's ``peak / fmax`` and ``1.0 / scale``, rounded as it rounds them: a tensor divided by a host scalar is
+    # multiplied by the scalar's FP32 reciprocal, and a reciprocal is rounded to nearest.
+    scale = tl.maximum(tl.max(peak, axis=0), 1e-12) * inverse_fmax
     tl.store(S + row, scale)
-    inverse = 1.0 / scale
+    inverse = tl.math.div_rn(1.0, scale)
     q_row = Q + row * stride_q
     for start in range(0, n_cols, BLOCK):
         cols = start + tl.arange(0, BLOCK)
@@ -58,9 +61,13 @@ def quantize_rows(
     if not rows:
         return q, scale
     block = min(triton.next_power_of_2(cols), BLOCK)
-    args = (x, q, scale, cols, x.stride(0), q.stride(0), torch.finfo(dtype).max)
-    # every argument Triton specializes on: integer values and pointer alignment
-    key = (x.device, x.dtype, dtype, cols, x.stride(0), x.data_ptr() % 16)
+    fmax = torch.finfo(dtype).max
+    inverse_fmax = (torch.tensor(1.0) / torch.tensor(fmax)).item()
+    args = (x, q, scale, cols, x.stride(0), q.stride(0), fmax, inverse_fmax)
+    # every argument Triton specializes on: integer values, pointer alignment and each tensor's
+    # 2**31-byte class (on AMD it reads a smaller tensor with 32-bit buffer offsets)
+    large = tuple(t.numel() * t.element_size() >= 2**31 for t in (x, q, scale))
+    key = (x.device, x.dtype, dtype, cols, x.stride(0), x.data_ptr() % 16, large)
     kernel = _launches.get(key)
     # Triton before 3.4 has no knobs; its launches take the JIT path only
     knobs = getattr(triton, "knobs", None)

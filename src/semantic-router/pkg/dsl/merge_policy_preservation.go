@@ -1,11 +1,28 @@
 package dsl
 
-import "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+// ExpressibleModelFactFields are the providers.models[] fact keys a DSL MODEL
+// block can state. Facts outside this set (display_name, publisher,
+// presentation, distribution, family, revision, released_at,
+// knowledge_cutoff, lifecycle, and any future field the grammar has not
+// learned) are base-only and survive a DSL/Builder replace deploy.
+func ExpressibleModelFactFields() []string {
+	return []string{
+		"param_size",
+		"context_window_size",
+		"max_output_tokens",
+		"description",
+		"capabilities",
+		"loras",
+		"tags",
+		"modalities",
+	}
+}
 
 // mergeModelFacts makes the facts of the base providers.models[] entries the
-// DSL's: an entry's facts are those of the MODEL of its name, none without
-// one; a MODEL no entry names becomes a metadata-only entry. Each entry's
-// transport stays the base's.
+// DSL's for the fields a MODEL block can state: an entry's DSL-owned facts are
+// those of the MODEL of its name, none without one; a MODEL no entry names
+// becomes a metadata-only entry. Each entry's transport and the base-only
+// facts its MODEL cannot state stay the base's.
 func mergeModelFacts(base, replacement map[string]interface{}) {
 	declared := map[string]map[string]interface{}{}
 	var order []string
@@ -34,7 +51,7 @@ func mergeModelFacts(base, replacement map[string]interface{}) {
 		if !ok {
 			continue
 		}
-		for _, field := range config.ModelFactFields() {
+		for _, field := range ExpressibleModelFactFields() {
 			delete(model, field)
 		}
 		name, _ := model["name"].(string)
@@ -57,7 +74,55 @@ func mergeModelFacts(base, replacement map[string]interface{}) {
 // recipe replacement keeps each from the base decision of its recipe and name;
 // the Dashboard deploy keeps the same list.
 func BaseDecisionFields() []string {
-	return []string{"adaptations", "reliability", "fallback", "output_contract", "output_contract_spec", "annotations"}
+	return []string{
+		"adaptations", "reliability", "fallback", "output_contract", "output_contract_spec", "annotations",
+		"hosted_tool_executors", "on_refusal", "session_policy",
+	}
+}
+
+// BaseRecipeFields are the recipe fields the DSL cannot express. A DSL recipe
+// replacement keeps each from the base recipe of its name; the Dashboard
+// deploy keeps the same list.
+func BaseRecipeFields() []string {
+	return []string{"fallback", "hosted_tool_executors", "no_reading", "on_refusal"}
+}
+
+// preserveBaseRecipeField carries a recipe field the DSL cannot express through
+// a DSL recipe replacement. The DSL owns the executable routing surface, but
+// these fields are configured only in the base document.
+func preserveBaseRecipeField(replacement, base interface{}, field string) {
+	compiledRecipes, ok := replacement.([]interface{})
+	if !ok {
+		return
+	}
+	baseRecipes, ok := base.([]interface{})
+	if !ok {
+		return
+	}
+	baseByName := make(map[string]map[string]interface{}, len(baseRecipes))
+	for _, raw := range baseRecipes {
+		recipe, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if name, _ := recipe["name"].(string); name != "" {
+			baseByName[name] = recipe
+		}
+	}
+	for _, raw := range compiledRecipes {
+		recipe, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := recipe["name"].(string)
+		if _, exists := recipe[field]; exists {
+			continue
+		}
+		baseRecipe := baseByName[name]
+		if value, exists := baseRecipe[field]; exists {
+			recipe[field] = value
+		}
+	}
 }
 
 // preserveBaseDecisionField carries YAML-only decision policy through a DSL

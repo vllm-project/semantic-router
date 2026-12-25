@@ -829,12 +829,32 @@ domains:
     checks: [make test-agent-kv-tier-bench]
     verifications: [bench-tools]
 
+  agent-task-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/agent_task_live_benchmark.py
+      - bench/test_agent_task_live_benchmark.py
+      - src/vllm-sr/cli/sr_bench/agent_task*.py
+      - src/vllm-sr/tests/test_sr_bench_agent_task.py
+      - tools/make/tooling.mk
+    checks: [make test-agent-task-bench]
+    verify: [make test-agent-task-bench]
+    verifications: [bench-tools]
+
   coding-agent-live-bench:
     owner: evaluation-quality
     paths:
       - bench/coding_agent_live/**
       - tools/make/tooling.mk
     checks: [make test-coding-agent-live]
+    verifications: [bench-tools]
+
+  agent-run-replay-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/agent_run_replay/**
+      - tools/make/tooling.mk
+    checks: [make test-agent-run-replay-bench]
     verifications: [bench-tools]
 
   paper:
@@ -1295,6 +1315,7 @@ profiles:
     selection: pr
     paths:
       - e2e/testcases/authz*.go
+      - e2e/testcases/testdata/authz_routing_cases.json
       - e2e/profiles/authz-rbac/**
       - e2e/config/config.authz-rbac.yaml
       - src/semantic-router/pkg/classification/authz*.go

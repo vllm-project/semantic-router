@@ -530,6 +530,8 @@ const config: Config = {
         },
       },
     ],
+    // Opens images in blog posts and docs larger on click or tap (themeConfig.zoom).
+    'docusaurus-plugin-image-zoom',
   ],
 
   themeConfig: {
@@ -748,6 +750,12 @@ const config: Config = {
       // navbar button a three-way cycle; the swizzle in
       // `src/theme/Navbar/ColorModeToggle` keeps it at two states.
       respectPrefersColorScheme: true,
+    },
+    zoom: {
+      // An image inside a link keeps the link's click.
+      selector: '.markdown img:not(a img)',
+      background: { light: 'rgba(255, 255, 255, 0.96)', dark: 'rgba(12, 14, 20, 0.96)' },
+      config: { margin: 24, scrollOffset: 40 },
     },
     mermaid: {
       theme: {

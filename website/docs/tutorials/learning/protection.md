@@ -124,7 +124,11 @@ conversation's next turn, from the step the conversation holds. Any other new
 start is a new conversation. Antigravity names its conversation, which a
 compaction keeps: its first request after a compaction starts from the
 `<CONTEXT_SUMMARY>` of the earlier turns alone and keeps the step, and a new
-request beside the summary is the conversation's next turn.
+request beside the summary is the conversation's next turn. Copilot CLI starts
+a compacted conversation from a summary that lists the user's earlier
+messages, then its `<system_reminder>`: when it compacted in the middle of an
+instruction it goes on from them with the tool loop in flight, which keeps the
+step, and after `/compact` the next instruction follows them and is decided.
 The summary and title calls these
 clients make in between, and the memory flush OpenClaw runs before it compacts,
 are side calls (see
@@ -155,8 +159,8 @@ later message the main agent sends it are the subagent's instructions, decided
 as a person's are (see
 [A turn the agent's harness wrote is held too](#hold-the-decision-on-tool-turns)),
 while its tool turns hold its own decision. Claude Code, Codex CLI,
-OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi need no identity
-headers configured for this:
+OpenCode, OpenClaw, Antigravity, DeepSeek Harness, Pi and Copilot CLI need no
+identity headers configured for this:
 
 ```yaml
 protection:
@@ -209,6 +213,12 @@ protection:
   [Session identification](../../api/session-identification#choose-the-identity-you-need)).
 - **Pi** sends its session in `x-session-id` with the provider `vllm-sr
   connect pi` writes, and runs no subagents.
+- **Copilot CLI** sends its session in `x-client-session-id` on every call.
+  Its subagents name no id of their own, so every call with
+  `x-interaction-type: conversation-subagent` is keyed as the one agent they
+  share, beside the main agent. Its compactions
+  (`x-interaction-type: conversation-compaction`) are held under a key of
+  their own class.
 - **Side calls of the harnesses that mark no class**: OpenCode's session title
   and summaries; OpenClaw's context checkpoint, and its memory flush, the turn
   in which it writes the session's memory files before it compacts, whose
@@ -371,8 +381,9 @@ the last user message item.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
 - **A compaction's continuation is held too.** The first request of an
-  OpenCode, OpenClaw, Pi or DeepSeek Harness conversation that a compaction
-  rewrote, when it carries the instruction in flight again or goes on with it,
+  OpenCode, OpenClaw, Pi, DeepSeek Harness or Copilot CLI conversation that a
+  compaction rewrote, when it carries the instruction in flight again or goes
+  on with it,
   and the first request of an Antigravity conversation after its summary,
   keeps the decision and step the conversation was held on, whatever its
   turn, with no routing question, so an escalated instruction keeps its
@@ -410,7 +421,12 @@ the last user message item.
     rounds, action-card and timeline status, schedule notices and the
     checkpoint a compacted conversation starts with;
   - Pi: the summary a compaction or a left branch leaves, and the echo of a
-    shell command the user ran (`` Ran `<command>` `` and its output).
+    shell command the user ran (`` Ran `<command>` `` and its output);
+  - Copilot CLI: its `<system_reminder>`, a `<system_notification>` such as
+    a background agent gone idle, which it follows with a `read_agent` call
+    of its own, so the tool loop that answers it is held as well, and the
+    summary a compacted conversation starts from (`Some of the conversation
+    history has been summarized to free up context.`).
 
   Such a turn keeps the decision and step the conversation was held on,
   whatever its turn, with no routing question, so a subagent's report is

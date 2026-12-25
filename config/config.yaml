@@ -244,6 +244,13 @@ providers:
       prompt_cache:
         automatic: true
         ttl: 5m
+        # While the client runs tools, read the prompt again shortly before
+        # the provider drops it, up to max_reads times after one answer (4 by
+        # default), when at least min_prompt_tokens of it are cached (20000).
+        keep_warm:
+          enabled: true
+          max_reads: 4
+          min_prompt_tokens: 20000
       backend_refs:
         - name: large-primary
           provider: anthropic-compatible

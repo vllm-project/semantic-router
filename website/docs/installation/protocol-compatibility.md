@@ -141,6 +141,11 @@ providers:
 - When a Chat Completions reply names its usage counters `input_tokens` and
   `output_tokens`, as some relays in front of Anthropic models do, the Router
   reads them as `prompt_tokens` and `completion_tokens`.
+- Router Replay records the model a reply names, and the provider OpenRouter
+  names in its `provider` field, in the record's
+  `route_diagnostics.upstream.reported`, beside the backend the Router called.
+  This changes no client's reply. A provider a gateway names is its claim, not
+  proof of where the call ran.
 - Error bodies in a provider's own shape are decoded by the backend's
   `provider`: `cloudflare-workers-ai`, `openrouter`, and `snowflake-cortex`.
 - A Chat reply that carries `fusion`, `flow`, or `reasoning_mom_responses` is

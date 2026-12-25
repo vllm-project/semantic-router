@@ -177,10 +177,10 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 	return responseCacheIdentity(ctx, model).Partition.Key()
 }
 
-// Version guard behavior separately from its configuration. This revision
-// checks coverage of assistant output in every choice as well as tool results
-// used for grounding.
-const responseGuardCacheRevision = "every-choice-output-coverage-v4"
+// Version guard behavior separately from its configuration. Entries from
+// single-note-v4 have correctly placed notes but may treat an answer whose
+// text omits part of a choice as fully scanned.
+const responseGuardCacheRevision = "every-choice-output-coverage-v5"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))
