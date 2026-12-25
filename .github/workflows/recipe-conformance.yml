@@ -110,18 +110,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Cache router signal models
-        uses: actions/cache@v4
-        with:
-          path: models/
-          key: >-
-            ${{ runner.os }}-recipe-models-v1-${{
-              hashFiles('tools/make/models.mk', 'recipes/**/*.yaml')
-            }}
-          restore-keys: |
-            ${{ runner.os }}-recipe-models-v1-
-        continue-on-error: true
-
+      # Do not cache models/: the Router container runs as root and
+      # huggingface_hub writes unreadable */trees/*.json metadata under the
+      # bind-mounted models/ directory, so actions/cache's post-job tar fails
+      # with Permission denied as the runner user (and the cache key tracked
+      # tools/make/models.mk instead of src/model-runtime/vllm_srun/registry/**).
       - name: Install CLI and conformance dependencies
         run: |
           python -m pip install -r tools/agent/requirements.txt

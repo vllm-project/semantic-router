@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import fnmatch
+import posixpath
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -174,6 +176,38 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         self.assertEqual(plan["images"], ["vllm-sr"])
         self.assertEqual(len(plan["verifications"]), 1)
         self.assertIn("envoy", plan["verifications"][0]["services"])
+
+    def test_live_cpu_does_not_cache_unreadable_models_tree(self) -> None:
+        chmod_models = re.compile(r"\bchmod\b[^\n;]*(?:\\\n[^\n;]*)*\bmodels\b")
+        steps = self.workflow.jobs["live-cpu"]["steps"]
+        for step in steps:
+            uses = step.get("uses", "")
+            if uses.startswith("actions/cache"):
+                self.assertFalse(
+                    step.get("continue-on-error", False),
+                    f"cache step {step.get('name')!r} must not mask archive failures",
+                )
+                raw_path = str(step.get("with", {}).get("path", ""))
+                for line in raw_path.splitlines():
+                    entry = line.strip()
+                    if not entry or entry.startswith("!"):
+                        continue
+                    normalized = posixpath.normpath(entry.removeprefix("~/"))
+                    first_segment = normalized.split("/", 1)[0]
+                    self.assertNotEqual(
+                        first_segment,
+                        "models",
+                        f"cache step {step.get('name')!r} must not archive models/ "
+                        "(runtime-generated */trees/*.json files under "
+                        "models/model-runtime/ and models/tokenizers/ are unreadable "
+                        "to the runner user)",
+                    )
+            run = step.get("run", "")
+            self.assertIsNone(
+                chmod_models.search(run),
+                f"step {step.get('name')!r} must not broaden permissions on models/",
+            )
+        self.assertIsNone(chmod_models.search(self.runner))
 
 
 if __name__ == "__main__":
