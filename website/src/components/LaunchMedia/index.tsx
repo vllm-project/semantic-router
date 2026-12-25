@@ -124,7 +124,15 @@ export function LaunchHero({ poster, webm, mp4, alt, width, height }: HeroProps)
   )
 }
 
-type Stat = { value: string, label: string }
+type Stat = {
+  value: string
+  label: string
+  /* A line under the label, ending on the source's link when there is one. */
+  note?: string
+  source?: { text: string, href: string }
+  /* The band's headline number: it spans the row, larger. */
+  headline?: boolean
+}
 type Bar = { label: string, value: number, display: string }
 
 type NumbersProps = {
@@ -133,7 +141,7 @@ type NumbersProps = {
   bars: Bar[]
   ticks: { value: number, label: string }[]
   note: string
-  source: string
+  source?: string
 }
 
 /* The highlights' numbers beside a latency chart drawn from the same figures: the bars share one linear scale, from 0
@@ -163,9 +171,16 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
     <section className={clsx(styles.numbers, WIDE)} aria-label="MOBIUS 1.0 in numbers">
       <dl className={styles.stats}>
         {stats.map(stat => (
-          <div className={styles.stat} key={stat.label}>
+          <div className={clsx(styles.stat, stat.headline && styles.statHeadline)} key={stat.label}>
             <dt>{stat.label}</dt>
             <dd>{stat.value}</dd>
+            {(stat.note || stat.source) && (
+              <dd className={styles.statNote}>
+                {stat.note}
+                {stat.note && stat.source && ' '}
+                {stat.source && <a href={stat.source.href}>{stat.source.text}</a>}
+              </dd>
+            )}
           </div>
         ))}
       </dl>
@@ -196,8 +211,12 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
         </div>
         <p className={styles.chartNote}>
           {note}
-          {' '}
-          <a href={source}>Model card</a>
+          {source && (
+            <>
+              {' '}
+              <a href={source}>Model card</a>
+            </>
+          )}
         </p>
       </div>
     </section>
@@ -609,5 +628,103 @@ export function LinkCards({ items }: { items: Card[] }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+type MatrixRow = { name: string, logo: string, sub: string, ext: boolean[], open: boolean, us?: boolean }
+
+function MatrixLogo({ src }: { src: string }) {
+  return <img className={styles.matrixLogo} src={useBaseUrl(src)} alt="" width={28} height={28} loading="lazy" decoding="async" />
+}
+
+const TICK = <path d="M3.5 8.5l3 3 6-6.5" />
+
+function Mark({ on, label }: { on: boolean, label: string }) {
+  return on
+    ? (
+        <span className={styles.matrixYes}>
+          <svg viewBox="0 0 16 16" aria-hidden="true">{TICK}</svg>
+          <span className={styles.srOnly}>{`${label}: yes`}</span>
+        </span>
+      )
+    : (
+        <span className={styles.matrixNo}>
+          <span className={styles.srOnly}>{`${label}: no`}</span>
+        </span>
+      )
+}
+
+/* Which question types each model answers as a type of its own, and whether its weights are open: one row a model, the
+ * core's three types in one column, then the extensions. */
+export function QuestionMatrix({ rows, extensions, note }: { rows: MatrixRow[], extensions: string[], note: string }) {
+  return (
+    <figure className={clsx(styles.matrix, WIDE)}>
+      <div className={styles.matrixScroll} tabIndex={0} role="region" aria-label="Question types compared">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" rowSpan={2}>Model</th>
+              <th scope="col" className={styles.matrixGroup}>Core</th>
+              <th scope="col" className={styles.matrixGroup} colSpan={extensions.length}>Six extensions</th>
+              <th scope="col" className={styles.matrixGroup}>Open</th>
+            </tr>
+            <tr>
+              <th scope="col">Choice, yes/no, score</th>
+              {extensions.map(name => <th scope="col" key={name}>{name}</th>)}
+              <th scope="col">Weights</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={row.name} className={clsx(row.us && styles.matrixUs)}>
+                <th scope="row">
+                  <MatrixLogo src={row.logo} />
+                  <span className={styles.matrixName}>
+                    <strong>{row.name}</strong>
+                    {row.sub && <span>{row.sub}</span>}
+                  </span>
+                </th>
+                <td><Mark on label="Core" /></td>
+                {row.ext.map((on, index) => <td key={extensions[index]}><Mark on={on} label={extensions[index]} /></td>)}
+                <td><Mark on={row.open} label="Open weights" /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <figcaption>{note}</figcaption>
+    </figure>
+  )
+}
+
+/* Trained on AMD: the logo beside the loop every task ran through, drawn as a ring of steps around the MOBIUS mark. */
+export function TrainedOnAmd({ loop }: { loop: string[] }) {
+  const logo = useBaseUrl('/img/amd-logo.svg')
+  const mark = useBaseUrl('/img/blog/mobius-1/logos/mobius.webp')
+  const step = 360 / loop.length
+  return (
+    <section className={clsx(styles.amd, WIDE)} aria-label="Trained and served on AMD Instinct GPUs">
+      <div className={styles.amdBrand}>
+        <img className={styles.amdLogo} src={logo} alt="AMD" width={160} height={38} decoding="async" />
+        <p>
+          Trained and served on
+          <strong>AMD Instinct™ GPUs</strong>
+        </p>
+      </div>
+      <div className={styles.amdLoop}>
+        <svg className={styles.amdRing} viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="40" />
+        </svg>
+        <img className={styles.amdMark} src={mark} alt="MOBIUS" width={640} height={423} loading="lazy" decoding="async" />
+        <ol aria-label="The autoresearch loop">
+          {loop.map((name, index) => (
+            <li key={name} style={{ '--angle': `${index * step - 90}deg` } as React.CSSProperties}>
+              <span>{String(index + 1).padStart(2, '0')}</span>
+              {name}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
   )
 }
