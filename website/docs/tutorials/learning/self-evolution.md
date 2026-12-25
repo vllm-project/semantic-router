@@ -49,6 +49,8 @@ Supported hard constraints in `IntentSpec`:
 - `constraints.latency.max_p95_ms` (milliseconds, e.g. `1500`)
 - `constraints.reliability.max_error_rate` (default `0.02`)
 
+The latency and error-rate caps are checked against what Router Replay measured for the model that answered: each record's `duration_ms`, and a `response_status` of 500 or more as a failed request, also when the record carries no cost or outcome, as a 5xx has none. The error-rate cap takes the worst rate any tier measured, one that came back inconclusive too. A candidate is promoted only on what a replay, shadow or live tier measured, never on a passing schema check alone.
+
 ## Pluggable Decision Models
 
 The semantic layer depends only on the `DecisionClient` interface (`ask(state, questions) -> answers`) and supports swapping the decision model via `runtime_bindings.decision_backend`:

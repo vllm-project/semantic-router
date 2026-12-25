@@ -40,6 +40,10 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
     if not served:
         return []
     cid, dom, dec = str(rec.get("id")), _domain(rec), _decision(rec)
+    status = int(rec.get("response_status") or 0)
+    # a 5xx served no answer, and the Router prices none (no usage), so it is
+    # a failed item whether or not it carries a cost or an outcome
+    failed = status >= 500
     items: list[dict[str, Any]] = []
     for o in rec.get("outcomes") or []:
         if not isinstance(o, dict) or o.get("target") != "model":
@@ -49,6 +53,8 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         model = str(o.get("target_ref") or served)
         is_served = model == served
+        if is_served and failed:
+            continue
         cost = rec.get("actual_cost") if is_served else None
         if cost is None:
             cost = (o.get("metadata") or {}).get("estimated_cost")
@@ -65,6 +71,26 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
         }
         if is_served:
             item["outcome"] = verdict
+            # what the answering model's record measured
+            if rec.get("duration_ms"):
+                item["latency_ms"] = float(rec["duration_ms"])
+            if status:
+                item["error"] = 0.0
+        items.append(item)
+    if failed:
+        item = {
+            "case_id": cid,
+            "decision": dec or "default",
+            "domain": dom,
+            "model": served,
+            "correct": False,
+            "cost": float(rec.get("actual_cost") or 0.0),
+            "served": True,
+            "outcome": "failed",
+            "error": 1.0,
+        }
+        if rec.get("duration_ms"):
+            item["latency_ms"] = float(rec["duration_ms"])
         items.append(item)
     return items
 

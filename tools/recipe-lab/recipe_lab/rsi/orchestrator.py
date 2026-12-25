@@ -30,10 +30,29 @@ from recipe_lab.rsi.models import (
 )
 from recipe_lab.rsi.monitors import check_canary_monitors
 from recipe_lab.rsi.mutate import apply_sites
-from recipe_lab.rsi.registry import build_registry, collect_candidates, feasible_best
+from recipe_lab.rsi.registry import (
+    build_registry,
+    collect_candidates,
+    feasible_best,
+    measured_pass,
+)
 from recipe_lab.rsi.resolve import resolve_goal
 from recipe_lab.rsi.store import FileLedger, FileVersionStore
 from recipe_lab.rsi.validate import CandidateValidator
+
+
+def _baseline_of(metrics: dict[str, float]) -> dict[str, float]:
+    """The active version's metrics a data tier measured beside the candidate's,
+    on the same draw, or nothing when the tier recorded none."""
+    keys = {
+        "quality": "base_quality",
+        "cost": "base_cost",
+        "p95_ms": "base_p95_ms",
+        "error_rate": "base_error_rate",
+    }
+    if not all(v in metrics for v in keys.values()):
+        return {}
+    return {k: float(metrics[v]) for k, v in keys.items()}
 
 
 @dataclass
@@ -356,15 +375,19 @@ class RSIOrchestrator:
         canary_verdicts = [
             v for v in verdicts if v.candidate_id == picked.id and v.tier == "canary"
         ]
+        # what was measured: the canary's, else the latest data tier's, which a
+        # feasible candidate always has
         canary_metrics = (
             canary_verdicts[-1].metrics
             if canary_verdicts
-            else {"quality": 0.9, "error_rate": 0.01}
+            else measured_pass(verdicts, picked.id).metrics
         )
         measured = getattr(self.evaluator, "baseline_metrics", None)
         baseline_now = (
-            measured(active, goal) if callable(measured) else {}
-        ) or self.baseline_metrics
+            (measured(active, goal) if callable(measured) and canary_verdicts else {})
+            or _baseline_of(canary_metrics)
+            or self.baseline_metrics
+        )
         lat_cfg = (goal.constraints or {}).get("latency") or {}
         trips = check_canary_monitors(
             baseline_now,
@@ -452,6 +475,20 @@ class RSIOrchestrator:
             verdicts = self.evaluator.evaluate(
                 cand, ["validate", "replay"], active, goal
             )
+            for v in verdicts:
+                self.ledger.append("verdict", v.to_dict())
+            # approval promotes what passes again on the current version
+            if feasible_best([cand], verdicts, goal) is None:
+                self.ledger.append(
+                    "promotion.rejected",
+                    {"candidate_id": cand.id, "reason": "not feasible again"},
+                )
+                return IterationResult(
+                    status="rejected",
+                    candidates=[cand],
+                    verdicts=verdicts,
+                    detail="the candidate is not feasible on validate and replay now",
+                )
             new_ver = self._materialize_version(
                 cand, active, goal, verdicts, mode="full"
             )
