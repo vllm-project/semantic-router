@@ -44,25 +44,25 @@ The [weights](https://huggingface.co/collections/vllm-sr/mobius-10) are open und
 <LaunchNumbers
   stats={[
     { value: '95.14%', label: 'First of 62 on Decision Bench', note: '1,019 of 1,071 on bench-v4', headline: true },
-    { value: '333 ms', label: 'Eight questions, one read' },
-    { value: '1.5 s', label: '128 questions, one read' },
-    { value: '9', label: 'Question types' },
+    { value: '4,096', label: 'Questions in one read' },
+    { value: '542 ms', label: '128 questions, one read' },
+    { value: '2.7 s', label: '1,024 questions, one read' },
     { value: '0.03', label: 'Expected calibration error' },
   ]}
-  chartTitle="Median latency per request · BF16 at launch"
+  chartTitle="Median latency per request"
   bars={[
-    { label: 'One question', value: 299, display: '299 ms' },
-    { label: 'Eight questions', value: 333, display: '333 ms' },
-    { label: '128 questions', value: 1500, display: '1.5 s' },
+    { label: 'One question', value: 107, display: '107 ms' },
+    { label: 'Eight questions', value: 132, display: '132 ms' },
+    { label: '128 questions', value: 542, display: '542 ms' },
+    { label: '1,024 questions', value: 2700, display: '2.7 s' },
   ]}
   ticks={[
     { value: 0, label: '0' },
-    { value: 500, label: '0.5 s' },
     { value: 1000, label: '1 s' },
-    { value: 1500, label: '1.5 s' },
+    { value: 2000, label: '2 s' },
+    { value: 3000, label: '3 s' },
   ]}
-  note="A 2,000-token text, BF16 on one AMD Instinct MI325X."
-  source="https://huggingface.co/vllm-sr/mobius-1"
+  note="A 2,000-token text, FP8 on one AMD Instinct MI325X."
 />
 
 ## Highlights
@@ -118,17 +118,18 @@ MOBIUS is the only model here that answers **all six extension types** (extract,
 
 ## What it can do
 
-Nine question types, in six cards from the model card. Click a card to open it larger.
+Nine question types, each in one picture. Click a picture to open it larger.
 
 <Gallery
   label="What it can do"
   items={[
-    { src: '/img/blog/mobius-1/card-decisions-light.jpg', width: 1920, height: 1200, title: 'Decide.', text: 'Choices, yes/no and scores, all answered together.', alt: 'Decisions: choice, yes/no and score questions answered together, each with its probability.' },
-    { src: '/img/blog/mobius-1/card-extract-light.jpg', width: 1920, height: 1200, title: 'Extract.', text: "A field's value, normalized, with where it was found.", alt: "Extract: a field's value, normalized, with where it was found." },
-    { src: '/img/blog/mobius-1/card-span-light.jpg', width: 1920, height: 1200, title: 'Span.', text: 'Every mention of the labels you name.', alt: 'Span: every mention of the labels you name, marked in the text.' },
-    { src: '/img/blog/mobius-1/card-verify-light.jpg', width: 1920, height: 1200, title: 'Verify.', text: 'An answer checked against its source.', alt: 'Verify: an answer checked against its source, with the unsupported words marked.' },
-    { src: '/img/blog/mobius-1/card-relation-light.jpg', width: 1920, height: 1200, title: 'Relation.', text: 'How two entities relate, one of 96 types.', alt: 'Relation: the relation between two entities, one of 96 types.' },
-    { src: '/img/blog/mobius-1/card-box-track-light.jpg', width: 1920, height: 1200, title: 'Box and track.', text: 'The thing you describe, in a picture or through a video.', alt: 'Box and track: the thing you describe, boxed in an image and followed through a video.' },
+    { src: '/img/blog/mobius-1/what-decide.jpg', width: 1920, height: 1080, title: 'Decide.', text: 'Choices, yes/no and scores, all answered together.', alt: 'Decide: three climbers below a steep snow face, with a yes/no, a choice and a score answered together, each with its probability.' },
+    { src: '/img/blog/mobius-1/what-extract.jpg', width: 1920, height: 1080, title: 'Extract.', text: "A field's value, normalized, with where it was found.", alt: 'Extract: an invoice, with its total due, 42.50, and its due date, 2026-12-31, read from the page.' },
+    { src: '/img/blog/mobius-1/what-span.jpg', width: 1920, height: 1080, title: 'Span.', text: 'Every mention of the labels you name.', alt: 'Span: an order over a container port at night, with the product, place, date and order number marked in the text.' },
+    { src: '/img/blog/mobius-1/what-verify.jpg', width: 1920, height: 1080, title: 'Verify.', text: 'An answer checked against its source.', alt: 'Verify: an answer about Apollo 11 checked against its source, not supported, with the words all three marked.' },
+    { src: '/img/blog/mobius-1/what-relation.jpg', width: 1920, height: 1080, title: 'Relation.', text: 'How two entities relate, one of 96 types.', alt: 'Relation: how Aurora X2 relates to Northwind Audio, manufacturer, one of 96 relation types.' },
+    { src: '/img/blog/mobius-1/what-box.jpg', width: 1920, height: 1080, title: 'Box.', text: 'The thing you describe, boxed in a picture.', alt: 'Box: a rocket engine on a test stand, with the engine bell and the shock diamonds each boxed with its own confidence.' },
+    { src: '/img/blog/mobius-1/what-track.jpg', width: 1920, height: 1080, title: 'Track.', text: 'The thing you describe, followed through a video.', alt: 'Track: a car on a winding mountain road at dusk, followed through a video with a box at every moment.' },
   ]}
 />
 
@@ -141,8 +142,25 @@ Nine question types, in six cards from the model card. Click a card to open it l
     { title: 'One read, many questions', src: '/img/blog/mobius-1/architecture-one-read-light.jpg', width: 1920, height: 1200, alt: "One read, many questions: input tokens read each other in both directions; each question block reads the whole input and itself, never another block; a block's last token is its readout position", text: 'Each question block reads the whole input and itself, never another block. So one read answers every core question, and a core question adds a few tokens, not another pass.' },
     { title: 'Extensions on a frozen core', src: '/img/blog/mobius-1/architecture-extensions-light.jpg', width: 1920, height: 1120, alt: "Extensions on a frozen core: every row gets the frozen W x, and the extension's own question rows add B A x. Span and extract, which each replay the whole input in a pass of their own, add B A x on the input rows too; the other four leave the input rows frozen", text: "The extensions are branches on the frozen core, each with its own adapter and heads. An adapter acts on its extension's question rows, and span's and extract's on the input's rows too. Their questions are read in a second pass, after the core's, so the core's answers stay exactly the same." },
     { title: 'Pointer and box heads', src: '/img/blog/mobius-1/architecture-heads-light.jpg', width: 1920, height: 1120, alt: 'Pointer and box heads, schematic: the pointer head scores each input feature against the adapted question to find values and spans, the frozen features for verify and their own adapted features for span and extract; the box head reads each of four edges over 128 ordinal bins', text: 'Extract, span and verify point into the input: a pointer head scores the input features against the adapted question. A box is four edge markers, each read as 128 ordinal bins, and a track is a box per moment of the video.' },
+    { title: 'Fugue Attention', src: '/img/blog/mobius-1/architecture-fugue-light.jpg', width: 1920, height: 1240, alt: "Fugue Attention: before, a copy of the input's keys sat in front of every question. Now the input's keys and values are kept in one run, the question blocks follow it, and each tile of up to 128 queries names the same run of input keys and its own, so one launch of attention per layer reads the input in place", text: "A fugue states a subject once and every voice enters on it. Here the input is encoded once and its keys and values are kept. Each question is a short block after it, and a work list tells every tile of queries where to read: the same run of input keys, in place, and its own. One launch of attention per layer runs every tile, so no key is copied per question and one request holds up to 4,096 questions." },
   ]}
 />
+
+### The Fugue Attention algorithm
+
+```text
+for each request (one input, N questions):
+  tokenize the input once, and each question alone
+  encode the input in one forward; keep its keys and values
+  for each forward, within the token budget:
+    pack the next question blocks, each branching from the kept input
+    list the tiles: up to 128 queries, the input's key run, their own
+    for each layer, in one launch:
+      each tile reads the input's keys in place, 32 at a time, then its own
+  read each question at its readout position
+```
+
+Each question block reads the input and itself, never another block. Planning a 1,024-question ask took 8.9 s on the CPU before the input was tokenized once; it now takes 0.03 s (one AMD Instinct MI300X, BF16).
 
 ## See it in action
 
