@@ -89,9 +89,13 @@ func (r *OpenAIRouter) recallParallel(traceCtx context.Context, ctx *RequestCont
 	fallbackChan := make(chan parallelRAGResult, 1)
 	childCtx, cancel := context.WithCancel(traceCtx)
 	defer cancel()
-	lookup := func(results chan<- parallelRAGResult, child *config.ContextSource, label string) {
-		// Each lookup gets its own RequestContext: backends write latency onto that copy.
-		private := *ctx
+	// Snapshot *ctx synchronously before spawning goroutines so a late child
+	// never reads *ctx concurrently with the caller writing RAGRetrievalLatency.
+	var snapshot RequestContext
+	if ctx != nil {
+		snapshot = *ctx
+	}
+	lookup := func(results chan<- parallelRAGResult, private RequestContext, child *config.ContextSource, label string) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				results <- parallelRAGResult{err: fmt.Errorf("panic in %s backend: %v", label, recovered)}
@@ -105,15 +109,17 @@ func (r *OpenAIRouter) recallParallel(traceCtx context.Context, ctx *RequestCont
 			return r.recallDocuments(childCtx, &private, child, query, recall)
 		})
 	}
-	go lookup(primaryChan, hybridChild(source, hybridConfig.Primary, hybridConfig.PrimaryConfig), "primary")
+	go lookup(primaryChan, snapshot, hybridChild(source, hybridConfig.Primary, hybridConfig.PrimaryConfig), "primary")
 	if hybridConfig.Fallback != "" {
-		go lookup(fallbackChan, hybridChild(source, hybridConfig.Fallback, hybridConfig.FallbackConfig), "fallback")
+		go lookup(fallbackChan, snapshot, hybridChild(source, hybridConfig.Fallback, hybridConfig.FallbackConfig), "fallback")
 	}
 	chosen, err := selectParallelRAG(primaryChan, hybridConfig.Fallback != "", fallbackChan)
 	if err != nil {
 		return nil, err
 	}
-	ctx.RAGRetrievalLatency = chosen.latency
+	if ctx != nil {
+		ctx.RAGRetrievalLatency = chosen.latency
+	}
 	return chosen.documents, nil
 }
 
