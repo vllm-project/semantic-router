@@ -160,9 +160,9 @@ class DtypePolicy:
     approximate kernels on GPUs and NPUs, ``approximate_cpu_kernels`` to the
     CPU accelerator's (``EngineOptions.exact_kernels_only`` off), each on the
     strength of a record on that device class: a GPU record says nothing about
-    a CPU kernel, and the reverse. ``approximate_cpu_kernels`` is True for every
-    slot, or the names of the slots (``linear``, ``sdpa``) the family's record
-    covers, so a kernel added to another slot later does not change its answers.
+    a CPU kernel, and the reverse. Each is True for every slot, or the names of
+    the slots (``linear``, ``sdpa``) the family's record covers, so a kernel
+    added to another slot later does not change its answers.
     ``approximate_accelerators`` scopes ``approximate_kernels`` to the named
     accelerators (None: every GPU and NPU accelerator the spec runs on); a bare
     accelerator name covers every device of that accelerator, and an
@@ -187,7 +187,7 @@ class DtypePolicy:
     cpu_weights: str | None = None
     reduced_gpu: str | None = None
     reduced_cpu: str | None = None
-    approximate_kernels: bool = False
+    approximate_kernels: bool | frozenset[str] = False
     approximate_cpu_kernels: bool | frozenset[str] = False
     cpu_bf16_references: frozenset[str] = frozenset()
     approximate_accelerators: frozenset[str] | None = None
@@ -650,6 +650,10 @@ class BranchBatch:
     forks: list[tuple[str, int] | None] | None = None
     # Per state, positions in it whose final hidden states ``branch_reads`` returns too; None: none.
     state_reads: list[tuple[int, ...] | None] | None = None
+    # Per state, a key that names everything its encoding depends on: an engine that ``keeps_contexts`` keeps the
+    # encoded state under it, and a later batch naming it branches its blocks without encoding it again. None:
+    # not kept.
+    keys: list[Hashable | None] | None = None
 
 
 @dataclass
@@ -683,6 +687,11 @@ class EngineModel(ABC):
     invariant_gaps: tuple[str, ...] = ()
     # The LM head ``generate`` reads, when the spec names one. A tied head is the input embedding.
     lm_head: torch.Tensor | None = None
+
+    @property
+    def keeps_contexts(self) -> bool:
+        """Whether a branched batch's states may be kept for later batches (``BranchBatch.keys``)."""
+        return False
 
     @property
     def replays_graphs(self) -> bool:
@@ -1225,6 +1234,20 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
         """
         return None
 
+    def context_split(
+        self, items: list[ItemT], token_budget: int
+    ) -> list[tuple[list[int], int]] | None:
+        """How a shared-context request over ``token_budget`` runs in several forwards, or None to keep it whole.
+
+        Each forward is its item indices and the tokens it holds, in the order
+        they should run. For a model that keeps an encoded context between
+        forwards (``EngineModel.keeps_contexts``), so that splitting a request
+        costs nothing: only the forward that encodes a context counts its
+        tokens (an item's ``cost`` spreads them over the request instead), and
+        other requests run in between.
+        """
+        return None
+
     def packing_key(self, item: ItemT) -> Hashable | None:
         """What lets this row share a batch when the batch outgrows the budget.
 
@@ -1352,7 +1375,8 @@ class Batch:
     ``lane`` is the ``LoadedModel.lane`` of its items when it merges requests.
     ``sub`` holds the batches of a turn that merges several lanes (``parts`` is
     then their union): each runs as its own forward and its rows are answered
-    as soon as it ran.
+    as soon as it ran. ``tokens`` is what one forward of a split request holds
+    (``LoadedModel.context_split``); None counts its items' costs.
     """
 
     parts: list[tuple[Job, list[int]]]
@@ -1360,6 +1384,7 @@ class Batch:
     exact: bool = True
     lane: str = "text"
     sub: tuple[Batch, ...] = ()
+    tokens: int | None = None
 
     def items(self) -> list[WorkItem]:
         return [job.items[index] for job, indices in self.parts for index in indices]
