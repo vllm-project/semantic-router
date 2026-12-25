@@ -608,6 +608,51 @@ def export_manifest(
     return frozen
 
 
+def _check_template(manifest: dict[str, Any], conditions: list[dict[str, Any]]) -> None:
+    """The conditions hold the modes and groups that their own targets derive."""
+    derived = _template(
+        {
+            **{
+                key: value
+                for key, value in manifest.items()
+                if key not in {"cases", "dataset", "execution_cells", FIELD}
+            },
+            "targets": [item["target"] for item in conditions],
+            FIELD: {
+                "version": 1,
+                "conditions": [
+                    {
+                        "target_id": item["target"].get("id"),
+                        "mode": item["requested_mode"],
+                    }
+                    for item in conditions
+                ],
+            },
+        }
+    )
+    if any(
+        item["mode"] != expected["mode"] or item["group"] != expected["group"]
+        for item, expected in zip(conditions, derived, strict=True)
+    ):
+        raise ValueError("Frozen condition binding changed")
+
+
+def _bind_targets(targets: list[dict[str, Any]], planned: list[dict[str, Any]]) -> None:
+    """Point each planned condition at the target that the plan runs.
+
+    A service replaces every submitted target with the one its operator registered.
+    That target can hold settings the frozen condition never declared, such as
+    api_key_env, prices or session_mode, but it must agree with every setting the
+    condition did declare.
+    """
+    if len(targets) != len(planned):
+        raise ValueError("Condition targets changed")
+    for item, target in zip(planned, targets, strict=True):
+        if any(target.get(key) != value for key, value in item["target"].items()):
+            raise ValueError("Frozen condition target differs from its plan target")
+        item["target"] = copy.deepcopy(target)
+
+
 def validate_conditions(manifest: dict[str, Any], cache: dict[str, Any]) -> None:
     section = manifest.get(FIELD)
     if (
@@ -713,34 +758,10 @@ def validate_conditions(manifest: dict[str, Any], cache: dict[str, Any]) -> None
             or not isinstance(item["target"], dict)
         ):
             raise ValueError("Invalid frozen reasoning condition")
-    validated = _template(
-        {
-            **{
-                key: value
-                for key, value in manifest.items()
-                if key not in {"cases", "dataset", "execution_cells", FIELD}
-            },
-            "targets": [item["target"] for item in conditions],
-            FIELD: {
-                "version": 1,
-                "conditions": [
-                    {
-                        "target_id": item["target"].get("id"),
-                        "mode": item["requested_mode"],
-                    }
-                    for item in conditions
-                ],
-            },
-        }
-    )
-    if any(
-        item["mode"] != expected["mode"] or item["group"] != expected["group"]
-        for item, expected in zip(conditions, validated, strict=True)
-    ):
-        raise ValueError("Frozen condition binding changed")
+    _check_template(manifest, conditions)
     cases = {case["id"]: case for case in manifest["cases"]}
     expected_cells: set[tuple[str, str]] = set()
-    expected_targets: list[dict[str, Any]] = []
+    planned: list[dict[str, Any]] = []
     eligible = xc_eligible(members)
     skipped_targets: list[dict[str, Any]] = []
     for item in conditions:
@@ -752,8 +773,8 @@ def validate_conditions(manifest: dict[str, Any], cache: dict[str, Any]) -> None
         if skipped:
             skipped_targets.append(item["target"])
             continue
+        planned.append(item)
         target = item["target"]
-        expected_targets.append(target)
         prefix = "xc" if item["mode"] == "XC" else "plain"
         for member in members:
             identity = member[prefix + "_id"]
@@ -773,10 +794,13 @@ def validate_conditions(manifest: dict[str, Any], cache: dict[str, Any]) -> None
                 explicit=prefix == "xc",
             )
             expected_cells.add((identity, target["id"]))
-    if manifest["targets"] != expected_targets or set(cases) != {
-        case for case, _ in expected_cells
-    }:
-        raise ValueError("Condition targets or selected cases changed")
+    # A service may have replaced each planned condition's target with the one its
+    # operator registered, so the conditions are checked as declared and as they run.
+    declared = copy.deepcopy(conditions)
+    _bind_targets(manifest["targets"], planned)
+    _check_template(manifest, planned)
+    if set(cases) != {case for case, _ in expected_cells}:
+        raise ValueError("Condition selected cases changed")
     cells = manifest.get("execution_cells", [])
     if {(cell["case_id"], cell["target_id"]) for cell in cells} != expected_cells:
         raise ValueError("Condition execution cells changed")
@@ -784,9 +808,10 @@ def validate_conditions(manifest: dict[str, Any], cache: dict[str, Any]) -> None
         _validate_targets(manifest, skipped_targets)
     inspect_runtime(cache=cache)
     controls = _native_request("controls", _controls_request(conditions))
-    _bind_controls(
-        copy.deepcopy(conditions), controls, manifest["sampling"], frozen=True
-    )
+    for checked in (declared, planned):
+        _bind_controls(
+            copy.deepcopy(checked), controls, manifest["sampling"], frozen=True
+        )
 
 
 def main() -> None:

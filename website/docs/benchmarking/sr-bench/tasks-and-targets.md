@@ -449,6 +449,13 @@ Those targets must also share `session_mode`, `max_inference_calls`,
 meaning `stateless`; otherwise the export fails rather than comparing a
 stateless condition with a session-aware one.
 
+A service that registers its own targets runs the registered target in place of
+each submitted one. That target may add settings the export never carried, such
+as `api_key_env`, `prices` or `session_mode`, but must agree with every field the
+export declared. Each planned condition then takes the registered target, so the
+shared settings above are checked on the targets that run and the report follows
+their `session_mode`. A skipped condition never runs and stays as exported.
+
 ```bash
 python -m cli.sr_bench.legacy_reasoning_modes \
   --dataset mmlu-pro --source-bundle sources.json \

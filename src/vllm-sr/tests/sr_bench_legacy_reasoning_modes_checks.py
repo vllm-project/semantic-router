@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -7,17 +8,20 @@ import subprocess
 import sys
 import threading
 from collections import Counter
+from collections.abc import Iterator
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 from cli.sr_bench import contracts
 from cli.sr_bench.canonical import digest
 from cli.sr_bench.contracts import (
     DEFAULT_LIMITS,
     MAX_REQUEST_BODY_BYTES,
+    SESSION_AWARE,
     encode_request_body,
     plan,
     run_request_body,
@@ -38,7 +42,7 @@ from cli.sr_bench.legacy_reasoning_modes import (
     selection_identity,
 )
 from cli.sr_bench.report import make_report
-from cli.sr_bench.service import Handler, Server
+from cli.sr_bench.service import PREFIX, Handler, Server
 from cli.sr_bench.store import Store
 from cli.sr_bench.transport import SESSION_ID_HEADER
 from cli.vsr_trace import TRACE_HEADER
@@ -1072,7 +1076,17 @@ def test_incomplete_output_and_usage_remain_explicit(
 
 @pytest.mark.parametrize(
     "change",
-    ["profile", "cell", "prompt", "member", "skip", "source", "selection", "settings"],
+    [
+        "profile",
+        "cell",
+        "prompt",
+        "member",
+        "skip",
+        "source",
+        "selection",
+        "settings",
+        "declaration",
+    ],
 )
 def test_frozen_condition_changes_fail_before_dispatch(
     change: str, bundle: Path, target: Any
@@ -1097,6 +1111,11 @@ def test_frozen_condition_changes_fail_before_dispatch(
     elif change == "settings":
         altered["targets"][0]["session_mode"] = "session_aware"
         altered[FIELD]["conditions"][0]["target"]["session_mode"] = "session_aware"
+    elif change == "declaration":
+        # Sent as JSON, each condition's copy is no longer the plan's own target.
+        altered = json.loads(json.dumps(altered))
+        for item in altered[FIELD]["conditions"]:
+            item["target"]["session_mode"] = "session_aware"
     elif change == "source":
         altered[FIELD]["source"]["files"][0]["sha256"] = "f" * 64
         altered[FIELD]["selection_sha256"] = selection_identity(altered[FIELD])
@@ -1509,3 +1528,147 @@ def test_an_export_the_service_would_reject_fails_before_it_is_written(
     assert exported.returncode != 0
     assert "8 MiB" in exported.stderr
     assert not frozen.exists()
+
+
+def registered_targets(
+    compiled: dict[str, Any], settings: dict[str, dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """What an operator registers: each planned target with settings the plan never carried."""
+    return [
+        {
+            **item,
+            "api_key_env": "FIXTURE_SERVICE_KEY",
+            "prices": {
+                item["model"]: {
+                    "input": 1,
+                    "cached_input": 0.1,
+                    "cache_write": 2,
+                    "output": 3,
+                }
+            },
+            **(settings or {}).get(item["id"], {}),
+        }
+        for item in compiled["targets"]
+    ]
+
+
+@contextlib.contextmanager
+def registry_service(
+    root: Path, compiled: dict[str, Any], registered: list[dict[str, Any]]
+) -> Iterator[tuple[Server, str, dict[str, str]]]:
+    """A service whose operator registered these targets and the plan's harness options."""
+    (root / "targets.json").write_text(json.dumps(registered))
+    (root / "benchmark-options.json").write_text(
+        json.dumps(compiled["benchmark_options"])
+    )
+    server = Server(("127.0.0.1", 0), Store(root), "fixture-token")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield (
+            server,
+            f"http://127.0.0.1:{server.server_port}{PREFIX}",
+            {
+                "Authorization": "Bearer fixture-token",
+                "X-SR-Bench-Actor-ID": "alice",
+                "X-SR-Bench-Actor-Role": "write",
+            },
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        server.engine.close()
+        thread.join(timeout=2)
+
+
+def test_registered_targets_with_more_settings_than_the_frozen_plan_run_through_the_service(
+    bundle: Path, target: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The service runs the target its operator registered. That target adds a
+    # credential reference, prices and a session mode the exported plan never carried.
+    monkeypatch.setenv("FIXTURE_SERVICE_KEY", "fixture-key")
+    compiled = export_manifest(
+        manifest=template(target, ("NR", "NR_REASONING")),
+        dataset="mmlu-pro",
+        source_bundle=bundle,
+        samples_per_category=1,
+    )
+    registered = registered_targets(
+        compiled,
+        {item["id"]: {"session_mode": SESSION_AWARE} for item in compiled["targets"]},
+    )
+    with registry_service(tmp_path, compiled, registered) as (server, url, headers):
+        review = requests.post(
+            url + "/plans", headers=headers, json={"manifest": compiled}, timeout=30
+        )
+        assert review.status_code == 200, review.text
+        frozen = review.json()["manifest"]
+        assert frozen["targets"] == registered
+        assert [item["target"] for item in frozen[FIELD]["conditions"]] == registered
+        started = requests.post(
+            url + "/runs",
+            headers=headers,
+            json={"manifest": frozen, "idempotency_key": "registered"},
+            timeout=30,
+        )
+        assert started.status_code == 201, started.text
+        run_id = started.json()["id"]
+        wait_for_run(store=server.store, run_id=run_id)
+        report = make_report(server.store, run_id)[FIELD]
+    assert len(target.requests) == 2
+    assert {item["authorization"] for item in target.request_headers} == {
+        "Bearer fixture-key"
+    }
+    assert all(SESSION_ID_HEADER in item for item in target.request_headers)
+    for condition in report["conditions"]:
+        assert condition["categories"][0]["continuity"]["session_mode"] == SESSION_AWARE
+
+
+def test_a_skipped_condition_is_not_held_to_the_registered_settings(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    # The skipped explicit-CoT condition never runs, so the service never resolves
+    # it, and what it declared is not compared with what was registered for others.
+    compiled = export_manifest(
+        manifest=template(target),
+        dataset="arc",
+        source_bundle=bundle,
+        samples_per_category=1,
+    )
+    skipped = compiled[FIELD]["conditions"][-1]
+    assert skipped["status"] == "skipped"
+    registered = registered_targets(
+        compiled,
+        {item["id"]: {"session_mode": SESSION_AWARE} for item in compiled["targets"]},
+    )
+    with registry_service(tmp_path, compiled, registered) as (_, url, headers):
+        review = requests.post(
+            url + "/plans", headers=headers, json={"manifest": compiled}, timeout=30
+        )
+    assert review.status_code == 200, review.text
+    conditions = review.json()["manifest"][FIELD]["conditions"]
+    assert [item["target"] for item in conditions[:-1]] == registered
+    assert conditions[-1] == skipped
+
+
+def test_registered_targets_on_one_endpoint_must_still_share_their_session_mode(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    # Neither exported condition declares a session mode, so they look matched.
+    # The targets that would run are not, and the comparison would not be.
+    compiled = export_manifest(
+        manifest=template(target, ("NR", "NR_REASONING")),
+        dataset="mmlu-pro",
+        source_bundle=bundle,
+        samples_per_category=1,
+    )
+    registered = registered_targets(
+        compiled, {"condition-1": {"session_mode": SESSION_AWARE}}
+    )
+    with registry_service(tmp_path, compiled, registered) as (_, url, headers):
+        review = requests.post(
+            url + "/plans", headers=headers, json={"manifest": compiled}, timeout=30
+        )
+    assert review.status_code == 400
+    assert "must share session_mode" in review.json()["error"]
+    assert not target.requests
