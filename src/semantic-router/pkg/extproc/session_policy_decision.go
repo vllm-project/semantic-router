@@ -85,7 +85,7 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		Pace:            answers.pace,
 		TaskType:        answers.taskType,
 		AnotherApproach: matchedKeywordRule(signals, request.policy.AnotherApproach),
-		Interrupted:     facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked,
+		Interrupted:     facts.InterruptedTurn, Repeated: facts.InstructionRepeats > 0 || answers.reasked,
 		StaticPrefix:   staticPrefixTokens[request.harness],
 		EffortInPrompt: setsEffort && r.Config.GetModelAPIFormat(held.Model) == config.APIFormatMessages,
 	}

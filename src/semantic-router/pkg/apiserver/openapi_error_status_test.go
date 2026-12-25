@@ -159,6 +159,7 @@ func TestOpenAPIAttachmentErrors(t *testing.T) {
 		t.Fatal("worker did not start")
 	}
 	attach(save("queued.txt", "assistants"), http.StatusOK, "")
+	attach(text, http.StatusConflict, "FILE_ALREADY_ATTACHED")
 	attach(save("full.txt", "assistants"), http.StatusTooManyRequests, "QUEUE_FULL")
 	got, err := manager.GetStore(vs.ID)
 	if err != nil || got.FileCounts != (vectorstore.FileCounts{InProgress: 2, Total: 2}) || len(pipeline.ListFileStatuses(vs.ID)) != 2 {

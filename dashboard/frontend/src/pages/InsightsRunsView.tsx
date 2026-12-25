@@ -34,6 +34,7 @@ import {
   RelativeTime,
 } from './InsightsDisplay'
 import { HarnessLogo } from './InsightsHarness.tsx'
+import { RefreshedStamp } from './RefreshedStamp'
 import { API_CLIENT_LABEL, harnessInfo, PRIMARY_HARNESSES, sortHarnessIds } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
 import { ModelChip, modelText, useModelLabels } from './insightsModelLabelSupport'
@@ -419,6 +420,11 @@ export default function InsightsRunsView() {
           <Info className="size-3.5 shrink-0 text-subtle-foreground" />
           <span className="min-w-0">{clientNote}</span>
         </p>
+      ) : null}
+      {data.refreshedAt ? (
+        <div className="mb-2 flex justify-end">
+          <RefreshedStamp at={data.refreshedAt} />
+        </div>
       ) : null}
       <div
         onPointerEnter={() => setHeld(true)}

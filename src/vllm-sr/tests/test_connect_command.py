@@ -603,6 +603,17 @@ def test_codex_findings_name_only_the_entrypoints_own_decisions():
     assert "decision e" in found and "decision d" not in found
 
 
+def test_a_preview_hides_an_inline_header_key_it_shows_whole():
+    shown = hc.hide_secrets(
+        'http_headers = { "X-Api-Key" = "' + "k" * 300 + '", "X-Team" = "routing" }\n',
+        cut=False,
+    )
+    assert "X-Api-Key" in shown and "kkkk" not in shown
+    # an ordinary long line is still shown whole
+    whole = hc.hide_secrets('base_instructions = "' + "x" * 300 + '"\n', cut=False)
+    assert "x" * 300 in whole
+
+
 def test_a_preview_cuts_a_long_line_short():
     shown = hc.hide_secrets('{"base_instructions": "' + "x" * 5000 + '"}\n')
     assert shown.endswith("... (4,865 more characters)\n")

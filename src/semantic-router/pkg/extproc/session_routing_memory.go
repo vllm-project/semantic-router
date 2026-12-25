@@ -107,6 +107,15 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	}
 }
 
+// sessionIdleSeconds is how long ago the session's last answer ended, or 0
+// for a request whose session has no memory.
+func sessionIdleSeconds(request *routingMemoryRequest, now time.Time) int {
+	if request == nil || request.memory == nil || request.memory.LastAt == 0 {
+		return 0
+	}
+	return int(max(0, now.Unix()-request.memory.LastAt))
+}
+
 // recordRoutingMemoryInstruction records the instruction the request starts,
 // with the decision it matched, the decision model's answers and the session
 // policy's decision, and writes the memory back.
@@ -126,7 +135,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 		trace := request.memory.Unscored(sessionpolicy.Situation{
 			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
 			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
-			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, FallbackCause: answers.fallbackCause,
+			Interrupted: facts.InterruptedTurn, Repeated: facts.InstructionRepeats > 0 || answers.reasked, FallbackCause: answers.fallbackCause,
 		})
 		trace.UnscoredReason = request.unscored
 		request.trace = &trace
@@ -138,7 +147,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 		At: time.Now(), Hash: request.hasher.Hash(request.instruction), Decision: decision,
 		Role: answer(request.policy.Role).Label, Pace: answers.pace,
 		Continuity: sessionpolicy.Best(answers.continuity), Feedback: sessionpolicy.Best(answers.feedback),
-		Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, Fallback: answers.fallback,
+		Interrupted: facts.InterruptedTurn, Repeated: facts.InstructionRepeats > 0 || answers.reasked, Fallback: answers.fallback,
 	})
 	if request.trace.Chosen != "" {
 		request.memory.Chose(request.trace.Chosen)

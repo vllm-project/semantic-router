@@ -331,6 +331,20 @@ def backend_projection(data):
                 "span_heads": vela3_heads,
             }
         )
+    # The MOBIUS-1 packages answer their family's System One types about what
+    # it reads. Its extension types are asked on the System One API, never by a
+    # rule, and its span package has no router or broad head.
+    mobius_kinds = list(ast.literal_eval(descriptor_question_types("mobius")))
+    for repo, facts in registry_releases().items():
+        if facts["family"] == "mobius":
+            models.append(
+                {
+                    "id": repo,
+                    "family": "mobius",
+                    "question_types": mobius_kinds,
+                    "modalities": descriptor_modalities("mobius"),
+                }
+            )
     return {"models": models}
 
 
@@ -338,34 +352,94 @@ def backend_projection(data):
 # fields by four.
 EDITORIAL_ENTRY_INDENT = 2
 EDITORIAL_FIELD_INDENT = 4
+# The only fields the projection reads; every other field is left to the docs
+# generator, which loads the file with PyYAML.
+EDITORIAL_FIELDS = {"label", "family_label", "summary"}
+
+
+def editorial_scalar(where, head, body):
+    """The value of one editorial field: the text after its key and the more
+    indented lines that follow it, read as YAML reads a scalar. Plain, single-
+    and double-quoted scalars may run over several lines, which fold into one
+    with single spaces, and so may folded (>, >-) blocks. A style this cannot
+    read stops the run instead of yielding a cut-off summary."""
+    if head[:1] in "|>":
+        if head not in {">", ">-"}:
+            raise ValueError(f"{where}: use a plain, quoted or folded (>-) scalar")
+        return " ".join(body)
+    text = " ".join(([head] if head else []) + body)
+    if head[:1] == "'":
+        value, at = [], 1
+        while at < len(text):
+            if text[at] != "'":
+                value.append(text[at])
+            elif text[at + 1 : at + 2] == "'":
+                value.append("'")
+                at += 1
+            else:
+                if text[at + 1 :].strip():
+                    raise ValueError(f"{where}: text after the closing quote")
+                return "".join(value)
+            at += 1
+        raise ValueError(f"{where}: a single-quoted scalar is never closed")
+    if head[:1] == '"':
+        at = 1
+        while at < len(text) and text[at] != '"':
+            at += 2 if text[at] == "\\" else 1
+        if at >= len(text) or text[at + 1 :].strip():
+            raise ValueError(f"{where}: a double-quoted scalar is not closed once")
+        try:
+            return json.loads(text[: at + 1])
+        except ValueError as error:
+            raise ValueError(f"{where}: unreadable double-quoted scalar") from error
+    if head[:1] in "[{&*!%@`":
+        raise ValueError(f"{where}: use a plain, quoted or folded (>-) scalar")
+    return text
 
 
 def editorial():
     """The family labels and model summaries of the Supported models pages
     (tools/docs/supported_models.yaml). Read without a YAML library: its
-    two-level block mappings hold plain scalars and folded (>-) summaries."""
+    two-level block mappings hold scalars in any of YAML's styles, and the
+    fields the projection does not read are skipped."""
     sections = {"families": {}, "models": {}}
-    section = entry = folded = None
-    for line in EDITORIAL.read_text().splitlines():
+    section = entry = None
+    lines = EDITORIAL.read_text().splitlines()
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        at += 1
         text = line.strip()
         if not text or text.startswith("#"):
             continue
         indent = len(line) - len(line.lstrip(" "))
         if indent == 0:
             section = sections.get(text.removesuffix(":"))
-            entry = folded = None
+            entry = None
         elif section is None:
             continue
         elif indent == EDITORIAL_ENTRY_INDENT:
             entry = section.setdefault(text.removesuffix(":"), {})
-            folded = None
-        elif indent == EDITORIAL_FIELD_INDENT and entry is not None:
-            key, _, value = text.partition(":")
-            value = value.strip()
-            folded = key if value in {">", ">-"} else None
-            entry[key] = "" if folded else value
-        elif folded and indent > EDITORIAL_FIELD_INDENT:
-            entry[folded] = f"{entry[folded]} {text}".strip()
+        elif (
+            indent == EDITORIAL_FIELD_INDENT
+            and entry is not None
+            and not text.startswith("- ")
+        ):
+            key, _, head = text.partition(":")
+            if key not in EDITORIAL_FIELDS:
+                continue
+            body = []
+            while at < len(lines):
+                following = lines[at]
+                if following.strip() and (
+                    len(following) - len(following.lstrip(" "))
+                    <= EDITORIAL_FIELD_INDENT
+                ):
+                    break
+                if following.strip() and not following.strip().startswith("#"):
+                    body.append(following.strip())
+                at += 1
+            entry[key] = editorial_scalar(f"{EDITORIAL.name}: {key}", head.strip(), body)
     return sections["families"], sections["models"]
 
 
