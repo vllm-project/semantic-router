@@ -2,16 +2,15 @@
 
 import json
 import math
-import os
 import re
 import secrets
-import tempfile
 import time
 from collections import deque
 from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
+from recipe_lab.core import durable
 from recipe_lab.core.loop_evidence import (
     HTTP_OK,
     check,
@@ -965,6 +964,10 @@ def _replay(ledger, card, report, parent, state, seen, attempt_file):
             "task outside development card",
         )
         item = collect(ledger, attempt, parent, report)
+        if old is None and "interruption" in attempt:
+            path = Path(attempt["interruption"])
+            proof = parse(path.read_bytes())["evidence"]
+            durable.sync_files([path, path.parent / proof["file"]])
         # Keep pre-accounting frozen attempts byte-for-byte replayable.
         previous = old or physical.get(item["episode_sha256"])
         if previous is not None and "submitted" not in previous:
@@ -1137,13 +1140,9 @@ def schedule(ledger, args):
             if plan["status"] != "run":
                 state["completed_after_record"] = ledger.rows()[-1]["record_id"]
                 state["completed_at_ns"] = time.time_ns()
-            with tempfile.NamedTemporaryFile(dir=workspace, delete=False) as f:
-                staging = Path(f.name)
-            try:
-                staging.write_text(canonical(state) + "\n", encoding="utf-8")
-                os.replace(staging, path)
-            finally:
-                staging.unlink(missing_ok=True)
+            durable.publish(
+                path, (canonical(state) + "\n").encode("utf-8"), replace=True
+            )
         after_trial(
             ledger,
             card["study"],

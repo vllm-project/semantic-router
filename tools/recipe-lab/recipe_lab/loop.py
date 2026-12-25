@@ -10,7 +10,6 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,6 +18,7 @@ import yaml
 from recipe_lab.actions import edit_spaces, native_action
 from recipe_lab.actions.maintained import gate_config, score_owner
 from recipe_lab.actions.window_action import space_mapping
+from recipe_lab.core import durable
 from recipe_lab.core.loop_evidence import (
     AGENT_BUDGET_STOPS,
     HTTP_OK,
@@ -100,17 +100,11 @@ class Ledger:
             # last line. Publish the unchanged prefix and new line atomically.
             prefix = self.path.read_bytes() if rows else b""
             line = json.dumps(record, ensure_ascii=False, allow_nan=False)
-            with tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False) as tmp:
-                staged = Path(tmp.name)
-            try:
-                with staged.open("wb") as output:
-                    output.write(prefix)
-                    output.write(line.encode("utf-8") + b"\n")
-                    output.flush()
-                    os.fsync(output.fileno())
-                os.replace(staged, self.path)
-            finally:
-                staged.unlink(missing_ok=True)
+            if record.get("kind") == "measurement" and record.get("split") == "dev":
+                durable.sync_files(record.get("evidence", {}))
+            durable.publish(
+                self.path, prefix + line.encode("utf-8") + b"\n", replace=True
+            )
         return record
 
     def measure(self, ident, *, kind="measurement"):
@@ -544,15 +538,7 @@ def propose(ledger, args):
 
 def publish_config(path, text):
     raw = text.encode("utf-8")
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as fh:
-        staged = Path(fh.name)
-    try:
-        staged.write_bytes(raw)
-        # Publish a complete candidate once, even if another proposer chose
-        # the same destination between composing and publishing the recipe.
-        os.link(staged, path)
-    finally:
-        staged.unlink(missing_ok=True)
+    durable.publish(path, raw)
     return digest(raw)
 
 

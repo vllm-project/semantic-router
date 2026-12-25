@@ -5,6 +5,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+from recipe_lab.core import durable
 from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.decision_summary import pinned_episode_file
@@ -144,7 +145,9 @@ def export(row, destination, *, user_agent=None):
             "coverage": {"records": len(rows), "included": len(rows), "excluded": {}},
         }
         signal_evidence.write(packet, out / "signals.json")
+        durable.sync_files([out / "prefixes.jsonl", out / "signals.json"])
         out.rename(path)
+        durable.sync_directory(path.parent)
     return {
         "measurement": row["record_id"],
         "requests": len(rows),

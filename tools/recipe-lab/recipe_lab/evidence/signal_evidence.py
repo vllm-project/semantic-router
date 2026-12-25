@@ -17,6 +17,7 @@ import math
 from http import HTTPStatus
 from pathlib import Path
 
+from recipe_lab.core import durable
 from recipe_lab.core.loop_evidence import check, digest
 
 SCHEMA = "recipe-lab-signal-evidence-v1"
@@ -472,5 +473,5 @@ def _choice_counts(name, keys, rows):
 def write(packet, path):
     """Write the packet with a stable key order and one trailing newline."""
     text = json.dumps(packet, indent=2, ensure_ascii=False, sort_keys=True)
-    Path(path).write_text(text + "\n", encoding="utf-8")
+    durable.publish(Path(path), (text + "\n").encode("utf-8"), replace=True)
     return path
