@@ -81,6 +81,194 @@ func (r *SemanticRouterReconciler) reconcileServiceAccount(ctx context.Context, 
 	return nil
 }
 
+func (r *SemanticRouterReconciler) cleanupRetiredServiceAccounts(
+	ctx context.Context,
+	sr *vllmv1alpha1.SemanticRouter,
+) (bool, error) {
+	reader := r.reader()
+
+	// Find ServiceAccounts controlled by this SemanticRouter.
+	serviceAccounts := &corev1.ServiceAccountList{}
+	if err := reader.List(
+		ctx,
+		serviceAccounts,
+		client.InNamespace(sr.Namespace),
+	); err != nil {
+		return false, fmt.Errorf(
+			"list ServiceAccounts in namespace %q: %w",
+			sr.Namespace,
+			err,
+		)
+	}
+
+	desiredName := serviceAccountName(sr)
+
+	var retired []corev1.ServiceAccount
+
+	for i := range serviceAccounts.Items {
+		sa := &serviceAccounts.Items[i]
+
+		// Never delete the namespace default account or the desired account.
+		if sa.Name == "default" || sa.Name == desiredName {
+			continue
+		}
+
+		// Ownership must match the current SemanticRouter UID.
+		if !metav1.IsControlledBy(sa, sr) {
+			continue
+		}
+
+		retired = append(retired, *sa.DeepCopy())
+	}
+
+	// Nothing to clean up. Do not schedule another reconciliation.
+	if len(retired) == 0 {
+		return false, nil
+	}
+
+	// Read the actual Deployment, bypassing the controller cache.
+	deployment := &appsv1.Deployment{}
+	key := types.NamespacedName{
+		Name:      sr.Name,
+		Namespace: sr.Namespace,
+	}
+
+	if err := reader.Get(ctx, key, deployment); err != nil {
+		if errors.IsNotFound(err) {
+			// We cannot establish rollout or reference safety yet.
+			return true, nil
+		}
+
+		return false, fmt.Errorf(
+			"get Router Deployment for ServiceAccount cleanup: %w",
+			err,
+		)
+	}
+
+	if !metav1.IsControlledBy(deployment, sr) {
+		// Fail closed if the Deployment is not controlled by this Router.
+		return true, nil
+	}
+
+	// Rollout completion is necessary, but not sufficient.
+	if deploymentRolloutState(deployment) != nil {
+		return true, nil
+	}
+
+	referenced := make(map[string]struct{})
+
+	addReference := func(name string) {
+		if name != "" {
+			referenced[name] = struct{}{}
+		}
+	}
+
+	// Protect the actual Deployment Pod template.
+	addReference(deployment.Spec.Template.Spec.ServiceAccountName)
+
+	// Protect every retained ReplicaSet template, including zero-replica
+	// ReplicaSets that may still be used for rollback.
+	replicaSets, err := listDeploymentReplicaSets(
+		ctx,
+		reader,
+		deployment,
+	)
+	if err != nil {
+		return false, err
+	}
+
+	for i := range replicaSets {
+		addReference(
+			replicaSets[i].Spec.Template.Spec.ServiceAccountName,
+		)
+	}
+
+	pending := false
+
+	for i := range retired {
+		candidate := &retired[i]
+
+		if _, inUse := referenced[candidate.Name]; inUse {
+			pending = true
+			continue
+		}
+
+		// Inspect every Pod in the namespace immediately before deletion.
+		// List includes terminating Pods; do not filter by Pod phase or
+		// deletionTimestamp.
+		pods := &corev1.PodList{}
+		if err := reader.List(
+			ctx,
+			pods,
+			client.InNamespace(sr.Namespace),
+		); err != nil {
+			return false, fmt.Errorf(
+				"list Pods before deleting ServiceAccount %q: %w",
+				candidate.Name,
+				err,
+			)
+		}
+
+		podReferenceFound := false
+
+		for j := range pods.Items {
+			if pods.Items[j].Spec.ServiceAccountName == candidate.Name {
+				podReferenceFound = true
+				break
+			}
+		}
+
+		if podReferenceFound {
+			pending = true
+			continue
+		}
+
+		// Re-read the account immediately before deletion. Its ownership
+		// might have changed since the initial namespace-wide list.
+		current := &corev1.ServiceAccount{}
+
+		if err := reader.Get(
+			ctx,
+			client.ObjectKeyFromObject(candidate),
+			current,
+		); err != nil {
+			if errors.IsNotFound(err) {
+				continue
+			}
+
+			return false, fmt.Errorf(
+				"get retired ServiceAccount %q before deletion: %w",
+				candidate.Name,
+				err,
+			)
+		}
+
+		if current.Name == "default" ||
+			current.Name == desiredName ||
+			!metav1.IsControlledBy(current, sr) {
+			continue
+		}
+
+		// Protect against stale-object deletion and same-name replacement.
+		if err := client.IgnoreNotFound(r.Delete(
+			ctx,
+			current,
+			client.Preconditions{
+				UID:             &current.UID,
+				ResourceVersion: &current.ResourceVersion,
+			},
+		)); err != nil {
+			return false, fmt.Errorf(
+				"delete retired ServiceAccount %q: %w",
+				current.Name,
+				err,
+			)
+		}
+	}
+
+	return pending, nil
+}
+
 func (r *SemanticRouterReconciler) reconcilePVC(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
 	if sr.Spec.Persistence.Enabled == nil || !*sr.Spec.Persistence.Enabled {
 		return nil
@@ -169,22 +357,47 @@ func podTemplateUsesOtherGateway(template *corev1.PodTemplateSpec, mode string) 
 }
 
 // deploymentReplicaSets lists the ReplicaSets that belong to the Deployment.
-func (r *SemanticRouterReconciler) deploymentReplicaSets(ctx context.Context, deployment *appsv1.Deployment) ([]appsv1.ReplicaSet, error) {
+func (r *SemanticRouterReconciler) deploymentReplicaSets(
+	ctx context.Context,
+	deployment *appsv1.Deployment,
+) ([]appsv1.ReplicaSet, error) {
+	return listDeploymentReplicaSets(ctx, r.Client, deployment)
+}
+
+func listDeploymentReplicaSets(
+	ctx context.Context,
+	reader client.Reader,
+	deployment *appsv1.Deployment,
+) ([]appsv1.ReplicaSet, error) {
 	replicaSets := &appsv1.ReplicaSetList{}
-	listOptions := []client.ListOption{client.InNamespace(deployment.Namespace)}
-	if deployment.Spec.Selector != nil && len(deployment.Spec.Selector.MatchLabels) > 0 {
-		listOptions = append(listOptions, client.MatchingLabels(deployment.Spec.Selector.MatchLabels))
+
+	listOptions := []client.ListOption{
+		client.InNamespace(deployment.Namespace),
 	}
-	if err := r.List(ctx, replicaSets, listOptions...); err != nil {
-		return nil, fmt.Errorf("list ReplicaSets for the Router Deployment: %w", err)
+
+	if deployment.Spec.Selector != nil &&
+		len(deployment.Spec.Selector.MatchLabels) > 0 {
+		listOptions = append(
+			listOptions,
+			client.MatchingLabels(deployment.Spec.Selector.MatchLabels),
+		)
+	}
+
+	if err := reader.List(ctx, replicaSets, listOptions...); err != nil {
+		return nil, fmt.Errorf(
+			"list ReplicaSets for the Router Deployment: %w",
+			err,
+		)
 	}
 
 	var owned []appsv1.ReplicaSet
+
 	for i := range replicaSets.Items {
 		if metav1.IsControlledBy(&replicaSets.Items[i], deployment) {
 			owned = append(owned, replicaSets.Items[i])
 		}
 	}
+
 	return owned, nil
 }
 
