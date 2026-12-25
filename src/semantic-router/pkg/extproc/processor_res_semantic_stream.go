@@ -143,6 +143,9 @@ type semanticStreamBuffers struct {
 }
 
 func (buffers *semanticStreamBuffers) push(responseBody []byte, ctx *RequestContext) {
+	if ctx.StreamingAborted {
+		return
+	}
 	if ctx.PublicChatUsageFilter != nil {
 		// An empty final read still marks the boundary for a codec failure
 		// discovered while finalizing an unterminated frame.
@@ -152,14 +155,20 @@ func (buffers *semanticStreamBuffers) push(responseBody []byte, ctx *RequestCont
 	}
 	if len(responseBody) != 0 && ctx.ProtocolResponseStream != nil {
 		frames, events, diagnostics, err := ctx.ProtocolResponseStream.Push(responseBody)
-		buffers.translated = appendProtocolFrames(buffers.translated, frames)
-		if frame := failureFrame(frames, events); frame != nil {
-			buffers.errorFrame = frame
+		if ctx.StreamBoundaryError == nil {
+			observeProtocolStream(ctx, events, diagnostics)
+		} else {
+			ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
 		}
-		observeProtocolStream(ctx, events, diagnostics)
-		if state := ctx.SemanticStreamState; err == nil && state != nil && ctx.ProtocolResponseStream.HasPendingContent() {
-			// A held opening choice carries answer text.
-			state.sawContent, state.sawAnswer = true, true
+		if ctx.StreamBoundaryError == nil {
+			buffers.translated = appendProtocolFrames(buffers.translated, frames)
+			if frame := failureFrame(frames, events); frame != nil {
+				buffers.errorFrame = frame
+			}
+			if state := ctx.SemanticStreamState; err == nil && state != nil && ctx.ProtocolResponseStream.HasPendingContent() {
+				// A held opening choice carries answer text.
+				state.sawContent, state.sawAnswer = true, true
+			}
 		}
 		buffers.recordError(ctx, err, true)
 	}
@@ -179,11 +188,17 @@ func (buffers *semanticStreamBuffers) finalize(ctx *RequestContext) {
 		// provider's error event, so its frame stays on the abort path.
 		routerFailed := buffers.streamErr != nil || ctx.StreamingAborted
 		frames, events, diagnostics, err := ctx.ProtocolResponseStream.Finalize(buffers.streamErr)
+		if ctx.StreamBoundaryError == nil {
+			observeProtocolStream(ctx, events, diagnostics)
+		} else {
+			ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
+		}
+		// The codec validates before encoding and retains its first failure.
+		// Finalize can therefore emit a safe error even for a rejected EOF event.
 		buffers.translated = appendProtocolFrames(buffers.translated, frames)
 		if frame := failureFrame(frames, events); frame != nil && !routerFailed {
 			buffers.errorFrame = frame
 		}
-		observeProtocolStream(ctx, events, diagnostics)
 		buffers.recordError(ctx, err, true)
 	}
 	if ctx.PublicChatUsageFilter != nil {
@@ -238,11 +253,14 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 		return nil, false
 	}
 	source, target := responseWireFormats(ctx)
-	response, _, diagnostics, err := engine.DecodeResponse(source, body)
+	response, envelope, diagnostics, err := engine.DecodeResponse(source, body)
 	if err != nil {
 		return nil, false
 	}
-	frames, encoded, err := engine.EncodeResponseStream(target, response, responseStreamContext(ctx, source, target))
+	if err := validateDynamoResponseBackend(ctx, envelope); err != nil {
+		return nil, false
+	}
+	frames, encoded, err := engine.EncodeResponseStreamWithEnvelope(target, response, envelope, responseStreamContext(ctx, source, target))
 	if err != nil || len(frames) == 0 {
 		return nil, false
 	}
@@ -338,7 +356,7 @@ func (buffers *semanticStreamBuffers) processingResponse(ctx *RequestContext) *e
 	// upstream error event, then the Router's error frame for it, however the
 	// upstream body is split into reads. A client that needs a rewrite keeps the
 	// codec's frames.
-	if ctx.PublicChatUsageFilter.UpstreamFailed() && len(buffers.errorFrame) > 0 && !requiresClientResponseRewrite(ctx) {
+	if ctx.StreamBoundaryError == nil && ctx.PublicChatUsageFilter.UpstreamFailed() && len(buffers.errorFrame) > 0 && !requiresClientResponseRewrite(ctx) {
 		return buildResponseBodyContinueResponse(&ext_proc.BodyMutation{
 			Mutation: &ext_proc.BodyMutation_Body{Body: append(buffers.public, buffers.errorFrame...)},
 		}, nil)
@@ -351,7 +369,7 @@ func (buffers *semanticStreamBuffers) processingResponse(ctx *RequestContext) *e
 		// read's output. The tool-argument frames the filter held back in
 		// earlier reads must ride along, or the client loses the accepted
 		// prefix of the call the provider went on to break.
-		if ctx.StreamingAborted && !requiresClientResponseRewrite(ctx) {
+		if ctx.StreamingAborted && ctx.StreamBoundaryError == nil && !requiresClientResponseRewrite(ctx) {
 			body = append(ctx.PublicChatUsageFilter.ReleaseHeldForAbort(), body...)
 		}
 		// A bridged answer replaces a gzip provider body, and the client's
@@ -436,7 +454,23 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	source, target := responseWireFormats(ctx)
 	streamContext := responseStreamContext(ctx, source, target)
 	shortenToolCallIDs := r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel })
-	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs)
+	clientMutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs)
+	// Reject provider-bound events before encoding, including events decoded
+	// only at EOF. The stream engine retains callback failures across bodies
+	// and uses its normal protocol-specific error finalization.
+	mutation := func(event *llmprotocol.Event) error {
+		if boundaryErr := validateDynamoResponseEvents(ctx, []llmprotocol.Event{*event}); boundaryErr != nil {
+			if ctx.StreamBoundaryError == nil {
+				ctx.StreamBoundaryError = boundaryErr
+			}
+			ctx.StreamingAborted = true
+			return ctx.StreamBoundaryError
+		}
+		if clientMutation != nil {
+			return clientMutation(event)
+		}
+		return nil
+	}
 	stream, err := engine.NewStreamWithMutation(source, target, streamContext, mutation)
 	if err != nil {
 		return err
@@ -919,6 +953,12 @@ func addStreamFailureReason(fields map[string]interface{}, key string, err error
 // could not read for want of the request's delegated credential reaches
 // Router Replay only.
 func (r *OpenAIRouter) commitStreamedAnswer(ctx *RequestContext, semanticResponse *llmprotocol.Response) {
+	// StreamingAborted is request-scoped: a later successful chunk or terminal
+	// reconstruction must never make an aborted response eligible for storage.
+	// Keep cleanup and usage accounting above this gate.
+	if ctx.StreamingAborted {
+		return
+	}
 	recordPrimaryOutputDigest(ctx, semanticResponse)
 	observeApprovalReviewVerdict(ctx, semanticResponse)
 	observeSessionTitle(ctx, semanticResponse)

@@ -578,7 +578,7 @@ func TestNativeFallbackCandidateKeepsTheFormatAndTakesNoSecondCall(t *testing.T)
 	require.Contains(t, string(step.Call.Request.Body), `"response_format"`)
 	require.NotNil(t, ctx.structuredOutputPass, "the primary's pass stays until a candidate succeeds")
 
-	_, err = session.ResponseHeaders(routing.Header{{Name: ":status", Value: "200"}, {Name: "content-type", Value: "application/json"}}, false)
+	_, err = session.ResponseHeaders(routing.Header{{Name: ":status", Value: "200"}, {Name: "content-type", Value: "application/json"}}, false, routing.BackendIdentity{})
 	require.NoError(t, err)
 	require.Equal(t, "model-fallback-1", ctx.VSRSelectedModel)
 	require.Nil(t, ctx.structuredOutputPass)

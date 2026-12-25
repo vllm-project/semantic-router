@@ -80,6 +80,7 @@ type chatRequestWire struct {
 	MinP                 *float64               `json:"min_p,omitempty"`
 	RepetitionPenalty    *float64               `json:"repetition_penalty,omitempty"`
 	CacheSalt            *string                `json:"cache_salt,omitempty"`
+	NVExt                json.RawMessage        `json:"nvext,omitempty"`
 }
 
 type chatStreamOptionsWire struct {
@@ -226,6 +227,13 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
 	envelope := requestEnvelope(llmprotocol.OpenAIChatV1, body, request.Generation, policy)
+	dynamoNVExt, err := decodeDynamoRequestNVExt(wire.NVExt, policy)
+	if err != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
+	}
+	if dynamoNVExt != nil {
+		envelope.Dynamo = &llmprotocol.DynamoEnvelope{RequestNVExt: dynamoNVExt}
+	}
 	switch {
 	case wire.MaxCompletionTokens != nil:
 		envelope.OutputLimitField = "max_completion_tokens"

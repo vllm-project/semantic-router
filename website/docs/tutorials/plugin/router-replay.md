@@ -501,6 +501,8 @@ request to a group of candidate models, and keeps each outcome on the replay
 record. The primary response is never changed or delayed, and the shadow runs
 only while the decision records replays.
 
+Requests carrying Dynamo `nvext` or Dynamo routing headers skip shadow dispatch, even when the shadow target is also Dynamo. This includes routing headers added by the primary provider profile or decision. The primary request continues normally; the router records a dropped shadow with reason `dynamo_request_state`. Ordinary requests without Dynamo-specific state remain eligible for shadow dispatch to Dynamo backends. Top-level `cache_salt` is a regular request parameter and does not by itself trigger this Dynamo-specific skip.
+
 Promoting a model needs evidence from production-shaped requests: offline
 evaluation misses real prompts, and a gray release exposes users to an
 unproven model. A shadow fills the gap. The primary model still answers every

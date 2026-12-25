@@ -60,6 +60,7 @@ type responsesRequestWire struct {
 	ServiceTier          json.RawMessage             `json:"service_tier,omitempty"`
 	StreamOptions        *responsesStreamOptionsWire `json:"stream_options,omitempty"`
 	TopLogprobs          json.RawMessage             `json:"top_logprobs,omitempty"`
+	NVExt                json.RawMessage             `json:"nvext,omitempty"`
 	ClientMetadata       map[string]string           `json:"client_metadata,omitempty"`
 }
 
@@ -308,6 +309,13 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	// advances request.Generation, which retires the replay claim on source
 	// bytes that still carry them.
 	envelope := requestEnvelope(llmprotocol.OpenAIResponsesV1, body, sourceGeneration, policy)
+	dynamoNVExt, err := decodeDynamoRequestNVExt(wire.NVExt, policy)
+	if err != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
+	}
+	if dynamoNVExt != nil {
+		envelope.Dynamo = &llmprotocol.DynamoEnvelope{RequestNVExt: dynamoNVExt}
+	}
 	envelope.ResponseRender.RequestEcho = responsesRequestEcho(wire)
 	return request, envelope, diagnostics, nil
 }

@@ -43,6 +43,7 @@ type chatResponseWire struct {
 	// LM Studio reports generation statistics here, and an empty object on its
 	// OpenAI-compatible API. They are serving metadata, like vLLM's metrics.
 	Stats json.RawMessage `json:"stats,omitempty"`
+	NVExt json.RawMessage `json:"nvext,omitempty"`
 	// Groq attaches its request id here; it is provider metadata, not output.
 	XGroq json.RawMessage `json:"x_groq,omitempty"`
 	// Groq reports per-model usage for compound requests and null otherwise.

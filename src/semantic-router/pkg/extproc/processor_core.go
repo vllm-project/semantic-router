@@ -353,6 +353,7 @@ func (r *OpenAIRouter) handleProcessRequest(
 	req *ext_proc.ProcessingRequest,
 	ctx *RequestContext,
 ) error {
+	captureUpstreamBackendIdentity(req, ctx)
 	if ctx.streamedBodyRejected {
 		return nil
 	}

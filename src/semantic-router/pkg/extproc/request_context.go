@@ -173,8 +173,9 @@ type RequestContext struct {
 	// Request header reply held until a full-duplex body is routed.
 	fullDuplexHold *fullDuplexHeaderHold
 
-	StreamingComplete      bool // True after neutral stream finalization runs once.
-	StreamingAborted       bool // True if the neutral stream ended abnormally.
+	StreamingComplete      bool  // True after neutral stream finalization runs once.
+	StreamingAborted       bool  // True if the neutral stream ended abnormally.
+	StreamBoundaryError    error // First rejected provider event; retained across response bodies.
 	ProtocolResponseStream *protocolcodec.StreamEngine
 	PublicChatUsageFilter  *protocolcodec.ChatUsageStreamFilter
 	SemanticStreamState    *semanticResponseStreamState
@@ -184,6 +185,14 @@ type RequestContext struct {
 	// this request (e.g. response headers not processed). The cache-write path
 	// reads it to avoid caching non-2xx error bodies (cache poisoning).
 	UpstreamStatusCode int
+	// UpstreamBackendName and UpstreamBackendType identify the physical endpoint
+	// Envoy actually selected. They come from trusted xDS host metadata attached
+	// to the first response-path ext_proc message, not from caller headers.
+	UpstreamBackendName string
+	UpstreamBackendType string
+	// AllowDynamoExtensions is computed once when upstream response metadata is
+	// captured. Every response nvext/event consults this cached boundary decision.
+	AllowDynamoExtensions bool
 	// UpstreamResponseGzip is set at every response-header phase from that
 	// reply's Content-Encoding. The response-body phase decodes a gzip reply
 	// before any phase reads it.

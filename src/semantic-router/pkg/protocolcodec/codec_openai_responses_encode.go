@@ -11,6 +11,9 @@ import (
 )
 
 func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+	if err := validateDynamoRequestEnvelope(envelope, llmprotocol.OpenAIResponsesV1, policy); err != nil {
+		return nil, nil, err
+	}
 	hasEncryptedReasoning := false
 	for _, message := range request.Messages {
 		for _, content := range message.Content {
@@ -61,6 +64,12 @@ func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope 
 	wire, err := encodeResponsesRequestWire(request)
 	if err != nil {
 		return nil, diagnostics, err
+	}
+	if envelope.Dynamo != nil && envelope.Dynamo.RequestNVExt != nil {
+		wire.NVExt, err = encodeDynamoRequestNVExt(envelope.Dynamo.RequestNVExt, policy)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	body, err := marshalWire(wire)
 	return body, diagnostics, err

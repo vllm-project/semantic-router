@@ -173,6 +173,15 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	if err != nil {
 		return nil, r.ingressDecodeErrorResponse(ctx, err)
 	}
+	if err := validateDynamoRoutingHeaders(ctx); err != nil {
+		recordIngressProtocolError(ctx, err)
+		var protocolError *llmprotocol.ProtocolError
+		if errors.As(err, &protocolError) {
+			copy := *protocolError
+			ctx.ImmediateProtocolError = &copy
+		}
+		return nil, r.createErrorResponse(400, "invalid Dynamo routing header")
+	}
 	// Admit the requested name before any observer, stored object or session
 	// reads the request.
 	if refused := r.clientAdmissionRefusal(ctx, request.Model); refused != nil {
@@ -374,6 +383,9 @@ func (r *OpenAIRouter) decodeClientResponse(
 	mutation := clientResponseMutationWithIDs(ctx, source, r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }))
 	decoded, err := engine.TranslateResponse(source, target, body, mutation)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateDynamoResponseBackend(ctx, decoded.Envelope); err != nil {
 		return nil, err
 	}
 	ctx.SemanticResponse = &decoded.Response

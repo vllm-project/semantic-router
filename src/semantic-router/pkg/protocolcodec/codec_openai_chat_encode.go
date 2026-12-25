@@ -8,6 +8,9 @@ import (
 )
 
 func (OpenAIChatCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+	if err := validateDynamoRequestEnvelope(envelope, llmprotocol.OpenAIChatV1, policy); err != nil {
+		return nil, nil, err
+	}
 	request, projectionDiagnostics := llmprotocol.ProjectResponsesReasoning(request, llmprotocol.OpenAIChatV1, false)
 	request, placementDiagnostics := llmprotocol.ProjectInstructionsAfterToolResults(request, llmprotocol.OpenAIChatV1)
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, placementDiagnostics, policy.Limits.Diagnostics)
@@ -49,6 +52,9 @@ func (OpenAIChatCodec) EncodeRequest(request llmprotocol.Request, envelope llmpr
 		return nil, diagnostics, validationErr
 	}
 	wire := encodeChatBaseRequest(request)
+	if err := applyDynamoChatRequestEnvelope(&wire, envelope.Dynamo, policy); err != nil {
+		return nil, diagnostics, err
+	}
 	if encodeErr := appendChatMessages(&wire, request); encodeErr != nil {
 		return nil, diagnostics, encodeErr
 	}
@@ -66,6 +72,21 @@ func (OpenAIChatCodec) EncodeRequest(request llmprotocol.Request, envelope llmpr
 	}
 	body, encodeErr := marshalWire(wire)
 	return body, diagnostics, encodeErr
+}
+
+func applyDynamoChatRequestEnvelope(wire *chatRequestWire, envelope *llmprotocol.DynamoEnvelope, policy llmprotocol.Policy) error {
+	if envelope == nil {
+		return nil
+	}
+	if envelope.RequestNVExt == nil {
+		return nil
+	}
+	encoded, err := encodeDynamoRequestNVExt(envelope.RequestNVExt, policy)
+	if err != nil {
+		return err
+	}
+	wire.NVExt = encoded
+	return nil
 }
 
 func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Policy) (llmprotocol.Diagnostics, error) {

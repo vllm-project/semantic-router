@@ -129,7 +129,7 @@ func (*closingSession) RequestBody([]byte, bool) (*routing.Effect, error) {
 	return &routing.Effect{}, nil
 }
 
-func (*closingSession) ResponseHeaders(routing.Header, bool) (*routing.Effect, error) {
+func (*closingSession) ResponseHeaders(routing.Header, bool, routing.BackendIdentity) (*routing.Effect, error) {
 	return &routing.Effect{}, nil
 }
 

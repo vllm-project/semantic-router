@@ -395,7 +395,7 @@ var answeredUpstream = map[string]func(t *testing.T, prepare func(*OpenAIRouter,
 		session := (&OpenAIRouter{}).newRoutingSession(context.Background(), nil)
 		session.router = startAnsweredReplay(t, session.ctx)
 		prepare(session.router, session.ctx)
-		_, err := session.ResponseHeaders(routing.Header{{Name: ":status", Value: status}, {Name: "content-type", Value: contentType}}, false)
+		_, err := session.ResponseHeaders(routing.Header{{Name: ":status", Value: status}, {Name: "content-type", Value: contentType}}, false, routing.BackendIdentity{})
 		require.NoError(t, err)
 		for i, chunk := range chunks {
 			_, err = session.ResponseBody([]byte(chunk), i == len(chunks)-1)

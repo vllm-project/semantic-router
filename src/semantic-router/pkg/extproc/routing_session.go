@@ -135,7 +135,8 @@ func (s *routingSession) SetUpstreamDeadline(deadline time.Time) {
 	}
 }
 
-func (s *routingSession) ResponseHeaders(header routing.Header, endOfStream bool) (*routing.Effect, error) {
+func (s *routingSession) ResponseHeaders(header routing.Header, endOfStream bool, backend routing.BackendIdentity) (*routing.Effect, error) {
+	s.router.captureNativeBackendIdentity(backend.Name, s.ctx)
 	if s.fallback != nil {
 		if status, err := strconv.Atoi(header.Get(":status")); err == nil && status >= 200 && status < 300 {
 			s.fallback.beginResponse(status)

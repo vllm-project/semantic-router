@@ -76,6 +76,13 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 		}
 	}
 	envelope := responseEnvelope(llmprotocol.OpenAIChatV1, replay, response.Generation, response.SourceStopReason, policy)
+	nvext, err := decodeDynamoResponseNVExt(wire.NVExt, policy)
+	if err != nil {
+		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
+	}
+	if nvext != nil {
+		envelope.Dynamo = &llmprotocol.DynamoEnvelope{ResponseNVExt: nvext}
+	}
 	// Public bytes too large to keep are rendered again rather than forwarded.
 	envelope.ResponseReencodeRequired = needsReencode || public && len(envelope.Response) == 0
 	return response, envelope, diagnostics, nil
@@ -360,6 +367,9 @@ func splitOutputUsage(total, reasoning int64, otherProvenance llmprotocol.UsageP
 }
 
 func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+	if err := validateDynamoResponseEnvelope(envelope, llmprotocol.OpenAIChatV1, policy); err != nil {
+		return nil, nil, err
+	}
 	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
 		for _, item := range items {
 			if err := requireReasoningRepresentation(llmprotocol.OpenAIChatV1, item.Content); err != nil {
@@ -394,6 +404,12 @@ func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope ll
 	}
 	wire.Choices = choices
 	wire.Usage = encodeChatUsage(response.Usage)
+	if envelope.Dynamo != nil && envelope.Dynamo.ResponseNVExt != nil {
+		wire.NVExt, err = encodeDynamoResponseNVExt(envelope.Dynamo.ResponseNVExt, policy)
+		if err != nil {
+			return nil, diagnostics, err
+		}
+	}
 	body, err := marshalWire(wire)
 	return body, diagnostics, err
 }

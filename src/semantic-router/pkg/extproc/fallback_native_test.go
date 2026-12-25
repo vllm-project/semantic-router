@@ -179,7 +179,7 @@ func TestNativeFallbackSuccessLeavesThePrimaryBreakerOpen(t *testing.T) {
 	require.NotNil(t, step.Call)
 	require.Equal(t, fallback.StateOpen, breaker.GetState("backend-primary"))
 
-	_, err = session.ResponseHeaders(routing.Header{{Name: ":status", Value: "200"}, {Name: "content-type", Value: "application/json"}}, false)
+	_, err = session.ResponseHeaders(routing.Header{{Name: ":status", Value: "200"}, {Name: "content-type", Value: "application/json"}}, false, routing.BackendIdentity{})
 	require.NoError(t, err)
 	require.Equal(t, "model-fallback-1", ctx.VSRSelectedModel)
 	require.Equal(t, fallback.StateOpen, breaker.GetState("backend-primary"), "the candidate's success closed the failed primary's breaker")
@@ -323,7 +323,7 @@ func TestNativeFallbackStopsWhereThePolicyStops(t *testing.T) {
 				_, err = session.ResponseHeaders(routing.Header{
 					{Name: ":status", Value: strconv.Itoa(status)},
 					{Name: "content-type", Value: "application/json"},
-				}, false)
+				}, false, routing.BackendIdentity{})
 				require.NoError(t, err)
 				_, err = session.ResponseBody([]byte(body), true)
 				require.NoError(t, err)

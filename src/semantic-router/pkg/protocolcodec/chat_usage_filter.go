@@ -693,11 +693,13 @@ func filterChatUsageFrame(
 			evidence.outputTokens = chatUsageCompletionTokens(usage)
 		}
 	}
-	if removedRepeatedFinish && len(choices) == 0 && (!hasUsage || bytes.Equal(bytes.TrimSpace(usage), []byte("null"))) {
+	nvext, hasNVExt := object["nvext"]
+	hasMetadata := hasNVExt && !bytes.Equal(bytes.TrimSpace(nvext), []byte("null"))
+	if removedRepeatedFinish && !hasMetadata && len(choices) == 0 && (!hasUsage || bytes.Equal(bytes.TrimSpace(usage), []byte("null"))) {
 		return nil, false, true, false, choices, nil
 	}
 	if hasUsage && stripUsage {
-		if len(choices) == 0 && !bytes.Equal(bytes.TrimSpace(usage), []byte("null")) {
+		if len(choices) == 0 && !hasMetadata && !bytes.Equal(bytes.TrimSpace(usage), []byte("null")) {
 			return nil, false, true, false, choices, nil
 		}
 		delete(object, "usage")

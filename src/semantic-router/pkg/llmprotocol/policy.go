@@ -200,6 +200,11 @@ type Limits struct {
 	// value bytes; RequestExtensionMembers bounds their count.
 	RequestExtensionBytes   int
 	RequestExtensionMembers int
+	DynamoNVExtBytes        int
+	DynamoNVExtStreamBytes  int
+	DynamoNVExtItems        int
+	DynamoNVExtStringBytes  int
+	DynamoNVExtTokenIDs     int
 }
 
 // MaxRequestTools is the most tools a request may declare for the codecs to
@@ -222,6 +227,9 @@ func DefaultPolicy() Policy {
 			IdentifierBytes: 1024, ToolCallIDBytes: 256 << 10, SchemaBytes: 4 << 20, MetadataBytes: 64 << 10,
 			MetadataEntries: 256, MetadataKeyBytes: 256, MetadataValueBytes: 8 << 10,
 			ToolArgumentsBytes: 4 << 20, ReasoningEffortBytes: 32,
+			DynamoNVExtBytes: 256 << 10, DynamoNVExtStreamBytes: 4 << 20, DynamoNVExtItems: 256,
+			DynamoNVExtStringBytes: 16 << 10, DynamoNVExtTokenIDs: 65_536,
+
 			StopSequences: 16, StopBytes: 64 << 10, LogitBiasEntries: 16_384, TextBytes: 16 << 20,
 			MediaReferenceBytes: 16 << 10, MediaDataBytes: 48 << 20,
 			SSEFrameBytes: 1 << 20, UnfinishedArguments: 4 << 20,
@@ -271,6 +279,10 @@ type Envelope struct {
 	ResponseReencodeRequired bool // Provider decorations must not be replayed to a same-format client.
 	SourceStop               string
 	ResponseRender           ResponseRenderContext
+	// Dynamo carries bounded, provider-specific wire fidelity. It is separate
+	// from the neutral Request and Response contracts and is never trusted
+	// identity or authorization state.
+	Dynamo *DynamoEnvelope
 	// OutputLimitField is the member a Chat request set its output limit with,
 	// max_tokens or max_completion_tokens, so an error about the limit names
 	// the one the client sent.

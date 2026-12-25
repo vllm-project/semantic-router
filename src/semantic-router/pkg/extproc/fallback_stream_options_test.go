@@ -214,7 +214,7 @@ func streamTheCandidate(t *testing.T, session *routingSession, call *routing.Cal
 	reply := candidateStreamReply(t, call.Request.Body)
 	_, err := session.ResponseHeaders(routing.Header{
 		{Name: ":status", Value: "200"}, {Name: "content-type", Value: "text/event-stream"},
-	}, false)
+	}, false, routing.BackendIdentity{})
 	require.NoError(t, err)
 	effect, err := session.ResponseBody(reply, true)
 	require.NoError(t, err)

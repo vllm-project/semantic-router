@@ -214,3 +214,21 @@ func TestHeldStreamBridgesABufferedAnswer(t *testing.T) {
 		t.Fatalf("a complete upstream answer must not be reported as incomplete: %q", client)
 	}
 }
+
+func TestBufferedResponsesBridgeRequiresDynamoBackend(t *testing.T) {
+	body := []byte(`{"id":"resp_1","object":"response","created_at":1,"model":"public-model","status":"completed","output":[{"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"hello","annotations":[]}]}],"nvext":{"completion_token_ids":[42]}}`)
+	router := &OpenAIRouter{}
+	ctx := &RequestContext{
+		SourceFormat: llmprotocol.OpenAIResponsesV1, TargetFormat: llmprotocol.OpenAIResponsesV1,
+		RequestModel: "public-model", TraceContext: context.Background(),
+		SemanticRequest: &llmprotocol.Request{Generation: 1, Model: "public-model", Stream: true},
+	}
+	if frames, ok := router.bridgeBufferedResponsesBody(body, ctx); ok || len(frames) != 0 {
+		t.Fatal("untrusted Dynamo metadata reached the stream")
+	}
+	ctx.AllowDynamoExtensions = true
+	frames, ok := router.bridgeBufferedResponsesBody(body, ctx)
+	if !ok || bytes.Count(frames, []byte(`"completion_token_ids":[42]`)) != 1 {
+		t.Fatalf("expected one Dynamo extension on the public response, got %s", frames)
+	}
+}
