@@ -240,6 +240,28 @@ def test_source_digest_follows_file_contents(tmp_path):
     assert len(seen) == 5
 
 
+def test_source_digest_survives_committing_a_dirty_file(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("version: v0.3\n", encoding="utf-8")
+    source = tmp_path / "router.go"
+    source.write_text("package router\n", encoding="utf-8")
+    _commit_all(tmp_path)
+    source.write_text("package router\n// edited before start\n", encoding="utf-8")
+    plugin = tmp_path / "plugins" / "plugin.go"
+    plugin.parent.mkdir()
+    plugin.write_text("package plugin\n", encoding="utf-8")
+    frozen = collect_identity(tmp_path, config).source_digest
+    _commit_all(tmp_path)
+    assert collect_identity(tmp_path, config).source_digest == frozen
+    plugin.unlink()
+    removed = collect_identity(tmp_path, config).source_digest
+    assert removed != frozen
+    _commit_all(tmp_path)
+    assert collect_identity(tmp_path, config).source_digest == removed
+    source.write_text("package router\n", encoding="utf-8")
+    assert collect_identity(tmp_path, config).source_digest not in (frozen, removed)
+
+
 @pytest.mark.parametrize("tracked", [False, True])
 def test_source_digest_leaves_the_campaign_files_out(tmp_path, tracked):
     config = tmp_path / "config.yaml"

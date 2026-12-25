@@ -103,7 +103,7 @@ def _git_revision(root: Path) -> str:
 
 
 def _source_digest(root: Path, own: tuple[Path, ...]) -> str:
-    """Digest HEAD's entries plus the contents of every file that differs."""
+    """Digest the Git blob of every file under root, committed or not."""
 
     listed = _git_output(root, ["ls-tree", "-r", "-z", "HEAD"])
     changed = _git_output(
@@ -112,18 +112,35 @@ def _source_digest(root: Path, own: tuple[Path, ...]) -> str:
     untracked = _git_output(root, ["ls-files", "-z", "--others", "--exclude-standard"])
     if listed is None or changed is None or untracked is None:
         return directory_digest(root, own)
-    checksum = hashlib.sha256()
+    pending = {
+        relative
+        for relative in f"{changed}\0{untracked}".split("\0")
+        if relative and not _skipped(root, relative, own)
+    }
+    blobs: dict[str, str] = {}
     for entry in listed.split("\0"):
         meta, _, relative = entry.partition("\t")
-        if relative and not _skipped(root, relative, own):
-            blob = meta.rsplit(" ", 1)[-1]
-            checksum.update(f"{blob}\0{relative}\0".encode())
-    for relative in sorted(set(f"{changed}\0{untracked}".split("\0"))):
-        if not relative or _skipped(root, relative, own):
-            continue
-        path = root / relative
-        content = file_digest(path) if path.is_file() else "missing"
-        checksum.update(f"{relative}\0{content}\0".encode())
+        if relative and relative not in pending and not _skipped(root, relative, own):
+            blobs[relative] = meta.rsplit(" ", 1)[-1]
+    # Hash working-tree files as Git would, so committing them keeps the digest.
+    # shortcut: --stdin-paths takes one path per line (git 2.34 has no -z), so a
+    # path holding a newline falls back to the content digest.
+    present = sorted(relative for relative in pending if (root / relative).is_file())
+    if any("\n" in relative for relative in present):
+        return directory_digest(root, own)
+    if present:
+        hashed = _git_output(
+            root, ["hash-object", "--stdin-paths"], stdin="\n".join(present) + "\n"
+        )
+        if hashed is None:
+            return directory_digest(root, own)
+        try:
+            blobs.update(zip(present, hashed.split("\n"), strict=True))
+        except ValueError:
+            return directory_digest(root, own)
+    checksum = hashlib.sha256()
+    for relative in sorted(blobs):
+        checksum.update(f"{blobs[relative]}\0{relative}\0".encode())
     return checksum.hexdigest()
 
 
@@ -133,7 +150,7 @@ def _skipped(root: Path, relative: str, own: tuple[Path, ...]) -> bool:
     return is_own(root / relative, own)
 
 
-def _git_output(root: Path, args: list[str]) -> str | None:
+def _git_output(root: Path, args: list[str], stdin: str | None = None) -> str | None:
     try:
         completed = subprocess.run(
             ["git", "-C", str(root), *args],
@@ -141,6 +158,7 @@ def _git_output(root: Path, args: list[str]) -> str | None:
             capture_output=True,
             text=True,
             timeout=10,
+            input=stdin,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
