@@ -56,6 +56,9 @@ func ValidateKeywordRuleContract(rule KeywordRule) error {
 			}
 		}
 	}
+	if err := validateKeywordThresholds(rule); err != nil {
+		return err
+	}
 	if err := validateKeywordInputContract(rule, method); err != nil {
 		return err
 	}
@@ -127,6 +130,23 @@ func validateKeywordInputContract(rule KeywordRule, method string) error {
 	}
 	if rule.Count != nil || rule.Density != nil {
 		return fmt.Errorf("input.tool_results matches on which keywords occur in a tool result; count and density count one text")
+	}
+	return nil
+}
+
+// validateKeywordThresholds refuses a negative threshold, which the DSL
+// validator refuses too: no word is within a negative edit distance, so a
+// fuzzy rule would never match, and every BM25 or n-gram score is at least a
+// negative threshold, so the threshold would filter nothing. Zero keeps
+// meaning the default.
+func validateKeywordThresholds(rule KeywordRule) error {
+	switch {
+	case rule.FuzzyThreshold < 0:
+		return fmt.Errorf("fuzzy_threshold must be >= 0, got %d", rule.FuzzyThreshold)
+	case rule.BM25Threshold < 0:
+		return fmt.Errorf("bm25_threshold must be >= 0, got %v", rule.BM25Threshold)
+	case rule.NgramThreshold < 0:
+		return fmt.Errorf("ngram_threshold must be >= 0, got %v", rule.NgramThreshold)
 	}
 	return nil
 }
