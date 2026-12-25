@@ -425,3 +425,21 @@ func TestWarmReadBodyChangesOnlyTheOutput(t *testing.T) {
 	_, err := warmReadBody([]byte(`{"max_tokens":9000,"thinking":{"type":"enabled","budget_tokens":8000}}`))
 	require.ErrorIs(t, err, errWarmReadThinking)
 }
+
+// A call the Router makes itself carries as large a body as a client may send:
+// a long session with pictures has to reach a fallback, and have its prompt
+// read again, as it reached its first model.
+func TestTheRoutersOwnCallsCarryALargeConversation(t *testing.T) {
+	harness, provider := newWarmHarness(t)
+	dispatch, err := harness.router.resolveProviderDispatch("plain-msg", "", false)
+	require.NoError(t, err)
+	body, err := json.Marshal(map[string]any{
+		"model": "plain-msg", "max_tokens": 0, "messages": []any{map[string]any{"role": "user", "content": strings.Repeat("picture ", 20<<20/8)}},
+	})
+	require.NoError(t, err)
+	caller := &RequestContext{RequestID: "large", TraceContext: t.Context(), Headers: map[string]string{}}
+	_, status, err := harness.router.dispatchProviderHTTP(t.Context(), caller, dispatch, providerCall{name: "large", body: body, timeout: time.Minute})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, provider.reads(), 1)
+}

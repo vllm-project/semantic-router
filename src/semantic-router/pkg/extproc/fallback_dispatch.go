@@ -1065,8 +1065,10 @@ func (r *OpenAIRouter) dispatchProviderHTTP(
 		return nil, 0, err
 	}
 	client, err := connector.New(base, authorize, connector.Options{
-		AttemptTimeout:   timeout,
-		MaxRequestBytes:  16 << 20,
+		AttemptTimeout: timeout,
+		// As much as the Router takes from a client: a conversation with many
+		// pictures, which its first model was sent, has to reach a fallback.
+		MaxRequestBytes:  int64(llmprotocol.DefaultPolicy().Limits.BodyBytes),
 		MaxResponseBytes: 32 << 20,
 		MaxErrorBytes:    8 << 10,
 		TLSConfig:        tlsConfig,

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -156,7 +157,8 @@ func refsHoldingStep(refs []config.ModelRef, step config.ModelRef) []config.Mode
 }
 
 // protectionHeldCandidate is the candidate Router Learning protection holds
-// for the request's key.
+// for the request's key, or, for a side request that goes on from its agent's
+// conversation, the one it holds for the agent.
 func (r *OpenAIRouter) protectionHeldCandidate(ctx *RequestContext) (config.ModelRef, bool) {
 	cfg := r.Config.RouterLearning.Protection
 	if !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() || ctx.LooperRequest || ctx.Hop != nil {
@@ -166,11 +168,44 @@ func (r *OpenAIRouter) protectionHeldCandidate(ctx *RequestContext) (config.Mode
 	if !ok {
 		return config.ModelRef{}, false
 	}
-	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey))
+	if key := r.continuedAgentKey(ctx, identity); key != "" {
+		if held, ok := candidateHeldUnder(ctx, key); ok {
+			return held, true
+		}
+	}
+	return candidateHeldUnder(ctx, identity.memoryKey)
+}
+
+// candidateHeldUnder is the candidate protection holds under a memory key.
+func candidateHeldUnder(ctx *RequestContext, memoryKey string) (config.ModelRef, bool) {
+	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), memoryKey))
 	if !ok || strings.TrimSpace(snapshot.CurrentModel) == "" {
 		return config.ModelRef{}, false
 	}
 	return heldCandidate(snapshot), true
+}
+
+// continuedAgentKey is the memory key of the agent whose conversation an
+// auxiliary request goes on from, with the agent's tools. Claude Code asks
+// such a request for a line on what a subagent is doing, or for what the user
+// may say next, on a copy of the agent's own request, so that it reads the
+// prompt the provider has cached for the agent. On another model, or at
+// another effort, the provider would write the whole conversation again for
+// an answer of a few words, so a decision that keeps serves it on the
+// agent's step. The key is "" for any other request: a call without the
+// agent's tools shares no prompt with it, and a compaction is routed as its
+// recipe says.
+func (r *OpenAIRouter) continuedAgentKey(ctx *RequestContext, identity routerLearningIdentity) string {
+	if identity.sideClass != config.AgentRequestClassAuxiliary || identity.agentKey == "" ||
+		identity.scope != config.RouterLearningScopeConversation || ctx.SemanticRequest == nil || len(ctx.SemanticRequest.Tools) == 0 {
+		return ""
+	}
+	// A compacted conversation is held under the key of the one it continues.
+	start := sessionMemoKey{scope: compactionContinuityScope(ctx, identity.sessionID), id: "start\x00" + identity.agentKey}
+	if continued, ok := routerCompactionContinuity.get(start, r.sessionMemoTTL(), time.Now()); ok && continued.value != "" {
+		return continued.value
+	}
+	return identity.agentKey
 }
 
 // planRetentionMove is where a move decision routes the request, or why it
