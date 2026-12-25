@@ -386,9 +386,9 @@ func (p *LFUPolicy) OnRemove(entryIndex int, requestID string) {
 	}
 }
 
-func (p *LFUPolicy) findMinFreqBucketLocked() (int, *doublyLinkedList) {
-	minFreq := 0
-	var minBucket *doublyLinkedList
+func (p *LFUPolicy) findMinFreqBucketLocked() (int64, *dlList) {
+	var minFreq int64
+	var minBucket *dlList
 	for f, b := range p.freqBucket {
 		if b == nil || b.isEmpty() {
 			continue
