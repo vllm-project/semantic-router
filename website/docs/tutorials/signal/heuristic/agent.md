@@ -148,7 +148,8 @@ Copilot CLI is known by its User-Agent, which starts with
 a subagent its `task` tool launched, which is `subagent`, and
 `conversation-compaction` for its summary of the history, which is
 `compaction`; every other call is `main`. Its subagents name no id of their
-own, so they share one agent beside the main agent, and no subagent type.
+own, so they share one agent beside the main agent, and no subagent type. Run
+with `-p` it makes no title call.
 
 OpenClaw marks no request class either. OpenClaw 2026.12.16 compacts in the
 conversation itself, with its tools: its last user message, after the minute

@@ -287,6 +287,40 @@ def test_graphs_skip_adas_per_row_fp8_product_before_pytorch_2_12(
     assert quantized.capture_safe(nn.Sequential(layer)) is captured
 
 
+@pytest.mark.parametrize(
+    "capability, unscaled, rowwise, rows, dtype",
+    [
+        ((8, 9), True, True, 256, torch.float32),
+        ((9, 0), False, True, 256, torch.float32),
+        ((12, 0), False, True, 256, torch.float32),
+        ((12, 1), True, False, 0, torch.bfloat16),
+    ],
+)
+def test_only_ada_and_compute_capability_12_1_take_the_fp8_product_unscaled(
+    monkeypatch, capability, unscaled, rowwise, rows, dtype
+):
+    import sys
+    import types
+
+    from vllm_srun.engines.native import quantized
+
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(
+        torch.cuda, "get_device_capability", lambda device=None: capability
+    )
+    monkeypatch.setattr(quantized, "float8_format", lambda device: torch.float8_e4m3fn)
+    monkeypatch.setattr(quantized, "ROWWISE_CAPTURE_SAFE", True)
+    monkeypatch.setitem(
+        sys.modules,
+        "vllm_srun.accel.triton_fp8",
+        types.SimpleNamespace(quantize_rows=None),
+    )
+    layer = quantized.Float8Linear(nn.Linear(16, 16, bias=False))
+    layer.prepare()
+    assert (layer.unscaled_product, layer.rowwise) == (unscaled, rowwise)
+    assert (layer.unscaled_rows, layer.unscaled_dtype) == (rows, dtype)
+
+
 FP4 = {
     "num_bits": 4,
     "type": "float",

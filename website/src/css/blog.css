@@ -1088,49 +1088,72 @@ html[data-route-kind='blog'] body,
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
+  gap: 0.75rem;
+  margin-top: var(--space-3);
 }
 
+/* One size for every action, in the homepage's ink and paper, so a logo keeps its own colours beside the label. */
 .site-launch__btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 9.5rem;
   height: 44px;
   padding: 0 1.25rem;
   border-radius: var(--radius-full);
   background: var(--site-surface);
-  box-shadow: inset 0 0 0 1px var(--site-border-strong);
-  color: var(--site-text);
+  box-shadow: inset 0 0 0 1px var(--site-border-strong), 0 1px 2px rgba(16, 24, 40, 0.05);
+  color: var(--site-text-strong);
   font-size: 0.9375rem;
-  font-weight: var(--site-font-weight-semibold);
+  font-weight: var(--site-font-weight-medium);
+  letter-spacing: -0.01em;
+  line-height: 1;
   white-space: nowrap;
   text-decoration: none;
-  transition: box-shadow var(--site-transition-fast), background-color var(--site-transition-fast), color var(--site-transition-fast);
+  transition: transform var(--site-transition-fast), box-shadow var(--site-transition-fast), background-color var(--site-transition-fast);
+}
+
+.site-launch__btn .site-launch__btn-icon {
+  display: block;
+  flex: none;
+  width: auto;
+  height: 18px;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
 }
 
 .site-launch__btn:hover {
-  box-shadow: inset 0 0 0 1px var(--site-text);
+  box-shadow: inset 0 0 0 1px var(--site-border-strong), 0 6px 16px rgba(16, 24, 40, 0.1);
   color: var(--site-text-strong);
   text-decoration: none;
+  transform: translateY(-1px);
 }
 
-.site-launch__btn--primary,
-.site-launch__btn--primary:hover {
-  box-shadow: none;
-  color: #ffffff;
+.site-launch__btn:focus-visible {
+  outline: 2px solid var(--site-accent);
+  outline-offset: 3px;
 }
 
 .site-launch__btn--primary {
-  background: var(--ember);
+  background: var(--site-cta-bg);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.16);
+  color: var(--site-cta-text);
 }
 
 .site-launch__btn--primary:hover {
-  background: var(--ember-hi);
+  background: var(--site-cta-bg-hover);
+  box-shadow: 0 6px 16px rgba(16, 24, 40, 0.2);
+  color: var(--site-cta-text);
 }
 
-[data-theme='dark'] .site-launch__btn--primary,
-[data-theme='dark'] .site-launch__btn--primary:hover {
-  color: #0a0c10;
+@media (prefers-reduced-motion: reduce) {
+  .site-launch__btn,
+  .site-launch__btn:hover {
+    transform: none;
+    transition: none;
+  }
 }
 
 .site-launch .site-launch__content {
@@ -1174,6 +1197,11 @@ html[data-route-kind='blog'] body,
   text-wrap: balance;
 }
 
+/* An id such as a repository's pull request stays on one line instead of breaking at its hyphens. */
+.site-launch .launch-nowrap {
+  white-space: nowrap;
+}
+
 /* The post's own figures: framed white cards, uncapped, captions centred under them. */
 .site-launch .markdown > figure [class*='imageLink_'] {
   border-radius: 24px;
@@ -1188,6 +1216,14 @@ html[data-route-kind='blog'] body,
   max-width: var(--launch-read);
   margin-inline: auto;
   text-align: center;
+}
+
+/* MDX wraps a caption's text in a paragraph, which takes the caption's own size and spacing. */
+.site-launch .markdown > figure figcaption > p {
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 /* The byline and tags: one quiet line at the end, on the reading column. */
@@ -1238,10 +1274,5 @@ html[data-route-kind='blog'] body,
 @media (max-width: 700px) {
   .site-launch .site-launch__content {
     font-size: 1.0625rem;
-  }
-
-  .site-launch__btn {
-    flex: 1 1 100%;
-    justify-content: center;
   }
 }
