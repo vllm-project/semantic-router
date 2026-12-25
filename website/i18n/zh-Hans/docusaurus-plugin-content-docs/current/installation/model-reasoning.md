@@ -154,7 +154,7 @@ retention:
 | 位置 | 内容 |
 | --- | --- |
 | `x-vsr-selected-reasoning-effort` | 请求发往所选模型时的 effort，例如 `high` |
-| `x-vsr-ladder-move` | 在 Router Learning protection 下，请求沿阶梯做了什么：`effort_up`、`effort_down`、`model_up`、`model_down`、`keep`、`end`、`hold` 或 `fresh` |
+| `x-vsr-ladder-move` | 在 Router Learning protection 下，请求沿阶梯做了什么：`effort_up`、`effort_down`、`model_up`、`model_down`、`keep`、`end`、`hold`、`handoff`、`return` 或 `fresh` |
 | `x-vsr-reasoning-tokens` | 缓冲响应中用于推理的输出 token：OpenAI 的 `completion_tokens_details.reasoning_tokens` 或 `output_tokens_details.reasoning_tokens`，Anthropic 的 `output_tokens_details.thinking_tokens` |
 | Router Replay | `reasoning_effort`、`reasoning_effort_source`（`route` 或 `client`）、`ladder_move` 和 `cost_accounting.reasoning_tokens` |
 
