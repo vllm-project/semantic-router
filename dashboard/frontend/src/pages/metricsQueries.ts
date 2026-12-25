@@ -130,8 +130,12 @@ function modelExpressions(over: (metric: string, labels?: string) => string) {
 
 /** One instant query for the per-model table: each series carries its `stat`. */
 export function modelSummaryQuery(window: MetricsWindow): string {
-  const expressions = modelExpressions(increases(window.range))
-  return MODEL_METRICS.map((metric) => tagged(expressions[metric], 'stat', metric)).join(' or ')
+  const over = increases(window.range)
+  const expressions = modelExpressions(over)
+  return [
+    ...MODEL_METRICS.map((metric) => tagged(expressions[metric], 'stat', metric)),
+    tagged(`sum by (model, reason) (${over('llm_request_errors_total')})`, 'stat', 'error_reasons'),
+  ].join(' or ')
 }
 
 export function modelSeriesQuery(metric: ModelMetric, window: MetricsWindow): string {
