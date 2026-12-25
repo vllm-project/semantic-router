@@ -2,6 +2,7 @@
 
 import json
 import runpy
+from bisect import bisect_left
 from collections import Counter
 from copy import deepcopy
 from functools import lru_cache
@@ -260,7 +261,58 @@ def _probe_order(items, rows):
         yield proposal
 
 
-def _questions(recipe, rows, make, *, probes=0):
+def _session_cuts(rows, decision, key, current, limit):
+    """Probe comparable fractions of sessions rather than distinct score ranks."""
+    refs = decision.get("modelRefs", [])
+    if len(refs) != 1 or decision.get("retention"):
+        return
+    model = refs[0].get("model")
+    groups = {}
+    for row in rows:
+        session = row.get("session_sha256")
+        if (
+            not session
+            or row.get("ladder_move") == "hold"
+            or row.get("selection_method") == "hold_decision"
+        ):
+            continue
+        score = (row.get("signal_values") or {}).get(key)
+        if not is_number(score) or not 0 <= score <= 1:
+            continue
+        priority = row.get("decision_priority")
+        if is_number(priority) and priority > decision.get("priority", 0):
+            continue
+        if (
+            row.get("selected_model") == model
+            or row.get("decision") == decision["name"]
+        ):
+            continue
+        if current is None:
+            answers = (row.get("signals") or {}).get("decision") or []
+            label = key.removeprefix("systemone:")
+            prefix = label.split(":", 1)[0] + ":"
+            if label in answers or not any(
+                isinstance(v, str) and v.startswith(prefix) for v in answers
+            ):
+                continue
+        elif score >= current:
+            continue
+        groups[session] = max(groups.get(session, 0), score)
+    scores = sorted(groups.values())
+    cuts = classes({"before": current}, scores)
+    if not cuts:
+        return
+    mass = {v: len(scores) - bisect_left(scores, v) for v in cuts}
+    for i in range(1, limit + 1):
+        target = len(scores) * i / (limit + 1)
+        if not mass:
+            break
+        cutoff = min(mass, key=lambda v: (abs(mass[v] - target), mass[v]))
+        del mass[cutoff]
+        yield len(scores), cutoff
+
+
+def _questions(recipe, rows, make, *, probes=0, sessions=0):
     questions = {
         s["name"]: s for s in (recipe.get("signals") or {}).get("systemone", [])
     }
@@ -270,7 +322,7 @@ def _questions(recipe, rows, make, *, probes=0):
         nodes = list(_nodes(d.get("rules")))
         for path, node in nodes:
             target = [d["name"], *path]
-            if not probes and _logical(node):
+            if not (probes or sessions) and _logical(node):
                 op = node["operator"]
                 yield make("rule_logic", target, op, "OR" if op == "AND" else "AND")
             if node.get("type") != "systemone" or node.get("name") not in questions:
@@ -289,7 +341,7 @@ def _questions(recipe, rows, make, *, probes=0):
                 continue
             before = (predicate or {}).get("gte")
             usual = list(_probabilities(rows, key, before))
-            if not probes:
+            if not (probes or sessions):
                 for cutoff in usual:
                     yield make("rule_probability", target, before, cutoff)
                 continue
@@ -299,11 +351,21 @@ def _questions(recipe, rows, make, *, probes=0):
             current = (guard or {}).get("gte")
             if current is None and q.get("type") != "choice":
                 continue
+            if sessions:
+                for rank, (support, cutoff) in enumerate(
+                    _session_cuts(rows, d, key, current, sessions)
+                ):
+                    if cutoff not in usual:
+                        proposal = make("rule_probability", target, before, cutoff)
+                        pending.append(
+                            ((key, rank), rank, (-support, len(nodes)), proposal)
+                        )
+                continue
             for rank, cutoff in enumerate(_boundaries(rows, key, current, probes)):
                 if cutoff not in usual:
                     proposal = make("rule_probability", target, before, cutoff)
                     pending.append((key, rank, len(nodes), proposal))
-    if probes:
+    if probes or sessions:
         yield from _probe_order(pending, rows)
         return
     for name in sorted(readers):
@@ -315,14 +377,14 @@ def _questions(recipe, rows, make, *, probes=0):
             yield make("signal_probability", [name], pred["gte"], cutoff)
 
 
-def proposals(doc, public, base, options, rows, *, probes=0):
+def proposals(doc, public, base, options, rows, *, probes=0, sessions=0):
     recipe = require_isolated(doc, public)
 
     def make(*args, **kwargs):
         return _declared(public, recipe, base, *args, **kwargs)
 
-    if probes:
-        yield from _questions(recipe, rows, make, probes=probes)
+    if probes or sessions:
+        yield from _questions(recipe, rows, make, probes=probes, sessions=sessions)
         return
     if options.get("source"):
         for family, name, before, item in variants.choices(

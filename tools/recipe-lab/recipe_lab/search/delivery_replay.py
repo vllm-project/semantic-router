@@ -30,6 +30,7 @@ from recipe_lab.search import exposure, parameter_space, vector_cache
 SCHEMA = "recipe-lab-delivery-replay-v1"
 MAX_CANDIDATES = 128
 DEFAULT_BOUNDARY_PROBES = 2
+DEFAULT_SESSION_PROBES = 2
 MAX_BOUNDARY_PROBES = 8
 REGULAR_EDITS_PER_PROBE = 3
 
@@ -84,23 +85,41 @@ def proposals(doc, public, strong, fast, base, options, rows):
         type(probes) is int and 0 <= probes <= MAX_BOUNDARY_PROBES,
         "invalid boundary probe count",
     )
+    sessions = options.get("session_probes", DEFAULT_SESSION_PROBES)
+    check(
+        type(sessions) is int and 0 <= sessions <= MAX_BOUNDARY_PROBES,
+        "invalid session probe count",
+    )
     families = defaultdict(list)
     for proposal in _regular(doc, public, strong, fast, base, options, rows):
         action = proposal["space"]["action"]
         families[parameter_space.ACTION_FAMILY[action]].append(proposal)
     hits = Counter(row.get("decision") for row in rows)
     stream = _interleave(_by_decision(items, hits) for items in families.values())
-    if probes:
-        extra = maintained.proposals(doc, public, base, options, rows, probes=probes)
-        for proposal in extra:
-            yield from islice(stream, REGULAR_EDITS_PER_PROBE)
-            yield proposal
+    local = (
+        maintained.proposals(doc, public, base, options, rows, probes=probes)
+        if probes
+        else ()
+    )
+    medium = (
+        maintained.proposals(doc, public, base, options, rows, sessions=sessions)
+        if sessions
+        else ()
+    )
+    for group in zip_longest(local, medium):
+        # Keep the original boundary cadence when adding a session probe.
+        yield from islice(stream, REGULAR_EDITS_PER_PROBE - int(None not in group))
+        yield from (item for item in group if item is not None)
     yield from stream
 
 
 def recorded_options(proof):
     """Old pinned delivery packets predate boundary probes."""
-    return {"boundary_probes": 0, **proof.get("search_options", {})}
+    return {
+        "boundary_probes": 0,
+        "session_probes": 0,
+        **proof.get("search_options", {}),
+    }
 
 
 def inventory(doc, public, strong, fast, base, *, search=None, rows=()):
@@ -129,7 +148,13 @@ def _inventory(doc, public, strong, fast, base, search, rows):
     check(
         isinstance(options, dict)
         and set(options)
-        <= {"max_candidates", "generation", "source", "boundary_probes"},
+        <= {
+            "max_candidates",
+            "generation",
+            "source",
+            "boundary_probes",
+            "session_probes",
+        },
         "unknown native search option",
     )
     limit = options.get("max_candidates", 32)
@@ -524,6 +549,7 @@ def replay(
         "helper_sha256": sha,
         "search_options": {
             "boundary_probes": DEFAULT_BOUNDARY_PROBES,
+            "session_probes": DEFAULT_SESSION_PROBES,
             **(search or {}),
         },
         "routes": routes,

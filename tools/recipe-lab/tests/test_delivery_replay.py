@@ -435,3 +435,49 @@ def test_replay_rejects_invalid_client_identifier(agent):
 
     with pytest.raises(ValueError, match="invalid replay User-Agent"):
         replay_user_agent(agent)
+
+
+def test_session_probes_weight_independent_sessions_and_preserve_old_proofs():
+    from recipe_lab.actions import maintained
+
+    key = "systemone:kind:change"
+    lane = {"name": "promote", "modelRefs": [{"model": "expert"}], "priority": 12}
+    rows = [
+        {
+            "session_sha256": str(i),
+            "decision": "base",
+            "selected_model": "small",
+            "signals": {"decision": ["kind:keep"]},
+            "signal_values": {key: i / 10},
+        }
+        for i in range(1, 10)
+    ]
+
+    def cuts(packet):
+        return list(maintained._session_cuts(packet, lane, key, None, 2))
+
+    assert cuts(rows) == [(9, 0.65), (9, 0.35)]
+    extra = [
+        dict(rows[-1], session_sha256="other", **fields)
+        for fields in (
+            {"ladder_move": "hold"},
+            {"decision_priority": 13},
+            {"selected_model": "expert"},
+            {"signals": {"decision": ["kind:change"]}},
+        )
+    ]
+    assert cuts(rows[::-1] + rows[:1] * 100 + extra) == cuts(rows)
+    assert not cuts([{**r, "session_sha256": "one"} for r in rows])
+    assert (
+        dr.recorded_options({"search_options": {"boundary_probes": 1}})[
+            "session_probes"
+        ]
+        == 0
+    )
+    for value in (True, -1, 1.5, 9):
+        with pytest.raises(ValueError, match="session probe"):
+            next(
+                dr.proposals(
+                    {}, PUBLIC, STRONG, FAST, "base", {"session_probes": value}, []
+                )
+            )
