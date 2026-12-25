@@ -221,3 +221,55 @@ func TestKeepingTheSharedCopyLeavesALaterValue(t *testing.T) {
 	require.True(t, ok)
 	require.Eventually(t, func() bool { return server.Exists(shared) }, time.Second, time.Millisecond)
 }
+
+// A client's history holds keys the shared store knows nothing of, and each
+// is asked for once: what the Router remembers of a reply it remembered before
+// the client had it. The newest reply is the exception, since the Router that
+// served it may still be writing.
+func TestAMissInAClientsHistoryIsAskedForOnce(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	old, newest, now := sessionMemoKey{scope: "s", id: "old"}, sessionMemoKey{scope: "s", id: "newest"}, time.Now()
+	a := newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
+
+	_, ok := b.getHeld(old, false, ttl, now)
+	require.False(t, ok)
+	asked := server.CommandCount()
+	for range 20 { // the session goes on for hours
+		now = now.Add(20 * time.Minute)
+		_, ok = b.getHeld(old, false, ttl, now)
+		require.False(t, ok)
+	}
+	require.Equal(t, asked, server.CommandCount(), "the store is not asked again")
+
+	_, ok = b.getHeld(newest, true, ttl, now)
+	require.False(t, ok)
+	a.put(newest, "provider id", "model-a", ttl, now)
+	entry, ok := b.getHeld(newest, true, ttl, now)
+	require.True(t, ok, "the other Router's entry arrived since")
+	require.Equal(t, "provider id", entry.value)
+
+	b.put(old, "known after all", "model-b", ttl, now)
+	entry, ok = b.getHeld(old, false, ttl, now)
+	require.True(t, ok, "an entry replaces the miss")
+	require.Equal(t, "known after all", entry.value)
+}
+
+// A store that fails to answer says nothing about a key, so the key is asked
+// for again.
+func TestAStoreThatDoesNotAnswerIsAskedAgain(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	key, now := sessionMemoKey{scope: "s", id: "held"}, time.Now()
+	newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes).put(key, "provider id", "model-a", ttl, now)
+
+	other := newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
+	server.SetError("LOADING")
+	_, ok := other.getHeld(key, false, ttl, now)
+	require.False(t, ok)
+	server.SetError("")
+	entry, ok := other.getHeld(key, false, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "provider id", entry.value)
+}
