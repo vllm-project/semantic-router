@@ -70,11 +70,33 @@ func (m *Manager) Search(ctx context.Context, id string, query []float32, topK i
 	return m.backend.Search(ctx, id, query, topK, threshold, filter)
 }
 
+type batchInsertBackend interface {
+	insertChunksNoFlush(ctx context.Context, vectorStoreID string, chunks []EmbeddedChunk) error
+	flushCollection(ctx context.Context, vectorStoreID string) error
+}
+
 func (m *Manager) InsertChunks(ctx context.Context, id string, chunks []EmbeddedChunk) error {
 	if err := m.CheckEmbeddingCompatibility(id); err != nil {
 		return err
 	}
 	return m.backend.InsertChunks(ctx, id, chunks)
+}
+
+func (m *Manager) insertChunkBatch(ctx context.Context, id string, chunks []EmbeddedChunk) error {
+	if err := m.CheckEmbeddingCompatibility(id); err != nil {
+		return err
+	}
+	if batchBackend, ok := m.backend.(batchInsertBackend); ok {
+		return batchBackend.insertChunksNoFlush(ctx, id, chunks)
+	}
+	return m.backend.InsertChunks(ctx, id, chunks)
+}
+
+func (m *Manager) flushChunkBatches(ctx context.Context, id string) error {
+	if batchBackend, ok := m.backend.(batchInsertBackend); ok {
+		return batchBackend.flushCollection(ctx, id)
+	}
+	return nil
 }
 
 func (m *Manager) HybridSearch(ctx context.Context, id, query string, vector []float32, topK int, threshold float32, filter map[string]interface{}, cfg *HybridSearchConfig) ([]SearchResult, error) {
