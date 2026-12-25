@@ -31,7 +31,11 @@ func TestModelPromptCacheSurvivesTheExport(t *testing.T) {
 	for block, want := range map[string]ModelPromptCache{
 		"":                                {},
 		"prompt_cache: {automatic: true}": {Automatic: true},
-		"prompt_cache: {automatic: true, ttl: 1h}": {Automatic: true, TTL: "1h"},
+		"prompt_cache: {automatic: true, ttl: 1h}":   {Automatic: true, TTL: "1h"},
+		"prompt_cache: {keep_warm: {enabled: true}}": {KeepWarm: PromptCacheKeepWarm{Enabled: true}},
+		"prompt_cache: {automatic: true, keep_warm: {enabled: true, max_reads: 2, min_prompt_tokens: 50000}}": {
+			Automatic: true, KeepWarm: PromptCacheKeepWarm{Enabled: true, MaxReads: 2, MinPromptTokens: 50000},
+		},
 	} {
 		parsed, err := ParseYAMLBytes([]byte(fmt.Sprintf(promptCacheDoc, "messages", block)))
 		if err != nil {
@@ -74,6 +78,48 @@ func TestModelPromptCacheRejectsAnotherTTL(t *testing.T) {
 	}
 }
 
+func TestPromptCacheKeepWarmDefaultsAndBounds(t *testing.T) {
+	var unset PromptCacheKeepWarm
+	if reads, tokens := unset.EffectiveMaxReads(), unset.EffectiveMinPromptTokens(); reads != 4 || tokens != 20000 {
+		t.Fatalf("defaults = %d reads of %d tokens, want 4 of 20000", reads, tokens)
+	}
+	set := PromptCacheKeepWarm{MaxReads: 2, MinPromptTokens: 5000}
+	if reads, tokens := set.EffectiveMaxReads(), set.EffectiveMinPromptTokens(); reads != 2 || tokens != 5000 {
+		t.Fatalf("settings = %d reads of %d tokens, want 2 of 5000", reads, tokens)
+	}
+	for settings, want := range map[string]string{
+		"max_reads: 13":           "keep_warm.max_reads must be between 1 and 12",
+		"max_reads: -1":           "keep_warm.max_reads must be between 1 and 12",
+		"min_prompt_tokens: -1":   "keep_warm.min_prompt_tokens must not be negative",
+		"max_reads: 12, extra: 1": "extra",
+	} {
+		_, err := ParseYAMLBytes([]byte(fmt.Sprintf(promptCacheDoc, "messages", "prompt_cache: {keep_warm: {enabled: true, "+settings+"}}")))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: error = %v, want %q", settings, err, want)
+		}
+	}
+}
+
+func TestKeepsPromptsWarmNeedsOneModelsSwitch(t *testing.T) {
+	for block, want := range map[string]bool{
+		"":                                false,
+		"prompt_cache: {automatic: true}": false,
+		"prompt_cache: {keep_warm: {max_reads: 2}}":  false,
+		"prompt_cache: {keep_warm: {enabled: true}}": true,
+	} {
+		cfg, err := ParseYAMLBytes([]byte(fmt.Sprintf(promptCacheDoc, "messages", block)))
+		if err != nil {
+			t.Fatalf("%q: ParseYAMLBytes: %v", block, err)
+		}
+		if got := cfg.KeepsPromptsWarm(); got != want {
+			t.Errorf("%q: KeepsPromptsWarm = %v, want %v", block, got, want)
+		}
+	}
+	if (*RouterConfig)(nil).KeepsPromptsWarm() {
+		t.Error("no configuration keeps prompts warm")
+	}
+}
+
 // Breakpoints go only into Messages requests, so the switch on a model
 // reached over another API says so when the configuration loads.
 func TestAutomaticPromptCacheOffMessagesWarns(t *testing.T) {
@@ -86,6 +132,8 @@ func TestAutomaticPromptCacheOffMessagesWarns(t *testing.T) {
 		{"openai", "prompt_cache: {automatic: true}", true},
 		{"responses", "prompt_cache: {automatic: true}", true},
 		{"openai", "prompt_cache: {ttl: 1h}", false},
+		{"messages", "prompt_cache: {keep_warm: {enabled: true}}", false},
+		{"responses", "prompt_cache: {keep_warm: {enabled: true}}", true},
 	} {
 		cfg, err := ParseYAMLBytes([]byte(fmt.Sprintf(promptCacheDoc, check.apiFormat, check.block)))
 		if err != nil {

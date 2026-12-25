@@ -189,7 +189,7 @@ func TestOnlyEarlierTurnsLoseThinkingAnotherModelSigned(t *testing.T) {
 		}},
 		{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "That's wrong."}}},
 	}}
-	require.Len(t, router.projectReasoningSigners(elsewhere, request, "claude-fable").Messages[0].Content, 2,
+	require.Len(t, router.projectReasoningSigners(elsewhere, request, "claude-fable", llmprotocol.AnthropicMessagesV1).Messages[0].Content, 2,
 		"another session's record says nothing about this one")
 }
 
@@ -238,7 +238,7 @@ func TestAnEarlierTurnOfOnlyForeignThinkingGoes(t *testing.T) {
 		{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentReasoning, Text: "first", Signature: "sig-opus-1"}}},
 		{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Go on."}}},
 	}}
-	projected := router.projectReasoningSigners(ctx, request, "claude-fable")
+	projected := router.projectReasoningSigners(ctx, request, "claude-fable", llmprotocol.AnthropicMessagesV1)
 	require.Len(t, projected.Messages, 2)
 	require.Equal(t, llmprotocol.RoleUser, projected.Messages[1].Role)
 	require.Len(t, request.Messages, 3, "the client's request is not edited in place")

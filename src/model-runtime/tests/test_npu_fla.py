@@ -38,7 +38,12 @@ def fake_flash_gated_delta_rule(query, key, value, g=None, beta=None, scale=None
     return output, state
 
 
-MEASURED_DEVICES = ("Ascend950DT_9572", "Ascend910B1", "Ascend910_9362")
+MEASURED_DEVICES = (
+    "Ascend950DT_9572",
+    "Ascend910B1",
+    "Ascend910B2",
+    "Ascend910_9362",
+)
 
 
 @pytest.fixture
@@ -97,14 +102,46 @@ def test_chunk_selects_under_consent(fake_wrapper, monkeypatch, name):
 
 
 @pytest.mark.parametrize(
-    "name", ["Ascend910B2", "Ascend910_9999", "Ascend910", "AscendNPU"]
+    ("name", "selected"),
+    [
+        ("Ascend910_9362", "fla-npu-ascendc"),
+        ("Ascend950DT_9572", "torch-reference"),
+        ("Ascend910B1", "torch-reference"),
+    ],
+)
+def test_the_decision3_consent_selects_the_chunk_only_on_ascend910_93(
+    fake_wrapper, monkeypatch, name, selected
+):
+    """The BF16 decision3 consent is scoped to ascend910_93; 950DT and 910B1 keep the reference.
+
+    The chain the engine applies: ``DtypePolicy.consents_on`` with the
+    device's ``Accelerator.kernel_target``.
+    """
+    from vllm_srun.plugins.base import DeviceInfo, DtypePolicy
+
+    monkeypatch.setenv("FLA_NPU_APPROXIMATE", "1")
+    policy = DtypePolicy(
+        approximate_kernels=True,
+        approximate_accelerators=frozenset({"npu:ascend910_93"}),
+    )
+    accelerator = NPUAccelerator()
+    info = DeviceInfo(accelerator="npu", index=0, name=name)
+    kernels = accelerator.kernels(info)
+    kernels.consent(
+        policy.consents_on(accelerator.name, False, accelerator.kernel_target(info))
+    )
+    assert kernels.select("chunk_gated_delta_rule").source == selected
+
+
+@pytest.mark.parametrize(
+    "name", ["Ascend910B4", "Ascend910_9999", "Ascend910", "AscendNPU"]
 )
 def test_chunk_stays_reference_on_unmeasured_socs(fake_wrapper, monkeypatch, name):
     """Only the SoCs with a record register it: sibling and unrecorded variants never do.
 
-    ``Ascend910B2`` shares the ``Ascend910B`` family prefix with the measured
-    ``Ascend910B1``; ``Ascend910_9999`` shares the 910B3-class shape with
-    ``Ascend910_9362`` without a record.
+    ``Ascend910B4`` shares the ``Ascend910B`` family prefix with the measured
+    ``Ascend910B1`` and ``Ascend910B2``; ``Ascend910_9999`` shares the 910B3-class
+    shape with ``Ascend910_9362`` without a record.
     """
     monkeypatch.setenv("FLA_NPU_APPROXIMATE", "1")
     accelerator = NPUAccelerator()

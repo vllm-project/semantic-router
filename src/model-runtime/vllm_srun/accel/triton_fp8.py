@@ -6,7 +6,8 @@ the FP8 format's largest value. Written with PyTorch operations the scaling
 takes five kernels per call, which costs more than the FP8 matrix product
 saves at the row counts the decision models run; this kernel reads each row
 twice (its maximum, then the scaled values) and writes the FP8 row and its
-scale.
+scale, both equal bit for bit to the PyTorch quantization the released
+remote code of FP8 packages runs (``mobius_quant.quantize_rows``).
 
 Triton's launcher binds and specializes the arguments on every call, about
 17 us of host time on an MI300X, more than the kernel itself takes, and
@@ -20,6 +21,7 @@ from __future__ import annotations
 import torch
 import triton
 import triton.language as tl
+from triton.language.extra import libdevice
 
 BLOCK = 4096
 # compiled kernel per argument shape, or None where only the JIT path launches it
@@ -28,7 +30,7 @@ _launches: dict[tuple, object] = {}
 
 @triton.jit
 def _quantize_rows(
-    X, Q, S, n_cols, stride_x, stride_q, fmax, BLOCK: tl.constexpr
+    X, Q, S, n_cols, stride_x, stride_q, fmax, inverse_fmax, BLOCK: tl.constexpr
 ):  # fmt: skip
     row = tl.program_id(0).to(tl.int64)  # rows * stride passes 2**31 on long prompts
     x_row = X + row * stride_x
@@ -37,9 +39,11 @@ def _quantize_rows(
         cols = start + tl.arange(0, BLOCK)
         x = tl.load(x_row + cols, mask=cols < n_cols, other=0.0).to(tl.float32)
         peak = tl.maximum(peak, tl.abs(x))
-    scale = tl.maximum(tl.max(peak, axis=0), 1e-12) / fmax
+    # PyTorch's ``peak / fmax`` and ``1.0 / scale``, rounded as it rounds them: a tensor divided by a host scalar is
+    # multiplied by the scalar's FP32 reciprocal, and a reciprocal is rounded to nearest.
+    scale = tl.maximum(tl.max(peak, axis=0), 1e-12) * inverse_fmax
     tl.store(S + row, scale)
-    inverse = 1.0 / scale
+    inverse = tl.math.div_rn(1.0, scale)
     q_row = Q + row * stride_q
     for start in range(0, n_cols, BLOCK):
         cols = start + tl.arange(0, BLOCK)
@@ -58,9 +62,13 @@ def quantize_rows(
     if not rows:
         return q, scale
     block = min(triton.next_power_of_2(cols), BLOCK)
-    args = (x, q, scale, cols, x.stride(0), q.stride(0), torch.finfo(dtype).max)
-    # every argument Triton specializes on: integer values and pointer alignment
-    key = (x.device, x.dtype, dtype, cols, x.stride(0), x.data_ptr() % 16)
+    fmax = torch.finfo(dtype).max
+    inverse_fmax = (torch.tensor(1.0) / torch.tensor(fmax)).item()
+    args = (x, q, scale, cols, x.stride(0), q.stride(0), fmax, inverse_fmax)
+    # every argument Triton specializes on: integer values, pointer alignment and each tensor's
+    # 2**31-byte class (on AMD it reads a smaller tensor with 32-bit buffer offsets)
+    large = tuple(t.numel() * t.element_size() >= 2**31 for t in (x, q, scale))
+    key = (x.device, x.dtype, dtype, cols, x.stride(0), x.data_ptr() % 16, large)
     kernel = _launches.get(key)
     # Triton before 3.4 has no knobs; its launches take the JIT path only
     knobs = getattr(triton, "knobs", None)
@@ -80,6 +88,92 @@ def quantize_rows(
     compiled = _quantize_rows[(rows,)](*args, BLOCK=block, num_warps=8)
     if key not in _launches and not torch.cuda.is_current_stream_capturing():
         _launches[key] = compiled if _direct_matches(compiled, args, block) else None
+    return q, scale
+
+
+@triton.jit
+def _silu_mul_codes(
+    G, U, Q, S, n_cols, stride_g, stride_u, fmax, inverse_fmax, BLOCK: tl.constexpr
+):  # fmt: skip
+    row = tl.program_id(0).to(tl.int64)
+    cols = tl.arange(0, BLOCK)
+    mask = cols < n_cols
+    g = tl.load(G + row * stride_g + cols, mask=mask, other=0.0).to(tl.float32)
+    u = tl.load(U + row * stride_u + cols, mask=mask, other=0.0).to(tl.float32)
+    s = (g / (1.0 + libdevice.exp(-g))).to(tl.bfloat16).to(tl.float32)
+    x = (s * u).to(tl.bfloat16).to(tl.float32)
+    scale = tl.maximum(tl.max(tl.abs(x), axis=0), 1e-12) * inverse_fmax
+    tl.store(S + row, scale)
+    q = tl.minimum(tl.maximum(x * tl.math.div_rn(1.0, scale), -fmax), fmax)
+    tl.store(Q + row * n_cols + cols, q.to(Q.dtype.element_ty), mask=mask)
+
+
+def silu_mul_codes(
+    gate: torch.Tensor, up: torch.Tensor, dtype: torch.dtype
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``quantize_rows(silu_mul(gate, up), dtype)``, the same bits, without writing the product.
+
+    One program holds a whole row in registers, so a row is read once.
+    """
+    rows, cols = gate.shape
+    q = torch.empty((rows, cols), device=gate.device, dtype=dtype)
+    scale = torch.empty((rows, 1), device=gate.device, dtype=torch.float32)
+    fmax = torch.finfo(dtype).max
+    _silu_mul_codes[(rows,)](
+        gate,
+        up,
+        q,
+        scale,
+        cols,
+        gate.stride(0),
+        up.stride(0),
+        fmax,
+        (torch.tensor(1.0) / torch.tensor(fmax)).item(),
+        BLOCK=triton.next_power_of_2(cols),
+        num_warps=8,
+        enable_fp_fusion=False,
+    )
+    return q, scale
+
+
+@triton.jit
+def _sigmoid_gate_codes(
+    A, G, Q, S, n_cols, fmax, inverse_fmax, BLOCK: tl.constexpr
+):  # fmt: skip
+    row = tl.program_id(0).to(tl.int64)
+    cols = tl.arange(0, BLOCK)
+    mask = cols < n_cols
+    a = tl.load(A + row * n_cols + cols, mask=mask, other=0.0).to(tl.float32)
+    g = tl.load(G + row * n_cols + cols, mask=mask, other=0.0).to(tl.float32)
+    s = (1.0 / (1.0 + libdevice.exp(-g))).to(tl.bfloat16).to(tl.float32)
+    x = (a * s).to(tl.bfloat16).to(tl.float32)
+    scale = tl.maximum(tl.max(tl.abs(x), axis=0), 1e-12) * inverse_fmax
+    tl.store(S + row, scale)
+    q = tl.minimum(tl.maximum(x * tl.math.div_rn(1.0, scale), -fmax), fmax)
+    tl.store(Q + row * n_cols + cols, q.to(Q.dtype.element_ty), mask=mask)
+
+
+def sigmoid_gate_codes(
+    attended: torch.Tensor, gate: torch.Tensor, dtype: torch.dtype
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``quantize_rows(attended * sigmoid(gate), dtype)`` on contiguous BF16 rows, the bits of ``sigmoid_gate`` and
+    ``quantize_rows``, without writing the product."""
+    rows, cols = gate.shape
+    q = torch.empty((rows, cols), device=gate.device, dtype=dtype)
+    scale = torch.empty((rows, 1), device=gate.device, dtype=torch.float32)
+    fmax = torch.finfo(dtype).max
+    _sigmoid_gate_codes[(rows,)](
+        attended,
+        gate,
+        q,
+        scale,
+        cols,
+        fmax,
+        (torch.tensor(1.0) / torch.tensor(fmax)).item(),
+        BLOCK=triton.next_power_of_2(cols),
+        num_warps=4,
+        enable_fp_fusion=False,
+    )
     return q, scale
 
 

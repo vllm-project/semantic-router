@@ -145,30 +145,6 @@
   color: var(--site-text-strong);
 }
 
-/* Primary action: solid button on same 32px control height. */
-.navbar__item.navbar__link.nav-dashboard-cta,
-.navbar__items--right > .navbar__item.navbar__link.nav-dashboard-cta {
-  min-height: 2rem;
-  margin-left: 0.2rem;
-  padding: 0.4rem 0.8rem;
-  border: 1px solid var(--site-cta-border);
-  border-radius: var(--radius-md);
-  background: var(--site-cta-bg);
-  color: var(--site-cta-text);
-  font-weight: var(--site-font-weight-semibold);
-  box-shadow: none;
-}
-
-.navbar__item.navbar__link.nav-dashboard-cta:hover,
-.navbar__item.navbar__link.nav-dashboard-cta:focus-visible,
-.navbar__items--right > .navbar__item.navbar__link.nav-dashboard-cta:hover,
-.navbar__items--right > .navbar__item.navbar__link.nav-dashboard-cta:focus-visible {
-  border-color: var(--site-cta-border-hover);
-  background: var(--site-cta-bg-hover);
-  color: var(--site-cta-text);
-  box-shadow: 0 0 0 3px var(--site-accent-soft);
-}
-
 /* Docusaurus puts the className on the dropdown's inner link, so hide the
  * wrapper too or it keeps its width in the navbar. */
 html[data-route-kind="home"] .nav-docs-only,
