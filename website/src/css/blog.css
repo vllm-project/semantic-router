@@ -1085,72 +1085,75 @@ html[data-route-kind='blog'] body,
 }
 
 .site-launch__actions {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 12.5rem;
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
+  gap: 0.75rem;
+  margin-top: var(--space-3);
 }
 
-/* Equal buttons: one width and height, content centred, and every logo 24 px tall. */
+/* One size for every action, in the homepage's ink and paper, so a logo keeps its own colours beside the label. */
 .site-launch__btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.6rem;
-  height: 48px;
+  gap: 0.5rem;
+  min-width: 9.5rem;
+  height: 44px;
   padding: 0 1.25rem;
   border-radius: var(--radius-full);
   background: var(--site-surface);
-  box-shadow: inset 0 0 0 1px var(--site-border-strong);
-  color: var(--site-text);
+  box-shadow: inset 0 0 0 1px var(--site-border-strong), 0 1px 2px rgba(16, 24, 40, 0.05);
+  color: var(--site-text-strong);
   font-size: 0.9375rem;
-  font-weight: var(--site-font-weight-semibold);
+  font-weight: var(--site-font-weight-medium);
+  letter-spacing: -0.01em;
+  line-height: 1;
   white-space: nowrap;
   text-decoration: none;
-  transition: box-shadow var(--site-transition-fast), background-color var(--site-transition-fast), color var(--site-transition-fast);
+  transition: transform var(--site-transition-fast), box-shadow var(--site-transition-fast), background-color var(--site-transition-fast);
 }
 
 .site-launch__btn .site-launch__btn-icon {
   display: block;
   flex: none;
   width: auto;
-  height: 24px;
+  height: 18px;
   max-height: none;
   margin: 0;
   border-radius: 0;
 }
 
-/* AMD's mark is black on light grounds and white on dark ones, never recoloured; at 24 px tall it is 74 px wide, above
- * its 72 px minimum. */
-[data-theme='dark'] .site-launch__btn-icon--mono {
-  filter: invert(1);
-}
-
 .site-launch__btn:hover {
-  box-shadow: inset 0 0 0 1px var(--site-text);
+  box-shadow: inset 0 0 0 1px var(--site-border-strong), 0 6px 16px rgba(16, 24, 40, 0.1);
   color: var(--site-text-strong);
   text-decoration: none;
+  transform: translateY(-1px);
 }
 
-.site-launch__btn--primary,
-.site-launch__btn--primary:hover {
-  box-shadow: none;
-  color: #ffffff;
+.site-launch__btn:focus-visible {
+  outline: 2px solid var(--site-accent);
+  outline-offset: 3px;
 }
 
 .site-launch__btn--primary {
-  background: var(--ember);
+  background: var(--site-cta-bg);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.16);
+  color: var(--site-cta-text);
 }
 
 .site-launch__btn--primary:hover {
-  background: var(--ember-hi);
+  background: var(--site-cta-bg-hover);
+  box-shadow: 0 6px 16px rgba(16, 24, 40, 0.2);
+  color: var(--site-cta-text);
 }
 
-[data-theme='dark'] .site-launch__btn--primary,
-[data-theme='dark'] .site-launch__btn--primary:hover {
-  color: #0a0c10;
+@media (prefers-reduced-motion: reduce) {
+  .site-launch__btn,
+  .site-launch__btn:hover {
+    transform: none;
+    transition: none;
+  }
 }
 
 .site-launch .site-launch__content {
@@ -1271,10 +1274,5 @@ html[data-route-kind='blog'] body,
 @media (max-width: 700px) {
   .site-launch .site-launch__content {
     font-size: 1.0625rem;
-  }
-
-  .site-launch__actions {
-    grid-auto-flow: row;
-    grid-auto-columns: minmax(0, 1fr);
   }
 }

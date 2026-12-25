@@ -18,8 +18,8 @@ function formatDate(date: string): string {
   }).format(new Date(date))
 }
 
-/* `icon` is a logo shown before the label; `icon_mono` marks a black one that turns white on the dark theme. */
-type LaunchAction = { label: string, href: string, primary?: boolean, icon?: string, icon_mono?: boolean }
+/* `icon` is a logo shown before the label. */
+type LaunchAction = { label: string, href: string, primary?: boolean, icon?: string }
 
 function LaunchButton({ action }: { action: LaunchAction }): React.ReactNode {
   const icon = useBaseUrl(action.icon ?? '')
@@ -29,13 +29,7 @@ function LaunchButton({ action }: { action: LaunchAction }): React.ReactNode {
       to={action.href}
     >
       {action.icon && (
-        <img
-          className={clsx('site-launch__btn-icon', action.icon_mono && 'site-launch__btn-icon--mono')}
-          src={icon}
-          alt=""
-          aria-hidden="true"
-          height={20}
-        />
+        <img className="site-launch__btn-icon" src={icon} alt="" aria-hidden="true" height={18} />
       )}
       {action.label}
     </Link>
