@@ -1,27 +1,27 @@
 ---
 slug: mobius-1-0-one-read-every-decision
 title: "MOBIUS 1.0: one read, every decision"
-description: "Open foundation decision models. Ask anything about a text, an image, a video or a PDF: MOBIUS reads it once and answers every question together, each answer with its probability, without generating a word."
+description: "Meet MOBIUS-1, an open 30B decision model. Six extensions add new skills without changing a single decision the frozen core makes."
 authors: [Xunzhuo]
 tags: [mobius, decision-models, multimodal, extraction, vision, semantic-router]
 image: /img/blog/mobius-1/social.jpg
 featured: true
 layout: launch
 hide_table_of_contents: true
-dek: "Open foundation decision models: one read of a text, an image, a video or a PDF, and every question answered together."
+dek: "Meet MOBIUS-1, an open 30B decision model built to extend."
 launch_actions:
-  - label: Try it in the Space
+  - label: HF Space
     href: https://huggingface.co/spaces/vllm-sr/mobius-1
     primary: true
-  - label: Free API
-    href: https://app.vllm-sr.ai
-  - label: Model card
+    icon: /img/blog/mobius-1/logos/huggingface.png
+  - label: Model Card
     href: https://huggingface.co/vllm-sr/mobius-1
+    icon: /img/blog/mobius-1/logos/huggingface.png
 ---
 
 import { ArticleFigure } from '@site/src/components/ArticleMedia';
-import { CodeTabs, Explorer, FeatureGrid, Gallery, LaunchHero, LaunchNumbers, LinkCards, Stepper } from '@site/src/components/LaunchMedia';
-import { FIRST_CALL } from '@site/src/data/mobiusLaunch';
+import { CodeTabs, Explorer, FeatureGrid, Gallery, LaunchHero, LaunchNumbers, LinkCards, QuestionMatrix, Stepper, TrainedOnAmd } from '@site/src/components/LaunchMedia';
+import { FIRST_CALL, MATRIX_EXTENSIONS, QUESTION_MATRIX, TRAINING_LOOP } from '@site/src/data/mobiusLaunch';
 
 <LaunchHero
   poster="/img/blog/mobius-1/hero.jpg"
@@ -31,21 +31,25 @@ import { FIRST_CALL } from '@site/src/data/mobiusLaunch';
   alt="MOBIUS-1: One read. Every decision."
 />
 
-Ask anything about a text, an image, a video or a PDF. MOBIUS reads it once and answers all your questions together, every answer with its probability, without generating a word. Pick an option, say yes or no, give a score, pull out a field, mark every name, check an answer against its source, find the thing you describe in a picture, follow it through a video. It's all in one call, from one read.
+MOBIUS-1 is not just another open decision model.
 
-It's built for systems that decide: routers, agents, guardrails and pipelines that need many answers about the same input, fast, and in a shape code can use. MOBIUS 1.0 is open under Apache-2.0, in BF16, FP8 and INT4.
+- **Strong.** First of 62 on Decision Bench at 95.14%, ahead of Microsoft-Decision-1.1 and Gemini Decision 2.
+- **Different.** Six extensions add new skills without changing a single answer from the frozen core.
+- **Efficient.** One read scales to **4,096 questions**. A single AMD Instinct GPU delivers 1,024 answers in 2.7 seconds with FP8.
+
+The [weights](https://huggingface.co/collections/vllm-sr/mobius-10) are open under **Apache-2.0** in BF16, FP8 and INT4. Try the [live demo](https://huggingface.co/spaces/vllm-sr/mobius-1) or the [free API](https://app.vllm-sr.ai).
 
 <!-- truncate -->
 
 <LaunchNumbers
   stats={[
-    { value: '95.14%', label: 'First of 62 on Decision Bench', note: '1,019 of 1,071 on bench-v4, as submitted in', source: { text: '#110', href: 'https://github.com/atlan-oss/decision-bench/pull/110' }, headline: true },
+    { value: '95.14%', label: 'First of 62 on Decision Bench', note: '1,019 of 1,071 on bench-v4', headline: true },
     { value: '333 ms', label: 'Eight questions, one read' },
     { value: '1.5 s', label: '128 questions, one read' },
     { value: '9', label: 'Question types' },
     { value: '0.03', label: 'Expected calibration error' },
   ]}
-  chartTitle="Median latency per request"
+  chartTitle="Median latency per request · BF16 at launch"
   bars={[
     { label: 'One question', value: 299, display: '299 ms' },
     { label: 'Eight questions', value: 333, display: '333 ms' },
@@ -64,7 +68,7 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
 ## Highlights
 
 <FeatureGrid items={[
-  { icon: 'read', title: 'One read, every decision', text: 'Ask 1 to 128 questions about one input. Eight cost barely more than one, because the input is read only once.' },
+  { icon: 'read', title: 'One read, every decision', text: 'One read scales to 4,096 questions a request. Each question adds a few tokens, not another pass over the input.' },
   { icon: 'types', title: 'Nine question types', text: 'Choice, yes/no, score, extract, span, verify, relation, box and track.' },
   { icon: 'inputs', title: 'Any input', text: 'Text or JSON, images, video and PDFs, with each PDF page read as an image together with its text layer.' },
   { icon: 'calibrated', title: 'Calibrated', text: 'An expected calibration error of 0.03, so a 0.9 means about nine times in ten.' },
@@ -82,7 +86,7 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
 
 ## Results
 
-**First of 62 on Decision Bench.** MOBIUS-1 scores 95.14% (1,019 of 1,071) on bench-v4, measured with Decision Bench's own harness through our public API, as submitted in <span className="launch-nowrap">[atlan-oss/decision-bench#110](https://github.com/atlan-oss/decision-bench/pull/110)</span>. The API serves the BF16 build, and three full runs gave identical answers.
+**First of 62 on Decision Bench.** MOBIUS-1 scores 95.14% (1,019 of 1,071) on bench-v4, measured with Decision Bench's own harness through our public API. The API serves the BF16 build, and three full runs gave identical answers.
 
 <ArticleFigure
   src="/img/blog/mobius-1/decision-bench-rank-light.png"
@@ -90,7 +94,7 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
   width={2176} height={1508}
   alt="A bar chart of the top 10 of 62 runs on Decision Bench bench-v4 by accuracy, on an axis starting at 94%: MOBIUS-1 (30B) first at 95.14%, then Microsoft-Decision-1.1 at 94.96%, Amos 1 large and REAX 1.5 at 94.86%."
 >
-  Decision Bench bench-v4, the board as submitted on 24 Dec 2026 (<span className="launch-nowrap">[atlan-oss/decision-bench#110](https://github.com/atlan-oss/decision-bench/pull/110)</span>).
+  Decision Bench bench-v4, the board on 24 Dec 2026.
 </ArticleFigure>
 
 <ArticleFigure
@@ -101,6 +105,16 @@ It's built for systems that decide: routers, agents, guardrails and pipelines th
 >
   Accuracy against median latency, the board's runs above 92%.
 </ArticleFigure>
+
+## How it compares
+
+MOBIUS is the only model here that answers **all six extension types** (extract, span, verify, relation, box and track) as types of their own, on top of the core's choice, yes/no and score. Its weights are open.
+
+<QuestionMatrix
+  rows={QUESTION_MATRIX}
+  extensions={MATRIX_EXTENSIONS}
+  note="Which question types each model answers as a type of its own, and whether its weights are open. From each vendor's own docs, 24 Dec 2026."
+/>
 
 ## What it can do
 
@@ -181,6 +195,12 @@ A taste of what one read can answer, in seven scenes. Try your own in the [Space
 />
 
 MOBIUS fits wherever a system has to decide quickly. It can route a request to the right model, check an agent's next step, guard a conversation, score an answer, ground a RAG reply, file a document, or mark personal data before it leaves. On [app.vllm-sr.ai](https://app.vllm-sr.ai), our voice agent Möbi already routes every turn with one MOBIUS read.
+
+## How we trained it
+
+MOBIUS 1.0 was trained and served on **AMD Instinct™ GPUs**, with multi-agent autoresearch.
+
+<TrainedOnAmd loop={TRAINING_LOOP} />
 
 ## Get started
 

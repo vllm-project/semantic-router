@@ -31,16 +31,15 @@ func TestOutcomeFirstWriteAfterRestartPreservesStateAndPolicy(t *testing.T) {
 	}
 }
 
-func TestOutcomeRecoveryGuardIsGateScoped(t *testing.T) {
+func TestHydrationPreservesNewerLocalWithOrWithoutGate(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		localSize  int
 		sharedSize int
-		wantModel  string
 	}{
-		{"gate_absent", 0, 0, "shared"},
-		{"local_gate", 8, 0, "local"},
-		{"restored_gate", 0, 8, "local"},
+		{"gate_absent", 0, 0},
+		{"local_gate", 8, 0},
+		{"restored_gate", 0, 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ResetRouterSessionMemoryForTesting()
@@ -49,14 +48,14 @@ func TestOutcomeRecoveryGuardIsGateScoped(t *testing.T) {
 			hydrateRouterSessionSnapshot(RouterSessionSnapshot{
 				SessionID: tc.name, CurrentModel: "local", LastSeen: now,
 				OutcomeWindowSize: tc.localSize,
-			})
+			}, now)
 			hydrateRouterSessionSnapshot(RouterSessionSnapshot{
 				SessionID: tc.name, CurrentModel: "shared", LastSeen: now.Add(-time.Second),
 				OutcomeWindowSize: tc.sharedSize,
-			})
+			}, now)
 			got, ok := GetRouterSessionSnapshot(tc.name, now)
-			if !ok || got.CurrentModel != tc.wantModel {
-				t.Fatalf("recovery changed outside its gate scope: %+v", got)
+			if !ok || got.CurrentModel != "local" {
+				t.Fatalf("recovery replaced newer local state: %+v", got)
 			}
 		})
 	}

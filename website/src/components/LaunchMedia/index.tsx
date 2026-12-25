@@ -626,3 +626,101 @@ export function LinkCards({ items }: { items: Card[] }) {
     </ul>
   )
 }
+
+type MatrixRow = { name: string, logo: string, sub: string, ext: boolean[], open: boolean, us?: boolean }
+
+function MatrixLogo({ src }: { src: string }) {
+  return <img className={styles.matrixLogo} src={useBaseUrl(src)} alt="" width={28} height={28} loading="lazy" decoding="async" />
+}
+
+const TICK = <path d="M3.5 8.5l3 3 6-6.5" />
+
+function Mark({ on, label }: { on: boolean, label: string }) {
+  return on
+    ? (
+        <span className={styles.matrixYes}>
+          <svg viewBox="0 0 16 16" aria-hidden="true">{TICK}</svg>
+          <span className={styles.srOnly}>{`${label}: yes`}</span>
+        </span>
+      )
+    : (
+        <span className={styles.matrixNo}>
+          <span className={styles.srOnly}>{`${label}: no`}</span>
+        </span>
+      )
+}
+
+/* Which question types each model answers as a type of its own, and whether its weights are open: one row a model, the
+ * core's three types in one column, then the extensions. */
+export function QuestionMatrix({ rows, extensions, note }: { rows: MatrixRow[], extensions: string[], note: string }) {
+  return (
+    <figure className={clsx(styles.matrix, WIDE)}>
+      <div className={styles.matrixScroll} tabIndex={0} role="region" aria-label="Question types compared">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" rowSpan={2}>Model</th>
+              <th scope="col" className={styles.matrixGroup}>Core</th>
+              <th scope="col" className={styles.matrixGroup} colSpan={extensions.length}>Six extensions</th>
+              <th scope="col" className={styles.matrixGroup}>Open</th>
+            </tr>
+            <tr>
+              <th scope="col">Choice, yes/no, score</th>
+              {extensions.map(name => <th scope="col" key={name}>{name}</th>)}
+              <th scope="col">Weights</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={row.name} className={clsx(row.us && styles.matrixUs)}>
+                <th scope="row">
+                  <MatrixLogo src={row.logo} />
+                  <span className={styles.matrixName}>
+                    <strong>{row.name}</strong>
+                    {row.sub && <span>{row.sub}</span>}
+                  </span>
+                </th>
+                <td><Mark on label="Core" /></td>
+                {row.ext.map((on, index) => <td key={extensions[index]}><Mark on={on} label={extensions[index]} /></td>)}
+                <td><Mark on={row.open} label="Open weights" /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <figcaption>{note}</figcaption>
+    </figure>
+  )
+}
+
+/* Trained on AMD: the logo beside the loop every task ran through, drawn as a ring of steps around the MOBIUS mark. */
+export function TrainedOnAmd({ loop }: { loop: string[] }) {
+  const logo = useBaseUrl('/img/amd-logo.svg')
+  const mark = useBaseUrl('/img/blog/mobius-1/logos/mobius.webp')
+  const step = 360 / loop.length
+  return (
+    <section className={clsx(styles.amd, WIDE)} aria-label="Trained and served on AMD Instinct GPUs">
+      <div className={styles.amdBrand}>
+        <img className={styles.amdLogo} src={logo} alt="AMD" width={160} height={38} decoding="async" />
+        <p>
+          Trained and served on
+          <strong>AMD Instinct™ GPUs</strong>
+        </p>
+      </div>
+      <div className={styles.amdLoop}>
+        <svg className={styles.amdRing} viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="40" />
+        </svg>
+        <img className={styles.amdMark} src={mark} alt="MOBIUS" width={640} height={423} loading="lazy" decoding="async" />
+        <ol aria-label="The autoresearch loop">
+          {loop.map((name, index) => (
+            <li key={name} style={{ '--angle': `${index * step - 90}deg` } as React.CSSProperties}>
+              <span>{String(index + 1).padStart(2, '0')}</span>
+              {name}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  )
+}

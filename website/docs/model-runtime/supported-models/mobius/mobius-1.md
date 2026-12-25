@@ -145,4 +145,5 @@ Then set `endpoint: http://<host>:8100` and
 - [Model card](https://huggingface.co/vllm-sr/mobius-1) on Hugging Face
 - [rocm-mobius-1-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-parity.md) record
 - [rocm-mobius-1-throughput](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-throughput.md) record
+- [rocm-mobius-1-many-questions](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-many-questions.md) record
 - [MOBIUS](model-runtime/supported-models/mobius/overview.md): the family's sizes and how they differ
