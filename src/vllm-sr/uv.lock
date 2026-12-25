@@ -2364,6 +2364,7 @@ estimate = [
     { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 mrcr = [
+    { name = "pyarrow" },
     { name = "tiktoken" },
 ]
 workloads = [
@@ -2380,6 +2381,7 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'estimate'", specifier = ">=1.26.0" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'workloads'", specifier = ">=3.2,<4" },
     { name = "pyarrow", marker = "extra == 'bench'", specifier = ">=18.0.0" },
+    { name = "pyarrow", marker = "extra == 'mrcr'", specifier = ">=18.0.0" },
     { name = "pydantic", specifier = ">=2.12.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4.1" },
     { name = "pyyaml", specifier = ">=6.0.2" },
