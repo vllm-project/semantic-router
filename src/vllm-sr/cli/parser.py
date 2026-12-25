@@ -1,5 +1,6 @@
 """Configuration parser for vLLM Semantic Router."""
 
+import re
 import yaml
 from pathlib import Path
 from typing import Dict, Any
@@ -251,8 +252,34 @@ def parse_user_config(config_path: str, *, log_summary: bool = True) -> UserConf
     return config
 
 
+# Credential field names, as in cli.config_proposal. A value under one of
+# these is left out of the warning so it is never written to the log. Header values can carry a key under any header name, so every
+# value in a headers map counts.
+_CREDENTIAL_KEY_PATTERN = re.compile(
+    r"(?:api_?key|access_?key|access_?token|authorization|proxy_?authorization|"
+    r"cookie|client_?secret|password|secret|token|private_?key|x_?api_?key)$"
+)
+_CREDENTIAL_COLLECTION_KEYS = frozenset({"api_keys", "headers"})
+
+
+def _is_credential_path(path: str) -> bool:
+    for segment in path.split("."):
+        name = segment.lower().replace("-", "_")
+        if name.endswith("_env"):
+            continue
+        if name in _CREDENTIAL_COLLECTION_KEYS or _CREDENTIAL_KEY_PATTERN.search(name):
+            return True
+    return False
+
+
 def _warn_retyped_string_scalars(retyped: list[RetypedStringScalar]) -> None:
     for scalar in retyped:
+        if _is_credential_path(scalar.path):
+            log.warning(
+                f"{scalar.path}: the Router reads this plain value as a different "
+                "text; quote it to keep the text"
+            )
+            continue
         log.warning(
             f"{scalar.path}: the Router reads plain {scalar.written} as "
             f'"{scalar.router_text}"; quote it ("{scalar.written}") to keep the text'

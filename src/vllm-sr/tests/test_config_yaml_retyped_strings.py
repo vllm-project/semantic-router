@@ -203,3 +203,45 @@ def test_plain_token_counts_are_not_reported(tmp_path, caplog):
     band = config.default_recipe.signals.context[0]
     assert (band.min_tokens, band.max_tokens) == ("15", "1000")
     assert "the Router reads plain" not in caplog.text
+
+
+def test_credential_fields_warn_without_the_value(tmp_path, caplog):
+    text = (
+        "version: v0.5\n"
+        "listeners:\n"
+        "  - name: http\n"
+        "    address: 0.0.0.0\n"
+        "    port: 8888\n"
+        "    api_keys: [1e3]\n"
+        "providers:\n"
+        "  models:\n"
+        "    - name: m\n"
+        "      backend_refs:\n"
+        "        - endpoint: 127.0.0.1:8000\n"
+        "          provider: vllm\n"
+        "          api_key: 12e5\n"
+        "          headers: {X-Auth: 0o17}\n"
+        "recipes:\n"
+        "  - name: default\n"
+        "    signals:\n"
+        "      keywords:\n"
+        "        - name: rule\n"
+        "          operator: OR\n"
+        "          keywords: [y]\n"
+    )
+    _parse(tmp_path, text, caplog)
+
+    backend = "providers.models.0.backend_refs.0"
+    for path in (
+        "listeners.0.api_keys.0",
+        f"{backend}.api_key",
+        f"{backend}.headers.X-Auth",
+    ):
+        assert (
+            f"{path}: the Router reads this plain value as a different text; "
+            "quote it to keep the text" in caplog.text
+        )
+    for secret in ("12e5", "1.2e+06", "0o17", "15", "1e3", "1000"):
+        assert secret not in caplog.text
+    # A field that is not a credential still shows its value.
+    assert f'{KEYWORDS}.0: the Router reads plain y as "true"' in caplog.text
