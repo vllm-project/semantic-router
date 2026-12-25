@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -13,6 +14,7 @@ type streamState struct {
 	policy                llmprotocol.Policy
 	providerID            string
 	providerModel         string
+	reportedProvider      string // the provider a gateway's stream names
 	streamModel           string // the model PreferProviderModel fixed at the first event
 	sequence              uint64
 	events                int
@@ -147,6 +149,23 @@ func (state *streamState) observeProviderIdentity(responseID, model string) erro
 	return nil
 }
 
+// observeReportedProvider keeps the first provider a gateway's stream names.
+func (state *streamState) observeReportedProvider(provider *string) {
+	if state.reportedProvider == "" {
+		state.reportedProvider = reportedProvider(provider, state.policy.Limits)
+	}
+}
+
+// reportedProvider is the provider a gateway's reply names, such as
+// OpenRouter's provider. A name over the model-name limit reads as not
+// reported, rather than failing a reply over a field no client receives.
+func reportedProvider(provider *string, limits llmprotocol.Limits) string {
+	if provider == nil || limits.ModelBytes > 0 && len(*provider) > limits.ModelBytes {
+		return ""
+	}
+	return strings.TrimSpace(*provider)
+}
+
 func (state *streamState) next(event llmprotocol.Event) (llmprotocol.Event, error) {
 	event, err := state.prepareEvent(event)
 	if err != nil {
@@ -177,6 +196,11 @@ func (state *streamState) prepareEvent(event llmprotocol.Event) (llmprotocol.Eve
 	}
 	if model := state.publicModel(event.Model); model != "" {
 		event.Model = model
+	}
+	// Only a decoder learns what the provider reported; an encoder keeps the
+	// identity the event arrived with.
+	if state.providerModel != "" || state.reportedProvider != "" {
+		event.Reported = llmprotocol.ReportedIdentity{Model: state.providerModel, Provider: state.reportedProvider}
 	}
 	state.ensureCollections()
 	return state.prepareLifecycleEvent(event)

@@ -28,6 +28,7 @@ Kernels:
     gated_rmsnorm   Gated DeltaNet output norm with the SiLU(z) gate
     attn_prep       (Qwen3.5: q / gate split,) q / k RMSNorm, RoPE, [B, H, T, D] layout
     sigmoid_gate    attention output * sigmoid(gate)
+    head_prep       Muse Glimmer's q or k: RMSNorm without a weight, the query scale, RoPE
     rotary_half     ModernBERT's FP32 rotate-half rotary of q and k, [B, H, T, D] out
 """
 
@@ -708,6 +709,87 @@ def sigmoid_gate(attn_out: Any, gate: Any) -> Any:
         gate.stride(2),
         D=D,
         HB=4,
+        num_warps=4,
+        **EXACT,
+    )
+    return out
+
+
+@triton.jit
+def _plain_head_kernel(
+    x_ptr,
+    cos_ptr,
+    sin_ptr,
+    out_ptr,
+    T,
+    H,
+    eps,
+    inv_d,
+    scale,
+    D: tl.constexpr,
+    R: tl.constexpr,
+    SCALED: tl.constexpr,
+    ROTARY: tl.constexpr,
+    WAVE: tl.constexpr,
+):
+    t = tl.program_id(0).to(tl.int64) * R + tl.arange(0, R)
+    m = (t < T)[:, None]
+    d = tl.arange(0, D)
+    offs = ((t * H + tl.program_id(1)) * D)[:, None]
+    x = tl.load(x_ptr + offs + d[None, :], mask=m, other=0.0).to(tl.float32)
+    rstd = rsqrt_rn(sumsq_head(x, R, D, WAVE) * inv_d + eps)[:, None]
+    y = (x * rstd).to(tl.bfloat16).to(tl.float32)
+    if SCALED:
+        y = (y * scale).to(tl.bfloat16).to(tl.float32)
+    if ROTARY:
+        half: tl.constexpr = D // 2
+        partner = tl.where(d < half, d + half, d - half)
+        xp = tl.load(x_ptr + offs + partner[None, :], mask=m, other=0.0).to(tl.float32)
+        yp = (xp * rstd).to(tl.bfloat16).to(tl.float32)
+        if SCALED:
+            yp = (yp * scale).to(tl.bfloat16).to(tl.float32)
+        yp = tl.where(d[None, :] < half, -yp, yp)
+        table = (t * D)[:, None] + d[None, :]
+        c = tl.load(cos_ptr + table, mask=m, other=0.0).to(tl.float32)
+        s = tl.load(sin_ptr + table, mask=m, other=0.0).to(tl.float32)
+        # BF16 heads times BF16 tables: each product and the sum round to BF16
+        y = (y * c).to(tl.bfloat16).to(tl.float32) + (yp * s).to(tl.bfloat16).to(
+            tl.float32
+        )
+    tl.store(out_ptr + offs + d[None, :], y.to(tl.bfloat16), mask=m)
+
+
+def head_prep(
+    x: Any, eps: float, scale: float | None, rotary: tuple[Any, Any] | None
+) -> Any:
+    """Muse Glimmer's projected heads as its attention takes them, ``[T, H, D]`` BF16 in and out.
+
+    ``x * (mean(x^2) + eps)^-0.5`` rounded to BF16, times the query scale
+    where one is given, then RoPE by the contiguous BF16 tables ``rotary``
+    (``[T, D]`` cos and sin), each eager op's rounding kept.
+    """
+    T, H, D = x.shape
+    if D not in (128, 256):
+        raise ValueError("head_prep reduces rows of 128 or 256")
+    x = x.contiguous()
+    out = torch.empty_like(x)
+    cos, sin = (x, x) if rotary is None else rotary
+    rows = 16 if D == 128 else 8
+    _plain_head_kernel[(triton.cdiv(T, rows), H)](
+        x,
+        cos,
+        sin,
+        out,
+        T,
+        H,
+        eps,
+        float(np.float32(1.0) / np.float32(D)),
+        1.0 if scale is None else scale,
+        D=D,
+        R=rows,
+        SCALED=scale is not None,
+        ROTARY=rotary is not None,
+        WAVE=wave_size(x.device),
         num_warps=4,
         **EXACT,
     )

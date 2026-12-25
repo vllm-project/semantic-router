@@ -24,8 +24,10 @@ def test_the_field_is_the_routers():
     assert properties["prompt_cache"] == {"$ref": "#/$defs/ModelPromptCache"}
     router = definitions["ModelPromptCache"]["properties"]
     cli = Model.model_fields["prompt_cache"].annotation.__args__[0].model_fields
-    assert set(router) == set(cli) == {"automatic", "ttl"}
+    assert set(router) == set(cli) == {"automatic", "ttl", "keep_warm"}
     assert router["ttl"]["enum"] == ["5m", "1h"]
+    warm = cli["keep_warm"].annotation.__args__[0].model_fields
+    assert set(definitions["PromptCacheKeepWarm"]["properties"]) == set(warm)
 
 
 @pytest.mark.parametrize(
@@ -45,8 +47,20 @@ def test_a_provider_model_sets_its_prompt_cache(prompt_cache):
     [
         ({"automatic": True, "ttl": "10m"}, "ttl"),
         ({"automatic": True, "targets": ["tools"]}, "targets"),
+        ({"keep_warm": {"enabled": True, "max_reads": 13}}, "max_reads"),
+        ({"keep_warm": {"min_prompt_tokens": -1}}, "min_prompt_tokens"),
+        ({"keep_warm": True}, "keep_warm"),
     ],
 )
 def test_an_invalid_prompt_cache_is_refused(prompt_cache, field):
     with pytest.raises(ValidationError, match=field):
         Model.model_validate({"name": "claude", "prompt_cache": prompt_cache})
+
+
+def test_a_provider_model_keeps_its_prompts_warm():
+    model = Model.model_validate(
+        {"name": "claude", "prompt_cache": {"keep_warm": {"enabled": True}}}
+    )
+    assert model.prompt_cache.keep_warm.enabled
+    assert model.prompt_cache.keep_warm.max_reads is None
+    assert model.prompt_cache.keep_warm.min_prompt_tokens is None

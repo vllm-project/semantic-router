@@ -76,7 +76,9 @@ var _ = Describe("Ingestion cancellation", func() {
 	It("drains active jobs and purges queued statuses only for the deleted store", func() {
 		other, err := f.mgr.CreateStore(f.ctx, CreateStoreRequest{Name: "other"})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = f.pipeline.AttachFile(store.ID, file.ID, nil)
+		queued, err := f.store.Save("queued.txt", []byte("queued"), "assistants")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.pipeline.AttachFile(store.ID, queued.ID, nil)
 		Expect(err).NotTo(HaveOccurred())
 		keep, err := f.pipeline.AttachFile(other.ID, file.ID, nil)
 		Expect(err).NotTo(HaveOccurred())

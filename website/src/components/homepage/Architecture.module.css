@@ -84,7 +84,7 @@
 }
 
 .node.one {
-  box-shadow: inset 0 0 0 1.5px rgba(217, 68, 31, 0.55), var(--shadow);
+  box-shadow: inset 0 0 0 1.5px rgba(36, 98, 232, 0.55), var(--shadow);
 }
 
 .node.one .label {
@@ -106,7 +106,7 @@
   grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr) 36px minmax(0, 1fr);
   align-items: center;
   padding: 40px 16px 16px;
-  border: 2px dashed rgba(217, 68, 31, 0.62);
+  border: 2px dashed rgba(36, 98, 232, 0.62);
   border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--surface) 42%, transparent);
 }
@@ -186,7 +186,7 @@
   height: 8px;
   border-radius: 2px;
   background: var(--ember);
-  box-shadow: 0 0 12px rgba(217, 68, 31, 0.55);
+  box-shadow: 0 0 12px rgba(36, 98, 232, 0.55);
   animation: travel 2.4s var(--ease) infinite;
 }
 
@@ -259,7 +259,7 @@
 }
 
 :global([data-theme='dark']) .node.one {
-  box-shadow: inset 0 0 0 1.5px rgba(239, 86, 48, 0.6), var(--shadow);
+  box-shadow: inset 0 0 0 1.5px rgba(91, 140, 255, 0.6), var(--shadow);
 }
 
 :global([data-theme='dark']) .node.two {
@@ -267,7 +267,7 @@
 }
 
 :global([data-theme='dark']) .router {
-  border-color: rgba(239, 86, 48, 0.55);
+  border-color: rgba(91, 140, 255, 0.55);
 }
 
 @media (max-width: 1000px) {

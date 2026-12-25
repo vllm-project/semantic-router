@@ -530,6 +530,8 @@ const config: Config = {
         },
       },
     ],
+    // Opens images in blog posts and docs larger on click or tap (themeConfig.zoom).
+    'docusaurus-plugin-image-zoom',
   ],
 
   themeConfig: {
@@ -623,24 +625,12 @@ const config: Config = {
               href: 'https://recipes.vllm-sr.ai',
             },
             {
-              label: 'Model Hub',
-              to: '/models',
-            },
-            {
-              label: 'Leaderboard',
-              to: '/community/contributors',
-            },
-            {
               label: 'GitHub',
               href: 'https://github.com/vllm-project/semantic-router',
             },
             {
               label: 'Hugging Face',
               href: 'https://huggingface.co/vllm-sr',
-            },
-            {
-              label: 'Discussions',
-              href: 'https://github.com/vllm-project/semantic-router/discussions',
             },
             // The locale dropdown above gives up its place from 997px to
             // 1339px; shell.css shows these links only in that range.
@@ -649,12 +639,6 @@ const config: Config = {
               className: 'nav-locale-more',
             },
           ],
-        },
-        {
-          label: 'System Duo',
-          href: 'https://app.vllm-sr.ai/',
-          className: 'nav-dashboard-cta',
-          position: 'right',
         },
       ],
     },
@@ -748,6 +732,12 @@ const config: Config = {
       // navbar button a three-way cycle; the swizzle in
       // `src/theme/Navbar/ColorModeToggle` keeps it at two states.
       respectPrefersColorScheme: true,
+    },
+    zoom: {
+      // An image inside a link keeps the link's click.
+      selector: '.markdown img:not(a img)',
+      background: { light: 'rgba(255, 255, 255, 0.96)', dark: 'rgba(12, 14, 20, 0.96)' },
+      config: { margin: 24, scrollOffset: 40 },
     },
     mermaid: {
       theme: {
