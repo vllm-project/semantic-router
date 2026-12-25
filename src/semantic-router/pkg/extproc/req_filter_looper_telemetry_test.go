@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -293,4 +294,48 @@ func TestUpdateLooperReplayUsageSkipsIncompleteAggregates(t *testing.T) {
 	assert.Nil(t, record.TotalTokens)
 	assert.Nil(t, record.CachedPromptTokens)
 	assert.Nil(t, record.CacheWriteTokens)
+}
+
+func TestLooperStreamingUsageIsNotPricedAsReadsOnly(t *testing.T) {
+	sessiontelemetry.ResetForTesting()
+	sessiontelemetry.ResetLastModelForTesting()
+	t.Cleanup(sessiontelemetry.ResetForTesting)
+	t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
+
+	authoritative := func(v int64) llmprotocol.TokenCount {
+		return llmprotocol.TokenCount{Value: replayInt64Ptr(v), Provenance: llmprotocol.UsageAuthoritative}
+	}
+	// The intermediate calls' 19000 prompt tokens are added to the final
+	// response, which reports a cache read and no write count.
+	reqCtx := &RequestContext{
+		RequestID: "req-looper-stream-cache", SessionID: "session-looper-stream-cache", RequestModel: "synthesizer",
+		LooperStreamingActive: true,
+		LooperIntermediateUsage: looper.TokenUsage{
+			PromptTokens: 19000, CompletionTokens: 300, TotalTokens: 19300,
+		},
+		SemanticResponse: &llmprotocol.Response{
+			Usage: llmprotocol.Usage{
+				State:          llmprotocol.UsageAvailable,
+				InputTotal:     authoritative(1000),
+				InputCacheRead: authoritative(500),
+				OutputTotal:    authoritative(500),
+				Total:          authoritative(1500),
+			},
+		},
+	}
+
+	usage := (&OpenAIRouter{}).takeNeutralResponseUsage(reqCtx)
+	require.False(t, usage.invalid)
+	require.Equal(t, 20000, usage.promptTokens)
+	// The counts span several calls, so the missing write count says nothing
+	// about the backend: the aggregate is not reads-only.
+	assert.True(t, usage.cacheCountsAggregated)
+	assert.False(t, usageReportsCacheReadsOnly(usage))
+
+	recordRouterSessionUsageFromContext(reqCtx, usage, sessiontelemetry.TurnPricing{}, routerCacheAccounting{})
+	snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(routingSessionStateKey(reqCtx), time.Now())
+	require.True(t, ok)
+	require.NotNil(t, snapshot.LastCacheReceipt)
+	assert.False(t, snapshot.LastCacheReceipt.CacheReadsOnly)
+	assert.Equal(t, 500, snapshot.LastCacheReceipt.Usage.CachedInputTokens)
 }
