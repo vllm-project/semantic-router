@@ -37,6 +37,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	signalInput.requestFacts.Context = selectionRequestContext(ctx)
 	signalInput.requestFacts.Agent = agentFacts(ctx, r.Config.RouterLearning.Protection)
 	r.openRoutingMemory(ctx, history, &signalInput.requestFacts)
+	signalInput.conversationFacts.SessionIdleSeconds = sessionIdleSeconds(ctx.routingMemory, time.Now())
 	ctx.VSRConversationFacts = signalInput.conversationFacts
 	ctx.VSRContextHasNonText = ctx.VSRContextHasNonText ||
 		signalInput.requestFacts.ContextHasNonText

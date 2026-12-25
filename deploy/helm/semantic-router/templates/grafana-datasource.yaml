@@ -1,9 +1,10 @@
-{{- if and .Values.dependencies.observability.grafana.enabled .Values.dependencies.observability.prometheus.enabled }}
+{{- if and .Subcharts.grafana .Subcharts.prometheus }}
+{{- $namespace := include "grafana.namespace" .Subcharts.grafana }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-grafana-datasource
-  namespace: {{ include "semantic-router.namespace" . }}
+  namespace: {{ $namespace }}
   labels:
     grafana_datasource: "1"
     {{- include "semantic-router.labels" . | nindent 4 }}
@@ -14,7 +15,7 @@ data:
       - name: Prometheus
         type: prometheus
         access: proxy
-        url: {{ include "semantic-router.prometheus.url" . }}
+        url: {{ include "semantic-router.prometheus.url" (dict "root" . "clientNamespace" $namespace) }}
         isDefault: true
         editable: true
 {{- end }}

@@ -100,15 +100,15 @@ def pick_canary_decisions(
         d = _decision(r)
         if d in count:
             count[d] += 1
-    total = sum(count.values()) or 1
+    obs_total = sum(count.values()) or 1
     chosen, acc = [], 0.0
     for d, n in sorted(count.items(), key=lambda kv: kv[1]):
         if n == 0:
             continue
-        if chosen and acc + n / total > share:
+        if chosen and acc + n / obs_total > share:
             break
         chosen.append(d)
-        acc += n / total
+        acc += n / obs_total
     # never canary every decision: nothing would be left as control
     return chosen if len(chosen) < (total or len(decisions)) else chosen[:-1]
 
@@ -148,20 +148,23 @@ CANARY_SUFFIX = "~canary"
 
 
 def changed_decisions(base: dict[str, Any], cand: dict[str, Any]) -> set[str]:
-    """Decisions whose behaviour differs: edited themselves, or reading an edited signal."""
+    """Decisions whose behaviour differs: added/removed, edited, or reading an edited signal."""
     rb, rc = base["recipes"][0], cand["recipes"][0]
-    bdec = {d.get("name"): d for d in rb.get("decisions", [])}
-    out: set[str] = set()
-    for d in rc.get("decisions", []):
-        if bdec.get(d.get("name")) != d:
-            out.add(d.get("name"))
+    bdec = {d.get("name"): d for d in rb.get("decisions", []) if d.get("name")}
+    cdec = {d.get("name"): d for d in rc.get("decisions", []) if d.get("name")}
+    out: set[str] = set(bdec) ^ set(cdec)
+    for name, d in cdec.items():
+        if name in out:
+            continue
+        if bdec.get(name) != d:
+            out.add(name)
             continue
         for ref in _refs(d.get("rules")):
             g = _group(rc.get("signals") or {}, ref)
             if g and _signal(rc["signals"], g, ref["name"]) != _signal(
                 rb.get("signals") or {}, g, ref["name"]
             ):
-                out.add(d.get("name"))
+                out.add(name)
                 break
     return out
 
@@ -259,9 +262,21 @@ class ScopedCanary:
             for d in base_doc["recipes"][0].get("decisions", [])
             if d.get("name")
         ]
-        changed = changed_decisions(base_doc, cand_doc) & set(names)
-        if not changed:
+        cnames = {
+            d["name"]
+            for d in cand_doc["recipes"][0].get("decisions", [])
+            if d.get("name")
+        }
+        raw_changed = changed_decisions(base_doc, cand_doc)
+        if not raw_changed:
             return VerdictResult.PASS, {}, "no decision changed; nothing to canary"
+        changed = raw_changed & set(names) & cnames
+        if not changed or raw_changed - (set(names) & cnames):
+            return (
+                VerdictResult.INCONCLUSIVE,
+                {},
+                "decision topology changed; cannot scope per-decision canary",
+            )
         before = self.records()
         pool = pick_canary_decisions(
             before,
@@ -273,10 +288,20 @@ class ScopedCanary:
             return VerdictResult.INCONCLUSIVE, {}, "no traffic on the changed decisions"
         control_names = [n for n in names if n not in pool]
         seen = {str(r.get("id")) for r in before}
-        self.apply(hybrid(base_doc, cand_doc, pool))
+        prev_sigterm = None
+        installed_sigterm = False
+        if threading.current_thread() is threading.main_thread():
+
+            def _on_sigterm(_signum: int, _frame: Any) -> None:
+                raise SystemExit("canary interrupted by SIGTERM")
+
+            prev_sigterm = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, _on_sigterm)
+            installed_sigterm = True
         t0, new = self.clock(), []
         verdict: tuple[VerdictResult, dict[str, float], str] | None = None
         try:
+            self.apply(hybrid(base_doc, cand_doc, pool))
             for look in range(1, self.looks + 1):
                 target = self.min_n * look
                 while True:
@@ -297,7 +322,11 @@ class ScopedCanary:
                 if verdict[0] != VerdictResult.INCONCLUSIVE:
                     break  # decisive either way: stop early (a harmful change should not soak longer)
         finally:
-            self.apply(base_doc)
+            try:
+                self.apply(base_doc)
+            finally:
+                if installed_sigterm:
+                    signal.signal(signal.SIGTERM, prev_sigterm)
         return verdict  # type: ignore[return-value]
 
     def _run_recipe_split(

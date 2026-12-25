@@ -374,10 +374,13 @@ class NativeEngineModel(EngineModel):
             self.graphs = fast.Graphs(backbone, self.masks)
 
     def _install_split(self) -> None:
-        """A split causal backbone's graphs, each stage's on its own device (``fast.StageGraphs``); its layers run unfused."""
+        """A split backbone's fused layers and, when causal, its graphs, each stage's on its own device (``fast.StageGraphs``)."""
         options, backbone = self.options, cast(Qwen3_5Backbone, self.backbone)
         if options.fused_kernels:
-            self.fast["fused_skipped"] = "a split model runs its layers unfused"
+            reason = fast.fused_unavailable(backbone, self.kernels)
+            self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
+            if reason:
+                self.fast["fused_skipped"] = reason
         if not options.graphs or backbone.layout != "causal":
             return
         if not quantized.capture_safe(backbone):
@@ -1057,7 +1060,17 @@ class NativeEngineModel(EngineModel):
             batch.shared_prefix or batch.packed or batch.images is not None
         )
         if adapter is not None:
-            if adapter.name not in self.gated:
+            if adapter.per_row is not None and adapter.name is not None:
+                raise ValueError(
+                    "an adapter gate takes either name or per_row, not both"
+                )
+            if adapter.per_row is not None:
+                for row_adapter in adapter.per_row:
+                    if row_adapter is not None and row_adapter not in self.gated:
+                        raise ValueError(
+                            f"the model has no gated adapter {row_adapter!r}"
+                        )
+            elif adapter.name is not None and adapter.name not in self.gated:
                 raise ValueError(f"the model has no gated adapter {adapter.name!r}")
             if not padded_text:
                 raise ValueError("an adapter gate runs padded text rows only")
@@ -1094,16 +1107,28 @@ class NativeEngineModel(EngineModel):
         ids, mask = pad_batch(input_ids, pad_token_id, self.device)
 
         def run() -> list[list[int]]:
-            with self.gate.on(None), torch.inference_mode(), self.autocast():
-                return greedy(
-                    backbone,
-                    weight,
-                    ids,
-                    mask,
-                    max_new_tokens,
-                    eos_token_id,
-                    pad_token_id,
-                )
+            # Greedy label-definition generation runs only once per unseen open
+            # span label and is cached; disable approximate slots so an
+            # approximate kernel tie-break cannot alter generated prompt text,
+            # while leaving exact=True accelerator slots (e.g. CUDA FLA) intact.
+            kernels = getattr(self, "kernels", None)
+            prev_approx = kernels.allow_approximate if kernels is not None else False
+            if kernels is not None:
+                kernels.allow_approximate = False
+            try:
+                with self.gate.on(None), torch.inference_mode(), self.autocast():
+                    return greedy(
+                        backbone,
+                        weight,
+                        ids,
+                        mask,
+                        max_new_tokens,
+                        eos_token_id,
+                        pad_token_id,
+                    )
+            finally:
+                if kernels is not None:
+                    kernels.allow_approximate = prev_approx
 
         # Decoding is not a forward: the thread resolver does not time it.
         with self._backbone_lock:

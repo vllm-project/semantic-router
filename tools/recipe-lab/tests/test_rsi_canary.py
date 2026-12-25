@@ -205,6 +205,90 @@ def test_sequential_looks_keep_soaking_while_inconclusive_and_never_fail_a_safe_
     assert res != VerdictResult.FAIL and m["canary_n"] > 60
 
 
+def test_pick_canary_decisions_does_not_shadow_total():
+    # Regression: single record on the only changed decision with total=2 must not be cut to []
+    recs = [{"decision": "a"}]
+    assert pick_canary_decisions(recs, ["a"], 0.05, total=2) == ["a"]
+
+
+def test_changed_decisions_detects_added_and_removed():
+    from recipe_lab.rsi.live.canary import changed_decisions
+
+    base = doc({})
+    added = doc({})
+    added["recipes"][0]["decisions"].append(
+        {"name": "e", "modelRefs": [{"model": "strong"}]}
+    )
+    assert changed_decisions(base, added) == {"e"}
+
+    removed = doc({})
+    removed["recipes"][0]["decisions"] = removed["recipes"][0]["decisions"][:-1]
+    assert changed_decisions(base, removed) == {"d"}
+
+
+def test_legacy_canary_does_not_pass_when_decision_added():
+    w = World(0.9)
+    w.apply(doc({}))
+    base = Version(
+        id="v0",
+        parent_id=None,
+        candidate_id=None,
+        verdict_ids=[],
+        config_digest="",
+        resolved_goal_digest="",
+        document=doc({}),
+    )
+    added = doc({})
+    added["recipes"][0]["decisions"].append(
+        {"name": "e", "modelRefs": [{"model": "cheap"}]}
+    )
+
+    class C:
+        document = added
+
+    res, _, _ = ScopedCanary(apply=w.apply, records=lambda: w.out).run(C, base, goal())
+    assert res == VerdictResult.INCONCLUSIVE
+
+
+def test_scoped_canary_restores_on_sigterm():
+    import os
+    import signal
+
+    import pytest
+
+    w = World(0.9)
+    w.apply(doc({}))
+    w.serve(60)
+    base = Version(
+        id="v0",
+        parent_id=None,
+        candidate_id=None,
+        verdict_ids=[],
+        config_digest="",
+        resolved_goal_digest="",
+        document=doc({}),
+    )
+
+    class C:
+        document = doc({"a": "cheap"})
+
+    def send_sigterm() -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    cn = ScopedCanary(
+        apply=w.apply,
+        records=lambda: w.out,
+        tick=send_sigterm,
+        min_n=30,
+        timeout_s=100,
+        poll_s=1,
+        sleep=lambda _s: None,
+    )
+    with pytest.raises(SystemExit):
+        cn.run(C, base, goal())
+    assert w.doc == doc({})
+
+
 class RecipeSplitWorld:
     """Simulates a router serving weighted targets 'rsi' vs 'rsi~canary'."""
 
