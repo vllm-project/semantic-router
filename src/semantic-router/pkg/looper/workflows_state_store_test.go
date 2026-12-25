@@ -415,6 +415,62 @@ func TestStateStore_TTLExpiry(t *testing.T) {
 	}
 }
 
+func TestStateStore_RejectsEmptyClaimTokenOnUnclaimedState(t *testing.T) {
+	for _, backend := range []struct {
+		name  string
+		store func() workflowToolStateStore
+	}{
+		{
+			name: "memory",
+			store: func() workflowToolStateStore {
+				return newWorkflowMemoryToolStateStore(time.Minute)
+			},
+		},
+		{
+			name: "file",
+			store: func() workflowToolStateStore {
+				return newWorkflowFileToolStateStore(
+					filepath.Join(t.TempDir(), "empty-token"), time.Minute,
+				)
+			},
+		},
+	} {
+		t.Run(backend.name, func(t *testing.T) {
+			s := backend.store()
+			defer s.Close()
+			ctx := context.Background()
+
+			orig := makeTestState("unclaimed-empty-token")
+			orig.AssistantRaw = []byte("original")
+			id, err := s.Put(ctx, orig)
+			if err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+
+			recipe := config.RecipeName(orig.RecipeName)
+			updated := makeTestState("unclaimed-empty-token")
+			updated.AssistantRaw = []byte("overwritten")
+			if err := s.Replace(ctx, recipe, id, "", updated); err == nil || !strings.Contains(err.Error(), "claim is not held") {
+				t.Fatalf("Replace with empty token: got %v, want claim-not-held error", err)
+			}
+			if err := s.Renew(ctx, recipe, id, ""); err == nil || !strings.Contains(err.Error(), "claim is not held") {
+				t.Fatalf("Renew with empty token: got %v, want claim-not-held error", err)
+			}
+			if err := s.Release(ctx, recipe, id, ""); err == nil || !strings.Contains(err.Error(), "claim is not held") {
+				t.Fatalf("Release with empty token: got %v, want claim-not-held error", err)
+			}
+
+			claim, ok, err := s.Claim(ctx, recipe, id)
+			if err != nil || !ok {
+				t.Fatalf("Claim after rejected empty-token ops: ok=%v err=%v", ok, err)
+			}
+			if string(claim.State.AssistantRaw) != "original" {
+				t.Fatalf("state was mutated by rejected Replace: got %q, want %q", string(claim.State.AssistantRaw), "original")
+			}
+		})
+	}
+}
+
 // ---- Close idempotency ------------------------------------------------------
 
 func TestStateStore_CloseIdempotent(t *testing.T) {
