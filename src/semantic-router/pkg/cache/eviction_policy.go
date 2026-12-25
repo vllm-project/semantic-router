@@ -386,6 +386,21 @@ func (p *LFUPolicy) OnRemove(entryIndex int, requestID string) {
 	}
 }
 
+func (p *LFUPolicy) findMinFreqBucketLocked() (int, *doublyLinkedList) {
+	minFreq := 0
+	var minBucket *doublyLinkedList
+	for f, b := range p.freqBucket {
+		if b == nil || b.isEmpty() {
+			continue
+		}
+		if minBucket == nil || f < minFreq {
+			minFreq = f
+			minBucket = b
+		}
+	}
+	return minFreq, minBucket
+}
+
 func (p *LFUPolicy) SelectVictim(entries []CacheEntry) int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -396,15 +411,8 @@ func (p *LFUPolicy) SelectVictim(entries []CacheEntry) int {
 
 	bucket, ok := p.freqBucket[p.minFreq]
 	if !ok || bucket.isEmpty() {
-		found := false
-		for f := p.minFreq; f <= p.minFreq+1000; f++ {
-			if b, ok := p.freqBucket[f]; ok && !b.isEmpty() {
-				bucket = b
-				found = true
-				break
-			}
-		}
-		if !found || bucket == nil || bucket.isEmpty() {
+		_, bucket = p.findMinFreqBucketLocked()
+		if bucket == nil || bucket.isEmpty() {
 			return selectLeastFrequentlyUsed(entries)
 		}
 	}
@@ -422,18 +430,12 @@ func (p *LFUPolicy) Evict() int {
 
 	bucket, ok := p.freqBucket[p.minFreq]
 	if !ok || bucket.isEmpty() {
-		found := false
-		for f := p.minFreq; f <= p.minFreq+1000; f++ {
-			if b, ok := p.freqBucket[f]; ok && !b.isEmpty() {
-				bucket = b
-				p.minFreq = f
-				found = true
-				break
-			}
-		}
-		if !found || bucket == nil || bucket.isEmpty() {
+		minFreq, minBucket := p.findMinFreqBucketLocked()
+		if minBucket == nil || minBucket.isEmpty() {
 			return -1
 		}
+		bucket = minBucket
+		p.minFreq = minFreq
 	}
 
 	node := bucket.removeLast()
