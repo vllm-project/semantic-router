@@ -68,6 +68,23 @@ func requireChatReplyAcceptedAsHistory(t *testing.T, engine *Engine, body []byte
 	}
 }
 
+// A provider's own stop, such as abort, can come before the first token. A Chat
+// client sends that message back as well.
+func TestChatReplyWithNullContentUnderAProviderStopIsAcceptedAsHistory(t *testing.T) {
+	engine := NewBuiltinEngine()
+	for _, tc := range documentedChatProviderFinishReasons {
+		t.Run(tc.reason, func(t *testing.T) {
+			finish := `"` + tc.reason + `"`
+			got, err := engine.TranslateResponse(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, chatReplyWithoutText("null", finish), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireJSONEqual(t, "the reply", json.RawMessage(got.Body), json.RawMessage(chatReplyWithoutText(`""`, finish)))
+			requireChatReplyAcceptedAsHistory(t, engine, got.Body)
+		})
+	}
+}
+
 // With n above 1, a choice the model left empty must not cost the client the
 // others, or any other member of the reply.
 func TestChatChoiceWithNullContentKeepsTheOtherChoices(t *testing.T) {

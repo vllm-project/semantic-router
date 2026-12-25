@@ -275,12 +275,10 @@ func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, po
 }
 
 // chatNullReadAsEmptyAnswer reports a choice whose null content became empty
-// text under a standard stop. A reply under a provider's own stop reason is still
-// forwarded as it came.
+// text.
 func chatNullReadAsEmptyAnswer(choice chatChoiceWire, item llmprotocol.OutputItem) bool {
 	return !jsonFieldPresent(choice.Message.Content) && len(item.Content) == 1 &&
-		item.Content[0].Kind == llmprotocol.ContentText && item.Content[0].Text == "" &&
-		choice.FinishReason != nil && !isProviderChatFinishReason(*choice.FinishReason)
+		item.Content[0].Kind == llmprotocol.ContentText && item.Content[0].Text == ""
 }
 
 // writeEmptyChatContent writes "" for the null content of the choices with these
