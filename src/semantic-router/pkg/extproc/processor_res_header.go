@@ -17,6 +17,14 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 		ctx.UpstreamResponseGzip = isGzipContentEncoding(v.ResponseHeaders.GetHeaders())
 		ctx.UpstreamContentType = headerValueFromMap(v.ResponseHeaders.GetHeaders(), "content-type")
 	}
+	if selectOnlyEnabled() {
+		// Select-only mode leaves ALL response body framing and protocol
+		// translation to the external gateway. Never emit a ModeOverride.
+		if ctx == nil || ctx.SkipProcessing {
+			return buildResponseHeadersContinueResponse(nil, false), nil
+		}
+		return buildResponseHeadersContinueResponse(buildResponseHeaderMutation(ctx), false), nil
+	}
 	if skipResp := r.handleSkipProcessingResponseHeaders(v, ctx); skipResp != nil {
 		return skipResp, nil
 	}
