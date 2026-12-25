@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import closing
 from difflib import SequenceMatcher
+from itertools import islice
 from pathlib import Path
 from typing import Any, Protocol
 
 from .adapters import AdapterContext, BenchmarkAdapter
-from .dataset_io import MAX_ROWS, file_digest
+from .dataset_io import MAX_ROWS, bounded_lines, file_digest
 from .grading import MRCR_METRIC, MRCR_SEQUENCE_RESULT, MRCR_TOKEN_BINS, ResultKind
 from .sources import _write_dataset, read_records
 from .transport import CallFailure
@@ -117,11 +119,10 @@ def prepare_records(
         if profile == "smoke" and limit > SMOKE_RAW_LIMIT:
             raise ValueError(f"MRCR smoke limit cannot exceed {SMOKE_RAW_LIMIT}")
         raw_limit = limit
-    scanned = list(records)
+    # Stop at the raw limit so later source rows are never decoded or validated.
+    scanned = list(islice(records, MAX_ROWS + 1 if raw_limit is None else raw_limit))
     if len(scanned) > MAX_ROWS:
         raise ValueError("MRCR source exceeds the supported row count")
-    if raw_limit is not None:
-        scanned = scanned[:raw_limit]
 
     needle_count = SMOKE_NEEDLE_COUNT if profile == "smoke" else FORMAL_NEEDLE_COUNT
     minimum = SMOKE_MIN_CONTEXT_TOKENS if profile == "smoke" else None
@@ -201,6 +202,27 @@ def re_full_sha256(value: str) -> bool:
     return re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
+def _source_rows(path: Path) -> Iterator[dict[str, Any]]:
+    """Yield JSONL and Parquet rows on demand; a JSON array is decoded whole."""
+    if path.suffix == ".jsonl":
+        for line in bounded_lines(path):
+            if line.strip():
+                yield json.loads(line)
+    elif path.suffix == ".parquet":
+        try:
+            import pyarrow.parquet as pq  # noqa: PLC0415 - optional MRCR extra
+        except ImportError as exc:
+            raise ValueError(
+                "MRCR Parquet preparation requires the optional pyarrow dependency; install vllm-sr[mrcr]"
+            ) from exc
+        with pq.ParquetFile(path) as source:
+            # Single-row batches let the raw limit stop decoding at its last row.
+            for batch in source.iter_batches(batch_size=1):
+                yield from batch.to_pylist()
+    else:
+        yield from read_records(path)
+
+
 def prepare(
     *,
     benchmark: str,
@@ -225,12 +247,6 @@ def prepare(
         raise ValueError("MRCR local source requires --revision")
     if path.suffix not in {".json", ".jsonl", ".parquet"}:
         raise ValueError("MRCR source must be JSON, JSONL, or Parquet")
-    source_sha256 = file_digest(path)
-    records = read_records(path)
-    if file_digest(path) != source_sha256:
-        raise ValueError("MRCR source changed while it was being read")
-    if len(records) > MAX_ROWS:
-        raise ValueError("MRCR source exceeds the supported row count")
     try:
         import tiktoken  # noqa: PLC0415 - only MRCR preparation needs this extra
     except ImportError as exc:
@@ -238,14 +254,18 @@ def prepare(
             "MRCR preparation requires the optional tiktoken dependency; install vllm-sr[mrcr]"
         ) from exc
     encoding = tiktoken.get_encoding(TOKENIZER)
-    cases, selection = prepare_records(
-        records=records,
-        profile=profile,
-        limit=limit,
-        encoding=encoding,
-        source_sha256=source_sha256,
-        revision=revision,
-    )
+    source_sha256 = file_digest(path)
+    with closing(_source_rows(path)) as records:
+        cases, selection = prepare_records(
+            records=records,
+            profile=profile,
+            limit=limit,
+            encoding=encoding,
+            source_sha256=source_sha256,
+            revision=revision,
+        )
+    if file_digest(path) != source_sha256:
+        raise ValueError("MRCR source changed while it was being read")
     if not cases:
         raise ValueError("MRCR native selection produced no cases")
     source = {

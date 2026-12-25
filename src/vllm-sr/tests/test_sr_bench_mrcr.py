@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -345,6 +346,83 @@ def test_preparation_limit_applies_before_native_filters() -> None:
             source_sha256="b" * 64,
             revision="fixture-revision",
         )
+
+
+@pytest.mark.parametrize(
+    ("profile", "limit", "raw_limit"), [("smoke", None, 5), ("quick", 1, 1)]
+)
+def test_preparation_stops_reading_records_at_the_raw_limit(
+    profile: str, limit: int | None, raw_limit: int
+) -> None:
+    records = iter(
+        [
+            _record(
+                source_id=f"row-{index}",
+                prompt=[{"role": "user", "content": "x"}],
+                answer="answer",
+                n_needles=4,
+            )
+            for index in range(6)
+        ]
+    )
+    _, selection = mrcr.prepare_records(
+        records=records,
+        profile=profile,
+        limit=limit,
+        encoding=FixtureEncoding(),
+        source_sha256="c" * 64,
+        revision="fixture-revision",
+    )
+    assert selection["raw_rows_scanned"] == raw_limit
+    assert len(list(records)) == 6 - raw_limit
+
+
+@pytest.mark.parametrize("suffix", [".jsonl", ".parquet"])
+def test_smoke_preparation_ignores_malformed_rows_after_the_raw_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    row = _record(
+        source_id="inside",
+        prompt=[{"role": "user", "content": "x" * 70000}],
+        answer="answer",
+        n_needles=2,
+    )
+    source = tmp_path / f"mrcr{suffix}"
+    if suffix == ".jsonl":
+        source.write_text(f"{json.dumps(row)}\n" * 5 + "{malformed\n")
+    else:
+        pa = pytest.importorskip("pyarrow")
+        pq = pytest.importorskip("pyarrow.parquet")
+        pq.write_table(
+            pa.Table.from_pylist([row] * 6),
+            source,
+            row_group_size=5,
+            use_dictionary=False,
+        )
+        chunk = pq.ParquetFile(source).metadata.row_group(1).column(0)
+        content = bytearray(source.read_bytes())
+        # Corrupt the page header of the row group that holds only the sixth row.
+        content[chunk.data_page_offset : chunk.data_page_offset + 16] = b"\xff" * 16
+        source.write_bytes(content)
+    monkeypatch.setitem(
+        sys.modules,
+        "tiktoken",
+        SimpleNamespace(get_encoding=lambda _name: FixtureEncoding()),
+    )
+    dataset = mrcr.prepare(
+        benchmark=mrcr.BENCHMARK_ID,
+        profile="smoke",
+        store=tmp_path,
+        source_path=source,
+        revision="fixture-revision",
+        seed=7,
+    )
+    prepared_source = dataset["sources"][mrcr.BENCHMARK_ID]
+    assert dataset["case_count"] == 5
+    assert prepared_source["selection"]["raw_rows_scanned"] == 5
+    assert prepared_source["files"][0]["sha256"] == (
+        hashlib.sha256(source.read_bytes()).hexdigest()
+    )
 
 
 @pytest.mark.parametrize(

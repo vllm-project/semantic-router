@@ -340,7 +340,9 @@ benchmark_options:
 The smoke profile scans at most the first five source rows before filtering to
 two needles and context sizes greater than 65,536 and at most 262,144 tokens.
 The quick profile matches the formal eight-needle selection capped at 131,072
-context tokens, without a row cap. Context sizes use the native `o200k_base`
+context tokens, without a row cap. JSONL and Parquet preparation stops decoding
+at a raw-row limit, while a JSON array is parsed whole; the recorded digest
+always covers the entire file. Context sizes use the native `o200k_base`
 content-token count; bin assignment adds reference-answer tokens and uses the
 native inclusive edge rules.
 
