@@ -277,6 +277,35 @@ def test_the_unscaled_fp8_product_stays_within_a_few_bf16_ulps(device):
         assert torch.equal(product(few, True), product(few, False))
 
 
+def test_compute_capability_12_1_never_takes_the_per_row_fp8_product(
+    device, monkeypatch
+):
+    from vllm_srun.engines.native.quantized import Float8Linear
+
+    if torch.version.hip or torch.cuda.get_device_capability(device) != (12, 1):
+        pytest.skip("only compute capability 12.1 takes every FP8 product unscaled")
+    torch.manual_seed(0)
+    module = Float8Linear(nn.Linear(256, 128, bias=False)).to(device)
+    module.weight = (torch.randn(128, 256, device=device) * 30).to(torch.float8_e4m3fn)
+    module.weight_scale = torch.rand(128, 1, device=device) * 0.01
+    module.prepare()
+    x = torch.randn(300, 256, device=device, dtype=torch.bfloat16)
+    scaled_mm, calls = torch._scaled_mm, []
+
+    def spy(*args, **kwargs):
+        calls.append((kwargs["scale_a"].numel(), kwargs["out_dtype"]))
+        return scaled_mm(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "_scaled_mm", spy)
+    # approximate kernels write BF16, exact kernels (the engine clears unscaled_product) FP32
+    for unscaled, dtype in ((True, torch.bfloat16), (False, torch.float32)):
+        module.unscaled_product = unscaled
+        for rows in (1, 300):
+            calls.clear()
+            assert module(x[:rows]).isfinite().all()
+            assert calls == [(1, dtype)]
+
+
 def test_only_approximate_kernels_take_the_unscaled_fp8_product(
     device, tmp_path, d3_text_package
 ):
@@ -284,8 +313,11 @@ def test_only_approximate_kernels_take_the_unscaled_fp8_product(
     from vllm_srun.engines.native import quantized
     from vllm_srun.runtime import Runtime
 
-    if torch.version.hip or torch.cuda.get_device_capability(device) != (8, 9):
-        pytest.skip("only Ada takes the FP8 product unscaled")
+    capability = torch.cuda.get_device_capability(device)
+    if torch.version.hip or capability not in ((8, 9), (12, 1)):
+        pytest.skip(
+            "only Ada and compute capability 12.1 take the FP8 product unscaled"
+        )
     packed = write_quantized_fixture(d3_text_package, tmp_path / "fp8", scheme="float8")
     # an explicit --dtype other than the published one runs exact kernels only
     for dtype, unscaled in (("auto", True), ("float16", False)):
@@ -322,6 +354,34 @@ def test_fp8_quantizes_rows_past_two_billion_elements(device):
     )
 
 
+def test_fp8_rows_equal_the_pytorch_quantization_bit_for_bit(device):
+    """The released remote code of FP8 packages quantizes activations with PyTorch operations; the kernel writes the
+    same scales and FP8 bytes."""
+    from vllm_srun.accel.triton_fp8 import quantize_rows
+    from vllm_srun.engines.native.quantized import float8_format
+
+    dtype = float8_format(device)
+    if dtype is None:
+        pytest.skip("needs FP8 matrix units")
+    generator = torch.Generator(device=device).manual_seed(0)
+    fmax = torch.finfo(dtype).max
+    for rows, columns, spread in (
+        (64, 6656, 1.0),
+        (300, 17920, 20.0),
+        (2048, 2048, 0.01),
+    ):
+        x = torch.randn(rows, columns, device=device, generator=generator) * spread
+        x = (x * torch.rand(rows, 1, device=device, generator=generator)).to(
+            torch.bfloat16
+        )
+        q, scale = quantize_rows(x, dtype)
+        xf = x.float()
+        expected_scale = xf.abs().amax(dim=1, keepdim=True).clamp_min(1e-12) / fmax
+        expected = (xf * (1.0 / expected_scale)).clamp(-fmax, fmax).to(dtype)
+        assert torch.equal(scale, expected_scale)
+        assert torch.equal(q.view(torch.uint8), expected.view(torch.uint8))
+
+
 def test_later_calls_launch_the_compiled_kernel_and_write_the_same_bytes(device):
     from vllm_srun.accel import triton_fp8
     from vllm_srun.engines.native.quantized import float8_format
@@ -335,6 +395,28 @@ def test_later_calls_launch_the_compiled_kernel_and_write_the_same_bytes(device)
     later = triton_fp8.quantize_rows(x, dtype)
     assert torch.equal(later[0].view(torch.uint8), first[0].view(torch.uint8))
     assert torch.equal(later[1], first[1])
+
+
+def test_a_kernel_cached_from_smaller_tensors_quantizes_a_larger_one(device):
+    """Triton compiles a tensor of 2**31 bytes or more apart (AMD reads a smaller one with 32-bit buffer offsets), so
+    after small calls cache their direct launch, a larger call's rows past 2**31 bytes still quantize as they do alone.
+    """
+    from vllm_srun.accel import triton_fp8
+    from vllm_srun.engines.native.quantized import float8_format
+
+    dtype = float8_format(device)
+    if dtype is None:
+        pytest.skip("needs FP8 matrix units")
+    columns = 4096
+    small = torch.randn(64, columns, device=device, dtype=torch.bfloat16)
+    triton_fp8.quantize_rows(small, dtype)
+    triton_fp8.quantize_rows(small, dtype)
+    rows = 2**31 // (columns * small.element_size()) + 1024
+    x = torch.randn(rows, columns, device=device, dtype=torch.bfloat16)
+    q, scale = triton_fp8.quantize_rows(x, dtype)
+    want_q, want_scale = triton_fp8.quantize_rows(x[-1024:].contiguous(), dtype)
+    assert torch.equal(scale[-1024:], want_scale)
+    assert torch.equal(q[-1024:].view(torch.uint8), want_q.view(torch.uint8))
 
 
 def test_a_triton_without_knobs_launches_through_the_jit(device, monkeypatch):

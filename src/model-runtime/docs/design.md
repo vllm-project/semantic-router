@@ -401,7 +401,7 @@ A served model batches and computes as its engine arguments say (`EngineArgs`,
 | `batch_window_ms` | 2.0 | How long the scheduler collects requests after the first, before it plans the queue |
 | `layer_yield_tokens` | 0 (off) | A batch of more tokens than this pauses between its backbone layers and runs the waiting batches expected to finish before it (`scheduler/yielding.py`) |
 | `dtype` | `auto` | The precision the backbone computes in; `auto` is the one the model was published in, except Decision 3.0's FP32 on CPUs without their own BF16 references |
-| `enable_shared_context` | the family's | Shared-context trees for multi-question decision requests; on by default only where the family's records show no accuracy loss (Decision 2.0, and state-once Decision 3.0 packages, whose requests always branch from their state: there it only decides whether whole requests share forwards) |
+| `enable_shared_context` | the family's | Shared-context trees for multi-question decision requests; on by default only where the family's records show no accuracy loss (Decision 2.0, and state-once Decision 3.0 and MOBIUS-1 packages, whose requests always branch from their state: there it only decides whether whole requests share forwards) |
 
 Limits left unset take the device's memory class (`scheduler/calibration.py`:
 32,768 tokens and 256 rows at 160 GB and more, 16,384 / 128 from 64 GB,
@@ -737,6 +737,7 @@ Before any model code runs, the family verifies the package:
 | `vela3` | `vllm-sr/vela3-fast` | `7cbefd4b` |
 | `vela3_pico` | `vllm-sr/vela3.1-pico-{380m, 150m}` | 380m `a79cbf66`, 150m `dad77ad7` (the `v1.0` tags; [record](records/vela31-pico-parity.md)) |
 | `multimodal_embedding` | `vllm-sr/Vela-1.0-Omni-{Nano, Mini}` | Nano `2ff2d663`, Mini `801bae3a` (the published weights, section 8.5) |
+| `mobius` | `vllm-sr/mobius-1` | `e17c4ecd` ([record](records/rocm-mobius-1-parity.md)) |
 
 Each family names its table (`ModelFamily.builtin_table`); the built-in
 families keep theirs in `registry/tables/<family>.py`, with the full
@@ -1061,6 +1062,25 @@ question as its own row under the same mask (`ForwardBatch.states`); the two
 differ only by rounding ([record](records/state-once.md)). A question costs its
 block and its share of the state, so `usage.input_tokens` counts the state once
 and each question's block.
+
+**A request over the token budget.** The MOBIUS family splits a request of
+more tokens than `max_num_batched_tokens` into forwards within it
+(`LoadedModel.context_split`), and its state is still encoded once: the first
+forward keeps the state's keys and values in every layer (`branch.Context`,
+53 KB a token on MOBIUS-1), and the others branch their blocks from them
+without the state's rows. The engine holds kept states up to a quarter of the
+free device memory and 8 GiB, least recently used first
+(`engines/native/contexts.py`); one that was dropped is encoded again, and a
+forward that runs out of memory drops them all and runs once more. Between
+two forwards of a long request the scheduler runs shorter ones, so a request
+of thousands of questions does not hold the device. On gfx942 a layer's
+attention is one launch over a work list (`models/branch_tiles.py`,
+`accel/triton_branch_attention.py`): each tile of queries reads its state's
+keys in place, where a variable-length kernel needs a copy of them in front of
+every block's own. Requests of up to 128 questions list them in front of the
+state, as the model was trained to read them; longer ones don't, which
+answers better than a list that long
+([record](records/rocm-mobius-1-many-questions.md)).
 
 **Prompt layout and temperature per request.** Two optional
 `decision_config.json` fields, both covered by the identity, change how a

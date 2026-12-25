@@ -69,8 +69,9 @@ type ModelDeployment struct {
 	// MaxRetries is the number of transport retries after a first attempt,
 	// within the caller's deadline.
 	MaxRetries *int `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
-	// Fallbacks names decision deployments to try in order when a System One
-	// signal's call fails with a retryable error.
+	// Fallbacks names decision deployments to try in order when the call of a
+	// System One signal, or of an application signal that fails over
+	// (ApplicationRule.FailsOver), fails with a retryable error.
 	Fallbacks []string `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty" jsonschema:"uniqueItems=true"`
 	// TLS verifies an https endpoint and presents a client certificate.
 	TLS *DeploymentTLS `yaml:"tls,omitempty" json:"tls,omitempty"`

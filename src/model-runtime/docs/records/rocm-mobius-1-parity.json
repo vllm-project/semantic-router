@@ -1,0 +1,240 @@
+{
+  "date": "2026-12-22",
+  "hardware": "AMD Instinct MI300X gfx942 196288 MiB",
+  "rocm": "7.2 (HIP 7.2.53211)",
+  "head": "the family's first version, text only",
+  "device": "rocm:0",
+  "stack": {
+    "python": "3.12.14",
+    "torch": "2.13.0+git733fca1",
+    "triton": "3.8.0",
+    "transformers": "5.17.0",
+    "tokenizers": "0.23.2",
+    "safetensors": "0.8.0"
+  },
+  "package": {
+    "repo": "vllm-sr/mobius-1",
+    "revision": "094243f2f214a9bf98cf3609f8d990042b958921",
+    "pre_release": true,
+    "model_sha256": "624ec29df6cf5ea915d921e4eee1adbc78bc4a1992784fe7784eee01d1702b9e",
+    "loaded_parameters": 26511646720,
+    "dtype": "bf16/fp32-readout"
+  },
+  "reference": {
+    "engine": "the release's state-once engine, as its evaluation runs it",
+    "engine_block": {"readout_fp32": true},
+    "alone": "--token-budget 1 --workers 4",
+    "batched": "--token-budget 32768 --workers 8"
+  },
+  "slice": {
+    "requests": 796,
+    "questions": 2237,
+    "benchmarks": 42,
+    "per_benchmark": 20,
+    "question_types": ["choice", "noul"],
+    "max_tokens": 8192,
+    "sha256": "90dda67212f1b02d05621969e0df6dee931758597bca32ac3ee7a1ca02748d1e",
+    "published": false
+  },
+  "comparisons": [
+    {
+      "a": "engine alone",
+      "b": "runtime",
+      "questions": 2237,
+      "identical": 2233,
+      "agreement": 0.998212,
+      "differ_margins": [0.0001, 0.0013, 0.0014, 0.011],
+      "gap": {"q50": 0.000402, "q99": 0.017432, "q999": 0.048343, "max": 0.053605},
+      "failures": {"a": 0, "b": 0}
+    },
+    {
+      "a": "engine alone",
+      "b": "engine batched",
+      "questions": 2237,
+      "identical": 2233,
+      "agreement": 0.998212,
+      "differ_margins": [0.0001, 0.0005, 0.004, 0.0068],
+      "gap": {"q50": 0.000392, "q99": 0.016155, "q999": 0.039666, "max": 0.080951},
+      "failures": {"a": 0, "b": 0}
+    },
+    {
+      "a": "engine batched",
+      "b": "runtime",
+      "questions": 2237,
+      "identical": 2231,
+      "agreement": 0.997318,
+      "differ_margins": [0.0016, 0.002, 0.0037, 0.0044, 0.0055, 0.0089],
+      "gap": {"q50": 0.000368, "q99": 0.017783, "q999": 0.035803, "max": 0.04557},
+      "failures": {"a": 0, "b": 0}
+    }
+  ],
+  "timing": {
+    "runtime_load_s": 33.5,
+    "runtime_median_ms": 137.4,
+    "runtime_mean_ms": 346.3,
+    "engine_alone_s": 177.2,
+    "engine_batched_s": 153.2
+  },
+  "golden": {
+    "rocm:gfx942": {"checked": 3, "matched": 3},
+    "mi325x": {
+      "date": "2026-12-23",
+      "torch": "2.13.0",
+      "loaded_by_name_at_pin": {
+        "vllm-sr/mobius-1": {"identity": "8e12d367", "checked": 3, "matched": 3}
+      }
+    }
+  },
+  "images": {
+    "date": "2026-12-23",
+    "package": {"repo": "vllm-sr/mobius-1", "revision": "ab55407ebb64d3289ca92ada4445038918ead97b"},
+    "reference": {"engine": "remote code", "call": "model.decide", "extensions": false, "alone": true},
+    "slice": {
+      "requests": 240,
+      "questions": 240,
+      "sets": ["cvbench", "blink", "realworldqa", "infovqa", "cord", "funsd"],
+      "per_set": 40,
+      "question_types": ["choice"],
+      "sha256": "fb96e807c571d2ada5cc2a16f9073a66fedea4642dd9843378aac7749db3ff3b",
+      "published": false
+    },
+    "comparison": {
+      "a": "remote code alone",
+      "b": "runtime",
+      "questions": 240,
+      "identical": 240,
+      "agreement": 1.0,
+      "differ_margins": [],
+      "gap": {"q50": 0.000275, "q99": 0.019503, "max": 0.046609},
+      "failures": {"a": 0, "b": 0}
+    },
+    "gold_correct": {
+      "cvbench": [35, 35], "blink": [30, 30], "realworldqa": [33, 33],
+      "infovqa": [39, 39], "cord": [39, 39], "funsd": [37, 37]
+    },
+    "timing": {"runtime_median_ms": 339.9, "remote_median_ms": 388.7}
+  },
+  "media": {
+    "date": "2026-12-23",
+    "requests": {"space_cases": 9, "variants": 10, "total": 19},
+    "kinds": ["image", "pdf", "video"],
+    "variants": ["pdf read text", "pdf read images", "pdf pages", "webp image", "image without format",
+                 "video without format"],
+    "questions": 35,
+    "identical": 35,
+    "same_input_tokens": 19,
+    "gap": {"max": 0.007546},
+    "failures": {"a": 0, "b": 0}
+  },
+  "box": {
+    "date": "2026-12-23",
+    "package": {"repo": "vllm-sr/mobius-1", "revision": "76755262", "dtype": "bfloat16"},
+    "reference": "remote code model.decide, one request at a time, box under the package's measured kernels",
+    "agree": "IoU of the two boxes >= 0.5",
+    "edge_shift": "change of an edge's expected bin, in bins of 1/128",
+    "strict": {"boxes": 792, "agree": 786, "agreement": 0.9924, "with_boxes_at_a_time": [800, 806]},
+    "floor_four_requests_per_forward": {"evaluation_boxes_read": 170, "agree": 168},
+    "verdict": "passes at the release's own floor, the family's bar; differences are confidence-0 boxes on both sides",
+    "evaluation": {
+      "requests": 128, "boxes": 150, "same_tokens": 128, "agree": 148, "differ_at_confidence_0": 2,
+      "edge_shift": {"q50": 0.0141, "q99": 1.0905, "max": 3.881},
+      "floor_serving_kernels": {"agree": 149, "differ_at_confidence_0": 1,
+                                "edge_shift": {"q50": 0.0126, "q99": 1.1881, "max": 4.125}},
+      "timing": {"runtime_median_ms": 183.4, "remote_median_ms": 242.7}
+    },
+    "vision_slice": {
+      "requests": 426, "boxes": 622, "same_tokens": 426, "agree": 618, "differ_at_confidence_0": 4,
+      "edge_shift": {"q50": 0.0997, "q99": 2.1268, "max": 5.187},
+      "floor_serving_kernels": {"agree": 620, "differ_at_confidence_0": 2,
+                                "edge_shift": {"q50": 0.0885, "q99": 2.1344, "max": 4.817}},
+      "timing": {"runtime_median_ms": 320.7, "remote_median_ms": 374.1}
+    },
+    "space": {
+      "requests": 15, "boxes": 20, "same_tokens": 15, "agree": 20, "differ_at_confidence_0": 0,
+      "edge_shift": {"q50": 0.0239, "q99": 0.6285, "max": 0.714}
+    }
+  },
+  "track": {
+    "date": "2026-12-23",
+    "package": {"repo": "vllm-sr/mobius-1", "revision": "76755262", "dtype": "bfloat16"},
+    "reference": "remote code: model.decide for videos, predict_track for clips; one request at a time",
+    "visible": "P(visible) >= 0.5",
+    "agree": "IoU of the two boxes >= 0.5",
+    "videos": {
+      "files": 4, "requests": 30, "moments": 138, "boxes_at": 14, "visible_agree": 152, "boxes_agree": 152,
+      "iou_mean": 0.9574, "iou_min": 0.639, "refused_alike": 4,
+      "timing": {"runtime_median_ms": 2069.9, "remote_median_ms": 3314.6}
+    },
+    "clips": {
+      "clips": 36, "targets": 18, "rates": [1, 2], "moments": 516, "visible_agree": 514,
+      "visible_differ_margins": [0.0029, 0.0038], "boxes_agree": 514, "boxes_differ_at_confidence_0": 2,
+      "timing": {"runtime_s": 142.4, "remote_s": 215.0}
+    },
+    "held_clips": {
+      "clips": 24, "rate": 1, "device": "MI325X gfx942", "moments": 3178, "visible_agree": 3178, "visible_gap_max": 0.011,
+      "boxes_agree": 3175, "boxes_differ_at_confidence_0": 3, "iou": {"mean": 0.984, "q01": 0.914, "min": 0.0},
+      "truth_hit_unchanged": [3101, 3109], "remote_four_targets_truth_hit_unchanged": [3098, 3109]
+    }
+  },
+ "extensions": {
+  "date": "2026-12-23",
+  "package": {
+   "repo": "vllm-sr/mobius-1",
+   "revision": "76755262",
+   "dtype": "bfloat16"
+  },
+  "head": "keep-whole batching, before packed attention",
+  "reference": "remote code model.decide, one request at a time; verify, extract and span as recorded with the release's evaluation sets on MI325X, relation read on this GPU",
+  "floor": "remote code under its serving kernels against its own answers",
+  "types": {
+   "verify": {
+    "decision": "noul >= 0.5",
+    "requests": 300,
+    "refused_over_65536_positions": 2,
+    "questions": 298,
+    "agree": 296,
+    "largest_gap": 0.059,
+    "differ_closer_side_from_half": [
+     0.005,
+     0.005
+    ],
+    "unsupported_span_lists_identical": 184,
+    "floor": {
+     "questions": 300,
+     "agree": 298,
+     "largest_gap": 0.058,
+     "unsupported_span_lists_identical": 184
+    }
+   },
+   "extract": {
+    "decision": "value, text and offsets",
+    "requests": 300,
+    "questions": 1800,
+    "agree": 1765,
+    "floor": {
+     "agree": 1765
+    },
+    "differ_on_both": 19
+   },
+   "span": {
+    "decision": "the span list",
+    "requests": 1163,
+    "questions": 1163,
+    "agree": 1135,
+    "present_gap_max": 0.0125,
+    "floor": {
+     "agree": 1133,
+     "present_gap_max": 0.0194
+    }
+   },
+   "relation": {
+    "decision": "top relation",
+    "requests": 132,
+    "questions": 6850,
+    "agree": 6827,
+    "largest_gap": 0.045,
+    "differ_margin_max": 0.009
+   }
+  }
+ }
+}

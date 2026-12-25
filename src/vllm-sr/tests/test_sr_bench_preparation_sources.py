@@ -80,7 +80,7 @@ def test_service_startup_chooses_shared_home_and_preserves_explicit_value(
     observed = []
 
     class Owner:
-        def __init__(self, address, store, token, identity):
+        def __init__(self, address, store, token, identity, *, workload_dsn=None):
             observed.append(setup.home())
             store.db.close()
             self.preparations = self.engine = self
