@@ -10,17 +10,38 @@ import (
 )
 
 // A model signs its reasoning, such as Anthropic's thinking blocks, so that the
-// reasoning can come back to it in later turns, and another model may refuse
-// that signature: Claude-Fable-5-2 answers an empty 500 to a request whose
-// history holds one thinking block Claude-Opus-5-5 signed. The Router remembers
-// which model signed each block it hands a session's client, and leaves out of
-// a request the blocks of earlier turns that another model signed. The turn in
-// progress keeps its blocks, since a model must find its thinking in the tool
-// loop it is answering, and so do blocks the session does not know.
+// reasoning can come back to it in later turns. The Router keeps a record of
+// each block it hands a session's client, and sends a model only what it takes
+// back:
+//
+//   - Another model may refuse the signature: Claude-Fable-5-2 answers an
+//     empty 500 to a request whose history holds one thinking block
+//     Claude-Opus-5-5 signed. So the blocks of earlier turns that another
+//     model signed stay out of a request. The turn in progress keeps its
+//     blocks, since a model must find its thinking in the tool loop it is
+//     answering, and so do blocks the session does not know.
+//   - Claude 5.6 binds each block to the one of its own before it, and answers
+//     a 400 when that one is gone from between two others, or when a block is
+//     there that was not. A client can bring this about: Claude Code leaves
+//     its thinking out of the first request of a resumed session and has it
+//     back in the next. So the record says what each reply came after, and a
+//     Messages backend gets back the blocks its model had in view. They are
+//     also the ones in the prompt the provider has cached.
 
 // routerReasoningSigners keeps, per session, the model that signed each block
-// of reasoning, by a digest of its signature.
+// of reasoning and the block of its own before it, by a digest of the block's
+// signature.
 var routerReasoningSigners = newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
+
+const (
+	// reasoningMadeFirst stands for the block before when the model had none
+	// of its own in view.
+	reasoningMadeFirst = "first"
+	// reasoningRecordMinTTL keeps the record of a block for a day after its
+	// last use at least. The client sends the block for as long as it keeps
+	// the conversation, which people leave overnight.
+	reasoningRecordMinTTL = 24 * time.Hour
+)
 
 func resetReasoningSignersForTesting() {
 	routerReasoningSigners = newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
@@ -51,51 +72,181 @@ func reasoningSignatureKey(signature string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// reasoningRecord is what a session's record of reasoning says for one model.
+type reasoningRecord struct {
+	scope, model string
+	ttl          time.Duration
+	now          time.Time
+}
+
+// reasoningRecordFor is false for a request without a session or a model.
+func (r *OpenAIRouter) reasoningRecordFor(ctx *RequestContext, model string) (reasoningRecord, bool) {
+	record := reasoningRecord{scope: sessionMemoScope(ctx), model: model, ttl: max(r.sessionMemoTTL(), reasoningRecordMinTTL), now: time.Now()}
+	return record, record.scope != "" && model != ""
+}
+
+func (record reasoningRecord) put(id, before string) {
+	routerReasoningSigners.put(sessionMemoKey{scope: record.scope, id: id}, before, record.model, record.ttl, record.now)
+}
+
+// read returns what the model wrote id after, "" when the session does not
+// know, and whether another model wrote it.
+func (record reasoningRecord) read(id string, newest bool) (before string, foreign bool) {
+	entry, ok := routerReasoningSigners.getHeld(sessionMemoKey{scope: record.scope, id: id}, newest, record.ttl, record.now)
+	if ok && entry.model != record.model {
+		return "", true
+	}
+	return entry.value, false
+}
+
+// unsignedPartID names a part of a reply that carries no signature: a tool
+// call by its id, and text by what it says to which agent.
+func unsignedPartID(ctx *RequestContext, content llmprotocol.Content) string {
+	switch {
+	case content.ToolCall != nil && content.ToolCall.ID != "":
+		return "call " + content.ToolCall.ID
+	case content.Kind == llmprotocol.ContentText && content.Text != "":
+		return "text " + reasoningSignatureKey(ctx.requestAgentID()+"\x00"+content.Text)
+	}
+	return ""
+}
+
 // recordReasoningSigners remembers model as the signer of the signed reasoning
-// in a reply the session's client receives.
+// in a reply the session's client receives, and which block of its own came
+// before each. A reply that ends without a signature is remembered by its last
+// part.
 func (r *OpenAIRouter) recordReasoningSigners(ctx *RequestContext, response *llmprotocol.Response, model string) {
-	scope := sessionMemoScope(ctx)
-	if scope == "" || response == nil || model == "" {
+	record, ok := r.reasoningRecordFor(ctx, model)
+	if !ok || response == nil {
 		return
 	}
-	ttl, now := r.sessionMemoTTL(), time.Now()
+	inView := record.lastInView(ctx)
 	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
+		before, end := inView, ""
 		for _, item := range items {
 			for _, content := range item.Content {
-				if signature := reasoningSignature(content); signature != "" {
-					routerReasoningSigners.put(sessionMemoKey{scope: scope, id: reasoningSignatureKey(signature)}, "", model, ttl, now)
+				signature := reasoningSignature(content)
+				if signature == "" {
+					end = unsignedPartID(ctx, content)
+					continue
 				}
+				id := reasoningSignatureKey(signature)
+				record.put(id, before)
+				if before != "" {
+					before = id
+				}
+				end = ""
 			}
+		}
+		if end != "" && before != "" {
+			record.put(end, before)
 		}
 	}
 }
 
-// projectReasoningSigners sends model the request without the signed reasoning
-// of earlier turns that the session's record names another model as signer
-// of. An assistant turn left with no content goes too.
-func (r *OpenAIRouter) projectReasoningSigners(ctx *RequestContext, request llmprotocol.Request, model string) llmprotocol.Request {
-	scope := sessionMemoScope(ctx)
-	if scope == "" || model == "" {
-		return request
+// lastInView is the newest block of the model's own, as far as the session
+// knows, in the request it answered. It is "" for a backend that does not bind
+// its reasoning.
+func (record reasoningRecord) lastInView(ctx *RequestContext) string {
+	if format, _ := responseWireFormats(ctx); format != llmprotocol.AnthropicMessagesV1 || ctx.responseGroundingRequest == nil {
+		return ""
 	}
-	ttl, now, newest := r.sessionMemoTTL(), time.Now(), newestReply(request.Messages)
-	var messages []llmprotocol.Message
-	for index, message := range request.Messages[:turnInProgress(request.Messages)] {
-		signedByAnother := func(content llmprotocol.Content) bool {
+	messages := ctx.responseGroundingRequest.Messages
+	newest := newestReply(messages)
+	for index, message := range slices.Backward(messages) {
+		for _, content := range slices.Backward(message.Content) {
 			signature := reasoningSignature(content)
 			if signature == "" {
-				return false
+				continue
 			}
-			entry, ok := routerReasoningSigners.getHeld(sessionMemoKey{scope: scope, id: reasoningSignatureKey(signature)}, index >= newest, ttl, now)
-			return ok && entry.model != model
+			id := reasoningSignatureKey(signature)
+			if _, foreign := record.read(id, index >= newest); !foreign {
+				return id
+			}
 		}
-		if message.Role != llmprotocol.RoleAssistant || !slices.ContainsFunc(message.Content, signedByAnother) {
+	}
+	return reasoningMadeFirst
+}
+
+// reasoningWalk goes through a history from its end and tells which signed
+// blocks a model does not get back.
+type reasoningWalk struct {
+	record       reasoningRecord
+	turn, newest int // turnInProgress and newestReply of the history
+	binds        bool
+	// before is the block the model had in view when it wrote what the walk
+	// has passed, "" when nothing says.
+	before string
+}
+
+func (r *OpenAIRouter) walkReasoning(ctx *RequestContext, messages []llmprotocol.Message, record reasoningRecord, target llmprotocol.WireFormat) reasoningWalk {
+	walk := reasoningWalk{
+		record: record, turn: turnInProgress(messages), newest: newestReply(messages), binds: target == llmprotocol.AnthropicMessagesV1,
+	}
+	if !walk.binds {
+		return walk
+	}
+	for _, message := range slices.Backward(messages[walk.newest:]) {
+		if parts := message.Content; message.Role == llmprotocol.RoleAssistant && len(parts) > 0 {
+			if id := unsignedPartID(ctx, parts[len(parts)-1]); id != "" {
+				walk.before, _ = record.read(id, true)
+			}
+			break
+		}
+	}
+	return walk
+}
+
+// leavesOut reports whether the model does not get content back: reasoning of
+// an earlier turn that another model signed, or of its own that was not in
+// view when it wrote something later in the history.
+func (walk *reasoningWalk) leavesOut(index int, content llmprotocol.Content) bool {
+	signature := reasoningSignature(content)
+	if signature == "" {
+		return false
+	}
+	id := reasoningSignatureKey(signature)
+	before, foreign := walk.record.read(id, index >= walk.newest)
+	switch {
+	case foreign:
+		return index < walk.turn
+	case walk.binds && walk.before != "" && walk.before != id:
+		return true
+	}
+	walk.before = before
+	return false
+}
+
+// projectReasoningSigners sends model the request without the signed reasoning
+// it does not take back. An assistant turn left with no content goes too.
+func (r *OpenAIRouter) projectReasoningSigners(ctx *RequestContext, request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
+	record, ok := r.reasoningRecordFor(ctx, model)
+	if !ok {
+		return request
+	}
+	var messages []llmprotocol.Message
+	walk := r.walkReasoning(ctx, request.Messages, record, target)
+	for index, message := range slices.Backward(request.Messages) {
+		if message.Role != llmprotocol.RoleAssistant {
+			continue
+		}
+		contents := message.Content
+		for position, content := range slices.Backward(message.Content) {
+			if !walk.leavesOut(index, content) {
+				continue
+			}
+			if len(contents) == len(message.Content) {
+				contents = slices.Clone(contents)
+			}
+			contents = slices.Delete(contents, position, position+1)
+		}
+		if len(contents) == len(message.Content) {
 			continue
 		}
 		if messages == nil {
 			messages = slices.Clone(request.Messages)
 		}
-		messages[index].Content = slices.DeleteFunc(slices.Clone(message.Content), signedByAnother)
+		messages[index].Content = contents
 	}
 	if messages == nil {
 		return request
