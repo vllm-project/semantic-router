@@ -1085,17 +1085,21 @@ html[data-route-kind='blog'] body,
 }
 
 .site-launch__actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 12.5rem;
   justify-content: center;
   gap: var(--space-3);
   margin-top: var(--space-2);
 }
 
+/* Equal buttons: one width and height, content centred, and every logo 24 px tall. */
 .site-launch__btn {
   display: inline-flex;
   align-items: center;
-  height: 44px;
+  justify-content: center;
+  gap: 0.6rem;
+  height: 48px;
   padding: 0 1.25rem;
   border-radius: var(--radius-full);
   background: var(--site-surface);
@@ -1106,6 +1110,22 @@ html[data-route-kind='blog'] body,
   white-space: nowrap;
   text-decoration: none;
   transition: box-shadow var(--site-transition-fast), background-color var(--site-transition-fast), color var(--site-transition-fast);
+}
+
+.site-launch__btn .site-launch__btn-icon {
+  display: block;
+  flex: none;
+  width: auto;
+  height: 24px;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+}
+
+/* AMD's mark is black on light grounds and white on dark ones, never recoloured; at 24 px tall it is 74 px wide, above
+ * its 72 px minimum. */
+[data-theme='dark'] .site-launch__btn-icon--mono {
+  filter: invert(1);
 }
 
 .site-launch__btn:hover {
@@ -1253,8 +1273,8 @@ html[data-route-kind='blog'] body,
     font-size: 1.0625rem;
   }
 
-  .site-launch__btn {
-    flex: 1 1 100%;
-    justify-content: center;
+  .site-launch__actions {
+    grid-auto-flow: row;
+    grid-auto-columns: minmax(0, 1fr);
   }
 }

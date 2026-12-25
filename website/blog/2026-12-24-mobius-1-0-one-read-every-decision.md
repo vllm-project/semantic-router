@@ -13,10 +13,14 @@ launch_actions:
   - label: HF Space
     href: https://huggingface.co/spaces/vllm-sr/mobius-1
     primary: true
+    icon: /img/blog/mobius-1/logos/huggingface.png
   - label: Model Card
     href: https://huggingface.co/vllm-sr/mobius-1
+    icon: /img/blog/mobius-1/logos/huggingface.png
   - label: Free API
     href: https://app.vllm-sr.ai
+    icon: /img/amd-logo.svg
+    icon_mono: true
 ---
 
 import { ArticleFigure } from '@site/src/components/ArticleMedia';
