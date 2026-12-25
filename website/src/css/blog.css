@@ -1226,6 +1226,64 @@ html[data-route-kind='blog'] body,
   line-height: inherit;
 }
 
+/* A table in a launch post: the reading column's full width, centred, rows on hairlines, figures aligned and the last
+ * column carrying the point. It scrolls inside itself when a phone is too narrow. */
+.site-blog-layout--post .site-launch .markdown > table {
+  display: table;
+  width: 100%;
+  max-width: var(--launch-read);
+  margin: clamp(1.75rem, 4vw, 2.5rem) auto clamp(2.5rem, 5vw, 3.5rem);
+  border: 0;
+  border-collapse: collapse;
+  border-radius: 0;
+  background: transparent;
+  font-size: 1.0625rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.site-blog-layout--post .site-launch .markdown > table :is(thead, tr, tr:nth-child(2n)) {
+  border: 0;
+  background: transparent;
+}
+
+.site-blog-layout--post .site-launch .markdown > table th {
+  padding: 0 0.75rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--site-text-strong);
+  background: transparent;
+  color: var(--site-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--site-font-weight-medium);
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.site-blog-layout--post .site-launch .markdown > table td {
+  padding: 1rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--site-border);
+  color: var(--site-muted-bright);
+}
+
+.site-blog-layout--post .site-launch .markdown > table :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.site-blog-layout--post .site-launch .markdown > table :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.site-blog-layout--post .site-launch .markdown > table td:first-child {
+  color: var(--site-text-strong);
+  font-weight: var(--site-font-weight-medium);
+}
+
+.site-blog-layout--post .site-launch .markdown > table td:last-child {
+  color: var(--ember);
+  font-weight: var(--site-font-weight-semibold);
+}
+
 /* The byline and tags: one quiet line at the end, on the reading column. */
 .site-launch__end {
   display: flex;
@@ -1274,5 +1332,13 @@ html[data-route-kind='blog'] body,
 @media (max-width: 700px) {
   .site-launch .site-launch__content {
     font-size: 1.0625rem;
+  }
+
+  .site-blog-layout--post .site-launch .markdown > table {
+    font-size: 0.9375rem;
+  }
+
+  .site-blog-layout--post .site-launch .markdown > table :is(th, td) {
+    padding-inline: 0.4rem;
   }
 }
