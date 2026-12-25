@@ -8,7 +8,15 @@ def resolve(spec, baselines):
     """Opt in to a separate expansion contract. Never infer a baseline by name."""
     check(
         isinstance(spec, dict)
-        and set(spec) <= {"guards", "inherit_guards_from", "cost_guards", "frontier"}
+        and set(spec)
+        <= {
+            "guards",
+            "inherit_guards_from",
+            "cost_guards",
+            "frontier",
+            "require_stable",
+            "require_intervention",
+        }
         and "guards" in spec,
         "promotion requires immediate-parent guards",
     )
@@ -23,6 +31,10 @@ def resolve(spec, baselines):
         "promotion", {"promotion": {"guards": spec["guards"]}}, guards_only=True
     )
     result = {"guards": goal["guards"], "inherit_guards_from": inherit}
+    for flag in ("require_stable", "require_intervention"):
+        if flag in spec:
+            check(type(spec[flag]) is bool, f"{flag} must be a boolean")
+            result[flag] = spec[flag]
     if "frontier" in spec:
         fields = spec["frontier"]
         # Joint wins and losses are reference-dependent, unlike absolute costs.

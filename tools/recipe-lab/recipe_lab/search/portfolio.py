@@ -75,6 +75,8 @@ def describe(enrollment, events, closed, summary):
             }
         )
     pending = None
+    sensitive = []
+    policy = enrollment.get("promotion", {})
     for index, (slot, r) in enumerate(closed.items(), 1):
         key = r["stage_sha256"]
         branch = branches[key]
@@ -90,6 +92,11 @@ def describe(enrollment, events, closed, summary):
             "status": r["status"],
             "qualified": rank is not None,
         }
+        if policy.get("require_intervention"):
+            observed = r.get("intervention", {}).get("status", "unknown")
+            comparisons[slot]["intervention"] = observed
+            if observed != "observed":
+                continue
         if measured is not None:
             member = config in measured["members"]
             comparisons[slot]["on_frontier"] = member
@@ -109,6 +116,23 @@ def describe(enrollment, events, closed, summary):
             )
         ):
             continue
+        if policy.get("require_stable") and not result["stable"]:
+            # Repeated wins on the same edge are independent observations.
+            # Reusing the same parent or importing historical scores is not.
+            wins = sum(
+                other["status"] == "advance"
+                and other.get("promotion_acceptance") == "met"
+                and other["candidate_sha256"] == config
+                and other["stage_sha256"] == key
+                and not other.get("recovery_cost", {}).get("segmented")
+                for other in closed.values()
+            )
+            if wins < 2:  # noqa: PLR2004
+                comparisons[slot]["expansion"] = "needs_confirmation"
+                if config not in seen:
+                    sensitive.append({"study": slot, "rank": result["candidate_rank"]})
+                continue
+            comparisons[slot]["expansion"] = "confirmed"
         improves = result["relation"] == "better"
         branch["improvements"] += int(improves)
         branch["qualified_trials"] += int(rank is not None)
@@ -161,6 +185,19 @@ def describe(enrollment, events, closed, summary):
             closed,
             impacts=impacts,
         )
+        if policy.get("require_stable"):
+            remaining = enrollment["stability"]["confirmation_trials"] - sum(
+                "confirmation_of" in row for row in closed.values()
+            )
+            if remaining <= 0:
+                confirmation = None
+            elif (
+                not confirmation
+                and not pending
+                and sensitive
+                and 1 < available <= remaining + 1
+            ):
+                confirmation = ranking.choose(sensitive, enrollment["ranking"])["study"]
     if confirmation:
         pending = None
     return {
@@ -171,6 +208,11 @@ def describe(enrollment, events, closed, summary):
         **({"repeat_impacts": impacts} if impacts is not None else {}),
         "available_trials": max(0, available),
         "confirmation": confirmation,
+        **(
+            {"confirmation_queue": [p["study"] for p in sensitive]}
+            if policy.get("require_stable")
+            else {}
+        ),
         "prepare": pending,
     }
 

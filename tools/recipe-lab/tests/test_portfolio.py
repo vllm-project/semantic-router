@@ -163,3 +163,135 @@ def test_measured_tradeoffs_use_absolute_metrics_and_ignore_incomplete_trials():
             parent_comparison.resolve(
                 {"guards": [], "frontier": invalid}, setup["baselines"]
             )
+
+
+def test_actual_intervention_requires_a_dispatched_change():
+    from recipe_lab.evidence.intervention import activated
+    from recipe_lab.search import objectives
+
+    def recipe(threshold, model="large"):
+        return {
+            "signals": {
+                "systemone": [{"name": "score", "question": {"type": "score"}}]
+            },
+            "decisions": [
+                {
+                    "name": "escalate",
+                    "modelRefs": [{"model": model}],
+                    "rules": {
+                        "type": "systemone",
+                        "name": "score",
+                        "predicate": {"gte": threshold},
+                    },
+                }
+            ],
+        }
+
+    def record(score, **extra):
+        return (
+            "body",
+            {
+                "decision": "escalate",
+                "signal_values": {"systemone:score": score},
+                "selected_model": "large",
+                **extra,
+            },
+        )
+
+    a, b = recipe(0.6), recipe(0.4)
+    observed = [record(0.5)]
+    assert activated(a, b, [], observed) == 1
+    assert (
+        activated(
+            a,
+            b,
+            [],
+            [
+                record(0.8),
+                record(0.5, selection_method="hold_decision"),
+                record(0.5, decision="higher"),
+            ],
+        )
+        == 0
+    )
+    assert activated(recipe(0.4, "small"), b, [], observed) == 1
+    fallback = [record(0.5, decision="fallback", selected_model="small")]
+    assert activated(b, a, observed, fallback) == 1
+    assert activated(b, a, observed * 2, fallback) == 0
+    for status in ("unknown", "unobserved"):
+        verdict = objectives.development_result(
+            {"origin": {"status": "met"}},
+            staged=True,
+            local={"immediate_parent": {"intervention": {"status": status}}},
+        )
+        assert verdict[::2] == ("revise", 0)
+
+
+def test_sensitive_step_reserves_confirmation_without_consuming_last_expansion():
+    from recipe_lab.search import parent_comparison, stability
+    from tests.test_baseline_objectives import episode
+    from tests.test_stability import study
+
+    setup = study()
+    setup.update(initial_parent_sha256="seed", portfolio_revision=portfolio.REVISION)
+    setup["promotion"] = parent_comparison.resolve(
+        {"guards": [{"metric": "resolved"}], "require_stable": True}, setup["baselines"]
+    )
+    refs = [episode(10, t == "y", task=t) for t in ("x", "y")]
+    setup["initial_assessment"] = {
+        "sample": stability.sample(
+            refs, {"ref": refs}, setup["baselines"], initial=True
+        )
+    }
+    events = [{"stage_sha256": "root", "parent": {"config_sha256": "seed"}}]
+
+    def trial(name):
+        cells = [
+            dict(r, strict=True, seconds=12, episode_sha256=name + r["task"])
+            for r in refs
+        ]
+        return {
+            "candidate_sha256": "edit",
+            "status": "advance",
+            "promotion_acceptance": "met",
+            "spent_episodes": 2,
+            "stage_sha256": "root",
+            "card_path": "p",
+            "card_sha256": "sha",
+            "sample": stability.sample(
+                cells,
+                {"ref": refs},
+                setup["baselines"],
+                refs,
+                promotion=setup["promotion"],
+                parent_sha="seed",
+            ),
+        }
+
+    closed = {"first": trial("a")}
+
+    def describe(n):
+        return portfolio.describe(
+            setup,
+            events,
+            closed,
+            {
+                "open_slots": [],
+                "remaining_trials": n,
+                "remaining_episodes": 8,
+                "minimum_trial_episodes": 2,
+                "best": {"config_sha256": "seed", "rank": None},
+            },
+        )
+
+    result = describe(2)
+    assert result["comparisons"]["first"]["stable"] is False
+    assert result["prepare"] is None
+    assert result["confirmation"] == "first"
+    assert describe(1)["confirmation"] is None
+    assert describe(3)["confirmation"] is None
+    closed["second"] = dict(trial("b"), confirmation_of="first")
+    assert describe(1)["prepare"]["study"] == "second"
+    assert describe(1)["confirmation"] is None
+    closed["second"]["promotion_acceptance"] = "not_met"
+    assert describe(1)["prepare"] is None

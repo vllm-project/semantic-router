@@ -399,6 +399,10 @@ def development_result(feedback, *, staged, local, mde_seconds=None, policy=None
     status = acceptance(feedback)
     if status == "insufficient_evidence":
         return "defer", "incomplete declared baseline evidence", None
+    step = (local or {}).get("immediate_parent", {})
+    observed = step.get("intervention", {}).get("status")
+    if staged and observed in ("unknown", "unobserved"):
+        return "revise", f"actual routing intervention {observed}", 0.0
     if status == "met":
         if policy:
             credit = _ranked_credit(feedback, policy, mde_seconds)
@@ -421,7 +425,6 @@ def development_result(feedback, *, staged, local, mde_seconds=None, policy=None
         return "advance", "declared baseline objectives met", reward(feedback)
     if staged and local and acceptance(local) == "met":
         return "advance", "local progress only; fixed objectives not met", 0.0
-    step = (local or {}).get("immediate_parent", {})
     if staged and "inherited_guards" in step:
         if step["status"] == "insufficient_evidence":
             return "defer", "incomplete promotion evidence", None

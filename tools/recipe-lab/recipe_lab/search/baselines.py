@@ -500,6 +500,18 @@ def development_context(
             result["local_feedback"] = parent_comparison.local_feedback(
                 enrollment, parent_cells, candidate, feedback
             )
+            if scheduled and enrollment.get("promotion", {}).get(
+                "require_intervention"
+            ):
+                from recipe_lab.evidence import intervention  # noqa: PLC0415
+
+                step = result["local_feedback"]["immediate_parent"]
+                step["intervention"] = intervention.observe(ledger, parent, candidate)
+                if (
+                    step["intervention"]["status"] != "observed"
+                    and step["status"] == "met"
+                ):
+                    step["status"] = "not_met"
             return result
         local = {}
         for key, item in enrollment["baselines"].items():

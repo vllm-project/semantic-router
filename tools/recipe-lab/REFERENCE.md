@@ -1482,6 +1482,8 @@ promotion:
     - {metric: resolved}
   inherit_guards_from: [origin]
   frontier: [resolved, seconds]
+  require_stable: true
+  require_intervention: true
   cost_guards:
     - {metric: seconds, scale: relative, tolerance: 0.10}
     - {metric: strong_requests, scale: relative, tolerance: 0.25}
@@ -1510,6 +1512,21 @@ them in a baseline objective first. The comparison averages repeats per
 task. Incomplete and segmented trials cannot establish a new frontier.
 Dominated policies cannot initiate a new expansion. Membership alone grants
 neither expansion nor qualification.
+
+With `require_stable`, a local win that changes under task omission stays
+in `parent_search.confirmation_queue`. A second independent win on the same
+edge can confirm it if pooled guards and ranking still pass. The reserved
+confirmation budget may be used one slot earlier to leave room for a child.
+A zero budget allows only stable or already corroborated steps to expand.
+
+For edits to routing decisions, `require_intervention` checks the candidate's
+development traces against the edited lane. Evidence includes a newly matched
+rule, a newly selected binding or a model change for a unique shared request
+on an edited lane. A held turn alone cannot establish activation. Unknown
+or unobserved edits get `revise` and no credit, even after a lucky score.
+Use this opt-in check for workloads with route receipts. It cannot establish
+effects of changes confined to generation settings or shared signal definitions.
+An observed intervention shows exposure. Causal improvement still requires evaluation.
 
 An improving step under the enrolled ranking may open a sibling branch with
 zero credit and no final rank. The portfolio checks the latest observation and

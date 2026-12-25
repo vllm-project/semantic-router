@@ -437,6 +437,10 @@ def before_trial(
         }
         if adaptive:
             identity["stage_sha256"] = selected["stage_sha256"]
+            if enrollment.get("promotion", {}).get("require_stable"):
+                source = (binding[3].get("measurement") or {}).get("confirmation_of")
+                if source:
+                    identity["confirmation_of"] = source
         if registered.exists():
             receipt = parse(registered.read_bytes())
             check(
@@ -606,6 +610,8 @@ def after_trial(
                 receipt["sample"] = sample
             if "promotion" in enrollment and promotion is not None:
                 receipt["promotion_acceptance"] = promotion["status"]
+                if "intervention" in promotion:
+                    receipt["intervention"] = promotion["intervention"]
             ranked = True
             if (
                 enrollment.get("cohort_evaluation")
