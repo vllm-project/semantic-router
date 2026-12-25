@@ -1237,6 +1237,7 @@
 }
 
 .matrixScroll {
+  position: relative;
   overflow-x: auto;
   border-radius: 24px;
   background: var(--site-surface);
