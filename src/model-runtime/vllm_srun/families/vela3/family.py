@@ -53,6 +53,7 @@ from ..vela3_shared import (
     decision_state,
     isolate_strict,
     layout,
+    normalize_state,
     text,
     tokens,
 )
@@ -406,11 +407,24 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         parts_plan = PartsPlan(
             request.state, request.question_ids, [a.question for a in asked]
         )
-        parts = read_parts(parts_plan, self.tokens, max(budget, cut) + 1)
+        need = max(budget, cut) + 1
+        parts = read_parts(parts_plan, self.tokens, need)
+        # A router question reads the state in ``normalize_state``'s form, so an
+        # edit no reader can see leaves its tokens as they were. Span questions
+        # keep the state as the caller sent it: their offsets address that text.
+        router_parts = [
+            self.tokens.part(part.role, normalize_state(part.text), False, need)
+            for part in parts_plan.state.parts
+        ]
         whole = fail_unscanned(
             parts_plan,
-            [a.question for a in asked if not a.question.truncate],
+            [a.question for a in asked if not a.question.truncate and a.path != ROUTER],
             parts,
+            budget,
+        ) + fail_unscanned(
+            parts_plan,
+            [a.question for a in asked if not a.question.truncate and a.path == ROUTER],
+            router_parts,
             budget,
         )
         plan.errors.update(parts_plan.errors)
@@ -443,7 +457,8 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
             members = pending.popleft()
             first = members[0]
             layout = self._layout_of(first)
-            row = Row([entry.question for entry in members], parts)
+            source = router_parts if first.path == ROUTER else parts
+            row = Row([entry.question for entry in members], list(source))
             if first.question.truncate:
                 # Only the parts the row reads get its layout's window: the
                 # others stay at the router window, as they would on any row.
@@ -452,7 +467,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                     part.cut(
                         layout.max_len if part.role in read else self.layout.max_len
                     )
-                    for part in parts
+                    for part in source
                 ]
             if first.path == ROUTER:
                 assert first.router is not None

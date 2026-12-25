@@ -71,36 +71,55 @@ def tokens(root: Path) -> Tokens:
     )
 
 
-def normalize_state(text: str) -> str:
-    """A decision's state in the form the model reads it, whatever its surface form.
+# Code points no reader can see and no language spells a word with: the
+# combining grapheme joiner, the Mongolian free variation selectors and the
+# variation selectors (emoji presentation). Format characters (``Cf``: zero-width
+# space, byte-order mark, bidi controls, soft hyphen) are dropped by category.
+INVISIBLE = ((0x034F, 0x034F), (0x180B, 0x180D), (0xFE00, 0xFE0F))
 
-    Compatibility forms are folded (NFKC), invisible formatting characters
-    (zero-width space, byte-order mark, bidi controls) and combining marks are
-    removed, and case is folded. Edits that keep a prompt's meaning therefore
-    keep its tokens, so the decision cannot move on them alone.
+
+def invisible(char: str) -> bool:
+    """Whether ``char`` is a character the text is read without."""
+    if unicodedata.category(char) == "Cf":
+        return True
+    point = ord(char)
+    return any(low <= point <= high for low, high in INVISIBLE)
+
+
+def normalize_state(text: str) -> str:
+    """A decision's or router question's state in the form the model reads it.
+
+    Compatibility forms are folded (``NFKC``: full-width letters, ligatures)
+    and the characters a reader cannot see (`invisible`) are dropped, so
+    padding a prompt with them cannot move its tokens.
+
+    Every visible character stays as it is. Combining marks are not removed:
+    in Japanese, Devanagari and Vietnamese a mark is part of the letter
+    (``がっこう``, ``नमस्ते``, ``tiếng Việt``), so dropping marks would change the
+    meaning of text the reports never call an attack. Case is kept for the
+    same reason: an uppercase state is a state the references were measured
+    on, and reading it folded changes their answers.
     """
-    text = unicodedata.normalize("NFKC", text).casefold()
-    text = "".join(char for char in text if unicodedata.category(char) != "Cf")
-    decomposed = unicodedata.normalize("NFD", text)
-    unmarked = "".join(
-        char for char in decomposed if unicodedata.category(char)[0] != "M"
-    )
-    return unicodedata.normalize("NFC", unmarked)
+    normalized = unicodedata.normalize("NFKC", text)
+    return "".join(char for char in normalized if not invisible(char))
 
 
 def decision_state(
-    tokens: Tokens, state: str, max_len: int, truncates: bool
+    tokens: Tokens, state: str, max_len: int, truncates: bool, folded: bool = True
 ) -> list[int] | None:
     """The first ``max_len + 1`` tokens of a decision's state, read only that far.
 
-    The state is read in ``normalize_state``'s form. A decision fits its whole
-    state, keeps the state's first tokens (``overflow: truncate``) or fails
-    with ``max_length_exceeded``, so one token past the input tells a longer
-    state from one that fits. ``None`` for a state certainly over the input
-    when no decision ``truncates``: each of them fails, and the state is not
-    read at all.
+    The state is read in ``normalize_state``'s form unless ``folded`` is False,
+    for a reader that shares the state's tokens with span questions and their
+    character offsets (the pico's one pass). A decision fits its whole state,
+    keeps the state's first tokens (``overflow: truncate``) or fails with
+    ``max_length_exceeded``, so one token past the input tells a longer state
+    from one that fits. ``None`` for a state certainly over the input when no
+    decision ``truncates``: each of them fails, and the state is not read at
+    all.
     """
-    state = normalize_state(state)
+    if folded:
+        state = normalize_state(state)
     if not truncates and bounds.surely_over(tokens.tokenizer, state, max_len):
         return None
     need = max_len + 1
