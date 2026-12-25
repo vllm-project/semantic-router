@@ -174,6 +174,51 @@ func TestBuiltInCatalogReasoningWireContracts(t *testing.T) {
 			enabled: true, effort: "max", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
 			wantControls: map[string]interface{}{"reasoning_effort": "max"},
 		},
+		{
+			name: "GMI Cloud DeepSeek V4 default effort", catalog: "deepseek/deepseek-v4-flash", provider: "gmicloud",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "high"},
+		},
+		{
+			name: "GMI Cloud DeepSeek V4.1 default effort", catalog: "deepseek/deepseek-v4.1-flash", provider: "gmicloud",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "high"},
+		},
+		{
+			name: "GMI Cloud DeepSeek V4.1 low effort", catalog: "deepseek/deepseek-v4.1-flash", provider: "gmicloud",
+			enabled: true, effort: "low", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "low"},
+		},
+		{
+			name: "GMI Cloud DeepSeek V4.1 high effort", catalog: "deepseek/deepseek-v4.1-flash", provider: "gmicloud",
+			enabled: true, effort: "high", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "high"},
+		},
+		{
+			name: "GMI Cloud DeepSeek V4.1 max effort", catalog: "deepseek/deepseek-v4.1-flash", provider: "gmicloud",
+			enabled: true, effort: "max", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "max"},
+		},
+		{
+			name: "GMI Cloud Kimi K3.1 Pro default effort", catalog: "moonshot/kimi-k3.1-pro", provider: "gmicloud",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "max"},
+		},
+		{
+			name: "GMI Cloud Kimi K3.1 Pro low effort", catalog: "moonshot/kimi-k3.1-pro", provider: "gmicloud",
+			enabled: true, effort: "low", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "low"},
+		},
+		{
+			name: "GMI Cloud Kimi K3.1 Pro high effort", catalog: "moonshot/kimi-k3.1-pro", provider: "gmicloud",
+			enabled: true, effort: "high", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "high"},
+		},
+		{
+			name: "GMI Cloud Kimi K3.1 Pro max effort", catalog: "moonshot/kimi-k3.1-pro", provider: "gmicloud",
+			enabled: true, effort: "max", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "max"},
+		},
 	}
 	runCatalogReasoningWireCases(t, tests)
 }
@@ -929,6 +974,131 @@ providers:
           provider: baseten
           auth:
             api_key_env: BASETEN_API_KEY
+recipes:
+  - name: default
+    decisions:
+      - name: route
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - {model: routed, %s}
+`, test.catalog, test.reasoning)))
+			if test.wantError == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), test.wantError)
+		})
+	}
+}
+
+func TestGMICloudProviderDispatch(t *testing.T) {
+	tests := []struct {
+		name       string
+		catalog    string
+		modelID    string
+		effort     string
+		wantEffort string
+	}{
+		{name: "DeepSeek V4 default effort", catalog: "deepseek/deepseek-v4-flash", modelID: "deepseek-ai/DeepSeek-V4-Flash", wantEffort: "high"},
+		{name: "DeepSeek V4.1 default effort", catalog: "deepseek/deepseek-v4.1-flash", modelID: "deepseek-ai/DeepSeek-V4.1-Flash", wantEffort: "high"},
+		{name: "DeepSeek V4.1 low effort", catalog: "deepseek/deepseek-v4.1-flash", modelID: "deepseek-ai/DeepSeek-V4.1-Flash", effort: "low", wantEffort: "low"},
+		{name: "DeepSeek V4.1 high effort", catalog: "deepseek/deepseek-v4.1-flash", modelID: "deepseek-ai/DeepSeek-V4.1-Flash", effort: "high", wantEffort: "high"},
+		{name: "DeepSeek V4.1 max effort", catalog: "deepseek/deepseek-v4.1-flash", modelID: "deepseek-ai/DeepSeek-V4.1-Flash", effort: "max", wantEffort: "max"},
+		{name: "Kimi K3.1 Pro default effort", catalog: "moonshot/kimi-k3.1-pro", modelID: "moonshotai/kimi-k3.1-pro", wantEffort: "max"},
+		{name: "Kimi K3.1 Pro low effort", catalog: "moonshot/kimi-k3.1-pro", modelID: "moonshotai/kimi-k3.1-pro", effort: "low", wantEffort: "low"},
+		{name: "Kimi K3.1 Pro high effort", catalog: "moonshot/kimi-k3.1-pro", modelID: "moonshotai/kimi-k3.1-pro", effort: "high", wantEffort: "high"},
+		{name: "Kimi K3.1 Pro max effort", catalog: "moonshot/kimi-k3.1-pro", modelID: "moonshotai/kimi-k3.1-pro", effort: "max", wantEffort: "max"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture, received := newProviderFixture(t)
+			cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(`
+version: v0.5
+providers:
+  models:
+    - name: routed
+      catalog: %s
+      backend_refs:
+        - name: primary
+          provider: gmicloud
+          endpoint: %s/v1
+          api_key: gmicloud-fixture-key
+recipes:
+  - name: default
+`, test.catalog, fixture.URL)))
+			require.NoError(t, err)
+			replayProviderDispatch(t, cfg, fixture,
+				`{"model":"routed","messages":[{"role":"user","content":"hello"}]}`, test.effort)
+
+			observed := <-received
+			assert.Equal(t, "/v1/chat/completions", observed.path)
+			assert.Equal(t, "Bearer gmicloud-fixture-key", observed.authorization)
+			wire := unmarshalReasoningRequest(t, observed.body)
+			assert.Equal(t, test.modelID, wire["model"])
+			assert.Equal(t, map[string]interface{}{"reasoning_effort": test.wantEffort}, providerReasoningControls(wire))
+		})
+	}
+}
+
+func TestGMICloudProviderDefaultBaseURL(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - name: routed
+      catalog: deepseek/deepseek-v4.1-flash
+      backend_refs:
+        - name: primary
+          provider: gmicloud
+          auth:
+            api_key_env: GMI_CLOUD_API_KEY
+recipes:
+  - name: default
+`))
+	require.NoError(t, err)
+	params := cfg.ModelConfig["routed"]
+	require.Len(t, params.PreferredEndpoints, 1)
+	profile, ok := cfg.ProviderProfiles[params.PreferredEndpoints[0]]
+	require.True(t, ok)
+	assert.Equal(t, "https://api.gmi-serving.com/v1", profile.BaseURL)
+}
+
+func TestGMICloudProviderReasoningValidation(t *testing.T) {
+	tests := []struct {
+		name      string
+		catalog   string
+		reasoning string
+		wantError string
+	}{
+		{name: "DeepSeek V4.1 low effort", catalog: "deepseek/deepseek-v4.1-flash", reasoning: "use_reasoning: true, reasoning_effort: low"},
+		{
+			name: "DeepSeek V4.1 medium effort", catalog: "deepseek/deepseek-v4.1-flash",
+			reasoning: "use_reasoning: true, reasoning_effort: medium", wantError: `reasoning_effort "medium" is not supported by the model's reasoning family`,
+		},
+		{name: "DeepSeek V4.1 disabled", catalog: "deepseek/deepseek-v4.1-flash", reasoning: "use_reasoning: false"},
+		{name: "Kimi K3.1 Pro max effort", catalog: "moonshot/kimi-k3.1-pro", reasoning: "use_reasoning: true, reasoning_effort: max"},
+		{
+			name: "Kimi K3.1 Pro medium effort", catalog: "moonshot/kimi-k3.1-pro",
+			reasoning: "use_reasoning: true, reasoning_effort: medium", wantError: `reasoning_effort "medium" is not supported by the model's reasoning family`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(`
+version: v0.5
+providers:
+  models:
+    - name: routed
+      catalog: %s
+      backend_refs:
+        - name: primary
+          provider: gmicloud
+          auth:
+            api_key_env: GMI_CLOUD_API_KEY
 recipes:
   - name: default
     decisions:

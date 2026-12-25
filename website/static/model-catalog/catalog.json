@@ -196873,6 +196873,90 @@
       },
       "category": "model_api",
       "conformance": {
+        "status": "unverified"
+      },
+      "default_base_url": "https://api.gmi-serving.com/v1",
+      "default_protocol": "openai/chat-completions@1",
+      "description": "Open-weight models through GMI Cloud's OpenAI-compatible API.",
+      "display_name": "GMI Cloud",
+      "id": "gmicloud",
+      "models": [
+        {
+          "catalog": "deepseek/deepseek-v4-flash",
+          "id": "deepseek-ai/DeepSeek-V4-Flash",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://docs.gmicloud.ai/model-quickstarts/text/deepseek-ai-deepseek-v4-flash",
+            "status": "claimed",
+            "verified_at": "2026-12-25"
+          }
+        },
+        {
+          "catalog": "deepseek/deepseek-v4.1-flash",
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_efforts": [
+            "low",
+            "high",
+            "max"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://docs.gmicloud.ai/model-quickstarts/text/deepseek-ai-deepseek-v4-1-flash",
+            "status": "claimed",
+            "verified_at": "2026-12-25"
+          }
+        },
+        {
+          "catalog": "moonshot/kimi-k3.1-pro",
+          "id": "moonshotai/kimi-k3.1-pro",
+          "lifecycle": "active",
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_efforts": [
+            "low",
+            "high",
+            "max"
+          ],
+          "relationship": "managed_cloud",
+          "verification": {
+            "source": "https://docs.gmicloud.ai/model-quickstarts/text/moonshotai-kimi-k3-1-pro",
+            "status": "claimed",
+            "verified_at": "2026-12-25"
+          }
+        }
+      ],
+      "presentation": {
+        "logo": "package:gmicloud",
+        "monochrome": false,
+        "monogram": "G"
+      },
+      "protocols": [
+        "openai/chat-completions@1"
+      ],
+      "reasoning_transport": "top_level_effort",
+      "support_tier": "compatible",
+      "supported_operations": [
+        "openai/chat-completions@1#create",
+        "openai/chat-completions@1#list_models"
+      ]
+    },
+    {
+      "auth": {
+        "header": "Authorization",
+        "prefix": "Bearer",
+        "strategy": "bearer"
+      },
+      "category": "model_api",
+      "conformance": {
         "status": "live_verified",
         "verified_at": "2026-09-22"
       },

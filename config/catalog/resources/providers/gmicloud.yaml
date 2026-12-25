@@ -1,0 +1,58 @@
+id: gmicloud
+display_name: GMI Cloud
+description: Open-weight models through GMI Cloud's OpenAI-compatible API.
+category: model_api
+support_tier: compatible
+default_base_url: https://api.gmi-serving.com/v1
+protocols:
+- openai/chat-completions@1
+default_protocol: openai/chat-completions@1
+supported_operations:
+- openai/chat-completions@1#create
+- openai/chat-completions@1#list_models
+reasoning_transport: top_level_effort
+auth:
+  strategy: bearer
+  header: Authorization
+  prefix: Bearer
+presentation:
+  logo: package:gmicloud
+  monogram: G
+  monochrome: false
+conformance:
+  status: unverified
+models:
+# GMI Cloud's V4 Flash page describes configurable reasoning modes but names
+# no values, so this mapping inherits its family's low, high and max efforts.
+- catalog: deepseek/deepseek-v4-flash
+  relationship: managed_cloud
+  id: deepseek-ai/DeepSeek-V4-Flash
+  protocols:
+  - openai/chat-completions@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-25
+    source: https://docs.gmicloud.ai/model-quickstarts/text/deepseek-ai-deepseek-v4-flash
+- catalog: deepseek/deepseek-v4.1-flash
+  relationship: managed_cloud
+  id: deepseek-ai/DeepSeek-V4.1-Flash
+  protocols:
+  - openai/chat-completions@1
+  reasoning_efforts: [low, high, max]
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-25
+    source: https://docs.gmicloud.ai/model-quickstarts/text/deepseek-ai-deepseek-v4-1-flash
+- catalog: moonshot/kimi-k3.1-pro
+  relationship: managed_cloud
+  id: moonshotai/kimi-k3.1-pro
+  protocols:
+  - openai/chat-completions@1
+  reasoning_efforts: [low, high, max]
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-25
+    source: https://docs.gmicloud.ai/model-quickstarts/text/moonshotai-kimi-k3-1-pro

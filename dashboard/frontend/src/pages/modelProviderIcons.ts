@@ -61,6 +61,7 @@ import apodex from '../assets/provider-logos/apodex.png'
 import celeris from '../assets/provider-logos/celeris.png'
 import compactifai from '../assets/provider-logos/compactifai.svg'
 import docker from '../assets/provider-logos/docker.png'
+import gmicloud from '../assets/provider-logos/gmicloud.png'
 import lemonade from '../assets/provider-logos/lemonade.png'
 import reflection from '../assets/provider-logos/reflection.svg'
 import reka from '../assets/provider-logos/reka.jpg'
@@ -94,6 +95,7 @@ export const modelProviderIconAssets: Record<string, string> = {
   fireworks,
   friendli,
   gemini,
+  gmicloud,
   google,
   groq,
   huggingface,

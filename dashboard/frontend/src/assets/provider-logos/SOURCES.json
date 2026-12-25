@@ -77,6 +77,13 @@
       "source": "https://avatars.githubusercontent.com/u/8090724?v=4&s=256 (the avatar of github.com/writer, whose profile links https://writer.com)",
       "license": "No license granted; Writer's trademark, used to name the provider",
       "sha256": "e1a6ae7989c816ddc54aa2d15d6cf145dd41882b552005e97e6eb198c6e1716f"
+    },
+    "gmicloud.png": {
+      "provider": "gmicloud",
+      "name": "GMI Cloud",
+      "source": "https://avatars.githubusercontent.com/u/150495434?v=4&s=256 (the avatar of github.com/GMISWE, whose profile links https://www.gmicloud.ai/)",
+      "license": "No license granted; GMI Cloud's trademark, used to name the provider",
+      "sha256": "30d20426d488151ddf33014d08aee6d941901f77f82cabb3cbfe060dc18046c5"
     }
   }
 }
