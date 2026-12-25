@@ -1,6 +1,8 @@
 package extproc
 
 import (
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,6 +222,91 @@ func TestKeepingTheSharedCopyLeavesALaterValue(t *testing.T) {
 	_, ok = a.get(key, ttl, now.Add(20*time.Minute))
 	require.True(t, ok)
 	require.Eventually(t, func() bool { return server.Exists(shared) }, time.Second, time.Millisecond)
+}
+
+// renewalStore is a shared store that counts the renewals it is asked for and
+// fails them while it is down.
+type renewalStore struct {
+	sessiontelemetry.RouterSessionStateStore
+	sessiontelemetry.RouterSessionMemoStore
+	down  atomic.Bool
+	asked atomic.Int64
+}
+
+func (store *renewalStore) KeepMemo(name, key string, value []byte, ttl time.Duration) error {
+	store.asked.Add(1)
+	if store.down.Load() {
+		return errors.New("the store is down")
+	}
+	return store.RouterSessionMemoStore.(interface {
+		KeepMemo(name, key string, value []byte, ttl time.Duration) error
+	}).KeepMemo(name, key, value, ttl)
+}
+
+func publishRenewalStore(t *testing.T) (*miniredis.Miniredis, *renewalStore) {
+	t.Helper()
+	server := miniredis.RunT(t)
+	redisStore, err := sessiontelemetry.NewRedisRouterSessionStateStoreWithClient(redis.NewClient(&redis.Options{Addr: server.Addr()}),
+		sessiontelemetry.RedisRouterSessionStoreConfig{Timeout: time.Second})
+	require.NoError(t, err)
+	store := &renewalStore{RouterSessionStateStore: redisStore, RouterSessionMemoStore: redisStore.(sessiontelemetry.RouterSessionMemoStore)}
+	sessiontelemetry.SetRouterSessionStateStore(store)
+	t.Cleanup(func() { sessiontelemetry.SetRouterSessionStateStore(nil) })
+	return server, store
+}
+
+// A renewal the shared store failed is not one it took: the Router asks again
+// on a later read, while the store's copy still lives, so an outage shorter
+// than that costs the next Router nothing. It does not ask at every read, and
+// a value another Router stored since stays.
+func TestARenewalTheStoreFailedIsAskedForAgain(t *testing.T) {
+	const ttl = 30 * time.Minute
+	for name, test := range map[string]struct {
+		down   bool   // the store, when Router A's first renewal reaches it
+		stored string // by Router B after that
+		asked  int64  // renewals in all
+		want   string // what the next Router reads
+	}{
+		"a healthy store":                   {asked: 1, want: "from a"},
+		"a store that was down once":        {down: true, asked: 2, want: "from a"},
+		"a later value from another Router": {down: true, stored: "from b", asked: 2, want: "from b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, store := publishRenewalStore(t)
+			key, now := sessionMemoKey{scope: "session-a", id: "start"}, time.Now()
+			a := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+			a.put(key, "from a", "", ttl, now)
+			readOnA := func(after time.Duration) {
+				server.FastForward(after)
+				now = now.Add(after)
+				_, ok := a.get(key, ttl, now)
+				require.True(t, ok)
+				require.Eventually(t, func() bool {
+					a.mu.Lock()
+					defer a.mu.Unlock()
+					return !a.keeping
+				}, time.Second, time.Millisecond)
+			}
+
+			store.down.Store(test.down)
+			readOnA(16 * time.Minute)
+			readOnA(time.Minute)
+			require.EqualValues(t, 1, store.asked.Load(), "not at every read")
+
+			store.down.Store(false)
+			if test.stored != "" {
+				newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes).put(key, test.stored, "", ttl, now)
+			}
+			readOnA(12 * time.Minute)
+			require.Equal(t, test.asked, store.asked.Load())
+
+			// Two minutes later the first copy would have run out.
+			server.FastForward(2 * time.Minute)
+			entry, ok := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes).get(key, ttl, now.Add(2*time.Minute))
+			require.True(t, ok, "the next Router knows the entry")
+			require.Equal(t, test.want, entry.value)
+		})
+	}
 }
 
 // A client's history holds keys the shared store knows nothing of, and each
