@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -541,5 +542,95 @@ func TestServiceRollsBackAppliedBlocksOnRecoveryFailure(t *testing.T) {
 	}
 	if len(store.entries) != 1 {
 		t.Fatalf("store should retain the first committed entry, got %d", len(store.entries))
+	}
+}
+
+func TestServiceKeepsCompressedToolOutputsStableAsHistoryGrows(t *testing.T) {
+	targets := Targets{ToolOutputs: TargetPolicy{Mode: TargetExtractive, MinTokens: 100, TargetTokens: 120}}
+	for _, tc := range []struct {
+		name   string
+		policy Policy
+	}{
+		{
+			name: "auto budget past the context window",
+			policy: Policy{
+				Mode:    ModeAuto,
+				Budget:  Budget{TriggerAuto: true, TargetAuto: true, ReserveAuto: true},
+				Targets: targets,
+			},
+		},
+		{
+			name: "fixed request target",
+			policy: Policy{
+				Mode:    ModeAlways,
+				Budget:  Budget{TargetTokens: 4000},
+				Targets: targets,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			messages := []interface{}{map[string]interface{}{"role": "user", "content": "find the failing auth check"}}
+			compressed := map[string]string{}
+			pressured := 0
+			for call := 0; call < 12; call++ {
+				id := fmt.Sprintf("call_%d", call)
+				var output strings.Builder
+				for row := 0; row < 80; row++ {
+					fmt.Fprintf(&output, "service %d row %d status %d checked\n", call, row, (call*31+row*17)%97)
+				}
+				messages = append(messages,
+					map[string]interface{}{
+						"role": "assistant",
+						"tool_calls": []interface{}{map[string]interface{}{
+							"id":       id,
+							"function": map[string]interface{}{"name": "search_logs", "arguments": fmt.Sprintf(`{"service":"%d"}`, call)},
+						}},
+					},
+					map[string]interface{}{"role": "tool", "tool_call_id": id, "content": output.String()},
+				)
+				encoded, err := json.Marshal(map[string]interface{}{"messages": messages})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var body map[string]interface{}
+				if err := json.Unmarshal(encoded, &body); err != nil {
+					t.Fatal(err)
+				}
+				result := NewService().Apply(context.Background(), Request{
+					Model:        "model",
+					Request:      ParseRequestIR(body, Provenance{}),
+					Policy:       tc.policy,
+					Capabilities: ModelContextCapabilities{ContextWindow: 4000},
+					TokenCounter: HeuristicTokenCounter{},
+				})
+				if result.Failure != nil {
+					t.Fatalf("call %d: Apply() failure = %v", call, result.Failure)
+				}
+				if result.Plan.OriginalTokens > result.Plan.TargetRequestTokens {
+					pressured++
+				}
+				if result.TokensAfter > result.Plan.TargetRequestTokens {
+					t.Fatalf("call %d: %d tokens after compression, target %d", call, result.TokensAfter, result.Plan.TargetRequestTokens)
+				}
+				sent := body["messages"].([]interface{})
+				for index, raw := range messages {
+					message := raw.(map[string]interface{})
+					if message["role"] != "tool" {
+						continue
+					}
+					got := sent[index].(map[string]interface{})["content"].(string)
+					toolID := message["tool_call_id"].(string)
+					if previous, ok := compressed[toolID]; ok && got != previous {
+						t.Fatalf("call %d rewrote %s again: %d bytes, was %d", call, toolID, len(got), len(previous))
+					}
+					if got != message["content"] {
+						compressed[toolID] = got
+					}
+				}
+			}
+			if pressured < 3 {
+				t.Fatalf("only %d calls were over the request target; the fixture does not exercise budget pressure", pressured)
+			}
+		})
 	}
 }
