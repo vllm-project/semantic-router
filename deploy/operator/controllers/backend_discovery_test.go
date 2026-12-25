@@ -19,6 +19,7 @@ package controllers
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -320,6 +321,64 @@ func TestDiscoverLlamaStackBackendSelectsInferencePort(t *testing.T) {
 				t.Errorf("expected %s port %d, got %s port %d", tc.wantProtocol, tc.wantPort, endpoint.Protocol, endpoint.Port)
 			}
 		})
+	}
+}
+
+func TestDiscoverLlamaStackBackendIgnoresPortOrder(t *testing.T) {
+	declaredHTTP := ptr.To("http")
+	tests := map[string]struct {
+		ports    []corev1.ServicePort
+		wantPort int32
+	}{
+		"default port beats a guess from the port number": {
+			ports:    []corev1.ServicePort{{Name: "api", Port: 8321}, {Name: "admin", Port: 8080}},
+			wantPort: 8321,
+		},
+		"default port beats a metrics port on 8080": {
+			ports:    []corev1.ServicePort{{Name: "api", Port: 8321}, {Name: "metrics", Port: 8080}},
+			wantPort: 8321,
+		},
+		"only the metrics port declares http": {
+			ports:    []corev1.ServicePort{{Name: "http", Port: 8321}, {Name: "metrics", Port: 9090, AppProtocol: declaredHTTP}},
+			wantPort: 8321,
+		},
+		"both ports declare http": {
+			ports:    []corev1.ServicePort{{Name: "http", Port: 8321, AppProtocol: declaredHTTP}, {Name: "metrics", Port: 9090, AppProtocol: declaredHTTP}},
+			wantPort: 8321,
+		},
+		"metrics port named with a protocol prefix": {
+			ports:    []corev1.ServicePort{{Name: "api", Port: 5000}, {Name: "http-metrics", Port: 9090, AppProtocol: declaredHTTP}},
+			wantPort: 5000,
+		},
+		"declared http beats the default port": {
+			ports:    []corev1.ServicePort{{Name: "admin", Port: 8321}, {Name: "api", Port: 5000, AppProtocol: declaredHTTP}},
+			wantPort: 5000,
+		},
+	}
+	for name, tc := range tests {
+		reversed := slices.Clone(tc.ports)
+		slices.Reverse(reversed)
+		for order, ports := range map[string][]corev1.ServicePort{"listed": tc.ports, "reversed": reversed} {
+			t.Run(name+"/"+order, func(t *testing.T) {
+				port, protocol := llamaStackServicePort(&corev1.Service{
+					ObjectMeta: metav1.ObjectMeta{Name: "llama-stack"},
+					Spec:       corev1.ServiceSpec{Ports: ports},
+				})
+				if port != tc.wantPort || protocol != "http" {
+					t.Errorf("expected http port %d, got %s port %d", tc.wantPort, protocol, port)
+				}
+			})
+		}
+	}
+}
+
+func TestLlamaStackServicePortUsesMetricsPortAsLastResort(t *testing.T) {
+	port, protocol := llamaStackServicePort(&corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "llama-stack"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "metrics", Port: 9090}}},
+	})
+	if port != 9090 || protocol != "http" {
+		t.Errorf("expected http port 9090, got %s port %d", protocol, port)
 	}
 }
 

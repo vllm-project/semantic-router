@@ -152,20 +152,13 @@ func discoverKServeBackend(ctx context.Context, c client.Client, namespace strin
 	return endpoint, nil
 }
 
-// kservePredictorPort picks the KServe predictor Service port: the first HTTPS
-// port, else the first HTTP port, else the first TCP port whose protocol is
-// unknown. Any HTTPS port wins over HTTP, however each protocol was found, so
-// a predictor that exposes both keeps using TLS. A port of another declared
-// protocol, such as gRPC, or a non-TCP port is never selected. It returns 0
-// when no port qualifies.
 func kservePredictorPort(service *corev1.Service) (int32, string) {
 	var httpPort, fallbackPort int32
 	for _, port := range service.Spec.Ports {
 		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
 			continue
 		}
-		protocol, _ := kservePortProtocol(port, service.Name)
-		switch protocol {
+		switch kservePortProtocol(port, service.Name) {
 		case "https":
 			// Keep using TLS when the predictor exposes both HTTPS and HTTP.
 			return port.Port, "https"
@@ -185,89 +178,81 @@ func kservePredictorPort(service *corev1.Service) (int32, string) {
 	return fallbackPort, "http"
 }
 
-// llamaStackServicePort picks the Llama Stack Service port that serves inference traffic. A
-// protocol from appProtocol outranks one from the port name, which outranks
-// one guessed from a well-known port number, so a port named http wins over a
-// metrics port that only looks like HTTPS because it is 8443. Within the same
-// kind of evidence HTTPS beats HTTP, and the first TCP port with an unknown
-// protocol is the last resort. A port of another declared protocol, such as
-// gRPC, or a non-TCP port is never selected. It returns 0 when no port
-// qualifies.
-func llamaStackServicePort(service *corev1.Service) (int32, string) {
-	// Candidates in priority order: declared https, declared http, named https,
-	// named http, https by port number, http by port number, unknown. A protocol
-	// from appProtocol or the port name outranks one guessed from a well-known
-	// port number, so a port named http wins over a metrics port on 8443.
-	var candidates [7]int32
-	protocols := [7]string{"https", "http", "https", "http", "https", "http", "http"}
-	for _, port := range service.Spec.Ports {
-		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
-			continue
-		}
-		protocol, declared := kservePortProtocol(port, service.Name)
-		rank := -1
-		switch protocol {
-		case "https":
-			rank = 4
-		case "http":
-			rank = 5
-		case "":
-			rank = 6
-		}
-		if rank < 0 {
-			continue
-		}
-		if rank < 6 {
-			if declared {
-				rank -= 4
-			} else if portNamedProtocol(port, service.Name) {
-				rank -= 2
-			}
-		}
-		if candidates[rank] == 0 {
-			candidates[rank] = port.Port
-		}
-	}
-	for i, port := range candidates {
-		if port != 0 {
-			return port, protocols[i]
-		}
-	}
-	return 0, "http"
-}
-
-// portNamedProtocol reports whether the port name, rather than its number,
-// identifies the protocol.
-func portNamedProtocol(port corev1.ServicePort, serviceName string) bool {
-	if port.Name == serviceName {
-		return false
-	}
-	prefix, _, _ := strings.Cut(port.Name, "-")
-	return prefix == "http" || prefix == "https" || prefix == "grpc"
-}
-
-// kservePortProtocol returns the protocol of a Service port and whether it is
-// declared through appProtocol rather than inferred from the port name or a
-// well-known port number.
-func kservePortProtocol(port corev1.ServicePort, serviceName string) (string, bool) {
+func kservePortProtocol(port corev1.ServicePort, serviceName string) string {
 	if protocol := ptr.Deref(port.AppProtocol, ""); protocol != "" {
-		return protocol, true
+		return protocol
 	}
 	// KServe uses the Service name for the port when the container declares none.
 	if port.Name != serviceName {
 		prefix, _, _ := strings.Cut(port.Name, "-")
 		switch prefix {
 		case "http", "https", "grpc":
-			return prefix, false
+			return prefix
 		}
 	}
 	switch port.Port {
 	case 443, 8443:
-		return "https", false
+		return "https"
 	case 80, 8080:
-		return "http", false
+		return "http"
 	default:
-		return "", false
+		return ""
+	}
+}
+
+// llamaStackDefaultPort is the port a Llama Stack server listens on by default.
+const llamaStackDefaultPort = 8321
+
+// llamaStackServicePort picks the Service port that serves Llama Stack
+// inference traffic. A port named for metrics is used only when no other port
+// qualifies. Among the rest the port with the strongest evidence wins, then
+// HTTPS over HTTP, then the one listed first. A non-TCP port, or a port of
+// another protocol such as gRPC, is never selected. It returns 0 when no port
+// qualifies.
+func llamaStackServicePort(service *corev1.Service) (int32, string) {
+	var bestPort int32
+	var bestRank [3]int
+	bestProtocol := "http"
+	for _, port := range service.Spec.Ports {
+		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
+			continue
+		}
+		protocol := kservePortProtocol(port, service.Name)
+		if protocol != "" && protocol != "http" && protocol != "https" {
+			continue
+		}
+		rank := [3]int{0, llamaStackPortEvidence(port, service.Name, protocol), 1}
+		if slices.Contains(strings.Split(port.Name, "-"), "metrics") {
+			rank[0] = 1
+		}
+		if protocol == "https" {
+			rank[2] = 0
+		} else {
+			protocol = "http"
+		}
+		if bestPort == 0 || slices.Compare(rank[:], bestRank[:]) < 0 {
+			bestPort, bestProtocol, bestRank = port.Port, protocol, rank
+		}
+	}
+	return bestPort, bestProtocol
+}
+
+// llamaStackPortEvidence ranks how strongly a port looks like the inference
+// port, strongest first: appProtocol, a protocol in the port name, the Llama
+// Stack default port, a protocol guessed from a well-known port number, none.
+func llamaStackPortEvidence(port corev1.ServicePort, serviceName, protocol string) int {
+	prefix, _, _ := strings.Cut(port.Name, "-")
+	switch {
+	case ptr.Deref(port.AppProtocol, "") != "":
+		return 0
+	case port.Name != serviceName && (prefix == "http" || prefix == "https"):
+		return 1
+	case port.Port == llamaStackDefaultPort:
+		return 2
+	case protocol != "":
+		return 3
+	default:
+		return 4
 	}
 }
 
