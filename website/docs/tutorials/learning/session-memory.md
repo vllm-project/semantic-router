@@ -190,7 +190,7 @@ harness compacted it, gets a line with its labels only.
 | A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns:1` to `returns:3` reopen the earlier task of that number in the summary's list, a bare `returns` the most recent one, `new` opens one, and no answer keeps the open task. |
 | A turn of its tool loop | The turn's tool results and failures so far, and its last test run (see [Read how the turn is going](../signal/heuristic/conversation#read-how-the-turn-is-going)). It asks nothing. |
 | A server error from a vendor's upstream, with `failover` on | The vendor, kept off until its cool-down ends. |
-| Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share read from cache. |
+| Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share of it the next request can read, which is what the answer read and what it wrote. A session whose answers read nothing while the last prompt was still there shares no prompt, and its share is 0. |
 
 - **Bounds.** At most 16 records, 8 tasks and 8 warm models, or the
   `max_instructions`, `max_segments` and `max_warm_models` set. When the
@@ -248,11 +248,21 @@ matched decision's `session_policy.value_usd` when it sets one:
   failed test run, an interrupt and a repeat. The continuity answer's weight
   on `continues` and `related` mixes that rate with the base rate.
 - `tokens` is the instruction's expected requests at the step's prices, with
-  the session's prompt read from cache.
+  the session's prompt read from cache and what each request adds written to
+  it. The session's own tool loops say how many requests to expect: the mean of
+  its last eight instructions, drawn towards five, what an agent's later
+  instructions averaged in recorded sessions, as if it had seen four of those
+  before. An agent that works alone for thirty requests at a time pays a dearer
+  step's prices thirty times over, and its cache write once.
 - `cache` is the one-time cost of writing the prompt on a model whose cache is
-  cold, relative to `keep`. The harness's static prefix, its system prompt and
-  tools, counts as warm: about 21,800 tokens for Claude Code and 10,000 for
-  OpenClaw.
+  cold, relative to `keep`. Once the held model's cache has gone cold too,
+  `keep` writes the prompt again as well, so a step that writes it for less has
+  a negative cost: that is when a move is cheapest. The harness's static
+  prefix, its system prompt and tools, counts as warm: about 21,800 tokens for
+  Claude Code and 10,000 for OpenClaw.
+  - A model's cache is warm for as long after its last answer as its provider
+    keeps it: 5 minutes over Anthropic Messages, or an hour with
+    `prompt_cache.ttl: 1h`, and 30 minutes over the OpenAI APIs.
   - A step of the held model at another effort is cold after the static
     prefix when the model is reached over Anthropic Messages
     (`api_format: messages`) and the Router sets the effort. Anthropic renders
@@ -328,11 +338,11 @@ records:
 ```json
 {"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "value_usd": 1, "instr": 2,
  "held": {"model": "fast", "rung": 0},
- "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200},
- "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.02256, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.417769},
-             "model_up": {"p": 0.88, "quality": 0.88, "tokens": 0.06768, "cache": 0.06946, "latency": 0.00302, "friction": 0.02, "hysteresis": 0, "u": 0.71984}},
+ "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200, "requests": 4.2},
+ "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.033159, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.40717},
+             "model_up": {"p": 0.88, "quality": 0.88, "tokens": 0.099477, "cache": 0.06946, "latency": 0.00302, "friction": 0.02, "hysteresis": 0, "u": 0.688043}},
  "steps": {"keep": {"model": "fast", "rung": 0}, "model_up": {"model": "sonnet", "rung": 1}},
- "chosen": "model_up", "runner_up": "keep", "margin": 0.302071}
+ "chosen": "model_up", "runner_up": "keep", "margin": 0.280873}
 ```
 
 The memory's record of the instruction keeps the chosen action as `chosen`.

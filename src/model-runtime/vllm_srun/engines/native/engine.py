@@ -1245,8 +1245,6 @@ class NativeEngineModel(EngineModel):
             raise NotImplementedError(
                 f"{self.spec.name} has no Qwen3.5 generation path"
             )
-        if backbone.split is not None:
-            raise NotImplementedError("a split model runs no generation")
         ids, mask = pad_batch(input_ids, pad_token_id, self.device)
 
         def run() -> list[list[int]]:
