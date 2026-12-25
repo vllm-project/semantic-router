@@ -211,3 +211,53 @@ def test_time_tolerance_needs_complete_usage(calls, expected):
     report = comparison(setup, {"first": run("a", 2, 8), "second": run("b", calls, 9)})
     assert report["parent_rank"] == [-38, -4]
     assert report["relation"] == expected
+
+
+def test_absolute_submission_floor_and_conditional_costs_use_paired_totals():
+    setup = study()
+    ref = setup["baselines"]["ref"]
+    ref["source"] = {"kind": "initial_parent"}
+    ref["objective"]["guards"].append({"metric": "submitted", "tolerance": 0})
+    setup["ranking"]["priorities"].insert(1, "submitted")
+    spec = {
+        "guards": [{"metric": "resolved"}],
+        "inherit_guards_from": ["ref"],
+        "cost_guards": [{"metric": "seconds", "scale": "relative", "tolerance": 0.1}],
+    }
+    policy = setup["promotion"] = parent_comparison.resolve(spec, setup["baselines"])
+
+    def cases(first, second, seconds):
+        return [
+            dict(episode(seconds, v == 2, task=t), submitted=v > 0, episode_sha256=t)
+            for t, v in zip(("x", "y"), (first, second), strict=True)
+        ]
+
+    origin = cases(1, 0, 10)
+    extra = cases(1, 1, 20)
+
+    def evaluate(parent, child):
+        fixed = {"ref": objectives.assess(ref["objective"], origin, child, "large")}
+        local = parent_comparison.local_feedback(setup, parent, child, fixed)[
+            "immediate_parent"
+        ]
+        sample = stability.sample(
+            child,
+            {"ref": origin},
+            setup["baselines"],
+            parent,
+            promotion=policy,
+            parent_sha="seed",
+        )
+        status = parent_comparison._promotion_status(
+            setup, "seed", [[v] for v in sample.values()]
+        )
+        assert status == local["guard_status"]
+        return local["status"], local["cost_guards_applied"]
+
+    assert evaluate(origin, extra) == ("not_met", True)
+    assert evaluate(origin, cases(1, 1, 11)) == ("met", True)
+    assert evaluate(extra, cases(2, 0, 23)) == ("met", False)
+    assert evaluate(extra, cases(0, 0, 1)) == ("not_met", True)
+    for bad in ([], [{"metric": "submitted"}], [{"metric": "resolved"}]):
+        with pytest.raises(ValueError, match="cost_guards"):
+            parent_comparison.resolve({**spec, "cost_guards": bad}, setup["baselines"])

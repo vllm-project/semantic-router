@@ -1480,9 +1480,10 @@ Use the same priorities for the entire study. To change them, enroll a new study
 promotion:
   guards:
     - {metric: resolved}
-    - {metric: submitted}
-    - {metric: strong_requests, scale: relative, tolerance: 0.25}
   inherit_guards_from: [origin]
+  cost_guards:
+    - {metric: seconds, scale: relative, tolerance: 0.10}
+    - {metric: strong_requests, scale: relative, tolerance: 0.25}
 ```
 
 The required `guards` list (possibly empty) uses the existing objective syntax
@@ -1490,6 +1491,15 @@ against the immediate parent. The optional list names fixed baselines whose
 guards also apply against their original references. All declared baselines
 still govern final acceptance. Without this block existing studies retain
 their previous guards. Protected tasks always veto regressions.
+
+Keep the submission floor on the fixed origin by declaring `submitted` in its
+objective and omitting it from the immediate guards. This avoids raising that
+floor on a temporary increase. Optional `cost_guards` require a local
+`resolved` guard. They bound extra time or resources whenever the paired
+cohort gains no solved tasks. Use regular guards for unconditional limits.
+Both the current and pooled comparisons apply this test to whole cohorts.
+Declare actual `seconds` separately from the failure-adjusted time whenever
+the final objective requires real acceleration.
 
 An improving step under the enrolled ranking may open a sibling branch with
 zero credit and no final rank. The portfolio checks the latest observation and

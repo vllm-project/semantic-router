@@ -145,6 +145,11 @@ def _historical_sample(ledger, controls, initial, archive, slot, record):
     }
 
 
+def edge_rules(policy):
+    """Measure every conditional guard, even on individual winning tasks."""
+    return [*policy["guards"], *policy.get("cost_guards", [])]
+
+
 def sample(
     candidate,
     references,
@@ -188,7 +193,7 @@ def sample(
             }
         if promotion:
             local = objectives.assess(
-                {"id": "immediate_parent", "guards": promotion["guards"]},
+                {"id": "immediate_parent", "guards": edge_rules(promotion)},
                 [immediate[task]],
                 attempts,
                 next(iter(baselines.values()))["strong_model"],

@@ -8,7 +8,7 @@ def resolve(spec, baselines):
     """Opt in to a separate expansion contract. Never infer a baseline by name."""
     check(
         isinstance(spec, dict)
-        and set(spec) <= {"guards", "inherit_guards_from"}
+        and set(spec) <= {"guards", "inherit_guards_from", "cost_guards"}
         and "guards" in spec,
         "promotion requires immediate-parent guards",
     )
@@ -22,7 +22,31 @@ def resolve(spec, baselines):
     goal = objectives.objective(
         "promotion", {"promotion": {"guards": spec["guards"]}}, guards_only=True
     )
-    return {"guards": goal["guards"], "inherit_guards_from": inherit}
+    result = {"guards": goal["guards"], "inherit_guards_from": inherit}
+    if "cost_guards" in spec:
+        costs = objectives.objective(
+            "cost", {"cost": {"guards": spec["cost_guards"]}}, guards_only=True
+        )["guards"]
+        regular = {r["metric"] for r in goal["guards"]}
+        check(
+            costs
+            and objectives.QUALITY in regular
+            and all(
+                r["metric"] in {*ranking.TIME, *ranking.RESOURCES} - regular
+                for r in costs
+            ),
+            "cost_guards require a resolved guard and distinct time or resource metrics",
+        )
+        result["cost_guards"] = costs
+    return result
+
+
+def _active(policy, rules):
+    # Apply the condition once per paired cohort, never per task.
+    if not policy.get("cost_guards"):
+        return rules
+    gain = next(r["gain"] for r in rules if r["metric"] == objectives.QUALITY)
+    return rules[: len(policy["guards"])] if gain is not None and gain > 0 else rules
 
 
 def _relation(policy, parent, candidate, protected_losses):
@@ -60,7 +84,7 @@ def local_feedback(enrollment, parent, candidate, fixed):
     }
     promotion = enrollment.get("promotion")
     if promotion:
-        goal["guards"] = promotion["guards"]
+        goal["guards"] = stability.edge_rules(promotion)
     report = objectives.assess(
         goal, parent, candidate, next(iter(goals))["strong_model"]
     )
@@ -68,6 +92,10 @@ def local_feedback(enrollment, parent, candidate, fixed):
     if promotion:
         inherited = {key: inherited[key] for key in promotion["inherit_guards_from"]}
         report["inherited_guards"] = inherited
+        if promotion.get("cost_guards") and report.get("guards"):
+            active = _active(promotion, report["guards"])
+            report["cost_guards_applied"] = len(active) > len(promotion["guards"])
+            report["guards"] = active
     values = report.get("improve_any", [])
     if values and all(r["gain"] is not None for r in values):
 
@@ -113,7 +141,8 @@ def _promotion_status(enrollment, parent, cells):
     if policy["guards"]:
         if not all(pairs):
             return "insufficient_evidence"
-        guards.extend(stability.assess_guards(pairs, None, policy["guards"]))
+        measured = stability.assess_guards(pairs, None, stability.edge_rules(policy))
+        guards.extend(_active(policy, measured))
     return guard_status(guards)
 
 
