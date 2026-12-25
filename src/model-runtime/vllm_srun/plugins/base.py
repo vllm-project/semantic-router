@@ -164,8 +164,11 @@ class DtypePolicy:
     slot, or the names of the slots (``linear``, ``sdpa``) the family's record
     covers, so a kernel added to another slot later does not change its answers.
     ``approximate_accelerators`` scopes ``approximate_kernels`` to the named
-    accelerators (None: every GPU and NPU accelerator the spec runs on); the
-    CPU consent is ``approximate_cpu_kernels`` alone.
+    accelerators (None: every GPU and NPU accelerator the spec runs on); a bare
+    accelerator name covers every device of that accelerator, and an
+    ``accelerator:target`` entry covers only that target
+    (``Accelerator.kernel_target``: an NPU's CANN soc_version, a GPU's arch);
+    the CPU consent is ``approximate_cpu_kernels`` alone.
     ``cpu_bf16_references`` names the CPU hardware keys
     (``CPUAccelerator.golden_reference``) on which every golden request has a
     BF16 reference: on such a host ``--dtype auto`` holds BF16 instead of
@@ -189,19 +192,26 @@ class DtypePolicy:
     cpu_bf16_references: frozenset[str] = frozenset()
     approximate_accelerators: frozenset[str] | None = None
 
-    def consents_on(self, accelerator: str, cpu: bool) -> bool | frozenset[str]:
+    def consents_on(
+        self, accelerator: str, cpu: bool, target: str | None = None
+    ) -> bool | frozenset[str]:
         """The approximate kernels this policy consents to on ``accelerator`` (a CPU's or another device class's).
 
         ``approximate_accelerators`` scopes ``approximate_kernels`` only: the
-        CPU consent rests on a CPU record of its own.
+        CPU consent rests on a CPU record of its own. A bare accelerator name
+        covers every target of that accelerator; an ``accelerator:target``
+        entry (``target`` is ``Accelerator.kernel_target``) covers only that
+        target, and an unknown target matches no scoped entry.
         """
         if cpu:
             return self.approximate_cpu_kernels
-        if (
-            self.approximate_accelerators is not None
-            and accelerator not in self.approximate_accelerators
-        ):
-            return False
+        if self.approximate_accelerators is not None:
+            named = accelerator in self.approximate_accelerators or (
+                target is not None
+                and f"{accelerator}:{target}" in self.approximate_accelerators
+            )
+            if not named:
+                return False
         return self.approximate_kernels
 
     @property
@@ -864,6 +874,15 @@ class Accelerator(ABC):
         """The hardware reference keys to try, most specific first; callers own device-class fallback."""
         key = self.golden_reference(device)
         return (key,) if key else ()
+
+    def kernel_target(self, device: DeviceInfo) -> str | None:
+        """The device target this accelerator's kernel gates key on, for scoping approximate consent.
+
+        Defaults to ``device.arch`` (CUDA ``sm_90``, ROCm ``gfx942``); an
+        accelerator whose kernel gates key on another identifier overrides it
+        (an NPU's CANN soc_version, ``accel/npu_soc.py``).
+        """
+        return device.arch
 
     def lacks(self, device: DeviceInfo, capability: str) -> str:
         """Why ``device`` can't serve a model that requires ``capability`` (``ModelSpec.requires``), and the remedy."""
