@@ -190,9 +190,9 @@ Span offsets count Unicode code points, end exclusive.
 model declares them. With `return_meta`, `meta.representation` identifies the
 vector space, so you can keep vectors of different settings apart.
 
-An image input is a base64 PNG, JPEG or WebP data URL, as on the Decision
-paths, and an animated image is refused. An input the model cannot read gets
-`invalid_input` in its own `data` entry; the other inputs are still embedded.
+Images are base64 PNG, JPEG or WebP data URLs; animated images are refused. An
+unreadable input gets `invalid_input` in its own `data` entry; the others are
+still embedded.
 
 ## Rerank
 
