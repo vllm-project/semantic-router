@@ -178,7 +178,10 @@ def test_a_verified_hardware_needs_a_record_of_a_run_on_it(tree):
     )
     edit(
         models / "d3-edge.yaml",
-        lambda doc: doc["meta"]["hardware"].update(nvidia="verified"),
+        lambda doc: (
+            doc["meta"]["hardware"].update(nvidia="verified"),
+            doc["serving"]["nvidia"].pop("validated_on", None),
+        ),
     )
     problems = check._decision_models(tree())
     assert (
@@ -186,7 +189,7 @@ def test_a_verified_hardware_needs_a_record_of_a_run_on_it(tree):
         in problems
     )
     assert (
-        "decision-models/vllm-sr/d3-edge: nvidia claims h200 verified, but no record of a run on it is listed"
+        "decision-models/vllm-sr/d3-edge: nvidia claims gb300 verified, but no record of a run on it is listed"
         in problems
     )
 
