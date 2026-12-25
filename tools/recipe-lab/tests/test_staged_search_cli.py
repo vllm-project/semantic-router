@@ -900,7 +900,10 @@ def test_local_advance_can_seed_a_stage_without_displacing_the_qualified_best(
     )
 
 
-def test_portfolio_local_step_opens_branch_without_qualifying(trial):
+@pytest.mark.parametrize("require_intervention", [False, True])
+def test_portfolio_local_step_opens_branch_without_qualifying(
+    trial, require_intervention
+):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)
     evidence = observed_prefixes(trial, "fixed")
@@ -913,6 +916,10 @@ def test_portfolio_local_step_opens_branch_without_qualifying(trial):
         promotion={
             "guards": [{"metric": "resolved"}],
             "inherit_guards_from": ["origin"],
+            "cost_guards": [{"metric": "seconds"}],
+            "frontier": ["resolved", "seconds"],
+            "require_stable": True,
+            "require_intervention": require_intervention,
         },
         baselines=[
             {
@@ -935,6 +942,16 @@ def test_portfolio_local_step_opens_branch_without_qualifying(trial):
     )
     card, _, packet = build_card(root, trial, first, evidence, "stage-one")
     result = run_card(trial, card, baselines=enrolled["baselines"])
+    if require_intervention:
+        # Dispatch IDs alone do not establish which decision won on the child.
+        assert result["status"] == "revise" and result["objective_reward"] == 0
+        check = cli(*stage)["parent_search"]
+        assert check["comparisons"]["stage-one"]["intervention"] == "unknown"
+        assert check["prepare"] is None
+        assert check["measured_frontier"]["expansion_members"] == [
+            enrolled["initial_parent_sha256"]
+        ]
+        return
     assert result["status"] == "advance" and result["objective_reward"] == 0
     assert result["baseline_acceptance"] == "not_met"
     assert not result["baseline_feedback"]["reference"]["guards"][0]["passed"]

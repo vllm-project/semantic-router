@@ -302,4 +302,21 @@ def compare(enrollment, closed, stage, slot):
             for task in tasks
         }
         report["stable"] = set(report["omissions"].values()) == {relation}
+        if (
+            enrollment.get("promotion", {}).get("require_stable")
+            and relation == "better"
+        ):
+            # Losing the sole extra success can reactivate the cost guards
+            # even if the ranking still favors the candidate on another metric.
+            report["guard_omissions"] = [
+                omit
+                for omit in tasks
+                if _promotion_status(
+                    enrollment,
+                    parent,
+                    [groups[candidate][t] for t in tasks if t != omit],
+                )
+                != "met"
+            ]
+            report["stable"] = report["stable"] and not report["guard_omissions"]
     return report

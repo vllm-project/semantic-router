@@ -24,10 +24,12 @@ from recipe_lab.evidence.schedule import (
 )
 
 
-def pinned_episode_file(row, task, filename):
+def pinned_episode_file(row, task, filename, *, optional=False):
     check(row["split"] == "dev", "observations require development measurements")
     suffix = ("runs", task, row["arm"], "main", filename)
     files = [Path(name) for name in row["evidence"] if Path(name).parts[-5:] == suffix]
+    if optional and not files:
+        return None
     check(len(files) == 1, f"expected one development {filename}")
     raw = files[0].read_bytes()
     check(digest(raw) == row["evidence"][str(files[0])], f"changed {filename}")
@@ -122,6 +124,17 @@ def output_limit_symptom(strict, terminal):
     )
 
 
+def unchanged_body(request):
+    body = request.get("body_sha256_in")
+    if (
+        isinstance(body, str)
+        and re.fullmatch("[0-9a-f]{64}", body)
+        and request.get("body_sha256_sent") == body
+    ):
+        return body
+    return None
+
+
 def route_receipt(ledger, item):
     row = ledger.measure(item["evidence"]["measurement"])
     dispatch, response, terminal = requests_and_terminal(row, item["task"])
@@ -138,12 +151,7 @@ def route_receipt(ledger, item):
             model = reply.get("selected_model")
         if model:
             selected[model] += 1
-        body = req.get("body_sha256_in")
-        if (
-            isinstance(body, str)
-            and re.fullmatch("[0-9a-f]{64}", body)
-            and req.get("body_sha256_sent") == body
-        ):
+        if body := unchanged_body(req):
             by_body[body].append(model)
     return (
         {

@@ -165,6 +165,53 @@ def test_measured_tradeoffs_use_absolute_metrics_and_ignore_incomplete_trials():
             )
 
 
+def test_unobserved_leader_cannot_hide_a_supported_expansion():
+    from tests.test_stability import result, study
+
+    setup = study()
+    setup.update(
+        initial_parent_sha256="seed",
+        initial_assessment=result("seed", "base", 10, 10),
+        portfolio_revision=portfolio.REVISION,
+        promotion={
+            "guards": [],
+            "inherit_guards_from": [],
+            "require_intervention": True,
+            "frontier": ["resolved", "seconds"],
+        },
+    )
+    events = [{"stage_sha256": "root", "parent": {"config_sha256": "seed"}}]
+    receipts = {
+        name: dict(
+            result(name, name, seconds, seconds),
+            status="advance" if seen else "revise",
+            intervention={"status": "observed" if seen else "unobserved"},
+            promotion_acceptance="met" if seen else "not_met",
+            spent_episodes=2,
+            stage_sha256="root",
+            card_path="path",
+            card_sha256="sha",
+        )
+        for name, seconds, seen in [("inert", 1, False), ("active", 5, True)]
+    }
+    report = portfolio.describe(
+        setup,
+        events,
+        receipts,
+        {
+            "open_slots": [],
+            "remaining_trials": 3,
+            "remaining_episodes": 6,
+            "minimum_trial_episodes": 2,
+            "best": {"config_sha256": "seed", "rank": None},
+        },
+    )
+    assert report["measured_frontier"]["members"] == ["inert"]
+    assert report["measured_frontier"]["expansion_members"] == ["active"]
+    assert report["prepare"]["study"] == "active"
+    assert "inert" not in report["repeat_impacts"]
+
+
 def test_actual_intervention_requires_a_dispatched_change():
     from recipe_lab.evidence.intervention import activated
     from recipe_lab.search import objectives

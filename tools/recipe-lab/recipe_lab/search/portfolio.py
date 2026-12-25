@@ -34,11 +34,15 @@ def measured_frontier(enrollment, closed):
         k: stability.measured_values(groups[k], fields) if k in groups else None
         for k in configs
     }
-    options = [dict(row, config_sha256=k) for k, row in values.items() if row]
+    return {"values": values, "members": _members(values, fields, configs)}
+
+
+def _members(values, fields, configs):
+    options = [dict(values[k], config_sha256=k) for k in configs if values.get(k)]
     front, _ = frontier(
         options, [(k, 1 if k in objectives.MAXIMIZE else -1) for k in fields]
     )
-    return {"values": values, "members": [row["config_sha256"] for row in front]}
+    return [row["config_sha256"] for row in front]
 
 
 def describe(enrollment, events, closed, summary):
@@ -76,6 +80,7 @@ def describe(enrollment, events, closed, summary):
         )
     pending = None
     sensitive = []
+    eligible = []
     policy = enrollment.get("promotion", {})
     for index, (slot, r) in enumerate(closed.items(), 1):
         key = r["stage_sha256"]
@@ -92,16 +97,17 @@ def describe(enrollment, events, closed, summary):
             "status": r["status"],
             "qualified": rank is not None,
         }
+        if measured is not None:
+            comparisons[slot]["on_frontier"] = config in measured["members"]
         if policy.get("require_intervention"):
             observed = r.get("intervention", {}).get("status", "unknown")
             comparisons[slot]["intervention"] = observed
             if observed != "observed":
                 continue
-        if measured is not None:
-            member = config in measured["members"]
-            comparisons[slot]["on_frontier"] = member
-            if not member:
-                continue
+        if enrollment.get("portfolio_revision") == REVISION and r.get(
+            "recovery_cost", {}
+        ).get("segmented"):
+            continue
         if (
             r["status"] != "advance"
             or result["protected_losses"]
@@ -133,6 +139,28 @@ def describe(enrollment, events, closed, summary):
                     sensitive.append({"study": slot, "rank": result["candidate_rank"]})
                 continue
             comparisons[slot]["expansion"] = "confirmed"
+        eligible.append(slot)
+
+    if measured is not None:
+        # An ineligible result can be a useful observation. It should never
+        # displace a viable parent, even if its measured numbers look better.
+        pool = dict.fromkeys(
+            [enrollment["initial_parent_sha256"]]
+            + [closed[slot]["candidate_sha256"] for slot in eligible]
+        )
+        measured["expansion_members"] = _members(
+            measured["values"], policy["frontier"], pool
+        )
+    for slot in eligible:
+        r = closed[slot]
+        config = r["candidate_sha256"]
+        if measured is not None and config not in measured["expansion_members"]:
+            comparisons[slot]["expansion"] = "dominated"
+            continue
+        key = r["stage_sha256"]
+        branch = branches[key]
+        result = comparisons[slot]
+        rank = evidence.get(config, {}).get("rank")
         improves = result["relation"] == "better"
         branch["improvements"] += int(improves)
         branch["qualified_trials"] += int(rank is not None)
@@ -141,7 +169,7 @@ def describe(enrollment, events, closed, summary):
         # Only the latest receipt can request materialization. Confirmations
         # of an existing node update its evidence without creating another node.
         if (
-            index == len(closed)
+            positions[slot] == len(closed)
             and config not in seen
             and available > 0
             and not summary["open_slots"]
@@ -178,6 +206,7 @@ def describe(enrollment, events, closed, summary):
                 )
                 for slot, row in comparisons.items()
                 if closed[slot].get("sample")
+                and row.get("intervention", "observed") == "observed"
             }
         confirmation = stability.confirmation(
             enrollment,

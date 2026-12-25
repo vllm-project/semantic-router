@@ -1514,10 +1514,12 @@ one or more absolute metrics. Raw `seconds` are always recorded. To include
 `submitted`, `penalized_seconds`, `requests` or `strong_requests`, declare
 them in a baseline objective first. The comparison averages repeats per
 task. Incomplete and segmented trials cannot establish a new frontier.
-Dominated policies cannot initiate a new expansion. Membership alone grants
-neither expansion nor qualification.
+The separate `expansion_members` list compares the seed with admissible
+parents. An unconfirmed or unobserved result cannot displace a viable
+parent. Membership alone grants neither expansion nor qualification.
 
-With `require_stable`, a local win that changes under task omission stays
+With `require_stable`, a local win that loses its ranking or fails a guard
+under task omission stays
 in `parent_search.confirmation_queue`. A second independent win on the same
 edge can confirm it if pooled guards and ranking still pass. The reserved
 confirmation budget may be used one slot earlier to leave room for a child.

@@ -5,6 +5,7 @@ from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.decision_summary import (
     pinned_episode_file,
     requests_and_terminal,
+    unchanged_body,
 )
 from recipe_lab.evidence.schedule import parse
 from recipe_lab.search import rule_replay
@@ -15,7 +16,9 @@ def _routes(row, task):
     calls = (row["cases"][task].get("usage") or {}).get("calls") or []
     if not calls or not all(c.get("replay_id") for c in calls):
         return []
-    raw = pinned_episode_file(row, task, "router-replay.jsonl")
+    raw = pinned_episode_file(row, task, "router-replay.jsonl", optional=True)
+    if raw is None:
+        return []
     packet = signal_evidence.normalize(
         [parse(line) for line in raw.splitlines()],
         client_canceled={c["replay_id"] for c in calls if c.get("client_canceled")},
@@ -31,10 +34,7 @@ def _routes(row, task):
             record and request["request_id"] == call["request_id"],
             "unpaired dispatch in route evidence",
         )
-        body = request.get("body_sha256_in")
-        if body != request.get("body_sha256_sent"):
-            body = None
-        result.append((body, record))
+        result.append((unchanged_body(request), record))
     return result
 
 
@@ -75,7 +75,8 @@ def activated(before, after, original, observed):
         if (
             any(ref["model"] == model for ref in b.get("modelRefs", []))
             and all(ref["model"] != model for ref in a.get("modelRefs", []))
-            or a.get("rules") != b.get("rules")
+        ) or (
+            a.get("rules") != b.get("rules")
             and (
                 rule_replay.node_state(before, row, a.get("rules"), {}) is False
                 and rule_replay.node_state(after, row, b.get("rules"), {}) is True

@@ -258,6 +258,31 @@ def test_absolute_submission_floor_and_conditional_costs_use_paired_totals():
     assert evaluate(origin, cases(1, 1, 11)) == ("met", True)
     assert evaluate(extra, cases(2, 0, 23)) == ("met", False)
     assert evaluate(extra, cases(0, 0, 1)) == ("not_met", True)
+    # The only solved task suppresses the conditional cost guard. Without
+    # it, submissions alone win the ranking but at an inadmissible cost.
+    setup.update(
+        initial_parent_sha256="seed",
+        initial_assessment={
+            "sample": stability.sample(
+                origin, {"ref": origin}, setup["baselines"], initial=True
+            )
+        },
+    )
+    policy["require_stable"] = True
+    sample = stability.sample(
+        cases(2, 1, 20),
+        {"ref": origin},
+        setup["baselines"],
+        origin,
+        promotion=policy,
+        parent_sha="seed",
+    )
+    report = comparison(
+        setup, {"second": {"sample": sample, "candidate_sha256": "edit"}}, "seed"
+    )
+    assert set(report["omissions"].values()) == {"better"}
+    assert report["guard_omissions"] == ["x"]
+    assert not report["stable"]
     for bad in ([], [{"metric": "submitted"}], [{"metric": "resolved"}]):
         with pytest.raises(ValueError, match="cost_guards"):
             parent_comparison.resolve({**spec, "cost_guards": bad}, setup["baselines"])
