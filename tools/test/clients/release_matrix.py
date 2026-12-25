@@ -32,6 +32,8 @@ CATALOG = matrix.ROOT / "website/static/model-catalog/catalog.json"
 STABLE_VERSION = re.compile(r"\d+\.\d+\.\d+")
 REPORT = "client-matrix.json"
 LIVE_NOT_RUN = "no live canary ran; every row replayed recorded provider captures"
+# Every row and control the matrix defines: a release has a result for each.
+INVENTORY = {"rows": matrix.ROWS, "controls": matrix.CONTROLS}
 
 
 @dataclass
@@ -139,15 +141,41 @@ def download_wheel(version: str, directory: Path) -> Path:
     return wheel
 
 
-def run_matrix(image: str, report: Path, row: str | None) -> str | None:
-    """Run the matrix against one Router image; say why, if no report came out."""
+def recorded(report: dict[str, Any], kind: str) -> dict[str, dict[str, Any]]:
+    return {record["row"]: record for record in report[kind]}
+
+
+def disagreement(report: dict[str, Any], returncode: int) -> str | None:
+    """Why pytest's verdict on a run and the run's report disagree, if they do.
+
+    pytest fails a case exactly when its row or control does not hold, so a
+    failed run needs a row in the report that did not hold, or one it lacks.
+    """
+    if returncode not in (0, 1):
+        return f"pytest exited {returncode} before it judged every case"
+    held = all(
+        recorded(report, kind).get(row.name, {}).get("held", False)
+        for kind, rows in INVENTORY.items()
+        for row in rows
+    )
+    if returncode == 1 and held:
+        return "pytest failed a case that the report records as held"
+    return None
+
+
+def run_matrix(image: str, report: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """Run the matrix against one Router image: its report, and what is wrong with it."""
     report.unlink(missing_ok=True)
-    command = [sys.executable, "-m", "pytest", "-v", "-p", "no:cacheprovider"]
-    command.append("test_client_matrix.py")
-    if row:
-        command += ["-k", row]
     completed = subprocess.run(
-        command,
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-v",
+            "-p",
+            "no:cacheprovider",
+            "test_client_matrix.py",
+        ],
         cwd=matrix.HERE,
         env={
             **os.environ,
@@ -161,16 +189,16 @@ def run_matrix(image: str, report: Path, row: str | None) -> str | None:
     output = completed.stdout + completed.stderr
     report.with_suffix(".pytest.log").write_text(output)
     print(output, end="", flush=True)
-    if report.exists():
-        return None
-    errors = [line for line in output.splitlines() if line.startswith("ERROR ")]
-    return errors[0] if errors else output[-matrix.LOG_TAIL_CHARACTERS :]
+    if not report.exists():
+        errors = [line for line in output.splitlines() if line.startswith("ERROR ")]
+        return None, errors[0] if errors else output[-matrix.LOG_TAIL_CHARACTERS :]
+    written = json.loads(report.read_text())
+    return written, disagreement(written, completed.returncode)
 
 
 def check_release(
     wheel: Path,
     directory: Path,
-    row: str | None,
     image: str | None = None,
     tag: str | None = None,
     pull: bool = False,
@@ -204,16 +232,11 @@ def check_release(
             release.problem = str(error)
             return release
     directory.mkdir(parents=True, exist_ok=True)
-    report = directory / REPORT
-    release.problem = run_matrix(image or starts, report, row)
-    if release.problem is None:
-        release.report = json.loads(report.read_text())
+    release.report, release.problem = run_matrix(image or starts, directory / REPORT)
     return release
 
 
-def check_baseline(
-    requested: str, candidate: str, directory: Path, row: str | None
-) -> Release:
+def check_baseline(requested: str, candidate: str, directory: Path) -> Release:
     """Run the matrix against the last stable release, as PyPI and GHCR publish it."""
     version = requested
     if requested == "auto":
@@ -231,49 +254,58 @@ def check_baseline(
             wheel = download_wheel(version, Path(download))
         except (RuntimeError, ValueError) as error:
             return Release(version, problem=f"could not download its wheel: {error}")
-        return check_release(wheel, directory, row, pull=True)
+        return check_release(wheel, directory, pull=True)
 
 
-def passed(record: dict[str, Any]) -> bool:
-    """A row passes; a control has the result it must have."""
-    return record["result"] == record.get("expected_result", "passed")
-
-
-def change(record: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
+def change(
+    row: matrix.Row, record: dict[str, Any] | None, previous: dict[str, Any] | None
+) -> dict[str, Any]:
     """A candidate row beside the same row of the last stable release.
 
     The two compare only when the same client version ran the same backend and
-    operation; ``previous`` is None when the baseline did not run that row.
+    operation. A row the candidate's run did not record did not hold.
     """
-    entry = {
-        key: record[key]
-        for key in (
-            "row",
-            "client_package",
-            "client_version",
-            "client_runtime",
-            "backend",
-            "operation",
-            "obtained",
-            "expected_result",
-        )
-        if key in record
+    entry: dict[str, Any] = {
+        "row": row.name,
+        "client": row.client.name,
+        "backend": row.backend.name,
+        "operation": row.operation,
     }
-    entry["candidate"] = record["result"]
-    entry["problems"] = record["problems"]
+    if record is None:
+        return {
+            **entry,
+            "candidate": "not run",
+            "held": False,
+            "problems": ["the matrix recorded no result for it"],
+            "change": "not_compared",
+            "reason": "the candidate did not run it",
+        }
+    for key in (
+        "client_package",
+        "client_version",
+        "client_runtime",
+        "obtained",
+        "expected_result",
+        "expected_error",
+    ):
+        if key in record:
+            entry[key] = record[key]
+    entry.update(
+        candidate=record["result"], held=record["held"], problems=record["problems"]
+    )
     if previous is None:
         return {
             **entry,
             "change": "not_compared",
-            "reason": "the baseline did not run it",
+            "reason": "the baseline recorded no result for it",
         }
     entry["baseline"] = previous["result"]
     if previous["client_version"] != record["client_version"]:
         reason = f"the baseline ran {previous['client_package']} {previous['client_version']}"
         return {**entry, "change": "not_compared", "reason": reason}
-    if passed(previous) == passed(record):
+    if previous["held"] == record["held"]:
         return {**entry, "change": "unchanged"}
-    return {**entry, "change": "fixed" if passed(record) else "regressed"}
+    return {**entry, "change": "fixed" if record["held"] else "regressed"}
 
 
 def live_canaries() -> dict[str, Any]:
@@ -298,16 +330,18 @@ def live_canaries() -> dict[str, Any]:
 
 
 def compare(candidate: Release, baseline: Release | None) -> dict[str, Any]:
-    """Each candidate row and control beside the baseline's, and the live canaries."""
-    before = baseline.report if baseline and baseline.report else None
+    """Every row and control beside the baseline's, and the live canaries."""
+    usable = baseline and baseline.report and not baseline.problem
+    before = baseline.report if usable else None
 
     def beside(kind: str) -> list[dict[str, Any]]:
         if candidate.report is None:
             return []
-        previous = {record["row"]: record for record in before[kind]} if before else {}
+        now = recorded(candidate.report, kind)
+        then = recorded(before, kind) if before else {}
         return [
-            change(record, previous.get(record["row"]))
-            for record in candidate.report[kind]
+            change(row, now.get(row.name), then.get(row.name))
+            for row in INVENTORY[kind]
         ]
 
     return {
@@ -320,16 +354,21 @@ def compare(candidate: Release, baseline: Release | None) -> dict[str, Any]:
 
 
 def broken(comparison: dict[str, Any]) -> list[dict[str, Any]]:
-    """The candidate's rows that failed and controls without the result they must have."""
+    """The candidate's rows and controls that did not have the result they must have."""
     return [
         entry
         for entry in comparison["rows"] + comparison["controls"]
-        if entry["candidate"] != entry.get("expected_result", "passed")
+        if not entry["held"]
     ]
 
 
 def candidate_passed(comparison: dict[str, Any]) -> bool:
-    return comparison["candidate"]["matrix"] == "ran" and not broken(comparison)
+    candidate = comparison["candidate"]
+    return (
+        candidate["matrix"] == "ran"
+        and candidate["problem"] is None
+        and not broken(comparison)
+    )
 
 
 def label(release: dict[str, Any]) -> str:
@@ -351,9 +390,11 @@ def verdict(comparison: dict[str, Any]) -> str:
         f"they must have through the Router image the {label(candidate)} wheel "
         "starts."
     )
+    if candidate["problem"]:
+        text += f" The run can't stand for the release: {candidate['problem']}."
     if baseline is None:
         return text + " No stable release was compared."
-    if baseline["matrix"] != "ran":
+    if baseline["matrix"] != "ran" or baseline["problem"]:
         return text + f" Not compared with {label(baseline)}: {baseline['problem']}"
     counts = {
         name: sum(entry["change"] == name for entry in rows + controls)
@@ -386,26 +427,44 @@ def identity_table(releases: Sequence[dict[str, Any]]) -> list[str]:
     )
 
 
+def client_cell(entry: dict[str, Any]) -> str:
+    if entry.get("client_version") is None:
+        return f"{entry['client']}: no client ran"
+    return (
+        f"{entry['client_package']} {entry['client_version']} "
+        f"({entry['client_runtime']})"
+    )
+
+
+def must(entry: dict[str, Any]) -> str:
+    if "expected_error" in entry:
+        return f" (must fail with {entry['expected_error']})"
+    if "expected_result" in entry:
+        return f" (must be {entry['expected_result']})"
+    return ""
+
+
 def rows_table(entries: Sequence[dict[str, Any]], old: str, new: str) -> list[str]:
     return table(
         ["Row", "Client", old, new, "Change"],
         [
             [
                 f"`{entry['row']}`",
-                f"{entry['client_package']} {entry['client_version']} "
-                f"({entry['client_runtime']})",
+                client_cell(entry),
                 entry.get("baseline", "not run"),
-                entry["candidate"]
-                + (
-                    f" (must be {entry['expected_result']})"
-                    if "expected_result" in entry
-                    else ""
-                ),
+                entry["candidate"] + must(entry),
                 entry["change"].replace("_", " "),
             ]
             for entry in entries
         ],
     )
+
+
+def broken_line(entry: dict[str, Any]) -> str:
+    reason = "; ".join(entry["problems"]) or "it passed"
+    if "expected_error" in entry:
+        reason = f"want the client to raise {entry['expected_error']}; {reason}"
+    return f"- `{entry['row']}`: {reason}"
 
 
 def live_paragraph(live: dict[str, Any]) -> str:
@@ -437,10 +496,7 @@ def markdown(comparison: dict[str, Any]) -> str:
         failed = broken(comparison)
         if failed:
             lines += ["", "### Broken rows", ""]
-            lines += [
-                f"- `{entry['row']}`: {'; '.join(entry['problems'])}"
-                for entry in failed
-            ]
+            lines += [broken_line(entry) for entry in failed]
             lines += [
                 "",
                 "Reproduce a row against the same Router image, once it is "
@@ -475,9 +531,6 @@ def main() -> int:
         help="the stable release to compare with: auto (the last one on PyPI "
         "below the candidate), a version, or none",
     )
-    parser.add_argument(
-        "--row", help="run only this row, such as openai-node/ollama/buffered-chat"
-    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
@@ -485,14 +538,12 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
     wheel = args.wheel.resolve()
     candidate = check_release(
-        wheel, output / "candidate", args.row, image=args.image, tag=args.tag
+        wheel, output / "candidate", image=args.image, tag=args.tag
     )
     baseline = (
         None
         if args.baseline == "none" or candidate.report is None
-        else check_baseline(
-            args.baseline, candidate.version, output / "baseline", args.row
-        )
+        else check_baseline(args.baseline, candidate.version, output / "baseline")
     )
     comparison = compare(candidate, baseline)
     summary = markdown(comparison)

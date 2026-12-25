@@ -40,6 +40,8 @@ OPERATIONS = (BUFFERED_CHAT, STREAMED_TOOL_CALL)
 ROUTER_READY_SECONDS = 60
 CLIENT_SECONDS = 60
 LOG_TAIL_CHARACTERS = 2000
+# The stream error the Router raises for tool arguments that are not a JSON object.
+ROUTER_STREAM_ERROR = "invalid_stream_tool_arguments"
 
 # A Router container reaches the replay server on this host under the name a
 # `vllm-sr serve` stack gives the host, so the server listens on every address.
@@ -293,11 +295,20 @@ class Row:
     def name(self) -> str:
         return f"{self.client.name}/{self.backend.name}/{self.operation}"
 
+    @property
+    def control(self) -> bool:
+        return self.backend.malformed_arguments is not None
+
 
 ROWS = tuple(
     Row(client, backend, operation)
     for client in CLIENTS
     for backend in BACKENDS
+    for operation in OPERATIONS
+)
+CONTROLS = tuple(
+    Row(client, MALFORMED_TOOL_ARGUMENTS, operation)
+    for client in CLIENTS
     for operation in OPERATIONS
 )
 
@@ -315,6 +326,21 @@ class Result:
     @property
     def error_code(self) -> str | None:
         return (self.observation.get("error") or {}).get("code")
+
+    @property
+    def held(self) -> bool:
+        """Whether the row had the result it must have.
+
+        A row and a buffered control pass. A streamed control fails: the
+        pinned client raises the Router's stream error for the malformed
+        fragment, and no other failure counts.
+        """
+        if self.row.control and self.row.operation == STREAMED_TOOL_CALL:
+            pinned = self.observation.get("client_version") == (
+                self.row.client.pinned_version
+            )
+            return pinned and self.error_code == ROUTER_STREAM_ERROR
+        return self.passed
 
     def summary(self) -> str:
         return f"{self.row.name}: " + (
@@ -337,6 +363,7 @@ class Result:
             "capture": self.row.backend.capture(self.row.operation).source,
             "result": "passed" if self.passed else "failed",
             "problems": list(self.problems),
+            "held": self.held,
         }
 
 
@@ -400,12 +427,20 @@ def run(row: Row, router_url: str) -> Result:
         return Result(
             row, {}, (f"{row.client.name} did not finish within {CLIENT_SECONDS}s",)
         )
+    except OSError as error:
+        return Result(row, {}, (f"{row.client.name} could not start: {error}",))
     if completed.returncode:
         stderr = completed.stderr[-LOG_TAIL_CHARACTERS:]
         return Result(
             row, {}, (f"{row.client.name} exited {completed.returncode}: {stderr}",)
         )
-    observation = json.loads(completed.stdout)
+    try:
+        observation = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        output = completed.stdout[-LOG_TAIL_CHARACTERS:]
+        return Result(row, {}, (f"{row.client.name} wrote no JSON: {output!r}",))
+    if not isinstance(observation, dict):
+        return Result(row, {}, (f"{row.client.name} wrote {observation!r}",))
     return Result(row, observation, tuple(problems(row, observation)))
 
 
@@ -640,9 +675,11 @@ def container_router(
     """Run a Router image through its entrypoint in standalone mode; yield its URL.
 
     The entrypoint takes the config path a ``vllm-sr serve`` stack passes, and
-    VLLM_SR_GATEWAY=standalone has the Router serve its listener itself. The
-    config is copied into the container, so the Docker daemon needs no access
-    to this host's files.
+    VLLM_SR_GATEWAY=standalone has it start the Router with
+    -listener-address=0.0.0.0, so the listener binds every container address.
+    As in a serve stack, the config's loopback listener address then decides
+    only the host publication. The config is copied into the container, so the
+    Docker daemon needs no access to this host's files.
     """
     port = free_port()
     name = container_name()
@@ -732,21 +769,19 @@ class RouterImage:
 
 def report(results: Sequence[Result], router: dict[str, Any]) -> dict[str, Any]:
     """The matrix rows, then the control rows with the result each must have."""
-    controls = []
+    rows, controls = [], []
     for result in results:
-        if result.row.backend.malformed_arguments is not None:
-            expected = (
-                "failed" if result.row.operation == STREAMED_TOOL_CALL else "passed"
-            )
+        record = result.record(router["sha256"])
+        if not result.row.control:
+            rows.append(record)
+        elif result.row.operation == STREAMED_TOOL_CALL:
             controls.append(
-                {**result.record(router["sha256"]), "expected_result": expected}
+                {
+                    **record,
+                    "expected_result": "failed",
+                    "expected_error": ROUTER_STREAM_ERROR,
+                }
             )
-    return {
-        "router": router,
-        "rows": [
-            result.record(router["sha256"])
-            for result in results
-            if result.row.backend.malformed_arguments is None
-        ],
-        "controls": controls,
-    }
+        else:
+            controls.append({**record, "expected_result": "passed"})
+    return {"router": router, "rows": rows, "controls": controls}

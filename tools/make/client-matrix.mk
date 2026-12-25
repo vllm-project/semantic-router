@@ -61,7 +61,6 @@ test-client-matrix-release: client-matrix-install ## Run the client matrix again
 		--wheel "$(abspath $(CLIENT_MATRIX_WHEEL))" \
 		$(if $(CLIENT_MATRIX_ROUTER_IMAGE),--image "$(CLIENT_MATRIX_ROUTER_IMAGE)") \
 		$(if $(CLIENT_MATRIX_RELEASE_TAG),--tag "$(CLIENT_MATRIX_RELEASE_TAG)") \
-		$(if $(CLIENT_MATRIX_ROW),--row '$(CLIENT_MATRIX_ROW)') \
 		--baseline "$(CLIENT_MATRIX_BASELINE)" \
 		--output "$(abspath $(CLIENT_MATRIX_RELEASE_DIR))"
 

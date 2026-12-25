@@ -1,4 +1,4 @@
-"""Each pinned OpenAI client reaches the Router on every row, one case per row."""
+"""Each pinned OpenAI client reaches the Router on every row and control, one case each."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 import client_matrix as matrix
 import pytest
 
-ROUTER_STREAM_ERROR = "invalid_stream_tool_arguments"
 RESULTS: list[matrix.Result] = []
 
 
@@ -52,21 +51,20 @@ def run(row: matrix.Row, router_url: str) -> matrix.Result:
 @pytest.mark.parametrize("row", matrix.ROWS, ids=lambda row: row.name)
 def test_row(row: matrix.Row, router_url: str) -> None:
     result = run(row, router_url)
-    if not result.passed:
+    if not result.held:
         pytest.fail(result.summary(), pytrace=False)
 
 
-@pytest.mark.parametrize("client", matrix.CLIENTS, ids=lambda client: client.name)
+@pytest.mark.parametrize("row", matrix.CONTROLS, ids=lambda row: row.name)
 def test_malformed_tool_arguments_fail_only_the_streamed_row(
-    client: matrix.Client, router_url: str
+    row: matrix.Row, router_url: str
 ) -> None:
-    backend = matrix.MALFORMED_TOOL_ARGUMENTS
-    buffered = run(matrix.Row(client, backend, matrix.BUFFERED_CHAT), router_url)
-    streamed = run(matrix.Row(client, backend, matrix.STREAMED_TOOL_CALL), router_url)
-    if not buffered.passed:
-        pytest.fail(buffered.summary(), pytrace=False)
-    if streamed.error_code != ROUTER_STREAM_ERROR:
+    result = run(row, router_url)
+    if result.held:
+        return
+    if row.operation == matrix.STREAMED_TOOL_CALL:
         pytest.fail(
-            f"want the client to raise {ROUTER_STREAM_ERROR}; {streamed.summary()}",
+            f"want the client to raise {matrix.ROUTER_STREAM_ERROR}; {result.summary()}",
             pytrace=False,
         )
+    pytest.fail(result.summary(), pytrace=False)
