@@ -19,20 +19,36 @@ released runtime does.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
 from typing import Any, ClassVar, NoReturn
 
+import numpy as np
 import torch
 
 from ...errors import QuestionError, question_error
-from ...plugins.base import AdapterGate, Expired, ImageInputs, SurfacePlan
+from ...plugins.base import (
+    AdapterGate,
+    Expired,
+    ForwardBatch,
+    ImageInputs,
+    SurfacePlan,
+)
 from ...plugins.decisions import RequestPlan, ResolvedDecision
-from ..decision3.family import Decision3Model, Item, passes
+from ...scheduler import yielding
+from ..decision3.family import BATCH_SIZE, COST_SMOOTHING, Decision3Model, Item, passes
 from ..decision3.state_once import StateOnceModel
 from ..vela3_shared import invalid
 from .gates import Gates
-from .span_read import SpanItem
+from .span_read import (
+    SPAN_BATCH_MAX_PAD_RATIO,
+    SPAN_BATCH_MAX_TOKENS,
+    SPAN_BATCH_SIZE,
+    SpanItem,
+)
+from .span_read import answer as span_answer
+from .span_read import combine as combine_spans
 from .spans import Spans, is_span
 
 
@@ -351,12 +367,163 @@ class Vela3D3Model(Decision3Model):
         return finish_spans(super().finish_surface(plan, results), plan, results)
 
 
+# Right-padded decision + span unification bounds, derived from the decision
+# and span batch limits so both tracks share one tuning surface:
+# - row cap: one decision batch plus one span window batch
+# - token cap: at most two span batches, further bounded by
+#   ``forward_token_budget()`` when the engine enforces a tighter limit
+# - padding cap: fall back to separate forwards when length mismatch inflates
+#   padded tokens beyond ``SPAN_BATCH_MAX_PAD_RATIO``
+UNIFIED_MAX_ROWS = BATCH_SIZE + SPAN_BATCH_SIZE
+UNIFIED_MAX_TOKENS = 2 * SPAN_BATCH_MAX_TOKENS
+UNIFIED_MAX_PAD_RATIO = SPAN_BATCH_MAX_PAD_RATIO
+
+
 class GatedDecisions(Vela3D3Model):
     """vela3-lite, -mini and -flash: the base's own batches, each gated row routed to its adapter in one pass.
 
     A batch with gated rows runs one backbone forward with ``AdapterGate(per_row=...)``
     so each row receives only its own adapter's LoRA delta, and is never packed.
+    When a coalesced batch on an accelerator carries both noncausal text decision
+    rows and span windows with compact padding, ``run_approximate`` runs both in
+    one right-padded noncausal forward instead of two separate backbone passes.
     """
+
+    def run_approximate(self, items: list[Item]) -> list[list[float] | None]:
+        """Run decision and span rows of a coalesced batch in one right-padded forward when compact."""
+        part = partition(items, self.replay_gated)
+        if (
+            not part.base
+            or not part.spans
+            or part.replays
+            or not getattr(self.engine_model, "noncausal", False)
+            or not self.spans.reader._allows_batching()
+        ):
+            return super().run_approximate(items)
+        dec_items = [items[i] for i in part.base]
+        if any(
+            item.media is not None
+            or item.state is not None
+            or item.readouts is not None
+            for item in dec_items
+        ):
+            return super().run_approximate(items)
+        span_items = [
+            item
+            for item in (items[i] for i in part.spans)
+            if isinstance(item, SpanItem)
+        ]
+        if len(span_items) != len(part.spans):
+            return super().run_approximate(items)
+
+        entries: list[tuple[int, Any, Any, list[int], list[int]]] = []
+        for s_idx, s_item in enumerate(span_items):
+            for window in s_item.windows:
+                if not window.word_offsets:
+                    continue
+                words = list(window.word_tokens)
+                positions = words + [
+                    t for a, b in window.option_ranges for t in range(a, b + 1)
+                ]
+                entries.append((s_idx, window, s_item.route, words, positions))
+        if not entries:
+            return super().run_approximate(items)
+
+        n_dec = len(dec_items)
+        total_rows = n_dec + len(entries)
+        lengths = [len(it.ids) for it in dec_items] + [len(e[1].ids) for e in entries]
+        width = max(lengths)
+        sum_tokens = sum(lengths)
+        padded_tokens = width * total_rows
+        token_limit = self.forward_token_budget()
+        max_tokens = (
+            min(UNIFIED_MAX_TOKENS, token_limit)
+            if token_limit is not None
+            else UNIFIED_MAX_TOKENS
+        )
+        if (
+            total_rows > UNIFIED_MAX_ROWS
+            or padded_tokens > max_tokens
+            or padded_tokens > UNIFIED_MAX_PAD_RATIO * sum_tokens
+        ):
+            return super().run_approximate(items)
+
+        max_pos = max(1, *(len(e[4]) for e in entries))
+        input_ids = torch.full((total_rows, width), self.pad_id, dtype=torch.long)
+        attention_mask = torch.zeros((total_rows, width), dtype=torch.long)
+        gather = torch.zeros((total_rows, max_pos), dtype=torch.long)
+        query = torch.empty((total_rows,), dtype=torch.long)
+        adapters: list[str | None] = []
+
+        for row, item in enumerate(dec_items):
+            length = len(item.ids)
+            input_ids[row, :length] = torch.as_tensor(item.ids, dtype=torch.long)
+            attention_mask[row, :length] = 1
+            gather[row, 0] = length - 1
+            query[row] = length - 1
+            adapters.append(adapter_of(item))
+
+        for offset, (_, window, route, _, positions) in enumerate(entries):
+            row = n_dec + offset
+            length = len(window.ids)
+            input_ids[row, :length] = torch.as_tensor(window.ids, dtype=torch.long)
+            attention_mask[row, :length] = 1
+            gather[row, : len(positions)] = torch.as_tensor(positions, dtype=torch.long)
+            query[row] = length - 1
+            adapters.append(route)
+
+        gate = (
+            AdapterGate(per_row=tuple(adapters))
+            if any(a is not None for a in adapters)
+            else None
+        )
+        paused = yielding.paused()
+        started = time.perf_counter()
+        output = self.engine_model.forward(
+            ForwardBatch(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                gather=gather,
+                query=query,
+                lengths=lengths,
+                adapter=gate,
+                noncausal=True,
+            )
+        )
+        dec_probs = self._probabilities(dec_items, output.query[:n_dec])
+
+        per_item_windows: list[list[Any]] = [[] for _ in span_items]
+        per_item_scores: list[list[np.ndarray]] = [[] for _ in span_items]
+        reader = self.spans.reader
+        for offset, (s_idx, window, route, words, positions) in enumerate(entries):
+            states = output.gathered[n_dec + offset, : len(positions)]
+            per_item_windows[s_idx].append(window)
+            per_item_scores[s_idx].append(
+                reader._score_window(route, window, words, states)
+            )
+        span_results = [
+            span_answer(
+                s_item,
+                *combine_spans(
+                    per_item_windows[i], per_item_scores[i], len(s_item.names)
+                ),
+            )
+            for i, s_item in enumerate(span_items)
+        ]
+
+        seconds = time.perf_counter() - started - (yielding.paused() - paused)
+        if sum_tokens > 0 and seconds > 0:
+            sample = seconds / sum_tokens
+            self._token_seconds["text"] += COST_SMOOTHING * (
+                sample - self._token_seconds["text"]
+            )
+
+        values: list[Any] = [None] * len(items)
+        for index, dec_val in zip(part.base, dec_probs, strict=True):
+            values[index] = dec_val
+        for index, span_val in zip(part.spans, span_results, strict=True):
+            values[index] = span_val
+        return values
 
     def _packs(self, items: list[Item]) -> bool:
         if any(adapter_of(item) is not None for item in items):

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import torch
+from vllm_srun.families.vela3_d3 import model as vela3_model
 from vllm_srun.families.vela3_d3.gates import Gates
 from vllm_srun.plugins.base import AdapterGate, ForwardBatch
 from vllm_srun.testing import vela3_d3 as fixture
@@ -316,3 +317,84 @@ def test_adapter_gate_rejects_both_name_and_per_row(runtimes) -> None:
                 adapter=AdapterGate(name="decision", per_row=("decision",)),
             )
         )
+
+
+def test_unified_decision_and_span_forward_matches_separate_passes(
+    runtimes, monkeypatch
+) -> None:
+    model = runtimes[0].lookup(None).model
+    state = {
+        "user": "Hi, I'm Tom Baker (tom.baker@example.com). What is the dose?",
+        "answer": "Adults can take up to 4 grams of paracetamol in 24 hours.",
+    }
+    questions = {
+        "reasoning": NOUL,
+        "attack": NOUL,
+        "domain": CHOICE,
+        "pii": {"type": "span", "criteria": ["EMAIL", "PERSON"], "over": "user"},
+        "drug": {"type": "span", "criteria": {"drug": "a medicine"}},
+    }
+    items = list(model.plan(state, questions).items)
+    exact = model.run(items)
+
+    # On CPU, _allows_batching() stays False so run_approximate keeps separate forwards.
+    seen: list[ForwardBatch] = []
+    forward = model.engine_model.forward
+
+    def spy(batch: ForwardBatch):
+        seen.append(batch)
+        return forward(batch)
+
+    monkeypatch.setattr(model.engine_model, "forward", spy)
+    cpu_approx = model.run_approximate(items)
+    assert len(seen) > 1
+    assert cpu_approx == exact
+
+    # On accelerators with noncausal backbone, decision + span rows collapse into 1 forward.
+    monkeypatch.setattr(model.spans.reader, "_allows_batching", lambda: True)
+    seen.clear()
+    unified = model.run_approximate(items)
+    assert len(seen) == 1
+    assert seen[0].noncausal is True
+    assert seen[0].adapter is not None
+    assert seen[0].adapter.per_row == (None, "decision", "decision_df", "span", "ner")
+    for item, want, got in zip(items, exact, unified, strict=True):
+        if item.task_type == "span":
+            assert got["threshold"] == want["threshold"]
+            assert got["noul"] == pytest.approx(want["noul"], abs=1e-4)
+            assert [(s["label"], s["start"], s["end"]) for s in got["spans"]] == [
+                (s["label"], s["start"], s["end"]) for s in want["spans"]
+            ]
+        else:
+            assert torch.allclose(torch.tensor(got), torch.tensor(want), atol=1e-4)
+
+    # Causal backbones must never unify causal decisions with noncausal spans.
+    monkeypatch.setattr(model.engine_model, "noncausal", False)
+    seen.clear()
+    fallback_causal = model.run_approximate(items)
+    assert len(seen) > 1
+    assert len(fallback_causal) == len(items)
+
+    # Exceeding the forward token budget, row cap, or pad-ratio cap falls back cleanly.
+    monkeypatch.setattr(model.engine_model, "noncausal", True)
+    monkeypatch.setattr(model, "forward_token_budget", lambda: 1)
+    seen.clear()
+    fallback_budget = model.run_approximate(items)
+    assert len(seen) > 1
+    assert len(fallback_budget) == len(items)
+
+    monkeypatch.setattr(model, "forward_token_budget", lambda: None)
+    monkeypatch.setattr(vela3_model, "UNIFIED_MAX_ROWS", 1)
+    seen.clear()
+    fallback_rows = model.run_approximate(items)
+    assert len(seen) > 1
+    assert len(fallback_rows) == len(items)
+
+    monkeypatch.undo()
+    monkeypatch.setattr(model.engine_model, "forward", spy)
+    monkeypatch.setattr(model.spans.reader, "_allows_batching", lambda: True)
+    monkeypatch.setattr(vela3_model, "UNIFIED_MAX_PAD_RATIO", 1.0)
+    seen.clear()
+    fallback_pad = model.run_approximate(items)
+    assert len(seen) > 1
+    assert len(fallback_pad) == len(items)
