@@ -133,6 +133,7 @@ func TestCleanupRetiredServiceAccountsDeletesUnreferencedAccount(t *testing.T) {
 		t.Fatalf("desired ServiceAccount was removed: %v", err)
 	}
 }
+
 func TestCleanupRetiredServiceAccountsKeepsAccountUsedByTerminatingPod(t *testing.T) {
 	scheme := newOperatorTestScheme(t)
 

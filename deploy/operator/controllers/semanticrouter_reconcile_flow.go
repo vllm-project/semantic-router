@@ -189,8 +189,10 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 // still occupied by a foreign object. The Owns() watch does not enqueue on a
 // foreign delete, so a timed retry is needed; it is deliberately not an error
 // so the rest of the reconciliation (Ingress, Route, status) still runs.
-const foreignHPARetryDelay = 10 * time.Second
-const retiredServiceAccountCleanupRetryDelay = 10 * time.Second
+const (
+	foreignHPARetryDelay                   = 10 * time.Second
+	retiredServiceAccountCleanupRetryDelay = 10 * time.Second
+)
 
 // earlierRetryAfter returns the earliest requested positive retry delay.
 // A zero duration means no retry has been requested yet.
