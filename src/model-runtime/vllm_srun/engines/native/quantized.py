@@ -28,7 +28,13 @@ checkpoint's compressed tensors as they are stored:
   as the per-row epilogue applies them; exact kernels keep the scaled product.
   Before PyTorch 2.12 Ada's per-row kernel cannot run in a graph, so approximate
   kernels take every product unscaled there and exact kernels run without graphs
-  (``capture_safe``).
+  (``capture_safe``). On compute capability 12.1 (GB10) the CUDA image's
+  PyTorch 2.10 cannot run the per-row product: CUDA 12.8 builds its kernel for
+  12.0's arch-specific target only. Where a later PyTorch runs it (2.14, 2.15)
+  it turns slow from a few thousand rows (1.9x the BF16 GEMM at 8192), so every
+  product on 12.1 is unscaled: exact kernels in FP32, approximate kernels in
+  BF16 (0.54-0.85x the BF16 GEMM, where FP32 reaches 1.35x; within 2.4 BF16
+  ulps of FP32).
   The scaled product writes BF16 whatever the dtype (hipBLASLt's row-wise
   scaling writes nothing else), cast to the activation dtype after, and a cast
   of the whole model to another dtype leaves the FP8 weight as stored.
@@ -201,9 +207,11 @@ class Float8Linear(nn.Module):
 
     weight: torch.Tensor
     weight_scale: torch.Tensor
-    unscaled_product: bool = False  # approximate kernels on Ada (``UNSCALED_ROWS``)
+    unscaled_product: bool = False  # approximate kernels on Ada and 12.1
     unscaled_rows = UNSCALED_ROWS
+    unscaled_dtype = torch.float32  # what the approximate unscaled product writes
     ada = False
+    rowwise = True  # False on 12.1: every product unscaled
 
     def __init__(self, linear: nn.Linear):
         super().__init__()
@@ -253,8 +261,13 @@ class Float8Linear(nn.Module):
             raise ValueError(FLOAT8_DEVICES)
         if torch.version.hip is None:
             capability = torch.cuda.get_device_capability(self.weight.device)
-            self.ada = self.unscaled_product = capability == (8, 9)
-            self.unscaled_rows = UNSCALED_ROWS if ROWWISE_CAPTURE_SAFE else 0
+            self.ada = capability == (8, 9)
+            self.rowwise = capability != (12, 1)
+            self.unscaled_product = self.ada or not self.rowwise
+            self.unscaled_rows = (
+                UNSCALED_ROWS if ROWWISE_CAPTURE_SAFE and self.rowwise else 0
+            )
+            self.unscaled_dtype = torch.float32 if self.rowwise else torch.bfloat16
             self.one = torch.ones((), device=self.weight.device)
         if fmt == torch.float8_e4m3fnuz and self.weight.dtype == torch.float8_e4m3fn:
             # The same bits mean half the value in e4m3fnuz; -128 (negative zero in
@@ -267,9 +280,21 @@ class Float8Linear(nn.Module):
             self.weight_scale = self.weight_scale * 2
         # views and the kernel bound once: without graphs every call's host time counts
         self.weight_t, self.scale_t = self.weight.t(), self.weight_scale.t()
+        self.scale_t_bf16 = self.scale_t.to(torch.bfloat16)
         from ...accel.triton_fp8 import quantize_rows
 
         self.quantize_rows = quantize_rows
+
+    def _unscaled(
+        self, q: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype
+    ) -> torch.Tensor:
+        # one scale per operand, then the row and channel scales as the per-row epilogue applies them
+        out = torch._scaled_mm(
+            q, self.weight_t, scale_a=self.one, scale_b=self.one, out_dtype=dtype
+        )
+        if dtype == torch.float32:
+            return out * scale * self.scale_t
+        return out * scale.to(dtype) * self.scale_t_bf16
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
@@ -278,14 +303,9 @@ class Float8Linear(nn.Module):
             rows = rows.contiguous()
         q, scale = self.quantize_rows(rows, self.weight.dtype)
         if self.unscaled_product and rows.shape[0] >= self.unscaled_rows:
-            out = torch._scaled_mm(
-                q,
-                self.weight_t,
-                scale_a=self.one,
-                scale_b=self.one,
-                out_dtype=torch.float32,
-            )
-            out = (out * scale * self.scale_t).to(x.dtype)
+            out = self._unscaled(q, scale, self.unscaled_dtype).to(x.dtype)
+        elif not self.rowwise:
+            out = self._unscaled(q, scale, torch.float32).to(x.dtype)
         else:
             # row-wise scales write BF16 only (hipBLASLt refuses FP16 and FP32)
             out = torch._scaled_mm(

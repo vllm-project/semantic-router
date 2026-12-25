@@ -13,7 +13,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
@@ -78,6 +77,9 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if f.session.ended || f.session.closed {
 		return routing.FallbackStep{}, errSessionEnded
 	}
+	if outcome.Failure == routing.FailureRefusal {
+		return f.refused(callCtx, outcome), nil
+	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
 	orch := r.fallbackOrchestratorForContext(ctx)
@@ -117,6 +119,32 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 			return f.refusal(failed, outcome)
 		}
 	}
+}
+
+// refused asks the decision's candidate from another vendor once, in place
+// of the primary's stream its provider refused before any of the answer
+// (routingSession.ResponseRefusal). With no such candidate, or one that
+// cannot be prepared, the client gets the refusal as it was sent.
+func (f *sessionFallback) refused(callCtx context.Context, outcome routing.Outcome) routing.FallbackStep {
+	r, ctx := f.session.router, f.session.ctx
+	model := f.model()
+	refusal := r.noteProviderRefusal(ctx, model, true, false)
+	orch := r.fallbackOrchestratorForContext(ctx)
+	candidate := r.otherVendorCandidate(ctx, refusal.vendor)
+	if f.current != nil || orch == nil || candidate == nil {
+		refusal.settle(ctx, refusalNoOtherVendor)
+		return f.end()
+	}
+	record := ensureFallbackRecord(orch, ctx, model)
+	record.Attempts = append(record.Attempts, r.refusedAttempt(ctx, model, outcome.Duration))
+	refusal.outcome = refusalRetried
+	step, _, err := f.prepare(callCtx, orch, candidate)
+	if err != nil {
+		refusal.settle(ctx, refusalRetryFailed)
+		return f.end()
+	}
+	refusal.settle(ctx, refusalRetried)
+	return step
 }
 
 // endAfter ends the chain after the call outcome describes. When a candidate
@@ -191,6 +219,7 @@ func (f *sessionFallback) prepare(
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
 	call.Started = s.candidateStarted(candidate)
+	candidate.trackInflight(ctx)
 	f.current, f.sent = candidate, now
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
@@ -309,10 +338,6 @@ func (f *sessionFallback) beginResponse(status int) {
 	}
 	f.current, f.primary = nil, nil
 	ctx := f.session.ctx
-	if ctx.InflightToken != 0 {
-		inflight.End(ctx.InflightModel, ctx.InflightToken)
-		ctx.InflightToken = 0
-	}
 	ctx.SemanticRequest = candidate.request
 	ctx.responseGroundingRequest = candidate.projectedRequest
 	// A candidate's request carries its output format: only the primary
@@ -324,6 +349,7 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.VSRSelectedModel = candidate.model
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
+	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)
 	ctx.ResponsePath = headers.ResponsePathFallback
 	ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: candidate, status: status, duration: time.Since(f.sent)}
 }

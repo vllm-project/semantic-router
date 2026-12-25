@@ -40,12 +40,26 @@ domains:
     checks: [make docs-check-translation-coverage, make docs-i18n-shell-test]
     verifications: []
 
+  # recipes.vllm-sr.ai renders recipes/: any recipe, pack, decision model or harness change can
+  # change a config its links compose.
+  recipes-site:
+    owner: documentation
+    paths:
+      - recipes/**
+      - config/catalog/resources/**
+      - tools/make/recipes-site.mk
+      - .github/workflows/recipes-site-preview.yml
+    checks: [make recipes-site-test]
+    verifications: [recipes-site]
+
   generated-model-catalog:
     owner: router-core
     documentation_check: true
     paths:
       - config/catalog/**
       - config/recipes/built-in/**
+      # The catalog's virtual models and the CLI's bundles are composed from the routing recipes.
+      - recipes/**
       - src/vllm-sr/cli/model_bundle.py
       - src/semantic-router/pkg/catalog/zz_generated_catalog.go
       - website/static/model-catalog/**
@@ -475,8 +489,6 @@ domains:
     owner: vllm-sr-cli
     paths:
       - config/config.yaml
-      - config/recipes/balance/config.yaml
-      - config/recipes/vela-amd/config.yaml
       - config/recipes/built-in/**
       - e2e/config/config.memory-user.yaml
       - src/semantic-router/pkg/configschema/router-config-v0.5.schema.json
@@ -549,7 +561,7 @@ domains:
     owner: dashboard
     paths:
       - dashboard/**
-      # Dashboard backend tests load the maintained recipes and pin the mom-v1 probes.
+      # The Dashboard image stages the built-in catalog's release snapshots.
       - config/recipes/**
       - src/semantic-router/pkg/config/**
       - src/semantic-router/pkg/dsl/**
@@ -634,7 +646,21 @@ domains:
       - tools/make/recipe-conformance.mk
       - e2e/testing/run_recipe_conformance.sh
     checks: [make recipe-conformance-static]
-    verify: [make recipe-conformance-live-cpu-all]
+    verify: [make recipes-bundles recipe-conformance-live-cpu-all]
+    verifications: [recipe-conformance]
+
+  # The recipes tree: routing recipes, recommendation styles, decision models,
+  # judgment sets and harnesses. recipes/tools composes them with the model
+  # catalog's cards, and the routing recipes' probes are what recipe
+  # conformance runs (make recipes-bundles).
+  recipes:
+    owner: router-core
+    paths:
+      - recipes/**
+      - config/catalog/resources/**
+      - tools/make/recipes.mk
+    checks: [make recipes-check, make recipes-validate]
+    verify: [make recipes-bundles recipe-conformance-live-cpu-all]
     verifications: [recipe-conformance]
 
   # The model, pins and thresholds the built-in signals use by default decide
@@ -718,6 +744,7 @@ domains:
       - e2e/go.sum
       - tools/make/e2e.mk
       - tools/ci/run_e2e_unit.py
+      - src/semantic-router/pkg/extproc/testdata/harness_sessions/**
     checks: [make test-e2e-unit]
     verifications: [e2e-unit]
 
@@ -802,6 +829,34 @@ domains:
     checks: [make test-agent-kv-tier-bench]
     verifications: [bench-tools]
 
+  agent-task-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/agent_task_live_benchmark.py
+      - bench/test_agent_task_live_benchmark.py
+      - src/vllm-sr/cli/sr_bench/agent_task*.py
+      - src/vllm-sr/tests/test_sr_bench_agent_task.py
+      - tools/make/tooling.mk
+    checks: [make test-agent-task-bench]
+    verify: [make test-agent-task-bench]
+    verifications: [bench-tools]
+
+  coding-agent-live-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/coding_agent_live/**
+      - tools/make/tooling.mk
+    checks: [make test-coding-agent-live]
+    verifications: [bench-tools]
+
+  agent-run-replay-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/agent_run_replay/**
+      - tools/make/tooling.mk
+    checks: [make test-agent-run-replay-bench]
+    verifications: [bench-tools]
+
   paper:
     owner: paper
     paths: [paper/**]
@@ -870,7 +925,7 @@ domains:
     paths:
       - tools/ci/python_test_evidence.py
     checks: [make harness-check]
-    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, learning-tools, harness-tools, mock-provider, onnx-artifacts]
+    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, learning-tools, harness-tools, mock-provider, onnx-artifacts, recipes-site]
 
   component-execution:
     owner: maintainers
@@ -897,7 +952,7 @@ domains:
       - tools/ci/verification_catalog.yaml
       - tools/ci/worker_process.py
     checks: [make harness-check]
-    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, onnx-artifacts, mock-provider, learning-tools, harness-tools, e2e-unit, soak-tools]
+    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, onnx-artifacts, mock-provider, learning-tools, harness-tools, e2e-unit, soak-tools, recipes-site]
 
   runtime-evidence:
     owner: maintainers
@@ -1013,6 +1068,14 @@ profiles:
       - src/semantic-router/cmd/native_gateway*.go
       - src/semantic-router/pkg/upstream/**
       - src/semantic-router/pkg/fallback/**
+  standalone-model-pvc-rollback:
+    display_name: Standalone Helm Model PVC Rollback
+    owner: e2e
+    coverage_role: helm-rollback-after-model-cache-enospc
+    selection: manual
+    paths:
+      - e2e/profiles/standalone/model-pvc-rollback-values.yaml
+      - e2e/testcases/standalone_helm_model_pvc*.go
   envoy-ai-gateway:
     display_name: Envoy AI Gateway
     owner: e2e
@@ -1091,6 +1154,22 @@ profiles:
       - src/semantic-router/pkg/config/masking_plugin.go
       - src/semantic-router/pkg/extproc/req_filter_masking.go
       - src/semantic-router/pkg/classification/classifier_signal_application.go
+  agent-harnesses:
+    display_name: Agent Harnesses
+    owner: e2e
+    coverage_role: recorded-harness-sessions-identity-turns-and-holds
+    selection: pr
+    paths:
+      - e2e/profiles/agent-harnesses/**
+      - e2e/testcases/agent_harness_recordings*.go
+      - e2e/testcases/testdata/agent_clients/sessions/**
+      - src/semantic-router/pkg/extproc/router_*_identity.go
+      - src/semantic-router/pkg/extproc/router_agent_facts.go
+      - src/semantic-router/pkg/extproc/router_harness_turns.go
+      - src/semantic-router/pkg/extproc/router_compaction_class.go
+      - src/semantic-router/pkg/extproc/router_compaction_continuity.go
+      - src/semantic-router/pkg/extproc/router_learning_identity.go
+      - src/semantic-router/pkg/extproc/replay_run_identity.go
   signal-routing:
     display_name: Signal Routing
     owner: e2e
@@ -1188,6 +1267,23 @@ profiles:
     paths:
       - e2e/profiles/routing-strategies/**
       - deploy/kubernetes/routing-strategies/**
+  selector-algorithms:
+    display_name: Selector Algorithms
+    owner: e2e
+    coverage_role: deterministic-selector-algorithm-contracts
+    selection: pr
+    paths:
+      - e2e/profiles/selector-algorithms/**
+      - e2e/testcases/selector_*.go
+      - e2e/pkg/testcases/selector_algorithm_coverage_test.go
+      - e2e/pkg/testcases/testdata/selector_algorithm_coverage.json
+      - src/semantic-router/pkg/config/routing_surface_catalog.go
+      - src/semantic-router/pkg/selection/**
+      - src/semantic-router/pkg/extproc/req_filter_classification*.go
+      - src/semantic-router/pkg/extproc/req_filter_model_eligibility.go
+      - src/semantic-router/pkg/extproc/router_selection.go
+      - src/semantic-router/pkg/extproc/processor_res_header_mutation.go
+      - src/semantic-router/pkg/headers/**
   production-stack:
     display_name: Production Stack
     owner: e2e
@@ -1219,6 +1315,7 @@ profiles:
     selection: pr
     paths:
       - e2e/testcases/authz*.go
+      - e2e/testcases/testdata/authz_routing_cases.json
       - e2e/profiles/authz-rbac/**
       - e2e/config/config.authz-rbac.yaml
       - src/semantic-router/pkg/classification/authz*.go

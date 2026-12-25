@@ -67,6 +67,10 @@ describe('session replay conversations', () => {
         keyed(1, { source: 'header:x-codex-thread-id', status: 'present', hash: 'b2' }),
       ),
     ).toEqual({ key: 'h:b2', source: 'declared' })
+    // Antigravity names its conversation in its system prompt, not a header.
+    expect(conversationKey(keyed(1, { source: 'harness', status: 'present', hash: 'c3' }))).toEqual(
+      { key: 'h:c3', source: 'declared' },
+    )
     expect(conversationKey(keyed(1, undefined, { conversation_id: 'conv-7' }))).toEqual({
       key: 'c:conv-7',
       source: 'declared',

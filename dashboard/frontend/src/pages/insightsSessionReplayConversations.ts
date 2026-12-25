@@ -57,13 +57,15 @@ interface Keyed {
 
 /**
  * The conversation the Router keyed a record on: the session policy's
- * conversation hash, from a header or derived from how the conversation
+ * conversation hash, from a header, from the id a harness names in its
+ * request (Antigravity's conversation) or derived from how the conversation
  * starts, else a conversation or thread id the client sent.
  */
 export function conversationKey(record: ReplayRecord | undefined): Keyed | undefined {
   const conversation = record?.session_policy?.identity?.conversation
   if (conversation?.hash) {
-    const declared = conversation.source?.startsWith('header:') && conversation.source !== 'header:'
+    const source = conversation.source ?? ''
+    const declared = (source.startsWith('header:') && source !== 'header:') || source === 'harness'
     return { key: `h:${conversation.hash}`, source: declared ? 'declared' : 'derived' }
   }
   if (record?.conversation_id) return { key: `c:${record.conversation_id}`, source: 'declared' }

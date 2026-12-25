@@ -197,7 +197,7 @@ Native Vela artifacts run through Candle. CPU execution is validated, including
 measured on the target hardware.
 
 ONNX is the portable inference format for the ORT provider. The
-[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)
+[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)
 explicitly binds all ten task models to AMD GPU execution: CK FlashAttention
 through ROCm for Embedding and Reranker, a fixed 8K ROCm graph for Guard, and
 MIGraphX for the other classifiers. It pins
@@ -244,7 +244,7 @@ start it with the AMD image. Connect an existing vLLM backend served as
 
 ```bash
 curl --fail --location --output vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
+  https://raw.githubusercontent.com/vllm-project/semantic-router/v0.4.0/config/recipes/vela-amd/config.yaml
 vllm-sr config validate --config vela-amd.yaml
 vllm-sr serve --platform amd --config vela-amd.yaml
 ```

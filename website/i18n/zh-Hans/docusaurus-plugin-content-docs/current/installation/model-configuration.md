@@ -116,6 +116,8 @@ providers:
 
 提供方模型的 `reliability` 块控制 Router 如何与该模型的后端通信：负载均衡、超时、重试、熔断、异常剔除和主动健康检查。每个字段都是可选的，省略的字段保持下表所示的默认值。
 
+CLI 和 Router 都允许在时长开头加一个 `+`。例如，`connect_timeout: "+3s"` 和 `connect_timeout: 3s` 都将连接超时设为 3 秒。
+
 ```yaml
 providers:
   models:
@@ -155,7 +157,7 @@ providers:
 | `retry_after_max` | 无 | 按响应要求的 `Retry-After` 秒数等待，但不超过这个上限。 |
 | `retry_budget_percent`、`retry_budget_min_concurrency` | 同时最多三次重试 | 改为把并发重试限制在进行中请求的一定比例（设置任一项后为 20% 和 3）。 |
 | `consecutive_5xx` | 无 | 让副本退出轮转的连续失败次数。需要两个或更多副本。 |
-| `base_ejection_time`、`max_ejection_percent` | `30s`、`50` | 被剔除的副本退出多久（连续剔除时每次更长），以及同时可退出的比例。 |
+| `base_ejection_time`、`max_ejection_percent` | `30s`、`50` | 被剔除的副本退出多久（连续剔除时每次更长），以及同时可退出的比例。当池子太小，使该比例连一个副本都容不下时（例如两个副本、10%），standalone 模式仍会剔除第一个副本。Envoy 模板未设置 `always_eject_one_host`，Envoy 1.35 中该选项默认为 false，因此 Envoy 部署仍按严格上限执行，在这种小池子上可能永远不会剔除。 |
 | `health_check_path`、`health_check_interval`、`health_check_timeout` | 无、`10s`、`2s` | 主动 `GET` 检查；只有 `200` 算通过。 |
 
 无论哪个网关承载流量，重试和失败的行为都相同：
@@ -306,7 +308,7 @@ recipes:
 | 字段 | 默认值 | 作用 |
 | --- | --- | --- |
 | `enabled` | `false` | 失败的尝试是否转到下一个候选。 |
-| `max_attempts` | `3` | 跨候选的尝试次数，包括第一次。 |
+| `max_attempts` | `3` | 跨候选的尝试次数，包括第一次。会话故障转移对路由到的模型的[重试](../tutorials/learning/session-memory.md#failover-after-a-server-error)不计在内。 |
 | `total_timeout` | `30s` | 从请求开始算起、仍会尝试其他候选的时间。每个候选最多得到剩余的时间，用完后不再开始新的候选。 |
 | `per_attempt_timeout` | `10s` | 第一次之后每个候选的时间。不能超过 `total_timeout`。 |
 | `retryable_status_codes` | `[502, 503, 504]` | 会转到下一个候选的状态码。 |

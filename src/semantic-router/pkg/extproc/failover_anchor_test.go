@@ -48,9 +48,15 @@ func withAnchorLadder(failover bool) func(string) string {
 // its sender.
 func anchorSession(t *testing.T, failover bool) func([]map[string]any) servedCall {
 	t.Helper()
+	return anchorSessionOn(t, withAnchorLadder(failover))
+}
+
+// anchorSessionOn is anchorSession on the config configure writes.
+func anchorSessionOn(t *testing.T, configure func(string) string) func([]map[string]any) servedCall {
+	t.Helper()
 	resetHeldFailoversForTesting()
 	t.Cleanup(resetHeldFailoversForTesting)
-	h := newServedModelHarness(t, withAnchorLadder(failover))
+	h := newServedModelHarness(t, configure)
 	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: t.Name()}
 	return func(messages []map[string]any) servedCall {
 		body, err := json.Marshal(map[string]any{"model": "vllm-sr/auto", "max_tokens": 50, "messages": messages})
@@ -154,6 +160,22 @@ func TestTheFailoverReturnsToItsAnchorAfterAnEscalatingCooldown(t *testing.T) {
 	require.Equal(t, 10*time.Minute, avoidedCooldown(t, fallbackOutcome(t, again.record)), "a second error within ten minutes keeps the session off for the full cool-down")
 }
 
+// A decision allowed one attempt per candidate still reaches its other
+// candidate when the retry of the routed model fails too: the retry spends
+// none of max_attempts.
+func TestAFailedRetryStillFallsBackWithOneAttemptPerCandidate(t *testing.T) {
+	send := anchorSessionOn(t, func(cfg string) string {
+		cfg = withAnchorLadder(true)(cfg)
+		require.Contains(t, cfg, "max_attempts: 3, retryable")
+		return strings.Replace(cfg, "max_attempts: 3, retryable", "max_attempts: 2, retryable", 1)
+	})
+	served := send([]map[string]any{agentUserText("ANCHORTASK plan the cache " + failingTurnMarker("flaky-model"))})
+	require.Equal(t, http.StatusOK, served.status)
+	require.Equal(t, []string{"flaky-model", "flaky-model", "astra-model"}, served.called, "one retry of the routed model, then the other candidate")
+	require.Equal(t, "astra-msg", served.record.SelectedModel)
+	require.Equal(t, "true", fallbackOutcome(t, served.record)["retry_same_model"])
+}
+
 // A retry of the routed model that answers serves the request from the model
 // it was routed to: no fallback took the session, so it notes no anchor and
 // keeps off no vendor.
@@ -174,19 +196,25 @@ func TestARetryThatAnswersKeepsTheSessionOnItsModel(t *testing.T) {
 }
 
 // The response-phase chain retries the routed model's empty 500 once too: a
-// retry that answers serves the request, and one that fails falls back.
+// retry that answers serves the request, and one that fails falls back, also
+// when the policy allows one attempt per candidate.
 func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		maxAttempts int
 		retryStatus int
 		called      []string
 		served      string
 	}{
-		{"the retry answers", http.StatusOK, []string{"model-primary"}, "model-primary"},
-		{"the retry fails", http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
+		{"the retry answers", 0, http.StatusOK, []string{"model-primary"}, "model-primary"},
+		{"the retry fails", 0, http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
+		{"the retry fails with one attempt per candidate", 2, http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := fallback.DefaultEnabledPolicy()
+			if tc.maxAttempts > 0 {
+				policy.MaxAttempts = tc.maxAttempts
+			}
 			policy.RetryableStatusCodes = append(policy.RetryableStatusCodes, http.StatusInternalServerError)
 			router, _ := setupFallbackTestRouter(t, policy)
 			enabled := true

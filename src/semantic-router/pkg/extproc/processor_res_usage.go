@@ -127,6 +127,7 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	r.settleRequestSpend(ctx, &replayUsage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
 	r.observeRouterLearningUsageTelemetry(ctx, completionLatency, usage, replayUsage)
+	r.keepPromptWarm(ctx, usage)
 }
 
 func (r *OpenAIRouter) calibrateTokenEstimator(ctx *RequestContext, actualPromptTokens int) {
@@ -270,7 +271,9 @@ func (r *OpenAIRouter) recordResponseCost(
 ) routerreplay.UsageCost {
 	totalTokens := responseUsageTotal(usage)
 	replayUsage := r.buildReplayUsageCost(ctx, usage)
+	recordProviderCacheWriteMetrics(ctx.RequestModel, replayUsage)
 	ctx.reasoningTokens = usage.reasoningTokens
+	recordProviderCacheUsageMetrics(ctx, replayUsage)
 	eventFields := map[string]interface{}{
 		"request_id":            ctx.RequestID,
 		"model":                 ctx.RequestModel,

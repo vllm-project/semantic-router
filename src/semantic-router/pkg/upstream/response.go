@@ -33,6 +33,9 @@ type Response struct {
 	// Local is set when no attempt produced a response and the upstream
 	// layer answered itself with Envoy's local reply for the last failure.
 	Local *Error
+	// Refused marks a successful event stream its provider refused before
+	// any of its answer, as the request's Refusal read it.
+	Refused bool
 }
 
 // Attempt records one try of a call against one endpoint.

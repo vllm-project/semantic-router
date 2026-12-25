@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -24,6 +25,16 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	if ctx == nil {
 		return nil, "", nil, fmt.Errorf("request context is unavailable")
 	}
+	return r.encodeSyntheticResponse(ctx, syntheticTextResponse(ctx, text), streaming)
+}
+
+// encodeSyntheticResponse encodes an answer of the Router's own for the
+// client, buffered or streamed.
+func (r *OpenAIRouter) encodeSyntheticResponse(
+	ctx *RequestContext,
+	response *llmprotocol.Response,
+	streaming bool,
+) ([]byte, string, *llmprotocol.Response, error) {
 	// A synthetic response terminates at the Router and is never sent to the
 	// selected backend. Its wire contract therefore belongs exclusively to the
 	// client-facing ingress protocol; TargetFormat must not leak into it.
@@ -31,7 +42,6 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	if format == "" {
 		format = llmprotocol.OpenAIChatV1
 	}
-	response := syntheticTextResponse(ctx, text)
 	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, "", nil, err
@@ -119,6 +129,7 @@ func (r *OpenAIRouter) protocolEngineForReply(ctx *RequestContext, vendor llmpro
 		registry = protocolcodec.NewBuiltinRegistry()
 	}
 	policy := llmprotocol.DefaultPolicy()
+	policy.Limits.Tools = r.Config.EffectiveMaxToolsPerRequest()
 	policy.ResponseVendor = vendor
 	if request != nil && request.Sampling.MaxOutputTokens != nil && *request.Sampling.MaxOutputTokens > 0 {
 		policy.RequestOutputLimit = *request.Sampling.MaxOutputTokens
@@ -177,6 +188,10 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 			return nil, r.createErrorResponse(503, "retained response history is unavailable")
 		}
 		ctx.ResponseObjectState = state
+		// Snapshot the request echo with the rest of the ingress state: the
+		// envelope is replaced on later looper/retry paths, and a stored
+		// response must keep the settings the client sent at creation.
+		state.RequestEcho = append(json.RawMessage(nil), envelope.ResponseRender.RequestEcho...)
 	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
@@ -269,17 +284,17 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 		dispatchRequest.OutputFormat = llmprotocol.OutputFormat{}
 		dispatchRequest.Generation++
 	}
-	if policyErr := r.applyPromptCachePolicy(&dispatchRequest, ctx, format); policyErr != nil {
+	model := ctx.backendModelForCandidate(ctx.RequestModel)
+	if policyErr := r.applyPromptCachePolicy(&dispatchRequest, ctx, format, model); policyErr != nil {
 		return nil, policyErr
 	}
-	dispatchRequest, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(
-		ctx, dispatchRequest, ctx.backendModelForCandidate(ctx.RequestModel), format,
-	)
+	dispatchRequest, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, model, format)
 	if err != nil {
 		return nil, err
 	}
 	requestBackendStreamUsage(format, &dispatchRequest)
-	r.requestUnstoredOnCallerLogin(format, &dispatchRequest)
+	r.requestClientStore(ctx, format, &dispatchRequest)
+	r.applyAutomaticPromptCache(&dispatchRequest, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
@@ -456,6 +471,9 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 }
 
 func requestWirePath(format llmprotocol.WireFormat) string {
+	if format == llmprotocol.OpenAIImageEditsV1 {
+		return imagesEditsPath
+	}
 	registry, err := modelcatalog.BuiltIn()
 	if err != nil {
 		return "/v1/chat/completions"
@@ -475,6 +493,8 @@ func requestWireProtocol(format llmprotocol.WireFormat) string {
 		return "anthropic/messages@1"
 	case llmprotocol.OpenAIImagesV1:
 		return "openai/images@1"
+	case llmprotocol.OpenAIImageEditsV1:
+		return "openai/image-edits@1"
 	case llmprotocol.OpenAISpeechV1:
 		return "openai/audio-speech@1"
 	default:

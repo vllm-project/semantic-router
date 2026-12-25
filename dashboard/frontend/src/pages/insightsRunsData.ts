@@ -4,16 +4,23 @@ import { normalizeHarnessId } from './insightsHarness'
 import { useLivePolling, useReplayRead, useReplayWindow, useWindowQuery } from './insightsListData'
 import type { InsightsUnavailableReason } from './insightsPageApi'
 import { fetchAbortableInsightsJSON } from './insightsPageRequestSupport'
-import { requestRangeSince, type RequestRange } from './insightsRequestsData'
+import type { RequestRange } from './insightsRequestsData'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
 import { DEFAULT_SESSION_WINDOW, readSessionWindow } from './sessionWindows'
 
 const RUNS = '/api/router/api/v1/observability/replays/runs'
 /** Runs the harness and status filters read: the latest active under the range and search. */
 export const RUN_WINDOW_SIZE = 300
-/** Each read summarizes every run in the range, so a live list reads again once a minute. */
+/** The Router refreshes a window's runs in the background, so a live list reads again once a minute. */
 const RUNS_INTERVAL_MS = 60_000
-const MINUTE = 60_000
+/** The window "all" reads: as far back as the Router's runs list reaches, so every retained run. */
+const RUNS_ALL_WINDOW = '3650d'
+/**
+ * The window a session lookup reads, the longest the session views offer: a
+ * lookup with none would read the Router's default last day and miss older
+ * sessions.
+ */
+export const SESSION_LOOKUP_WINDOW = '30d'
 
 /** The value a harness filter matches for a run: its harness, or "api" for none. */
 export const API_RUN_FILTER = 'api'
@@ -82,18 +89,25 @@ export function matchesRunFilters(run: RunSummary, filters: RunFilters): boolean
   )
 }
 
+/**
+ * The window the runs API reads for a range, back from each of its scans: the
+ * Router keeps one scan per window and refreshes it in the background, so the
+ * query stays the same as time moves on.
+ */
+export function runsWindow(range: RequestRange): string {
+  return range === 'all' ? RUNS_ALL_WINDOW : range
+}
+
 /** Filter runs by the calls that match the search, session, model and time range. */
 export function runsQuery(
   filters: Pick<RunFilters, 'search' | 'range' | 'session' | 'model'>,
-  minute: number,
 ): string {
   const query = new URLSearchParams()
   const search = filters.search.trim()
   if (search) query.set('search', search)
   if (filters.session) query.set('session_id', filters.session)
   if (filters.model) query.set('model', filters.model)
-  const since = requestRangeSince(filters.range, minute)
-  if (since) query.set('since', since)
+  query.set('since', runsWindow(filters.range))
   return query.toString()
 }
 
@@ -116,6 +130,8 @@ export interface RunsData {
   stale: boolean
   error: string | null
   unavailable?: InsightsUnavailableReason
+  /** When the Router's scan behind the server page finished. */
+  refreshedAt?: string
   refresh: () => void
 }
 
@@ -145,9 +161,8 @@ export function useRunsData({
   /** Reads nothing yet, as while a session filter is matched with its full id. */
   paused?: boolean
 }): RunsData {
-  const [minute, setMinute] = useState(() => Math.floor(Date.now() / MINUTE))
-  const query = runsQuery(filters, minute)
-  const scope = `${runsQuery({ ...filters, range: 'all' }, minute)}|${filters.range}`
+  const query = runsQuery(filters)
+  const scope = `${runsQuery({ ...filters, range: 'all' })}|${filters.range}`
   const clientMode = hasRunClientFilters(filters)
 
   const listRead = useReplayRead<RunListResponse>(
@@ -176,11 +191,6 @@ export function useRunsData({
   )
 
   useLivePolling(live && !held, RUNS_INTERVAL_MS, () => {
-    const current = Math.floor(Date.now() / MINUTE)
-    if (filters.range !== 'all' && current !== minute) {
-      setMinute(current)
-      return
-    }
     if (clientMode) windowRead.reload()
     else listRead.reload()
   })
@@ -188,15 +198,9 @@ export function useRunsData({
   const { reload: reloadList } = listRead
   const { reload: reloadWindow } = windowRead
   const refresh = useCallback(() => {
-    const current = Math.floor(Date.now() / MINUTE)
-    if (filters.range !== 'all' && current !== minute) {
-      releaseWindow(true)
-      setMinute(current)
-      return
-    }
     reloadList()
     if (!releaseWindow()) reloadWindow()
-  }, [filters.range, minute, releaseWindow, reloadList, reloadWindow])
+  }, [releaseWindow, reloadList, reloadWindow])
 
   const filtered = useMemo(
     () => (clientMode ? windowRead.rows.filter((run) => matchesRunFilters(run, filters)) : []),
@@ -217,6 +221,7 @@ export function useRunsData({
     stale: clientMode ? false : listRead.stale && list !== null,
     error: clientMode ? windowRead.error : listRead.error,
     unavailable: clientMode ? windowRead.unavailable : listRead.unavailable,
+    refreshedAt: clientMode ? windowRead.refreshedAt : list?.refreshed_at,
     refresh,
   }
 }
@@ -230,7 +235,12 @@ export function useSessionRun(sessionId: string | undefined): RunSummary | undef
   useEffect(() => {
     if (!sessionId) return undefined
     const abort = new AbortController()
-    const query = new URLSearchParams({ session_id: sessionId, limit: '1', offset: '0' })
+    const query = new URLSearchParams({
+      session_id: sessionId,
+      since: SESSION_LOOKUP_WINDOW,
+      limit: '1',
+      offset: '0',
+    })
     fetchAbortableInsightsJSON<RunListResponse>(
       `${RUNS}?${query.toString()}`,
       'agent run',

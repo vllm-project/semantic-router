@@ -1,3 +1,8 @@
+---
+title: API and Observability
+description: Router-wide settings that expose the Router's APIs, metrics, traces, Router Replay and spend budgets.
+---
+
 # API and Observability
 
 ## Overview
@@ -228,8 +233,7 @@ call of its run and each hop's record its own. A refused request is a `failed`
 record with `terminal_reason: budget_exceeded`, under the model the client
 asked for. See [Router API errors](../../api/router.md#routing-errors).
 
-What the harnesses do with a refusal, measured with Claude Code 2.1.325,
-Codex 0.166.0 and Pi 1.5.2:
+What the harnesses do with a refusal:
 
 | Refusal | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
@@ -325,6 +329,8 @@ Common Prometheus metric families:
 | Backend dispatch and error events | `llm_model_requests_total`, `llm_request_errors_total` (not a completed-client-request denominator) |
 | Latency | `llm_model_completion_latency_seconds`, `llm_model_first_response_observation_seconds`, `llm_model_response_duration_per_output_token_seconds`, `llm_model_routing_latency_seconds` |
 | Tokens and cost | `llm_model_tokens_total`, `llm_model_prompt_tokens_total`, `llm_model_completion_tokens_total`, `llm_model_cost_total` |
+| Provider prompt-cache writes | `llm_provider_cache_write_tokens_total`, `llm_provider_cache_write_cost_total` |
+| Prompts kept cached while tools run | `llm_prompt_cache_warm_reads_total` |
 | Routing | `llm_model_routing_modifications_total`, `llm_routing_reason_codes_total` |
 | Selection | `llm_model_selection_total`, `llm_model_selection_duration_seconds`, `llm_model_inflight_requests` |
 | Looper | `llm_looper_attempts_total`, `llm_looper_attempt_duration_seconds`, `llm_looper_attempt_first_byte_seconds`, `llm_looper_attempt_tokens_total`, `llm_looper_attempt_cost_total`, `llm_looper_execution_duration_seconds` |
@@ -343,6 +349,20 @@ Common Prometheus metric families:
 | Streamed request body | `llm_streamed_body_arrival_seconds`, `llm_streamed_body_bytes`, `llm_streamed_body_chunks` (by `recipe`; STREAMED and FULL_DUPLEX_STREAMED modes only) |
 | Projections | `llm_projection_score` (by configured recipe and projection name) |
 | Trace export | `llm_trace_export_spans_total` (by exporter batch result) |
+
+Provider prompt-cache counters split writes by `model` and `retention`
+(`5m` or `1h`). The cost counter also has a `currency` label. This query compares hourly
+write costs within each currency.
+
+```promql
+sum by (model, retention, currency) (increase(llm_provider_cache_write_cost_total[1h]))
+```
+
+Each request contributes its known tiers once, using the same breakdown as
+[Replay](../../api/router#provider-prompt-cache-breakdown). An unpriced tier
+contributes tokens only. Aggregate-only writes and Router response-cache hits
+contribute no tier samples. A streaming Looper request also omits tier samples
+because the final call only describes part of the request.
 
 Router Memory counters use bounded labels only. See the [Router Memory Prometheus label release note](../../release-notes/router-memory-prometheus-labels).
 

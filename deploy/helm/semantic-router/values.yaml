@@ -4,12 +4,21 @@
 
 # Global settings
 global:
-  # -- Namespace for all resources (if not specified, uses Release.Namespace)
+  # -- Namespace for Router and Dashboard resources (defaults to the release namespace).
+  # Bundled observability Services default to the release namespace; the datasource ConfigMap uses Grafana's namespace.
   namespace: ""
   # -- Optional registry prefix applied to all images (e.g., mirror in China such as registry.cn-hangzhou.aliyuncs.com)
   imageRegistry: ""
 # -- Number of replicas for the deployment
 replicaCount: 1
+
+# -- Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a
+# ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing
+# claim detected with persistence.accessMode auto and not also ReadWriteMany) on a single
+# replica (autoscaling off, or maxReplicas 1), uses Recreate, and anything else Kubernetes'
+# default rolling update. A Recreate strategy given here without rollingUpdate also clears
+# server-defaulted rolling parameters.
+strategy: {}
 # How client traffic reaches the Router
 gateway:
   # -- `standalone`: the Router serves the OpenAI-compatible API on
@@ -716,6 +725,10 @@ dependencies:
         name: "semantic_cache_idx"
         prefix: "doc:"
         vectorFieldName: "embedding"
+        # -- Embedding width of the bundled Redis cache index. 0 takes the
+        # semantic embedding model's own width; exact-only caching has no
+        # embedding provider, so 0 renders 384 there.
+        dimension: 0
         metricType: "COSINE"
         indexType: "HNSW"
         params:
@@ -742,6 +755,10 @@ dependencies:
         name: "semantic_cache"
         description: "Semantic cache for LLM request-response pairs"
         vectorFieldName: "embedding"
+        # -- Embedding width of the bundled Milvus cache collection. 0 takes
+        # the semantic embedding model's own width; exact-only caching has no
+        # embedding provider, so 0 renders 384 there.
+        dimension: 0
         metricType: "IP"
         index:
           type: "HNSW"
@@ -780,9 +797,8 @@ dependencies:
     prometheus:
       enabled: false
     grafana:
+      # -- Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`.
       enabled: false
-      adminUser: "admin"
-      adminPassword: "admin"
 semantic-cache-redis:
   architecture: standalone
   auth:

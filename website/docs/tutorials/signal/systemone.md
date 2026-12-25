@@ -1,3 +1,8 @@
+---
+title: System One Signal
+description: systemone asks the decision model a typed question you write, and turns the answer into a routing fact.
+---
+
 # System One Signal
 
 ## Overview
@@ -323,7 +328,8 @@ Now write the tests.
   `span` question, whose spans are places in the text it reads.
 - A state of the current turn alone, such as a session's first instruction, is
   that turn's text, without a label, as without `render`.
-- `max_state_bytes` caps each section, and a long state is bounded section by
+- `max_state_bytes` caps each section, the current instruction to its head and
+  tail and an earlier one to its tail, and a long state is bounded section by
   section, so a long earlier turn never pushes the current instruction out.
 
 [`user_feedbacks`](application/user-feedback) and

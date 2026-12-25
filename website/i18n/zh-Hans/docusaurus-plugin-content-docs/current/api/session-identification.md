@@ -1,4 +1,6 @@
 ---
+title: 会话标识
+description: Router 如何从请求头识别会话、对话和 agent，以及会话保护需要哪种身份。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
@@ -49,6 +51,23 @@ x-conversation-id: conversation-3
 当身份可用时，Replay 记录保护所读取的会话和对话，无论来自配置的请求头还是上述默认值。当保护无法为调用生成键时，Replay 仍会把它记在 harness 指明的会话下：配置的 session 请求头、固定的会话，或 Codex 的 `session-id`。延续存储状态的 Codex Responses 调用（在 `scope: conversation` 下且不带 `x-conversation-id`），或者在 Codex 不发送的 `identity.headers.session` 下的调用，都会以这种方式记在其 `session-id` 下，因此一次运行是一个会话，而不是每次调用一个会话。OpenCode 子代理的调用记在派生它的会话下。Replay 还会根据上述 harness 默认值记录每次调用的 agent（无论保护读取的是哪个 agent 请求头），以及派生它的 agent，即 Codex 的 `x-codex-parent-thread-id`：参见 [Agent 运行](../tutorials/plugin/router-replay)。记录对话 ID 不会改变保护范围，也不会在 session 范围下重置模型归属。
 
 Responses API 将对话与响应链路分开。Router 不保存 Conversations 对象，会以 `unsupported_conversation` 拒绝指定 `conversation` 的请求，参见 [Responses 状态](../installation/protocol-compatibility#responses-state-custom-tools-and-verbosity)。`previous_response_id` 读取保留历史并提供内部链路跟踪键，不会加入或创建对话。没有它时，Router 生成内部跟踪身份。这些遥测身份不能替代路由学习保护所要求的 session 请求头；在 `scope: conversation` 下，保护按链路的根为其对话命名，如上所述。
+
+## 按 Responses 线程选择模型 {#model-selection-by-responses-thread}
+
+对于无状态 `/v1/responses` 请求，显式设置 `identity.headers.agent` 后，选择器会按线程读取上次使用的模型和空闲时间。假设 Codex 主线程使用模型 A，子线程使用模型 B，主线程恢复时读到的上一模型仍是 A。Replay 将这两个线程归入同一次运行。
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          headers: {session: session-id, agent: thread-id}
+```
+
+即使关闭路由学习或保护，这项配置仍然生效。无需修改 `session_id_headers`。示例中的配置会替换所有客户端的默认 session 和 agent 请求头。要保留默认的会话识别规则，可以省略 `session`。显式设置 `session: x-session-id` 时，Router 无法通过 Codex 的 `session-id` 识别线程所属的会话。
+
+请求需要携带完整对话（设置 `store: false` 或省略 `store`，且不带 `previous_response_id`）。如果无法识别会话，或未从显式配置的 agent 请求头中读到值，选择器会沿用原有的会话历史。新线程仍可通过共享的 `prompt_cache_key` 获得缓存亲和度。
 
 ## Chat 与 Messages API 优先级 {#chat-and-messages-api-priority}
 

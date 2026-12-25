@@ -29,7 +29,13 @@ import (
 // rewritten, which keeps the conversation's cached prefix. A message that also
 // sets per-message effort keeps an empty system turn, so that control is still
 // reported as dropped by the encoder.
+//
+// A Messages backend keeps its instructions in place, except where Anthropic
+// refuses one (projectMisplacedSystemMessages).
 func ProjectSystemMessages(request Request, target WireFormat) (Request, Diagnostics) {
+	if target == AnthropicMessagesV1 {
+		return projectMisplacedSystemMessages(request)
+	}
 	if target != OpenAIChatV1 && target != OpenAIResponsesV1 {
 		return request, nil
 	}

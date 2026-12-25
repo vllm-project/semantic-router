@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -54,6 +55,10 @@ type providerDispatch struct {
 	// request carries; the mode is empty where the Router wrote none.
 	reasoningMode   string
 	reasoningEffort string
+	// backendPooled marks a model with several backends, among which Envoy
+	// picks the one that answers; backendName is only the one that shapes
+	// the request.
+	backendPooled bool
 }
 
 // prepareProviderDispatch is the only point where a neutral request becomes a
@@ -125,6 +130,7 @@ func bindProviderRequest(ctx *RequestContext, dispatch *providerDispatch, reques
 	if !ctx.LooperRequest {
 		ctx.primaryBackendName = dispatch.backendName
 	}
+	ctx.replayUpstream = dispatchUpstream(dispatch)
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	attachSemanticRequest(ctx, request)
 	ctx.RequestModel, ctx.VSRSelectedModel = dispatch.logicalModel, dispatch.logicalModel
@@ -159,6 +165,9 @@ func (r *OpenAIRouter) rejectDispatchCapabilityMismatch(
 		return err
 	}
 	err = r.providerCapabilityMismatch(backendModel, dispatch.targetFormat, llmprotocol.RequiredCapabilities(projected))
+	if err == nil {
+		err = r.modelToolLimitMismatch(backendModel, len(projected.Tools))
+	}
 	if err == nil {
 		// Runs after request plugins, so a request_params cap on n still applies.
 		err = protocolcodec.RequireStreamableCandidates(dispatch.targetFormat, projected)
@@ -237,7 +246,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		return nil, fmt.Errorf("resolve backend for model %q: %w", backendModel, err)
 	}
 	if !found {
-		return nil, fmt.Errorf("model %q has no configured backend", backendModel)
+		return nil, &modelNotReadyError{model: backendModel}
 	}
 	profile, err := r.Config.GetProviderProfileForEndpoint(backendName)
 	if err != nil {
@@ -253,6 +262,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		backendAddress: backendAddress, backendName: backendName,
 		profile: profile, targetFormat: targetFormat,
 		decisionName: decisionName, useReasoning: useReasoning,
+		backendPooled: len(r.Config.GetEndpointsForModel(backendModel)) > 1,
 	}, nil
 }
 
@@ -356,6 +366,8 @@ func wireFormatForModel(apiFormat string) (llmprotocol.WireFormat, error) {
 		return llmprotocol.OpenAIResponsesV1, nil
 	case config.APIFormatImages, "openai.images", string(llmprotocol.OpenAIImagesV1):
 		return llmprotocol.OpenAIImagesV1, nil
+	case config.APIFormatImageEdits, "openai.image_edits", string(llmprotocol.OpenAIImageEditsV1):
+		return llmprotocol.OpenAIImageEditsV1, nil
 	case config.APIFormatSpeech, "openai.speech", string(llmprotocol.OpenAISpeechV1):
 		return llmprotocol.OpenAISpeechV1, nil
 	default:
@@ -388,6 +400,11 @@ func (r *OpenAIRouter) buildProviderDispatchResponse(
 	}
 	appendRoutingHeaders(&state.setHeaders, dispatch.effectiveBackendModel())
 	setProviderRequestPath(&state.setHeaders, dispatch.profile, dispatch.targetFormat)
+	if dispatch.targetFormat == llmprotocol.OpenAIImageEditsV1 {
+		state.setHeaders = append(state.setHeaders, overwriteRequestHeader(
+			"content-type", "multipart/form-data; boundary="+protocolcodec.ImageEditsMultipartBoundary,
+		))
+	}
 	r.applyDecisionHeaderMutations(state, ctx)
 	// Removals apply before every set, so an operator deletion wins only once
 	// the negotiated value yields to it.
@@ -438,10 +455,13 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	observations := ctx.projectionObservations
 	ctx.projectionObservations = nil
 	if err == nil || isDispatchBudgetError(err) || prepared != nil {
-		captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
+		r.captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
 	}
 	if err != nil {
 		if isDispatchBudgetError(err) || errors.Is(err, selection.ErrNoEligibleCandidates) && admission.ExcludedCandidates > 0 {
+			if isFinalContextOverflow(err) {
+				ctx.releaseModelQuota()
+			}
 			return r.respondSelectionRejected(ctx, firstNonEmpty(dispatch.entrypoint, primary), err), nil
 		}
 		return nil, err
@@ -496,6 +516,10 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
 	}
+	if thread := ctx.responseThread; thread != nil {
+		// Default routes can dispatch a model without a selector decision.
+		thread.dispatch(ctx.ResponseObjectState.GeneratedResponseID, dispatch.effectiveBackendModel(), time.Now())
+	}
 	if ctx.FallbackRequest != nil {
 		if orch := r.fallbackOrchestratorForContext(ctx); orch != nil {
 			ensureFallbackRecord(orch, ctx, dispatch.logicalModel)
@@ -507,6 +531,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 		}
 	}
 	bindPreparedDispatchArtifact(common, ctx, prepared)
+	r.noteSentPrompt(ctx, dispatch, prepared.body)
 	logging.ComponentDebugEvent("extproc", "provider_dispatch_encoded", map[string]interface{}{
 		"request_id":  ctx.RequestID,
 		"model":       dispatch.logicalModel,
