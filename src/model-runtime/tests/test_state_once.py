@@ -245,6 +245,35 @@ def test_random_states_split_cleanly(packages):
         assert split[0].ids + split[1].ids == joined, repr(state)
 
 
+def test_long_prompts_are_tokenized_in_exact_parallel_chunks(packages):
+    backend, _ = prompt.load_tokenizer(packages["causal"])
+    encoder = prompt.PromptEncoder(backend)
+    pieces = (
+        "alpha beta gamma, delta's 123.45!\n",
+        "naïve café 漢字 🙂\n",
+        "  spaced\ttext  \r\n",
+    )
+    state = "".join(pieces * 2000)
+    head = prompt.state_block(state, 0, 0, "")
+    block = prompt.question_block("Q?", ["A", "B"], ["A", "B"])
+    chunks = prompt._parallel_chunks("".join(head))
+    assert len(chunks) > 1
+    assert "".join(chunks) == "".join(head)
+    assert prompt._parallel_chunks("x" * 20000) == ["x" * 20000]
+    limit = 1_000_000
+    reads = encoder.read_batch([head, block], limit)
+    assert reads[0] is not None and reads[1] is not None
+    whole = encoder.encode_batch([head])[0]
+    assert reads[0].ids == whole.ids
+    assert reads[0].offsets == whole.offsets
+    joined = encoder.encode_batch([head + block])[0]
+    assert reads[0].ids + reads[1].ids == joined.ids
+    assert prompt.state_tokens(reads[0].offsets, head) == reference_split(
+        "".join(head + block), state, joined.offsets
+    )
+    assert encoder.read_batch([head], 10)[0] is None
+
+
 def test_the_block_mask_follows_its_definition():
     attention_mask = torch.tensor([[0, 0, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 1]])
     states = [2, 4]
