@@ -58,9 +58,10 @@ This model has no calibrated thresholds: a built-in question without a
 Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
+- NVIDIA Blackwell (sm_100) (`cuda:sm_100`)
 - AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
 
-On a CPU or an NVIDIA GPU no reference is recorded, so the model serves
+On a CPU no reference is recorded, so the model serves
 there with its self-check reported as `unverified`.
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
@@ -146,4 +147,5 @@ Then set `endpoint: http://<host>:8100` and
 - [rocm-mobius-1-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-parity.md) record
 - [rocm-mobius-1-throughput](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-throughput.md) record
 - [rocm-mobius-1-many-questions](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-many-questions.md) record
+- [cuda-b200-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-b200-parity.md) record
 - [MOBIUS](model-runtime/supported-models/mobius/overview.md): the family's sizes and how they differ
