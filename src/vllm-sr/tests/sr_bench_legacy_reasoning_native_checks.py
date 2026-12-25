@@ -243,6 +243,19 @@ def bundle(tmp_path_factory) -> Path:
     return source_bundle(directory=tmp_path_factory.mktemp("native-sources"))
 
 
+def test_runtime_accepts_symlink_to_pinned_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = harness_paths(ENVIRONMENT)
+    alias = tmp_path / "pinned-checkout"
+    alias.symlink_to(root, target_is_directory=True)
+    monkeypatch.setenv("SR_BENCH_LEGACY_REASONING_ROOT", str(alias))
+    assert (
+        inspect_runtime()["requirements_sha256"]
+        == hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
+    )
+
+
 @pytest.fixture(scope="module")
 def catalog_cases(bundle: Path) -> dict[str, dict[str, Any]]:
     return {

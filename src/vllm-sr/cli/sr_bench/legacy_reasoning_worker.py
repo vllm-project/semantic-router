@@ -41,7 +41,7 @@ def inspect_runtime(source_root: Path) -> dict[str, Any]:
         raise ValueError("The legacy reasoning environment requires Python 3.12")
     if (
         Path(reasoning.__file__).resolve()
-        != source_root / "bench/reasoning/__init__.py"
+        != source_root.resolve() / "bench/reasoning/__init__.py"
     ):
         raise ValueError("Native reasoning imports must come from the pinned checkout")
     for line in REQUIREMENTS.read_text().splitlines():
