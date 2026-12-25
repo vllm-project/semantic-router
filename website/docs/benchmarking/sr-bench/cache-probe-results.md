@@ -5,7 +5,7 @@ description: Interpret repeated-prefix cache observations, check validation thre
 
 # Cache probe results
 
-The [repeated-prefix cache diagnostic](./tasks-and-targets.md#repeated-prefix-cache-diagnostic)
+The [repeated-prefix cache diagnostic](./tasks-and-targets#repeated-prefix-cache-diagnostic)
 records what the provider reports about prompt-cache use. A completed probe
 means the repeats finished, not that the cache thresholds passed.
 
