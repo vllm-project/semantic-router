@@ -55,6 +55,7 @@ def _write_replay(path, n=1500, explore=0.4, seed=0):
                             "verdict": "completed",
                             "metadata": {
                                 "estimated_cost": f"{PRICE[MODELS[j]]:g}",
+                                "cost_currency": "USD",
                             },
                         }
                     )
@@ -70,6 +71,7 @@ def _write_replay(path, n=1500, explore=0.4, seed=0):
                 "decision": "default",
                 "selected_model": MODELS[served],
                 "actual_cost": PRICE[MODELS[served]],
+                "currency": "USD",
                 "signals": {"domain": [dom]},
                 "outcomes": outs,
             }
@@ -278,6 +280,7 @@ def test_archive_keeps_records_the_router_store_rolled_out(tmp_path):
         {
             "id": "a",
             "selected_model": "m",
+            "currency": "USD",
             "signals": {"domain": ["x"]},
             "junk": "y" * 100,
         }
@@ -289,6 +292,7 @@ def test_archive_keeps_records_the_router_store_rolled_out(tmp_path):
     again = ReplayArchive(lambda: [], tmp_path / "arc.jsonl")  # survives restart
     assert [r["id"] for r in again.records()] == ["a", "b"]
     assert "junk" not in again.records()[0]
+    assert again.records()[0]["currency"] == "USD"
 
 
 def test_policy_roundtrip_and_clip(tmp_path):

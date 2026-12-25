@@ -10,7 +10,13 @@ An outcome on the answering model labels the served item (good_fit and
 overprovisioned mean it was right, underpowered and failed that it was not).
 A verdict on another model becomes a counterfactual item with its own
 ``estimated_cost``, or with the cost of that model's completed
-``shadow_dispatch`` outcome.
+``shadow_dispatch`` outcome, when the cost is in the record's currency.
+
+Without a shadow cost budget (the live loop's ``explore_max_cost``), the
+Router records a shadow cost at the full prompt rate while the served
+``actual_cost`` includes the cached-read discount. Comparing the two costs is
+therefore approximate until the Router accounts for cached reads on shadow
+runs.
 """
 
 from __future__ import annotations
@@ -36,11 +42,18 @@ def _decision(rec: dict[str, Any]) -> str:
     return str(route.get("decision") or rec.get("decision") or "")
 
 
+def _matching_currency(record_currency: Any, cost_currency: Any) -> bool:
+    record_code = str(record_currency or "").strip().upper()
+    cost_code = str(cost_currency or "").strip().upper()
+    return not record_code or not cost_code or record_code == cost_code
+
+
 def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
     served = str(rec.get("selected_model") or "")
     if not served:
         return []
     cid, dom, dec = str(rec.get("id")), _domain(rec), _decision(rec)
+    record_currency = rec.get("currency")
     shadow_costs: dict[str, Any] = {}
     for o in rec.get("outcomes") or []:
         if (
@@ -50,8 +63,13 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
             and o.get("verdict") == "completed"
         ):
             model = str(o.get("target_ref") or "")
-            cost = (o.get("metadata") or {}).get("estimated_cost")
-            if model and cost is not None:
+            meta = o.get("metadata") or {}
+            cost = meta.get("estimated_cost")
+            if (
+                model
+                and cost is not None
+                and _matching_currency(record_currency, meta.get("cost_currency"))
+            ):
                 shadow_costs[model] = cost
     items: list[dict[str, Any]] = []
     for o in rec.get("outcomes") or []:
@@ -64,7 +82,9 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
         is_served = model == served
         cost = rec.get("actual_cost") if is_served else None
         if cost is None:
-            cost = (o.get("metadata") or {}).get("estimated_cost")
+            meta = o.get("metadata") or {}
+            if _matching_currency(record_currency, meta.get("cost_currency")):
+                cost = meta.get("estimated_cost")
         if cost is None and not is_served:
             cost = shadow_costs.get(model)
         if cost is None:
