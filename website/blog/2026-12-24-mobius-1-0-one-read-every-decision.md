@@ -146,22 +146,6 @@ Nine question types, each in one picture. Click a picture to open it larger.
   ]}
 />
 
-### The Fugue Attention algorithm
-
-```text
-for each request (one input, N questions):
-  tokenize the input once, and each question alone
-  encode the input in one forward; keep its keys and values
-  for each forward, within the token budget:
-    pack the next question blocks, each branching from the kept input
-    list the tiles: up to 128 queries, the input's key run, their own
-    for each layer, in one launch:
-      each tile reads the input's keys in place, 32 at a time, then its own
-  read each question at its readout position
-```
-
-Each question block reads the input and itself, never another block. Planning a 1,024-question ask took 8.9 s on the CPU before the input was tokenized once; it now takes 0.03 s (one AMD Instinct MI300X, BF16).
-
 ## See it in action
 
 A taste of what one read can answer, in seven scenes. Try your own in the [Space](https://huggingface.co/spaces/vllm-sr/mobius-1) or with the [free API](https://app.vllm-sr.ai).
