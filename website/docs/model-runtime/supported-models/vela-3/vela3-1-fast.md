@@ -54,6 +54,7 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
+- NVIDIA Blackwell Ultra (sm_103) (`cuda:sm_103`)
 - NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
 
@@ -125,4 +126,5 @@ Then set `endpoint: http://<host>:8100` and
 - [Model card](https://huggingface.co/vllm-sr/vela3.1-fast) on Hugging Face
 - [cuda-vela3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-parity.md) record
 - [rocm-vela3-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-vela3-golden-answers.md) record
+- [cuda-b300-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-b300-parity.md) record
 - [Vela 3.1](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ
