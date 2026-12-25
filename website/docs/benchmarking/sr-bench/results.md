@@ -247,11 +247,12 @@ The `session_observation` report keeps planned, attempted, completed, failed and
 undispatched turn counts separate. The HTTP success rate uses every frozen turn
 as its denominator, so a partial run is a lower bound. A length-truncated HTTP
 success still counts as a failed turn, not an undispatched turn. Latency uses
-successful responses; p95 is assessable only for a complete session run. Selected-model
-continuity and tool-loop switch violations use only transitions with known
-models. Missing model, usage and cache evidence remains unknown. Each turn's
-cache qualification is checked against the saved call's final usage without
-changing the original provider receipt.
+successful responses; p95 is assessable only for a complete session run. The
+Dashboard labels numeric p95 values from incomplete runs as partial samples,
+both overall and by phase. Selected-model continuity and tool-loop switch
+violations use only transitions with known models. Missing model, usage and
+cache evidence remains unknown. Each turn's cache qualification is checked
+against the saved call's final usage without changing the original provider receipt.
 
 For mixed targets, the Dashboard shows scored and observed case counts separately
 alongside their combined count over planned cases. Session details come from the
@@ -326,6 +327,16 @@ vllm-sr benchmark dataset prepare --benchmark router-flow-mrcr --local \
   --source-path /path/to/mrcr.jsonl --revision SOURCE_REVISION --profile smoke
 ```
 
+Use the prepared dataset's `path`, `sha256`, `profile` and `seed` in the
+[run manifest](./plan-and-run.md#write-a-manifest). Before running
+`vllm-sr benchmark plan`, add this required top-level option to that manifest:
+
+```yaml
+benchmark_options:
+  router-flow-mrcr:
+    protocol: evalscope-mrcr-sequence-ratio-v1
+```
+
 The smoke profile scans at most the first five source rows before filtering to
 two needles and context sizes greater than 65,536 and at most 262,144 tokens.
 The quick profile matches the formal eight-needle selection capped at 131,072
@@ -345,8 +356,10 @@ extractors.
 
 Reports expose `mrcr.overall` and nonempty `mrcr.by_token_bin` cohorts. Scores
 are available only when every planned case in that cohort is graded; failures,
-cancellation and pending cases stay missing rather than zero. MRCR has no
-binary accuracy and is excluded from fixed published weights. Mixed runs keep
+cancellation and pending cases stay missing rather than zero. A case marked
+`sent_unknown` after a service restart counts as `unknown` in its token bin and
+overall; it contributes no grade. MRCR has no binary accuracy and is excluded
+from fixed published weights. Mixed runs keep
 per-benchmark results but have no combined quality score. Binary-only compare,
 replay, regrade and training export reject MRCR runs.
 The Dashboard marks binary accuracy as not applicable; the sequence-ratio

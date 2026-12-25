@@ -693,6 +693,7 @@ def mrcr_sequence_report(
             "cancelled": sum(
                 row["status"] in {"cancelled", "interrupted"} for row in group_rows
             ),
+            "unknown": sum(row["status"] == "sent_unknown" for row in group_rows),
             "pending": len(group_ids)
             - len(group_rows)
             + sum(row["status"] in {"queued", "running"} for row in group_rows),

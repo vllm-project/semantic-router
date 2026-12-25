@@ -21,7 +21,7 @@ const observation: TargetMetrics = {
   sr_bench_score: null,
 }
 
-const sessionObservation: TargetMetrics = {
+const sessionObservation = {
   ...observation,
   result_kind: 'session-observation-v1',
   session_observation: {
@@ -83,7 +83,7 @@ const sessionObservation: TargetMetrics = {
       },
     },
   },
-}
+} satisfies TargetMetrics
 
 function renderMetrics(
   metrics: TargetMetrics,
@@ -134,11 +134,38 @@ function renderMetrics(
 }
 
 describe('non-binary quality presentation', () => {
+  it.each([false, true])(
+    'qualifies session and phase latency when p95_assessable is %s',
+    (assessable) => {
+      const session = sessionObservation.session_observation
+      const phase = session.phase_metrics.user_turn
+      const html = renderMetrics(
+        {
+          ...sessionObservation,
+          session_observation: {
+            ...session,
+            execution_complete: assessable,
+            latency_ms: { ...session.latency_ms, p95_assessable: assessable },
+            phase_metrics: {
+              user_turn: { ...phase, latency_ms: { p50: 0, p95: 0 } },
+              tool_loop: { ...phase, latency_ms: { p50: null, p95: null } },
+            },
+          },
+        },
+        assessable ? 'completed' : 'interrupted',
+      )
+      const label = assessable ? '' : ' (partial sample)'
+      expect(html).toContain(`<td>12 / 14 ms${label}</td>`)
+      expect(html).toContain(`<td>0 / 0 ms${label}</td>`)
+      expect(html).toContain('<td>— / — ms</td>')
+    },
+  )
+
   it('shows missing cache evidence separately from the unknown counter', () => {
     const html = renderMetrics({
       ...sessionObservation,
       session_observation: {
-        ...sessionObservation.session_observation!,
+        ...sessionObservation.session_observation,
         cache_evidence_qualification_counts: { missing: 36 },
         cache_evidence_unknown_turns: 0,
       },

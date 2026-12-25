@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,9 +18,9 @@ import yaml
 from cli.sr_bench import mrcr
 from cli.sr_bench.adapters import get_adapter
 from cli.sr_bench.canonical import canonical
-from cli.sr_bench.contracts import BENCHMARK_WEIGHTS
+from cli.sr_bench.contracts import BENCHMARK_WEIGHTS, plan
 from cli.sr_bench.grading import require_binary_results, validate_result
-from cli.sr_bench.report import metric
+from cli.sr_bench.report import make_report, metric
 from cli.sr_bench.service import Server
 from cli.sr_bench.store import Store
 
@@ -600,6 +601,57 @@ def test_cli_plan_run_report_preserves_native_mrcr_measurements(
     assert report["summary"]["targets"][0]["accuracy"] is None
     assert report["summary"]["targets"][0]["sr_bench_score"] is None
     assert len(provider.requests) == 3
+
+
+def test_restart_counts_unknown_mrcr_outcomes_in_their_token_bin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: Provider
+) -> None:
+    records = [
+        _records()[0],
+        _record(
+            source_id="long",
+            prompt=[{"role": "user", "content": "x" * 9000}],
+            answer="prefix answer",
+            n_needles=8,
+        ),
+    ]
+    dataset = _dataset(root=tmp_path, monkeypatch=monkeypatch, records=records)
+    frozen = plan(_manifest(dataset, provider))
+    graded, dispatched = frozen["cases"]
+    store = Store(tmp_path / "journal")
+    with closing(store.db):
+        run, _ = store.create(frozen)
+        run_id = run["id"]
+        store.status(run_id, "running")
+        benchmark = {"benchmark": mrcr.BENCHMARK_ID}
+        outcome = mrcr.grade(case=graded, prediction="wrong")
+        store.result(
+            run_id, graded["id"], "subject", "completed", {**benchmark, **outcome}
+        )
+        store.result(run_id, dispatched["id"], "subject", "running", benchmark)
+        store.start_call(run_id, dispatched["id"], "subject", "subject", {})
+
+    reopened = Store(tmp_path / "journal")
+    with closing(reopened.db):
+        reopened.recover()
+        report = make_report(reopened, run_id)
+        assert report["status"] == "interrupted"
+        assert reopened.calls(run_id)[0]["status"] == "sent_unknown"
+        assert {r["status"] for r in reopened.results(run_id)} == {
+            "completed",
+            "sent_unknown",
+        }
+        summary = report["benchmarks"][0]["mrcr"]
+        known, unknown = summary["by_token_bin"]
+        assert known["complete"] and known["score"] == 0.0 and known["unknown"] == 0
+        for cohort, planned, graded_count in [
+            (summary["overall"], 2, 1),
+            (unknown, 1, 0),
+        ]:
+            assert (cohort["planned"], cohort["graded"]) == (planned, graded_count)
+            assert cohort["unknown"] == 1
+            assert cohort["failed"] == cohort["cancelled"] == cohort["pending"] == 0
+            assert not cohort["complete"] and cohort["score"] is None
 
 
 def test_output_limit_is_a_missing_mrcr_grade_not_zero(

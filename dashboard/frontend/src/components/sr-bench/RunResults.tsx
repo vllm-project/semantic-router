@@ -181,6 +181,14 @@ export function MetricsTable({
   )
 }
 
+function sessionLatency(
+  { p50, p95 }: { p50: number | null; p95: number | null },
+  p95Assessable: boolean,
+): string {
+  const label = !p95Assessable && typeof p95 === 'number' ? ' (partial sample)' : ''
+  return `${number(p50, 2)} / ${number(p95, 2)} ms${label}`
+}
+
 function SessionObservationDetails({ targets }: { targets: TargetMetrics[] }) {
   const observations = targets.flatMap((target) =>
     target.session_observation ? [{ id: target.id, metrics: target.session_observation }] : [],
@@ -213,9 +221,7 @@ function SessionObservationDetails({ targets }: { targets: TargetMetrics[] }) {
                   <td>{`${number(metrics.attempted_turns)} / ${number(metrics.planned_turns)}`}</td>
                   <td>{number(metrics.completed_turns)}</td>
                   <td>{percent(metrics.success_rate)}</td>
-                  <td>
-                    {`${number(metrics.latency_ms.p50, 2)} / ${number(metrics.latency_ms.p95, 2)} ms`}
-                  </td>
+                  <td>{sessionLatency(metrics.latency_ms, metrics.latency_ms.p95_assessable)}</td>
                   <td>
                     {`${percent(metrics.selected_model_continuity_rate)} (${number(metrics.selected_model_transitions)} assessed transitions)`}
                   </td>
@@ -266,7 +272,7 @@ function SessionObservationDetails({ targets }: { targets: TargetMetrics[] }) {
                       </td>
                       <td>{number(phaseMetrics.http_successes)}</td>
                       <td>
-                        {`${number(phaseMetrics.latency_ms.p50, 2)} / ${number(phaseMetrics.latency_ms.p95, 2)} ms`}
+                        {sessionLatency(phaseMetrics.latency_ms, metrics.latency_ms.p95_assessable)}
                       </td>
                       <td>
                         {Object.entries(phaseMetrics.request_phase_counts)
