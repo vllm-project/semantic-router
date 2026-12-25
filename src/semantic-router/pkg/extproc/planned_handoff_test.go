@@ -124,7 +124,7 @@ func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 }
 
 // A model that is stuck gives the loop back once, and it stays: a loop never
-// goes to and fro.
+// goes back and forth.
 func TestAStuckHandoffComesBackForGood(t *testing.T) {
 	router, _ := handoffRouter(t, testHandoff, "plan", "keep")
 	steps := []step{edit(), bash("make"), bash("make"), failing(bash("make")), failing(bash("make")), bash("make"), bash("make")}
@@ -190,6 +190,27 @@ func TestAHandoffIsNotedOnceItsRequestLeaves(t *testing.T) {
 	turn := routeAgentTurn(t, router, "s1", loop(nil, "Plan it.", steps...))
 	if turn.model != "fast" || turn.ctx.ladderMove != headers.LadderMoveHold {
 		t.Errorf("after a failover the loop runs on %s (%s), want it held where it is", turn.model, turn.ctx.ladderMove)
+	}
+}
+
+// On a ladder a handoff only leads down: a loop on its rung already, or below
+// it, stays.
+func TestAHandoffNeverClimbsALadder(t *testing.T) {
+	router, _ := handoffRouter(t, testHandoff)
+	refs := []config.ModelRef{{Model: "fast"}, {Model: "strong", Rung: 1}}
+	ladder, plain := &config.Decision{ModelRefs: refs, Retention: &config.DecisionRetention{Move: "keep"}}, &config.Decision{ModelRefs: refs}
+	for name, tt := range map[string]struct {
+		decision *config.Decision
+		held, to config.ModelRef
+		want     bool
+	}{
+		"down the ladder": {ladder, refs[1], refs[0], false},
+		"up the ladder":   {ladder, refs[0], refs[1], true},
+		"without one":     {plain, refs[0], refs[1], false},
+	} {
+		if got := router.handoffClimbs(tt.decision, tt.held, tt.to); got != tt.want {
+			t.Errorf("%s: %v, want %v", name, got, tt.want)
+		}
 	}
 }
 

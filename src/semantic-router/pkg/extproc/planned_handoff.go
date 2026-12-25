@@ -133,7 +133,7 @@ func (r *OpenAIRouter) planHandoff(ctx *RequestContext, owner string, facts clas
 		return // A fallback or a refusal moved the loop, or it came back: it stays.
 	default:
 		ref := decision.HandoffRef()
-		if ref == nil || sameLadderModel(*ref, hold.candidate) {
+		if ref == nil || sameLadderModel(*ref, hold.candidate) || r.handoffClimbs(decision, hold.candidate, *ref) {
 			return
 		}
 		if work := turnWorkOf(ctx); work.toolTurns < decision.Handoff.MinToolTurns() || !work.underWay(facts) {
@@ -160,6 +160,16 @@ func (r *OpenAIRouter) planHandoff(ctx *RequestContext, owner string, facts clas
 		hold.opener = noted.Held
 	}
 	hold.decision, hold.candidate, hold.rung, hold.handoff = held, next, rung, plan
+}
+
+// handoffClimbs reports a handoff that does not lead down the decision's
+// ladder: the held model is on the handoff's rung already, or below it.
+func (r *OpenAIRouter) handoffClimbs(decision *config.Decision, held, to config.ModelRef) bool {
+	if !decision.Moves() {
+		return false
+	}
+	place, listed := r.placeOnLadder(decision.ModelRefs, held)
+	return listed && place.low <= float64(to.Rung)
 }
 
 // commitHandoff notes a handoff once its request is on its way, so a request
