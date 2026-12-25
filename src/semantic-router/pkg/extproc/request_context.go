@@ -625,6 +625,8 @@ type RequestContext struct {
 	// x-vsr-trace.
 	ToolsSelection            *toolsSelection
 	LooperStreamingActive     bool              // True when a native streaming final stage is dispatched through Envoy
+	looperBudgetDeadline      time.Time         // Remaining algorithm budget deadline for the final streaming dispatch
+	looperRemainingRetries    *int              // Remaining retry budget for the final streaming dispatch under algorithm.budget.max_calls
 	LooperTargetModel         string            // Physical target model executing the streamed final stage
 	LooperSynthesisTextBytes  int               // Semantic text bytes of the dispatched synthesis request for token calibration
 	LooperIntermediateUsage   looper.TokenUsage // Token usage accumulated from intermediate panel/analysis stages

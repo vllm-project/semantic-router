@@ -12,6 +12,9 @@ import (
 )
 
 func (r *OpenAIRouter) lookupFinalModelCache(ctx *RequestContext, dispatch *providerDispatch) (*ext_proc.ProcessingResponse, bool) {
+	if ctx == nil || ctx.LooperRequest || ctx.LooperStreamingActive {
+		return nil, false
+	}
 	if ctx.CacheSelectedModel == "" || ctx.CacheSelectedModel == dispatch.logicalModel {
 		return nil, false
 	}

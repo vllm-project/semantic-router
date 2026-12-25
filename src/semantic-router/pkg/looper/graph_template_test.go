@@ -2,13 +2,18 @@ package looper
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/openai/openai-go"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/budget"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 )
 
@@ -104,4 +109,108 @@ type workflowBudgetCaller struct{ calls int }
 func (c *workflowBudgetCaller) Call(_ context.Context, req *graph.HopRequest) (*graph.HopResponse, error) {
 	c.calls++
 	return &graph.HopResponse{Status: 200, Body: workflowChatCompletion(req.Model, "worker")}, nil
+}
+
+func TestTemplateStreamingReservesFinalHopBudget(t *testing.T) {
+	makeReq := func() *Request {
+		return &Request{
+			OriginalRequest: &openai.ChatCompletionNewParams{
+				Model: "router-entrypoint",
+				Messages: []openai.ChatCompletionMessageParamUnion{
+					openai.UserMessage("Compare protocols"),
+				},
+			},
+			ModelRefs: []config.ModelRef{{Model: "panel-a"}, {Model: "panel-b"}, {Model: "judge"}},
+			Algorithm: &config.AlgorithmConfig{
+				Type: config.DecisionAlgorithmFusion,
+				Fusion: &config.FusionAlgorithmConfig{
+					Model:                  "judge",
+					AnalysisModels:         []string{"panel-a", "panel-b"},
+					AnalysisMode:           config.FusionAnalysisModeOneCall,
+					MaxConcurrent:          1,
+					MinSuccessfulResponses: 2,
+				},
+			},
+			IsStreaming: true,
+		}
+	}
+
+	runFusionStreaming := func(maxCalls int) (*graph.Outcome, int64, error) {
+		program, err := Template(&config.LooperConfig{}, config.DecisionAlgorithmFusion, &config.AlgorithmBudget{
+			Deadline: "2s",
+			MaxCalls: maxCalls,
+		}, nil)
+		if err != nil {
+			t.Fatalf("Template: %v", err)
+		}
+		var calls atomic.Int64
+		caller := &countingFusionCaller{calls: &calls}
+		input := graph.Input{Values: map[string]any{}}
+		RequestValue.Put(input.Values, makeReq())
+		StreamingPrepareValue.Put(input.Values, true)
+		outcome, runErr := graph.Run(context.Background(), program, input, graph.Options{
+			Caller: caller,
+			Hop:    routing.Hop{Decision: "fusion-streaming-budget"},
+		})
+		return outcome, calls.Load(), runErr
+	}
+
+	t.Run("MaxCalls=1 fails immediately with ErrHopLimit", func(t *testing.T) {
+		outcome, calls, err := runFusionStreaming(1)
+		if !errors.Is(err, graph.ErrHopLimit) {
+			t.Fatalf("err = %v, want ErrHopLimit", err)
+		}
+		if calls != 0 || outcome.Hops != 0 {
+			t.Fatalf("calls=%d hops=%d, want 0/0", calls, outcome.Hops)
+		}
+	})
+
+	t.Run("MaxCalls=2 fails with ErrHopLimit before second panel", func(t *testing.T) {
+		outcome, calls, err := runFusionStreaming(2)
+		if !errors.Is(err, graph.ErrHopLimit) {
+			t.Fatalf("err = %v, want ErrHopLimit", err)
+		}
+		if calls != 1 || outcome.Hops != 1 {
+			t.Fatalf("calls=%d hops=%d, want 1/1", calls, outcome.Hops)
+		}
+	})
+
+	t.Run("MaxCalls=3 succeeds with Response.Final and outcome.Hops=2", func(t *testing.T) {
+		outcome, calls, err := runFusionStreaming(3)
+		if err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+		if calls != 2 || outcome.Hops != 2 || outcome.PhysicalCalls != 3 {
+			t.Fatalf("calls=%d hops=%d physical=%d, want 2/2/3", calls, outcome.Hops, outcome.PhysicalCalls)
+		}
+		if outcome.Response == nil || outcome.Response.Final == nil || outcome.Response.Final.Model != "judge" {
+			t.Fatalf("response = %+v, want Final.Model=judge", outcome.Response)
+		}
+		plan, ok := StreamingPlanValue.In(outcome.Values)
+		if !ok || plan == nil || plan.TargetModel != "judge" {
+			t.Fatalf("plan = %+v (ok=%v), want TargetModel=judge", plan, ok)
+		}
+	})
+}
+
+type countingFusionCaller struct{ calls *atomic.Int64 }
+
+func (c *countingFusionCaller) Call(ctx context.Context, req *graph.HopRequest) (*graph.HopResponse, error) {
+	if err := budget.Consume(ctx); err != nil {
+		return nil, err
+	}
+	c.calls.Add(1)
+	body, _ := json.Marshal(map[string]any{
+		"id":      "chatcmpl-panel",
+		"object":  "chat.completion",
+		"created": 1,
+		"model":   req.Model,
+		"choices": []map[string]any{{
+			"index":         0,
+			"message":       map[string]any{"role": "assistant", "content": "insight from " + req.Model},
+			"finish_reason": "stop",
+		}},
+		"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+	})
+	return &graph.HopResponse{Status: 200, Header: routing.Header{{Name: "content-type", Value: "application/json"}}, Body: body}, nil
 }

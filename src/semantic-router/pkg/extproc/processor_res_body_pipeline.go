@@ -85,7 +85,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	if !bytes.Equal(finalBody, clientBody) {
 		cacheable = finalBody
 	}
-	r.updateResponseCache(ctx, cacheable)
+	if !ctx.LooperStreamingActive {
+		r.updateResponseCache(ctx, cacheable)
+	}
 
 	response := buildResponseBodyContinueResponse(nil, nil)
 	if len(headerOptions) > 0 {
@@ -246,7 +248,7 @@ func (r *OpenAIRouter) prepareResponsePolicy(
 		r.scheduleSemanticResponseMemoryStore(ctx, memoryResponse)
 		addResponseCostHeaders(ctx, response)
 		r.persistResponseObject(ctx)
-		r.attachRouterReplayResponse(ctx, plan.finalBody, true)
+		r.attachRouterReplayResponse(ctx, attachLooperTraceToReplaySnapshot(ctx, plan.finalBody), true)
 	}
 	return plan
 }

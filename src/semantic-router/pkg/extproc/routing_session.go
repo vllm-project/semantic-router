@@ -24,8 +24,9 @@ import (
 // native gateway and Envoy get identical behavior from one pipeline.
 
 var (
-	_ routing.Processor = (*RouterService)(nil)
-	_ routing.Processor = (*OpenAIRouter)(nil)
+	_ routing.Processor                    = (*RouterService)(nil)
+	_ routing.Processor                    = (*OpenAIRouter)(nil)
+	_ routing.ResponseStartDeadlineSession = (*routingSession)(nil)
 )
 
 var errSessionEnded = errors.New("routing session has ended")
@@ -133,6 +134,15 @@ func (s *routingSession) SetUpstreamDeadline(deadline time.Time) {
 	if pass := s.ctx.structuredOutputPass; pass != nil {
 		pass.deadline = deadline
 	}
+}
+
+// ResponseStartDeadline bounds final Looper synthesis dispatch by the remaining
+// algorithm budget deadline when Looper streaming is active.
+func (s *routingSession) ResponseStartDeadline() time.Time {
+	if s.ctx == nil || !s.ctx.LooperStreamingActive {
+		return time.Time{}
+	}
+	return s.ctx.looperBudgetDeadline
 }
 
 func (s *routingSession) ResponseHeaders(header routing.Header, endOfStream bool) (*routing.Effect, error) {

@@ -21,23 +21,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"github.com/openai/openai-go"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/masking"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -123,6 +124,15 @@ func (r *OpenAIRouter) handleLooperExecution(
 	decision *config.Decision,
 	reqCtx *RequestContext,
 ) (*ext_proc.ProcessingResponse, error) {
+	// Release any pre-routing exact-cache singleflight lease before multi-model
+	// Looper execution starts: Looper answers do not populate the single-model
+	// pre-routing key, so holding the lease would block concurrent requests.
+	if reqCtx != nil && reqCtx.CacheLease.Leader {
+		if service := r.responseCacheService(); service != nil {
+			service.ReleaseLease(reqCtx.CacheLease)
+		}
+		reqCtx.CacheLease = cache.SingleflightLease{}
+	}
 	if r.WorkflowStateService != nil && decision != nil && decision.Algorithm != nil &&
 		decision.Algorithm.Type == config.DecisionAlgorithmWorkflows {
 		if !r.WorkflowStateService.Acquire() {
@@ -243,67 +253,18 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 	originalModel string,
 	reqCtx *RequestContext,
 ) (*ext_proc.ProcessingResponse, error) {
-	runtimeConfig := r.Config.Looper
-	for _, entrypoint := range r.Config.EffectiveEntrypoints(config.ChatAPI) {
-		runtimeConfig.EntrypointModels = append(runtimeConfig.EntrypointModels, entrypoint.ModelNames...)
+	program, err := r.looperProgram(decision)
+	if err != nil {
+		return r.looperConstructionFailed(decision, reqCtx, err), nil
 	}
 	hops := r.looperHops()
 	if hops == nil {
 		return r.looperConstructionFailed(decision, reqCtx, errNoLooperHops), nil
 	}
-	client := looper.NewHopClient(&runtimeConfig, hops)
-	looperInstance, err := looper.FactoryWithClientAndWorkflowState(&runtimeConfig, decision.Algorithm.Type, client, r.WorkflowStateService)
-	if err != nil {
-		return r.looperConstructionFailed(decision, reqCtx, err), nil
-	}
 
-	streamingLooper, ok := looperInstance.(looper.StreamingLooper)
-	if !ok {
-		return r.looperConstructionFailed(
-			decision,
-			reqCtx,
-			fmt.Errorf("looper algorithm %q does not implement StreamingLooper", decision.Algorithm.Type),
-		), nil
-	}
-
-	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
-	plan, err := streamingLooper.PrepareStreamingSynthesis(ctx, looperReq)
-	if err != nil {
-		logging.ComponentErrorEvent("extproc", "looper_streaming_prepare_failed", map[string]interface{}{
-			"request_id": reqCtx.RequestID,
-			"decision":   decision.Name,
-			"algorithm":  decision.Algorithm.Type,
-			"error":      err.Error(),
-		})
-		evidence, _ := looperFailureEvidenceFromError(err)
-		if evidence.algorithm == "" && decision != nil && decision.Algorithm != nil {
-			evidence.algorithm = decision.Algorithm.Type
-		}
-		var quorumOutcome *looper.FusionQuorumOutcome
-		if outcome, ok := looper.FusionQuorumOutcomeFromError(err); ok {
-			quorumOutcome = outcome
-			evidence.fusionQuorum = quorumOutcome
-		}
-		finalizeLooperQuorumOutcome(reqCtx, quorumOutcome, decision, false)
-
-		statusCode := 502
-		lifecycleState := routerreplay.LifecycleFailed
-		reason := "looper_streaming_prepare_failed"
-
-		if errors.Is(err, context.Canceled) || (quorumOutcome != nil && quorumOutcome.Disposition == looper.FusionQuorumCancelled) {
-			statusCode = 499
-			lifecycleState = routerreplay.LifecycleAborted
-			reason = "client_cancelled_during_looper_prepare"
-		} else if errors.Is(err, context.DeadlineExceeded) {
-			statusCode = 504
-			reason = "looper_streaming_deadline_exceeded"
-		}
-
-		return r.recordLooperFailureWithLifecycle(
-			reqCtx, originalModel, decision, statusCode,
-			"Looper intermediate execution failed", lifecycleState, reason,
-			evidence,
-		), nil
+	plan, errorResponse := r.executeLooperStreamingGraph(ctx, program, hops, looperReq, originalModel, decision, reqCtx)
+	if errorResponse != nil {
+		return errorResponse, nil
 	}
 	if plan.BufferedResponse != nil {
 		logging.ComponentWarnEvent("extproc", "looper_streaming_buffered_fallback", map[string]interface{}{
@@ -314,19 +275,30 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		return r.finalizeLooperBufferedResponse(plan.BufferedResponse, decision, originalModel, reqCtx)
 	}
 
+	planEvidence := looperFailureEvidence{
+		algorithm:    decision.Algorithm.Type,
+		modelsUsed:   plan.ModelsUsed,
+		iterations:   plan.Iterations,
+		usage:        plan.IntermediateUsage,
+		fusionQuorum: plan.QuorumOutcome,
+	}
+
+	if !reqCtx.looperBudgetDeadline.IsZero() && time.Until(reqCtx.looperBudgetDeadline) <= 0 {
+		finalizeLooperQuorumOutcome(reqCtx, plan.QuorumOutcome, decision, false)
+		return r.recordLooperFailureWithLifecycle(
+			reqCtx, originalModel, decision, 504,
+			"Looper intermediate execution failed", routerreplay.LifecycleFailed, "looper_streaming_deadline_exceeded",
+			planEvidence,
+		), nil
+	}
+
 	rawSynthesisBody, err := json.Marshal(plan.SynthesisParams)
 	if err != nil {
 		finalizeLooperQuorumOutcome(reqCtx, plan.QuorumOutcome, decision, false)
 		return r.recordLooperFailure(
 			reqCtx, originalModel, decision, 502,
 			"Looper streaming synthesis params marshal failed", "looper_stream_marshal_failed",
-			looperFailureEvidence{
-				algorithm:    decision.Algorithm.Type,
-				modelsUsed:   plan.ModelsUsed,
-				iterations:   plan.Iterations,
-				usage:        plan.IntermediateUsage,
-				fusionQuorum: plan.QuorumOutcome,
-			},
+			planEvidence,
 		), nil
 	}
 
@@ -366,28 +338,27 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		return r.recordLooperFailureWithLifecycle(
 			reqCtx, originalModel, decision, statusCode,
 			msg, lifecycleState, reason,
-			looperFailureEvidence{
-				algorithm:    decision.Algorithm.Type,
-				modelsUsed:   plan.ModelsUsed,
-				iterations:   plan.Iterations,
-				usage:        plan.IntermediateUsage,
-				fusionQuorum: plan.QuorumOutcome,
-			},
+			planEvidence,
 		), nil
 	}
 	if dispatchResponse.GetImmediateResponse() != nil {
 		finalizeLooperQuorumOutcome(reqCtx, plan.QuorumOutcome, decision, false)
 		r.recordLooperImmediateDispatchFailure(
 			reqCtx, originalModel, decision, dispatchResponse,
-			looperFailureEvidence{
-				algorithm:    decision.Algorithm.Type,
-				modelsUsed:   plan.ModelsUsed,
-				iterations:   plan.Iterations,
-				usage:        plan.IntermediateUsage,
-				fusionQuorum: plan.QuorumOutcome,
-			},
+			planEvidence,
 		)
 		return dispatchResponse, nil
+	}
+
+	if !reqCtx.looperBudgetDeadline.IsZero() && time.Until(reqCtx.looperBudgetDeadline) <= 0 {
+		reqCtx.LooperStreamingActive = false
+		r.releaseFailedSpend(reqCtx)
+		finalizeLooperQuorumOutcome(reqCtx, plan.QuorumOutcome, decision, false)
+		return r.recordLooperFailureWithLifecycle(
+			reqCtx, originalModel, decision, 504,
+			"Looper intermediate execution failed", routerreplay.LifecycleFailed, "looper_streaming_deadline_exceeded",
+			planEvidence,
+		), nil
 	}
 
 	dispatchedModelsUsed := appendUniqueModel(plan.ModelsUsed, targetModel)
@@ -456,11 +427,16 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	targetModel string,
 	decision *config.Decision,
 	reqCtx *RequestContext,
-) (*ext_proc.ProcessingResponse, int, error) {
+) (resp *ext_proc.ProcessingResponse, synthesisTextBytes int, err error) {
 	if reqCtx != nil {
+		wasStreamingActive := reqCtx.LooperStreamingActive
 		clientSemanticReq := reqCtx.SemanticRequest
 		clientEnvelope := reqCtx.ProtocolEnvelope
+		reqCtx.LooperStreamingActive = true
 		defer func() {
+			if err != nil || resp.GetImmediateResponse() != nil {
+				reqCtx.LooperStreamingActive = wasStreamingActive
+			}
 			reqCtx.SemanticRequest = clientSemanticReq
 			reqCtx.ProtocolEnvelope = clientEnvelope
 		}()
@@ -483,7 +459,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	synthesisReq.Stream = true
 	synthesisReq.StreamOptions = clientOptions
 	synthesisReq.Generation++
-	synthesisTextBytes := extractSemanticRequestSignals(&synthesisReq).ContextTextBytes
+	synthesisTextBytes = extractSemanticRequestSignals(&synthesisReq).ContextTextBytes
 
 	// Retire the client's raw byte-replay envelope because the outgoing payload
 	// is now the synthesized/fallback stage request.
@@ -681,6 +657,15 @@ func (r *OpenAIRouter) releaseLooperAnswer(
 	return response
 }
 
+func (r *OpenAIRouter) looperProgram(decision *config.Decision) (*graph.Program, error) {
+	runtimeConfig := r.Config.Looper
+	runtimeConfig.EntrypointModels = slices.Clone(runtimeConfig.EntrypointModels)
+	for _, entrypoint := range r.Config.EffectiveEntrypoints(config.ChatAPI) {
+		runtimeConfig.EntrypointModels = append(runtimeConfig.EntrypointModels, entrypoint.ModelNames...)
+	}
+	return looper.Template(&runtimeConfig, decision.Algorithm.Type, decision.Algorithm.Budget, r.WorkflowStateService)
+}
+
 func (r *OpenAIRouter) executeLooper(
 	ctx context.Context,
 	looperReq *looper.Request,
@@ -688,11 +673,7 @@ func (r *OpenAIRouter) executeLooper(
 	originalModel string,
 	reqCtx *RequestContext,
 ) (*looper.Response, *ext_proc.ProcessingResponse) {
-	runtimeConfig := r.Config.Looper
-	for _, entrypoint := range r.Config.EffectiveEntrypoints(config.ChatAPI) {
-		runtimeConfig.EntrypointModels = append(runtimeConfig.EntrypointModels, entrypoint.ModelNames...)
-	}
-	program, err := looper.Template(&runtimeConfig, decision.Algorithm.Type, decision.Algorithm.Budget, r.WorkflowStateService)
+	program, err := r.looperProgram(decision)
 	if err != nil {
 		return nil, r.looperConstructionFailed(decision, reqCtx, err)
 	}
