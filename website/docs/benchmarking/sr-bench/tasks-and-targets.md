@@ -397,7 +397,7 @@ missing. There is no buffered fallback or automatic retry.
 
 The adapter works in installed and copied-CLI workers. The retained native script,
 branch-image reports and GA consumers are unchanged. Read the
-[cache-observation results](./results.md#cache-observation-diagnostics) before
+[cache probe results](./cache-probe-results.md) before
 interpreting thresholds; this slice does not establish full native parity or
 authorize retirement.
 
