@@ -108,7 +108,9 @@ func (o *Orchestrator) EvaluateAttempt(
 		exec.Attempts = append(exec.Attempts, attempt)
 		exec.SelectedModel = attempt.Model
 		exec.FinalStatus = "succeeded"
-		o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionID, token)
+		if !attempt.SuccessCounted {
+			o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionID, token)
+		}
 		CorrelateExecution(exec)
 		return EvaluationResult{
 			CanFallback:  false,

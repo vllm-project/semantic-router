@@ -598,11 +598,15 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 }
 
 // refused reports whether the streamed answer is a provider's refusal, as
-// responseRefused does for a buffered one: it stopped content_filter, or says
-// a refusal and nothing else but reasoning.
+// responseRefused does for a buffered one: it stopped content_filter, or it
+// is whole and says a refusal and nothing else but reasoning. A stream cut
+// short in a refusal may have had more to say.
 func (state *semanticResponseStreamState) refused() bool {
 	if state.stop == llmprotocol.StopContentFilter {
 		return true
+	}
+	if !state.delivered() {
+		return false
 	}
 	refusal := false
 	for _, item := range state.items {

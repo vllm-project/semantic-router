@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"strings"
@@ -49,6 +50,26 @@ func withRefusalText(settings string) func(string) string {
 }
 
 const refusalText = "I cannot help with that."
+
+// cutShortMarker in a request has writeChatRefusalText's stream end in the
+// middle of its refusal, as a lost connection does.
+const cutShortMarker = "CUTSHORT"
+
+// writeChatRefusalText answers a Chat request with a refusal in words, as
+// OpenAI's API does.
+func writeChatRefusalText(w http.ResponseWriter, r *http.Request, model string, request []byte) {
+	refusal := fmt.Sprintf(`{"role":"assistant","content":null,"refusal":%q}`, refusalText)
+	switch {
+	case !bytes.Contains(request, []byte(`"stream":true`)):
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"chat-1","object":"chat.completion","created":1,"model":%q,"choices":[{"index":0,"finish_reason":"stop","message":%s}],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25}}`, model, refusal)
+	case bytes.Contains(request, []byte(cutShortMarker)):
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, `data: {"id":"chat-1","object":"chat.completion.chunk","created":1,"model":%q,"choices":[{"index":0,"delta":%s,"finish_reason":null}]}`+"\n\n", model, refusal)
+	default:
+		writeChatStream(w, r, model, chatStreamDelta{delta: fmt.Sprintf(`{"refusal":%q}`, refusalText)})
+	}
+}
 
 // writeResponsesRefusalText streams a Responses answer that is a refusal in
 // words, as OpenAI's API does.
@@ -116,26 +137,48 @@ func TestAStreamThatOnlyRefusesHandsTheNextTurnOn(t *testing.T) {
 	require.Equal(t, refusalSwitchReason, next.record.RouteDiagnostics.SessionReason)
 }
 
+// A stream that breaks off in a refusal may have had more to say: Replay names
+// no refusal, and the session stays with the vendor.
+func TestAStreamCutShortInItsRefusalIsNoRefusal(t *testing.T) {
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	h := newServedModelHarness(t, withRefusalText(switchVendor), withConversationHold)
+	body := messagesBody(t, true, agentUserText("REFUSETEXTCHAT write the check "+cutShortMarker))
+	for range 2 {
+		call := h.send(t, "/v1/chat/completions", body, routing.HeaderField{Name: headers.XClaudeCodeSessionID, Value: "cut-short"})
+		require.Contains(t, string(call.body), refusalText)
+		require.NotEqual(t, terminalReasonProviderRefusal, call.record.TerminalReason)
+		require.Equal(t, []string{"refuse-text-chat-model"}, call.called, "the session left a vendor that did not refuse")
+	}
+}
+
 // A streamed answer is refused as a buffered one is (responseRefused): it
-// stopped content_filter, or a refusal is all it says beside its reasoning.
+// stopped content_filter, or it ended and a refusal is all it says beside its
+// reasoning.
 func TestAStreamIsRefusedWhenItSaysOnlyARefusal(t *testing.T) {
 	refusal := &semanticStreamItem{refusal: refusalText}
+	failed := llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "", "overloaded", nil)
 	for _, test := range []struct {
-		name  string
-		stop  llmprotocol.StopReason
-		items []*semanticStreamItem
-		want  bool
+		name   string
+		stop   llmprotocol.StopReason
+		items  []*semanticStreamItem
+		cut    bool
+		failed *llmprotocol.ProtocolError
+		want   bool
 	}{
-		{"content_filter", llmprotocol.StopContentFilter, nil, true},
-		{"a refusal", llmprotocol.StopEndTurn, []*semanticStreamItem{refusal}, true},
-		{"a refusal after reasoning", llmprotocol.StopEndTurn, []*semanticStreamItem{{reasoning: "Hm."}, refusal}, true},
-		{"a refusal beside text", llmprotocol.StopEndTurn, []*semanticStreamItem{refusal, {text: "Here is the rest."}}, false},
-		{"a refusal beside a tool call", llmprotocol.StopToolCall, []*semanticStreamItem{refusal, {toolCall: &llmprotocol.ToolCall{ID: "call_1"}}}, false},
-		{"text", llmprotocol.StopEndTurn, []*semanticStreamItem{{text: "Done."}}, false},
-		{"nothing", llmprotocol.StopEndTurn, nil, false},
+		{name: "content_filter", stop: llmprotocol.StopContentFilter, want: true},
+		{name: "content_filter, then cut short", stop: llmprotocol.StopContentFilter, cut: true, want: true},
+		{name: "a refusal", stop: llmprotocol.StopEndTurn, items: []*semanticStreamItem{refusal}, want: true},
+		{name: "a refusal cut short", items: []*semanticStreamItem{refusal}, cut: true},
+		{name: "a refusal, then a failure", items: []*semanticStreamItem{refusal}, failed: failed},
+		{name: "a refusal after reasoning", stop: llmprotocol.StopEndTurn, items: []*semanticStreamItem{{reasoning: "Hm."}, refusal}, want: true},
+		{name: "a refusal beside text", stop: llmprotocol.StopEndTurn, items: []*semanticStreamItem{refusal, {text: "Here is the rest."}}},
+		{name: "a refusal beside a tool call", stop: llmprotocol.StopToolCall, items: []*semanticStreamItem{refusal, {toolCall: &llmprotocol.ToolCall{ID: "call_1"}}}},
+		{name: "text", stop: llmprotocol.StopEndTurn, items: []*semanticStreamItem{{text: "Done."}}},
+		{name: "nothing", stop: llmprotocol.StopEndTurn},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			state := &semanticResponseStreamState{stop: test.stop, items: map[int]*semanticStreamItem{}}
+			state := &semanticResponseStreamState{stop: test.stop, terminal: !test.cut, failed: test.failed, items: map[int]*semanticStreamItem{}}
 			for index, item := range test.items {
 				*state.item(index) = *item
 			}
