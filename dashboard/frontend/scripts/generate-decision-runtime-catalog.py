@@ -439,7 +439,9 @@ def editorial():
                 if following.strip() and not following.strip().startswith("#"):
                     body.append(following.strip())
                 at += 1
-            entry[key] = editorial_scalar(f"{EDITORIAL.name}: {key}", head.strip(), body)
+            entry[key] = editorial_scalar(
+                f"{EDITORIAL.name}: {key}", head.strip(), body
+            )
     return sections["families"], sections["models"]
 
 
