@@ -44,3 +44,18 @@ def test_each_row_answers_the_same_alone_and_in_any_batch(bias):
             reference = F.linear(rows, linear.weight, linear.bias)
         assert alone.dtype == torch.bfloat16
         torch.testing.assert_close(alone, reference, rtol=1.6e-2, atol=1e-2)
+
+
+def test_fp32_rows_multiply_in_full_precision():
+    make = invariant_linear()
+    torch.manual_seed(0)
+    for out_features, in_features in SHAPES:
+        linear = nn.Linear(in_features, out_features, device="cuda")
+        rows = torch.randn(ROWS, in_features, device="cuda")
+        with torch.inference_mode():
+            out = make(linear)(rows)
+            exact = F.linear(
+                rows.double(), linear.weight.double(), linear.bias.double()
+            )
+        assert out.dtype == torch.float32
+        assert (out - exact).abs().max() < 1e-5 * exact.abs().max()
