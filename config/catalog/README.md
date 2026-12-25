@@ -75,7 +75,11 @@ a row that leaves one out.
 | `fixture` | Replayed rows only: the fixture's path under `src/semantic-router/pkg/protocolcodec/testdata/`, with `#<case>` for one named case of a golden file. |
 
 A check that was skipped, such as a live check without a credential, is
-`not_run` and names no fixture; it never counts as passed.
+`not_run` and names no fixture; it never counts as passed. A `not_run` row is
+the only row for its check, so once the check is replayed or observed live,
+that row replaces the `not_run` one rather than joining it. A check replayed
+from several fixtures has one row per fixture, and a check both replayed and
+observed live has a row for each.
 
 Missing evaluation evidence stays missing. Never insert a guessed zero or a
 parameter-size proxy. Two available records for the same model, effort,

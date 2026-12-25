@@ -209,11 +209,13 @@ def _validate_provider_conformance(item: dict[str, Any], path: str) -> None:
 def _validate_conformance_checks(
     checks: list[Any], supported_operations: list[str], path: str
 ) -> None:
-    """Reject a check that leaves out a field or records a result it did not obtain."""
+    """Reject a row that leaves out a field, claims a result it did not obtain,
+    or says not run beside another row for the same check."""
 
     if not checks:
         raise CatalogBuildError(f"{path} must list at least one check")
-    seen: set[tuple[Any, ...]] = set()
+    rows: set[tuple[Any, ...]] = set()
+    first_rows: dict[tuple[Any, ...], tuple[int, str]] = {}
     for index, value in enumerate(checks):
         label = f"{path}[{index}]"
         check = _mapping(value, label)
@@ -250,10 +252,19 @@ def _validate_conformance_checks(
                 f"{label}.fixture names a replayed capture; a check that was "
                 f"{obtained} has none"
             )
-        key = (router, package, version, backend, operation, check["stream"], fixture)
-        if key in seen:
+        check_id = (router, package, version, backend, operation, check["stream"])
+        row = (*check_id, obtained, fixture)
+        if row in rows:
             raise CatalogBuildError(f"{label} repeats an earlier check")
-        seen.add(key)
+        rows.add(row)
+        # A check can be replayed from several fixtures and observed live as
+        # well, but a not_run row says it has no result, so it stands alone.
+        first, first_obtained = first_rows.setdefault(check_id, (index, obtained))
+        if first != index and "not_run" in (first_obtained, obtained):
+            raise CatalogBuildError(
+                f"{label} and {path}[{first}] list the same check, but a not_run "
+                "row must be the only row for its check"
+            )
 
 
 def _conformance_check_client(value: Any, label: str) -> tuple[str, str]:

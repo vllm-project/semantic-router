@@ -352,6 +352,7 @@
               "status": {"enum": ["unverified", "fixture_verified", "live_verified"]},
               "verified_at": {"type": "string", "format": "date"},
               "checks": {
+                "description": "One row per check, or one per fixture for a check replayed from several. A not_run row must be the only row for its check. JSON Schema cannot compare rows, so the catalog generator enforces that.",
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,

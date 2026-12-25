@@ -562,6 +562,10 @@ class ModelCatalogValidationTests(unittest.TestCase):
         provider = self._provider_with_checks(
             _client_check(),
             _client_check(
+                fixture="providers/ollama-0.40.17-chat-llama3.2-tool-call-stream.sse"
+            ),
+            _client_check("observed_live"),
+            _client_check(
                 backend="openrouter",
                 fixture=(
                     "golden/capability/061-chat-openrouter-reasoning-details-stream-in"
@@ -575,6 +579,28 @@ class ModelCatalogValidationTests(unittest.TestCase):
         )
         catalog._validate_providers([provider], self.protocols)
         self._validate_provider_schema(provider)
+
+    def test_a_not_run_check_has_no_other_row(self) -> None:
+        for first, second in (
+            ("not_run", "replayed"),
+            ("replayed", "not_run"),
+            ("not_run", "observed_live"),
+            ("observed_live", "not_run"),
+        ):
+            with self.subTest(first=first, second=second):
+                provider = self._provider_with_checks(
+                    _client_check(first), _client_check(second)
+                )
+                with self.assertRaisesRegex(
+                    catalog.CatalogBuildError,
+                    r"\[1\] and .*\[0\] list the same check, but a not_run row must",
+                ):
+                    catalog._validate_providers([provider], self.protocols)
+        provider = self._provider_with_checks(
+            _client_check("not_run"), _client_check("not_run")
+        )
+        with self.assertRaisesRegex(catalog.CatalogBuildError, "repeats an earlier"):
+            catalog._validate_providers([provider], self.protocols)
 
     def _assert_client_accepted(self, package: str, version: str) -> None:
         check = _client_check(client={"package": package, "version": version})
@@ -816,6 +842,39 @@ class ModelCatalogValidationTests(unittest.TestCase):
                         catalog.CatalogBuildError, f"is missing {field}"
                     ):
                         catalog._validate_providers([changed], protocols)
+
+    def test_ollama_and_openrouter_rows_are_replaced_once_a_check_runs(self) -> None:
+        resources = catalog.SOURCE_ROOT / "resources"
+        protocols = catalog._load_yaml(resources / "protocols.yaml")
+        fixtures = {
+            "ollama": "providers/ollama-0.40.17-chat-tool-call-stream.sse",
+            "openrouter": (
+                "golden/capability/061-chat-openrouter-reasoning-details-stream-in"
+                ".json#openrouter_gemini_recorded_tool_turn"
+            ),
+        }
+        for name, fixture in fixtures.items():
+            provider = catalog._load_yaml(resources / "providers" / f"{name}.yaml")
+            checks = provider["conformance"]["checks"]
+            index = next(
+                index
+                for index, check in enumerate(checks)
+                if check["stream"] and check["client"]["package"] == "pypi/openai"
+            )
+            replayed = {**checks[index], "obtained": "replayed", "fixture": fixture}
+            with self.subTest(provider=name, row="added beside the not_run row"):
+                changed = copy.deepcopy(provider)
+                changed["conformance"]["checks"].append(replayed)
+                with self.assertRaisesRegex(
+                    catalog.CatalogBuildError,
+                    rf"and providers\[0\]\.conformance\.checks\[{index}\] list the "
+                    "same check",
+                ):
+                    catalog._validate_providers([changed], protocols)
+            with self.subTest(provider=name, row="in place of the not_run row"):
+                changed = copy.deepcopy(provider)
+                changed["conformance"]["checks"][index] = replayed
+                catalog._validate_providers([changed], protocols)
 
     def test_provider_catalog_model_protocol_must_be_supported(self) -> None:
         providers = {
