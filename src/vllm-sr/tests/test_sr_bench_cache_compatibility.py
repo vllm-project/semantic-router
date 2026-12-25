@@ -16,6 +16,7 @@ from cli.sr_bench.service import Server
 from cli.sr_bench.transport import normalize_usage
 from test_sr_bench_cache_probe import (
     ROOT,
+    Handler,
     Provider,
     benchmark_cli,
     document,
@@ -555,6 +556,79 @@ def test_failed_calls_and_unstarted_baseline_remain_in_compatibility_output(
         if fault == "truncated":
             assert failed_turn["selected_model"] is None
         assert backend.requests == []
+
+
+@pytest.mark.parametrize(
+    ("fault", "effect"),
+    [("http", {"status": 503}), ("truncated", {"stream_cut_short": True})],
+    ids=["http-503", "cut-stream"],
+)
+def test_acknowledged_router_fault_skips_only_the_dependent_cache_arm(
+    tmp_path: Path,
+    provider: Provider,
+    service: Server,
+    fault: str,
+    effect: dict[str, int | bool],
+) -> None:
+    case_id = cache_probe.BENCHMARK_ID + "/repeated-prefix"
+    receipt = {"call_index": provider.fault_at, **effect}
+
+    class ScheduledFault(Handler):
+        def end_headers(self) -> None:
+            schedule = self.headers.get("x-vsr-fault-schedule-id")
+            index = self.headers.get("x-vsr-fault-call-index")
+            if (schedule, index) == (case_id, str(provider.fault_at)):
+                self.send_header("x-mock-fault-injected", "true")
+                self.send_header("x-mock-fault-receipt", json.dumps(receipt))
+            super().end_headers()
+
+    provider.RequestHandlerClass = ScheduledFault
+    provider.fault = fault
+    with running_provider() as backend:
+        value = paired_document(root=tmp_path, router=provider, backend=backend)
+        cache_case = json.loads(Path(value.pop("dataset")["path"]).read_text())
+        control = {
+            "id": "control",
+            "benchmark": "mmlu-pro",
+            "messages": [{"role": "user", "content": "Return A"}],
+            "answer": "A",
+        }
+        value["cases"] = [cache_case, control]
+        value["fault_schedules"] = {case_id: [receipt]}
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 2, result.stderr
+        report = json.loads(result.stdout)
+        assert [request["body"]["messages"] for request in backend.requests] == [
+            control["messages"]
+        ]
+        calls = service.store.calls(report["run_id"])
+        router_calls = [
+            c for c in calls if c["case_id"] == case_id and c["target_id"] == "router"
+        ]
+        assert len(router_calls) == provider.fault_at + 1
+        assert (
+            router_calls[-1]["scheduled_fault"]
+            == router_calls[-1]["injected_fault"]
+            == receipt
+        )
+        assert router_calls[-1]["status"] == "failed"
+        assert router_calls[-1]["response_status"] == effect.get(
+            "status", HTTPStatus.OK
+        )
+        assert {
+            row["target_id"]: row["status"]
+            for row in service.store.results(report["run_id"])
+            if row["case_id"] == "control"
+        } == {"router": "completed", "direct-backend": "completed"}
+        direct = next(
+            b["cache_observation"]
+            for b in report["benchmarks"]
+            if b["benchmark"] == cache_probe.BENCHMARK_ID
+            and b["target_id"] == "direct-backend"
+        )
+        assert direct["attempted_repeats"] == 0
+        assert direct["undispatched_repeats"] == direct["planned_repeats"] == 3
+        assert direct["cached_prompt_ratio"] is None
 
 
 def test_direct_only_and_mixed_runs_do_not_claim_a_native_router_pair(

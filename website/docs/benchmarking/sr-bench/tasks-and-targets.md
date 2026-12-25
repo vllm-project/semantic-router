@@ -391,9 +391,12 @@ concurrent execution and insufficient call budgets. The existing output, idle,
 case and run limits still apply.
 
 Both endpoints must support streaming. Errors, cancellation and output limits stop
-later dispatch; remaining repeats stay visible. The shared normalizer still rejects
-an explicit null nested cached-token count, which the retained script treats as
-missing. There is no buffered fallback or automatic retry.
+the remaining probe repeats. If the Router arm fails, its direct-backend baseline
+stays undispatched, even when the provider acknowledges a scheduled fault.
+Independent cases in a fault experiment can still run when the failure matches
+the schedule. The shared normalizer rejects an explicit null nested cached-token
+count, which the retained script treats as missing. There is no buffered fallback
+or automatic retry.
 
 The adapter works in installed and copied-CLI workers. The retained native script,
 branch-image reports and GA consumers are unchanged. Read the
