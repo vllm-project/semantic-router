@@ -61,7 +61,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected = r.projectControlTokens(projected, model)
 	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
-	projected = r.projectReasoningSigners(ctx, projected, model)
+	projected = r.projectReasoningSigners(ctx, projected, model, target)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
 		customToolDiagnostics, otherDiagnostics, extraContentDiagnostics), err

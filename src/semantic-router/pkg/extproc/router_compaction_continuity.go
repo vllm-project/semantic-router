@@ -32,7 +32,9 @@ import (
 // OpenCode 2.x starts its compacted conversation from a checkpoint that
 // carries the instruction in flight in its recent context, and goes on from
 // it. OpenClaw 2026.12.16 follows its compressed history with a turn of its
-// own that goes on with the instruction in flight. Pi starts from its summary
+// own that goes on with the instruction in flight. Copilot CLI starts from a
+// summary of the user's messages and goes on with the tool loop in flight.
+// Pi starts from its summary
 // and DeepSeek Harness from its checkpoint, each followed by the turns they
 // kept, the instruction in flight among them, or by the next instruction.
 //
@@ -164,7 +166,7 @@ func (r *OpenAIRouter) continueCompactedConversation(ctx *RequestContext, identi
 
 // compactionContinuityApplies reports whether a request's identity can
 // continue a compacted conversation: the main agent's main request of an
-// OpenCode, OpenClaw, Claude Code, Pi or DeepSeek Harness session, keyed
+// OpenCode, OpenClaw, Claude Code, Pi, DeepSeek Harness or Copilot CLI session, keyed
 // under scope conversation on a session it names and on how its conversation
 // starts.
 func compactionContinuityApplies(ctx *RequestContext, identity *routerLearningIdentity) bool {
@@ -175,7 +177,8 @@ func compactionContinuityApplies(ctx *RequestContext, identity *routerLearningId
 		return false
 	}
 	switch requestHarness(ctx) {
-	case store.HarnessOpenCode, store.HarnessOpenClaw, store.HarnessClaudeCode, store.HarnessPi, store.HarnessDeepSeekHarness:
+	case store.HarnessOpenCode, store.HarnessOpenClaw, store.HarnessClaudeCode, store.HarnessPi, store.HarnessDeepSeekHarness,
+		store.HarnessCopilotCLI:
 		return true
 	}
 	return false
@@ -202,7 +205,8 @@ func continuesCodexCompaction(ctx *RequestContext, identity *routerLearningIdent
 // on from its summary, the instruction in flight among the turns it kept or
 // nothing after the summary. OpenClaw, Claude Code, Pi and DeepSeek Harness
 // send a new instruction after the summary when they compacted before the
-// instruction's first request.
+// instruction's first request. Copilot CLI goes on from its summary and
+// reminder alone, and follows them with the next instruction after /compact.
 func compactionSign(ctx *RequestContext, previous conversationInFlight) (continues, resent bool) {
 	request := ctx.SemanticRequest
 	if request == nil {
@@ -222,6 +226,11 @@ func compactionSign(ctx *RequestContext, previous conversationInFlight) (continu
 		return strings.HasPrefix(firstUserText(request), piCompactionSummary), sentAgain
 	case store.HarnessDeepSeekHarness:
 		return strings.HasPrefix(firstUserText(request), deepSeekHarnessCheckpoint), sentAgain
+	case store.HarnessCopilotCLI:
+		if !hasAnyPrefix(firstUserText(request), copilotSummaryOpenings) {
+			return false, false
+		}
+		return true, instruction == "" || sentAgain
 	case store.HarnessClaudeCode:
 		if !opensWithClaudeCodeSummary(request) {
 			return false, false

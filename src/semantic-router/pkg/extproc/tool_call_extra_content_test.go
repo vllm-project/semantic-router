@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -281,6 +282,39 @@ func TestToolCallExtraContentReturnsToTheGatewayThatGaveIt(t *testing.T) {
 		dispatched, _ = dispatchExtraContent(t, router, llmprotocol.OpenAIChatV1, chatFollowUp(held), "gpt")
 		require.NotContains(t, dispatched, "extra_content")
 	}
+}
+
+// A conversation left overnight goes on at another Router: the shared state
+// store still has the object the client dropped.
+func TestToolCallExtraContentOutlastsTheIdleTimeout(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	forget := func() {
+		routerToolCallExtraContent = newSessionMemo("tool-call-extra-content", sessionMemoLimit, sessionMemoBytes)
+	}
+	t.Cleanup(forget)
+	router := extraContentRouter()
+	calls := receivedChatCalls(t, extraContentReply(t, router, llmprotocol.OpenAIChatV1, "gemini", geminiSignedCallID, false), false)
+	require.Eventually(t, func() bool {
+		return strings.Contains(strings.Join(server.Keys(), " "), "tool-call-extra-content")
+	}, time.Second, time.Millisecond)
+
+	server.FastForward(23 * time.Hour)
+	forget()
+	dispatched, _ := dispatchExtraContent(t, router, llmprotocol.OpenAIChatV1, chatFollowUp(withoutExtraContent(t, calls)), "gemini")
+	requireGeminiAccepts(t, dispatched)
+}
+
+// A long tool loop at a model that knows no extra_content does not ask the
+// shared state store for each call of its history in every request.
+func TestToolCallExtraContentAsksTheStoreForACallOnce(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	router := extraContentRouter()
+	history := strings.TrimSuffix(string(chatFollowUp(withoutExtraContent(t, geminiToolCalls("call_of_another_model")))), "]}") +
+		`,{"role":"assistant","content":"Sunny in both."},{"role":"user","content":"Thanks. And Rome?"}]}`
+	dispatchExtraContent(t, router, llmprotocol.OpenAIChatV1, []byte(history), "gpt")
+	asked := server.CommandCount()
+	dispatchExtraContent(t, router, llmprotocol.OpenAIChatV1, []byte(history), "gpt")
+	require.Equal(t, asked, server.CommandCount())
 }
 
 // The field is provider state, not part of the conversation: the cache

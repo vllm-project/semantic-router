@@ -547,11 +547,24 @@ type Response struct {
 	MatchedStopSequence string
 	Usage               Usage
 	ProviderRequestID   string
+	// Reported is what the reply says about who answered it. The Router keeps
+	// it for its own records; no encoder writes it into a reply.
+	Reported ReportedIdentity
 	// Evidence is bounded, protocol-neutral model evidence for Router
 	// algorithms. It is never usage evidence and codecs do not publish it unless
 	// the target protocol explicitly represents the same semantic field.
 	Evidence ResponseEvidence
 	Error    *ProtocolError
+}
+
+// ReportedIdentity is what a provider's reply says about who answered it: the
+// model the reply names and, from a gateway that passes calls on to other
+// providers, the provider it names, such as OpenRouter's provider. A field the
+// reply leaves out is empty: not reported. A provider a gateway names is its
+// claim, not proof of where the call ran.
+type ReportedIdentity struct {
+	Model    string
+	Provider string
 }
 
 type ResponseEvidence struct {

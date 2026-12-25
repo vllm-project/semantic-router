@@ -28,6 +28,7 @@ def slim(rec: dict[str, Any]) -> dict[str, Any]:
         "selected_model": rec.get("selected_model"),
         "original_model": rec.get("original_model"),
         "actual_cost": rec.get("actual_cost"),
+        "currency": rec.get("currency"),
         "prompt_tokens": rec.get("prompt_tokens"),
         "completion_tokens": rec.get("completion_tokens"),
         "outcomes": rec.get("outcomes") or [],

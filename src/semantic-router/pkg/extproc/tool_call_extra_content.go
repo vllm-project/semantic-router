@@ -26,6 +26,13 @@ const (
 // tool call by the id the client holds, with the model that made the call.
 var routerToolCallExtraContent = newSessionMemo("tool-call-extra-content", sessionMemoLimit, sessionMemoBytes)
 
+// toolCallExtraContentTTL keeps the object as long as the record of a block of
+// reasoning, since the client sends the call for as long as it keeps the
+// conversation.
+func (r *OpenAIRouter) toolCallExtraContentTTL() time.Duration {
+	return max(r.sessionMemoTTL(), reasoningRecordMinTTL)
+}
+
 // recordToolCallExtraContent remembers the extra_content of the tool calls in
 // a reply of model that the session's client receives.
 func (r *OpenAIRouter) recordToolCallExtraContent(ctx *RequestContext, response *llmprotocol.Response, model string) {
@@ -38,7 +45,7 @@ func (r *OpenAIRouter) recordToolCallExtraContent(ctx *RequestContext, response 
 		source, _ := responseWireFormats(ctx)
 		received = protocolcodec.AnthropicReplyIdentifiers(source, received)
 	}
-	ttl, now := r.sessionMemoTTL(), time.Now()
+	ttl, now := r.toolCallExtraContentTTL(), time.Now()
 	for _, items := range append([][]llmprotocol.OutputItem{received.Output}, received.Alternatives...) {
 		for _, item := range items {
 			for _, content := range item.Content {
@@ -63,11 +70,12 @@ func (r *OpenAIRouter) projectToolCallExtraContent(
 ) (llmprotocol.Request, llmprotocol.Diagnostics) {
 	chat := target == llmprotocol.OpenAIChatV1
 	gemini := chat && r.servesGemini(model)
-	scope, ttl, now := sessionMemoScope(ctx), r.sessionMemoTTL(), time.Now()
-	project := func(call llmprotocol.ToolCall) llmprotocol.ToolCall {
+	scope, ttl, now, newest := sessionMemoScope(ctx), r.toolCallExtraContentTTL(), time.Now(), newestReply(request.Messages)
+	project := func(index int, call llmprotocol.ToolCall) llmprotocol.ToolCall {
 		var remembered sessionMemoEntry
 		if chat && scope != "" && call.ID != "" && (!gemini || len(call.ExtraContent) == 0) {
-			remembered, _ = routerToolCallExtraContent.get(sessionMemoKey{scope: scope, id: issuedShortToolCallID(call.ID)}, ttl, now)
+			key := sessionMemoKey{scope: scope, id: issuedShortToolCallID(call.ID)}
+			remembered, _ = routerToolCallExtraContent.getHeld(key, index >= newest, ttl, now)
 		}
 		switch {
 		case !gemini && (remembered.model == "" || remembered.model != model):
@@ -85,7 +93,7 @@ func (r *OpenAIRouter) projectToolCallExtraContent(
 			if content.ToolCall == nil {
 				continue
 			}
-			call := project(*content.ToolCall)
+			call := project(index, *content.ToolCall)
 			if len(call.ExtraContent) == len(content.ToolCall.ExtraContent) {
 				continue
 			}

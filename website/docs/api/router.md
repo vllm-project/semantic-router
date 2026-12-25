@@ -480,10 +480,9 @@ which have no such field, the Router restores it from the session. The object
 goes to `gemini` and `vertex-ai` providers and to the model that made the call.
 Other models receive the call without it, and the Router reports the dropped
 field in `x-vsr-warnings` when the client sent one.
-The session's record, which also tells the Router which model made a call,
-expires after five idle minutes by default. If tools can take longer, use one of
-these two provider types for Gemini and have the client send the object back, or
-raise `global.router.learning.protection.tuning.idle_timeout_seconds`.
+The Router keeps the session's record, which also says which model made a call,
+for at least a day after its last use. After that, only these two provider types
+receive an object the client sends back.
 
 Responses separately carries its own encrypted reasoning state as
 `encrypted_content` on reasoning items, including items with no text. Send
@@ -906,7 +905,10 @@ Two Prometheus counters follow the same accounting, once per settled response.
 provenance is `authoritative` or `derived`. `llm_provider_cache_responses_total{model,state}`
 counts each response under its `state`, so a response without usage counts as
 `unavailable` or `invalid` rather than as zero reads. A Router response-cache hit
-has no `provider_cache` and is counted by neither.
+has no `provider_cache` and is counted by neither. Nor are the reads the Router
+makes to [keep a prompt cached while tools run](../tutorials/plugin/prompt-cache.md#keep-a-prompt-cached-while-tools-run):
+`llm_prompt_cache_warm_reads_total{model,result}` counts those, and each is an
+outcome of the request's record.
 
 With complete usage and configured prices:
 

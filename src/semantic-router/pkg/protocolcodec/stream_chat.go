@@ -305,6 +305,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 	if err := decoder.observeProviderIdentity(chunk.ID, chunk.Model); err != nil {
 		return nil, diagnostics, err
 	}
+	decoder.observeReportedProvider(chunk.Provider)
 	if chunk.Error != nil {
 		events, failureErr := decoder.nextAfterHeld(chatStreamFailureEvent(chunk.Error))
 		return events, diagnostics, failureErr

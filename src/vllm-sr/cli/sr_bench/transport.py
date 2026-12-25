@@ -212,12 +212,25 @@ def mom_usage(
         except ValueError as exc:
             raise CallFailure("Invalid MoM usage receipt") from exc
         if (
-            receipt.get("version") != 1
+            not isinstance(receipt, dict)
+            or type(receipt.get("version")) is not int
+            or receipt["version"] != 1
             or not isinstance(receipt.get("complete"), bool)
             or not isinstance(receipt.get("calls"), list)
         ):
             raise CallFailure("Invalid MoM usage receipt contract")
         calls = receipt["calls"]
+        if not calls and not receipt["complete"]:
+            # The Router emits this sentinel when no complete call trace is available.
+            return {
+                "usage": None,
+                "cost_usd": None,
+                "model_usage": [],
+                "inference_call_count": None,
+                "usage_complete": False,
+                "cache_read_reported": None,
+                "cache_write_reported": None,
+            }
         if not 1 <= len(calls) <= MAX_RECEIPT_CALLS:
             raise CallFailure("Invalid MoM inference call count")
         breakdown = []
@@ -269,7 +282,8 @@ def mom_usage(
             "usage": usage,
             "cost_usd": cost,
             "model_usage": breakdown,
-            "inference_call_count": len(calls),
+            # An incomplete trace can omit calls, so its length is not a count.
+            "inference_call_count": len(calls) if receipt["complete"] else None,
             "usage_complete": complete,
             "cache_read_reported": None,
             "cache_write_reported": None,
@@ -647,7 +661,10 @@ def chat(
             result["inference_call_count"] = 1
         result["cost_complete"] = result["cost_usd"] is not None
         result["config_hash"] = router_receipts(response.headers).get("config_hash")
-        result["selected_model"] = response.headers.get("x-vsr-selected-model") or model
+        result["provider_model_observed"] = provider_model_observed
+        result["selected_model"] = response.headers.get("x-vsr-selected-model") or (
+            model if provider_model_observed else None
+        )
         result["decision"] = response.headers.get("x-vsr-selected-decision")
         result["response_status"] = response.status_code
         result["fault_injected"] = injected_fault is not None

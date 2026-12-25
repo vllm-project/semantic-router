@@ -71,7 +71,7 @@ func TestRouterSessionMemoryPreservesExactCandidate(t *testing.T) {
 	if err := json.Unmarshal(encoded, &restored); err != nil {
 		t.Fatal(err)
 	}
-	hydrateRouterSessionSnapshot(restored)
+	hydrateRouterSessionSnapshot(restored, now)
 	*restored.CurrentCandidate.UseReasoning = false
 	restored.CurrentCandidate.ReasoningEffort = "low"
 	snapshot, _ = GetRouterSessionSnapshot("exact", now)

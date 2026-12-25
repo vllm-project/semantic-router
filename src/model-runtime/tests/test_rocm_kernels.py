@@ -17,7 +17,7 @@ from vllm_srun.plugins.base import DeviceInfo
 @pytest.fixture
 def stand_ins(monkeypatch):
     fused = types.ModuleType("vllm_srun.accel.triton_gfx942")
-    for name in (*rocm.FUSED, *rocm.FUSED_GATED_DELTA):
+    for name in (*rocm.FUSED, *rocm.FUSED_GATED_DELTA, "head_prep"):
         setattr(fused, name, lambda *args, _name=name: _name)
     fp64 = types.ModuleType("vllm_srun.accel.triton_fp64_conv")
     fp64.FP64_ACCUMULATE = "fp64_accumulate"
@@ -26,10 +26,19 @@ def stand_ins(monkeypatch):
     fp64.gdn_prep_fp64 = lambda *args: "gdn_prep_fp64"
     rms = types.ModuleType("vllm_srun.accel.triton_rms_norm")
     rms.rms_norm = lambda *args: "rms_norm"
+    fp8 = types.ModuleType("vllm_srun.accel.triton_fp8")
+    fp8.silu_mul_codes = fp8.sigmoid_gate_codes = lambda *args: "codes"
+    tiles = types.ModuleType("vllm_srun.accel.triton_branch_attention")
+    tiles.branch_attention = lambda *args: "branch_attention"
+    sandwich = types.ModuleType("vllm_srun.accel.triton_sandwich")
+    sandwich.norm_add_rmsnorm = lambda *args: "norm_add_rmsnorm"
     for name, module in (
         ("triton_gfx942", fused),
         ("triton_fp64_conv", fp64),
         ("triton_rms_norm", rms),
+        ("triton_fp8", fp8),
+        ("triton_branch_attention", tiles),
+        ("triton_sandwich", sandwich),
     ):
         monkeypatch.setitem(sys.modules, f"vllm_srun.accel.{name}", module)
         monkeypatch.setattr(f"vllm_srun.accel.{name}", module, raising=False)
@@ -75,3 +84,23 @@ def test_the_invariant_rms_norm_runs_only_on_gfx942(stand_ins, arch):
     selected.use_variants({"rms_norm": INVARIANT})
     source = "triton" if arch == "gfx942" else "torch-reference"
     assert selected.select("rms_norm").source == source
+
+
+@pytest.mark.parametrize("arch", rocm.FUSED_ARCHS)
+def test_the_approximate_kernels_need_gfx942_and_consent(stand_ins, arch):
+    """MOBIUS-1's attention, sandwich and transposed products: gfx942's, and off for a family that names no slot."""
+    selected = kernels(arch)
+    names = ("branch_attention", "norm_add_rmsnorm")
+    assert not any(selected.has(name) for name in names)
+    # The exact ones that no other architecture was checked on.
+    for name in ("head_prep", "silu_mul_codes", "sigmoid_gate_codes"):
+        assert selected.has(name) is (arch == "gfx942")
+    selected.use_variants({"linear": "transposed"})
+    assert selected.select("linear").source == "torch-reference"
+    selected.consent(frozenset({*names, "linear"}))
+    assert all(selected.has(name) is (arch == "gfx942") for name in names)
+    source = "hipblaslt-transposed" if arch == "gfx942" else "torch-reference"
+    assert selected.select("linear").source == source
+    # An engine that runs exact kernels only keeps the released ones.
+    selected.consent(frozenset({*names, "linear"}), exact_only=True)
+    assert not any(selected.has(name) for name in names)

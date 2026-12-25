@@ -47,7 +47,7 @@ start-provider-mocker: provider-mocker-install ## Run the deterministic test bac
 bench-test-deps: $(HARNESS_VENV_DEPS) ## Install the bench package dependencies its reasoning and agent crew tests import
 	@"$(AGENT_PYTHON)" -m pip install --quiet -r bench/requirements.txt
 
-test-grounded-fusion-bench: $(HARNESS_VENV_DEPS) ## Test the grounded fusion DRACO loader, rubric judge and arm comparison offline
+test-grounded-fusion-bench: $(HARNESS_VENV_DEPS) vllm-sr-install-cli ## Test the grounded fusion DRACO loader, rubric judge and arm comparison offline
 	@"$(AGENT_PYTHON)" -m pytest -q bench/grounded_fusion
 
 # The real-tokenizer case downloads a Hugging Face tokenizer, so it stays a manual run.
@@ -79,6 +79,9 @@ test-router-flow-evalscope: router-flow-evalscope-deps ## Exercise native GPQA t
 test-agent-crew: bench-test-deps ## Test the agent crew harness against its stub router
 	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_crew
 
+test-agent-task-bench: $(HARNESS_VENV_DEPS) vllm-sr-install-cli ## Test native agent tasks and their sr-bench CLI against local HTTP
+	@"$(AGENT_PYTHON)" -m pytest -q bench/test_agent_task_live_benchmark.py src/vllm-sr/tests/test_sr_bench_agent_task.py
+
 test-looper-tts: $(HARNESS_VENV_DEPS) ## Test the offline Looper experiment and evidence contracts
 	@"$(AGENT_PYTHON)" -m unittest discover -s bench/looper_tts -t . -p 'test_*.py'
 
@@ -91,6 +94,6 @@ test-coding-agent-live: $(HARNESS_VENV_DEPS) ## Test the Claude Code lane's comm
 test-agent-run-replay-bench: $(HARNESS_VENV_DEPS) ## Test the agent run replay against a stand-in Router
 	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_run_replay
 
-test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-coding-agent-live ## Test every registered bench/ research tool test-agent-run-replay-bench
+test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live ## Test every registered bench/ research tool test-agent-run-replay-bench
 
-.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench router-flow-evalscope-deps test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-coding-agent-live test-bench-tools test-agent-run-replay-bench
+.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench router-flow-evalscope-deps test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live test-bench-tools test-agent-run-replay-bench
