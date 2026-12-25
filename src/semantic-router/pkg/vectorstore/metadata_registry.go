@@ -35,3 +35,11 @@ type FileRegistry interface {
 	ListFiles(ctx context.Context) ([]*FileRecord, error)
 	DeleteFile(ctx context.Context, id string) error
 }
+
+// VectorStoreFileRegistry persists file attachments and their ingestion status.
+type VectorStoreFileRegistry interface {
+	SaveVectorStoreFile(ctx context.Context, vsf *VectorStoreFile) error
+	ListVectorStoreFiles(ctx context.Context) ([]*VectorStoreFile, error)
+	DeleteVectorStoreFile(ctx context.Context, id string) error
+	DeleteVectorStoreFilesByStore(ctx context.Context, vectorStoreID string) error
+}

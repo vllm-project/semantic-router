@@ -3,89 +3,21 @@ package memory
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
 func memoryFromQueryColumns(queryResult []entity.Column) (*Memory, error) {
-	if !queryResultHasData(queryResult) {
-		return nil, fmt.Errorf("memory not found")
-	}
-
-	memory := &Memory{}
-	for _, col := range queryResult {
-		applyQueryColumnToMemory(memory, col)
-	}
+	_, cols := indexMilvusReadColumns(queryResult)
+	memory := cols.memoryAt(0, "")
 	if memory.ID == "" {
 		return nil, fmt.Errorf("memory not found")
 	}
 	return memory, nil
-}
-
-func queryResultHasData(queryResult []entity.Column) bool {
-	for _, col := range queryResult {
-		if col.Len() > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func applyQueryColumnToMemory(memory *Memory, col entity.Column) {
-	switch col.Name() {
-	case "id":
-		assignVarCharAtIndex(col, 0, func(v string) { memory.ID = v })
-	case "content":
-		assignVarCharAtIndex(col, 0, func(v string) { memory.Content = v })
-	case "user_id":
-		assignVarCharAtIndex(col, 0, func(v string) { memory.UserID = v })
-	case "memory_type":
-		assignVarCharAtIndex(col, 0, func(v string) { memory.Type = MemoryType(v) })
-	case "metadata":
-		populateMemoryFromMetadataJSON(memory, col)
-	case "created_at":
-		assignInt64AtIndex(col, 0, func(v int64) { memory.CreatedAt = time.Unix(v, 0) })
-	case "updated_at":
-		assignInt64AtIndex(col, 0, func(v int64) { memory.UpdatedAt = time.Unix(v, 0) })
-	case "embedding":
-		assignEmbeddingAtIndex(col, 0, func(v []float32) { memory.Embedding = v })
-	}
-}
-
-func assignVarCharAtIndex(col entity.Column, idx int, assign func(string)) {
-	c, ok := col.(*entity.ColumnVarChar)
-	if !ok || c.Len() <= idx {
-		return
-	}
-	val, _ := c.ValueByIdx(idx)
-	assign(val)
-}
-
-func assignInt64AtIndex(col entity.Column, idx int, assign func(int64)) {
-	c, ok := col.(*entity.ColumnInt64)
-	if !ok || c.Len() <= idx {
-		return
-	}
-	val, _ := c.ValueByIdx(idx)
-	assign(val)
-}
-
-func assignEmbeddingAtIndex(col entity.Column, idx int, assign func([]float32)) {
-	c, ok := col.(*entity.ColumnFloatVector)
-	if !ok || c.Len() <= idx {
-		return
-	}
-	assign(c.Data()[idx])
-}
-
-func populateMemoryFromMetadataJSON(memory *Memory, col entity.Column) {
-	c, ok := col.(*entity.ColumnVarChar)
-	if !ok || c.Len() == 0 {
-		return
-	}
-	val, _ := c.ValueByIdx(0)
-	populateMemoryFromMetadataString(memory, val)
 }
 
 func populateMemoryFromMetadataString(memory *Memory, raw string) {
@@ -100,6 +32,20 @@ func populateMemoryFromMetadataString(memory *Memory, raw string) {
 }
 
 func applyMemoryMetadataMap(memory *Memory, metadata map[string]interface{}) {
+	if fraction, present := metadata[milvusCreatedAtFraction]; present && memory.CreatedAtSecondsOnly {
+		ns, ok := fraction.(float64)
+		if ok && ns >= 0 && ns < float64(time.Second) && ns == math.Trunc(ns) {
+			memory.CreatedAt = memory.CreatedAt.Add(time.Duration(ns))
+			memory.CreatedAtSecondsOnly = false
+		} else {
+			logging.Warnf("MilvusStore: invalid creation time fraction; retaining whole-second precision")
+		}
+	}
+	// Search supplies the requesting user as a fallback; Get and List take
+	// the owner from the user_id column, not from optional metadata.
+	if userID, ok := metadata["user_id"].(string); ok && memory.UserID != "" {
+		memory.UserID = userID
+	}
 	if projectID, ok := metadata["project_id"].(string); ok {
 		memory.ProjectID = projectID
 	}
@@ -118,7 +64,7 @@ func applyMemoryMetadataMap(memory *Memory, metadata map[string]interface{}) {
 	applyProvenanceMetadata(memory, metadata)
 }
 
-type listResultColumns struct {
+type milvusReadColumns struct {
 	id        *entity.ColumnVarChar
 	content   *entity.ColumnVarChar
 	userID    *entity.ColumnVarChar
@@ -126,9 +72,10 @@ type listResultColumns struct {
 	metadata  *entity.ColumnVarChar
 	createdAt *entity.ColumnInt64
 	updatedAt *entity.ColumnInt64
+	embedding *entity.ColumnFloatVector
 }
 
-func indexListResultColumns(queryResult []entity.Column) (rowCount int, cols listResultColumns) {
+func indexMilvusReadColumns(queryResult []entity.Column) (rowCount int, cols milvusReadColumns) {
 	for _, col := range queryResult {
 		if col.Len() > rowCount {
 			rowCount = col.Len()
@@ -148,20 +95,29 @@ func indexListResultColumns(queryResult []entity.Column) (rowCount int, cols lis
 			cols.createdAt, _ = col.(*entity.ColumnInt64)
 		case "updated_at":
 			cols.updatedAt, _ = col.(*entity.ColumnInt64)
+		case "embedding":
+			cols.embedding, _ = col.(*entity.ColumnFloatVector)
 		}
 	}
 	return rowCount, cols
 }
 
-func memoryFromListRow(cols listResultColumns, row int) *Memory {
-	mem := &Memory{}
+// Get, List and Retrieve decode the same row, regardless of column order.
+func (cols milvusReadColumns) memoryAt(row int, defaultUserID string) *Memory {
+	mem := &Memory{UserID: defaultUserID}
 	assignVarCharColumnAt(cols.id, row, func(v string) { mem.ID = v })
 	assignVarCharColumnAt(cols.content, row, func(v string) { mem.Content = v })
-	assignVarCharColumnAt(cols.userID, row, func(v string) { mem.UserID = v })
 	assignVarCharColumnAt(cols.typeCol, row, func(v string) { mem.Type = MemoryType(v) })
-	assignListRowMetadata(cols.metadata, row, mem)
-	assignInt64ColumnAt(cols.createdAt, row, func(v int64) { mem.CreatedAt = time.Unix(v, 0) })
+	assignInt64ColumnAt(cols.createdAt, row, func(v int64) {
+		mem.CreatedAt = time.Unix(v, 0)
+		mem.CreatedAtSecondsOnly = true
+	})
 	assignInt64ColumnAt(cols.updatedAt, row, func(v int64) { mem.UpdatedAt = time.Unix(v, 0) })
+	assignVarCharColumnAt(cols.metadata, row, func(v string) { populateMemoryFromMetadataString(mem, v) })
+	assignVarCharColumnAt(cols.userID, row, func(v string) { mem.UserID = v })
+	if cols.embedding != nil && row < cols.embedding.Len() {
+		mem.Embedding = cols.embedding.Data()[row]
+	}
 	return mem
 }
 
@@ -179,12 +135,4 @@ func assignInt64ColumnAt(col *entity.ColumnInt64, row int, assign func(int64)) {
 	}
 	val, _ := col.ValueByIdx(row)
 	assign(val)
-}
-
-func assignListRowMetadata(metadataCol *entity.ColumnVarChar, row int, mem *Memory) {
-	if metadataCol == nil || metadataCol.Len() <= row {
-		return
-	}
-	val, _ := metadataCol.ValueByIdx(row)
-	populateMemoryFromMetadataString(mem, val)
 }

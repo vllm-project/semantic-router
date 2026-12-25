@@ -32,6 +32,24 @@ export function requestSummary(outcomes: readonly MetricSample[]): RequestSummar
   return { total, failed, errorRate: total > 0 ? failed / total : null }
 }
 
+export interface OutcomeBreakdown {
+  outcome: string
+  count: number
+}
+
+/** Non-success inference outcomes with positive counts, largest first. */
+export function failureOutcomes(outcomes: readonly MetricSample[]): OutcomeBreakdown[] {
+  const totals = new Map<string, number>()
+  for (const sample of outcomes) {
+    const outcome = sample.labels.outcome
+    if (!outcome || outcome === 'success' || sample.value === null || sample.value <= 0) continue
+    totals.set(outcome, (totals.get(outcome) ?? 0) + sample.value)
+  }
+  return [...totals]
+    .map(([outcome, count]) => ({ outcome, count }))
+    .sort((left, right) => right.count - left.count || left.outcome.localeCompare(right.outcome))
+}
+
 export type QuantileKey = (typeof LATENCY_QUANTILES)[number]['key']
 
 export function quantileSummary(
@@ -104,12 +122,19 @@ export function cacheRateSeries(series: readonly MetricSeries[], count: number) 
   return ratioValues(hits, sumValues([hits, misses], count))
 }
 
+export interface ModelErrorReason {
+  reason: string
+  count: number
+}
+
 export interface ModelRow {
   model: string
   requests: number | null
   errors: number | null
   /** Errors over requests, capped at all of them; null without requests. */
   errorRate: number | null
+  /** Per-reason error counts when reported by `llm_request_errors_total`. */
+  errorReasons?: ModelErrorReason[]
   /** P95 completion latency in seconds. */
   latency: number | null
   tokens: number | null
@@ -120,6 +145,7 @@ export interface ModelRow {
 export function modelRows(samples: readonly MetricSample[]): ModelRow[] {
   const rows = new Map<string, ModelRow>()
   const costs = new Map<string, MetricSample[]>()
+  const reasons = new Map<string, Map<string, number>>()
   for (const sample of samples) {
     const model = sample.labels.model
     if (!model) continue
@@ -133,9 +159,21 @@ export function modelRows(samples: readonly MetricSample[]): ModelRow[] {
       cost: [],
     }
     rows.set(model, row)
-    const stat = sample.labels.stat as ModelMetric | undefined
+    const stat = sample.labels.stat as ModelMetric | 'error_reasons' | undefined
     if (stat === 'cost') costs.set(model, [...(costs.get(model) ?? []), sample])
-    else if (stat === 'requests' || stat === 'errors' || stat === 'latency' || stat === 'tokens') {
+    else if (stat === 'error_reasons') {
+      const reason = sample.labels.reason
+      if (reason && sample.value !== null && sample.value > 0) {
+        const byReason = reasons.get(model) ?? new Map<string, number>()
+        byReason.set(reason, (byReason.get(reason) ?? 0) + sample.value)
+        reasons.set(model, byReason)
+      }
+    } else if (
+      stat === 'requests' ||
+      stat === 'errors' ||
+      stat === 'latency' ||
+      stat === 'tokens'
+    ) {
       row[stat] = sample.value
     }
   }
@@ -145,6 +183,12 @@ export function modelRows(samples: readonly MetricSample[]): ModelRow[] {
       row.requests !== null && row.requests > 0
         ? Math.min(1, (row.errors ?? 0) / row.requests)
         : null
+    const byReason = reasons.get(row.model)
+    if (byReason && byReason.size > 0) {
+      row.errorReasons = [...byReason]
+        .map(([reason, count]) => ({ reason, count }))
+        .sort((left, right) => right.count - left.count || left.reason.localeCompare(right.reason))
+    }
   }
   return [...rows.values()].sort(
     (left, right) =>
