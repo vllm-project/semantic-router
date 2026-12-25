@@ -44,6 +44,17 @@ func TestApplyDecisionOutputAddsTheHostedImageOperation(t *testing.T) {
 	if ApplyDecisionOutput(asked, outputDecision(config.OutputKindImage)) || asked.ImageGeneration.Size != "512x512" {
 		t.Fatalf("the request's own operation must stay: %+v", asked)
 	}
+	editDecision := &config.Decision{
+		Name:   "edit",
+		Output: &config.DecisionOutput{Kind: config.OutputKinds{config.OutputKindImage}, Action: config.OutputActionEdit},
+	}
+	edited := textRequest("add a sunset sky")
+	if !ApplyDecisionOutput(edited, editDecision) ||
+		edited.ImageGeneration == nil ||
+		edited.ImageGeneration.Action != config.OutputActionEdit ||
+		edited.ToolChoice.Mode != llmprotocol.ToolChoiceImageGeneration {
+		t.Fatalf("an image edit decision: %+v", edited)
+	}
 }
 
 // The contract's capabilities join the request's: a candidate filter on

@@ -1,3 +1,8 @@
+---
+title: ReMoM (Reasoning for Mixture of Models)
+description: remom runs several candidate models across bounded rounds and synthesizes their responses into one answer.
+---
+
 # ReMoM (Reasoning for Mixture of Models)
 
 ## Overview
@@ -27,8 +32,11 @@ ReMoM orchestrates multiple rounds of parallel model calls:
 3. **Round 2**: Launch `breadth_schedule[1]` calls, feeding compacted responses as context.
 4. **Final Synthesis**: One final call synthesizes all intermediate results into a coherent answer.
 
-ReMoM backend subrequests are non-streaming so each round receives complete
-outputs. A streaming client response is emitted only after final synthesis.
+ReMoM candidate-round subrequests are non-streaming so each later round receives
+complete outputs. When `global.integrations.looper.streaming.enabled` is `true`, an
+eligible OpenAI Chat Completions or Responses request streams the final
+synthesis call as it is generated. Requests that need a full-response
+transformation, including an `output_contract`, remain buffered deliberately.
 
 The breadth schedule controls how many calls happen per round. For example `[32, 4]` means 32 calls in round 1, 4 in round 2, then 1 final synthesis call.
 
@@ -205,6 +213,9 @@ and reason `router_extension_unsupported_protocol` or
 `router_extension_size_limit`. The warning also accompanies immediate Looper
 responses. Required answer content remains subject to the normal protocol
 limits; an answer that cannot fit is rejected.
+
+A final synthesis the Router streams natively, to a Chat or Responses client,
+omits the trace without a warning. Router Replay keeps it.
 
 Provider fields do not acquire router provenance by using the same name. The
 router validates provider content separately from its internal trace data.

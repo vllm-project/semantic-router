@@ -401,7 +401,7 @@ A served model batches and computes as its engine arguments say (`EngineArgs`,
 | `batch_window_ms` | 2.0 | How long the scheduler collects requests after the first, before it plans the queue |
 | `layer_yield_tokens` | 0 (off) | A batch of more tokens than this pauses between its backbone layers and runs the waiting batches expected to finish before it (`scheduler/yielding.py`) |
 | `dtype` | `auto` | The precision the backbone computes in; `auto` is the one the model was published in, except Decision 3.0's FP32 on CPUs without their own BF16 references |
-| `enable_shared_context` | the family's | Shared-context trees for multi-question decision requests; on by default only where the family's records show no accuracy loss (Decision 2.0, and state-once Decision 3.0 packages, whose requests always branch from their state: there it only decides whether whole requests share forwards) |
+| `enable_shared_context` | the family's | Shared-context trees for multi-question decision requests; on by default only where the family's records show no accuracy loss (Decision 2.0, and state-once Decision 3.0 and MOBIUS-1 packages, whose requests always branch from their state: there it only decides whether whole requests share forwards) |
 
 Limits left unset take the device's memory class (`scheduler/calibration.py`:
 32,768 tokens and 256 rows at 160 GB and more, 16,384 / 128 from 64 GB,
@@ -421,11 +421,15 @@ The batcher (`scheduler/batching.py`) plans the rows of every queued request
 together (`coalesced`), one lane at a time (`LoadedModel.lane`; Decision 3.0:
 text rows and rows that read media), with a token budget per lane
 (`coalesced_token_budget(lane)`). Padded forwards take rows longest first; a
-model that packs merged rows fills forwards in arrival order and counts their
-summed length. The n-th batches of the lanes share one turn (`Batch.sub`): the
-scheduler runs each as its own forward, the one expected to take least first,
-and answers its rows as soon as it ran, so a planning round adds as many turns
-as its busiest lane needs. A row's padding, neighbours and GEMM shapes depend
+model that sets `length_cut_tokens` (Decision 2.0: 2,048) ends one at a row of
+a shorter power-of-two length class once it holds that many padded tokens, so
+the short rows of a busy round stop padding to its longest
+(`docs/records/rocm-mi300x-length-cut.md`). A model that packs merged rows
+fills forwards in arrival order and counts their summed length. The n-th
+batches of the lanes share one turn (`Batch.sub`): the scheduler runs each as
+its own forward, the one expected to take least first, and answers its rows as
+soon as it ran, so a planning round adds as many turns as its busiest lane
+needs. A row's padding, neighbours and GEMM shapes depend
 on the rows beside it, so an answer can move by rounding. A request here is one
 forward, with no later step where it could join others, so the batching window
 is what lets a burst share it. A
@@ -733,6 +737,7 @@ Before any model code runs, the family verifies the package:
 | `vela3` | `vllm-sr/vela3-fast` | `7cbefd4b` |
 | `vela3_pico` | `vllm-sr/vela3.1-pico-{380m, 150m}` | 380m `a79cbf66`, 150m `dad77ad7` (the `v1.0` tags; [record](records/vela31-pico-parity.md)) |
 | `multimodal_embedding` | `vllm-sr/Vela-1.0-Omni-{Nano, Mini}` | Nano `2ff2d663`, Mini `801bae3a` (the published weights, section 8.5) |
+| `mobius` | `vllm-sr/mobius-1` | `e17c4ecd` ([record](records/rocm-mobius-1-parity.md)) |
 
 Each family names its table (`ModelFamily.builtin_table`); the built-in
 families keep theirs in `registry/tables/<family>.py`, with the full
@@ -1057,6 +1062,25 @@ question as its own row under the same mask (`ForwardBatch.states`); the two
 differ only by rounding ([record](records/state-once.md)). A question costs its
 block and its share of the state, so `usage.input_tokens` counts the state once
 and each question's block.
+
+**A request over the token budget.** The MOBIUS family splits a request of
+more tokens than `max_num_batched_tokens` into forwards within it
+(`LoadedModel.context_split`), and its state is still encoded once: the first
+forward keeps the state's keys and values in every layer (`branch.Context`,
+53 KB a token on MOBIUS-1), and the others branch their blocks from them
+without the state's rows. The engine holds kept states up to a quarter of the
+free device memory and 8 GiB, least recently used first
+(`engines/native/contexts.py`); one that was dropped is encoded again, and a
+forward that runs out of memory drops them all and runs once more. Between
+two forwards of a long request the scheduler runs shorter ones, so a request
+of thousands of questions does not hold the device. On gfx942 a layer's
+attention is one launch over a work list (`models/branch_tiles.py`,
+`accel/triton_branch_attention.py`): each tile of queries reads its state's
+keys in place, where a variable-length kernel needs a copy of them in front of
+every block's own. Requests of up to 128 questions list them in front of the
+state, as the model was trained to read them; longer ones don't, which
+answers better than a list that long
+([record](records/rocm-mobius-1-many-questions.md)).
 
 **Prompt layout and temperature per request.** Two optional
 `decision_config.json` fields, both covered by the identity, change how a
@@ -1424,12 +1448,18 @@ Section 13.4.
 | --- | --- | --- |
 | `native` | Qwen3, Qwen3.5 (GDN hybrid), ModernBERT, BERT, unmerged LoRA; Omni's SigLIP, Whisper and CLAP towers; hidden states, gathered rows, shared-context trees, state-once branches | Every accelerator |
 | `onnxruntime` (optional: the `onnx` extra, not in the router images) | Package ONNX graphs (heads baked in) and prepared Omni bundles | CPU EP (validated); CUDA EP, ROCm / MIGraphX EPs and the OpenVINO EP when the installed build provides them (unvalidated until recorded) |
-| `vllm` (optional: the `vllm` extra, not in the router images; `auto` never picks it, so name it with `--engine vllm`) | Qwen3 and Qwen3.5 (GDN hybrid) backbones through vLLM's pooling runner, in process; gathered rows of padded text batches | CUDA |
+| `vllm` (optional: the `vllm` extra, not in the router images; `auto` never picks it, so name it with `--engine vllm`) | Qwen3 and Qwen3.5 (GDN hybrid) backbones through vLLM's pooling runner, in process; gathered rows of padded text batches | CUDA or ROCm gfx942 with the matching vLLM build |
+
+On one MI300X, `--engine vllm --device rocm:0` matched all three ROCm
+golden answers each for Decision 2.0 Kai and Eos with vLLM 0.35.0+rocm101
+and PyTorch 2.13.0+rocm10.1.0. Eos also needs FLA 0.5.2 for its recorded
+kernel choices. Without it the check reported `unverified` even though
+all three answers matched.
 
 | Accelerator | Status | Kernels |
 | --- | --- | --- |
 | `cpu` | validated | pure-torch references, FP32; on x86, encoder linears through oneDNN's pre-packed FP32 kernel (weights reordered once at load, batch-invariant, within 3.3e-6 of `F.linear`); with `VLLM_SRUN_ZENTORCH` set on AMD EPYC Turin onwards (CPU family 1Ah), zentorch's prepacked FP32 and BF16 linear and `zentorch_sdpa` as approximate kernels for families that consent to those slots on CPUs (vela3-fast: linear, `cpu-zentorch-linear-vela3.md`; Decision 3.0 and Vela 3.0 d3: linear, `cpu-zentorch-d3.md`, and Decision 3.0's BF16 on a class with references naming zentorch, `cpu-zentorch-d3-bf16.md`; no family consents to SDPA yet) |
-| `rocm` | validated (MI300X, MI325X) | BF16 autocast, FLA gated delta, causal-conv1d, exact-shape HIP graphs, bit-exact fused Triton element-wise kernels (gfx942) |
+| `rocm` | validated (MI300X, MI325X) | BF16 autocast, FLA gated delta, causal-conv1d, exact-shape HIP graphs, bit-exact fused Triton element-wise kernels (gfx942; gfx1201, Windows and Linux, `rocm-gfx1201-fused.md`) |
 | `cuda` | validated (H200, A100, Tesla T4; Vela 2.0 0.3B@32 p50 known regression on H200; `docs/records/cuda-*.md`) | the same kernel slots; fused kernels without bit-exact evidence stay off the exact profile (`cuda-fused-kernels.md`); on Ampere and newer with Triton, a consenting family may use them under `max_speed` (Decision 2.0; `cuda-fused-approximate.md`); fused gated-delta prep (`gdn_prep`) needs FLA but does not require causal-conv1d to be installed; optional causal-conv1d is approximate on CUDA, so exact-only/non-consenting models use torch reference even when it is installed; [convolution evidence and released-runtime impact](records/cuda-causal-conv1d-exactness.md); [A/B model comparison](records/cuda-gdn-prep-without-causal-conv1d.md) |
 | `xpu`, `mps` | built-in plugins, **unvalidated** | pure-torch references |
 
@@ -1904,7 +1934,7 @@ hardware, with the records in `docs/records/<workstream>-*`. The techniques:
 
 | Where | Technique | Records |
 | --- | --- | --- |
-| Decision models | exact-shape HIP / CUDA graphs with host-built masks (and, on CUDA only, of Vela 2.0's forest forward), bit-exact fused Triton kernels (FP32 and BF16 streams on gfx942), lean LoRA, shared-context trees (prefix plus GDN state hand-off), cross-request batching, pinned kernel choices, the 2 GiB guard; Decision 1.0 encoders keep one graph set and one reduced copy per layer stack | `rocm-mi325x-*`, `rocm-mi300x-fused.md` (each fast path on and off), `cuda-vela-forest-graphs.md`, `decision1-performance.md`, `vela2-performance.md`, `decision3-graphs.md` |
+| Decision models | exact-shape HIP / CUDA graphs with host-built masks (and, on CUDA only, of Vela 2.0's forest forward), bit-exact fused Triton kernels (FP32 and BF16 streams on gfx942 and gfx1201), lean LoRA, shared-context trees (prefix plus GDN state hand-off), cross-request batching, pinned kernel choices, the 2 GiB guard; Decision 1.0 encoders keep one graph set and one reduced copy per layer stack | `rocm-mi325x-*`, `rocm-mi300x-fused.md` (each fast path on and off), `rocm-gfx1201-fused.md`, `cuda-vela-forest-graphs.md`, `decision1-performance.md`, `vela2-performance.md`, `decision3-graphs.md` |
 | Runtime core | one bundled call per request and process; a bundle's tasks for one model as one job group (one forward for every head reading the same input); per-model content-hash result cache; shortest-expected-finish scheduling that answers each job when its own batches ran and lets short requests run between the windows of a long one (section 9); package files verified in parallel | `router-latency-cpu.md` |
 | Encoders | packed (varlen) attention in length groups; banded local attention for long rows (from 1,024 tokens on CPU, 2,048 on GPU); oneDNN pre-packed FP32 linears on the CPU reference path, batch-invariant as probed at load, so concurrent requests merge without a window; power-of-two LoRA scalings folded into the B factor at load (bit-exact, one kernel less per adapter layer); dynamic cross-request batching (the default); encoder graphs per shape bucket on GPU, replayed only when padding stays small; a fused gfx942 rotary kernel; reduced copies in merged forwards only where the records show no decision changed (CPU `float32-packed` for Decision 1.0 Kai, Lex and Route and the Vela 2.0 0.3B; BF16 and int8 measured and refused elsewhere); Omni's four towers on the CPU's one OpenMP team, with NumPy's OpenBLAS on one thread; per-hardware kernel registry | `vela1-performance.md`, `embed-performance.md`, `decision1-performance.md`, `vela2-performance.md` |
 | Router | parallel signal goroutines with one `/v1/bundle` per request stage and runtime process; a per-deployment result cache; independent deployment/replica workers with a stable CPU thread budget; deadlines and fail-open; pure-Go keyword scoring and model selectors (AVX2 / FMA and NEON dot kernels with a pure-Go fallback) | `router-latency-cpu.md` (historical process layout), `router-latency-rocm.md`, `stores-algorithms.md`, `stores-consumers.md` |

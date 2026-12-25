@@ -7,7 +7,7 @@ import {
   DetailSheetHeader,
   IconTile,
   Skeleton,
-  toast,
+  copyTextWithFeedback,
 } from '../../ui'
 import RunComparison from './RunComparison'
 import { Notice } from './benchUi'
@@ -59,10 +59,11 @@ export default function CompareSheet({
             variant="outline"
             size="sm"
             onClick={() => {
-              void navigator.clipboard?.writeText(window.location.href).catch(() => undefined)
-              toast.success('Comparison link copied', {
-                description: 'The link reopens these runs with the same selection.',
-              })
+              void copyTextWithFeedback(
+                window.location.href,
+                'Comparison link copied',
+                'The link reopens these runs with the same selection.',
+              )
             }}
           >
             <Link2 aria-hidden="true" />

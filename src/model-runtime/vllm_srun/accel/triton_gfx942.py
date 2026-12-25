@@ -1,4 +1,4 @@
-"""Fused Triton kernels for the element-wise ops of Qwen3.5 / Qwen3 decoder layers and ModernBERT (ROCm gfx942).
+"""Fused Triton kernels for the element-wise ops of Qwen3.5 / Qwen3 decoder layers and ModernBERT (ROCm gfx942, gfx1201).
 
 Each kernel computes exactly what the eager decoder layer computes under BF16
 autocast, bit for bit: FP32 residual stream and norms, BF16 wherever the eager
@@ -10,12 +10,15 @@ gated-norm weight rounds its product, and BF16 rotary tables round each RoPE
 product and the sum. Transcendentals call the same OCML functions as the ATen
 and causal-conv1d kernels, floating-point contraction is off (those builds do
 not fuse multiply-adds), the RMSNorm means are summed in the order of ATen's
-ROCm row reduction (one 64-lane wavefront per row, four accumulators per lane,
-then a lane tree; rows of 128 use 32 lanes), and ``torch.rsqrt``, which is
-correctly rounded on ROCm, is reproduced through FP64. That order holds for
-the row counts the engine runs (padded batches are multiples of 8 tokens); the
-ROCm accelerator registers these kernels only on gfx942. The released packages'
-runtime ships the same kernels (its ``decision2/fast_kernels.py``).
+ROCm row reduction (on gfx942 one 64-lane wavefront per row, four accumulators
+per lane, then a lane tree; rows of 128 use 32 lanes), and ``torch.rsqrt``,
+which is correctly rounded on ROCm, is reproduced through FP64. That order
+holds for the row counts the engine runs (padded batches are multiples of 8
+tokens); the ROCm accelerator registers these kernels on ``rocm.FUSED_ARCHS``.
+On a wave32 GPU (RDNA4, gfx1201) ATen reduces a row with 32 lanes of four
+accumulators, and with two waves, the upper added to the lower first, when a
+call has 8 rows or fewer (``wave_size``, ``row_threads``). The released
+packages' runtime ships the gfx942 kernels (its ``decision2/fast_kernels.py``).
 
 Kernels:
     add_rmsnorm     residual add + RMSNorm (by 1 + w for Qwen3.5, w for Qwen3), BF16 Linear input
@@ -25,6 +28,7 @@ Kernels:
     gated_rmsnorm   Gated DeltaNet output norm with the SiLU(z) gate
     attn_prep       (Qwen3.5: q / gate split,) q / k RMSNorm, RoPE, [B, H, T, D] layout
     sigmoid_gate    attention output * sigmoid(gate)
+    head_prep       Muse Glimmer's q or k: RMSNorm without a weight, the query scale, RoPE
     rotary_half     ModernBERT's FP32 rotate-half rotary of q and k, [B, H, T, D] out
 """
 
@@ -106,6 +110,84 @@ def sumsq_256(x, R: tl.constexpr):
 
 
 @triton.jit
+def lane_tree32(v, R: tl.constexpr):
+    """[R, 32] -> [R]: the shfl_down tree of offsets 1, 2, ..., 16."""
+    a, b = tl.split(tl.reshape(v, [R, 16, 2]))
+    v = a + b
+    a, b = tl.split(tl.reshape(v, [R, 8, 2]))
+    v = a + b
+    a, b = tl.split(tl.reshape(v, [R, 4, 2]))
+    v = a + b
+    a, b = tl.split(tl.reshape(v, [R, 2, 2]))
+    v = a + b
+    a, b = tl.split(tl.reshape(v, [R, 1, 2]))
+    return tl.reshape(a + b, [R])
+
+
+@triton.jit
+def combine_threads(acc, R: tl.constexpr, THREADS: tl.constexpr):
+    """[R, THREADS, 4] accumulators -> [R, THREADS]: ((a0 + a1) + a2) + a3."""
+    even, odd = tl.split(tl.reshape(acc, [R, THREADS, 2, 2]))
+    a0, a2 = tl.split(even)
+    a1, a3 = tl.split(odd)
+    return ((a0 + a1) + a2) + a3
+
+
+@triton.jit
+def thread_reduce(v, R: tl.constexpr, THREADS: tl.constexpr, WAVE: tl.constexpr):
+    """[R, THREADS] -> [R] in ATen's ROCm row-reduction order.
+
+    A wave64 row (gfx942) is one shfl_down tree over 64 lanes. A wave32 row (RDNA, gfx12) is a
+    tree over 32 lanes; when ATen gives a row two waves (8 rows or fewer), the upper wave is first
+    added to the lower one through shared memory.
+    """
+    if WAVE == 64:
+        out = lane_tree64(v, R)
+    elif THREADS == 64:
+        lo, hi = tl.split(tl.permute(tl.reshape(v, [R, 2, 32]), (0, 2, 1)))
+        out = lane_tree32(lo + hi, R)
+    else:
+        out = lane_tree32(v, R)
+    return out
+
+
+@triton.jit
+def sumsq_head(x, R: tl.constexpr, D: tl.constexpr, WAVE: tl.constexpr):
+    """[R, D] -> [R] for a head norm (D of 128 or 256): ATen's order on the device's wave size."""
+    if D == 128:
+        out = sumsq_128(x, R)
+    elif WAVE == 64:
+        out = sumsq_256(x, R)
+    else:
+        # Two four-wide loads per lane, accumulated in load order.
+        acc = tl.reshape(x * x, [R, 2, 32, 4])
+        first, second = tl.split(tl.permute(acc, (0, 2, 3, 1)))
+        out = lane_tree32(combine_threads(first + second, R, 32), R)
+    return out
+
+
+def wave_size(device: Any) -> int:
+    """The wavefront size whose reduction order the norms follow: 32 on RDNA, else 64.
+
+    64 on CDNA (gfx9) and on CUDA, where the kernels are registered as approximate.
+    """
+    index = device.index if device.index is not None else torch.cuda.current_device()
+    if index not in _WAVE:
+        arch = getattr(torch.cuda.get_device_properties(index), "gcnArchName", "")
+        rdna = torch.version.hip is not None and not arch.startswith("gfx9")
+        _WAVE[index] = 32 if rdna else 64
+    return _WAVE[index]
+
+
+_WAVE: dict[int, int] = {}
+
+
+def row_threads(rows: int, wave: int) -> int:
+    """Threads ATen's ROCm row reduction gives one row: two waves on wave32 when 8 rows or fewer."""
+    return 64 if wave == 32 and rows <= 8 else wave
+
+
+@triton.jit
 def _add_rmsnorm_kernel(
     res_ptr,
     delta_ptr,
@@ -119,14 +201,18 @@ def _add_rmsnorm_kernel(
     HAS_DELTA: tl.constexpr,
     BF16_STREAM: tl.constexpr,
     R: tl.constexpr,
+    THREADS: tl.constexpr,
+    WAVE: tl.constexpr,
 ):
+    # One chunk is a four-wide load by each of the row's THREADS threads.
+    CHUNK: tl.constexpr = THREADS * 4
     rows = tl.program_id(0) * R + tl.arange(0, R)
     rmask = (rows < M)[:, None]
     base = rows[:, None].to(tl.int64) * H
-    cols = tl.arange(0, 256)[None, :]
-    acc = tl.zeros([R, 64, 4], dtype=tl.float32)
-    for c in range(0, H // 256):
-        offs = base + c * 256 + cols
+    cols = tl.arange(0, CHUNK)[None, :]
+    acc = tl.zeros([R, THREADS, 4], dtype=tl.float32)
+    for c in range(0, H // CHUNK):
+        offs = base + c * CHUNK + cols
         x = tl.load(res_ptr + offs, mask=rmask, other=0.0)
         if BF16_STREAM:
             x = x.to(tl.float32)
@@ -135,11 +221,11 @@ def _add_rmsnorm_kernel(
             if BF16_STREAM:
                 x = x.to(tl.bfloat16).to(tl.float32)
             tl.store(hidden_ptr + offs, x, mask=rmask)
-        acc = acc + sumsq_vec4_chunk(x, R)
-    var = lane_tree64(combine_vec4(acc, R), R) * inv_h
+        acc = acc + tl.reshape(x * x, [R, THREADS, 4])
+    var = thread_reduce(combine_threads(acc, R, THREADS), R, THREADS, WAVE) * inv_h
     rstd = rsqrt_rn(var + eps)[:, None]
-    for c in range(0, H // 256):
-        offs = base + c * 256 + cols
+    for c in range(0, H // CHUNK):
+        offs = base + c * CHUNK + cols
         x = tl.load(res_ptr + offs, mask=rmask, other=0.0)
         if BF16_STREAM:
             x = x.to(tl.float32)
@@ -147,7 +233,7 @@ def _add_rmsnorm_kernel(
             x = x + tl.load(delta_ptr + offs, mask=rmask, other=0.0).to(tl.float32)
             if BF16_STREAM:
                 x = x.to(tl.bfloat16).to(tl.float32)
-        y = (x * rstd) * tl.load(w1_ptr + c * 256 + cols)
+        y = (x * rstd) * tl.load(w1_ptr + c * CHUNK + cols)
         tl.store(out_ptr + offs, y.to(tl.bfloat16), mask=rmask)
 
 
@@ -167,6 +253,7 @@ def add_rmsnorm(
     rows = residual.numel() // H
     hidden = residual if delta is None else torch.empty_like(residual)
     out = torch.empty(residual.shape, dtype=torch.bfloat16, device=residual.device)
+    wave = wave_size(residual.device)
     _add_rmsnorm_kernel[(triton.cdiv(rows, 2),)](
         residual,
         delta if delta is not None else residual,
@@ -180,6 +267,8 @@ def add_rmsnorm(
         HAS_DELTA=delta is not None,
         BF16_STREAM=residual.dtype == torch.bfloat16,
         R=2,
+        THREADS=row_threads(rows, wave),
+        WAVE=wave,
         num_warps=4,
         **EXACT,
     )
@@ -452,6 +541,7 @@ def _head_prep_kernel(
     ROUND_BEFORE_WEIGHT: tl.constexpr,
     BF16_ROPE: tl.constexpr,
     R: tl.constexpr,
+    WAVE: tl.constexpr,
 ):
     # R tokens of one head per program; every row's arithmetic is the one-row order. One tensor per launch:
     # choosing the query or key pointer at run time trips Triton 3.7's AMD CanonicalizePointers pass when
@@ -468,10 +558,7 @@ def _head_prep_kernel(
     wp = w_ptr
     dst = dst_ptr + (((b * NH + hid) * T + t) * D)[:, None]
     x = tl.load(src + d[None, :], mask=rmask, other=0.0).to(tl.float32)
-    if D == 256:
-        sumsq = sumsq_256(x, R)
-    else:
-        sumsq = sumsq_128(x, R)
+    sumsq = sumsq_head(x, R, D, WAVE)
     rstd = rsqrt_rn(sumsq * inv_d + eps)[:, None]
     xp = tl.load(src + partner[None, :], mask=rmask, other=0.0).to(tl.float32)
     w = tl.load(wp + d)[None, :]
@@ -557,6 +644,7 @@ def attn_prep(
             ROUND_BEFORE_WEIGHT=not zero_centred,
             BF16_ROPE=cos.dtype == torch.bfloat16,
             R=rows,
+            WAVE=wave_size(dev),
             num_warps=4,
             **EXACT,
         )
@@ -621,6 +709,87 @@ def sigmoid_gate(attn_out: Any, gate: Any) -> Any:
         gate.stride(2),
         D=D,
         HB=4,
+        num_warps=4,
+        **EXACT,
+    )
+    return out
+
+
+@triton.jit
+def _plain_head_kernel(
+    x_ptr,
+    cos_ptr,
+    sin_ptr,
+    out_ptr,
+    T,
+    H,
+    eps,
+    inv_d,
+    scale,
+    D: tl.constexpr,
+    R: tl.constexpr,
+    SCALED: tl.constexpr,
+    ROTARY: tl.constexpr,
+    WAVE: tl.constexpr,
+):
+    t = tl.program_id(0).to(tl.int64) * R + tl.arange(0, R)
+    m = (t < T)[:, None]
+    d = tl.arange(0, D)
+    offs = ((t * H + tl.program_id(1)) * D)[:, None]
+    x = tl.load(x_ptr + offs + d[None, :], mask=m, other=0.0).to(tl.float32)
+    rstd = rsqrt_rn(sumsq_head(x, R, D, WAVE) * inv_d + eps)[:, None]
+    y = (x * rstd).to(tl.bfloat16).to(tl.float32)
+    if SCALED:
+        y = (y * scale).to(tl.bfloat16).to(tl.float32)
+    if ROTARY:
+        half: tl.constexpr = D // 2
+        partner = tl.where(d < half, d + half, d - half)
+        xp = tl.load(x_ptr + offs + partner[None, :], mask=m, other=0.0).to(tl.float32)
+        yp = (xp * rstd).to(tl.bfloat16).to(tl.float32)
+        if SCALED:
+            yp = (yp * scale).to(tl.bfloat16).to(tl.float32)
+        yp = tl.where(d[None, :] < half, -yp, yp)
+        table = (t * D)[:, None] + d[None, :]
+        c = tl.load(cos_ptr + table, mask=m, other=0.0).to(tl.float32)
+        s = tl.load(sin_ptr + table, mask=m, other=0.0).to(tl.float32)
+        # BF16 heads times BF16 tables: each product and the sum round to BF16
+        y = (y * c).to(tl.bfloat16).to(tl.float32) + (yp * s).to(tl.bfloat16).to(
+            tl.float32
+        )
+    tl.store(out_ptr + offs + d[None, :], y.to(tl.bfloat16), mask=m)
+
+
+def head_prep(
+    x: Any, eps: float, scale: float | None, rotary: tuple[Any, Any] | None
+) -> Any:
+    """Muse Glimmer's projected heads as its attention takes them, ``[T, H, D]`` BF16 in and out.
+
+    ``x * (mean(x^2) + eps)^-0.5`` rounded to BF16, times the query scale
+    where one is given, then RoPE by the contiguous BF16 tables ``rotary``
+    (``[T, D]`` cos and sin), each eager op's rounding kept.
+    """
+    T, H, D = x.shape
+    if D not in (128, 256):
+        raise ValueError("head_prep reduces rows of 128 or 256")
+    x = x.contiguous()
+    out = torch.empty_like(x)
+    cos, sin = (x, x) if rotary is None else rotary
+    rows = 16 if D == 128 else 8
+    _plain_head_kernel[(triton.cdiv(T, rows), H)](
+        x,
+        cos,
+        sin,
+        out,
+        T,
+        H,
+        eps,
+        float(np.float32(1.0) / np.float32(D)),
+        1.0 if scale is None else scale,
+        D=D,
+        R=rows,
+        SCALED=scale is not None,
+        ROTARY=rotary is not None,
+        WAVE=wave_size(x.device),
         num_warps=4,
         **EXACT,
     )

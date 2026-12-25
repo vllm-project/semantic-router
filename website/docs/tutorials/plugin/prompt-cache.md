@@ -1,3 +1,8 @@
+---
+title: Prompt Cache
+description: prompt_cache is a route-local plugin that inserts Anthropic prompt-cache breakpoints on a matched route.
+---
+
 # Prompt Cache
 
 ## Overview
@@ -72,6 +77,96 @@ the caller has taken ownership of cache placement. See Anthropic's
 [prompt caching documentation](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
 for the full provider-side contract.
 
+## A model's automatic breakpoints
+
+Marking the instructions and tools caches what every turn repeats, but not
+the conversation, which is most of an agent's prompt. A client that sends no
+`cache_control`, as every Chat Completions and Responses client does, then
+pays full input price for its whole history on every turn. For that, a model
+can have the Router place breakpoints the way Claude Code places its own:
+
+```yaml
+providers:
+  models:
+    - name: claude-sonnet
+      api_format: messages
+      prompt_cache:
+        automatic: true
+        ttl: 5m   # optional: 5m (the default) or 1h
+```
+
+On a request for that model over Anthropic Messages that carries no
+`cache_control`, the Router marks at most three blocks:
+
+- **The end of the tools and system prompt:** the last system text, which the
+  provider caches with the tools before it, or the last tool when there is no
+  system prompt.
+- **The end of the conversation:** the last block of the newest message that
+  can carry a breakpoint: text, an image, a document, a tool call or a tool
+  result, but not thinking.
+- **The end of the previous user turn,** past the first turn: where the
+  request before ended, so that request's cache is read however many blocks
+  the newest turn added.
+
+The switch belongs to the model, not a route: it applies to every request the
+Router sends the model, whichever route chose it, fallbacks included. A model
+with the switch takes over from a route's `prompt_cache` plugin: its
+placement and `ttl` apply and the plugin adds nothing. A request whose client
+placed any breakpoint keeps its own and gets none. The trace reports the
+outcome as `prompt_cache` with `reason=automatic`. A model the Router reaches
+over another API gets no breakpoints, and the Router warns with
+`prompt_cache_not_messages` when it loads that configuration.
+
+## Keep a prompt cached while tools run
+
+Anthropic keeps a cached prompt for five minutes from the last time it read it.
+An agent sends its next request when its tools end, so after a build, a test
+suite or a subagent that ran for longer, the provider holds nothing of the
+conversation any more. That request then writes all of it again, at more than
+ten times the price of a read, and waits for it. For a model with `keep_warm`,
+the Router reads the prompt again itself shortly before the five minutes end:
+
+```yaml
+providers:
+  models:
+    - name: claude-sonnet
+      api_format: messages
+      prompt_cache:
+        automatic: true
+        keep_warm:
+          enabled: true
+          max_reads: 4               # optional: 4 is the default, 12 the most
+          min_prompt_tokens: 20000   # optional: 20000 is the default
+```
+
+- **When it reads:** 4 minutes 30 seconds after the provider last read the
+  prompt, only when the answer ended by asking for tools, and up to
+  `max_reads` times after one answer. Four reads cover a tool that runs for 23
+  minutes.
+- **What it sends:** the request as the provider was last sent it, with
+  `max_tokens: 0` and no stream, so the provider reads the prompt and generates
+  nothing. It costs a cache read of the prompt. A request that must produce
+  output, for a required tool or an output format, generates one token.
+- **When it stops:** at the agent's next request, whichever Router serves it when
+  the Routers share a
+  [session state store](../learning/protection.md); after `max_reads` reads; and
+  when a read fails or finds that the provider had dropped the prompt. A
+  subagent's requests do not stop the reads of the agent that waits for it.
+- **What it leaves alone:** a prompt with fewer than `min_prompt_tokens` cached,
+  one with a one-hour breakpoint, a request with an extended-thinking budget
+  (`thinking.type: enabled`), which cannot leave out its output, and an answer
+  that ended its turn, since the user may never come back to it.
+
+It works with the client's own breakpoints as well as the Router's, with or
+without `automatic`. To send the prompt again, the Router holds the request and
+the credential it was sent with in memory until the reads end, and presents that
+credential again, so the reads are billed to whoever the request was. They count
+toward no rate limit or spend budget of the Router.
+
+A break-even is easy to work out from a model's prices. Where a read costs a
+tenth of the input price and a write 1.25 times it, one read is worth making
+when more than 9 in 100 of them save a write.
+
 ## Runtime order
 
 Marker insertion runs after routing and after request, context, and tool
@@ -89,6 +184,14 @@ outcome appears in the `prompt_cache` member of `x-vsr-trace`, with its
 `reason` and its `inserted` and `preserved` marker counts; see
 [VSR routing headers](../../api/headers).
 No Router Replay persistence is part of this plugin.
+
+The reads of `keep_warm` count in `llm_prompt_cache_warm_reads_total{model,result}`
+with `result` `kept` when the provider still held the prompt, `rewritten` when it
+had dropped it and wrote it again, or `failed`. Their cost adds to
+`llm_model_cost_total`. In Router Replay, the record of the request whose prompt
+was read again gets one outcome for each read, with `source:
+prompt_cache_keep_warm`, the same `verdict`, and the read's tokens and cost in its
+metadata; the record's own cost stays the request's.
 
 See a complete example:
 [`config/fragments/plugin/prompt-cache/anthropic-agent.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/prompt-cache/anthropic-agent.yaml).

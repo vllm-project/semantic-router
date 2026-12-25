@@ -94,6 +94,8 @@ export interface TurnTrace {
   source: 'system_one' | 'fallback' | 'unrecorded' | string
   /** Why a fallback turn fell back: `unavailable`, `unanswered` or `cue`. */
   fallback_cause?: string
+  /** Why the session policy did not score the turn, when the Router names it; absent from today's Routers. */
+  unscored_reason?: string
   deterministic: {
     tool_results: number
     tool_failures: number

@@ -19,12 +19,14 @@ package controllers
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"time"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -38,13 +40,14 @@ import (
 // isRunningOnOpenShift reports whether the cluster serves route.openshift.io.
 // Only a successful List (the group exists) or a NoMatch error (it does not)
 // is cached as a verdict. A transient API error - 429, 5xx, cancelled context -
-// proves nothing either way, so the answer stays unset and the next reconcile
-// asks again instead of pinning the wrong platform for the process lifetime.
-func (r *SemanticRouterReconciler) isRunningOnOpenShift(ctx context.Context) bool {
+// proves nothing either way, so the answer stays unset and the error is returned
+// so controller-runtime retries with backoff instead of applying non-OpenShift
+// defaults while the platform is unknown.
+func (r *SemanticRouterReconciler) isRunningOnOpenShift(ctx context.Context) (bool, error) {
 	r.isOpenShiftMu.Lock()
 	defer r.isOpenShiftMu.Unlock()
 	if r.isOpenShift != nil {
-		return *r.isOpenShift
+		return *r.isOpenShift, nil
 	}
 
 	logger := log.FromContext(ctx)
@@ -67,11 +70,11 @@ func (r *SemanticRouterReconciler) isRunningOnOpenShift(ctx context.Context) boo
 	switch {
 	case err == nil:
 		detected = true
-	case meta.IsNoMatchError(err):
+	case meta.IsNoMatchError(err) || runtime.IsNotRegisteredError(err):
 		detected = false
 	default:
-		logger.V(1).Info("Cannot determine whether the cluster is OpenShift yet", "error", err)
-		return false
+		logger.Error(err, "Cannot determine whether the cluster is OpenShift yet; will retry")
+		return false, fmt.Errorf("detect OpenShift platform: %w", err)
 	}
 
 	r.isOpenShift = &detected
@@ -80,7 +83,13 @@ func (r *SemanticRouterReconciler) isRunningOnOpenShift(ctx context.Context) boo
 	} else {
 		logger.Info("Detected standard Kubernetes platform - will use standard security contexts")
 	}
-	return detected
+	return detected, nil
+}
+
+func (r *SemanticRouterReconciler) isOpenShiftPlatform() bool {
+	r.isOpenShiftMu.Lock()
+	defer r.isOpenShiftMu.Unlock()
+	return r.isOpenShift != nil && *r.isOpenShift
 }
 
 func (r *SemanticRouterReconciler) fetchSemanticRouter(ctx context.Context, req ctrl.Request) (*vllmv1alpha1.SemanticRouter, error) {
@@ -141,7 +150,6 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 	ctx context.Context,
 	req ctrl.Request,
 	semanticrouter *vllmv1alpha1.SemanticRouter,
-	logger logr.Logger,
 ) (requeue bool, err error) {
 	if len(semanticrouter.Status.Conditions) != 0 {
 		return false, nil
@@ -170,7 +178,9 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 		return r.Status().Update(ctx, current)
 	})
 	if err != nil {
-		logger.Error(err, "Failed to update initial SemanticRouter status, will retry on next reconcile")
+		// Returned so that controller-runtime counts and logs the failure and
+		// retries with its backoff, like any other reconcile error.
+		return false, fmt.Errorf("failed to update initial SemanticRouter status: %w", err)
 	}
 	return true, nil
 }
@@ -246,11 +256,7 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 		return 0, err
 	}
 
-	isOpenShift := false
-	if r.isOpenShift != nil {
-		isOpenShift = *r.isOpenShift
-	}
-	if err := reconcileRoute(ctx, r.Client, r.Scheme, semanticrouter, isOpenShift, gatewayMode); err != nil {
+	if err := reconcileRoute(ctx, r.Client, r.Scheme, semanticrouter, r.isOpenShiftPlatform(), gatewayMode); err != nil {
 		logger.Error(err, "Route reconciliation failed")
 		return 0, err
 	}

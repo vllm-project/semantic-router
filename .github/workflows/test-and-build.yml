@@ -32,10 +32,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.25"
-          cache-dependency-path: '**/go.sum'
+        uses: ./.github/actions/setup-go-ci
 
       - name: Install system dependencies
         run: |

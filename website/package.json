@@ -46,6 +46,7 @@
     "@mdx-js/react": "^3.1.0",
     "@mermaid-js/layout-elk": "^0.1.9",
     "@stylistic/eslint-plugin": "2.13.0",
+    "docusaurus-plugin-image-zoom": "^3.0.1",
     "eslint": "9.39.5",
     "eslint-plugin-react": "^7.37.4",
     "js-yaml": "^4.3.2",
@@ -69,7 +70,7 @@
     "typescript": "^5.9.3"
   },
   "overrides": {
-    "qs": "^6.16.0",
+    "qs": "^6.17.0",
     "serialize-javascript": "^7.1.1",
     "sockjs": {
       "uuid": "^11.1.1"

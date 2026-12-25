@@ -33,6 +33,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/masking"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -144,11 +145,11 @@ func (r *OpenAIRouter) handleLooperExecution(
 	}
 	r.logLooperStreamingFallbackIfRequested(ownership, reqCtx, request, decision)
 	if isResponseAPIRequest(reqCtx) {
-		// A Responses answer the Router does not stream natively is aggregated
-		// buffered, so its codec can enforce the existing target capability and
-		// projection gates on the complete neutral result. This controls internal
-		// execution only: the final transport gate renders the client's requested
-		// JSON or SSE representation independently.
+		// A Responses answer the Router decides up front not to stream natively is
+		// aggregated buffered, so its codec can enforce the existing target
+		// capability and projection gates on the complete neutral result. This
+		// controls internal execution only: the final transport gate renders the
+		// client's requested JSON or SSE representation independently.
 		looperReq.IsStreaming = false
 	}
 
@@ -169,7 +170,7 @@ func (r *OpenAIRouter) shouldStreamLooperFinalStage(
 	if r == nil || r.Config == nil || !r.Config.Looper.IsStreamingEnabled() {
 		return false
 	}
-	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
+	if !supportsNativeLooperStreaming(decision) {
 		return false
 	}
 	if reqCtx == nil || !reqCtx.ExpectStreamingResponse {
@@ -222,7 +223,7 @@ func looperStreamingBufferingReason(
 	if ownership.BufferingReason != looper.BufferingReasonNone {
 		return string(ownership.BufferingReason)
 	}
-	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
+	if !supportsNativeLooperStreaming(decision) {
 		return string(looper.BufferingReasonUnsupportedAlgorithm)
 	}
 	if reqCtx != nil && !looperStreamsSourceFormat(reqCtx.SourceFormat) {
@@ -233,6 +234,18 @@ func looperStreamingBufferingReason(
 
 func looperStreamsSourceFormat(format llmprotocol.WireFormat) bool {
 	return format == llmprotocol.OpenAIChatV1 || format == llmprotocol.OpenAIResponsesV1
+}
+
+func supportsNativeLooperStreaming(decision *config.Decision) bool {
+	if decision == nil || decision.Algorithm == nil {
+		return false
+	}
+	switch decision.Algorithm.Type {
+	case config.DecisionAlgorithmFusion, config.DecisionAlgorithmReMoM:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *OpenAIRouter) handleLooperStreamingDispatch(
@@ -265,6 +278,7 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		), nil
 	}
 
+	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
 	plan, err := streamingLooper.PrepareStreamingSynthesis(ctx, looperReq)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "looper_streaming_prepare_failed", map[string]interface{}{
@@ -302,6 +316,14 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 			"Looper intermediate execution failed", lifecycleState, reason,
 			evidence,
 		), nil
+	}
+	if plan.BufferedResponse != nil {
+		logging.ComponentWarnEvent("extproc", "looper_streaming_buffered_fallback", map[string]interface{}{
+			"request_id": reqCtx.RequestID,
+			"decision":   decision.Name,
+			"algorithm":  decision.Algorithm.Type,
+		})
+		return r.finalizeLooperBufferedResponse(plan.BufferedResponse, decision, originalModel, reqCtx)
 	}
 
 	rawSynthesisBody, err := json.Marshal(plan.SynthesisParams)
@@ -648,7 +670,13 @@ func (r *OpenAIRouter) releaseLooperAnswer(
 		return response
 	}
 	if streaming {
-		if noted = r.encodeNotedStream(reqCtx); noted == nil {
+		// The stream encoder writes one choice; Ratings streams one per model.
+		if len(reqCtx.SemanticResponse.Alternatives) > 0 {
+			noted = prependChoiceStreamText(clientBody, reqCtx.ResponseGuard.notePrefix())
+		} else {
+			noted = r.encodeNotedStream(reqCtx)
+		}
+		if noted == nil {
 			return response
 		}
 	}

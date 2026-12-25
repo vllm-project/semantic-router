@@ -71,7 +71,7 @@ function FinalCtaSection(): JSX.Element {
               <li>
                 <PixelIcon name="bolt" size={32} className={styles.principleIcon} />
                 <a href="https://app.vllm-sr.ai/#try" target="_blank" rel="noreferrer">
-                  <h3><Translate id="homepage.finalCta.playground">Try System Duo</Translate></h3>
+                  <h3><Translate id="homepage.finalCta.playground">Try Duo</Translate></h3>
                   <p><Translate id="homepage.finalCta.playgroundDetail">See how requests find the right model.</Translate></p>
                 </a>
               </li>
@@ -97,16 +97,14 @@ function FinalCtaSection(): JSX.Element {
   )
 }
 
-// The navbar turns from clear to frosted paper after a little scroll; its pill appears once the hero's actions pass.
+// The navbar turns from clear to frosted paper after a little scroll.
 function useHomeChrome(): void {
   useEffect(() => {
     const root = document.documentElement
-    const actions = document.querySelector('[data-hero-actions]')
     let frame = 0
     const update = () => {
       frame = 0
       root.toggleAttribute('data-duo-scrolled', window.scrollY > 8)
-      root.toggleAttribute('data-duo-cta', !actions || actions.getBoundingClientRect().bottom < 80)
     }
     const onScroll = () => {
       if (!frame) frame = window.requestAnimationFrame(update)
@@ -117,7 +115,6 @@ function useHomeChrome(): void {
       window.removeEventListener('scroll', onScroll)
       if (frame) window.cancelAnimationFrame(frame)
       root.removeAttribute('data-duo-scrolled')
-      root.removeAttribute('data-duo-cta')
     }
   }, [])
 }

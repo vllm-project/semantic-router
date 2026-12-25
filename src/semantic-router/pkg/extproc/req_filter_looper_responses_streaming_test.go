@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -30,6 +31,21 @@ type looperResponsesStream struct {
 }
 
 func newLooperResponsesStream(t *testing.T, store bool, judgeAPIFormat string) *looperResponsesStream {
+	t.Helper()
+	return newLooperResponsesStreamFor(t, store, judgeAPIFormat, &config.Decision{
+		Name: "fusion-responses-stream",
+		Algorithm: &config.AlgorithmConfig{
+			Type: config.DecisionAlgorithmFusion,
+			Fusion: &config.FusionAlgorithmConfig{
+				Model:          "judge",
+				AnalysisModels: []string{"panel-a", "panel-b"},
+				AnalysisMode:   config.FusionAnalysisModeNone,
+			},
+		},
+	})
+}
+
+func newLooperResponsesStreamFor(t *testing.T, store bool, judgeAPIFormat string, decision *config.Decision) *looperResponsesStream {
 	t.Helper()
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -84,17 +100,6 @@ func newLooperResponsesStream(t *testing.T, store bool, judgeAPIFormat string) *
 	_, err = router.extractRequestSignalSnapshot(ctx)
 	require.NoError(t, err)
 
-	decision := &config.Decision{
-		Name: "fusion-responses-stream",
-		Algorithm: &config.AlgorithmConfig{
-			Type: config.DecisionAlgorithmFusion,
-			Fusion: &config.FusionAlgorithmConfig{
-				Model:          "judge",
-				AnalysisModels: []string{"panel-a", "panel-b"},
-				AnalysisMode:   config.FusionAnalysisModeNone,
-			},
-		},
-	}
 	ctx.VSRSelectedDecision = decision
 	ctx.VSRSelectedDecisionName = decision.Name
 
@@ -214,6 +219,117 @@ func TestLooperResponsesStreamingDeliversNativeEventsWithPublicIdentity(t *testi
 	require.Equal(t, "response", replayBody["object"])
 	require.Equal(t, publicID, replayBody["id"])
 	require.Contains(t, replayBody, "fusion")
+}
+
+func TestLooperResponsesStreamingDeliversReMoMFinalSynthesis(t *testing.T) {
+	stream := newLooperResponsesStreamFor(t, true, config.APIFormatChatCompletions, &config.Decision{
+		Name:      "remom-responses-stream",
+		ModelRefs: []config.ModelRef{{Model: "panel-a"}},
+		Algorithm: &config.AlgorithmConfig{
+			Type: config.DecisionAlgorithmReMoM,
+			ReMoM: &config.ReMoMAlgorithmConfig{
+				BreadthSchedule:              []int{1},
+				ModelDistribution:            "first_only",
+				SynthesisModel:               "judge",
+				IncludeIntermediateResponses: true,
+			},
+		},
+	})
+	released := stream.relay(t, "text/event-stream",
+		chatSSE(`{"id":"chatcmpl-synth","object":"chat.completion.chunk","created":1700000000,"model":"provider/judge-v2","choices":[{"index":0,"delta":{"role":"assistant","content":"Option B "},"finish_reason":null}]}`),
+		chatSSE(`{"id":"chatcmpl-synth","object":"chat.completion.chunk","created":1700000000,"model":"provider/judge-v2","choices":[{"index":0,"delta":{"content":"holds up."},"finish_reason":"stop"}]}`)+"data: [DONE]\n\n",
+	)
+	require.NotContains(t, released[0], "response.completed")
+	clientBody := strings.Join(released, "")
+	require.Contains(t, clientBody, "response.completed")
+	require.NotContains(t, clientBody, "provider/judge-v2")
+	require.NotContains(t, clientBody, "reasoning_mom_responses")
+	for _, diagnostic := range stream.ctx.ProtocolDiagnostics {
+		require.NotEqual(t, "reasoning_mom_responses", diagnostic.Field)
+	}
+
+	publicID := stream.ctx.ResponseObjectState.GeneratedResponseID
+	stored, err := stream.store.GetResponse(context.Background(), publicID)
+	require.NoError(t, err)
+	require.Equal(t, "router-entrypoint", stored.Model)
+	require.Equal(t, "Option B holds up.", stored.OutputText)
+	record, ok := stream.ctx.RouterReplayRecorder.GetRecord(stream.ctx.RouterReplayID)
+	require.True(t, ok)
+	var replayBody map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(record.ResponseBody), &replayBody))
+	require.Equal(t, "response", replayBody["object"])
+	require.Contains(t, replayBody, "reasoning_mom_responses")
+}
+
+// A ReMoM schedule that stops early serves its prior round without dispatching
+// the synthesis; a Responses client still receives a complete, stored stream.
+func TestLooperResponsesStreamingServesReMoMPriorRoundFallback(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model string `json:"model"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+		if calls.Add(1) == 1 {
+			writeFusionReplayCompletion(w, request.Model, []map[string]interface{}{{
+				"index":         0,
+				"message":       map[string]interface{}{"role": "assistant", "content": "prior round answer"},
+				"finish_reason": "stop",
+			}}, map[string]int64{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+
+	router, recorder := newConfiguredFusionStreamingRouter(t, server.URL, "vllm", "          api_key: sk-judge-secret")
+	objectStore, err := responsestore.NewMemoryStore(responsestore.StoreConfig{Enabled: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, objectStore.Close()) })
+	router.ResponseAPIFilter = NewResponseAPIFilter(objectStore)
+	replayConfig := config.DefaultRouterReplayPluginConfig()
+	ctx := &RequestContext{
+		RequestID:                "req-remom-responses-prior-round",
+		Headers:                  map[string]string{},
+		SourceFormat:             llmprotocol.OpenAIResponsesV1,
+		TraceContext:             context.Background(),
+		RouterReplayRecorder:     recorder,
+		RouterReplayPluginConfig: &replayConfig,
+	}
+	raw, err := json.Marshal(map[string]interface{}{"model": "router-entrypoint", "input": "compare the options", "stream": true, "store": true})
+	require.NoError(t, err)
+	request, rejected := router.prepareProtocolRequest(raw, ctx)
+	require.Nil(t, rejected)
+	decision := &config.Decision{
+		Name:      "remom-responses-fallback",
+		ModelRefs: []config.ModelRef{{Model: "panel-a"}},
+		Algorithm: &config.AlgorithmConfig{
+			Type: config.DecisionAlgorithmReMoM,
+			ReMoM: &config.ReMoMAlgorithmConfig{
+				BreadthSchedule:   []int{1, 1},
+				ModelDistribution: "first_only",
+				SynthesisModel:    "judge",
+			},
+		},
+	}
+	ctx.VSRSelectedDecision = decision
+	ctx.VSRSelectedDecisionName = decision.Name
+
+	response, err := router.handleLooperExecution(context.Background(), request, decision, ctx)
+	require.NoError(t, err)
+	immediate := response.GetImmediateResponse()
+	require.NotNil(t, immediate)
+	require.EqualValues(t, http.StatusOK, immediate.GetStatus().GetCode())
+	require.Equal(t, int32(2), calls.Load(), "fallback must not dispatch final synthesis")
+	require.False(t, ctx.LooperStreamingActive)
+	events := decodeResponsesStreamEvents(t, string(immediate.GetBody()))
+	require.Equal(t, "response.created", events[0].Type)
+	require.Equal(t, "response.completed", events[len(events)-1].Type)
+
+	publicID := ctx.ResponseObjectState.GeneratedResponseID
+	stored, err := objectStore.GetResponse(context.Background(), publicID)
+	require.NoError(t, err)
+	require.Equal(t, "prior round answer", stored.OutputText)
 }
 
 func TestLooperResponsesStreamingDeliversToolCallDeltas(t *testing.T) {

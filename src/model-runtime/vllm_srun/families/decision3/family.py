@@ -83,9 +83,9 @@ from ...systemone import (
 )
 from ..image_decode import MAX_IMAGE_BYTES, MAX_SOURCE_PIXELS
 from . import cache as mc
+from . import gguf, prompt
 from . import images as img
 from . import package as pkg
-from . import prompt
 from . import videos as vid
 
 __all__ = ["Decision3Family", "Decision3Model"]
@@ -222,10 +222,18 @@ class Decision3Family(ModelFamily):
         }
 
     def detect(self, package: PackageRef) -> bool:
-        return pkg.is_package(package.root)
+        return pkg.is_package(package.root) or gguf.detects(package)
+
+    def fetch(self, package: PackageRef) -> PackageRef:
+        if gguf.detects(package):
+            return gguf.fetch_weights(package, self.options)
+        return package
 
     def verify(self, package: PackageRef) -> VerifiedPackage:
-        details, manifest_sha256 = pkg.verify(package.root)
+        if gguf.detects(package):
+            details, manifest_sha256 = gguf.verify(package, self.options)
+        else:
+            details, manifest_sha256 = pkg.verify(package.root)
         licence = policy.check(details.manifest, self.options.accept_licences)
         known = builtin.lookup(package.repo_id) if package.repo_id else None
         if (
@@ -263,6 +271,17 @@ class Decision3Family(ModelFamily):
             **details.config["text_config"],
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
+        if details.weights == (gguf.WEIGHT,):
+            return ModelSpec(
+                name=package.model_name,
+                backbone=BackboneSpec(
+                    model_type="qwen3_5_text_gguf",
+                    config=text,
+                    weight_files=(package.ref.root / gguf.WEIGHT,),
+                ),
+                dtype=DtypePolicy(autocast=None, bf16_resident=False),
+                max_input_tokens=package.max_input_tokens,
+            )
         quantized = quantization.parse(details.config)
         backbone = BackboneSpec(
             model_type="qwen3_5_text",
@@ -302,9 +321,17 @@ class Decision3Family(ModelFamily):
                 ),
                 # docs/records/decision3-quantized.md: the fused int4 kernel and,
                 # in the FP8 d3-mini table, the fused element-wise kernels change
-                # few of a quantized package's answers; BF16 packages keep exact
-                # kernels.
-                approximate_kernels=quantized is not None,
+                # few of a quantized package's answers.
+                # docs/records/npu-fla-chunk-ascend910_93.md: on ascend910_93 the
+                # fla-npu chunk changed no decision of the BF16 d3-mini label-diff
+                # (600 leaves, 100% agreement per answer type), while the 950DT
+                # round flipped 4 of 60 requests (npu-fla-chunk-ascend950dt.md) and
+                # the BF16 packages have no 910B1 record, so the BF16 consent is
+                # scoped to that one SoC; quantized packages keep every accelerator.
+                approximate_kernels=True,
+                approximate_accelerators=(
+                    None if quantized is not None else frozenset({"npu:ascend910_93"})
+                ),
                 # docs/records/cpu-zentorch-d3.md: zentorch's FP32 linear changed
                 # no decision of the FP32 CPU answers. Its SDPA changed none either
                 # but added at most 2% over the linear, so the sdpa slot stays exact
@@ -463,9 +490,13 @@ class Decision3Family(ModelFamily):
             licence=package.licence,
             parameters=parameters,
             dtype=(
-                "fp32"
-                if held == "float32"
-                else f"bf16/{'fp32' if readout_dtype == 'float32' else 'bf16'}-readout"
+                "Q8_0/fp32-readout"
+                if spec.backbone.model_type == "qwen3_5_text_gguf"
+                else (
+                    "fp32"
+                    if held == "float32"
+                    else f"bf16/{'fp32' if readout_dtype == 'float32' else 'bf16'}-readout"
+                )
             ),
             modalities=modalities,
         )

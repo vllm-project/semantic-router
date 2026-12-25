@@ -170,6 +170,173 @@ func TestHysteresisHoldsAFreshSwitch(t *testing.T) {
 	}
 }
 
+// Where the held model's provider renders the effort into the prompt, a step
+// of that model at another effort writes the conversation again after the
+// static prefix, relative to keep, and its first byte waits for that part;
+// elsewhere it reads the held model's cache. The other actions cost the same
+// either way.
+func TestAnEffortChangeIsColdWhereTheEffortIsInThePrompt(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := heldSession(sonnetMed, 3, now)
+	s := around(sonnetMed, opusHigh, now)
+	s.Continuity, s.Feedback = continuing(0.95), negative(0.9)
+	elsewhere := m.Decide(s, DefaultParams(), DefaultPriors())
+	s.EffortInPrompt = true
+	inPrompt := m.Decide(s, DefaultParams(), DefaultPriors())
+
+	if got := elsewhere.Actions[ActionEffortUp].Cache; got != 0 {
+		t.Fatalf("an effort change elsewhere costs %v in cache, want 0", got)
+	}
+	// The held memory's prompt is 30,800 tokens, 90% read from cache: keep
+	// writes 3,080 of them, the effort change all 9,000 after the static
+	// prefix.
+	prefix, warm := float64(inPrompt.Evidence.Prefix), float64(s.StaticPrefix)
+	if prefix != 30800 || inPrompt.Evidence.PWarm != 0.9 {
+		t.Fatalf("evidence %+v", inPrompt.Evidence)
+	}
+	want := round((prefix - warm - 0.1*prefix) * (sonnetHigh.Prices.CacheWrite - sonnetHigh.Prices.CacheRead))
+	if got := inPrompt.Actions[ActionEffortUp].Cache; got != want || want <= 0 {
+		t.Fatalf("an effort change in the prompt costs %v in cache, want %v", got, want)
+	}
+	if got, want := inPrompt.Actions[ActionEffortUp].Latency, round(DefaultParams().LatencyUSDPerSec*(prefix-warm)/DefaultParams().PrefillTokensPerS); got != want {
+		t.Fatalf("its first byte costs %v, want %v", got, want)
+	}
+	for _, action := range []string{ActionKeep, ActionDown, ActionFresh} {
+		if inPrompt.Actions[action] != elsewhere.Actions[action] {
+			t.Fatalf("%s: %+v in the prompt, %+v elsewhere", action, inPrompt.Actions[action], elsewhere.Actions[action])
+		}
+	}
+}
+
+// Once the held model's cache has gone cold, keeping it writes the prompt
+// again as well, so a step that writes it for less costs less than nothing to
+// move to. While the cache is warm the same move pays for the whole write.
+func TestAMoveIsCheapestOnceTheCacheIsCold(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	s := around(opusHigh, sonnetHigh, now)
+	s.Continuity, s.Feedback = continuing(0.05), negative(0)
+	warm := heldSession(opusHigh, 3, now).Decide(s, DefaultParams(), DefaultPriors())
+	s.At = now.Add(10 * time.Minute)
+	cold := heldSession(opusHigh, 3, now).Decide(s, DefaultParams(), DefaultPriors())
+
+	// The prompt is 30,800 tokens, of which the 21,800 of the harness stay
+	// warm on both models.
+	after := float64(cold.Evidence.Prefix - s.StaticPrefix)
+	write := func(step Step) float64 { return step.Prices.CacheWrite - step.Prices.CacheRead }
+	if warm.Evidence.PWarm != 0.9 || cold.Evidence.PWarm != 0 || after != 9000 {
+		t.Fatalf("warm %+v, cold %+v", warm.Evidence, cold.Evidence)
+	}
+	if got, want := warm.Actions[ActionFresh].Cache, round(after*write(sonnetHigh)-0.1*30800*write(opusHigh)); got != want || got <= 0 {
+		t.Fatalf("leaving a warm cache costs %v, want %v", got, want)
+	}
+	if got, want := cold.Actions[ActionFresh].Cache, round(after*(write(sonnetHigh)-write(opusHigh))); got != want || got >= 0 {
+		t.Fatalf("leaving a cold cache costs %v, want %v", got, want)
+	}
+	if got := cold.Actions[ActionModelUp].Cache; got <= 0 {
+		t.Fatalf("a model that writes the prompt for more costs %v", got)
+	}
+}
+
+// What an answer wrote is there for the next request to read, so a session is
+// warm from its first answer on, and again after one that wrote its prompt
+// anew. One whose answers never read what the last one wrote shares no prompt.
+func TestAnAnswerLeavesWhatItWroteWarm(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for _, tc := range []struct {
+		name string
+		// each answer: minutes before now, tokens read and tokens written of
+		// 30,000.
+		answers [][3]int
+		want    float64
+	}{
+		{"a first answer that wrote its prompt", [][3]int{{1, 0, 29900}}, 0.996667},
+		{"a first answer of a provider that reports no writes", [][3]int{{1, 0, 0}}, 0},
+		{"an answer that read and wrote", [][3]int{{3, 0, 29900}, {1, 27000, 2900}}, 0.996667},
+		{"an answer that wrote it anew after an hour", [][3]int{{61, 0, 29900}, {1, 0, 29900}}, 0.996667},
+		{"answers that never read the last one's prompt", [][3]int{{3, 0, 29900}, {2, 0, 29900}, {1, 0, 29900}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Memory{V: Version}
+			for _, answer := range tc.answers {
+				at := now.Add(-time.Duration(answer[0]) * time.Minute)
+				m.Begin(Instruction{At: at, Hash: "h", Decision: "work"})
+				m.Served(Usage{
+					At: at, Model: sonnetHigh.Model, Effort: sonnetHigh.Effort,
+					PromptTokens: 30000, CachedTokens: answer[1], CacheWriteTokens: answer[2], OutputTokens: 800,
+				})
+			}
+			s := around(sonnetHigh, haiku, now)
+			if got := m.Decide(s, DefaultParams(), DefaultPriors()).Evidence.PWarm; got != tc.want {
+				t.Fatalf("p_warm = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A provider that keeps prompts for longer than five minutes still holds the
+// session's after ten.
+func TestAStepsOwnCacheLifetimeDecidesWhatIsWarm(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	held, other := sonnetHigh, opusHigh
+	m := heldSession(held, 3, now)
+	m.Warm = append(m.Warm, Warm{Model: other.Model, LastUsedAt: now.Add(-time.Minute).Unix(), PrefixTokens: 30800, ReadShare: 0.9})
+	s := around(held, other, now.Add(10*time.Minute))
+	s.StaticPrefix = 0
+	if trace := m.Decide(s, DefaultParams(), DefaultPriors()); trace.Evidence.PWarm != 0 || trace.Actions[ActionFresh].Cache <= 0 {
+		t.Fatalf("after ten minutes a five-minute cache is still warm: %+v", trace)
+	}
+	for index := range s.Candidates {
+		s.Candidates[index].Step.CacheTTL = 30 * time.Minute
+	}
+	s.Held.CacheTTL = 30 * time.Minute
+	if trace := m.Decide(s, DefaultParams(), DefaultPriors()); trace.Evidence.PWarm != 0.9 || trace.Actions[ActionFresh].Cache >= 0 {
+		t.Fatalf("after ten minutes a thirty-minute cache is cold: %+v", trace)
+	}
+}
+
+// The session's own tool loops say how many requests an instruction takes,
+// drawn towards the default while there are few of them, and a long loop pays
+// a dearer step's prices many times over.
+func TestTheSessionsLoopsSetWhatAStepCosts(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	loops := func(requests ...int) *Memory {
+		m := heldSession(sonnetHigh, 0, now)
+		for index, count := range requests {
+			m.Begin(Instruction{At: now.Add(time.Duration(index-len(requests)) * time.Minute), Hash: "h", Decision: "work"})
+			for range count {
+				m.Served(Usage{
+					At: now.Add(time.Duration(index-len(requests))*time.Minute + time.Second), Model: sonnetHigh.Model, Effort: sonnetHigh.Effort,
+					PromptTokens: 30000, CachedTokens: 27000, OutputTokens: 800,
+				})
+			}
+		}
+		return m
+	}
+	s := around(sonnetHigh, haiku, now)
+	s.Continuity, s.Feedback = continuing(0.95), negative(0)
+	for _, tc := range []struct {
+		requests []int
+		want     float64
+	}{
+		{nil, 5},
+		{[]int{40}, 12},        // (4*5 + 40) / 5
+		{[]int{1, 1, 1, 1}, 3}, // (4*5 + 4) / 8
+		{[]int{90, 90, 2, 2, 2, 2, 2, 2, 2, 2}, 3}, // the last eight: (4*5 + 16) / 12
+	} {
+		if got := loops(tc.requests...).Decide(s, DefaultParams(), DefaultPriors()).Evidence.Requests; got != tc.want {
+			t.Errorf("after loops of %v requests the next is expected to take %v, want %v", tc.requests, got, tc.want)
+		}
+	}
+	short := loops(1, 1, 1, 1).Decide(s, DefaultParams(), DefaultPriors())
+	long := loops(40, 40, 40, 40).Decide(s, DefaultParams(), DefaultPriors())
+	gap := func(trace Trace) float64 {
+		return trace.Actions[ActionModelUp].Tokens - trace.Actions[ActionKeep].Tokens
+	}
+	if ratio := gap(long) / gap(short); ratio < 7 || ratio > 8 {
+		t.Fatalf("a dearer model costs %.1f times as much more in loops of 40 requests as in single answers, want 7.5", ratio)
+	}
+}
+
 // An action whose gain over keep is inside the margin is not taken.
 func TestTheMarginKeepsCloseCalls(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)

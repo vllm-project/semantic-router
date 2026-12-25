@@ -240,6 +240,9 @@ func (accumulator *responseAccumulator) applyEventMetadata(event llmprotocol.Eve
 	if event.Model != "" {
 		accumulator.result.Model = event.Model
 	}
+	if event.Reported != (llmprotocol.ReportedIdentity{}) {
+		accumulator.result.Reported = event.Reported
+	}
 	if !event.CreatedAt.IsZero() {
 		accumulator.result.CreatedAt = event.CreatedAt
 	}
@@ -412,7 +415,8 @@ func (accumulator *responseAccumulator) completeItem(event llmprotocol.Event) er
 		item.call = &call
 	}
 	if event.Content != nil && event.Content.Kind != "" &&
-		(event.Content.Text != "" || event.Content.Kind == llmprotocol.ContentGeneratedImage) {
+		(event.Content.Text != "" || event.Content.Kind == llmprotocol.ContentGeneratedImage ||
+			event.Content.Kind == llmprotocol.ContentServerTool && len(event.Content.Raw) > 0) {
 		content := *event.Content
 		item.contents[event.ContentIndex] = &content
 	}

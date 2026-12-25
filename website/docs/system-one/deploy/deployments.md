@@ -1,11 +1,11 @@
 ---
-title: Choose a deployment
+title: Choose a System One deployment
 sidebar_label: Choose a deployment
 sidebar_position: 1
 description: Run the decision model locally, attach a runtime you run, or ask a remote System One API, and what the Router checks at load.
 ---
 
-# Choose a deployment
+# Choose a System One deployment {#choose-a-deployment}
 
 Every System One question is answered by a **deployment**: a named entry of
 `global.model_catalog.deployments` that says which model answers and where it
@@ -185,11 +185,18 @@ global:
   reason `overloaded`, and the request falls back. Use it to keep a test
   environment that shares the API with production from crowding production
   out.
+- `max_in_flight_per_key` caps the calls in flight from one Router for one
+  credential, hedges included, and sheds the rest the same way. For a delegated
+  deployment it is each caller's own key (identified by a hash), so one
+  caller's burst falls back at once instead of queueing at the API behind its
+  own key and crowding the others out. For a deployment with one key of its
+  own it is a second deployment-wide cap.
 - `breaker` stops calling an API that keeps failing. After `failures`
   consecutive failed calls (timeouts, transport errors, 5xx or 429 answers; a
   4xx is not the API failing), calls fail at once with reason `breaker_open`
-  for `open_ms` (default 5000). Then one probe call goes out: its success closes
-  the breaker, its failure opens it again.
+  for `open_ms` (default 5000) plus a random extra of up to half of it, so
+  Routers whose breakers opened together don't probe together. Then one probe
+  call goes out: its success closes the breaker, its failure opens it again.
 - Bound the whole request with `global.model_catalog.signal_timeout_ms`: the
   question stages of one request run in sequence, each up to its `timeout_ms`,
   so set the request's budget near the API's p99 to cap a request's wait.

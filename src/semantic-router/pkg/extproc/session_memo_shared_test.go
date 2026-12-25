@@ -55,6 +55,60 @@ func TestAnotherRouterReadsTheSessionMemos(t *testing.T) {
 	}
 }
 
+// A memo whose entry another Router may change or drop reads the store's
+// entry whenever a store answers: a change on one Router is read on another,
+// and a drop on one forgets the other's copy too, so no Router acts on a note
+// the session is done with. Without a store's answer a Router reads its own.
+func TestAMemoAnotherRouterChangesReadsTheStoresEntry(t *testing.T) {
+	publishSharedMemoStore(t)
+	key := sessionMemoKey{scope: "session-a", id: heldFailoverID}
+	now := time.Now()
+	a := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "noted on a", "model-a", time.Minute, now)
+
+	b.put(key, "moved on b", "model-b", time.Minute, now)
+	entry, ok := a.getStored(key, time.Minute, now)
+	require.True(t, ok)
+	require.Equal(t, "moved on b", entry.value)
+	require.Equal(t, "model-b", entry.model)
+
+	b.drop(key)
+	_, ok = a.getStored(key, time.Minute, now)
+	require.False(t, ok, "B's drop is A's too")
+	_, ok = a.peekLocal(key, now)
+	require.False(t, ok, "A no longer keeps a copy")
+
+	a.putLocal(key, "only on a", "model-a", time.Minute, now)
+	sessiontelemetry.SetRouterSessionStateStore(nil)
+	entry, ok = a.getStored(key, time.Minute, now)
+	require.True(t, ok)
+	require.Equal(t, "only on a", entry.value)
+}
+
+// A held turn's failover note goes at the next instruction on whichever
+// Router serves it: the Router that noted it no longer reads it.
+func TestAFailoverNoteDroppedOnAnotherRouterIsGone(t *testing.T) {
+	publishSharedMemoStore(t)
+	saved := routerHeldFailovers
+	t.Cleanup(func() { routerHeldFailovers = saved })
+	key, ttl, now := heldFailoverKey("owner-a"), time.Minute, time.Now()
+	a := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+
+	routerHeldFailovers = a
+	a.put(key, `{"user":"u","decision_turn":3,"held":{"model":"top"},"served":"fallback"}`, "top", ttl, now)
+	routerHeldFailovers = b
+	noted, ok := readHeldFailover(key, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "fallback", noted.Served)
+	b.drop(key)
+
+	routerHeldFailovers = a
+	_, ok = readHeldFailover(key, ttl, now)
+	require.False(t, ok, "the note B dropped is gone on A")
+}
+
 // Memos with the same key in different memos, or in different sessions, are
 // kept apart.
 func TestSessionMemosAreKeptApartByNameAndSession(t *testing.T) {
@@ -65,4 +119,105 @@ func TestSessionMemosAreKeptApartByNameAndSession(t *testing.T) {
 	require.False(t, ok)
 	_, ok = newSessionMemo("tool-call-ids", 16, sessionMemoBytes).get(sessionMemoKey{scope: "b", id: "x"}, time.Minute, now)
 	require.False(t, ok)
+}
+
+// A memo whose entry changes as its session goes on reads the later of a
+// Router's own copy and the shared store's. The store's wins a tie and
+// replaces an earlier copy here, so reading never keeps a stale copy alive;
+// a copy here that is later than the store's, as when a write to the store
+// failed, is read and kept. Without a shared store a Router reads its own.
+func TestAChangingMemoReadsItsLatestCopy(t *testing.T) {
+	publishSharedMemoStore(t)
+	// Values order by their first two characters.
+	later := func(value, than string) bool { return value[:2] > than[:2] }
+	key := sessionMemoKey{scope: "session-a", id: "memory"}
+	now := time.Now()
+	a := newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "v1", "", time.Minute, now)
+	b.put(key, "v2", "", time.Minute, now)
+
+	at := now.Add(50 * time.Second)
+	entry, ok := a.getLatest(key, time.Minute, at, later)
+	require.True(t, ok)
+	require.Equal(t, "v2", entry.value)
+	local, ok := a.peekLocal(key, at)
+	require.True(t, ok)
+	require.Equal(t, "v2", local.value, "B's later copy replaced A's")
+	require.Equal(t, at.Add(time.Minute), local.expires)
+
+	at = at.Add(time.Second)
+	a.putLocal(key, "v3", "", time.Minute, now)
+	entry, ok = a.getLatest(key, time.Minute, at, later)
+	require.True(t, ok)
+	require.Equal(t, "v3", entry.value, "A's own copy is later than the store's")
+	local, _ = a.peekLocal(key, at)
+	require.Equal(t, at.Add(time.Minute), local.expires, "and is kept")
+
+	b.put(key, "v3 from b", "", time.Minute, now)
+	entry, ok = a.getLatest(key, time.Minute, at, later)
+	require.True(t, ok)
+	require.Equal(t, "v3 from b", entry.value, "a tie goes to the store's copy")
+
+	sessiontelemetry.SetRouterSessionStateStore(nil)
+	entry, ok = b.getLatest(key, time.Minute, at, later)
+	require.True(t, ok)
+	require.Equal(t, "v3 from b", entry.value)
+	_, ok = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes).getLatest(key, time.Minute, at, later)
+	require.False(t, ok)
+}
+
+// A session served by one Router for longer than a memo's ttl keeps the shared
+// store's copy as well as that Router's own, so the Router that serves it next
+// still knows what the first remembered. Reasoning another model signed would
+// otherwise be left out of a request by one Router and sent by the next, and
+// each change of Router would have the provider write the conversation again.
+func TestARouterThatReadsItsOwnMemoKeepsTheSharedCopy(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	key, now := sessionMemoKey{scope: "session-a", id: "signature"}, time.Now()
+	a := newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "", "model-a", ttl, now)
+	require.Len(t, server.Keys(), 1)
+	shared := server.Keys()[0]
+
+	for range 12 { // two hours on Router A, a request every ten minutes
+		server.FastForward(10 * time.Minute)
+		now = now.Add(10 * time.Minute)
+		_, ok := a.get(key, ttl, now)
+		require.True(t, ok)
+		require.Eventually(t, func() bool { return server.TTL(shared) > 10*time.Minute }, time.Second, time.Millisecond,
+			"the store's copy outlives the time to the session's next request")
+	}
+
+	entry, ok := newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes).get(key, ttl, now)
+	require.True(t, ok, "Router B knows the entry")
+	require.Equal(t, "model-a", entry.model)
+}
+
+// Keeping the shared copy alive writes it back when the store lost it, and
+// never puts a Router's earlier value over the one another Router stored.
+func TestKeepingTheSharedCopyLeavesALaterValue(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	key, now := sessionMemoKey{scope: "session-a", id: "start"}, time.Now()
+	a := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "earlier", "", ttl, now)
+	b.put(key, "later", "", ttl, now)
+	shared := server.Keys()[0]
+
+	server.FastForward(20 * time.Minute)
+	now = now.Add(20 * time.Minute)
+	_, ok := a.get(key, ttl, now)
+	require.True(t, ok)
+	require.Eventually(t, func() bool { return server.TTL(shared) == ttl }, time.Second, time.Millisecond)
+	entry, ok := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes).get(key, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "later", entry.value)
+
+	server.FlushAll()
+	_, ok = a.get(key, ttl, now.Add(20*time.Minute))
+	require.True(t, ok)
+	require.Eventually(t, func() bool { return server.Exists(shared) }, time.Second, time.Millisecond)
 }

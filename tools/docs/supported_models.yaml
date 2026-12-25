@@ -29,6 +29,9 @@ families:
   vela2:
     dir: vela-2
     label: Vela 2.0
+  mobius:
+    dir: mobius
+    label: MOBIUS
 
 models:
   vllm-sr/d3-edge:
@@ -55,6 +58,7 @@ models:
       A 2B Decision 3.0 model for your own questions about text, images and
       video, released after d3-nano. It reads a request's input once and
       answers every question from that reading.
+    records: [rocm-d3.1-nano.md]
   vllm-sr/d3-mini:
     page: d3-mini
     summary: >-
@@ -182,7 +186,7 @@ models:
       The default decision model. A CPU-friendly encoder with trained adapters
       for every built-in routing question, calibrated thresholds, and spans for
       PII and hallucination checks.
-    records: [vela3-parity.md, cuda-vela3-parity.md, vela3-router-signals.md]
+    records: [vela3-parity.md, cuda-vela3-parity.md, vela3-router-signals.md, rocm-vela3-golden-answers.md]
   vllm-sr/vela3.1-fast:
     page: vela3-1-fast
     family_label: Vela 3.1
@@ -190,14 +194,14 @@ models:
       The Vela 3.1 release of vela3-fast: the same router questions and spans
       with new weights, and described yes/no questions such as "can wait" or
       "needs immediate action". Opt-in; it has no calibrated thresholds yet.
-    records: [cuda-vela3-parity.md]
+    records: [cuda-vela3-parity.md, rocm-vela3-golden-answers.md]
   vllm-sr/vela3-fast-vision:
     page: vela3-fast-vision
     summary: >-
       A CPU-friendly encoder that reads images: it answers choice and noul
       questions about a state and up to three images. It answers no span or
       score questions, and needs PyTorch 2.12 or newer.
-    records: [vela3v-parity.md, vela3v-preprocessing.md]
+    records: [vela3v-parity.md, vela3v-preprocessing.md, rocm-vela3-golden-answers.md]
   vllm-sr/vela3-lite:
     page: vela3-lite
     summary: >-
@@ -229,14 +233,14 @@ models:
       A small Vela 3.1 model: one 380M encoder answers the built-in routing
       questions and the PII and hallucination spans, a whole call in one pass
       when it fits 8,192 tokens. Opt-in; it has no calibrated thresholds yet.
-    records: [vela31-pico-parity.md, cuda-vela31-pico-parity.md]
+    records: [vela31-pico-parity.md, cuda-vela31-pico-parity.md, rocm-vela3-golden-answers.md]
   vllm-sr/vela3.1-pico-150m:
     page: vela3-1-pico-150m
     summary: >-
       The smallest Vela 3.1 model, a 150M encoder for small CPU hosts, with
       the same questions and spans as vela3.1-pico-380m. Opt-in; it has no
       calibrated thresholds yet.
-    records: [vela31-pico-parity.md, cuda-vela31-pico-parity.md]
+    records: [vela31-pico-parity.md, cuda-vela31-pico-parity.md, rocm-vela3-golden-answers.md]
 
   vllm-sr/Vela-2.0-0.3B:
     page: vela-2-0-3b
@@ -263,3 +267,14 @@ models:
       The 9B Vela 2.0 decoder, ahead of the Vela 1.0 specialists on every
       built-in signal, on a GPU.
     records: [vela2-decision-model-sizes.md, vela2-parity.md, cuda-vela2-performance.md]
+  vllm-sr/mobius-1:
+    page: mobius-1
+    title: MOBIUS-1 (30B)
+    summary: >-
+      MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It
+      reads a request's input once and answers every question from that
+      reading, with calibrated probabilities, and its six extension packages
+      verify answers, extract values, name relations, find spans and locate
+      things in images and videos.
+    api_question_types: [verify, extract, relation, span, box, track]
+    records: [rocm-mobius-1-parity.md, rocm-mobius-1-throughput.md, rocm-mobius-1-many-questions.md]

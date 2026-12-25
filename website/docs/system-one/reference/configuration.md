@@ -19,7 +19,7 @@ when to use them; this page lists them.
 | `global.model_catalog.bindings.<type>` | The deployment of one application signal type's rules |
 | `recipes[].model_bindings.<type>` | The same, for one recipe |
 | `global.model_catalog.deployments.<name>` | A deployment: `provider: model_runtime` (local or attached) or `provider: systemone` (a remote API) |
-| `global.model_catalog.deployments.<name>.fallbacks` | Ordered backup deployments for questions from `recipes[].signals.systemone` |
+| `global.model_catalog.deployments.<name>.fallbacks` | Ordered backup deployments for questions from `recipes[].signals.systemone`, and for `turn_relation`, `user_feedbacks` and `complexity` rules |
 | `global.model_catalog.signal_timeout_ms` | The deadline of all of a request's signals |
 | `global.model_catalog.on_signal_overload` | `{action, wait_ms, retry_after_seconds}`: with `action: retry`, calls without deployment fallbacks that an overloaded decision model refuses are asked again for up to `wait_ms`. A request that rules it still could not read would refuse then gets an error the client retries. See [when the decision model is overloaded](../deploy/performance.md#when-the-decision-model-is-overloaded) |
 
@@ -30,8 +30,8 @@ A `systemone` deployment takes `endpoint`, `model`, `auth` (`api_key_env` or
 
 ### Back up a decision deployment {#decision-deployment-fallbacks}
 
-For example, let a local CPU model answer custom System One signals if the
-default remote decision deployment is unavailable:
+For example, let a local CPU model answer a recipe's questions if the default
+remote decision deployment is unavailable:
 
 ```yaml
 global:
@@ -67,18 +67,36 @@ Router starts takes it for its failover attempts only. An opted-in
 signal tries the next target rather than waiting for capacity on a 429. If the
 chain cannot answer, the rule's normal error policy still applies.
 
+On this custom-signal failover path, a remote `provider: systemone`
+deployment opens its circuit after three consecutive retryable failures.
+A fused exchange counts once even when it answers several states. Open
+deployments are skipped in order and do not increment the failover attempt
+counter. After 30 seconds, one live exchange probes each deployment while
+other requests continue through the chain. A successful probe restores
+traffic, and a retryable failure restarts the cooldown. Cancellation, an
+earlier caller deadline, or a non-retryable error releases the probe without
+resetting the cooldown. A full deployment timeout counts even when it
+coincides with the rule deadline. This does not eject `model_runtime`
+deployments or their replicas.
+
 Each target receives the rule's input with that deployment's own schema,
 credentials and limits. Configure backups only where that input may be sent.
 The rule's thresholds do not change: check that the backup's scores work with
-the configured predicate. The list applies only during request- or
-response-stage evaluation of custom signals. Application signals, standalone
-plugin reads, selectors, judges, and public inference and generation backends
-keep their configured targets.
+the configured predicate. The list applies during request- or response-stage
+evaluation of custom signals, and to the application signals that route a
+conversation by the option their answer picks: `turn_relation`,
+`user_feedbacks` and `complexity`. They share the custom signals' call to the
+primary when they read the same input; a backup is asked each signal type's
+questions in a call of its own, all at once. A `user_feedbacks` rule that
+takes the threshold calibrated on its deployment's model keeps to that
+deployment; set the rule's `predicate` to let it fail over. The other application
+signals, guards among them, standalone plugin reads, selectors, judges, and
+public inference and generation backends keep their configured targets.
 
 For each usable answer from a failover-enabled signal, the Router records the
 deployment key that answered, including when the primary answered or the
 answer did not match. OpenTelemetry's `routing.signal.deployments` attribute
-is a JSON map from `systemone:<rule>` to deployment key, on the signal evaluation
+is a JSON map from `<signal type>:<rule>`, such as `systemone:<rule>`, to deployment key, on the signal evaluation
 span for request-stage answers and the request span for response-stage answers.
 Router Replay stores request-stage answers in `route_diagnostics.signal_deployments`
 and response-stage answers in the corresponding outcome's `metadata.deployment`.
@@ -90,6 +108,20 @@ and `outcome` labels. For example, a primary returning HTTP 503 increments
 `outcome="unavailable"`, and a backup returning a response increments its own
 `outcome="ok"`. The counter records logical attempts, not HTTP retries or
 individual answers within a batch; a successful call can still omit a rule's answer.
+
+For each remote deployment that has reached custom-signal failover admission,
+`sr_systemone_signal_breaker_state{deployment,state}` reports the circuit phase
+from the serving router generation. Exactly one of the `closed`, `open` and
+`half_open` states is `1` for a deployment and the others are `0`. A deployment
+appears only after its first admission attempt, so a deployment that has never
+been tried has no series. After the cooldown elapses the circuit stays `open`
+until a request claims the probe, and `half_open` means that probe is in flight.
+
+`sr_systemone_signal_breaker_skips_total{deployment}` counts fused exchanges
+denied at breaker admission during cooldown or while a probe is in flight. A
+denial counts once even when the exchange carries several states. A skipped
+exchange is not a deployment attempt, so it increments this counter but not
+`sr_systemone_signal_failover_attempts_total`.
 
 For failover-enabled signals, `vsr_model_runtime_unknown_answers_total{deployment,reason}`
 attributes a rule left unknown by a missing answer, answer error or unknown input
