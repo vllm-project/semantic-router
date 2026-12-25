@@ -193,13 +193,16 @@ protection:
   request never sets or moves its agent's model or replaces its cache
   receipt, even when the title request is the session's first call. Route
   them with the `agent` signal's `request_classes`.
-- **OpenCode** sends its session in `x-session-id` on every request. A
-  subagent runs in a child session of its own and also sends the session that
-  spawned it in `x-parent-session-id`; OpenCode 2.x sends the child's id in
-  `x-opencode-session-id`, with the parent in `x-session-id` too. Unless the
-  request pins a session in `x-vsr-session-id`, the subagent is keyed as an
-  agent of that session under its own child session id, while the main agent
-  keeps the session key.
+- **OpenCode** names its session on every request. A subagent runs in a
+  child session of its own and also names the session that spawned it.
+  OpenCode 1.x and 2.0.0 to 2.0.18 send them in `x-session-id` and
+  `x-parent-session-id`. OpenCode 1.18.34 and later 1.x and 2.0.21 or later also send
+  `x-opencode-session-id` and `x-opencode-parent-session-id`. From 2.0.19
+  OpenCode puts the parent's id in `x-session-id` on a child's calls, so the
+  Router reads the `x-opencode-` headers when they are sent. OpenCode 2.0.19
+  and 2.0.20 send none, so their subagents are keyed as the main agent. Unless the request pins a session in
+  `x-vsr-session-id`, the subagent is keyed as an agent of that session under
+  its own child session id, while the main agent keeps the session key.
 - **OpenClaw** names its session in `prompt_cache_key`, which its subagents
   share, and names a subagent's own session only in the internal context it
   opens the subagent's task with. Protection keys the session on the first and

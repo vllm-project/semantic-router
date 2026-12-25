@@ -86,7 +86,7 @@ protection:
 - **两个 Codex ID 都保持不变**，无论是工具续接，还是 `codex exec resume` 之后的轮次，因此防护在整个会话中把根线程和每个子线程保持在各自的模型上。`codex exec review` 会启动新的会话，因此它的评审子线程无论如何都会获得自己的键。
 - **Codex 的旁路调用**，即它的上下文压缩（最后一条用户消息是其检查点提示词、且不带工具的调用）和标题线程，会以自己类别的键保持，与 Claude Code 的旁路请求相同，因此它们永远不会设置或移动其所服务线程的模型。
 - **Claude Code 的旁路请求**，例如会话标题和上下文压缩，携带它们所服务的 agent 的 session ID。设置 `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` 时，Claude Code 还会发送 `x-claude-code-request-class`，类别不是 `main`、`subagent` 或 `workflow` 的请求，会在其 agent 的键旁边、以自己类别的键保持。每个类别保持其第一个请求获得的模型；旁路请求绝不会设置或移动其 agent 的模型，也不会替换其缓存回执，即使标题请求是会话的第一次调用也是如此。可以用 `agent` 信号的 `request_classes` 路由它们。
-- **OpenCode** 在每个请求上用 `x-session-id` 发送其会话。子代理运行在自己的子会话中，并在 `x-parent-session-id` 中发送派生它的会话。除非请求在 `x-vsr-session-id` 中固定了会话，子代理会以自己的子会话 ID 作为该会话的一个 agent 来生成键，而主代理保留会话键。
+- **OpenCode** 在每个请求上发送其会话。子代理运行在自己的子会话中，并发送派生它的会话。OpenCode 1.x 及 2.0.0 至 2.0.18 用 `x-session-id` 和 `x-parent-session-id` 发送它们；1.18.34 及以后的 1.x 以及 2.0.21 及以后版本还发送 `x-opencode-session-id` 和 `x-opencode-parent-session-id`；从 2.0.19 起，OpenCode 在子会话的调用上把父会话的 ID 放在 `x-session-id` 中，因此 Router 在发送时读取 `x-opencode-` 请求头。OpenCode 2.0.19 和 2.0.20 不发送这些请求头，因此它们的子代理会按主代理生成键。除非请求在 `x-vsr-session-id` 中固定了会话，子代理会以自己的子会话 ID 作为该会话的一个 agent 来生成键，而主代理保留会话键。
 
 [会话识别](../../api/session-identification#choose-the-identity-you-need)列出了默认读取的请求头。`identity.headers` 会替换它们：指定 `agent` 后只按该请求头区分 agent；如果指定的 `agent` 请求头是你的 harness 不发送的，每个子代理都会保持在其父代理获得的模型上，即使某个决策把子代理的请求路由到别处。
 

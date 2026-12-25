@@ -98,9 +98,12 @@ global:
 **Pi, OpenCode, OpenClaw, DeepSeek Harness and Antigravity** use Chat
 Completions and send their own output limit. They need the same `learning`
 block, and `reasoning.signature` only when a decision can pick an `anthropic`
-model. Pi and OpenCode send their session in `x-session-id`; OpenClaw and
-DeepSeek Harness send it as `prompt_cache_key`, and Antigravity names it in
-its system prompt. Protection reads each without identity headers configured.
+model. Pi sends its session in `x-session-id`. OpenCode sends it in
+`x-opencode-session-id`, and a subagent's parent in
+`x-opencode-parent-session-id`, falling back to `x-session-id` and
+`x-parent-session-id`. OpenClaw and DeepSeek Harness send it as
+`prompt_cache_key`, and Antigravity names it in its system prompt. Protection
+reads each without identity headers configured.
 
 ## One gateway for Claude Code and Codex
 

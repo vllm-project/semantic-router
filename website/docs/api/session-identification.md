@@ -61,7 +61,7 @@ configured, because protection reads what they send:
 | --- | --- | --- |
 | Claude Code | `x-claude-code-session-id`, a `session_id_headers` default | `x-claude-code-agent-id`, sent on subagent requests only |
 | Codex CLI | `session-id` | `thread-id`; on a root thread it equals `session-id` |
-| OpenCode | `x-session-id`, a `session_id_headers` default; on a subagent's calls `x-parent-session-id` | on a subagent's calls, its own session: `x-opencode-session-id` from OpenCode 2.x, `x-session-id` from 1.x |
+| OpenCode | `x-opencode-session-id` when sent (1.18.34 and later 1.x, 2.0.21 and later), else `x-session-id`, a `session_id_headers` default; on a subagent's calls `x-opencode-parent-session-id` when sent, else `x-parent-session-id` | on a subagent's calls, its own session: `x-opencode-session-id` when sent, else `x-session-id` |
 | Pi, with the provider `vllm-sr connect pi` writes, and the VS Code extension | `x-session-id`, a `session_id_headers` default | none |
 | LiteLLM session convention (for example, OpenHands SDK) | `x-litellm-session-id`, a `session_id_headers` default | none |
 | DeepSeek Harness, with the provider compat `vllm-sr connect deepseek-harness` writes | none: its session in `prompt_cache_key` | on a subagent's calls, its own session, in the same field |
@@ -81,8 +81,16 @@ does not supply a separate Router agent identity.
   session the request pins, `x-vsr-session-id` or a `session_id_headers`
   header, and without one Codex's `session-id`. An OpenCode subagent runs in
   a child session of its own and sends the session that spawned it in
-  `x-parent-session-id`; unless the request pins a session in
+  `x-parent-session-id`. OpenCode 1.18.34 and later 1.x and 2.0.21 or later also send it in
+  `x-opencode-parent-session-id`. Unless the request pins a session in
   `x-vsr-session-id`, protection keys the call by that parent session.
+  OpenCode 2.0.0 to 2.0.18 send the session's own id in `x-session-id`. From
+  2.0.19, `x-session-id` names the session OpenCode shares a prompt cache
+  with: the parent for a subagent and the source for a fork. For OpenCode the
+  Router reads `x-opencode-session-id` in its place when it is sent, so a
+  fork keeps its own session. OpenCode 2.0.19 and 2.0.20 send no
+  `x-opencode-` headers, so their subagents read as the main agent and their
+  forks join the source session.
   Without a pinned session, an Antigravity call's session is
   `antigravity-<id>`, from the `Conversation ID` line of the
   `<user_information>` block that ends its system prompt; a subagent's
@@ -109,12 +117,13 @@ does not supply a separate Router agent identity.
   `x-claude-code-agent-id`, then `thread-id`. A `thread-id` equal to the
   request's `session-id` marks Codex's root thread, the main agent, and names no
   agent, also when the request pins another session, as
-  `vllm-sr connect codex --launch` does. An OpenCode subagent's own session is
-  its agent: its `x-opencode-session-id` from OpenCode 2.x, its `x-session-id`
-  from 1.x. OpenCode is known by its User-Agent, `opencode/<version>`, and
-  DeepSeek Harness by its User-Agent, `deepseek-harness/<version>`; DeepSeek
-  Harness sends no session or agent header, so its calls keep the session the
-  Router derives unless its session is in `prompt_cache_key` or the request
+  `vllm-sr connect codex --launch` does. An OpenCode subagent's own session,
+  its `x-opencode-session-id` when sent, else its `x-session-id`, is its agent.
+  OpenCode is known by its User-Agent, `opencode/<version>` or on 2.x
+  `opencode/<channel>/<version>/<name>`, and DeepSeek Harness by its
+  User-Agent, `deepseek-harness/<version>`; DeepSeek Harness sends no session
+  or agent header, so its calls keep the session the Router derives unless its
+  session is in `prompt_cache_key` or the request
   pins one in `x-vsr-session-id`. Cursor is known by a User-Agent that starts
   with `Cursor/` or, for its CLI, `Cursor-CLI/`, and OpenClaw by the
   `<!-- openclaw:` comment its system prompt opens with. Cursor's servers and
