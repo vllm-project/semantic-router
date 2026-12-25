@@ -4,6 +4,8 @@ import json
 import sys
 import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
 from http import HTTPStatus
 from itertools import islice, zip_longest
@@ -14,6 +16,7 @@ import yaml
 from recipe_lab.actions import generation, maintained, native_action
 from recipe_lab.core import workset
 from recipe_lab.core.loop_evidence import check, digest, require_isolated
+from recipe_lab.core.loop_evidence import sha as checked_sha
 from recipe_lab.evidence.replay_export import replay_user_agent
 from recipe_lab.evidence.signal_evidence import (
     client_fingerprint,
@@ -22,7 +25,7 @@ from recipe_lab.evidence.signal_evidence import (
 )
 from recipe_lab.planning.planning_space import build_space, native_edits
 from recipe_lab.run import runner
-from recipe_lab.search import exposure, parameter_space
+from recipe_lab.search import exposure, parameter_space, vector_cache
 
 SCHEMA = "recipe-lab-delivery-replay-v1"
 MAX_CANDIDATES = 128
@@ -286,7 +289,7 @@ def _local_config(doc, public, port, count):
     return config
 
 
-def _probe(doc, public, binary, cases, expected):
+def _probe(doc, public, binary, cases, expected, *, timings=None):
     prefix = runner._trial_request_tag("delivery") + "-"
     backend = runner._free_port()
     config = _local_config(doc, public, backend, len(expected))
@@ -300,9 +303,13 @@ def _probe(doc, public, binary, cases, expected):
         env = runner.RunnerEnv(
             str(binary), str(mock), sys.executable, folder, backend_port=backend
         )
-        records, statuses, _ = runner.probe_route_replay(
+        records, statuses, phases = runner.probe_route_replay(
             env, path, cases, router_model=public, request_id_prefix=prefix
         )
+    if timings is not None:
+        timings.update(phases)
+    for name, elapsed in phases.items():
+        workset.count(name, elapsed)
     check(
         set(statuses) == set(expected.values())
         and all(
@@ -375,6 +382,10 @@ def _vector(doc, public, rows, records, strong, parent=None):
                 ]
             )
         )
+    return _summary(routes, policies, strong, parent), policies
+
+
+def _summary(routes, policies, strong, parent):
     mask = "".join("1" if m == strong else "0" for m in routes)
     changed = "".join(
         "1" if parent and parent[i] != key else "0" for i, key in enumerate(policies)
@@ -386,29 +397,106 @@ def _vector(doc, public, rows, records, strong, parent=None):
         "policy_digest": fingerprint(policies),
         "policy_mask": changed,
         "behavior": fingerprint([routes, policies]),
-    }, policies
+    }
 
 
-def route_vectors(configs, rows, prefixes, helper, public, strong):
-    cases, expected, manifest = _sessions(prefixes, rows, public)
-    parent = None
+@workset.operation("route_vectors")
+def route_vectors(
+    configs,
+    rows,
+    prefixes,
+    helper,
+    public,
+    strong,
+    *,
+    executor=None,
+    workers=1,
+    cache_dir=None,
+    runtime=None,
+):
+    """Keep one ordered session stream per config. Only isolated workers may fan out."""
+    check(
+        workers == 1 or (workers > 1 and executor is not None),
+        "parallel native replay requires isolated executors",
+    )
+    with workset.phase("sessions"):
+        cases, expected, manifest = _sessions(prefixes, rows, public)
+    cache_dir = cache_dir or workset.option("cache_dir")
+    cache = None
+    if cache_dir:
+        cache = vector_cache.VectorCache(
+            cache_dir,
+            runtime or workset.option("runtime"),
+            configs,
+            rows,
+            manifest,
+            helper,
+            public,
+            strong,
+        )
+
+    def run(key, doc, parent):
+        if executor is not None:
+            return executor(key, doc, parent)
+        with workset.phase("probe"):
+            records = _probe(
+                vector_cache.redirect(doc), public, helper, cases, expected
+            )
+        with workset.phase("vector"):
+            vector, policies = _vector(doc, public, rows, records, strong, parent)
+            return vector["models"], policies
+
+    keys = iter(configs)
+    base = next(keys)
     result = {}
-    for sha, doc in configs.items():
-        records = _probe(doc, public, helper, cases, expected)
-        result[sha], policies = _vector(doc, public, rows, records, strong, parent)
-        if parent is None:
-            parent = policies
+
+    def resolve(key, parent, pool=None):
+        doc = configs[key]
+        path = cache.path(key, doc) if cache else None
+        entry = cache.load(path) if cache else None
+        if entry is not None:
+            return lambda: entry
+        job = pool.submit(run, key, doc, parent) if pool else None
+
+        def finish():
+            models, policies = job.result() if job else run(key, doc, parent)
+            check(
+                len(models) == len(policies) == len(rows)
+                and all(isinstance(m, str) and m for m in models)
+                and all(checked_sha(p) for p in policies),
+                "invalid native vector",
+            )
+            if parent is None:
+                check(
+                    models == [r["selected_model"] for r in rows],
+                    "native parent differs from development requests",
+                )
+            if cache:
+                cache.save(path, models, policies)
+            return models, policies
+
+        return finish
+
+    models, parent = resolve(base, None)()
+    result[base] = _summary(models, parent, strong, None)
+    # Wait in inventory order. No thread pool for the built-in in-process worker.
+    with ThreadPoolExecutor(max_workers=workers) if executor else nullcontext() as pool:
+        pending = {key: resolve(key, parent, pool) for key in keys}
+        for key, get in pending.items():
+            result[key] = _summary(*get(), strong, parent)
     return result, manifest
 
 
+@workset.operation("delivery")
 def replay(
     config, signal_evidence, prefixes, replay_bin, public, strong, fast, *, search=None
 ):
-    data = Path(config).read_bytes()
-    base = digest(data)
-    doc = yaml.safe_load(data)
-    raw, rows = load_packet(signal_evidence, expected_config=base)
-    packet = json.loads(raw)
+    with workset.phase("inputs"):
+        data = Path(config).read_bytes()
+        base = digest(data)
+        doc = yaml.safe_load(data)
+        raw, rows = load_packet(signal_evidence, expected_config=base)
+        packet = json.loads(raw)
     check(
         packet.get("split") == "dev"
         and packet.get("router_config_sha256") == base
@@ -422,7 +510,8 @@ def replay(
     sha = digest(helper.read_bytes())
     configs = {base: doc, **{key: c["config"] for key, c in candidates.items()}}
     routes, manifest = route_vectors(configs, rows, prefixes, helper, public, strong)
-    check(sha == digest(helper.read_bytes()), "native router changed during replay")
+    with workset.phase("verify"):
+        check(sha == digest(helper.read_bytes()), "native router changed during replay")
     proof = {
         "schema": SCHEMA,
         "split": "dev",
@@ -439,5 +528,6 @@ def replay(
         },
         "routes": routes,
     }
-    packet["delivery_replay"] = {**proof, "sha256": fingerprint(proof)}
+    with workset.phase("proof"):
+        packet["delivery_replay"] = {**proof, "sha256": fingerprint(proof)}
     return packet

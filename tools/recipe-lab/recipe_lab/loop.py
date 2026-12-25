@@ -1030,7 +1030,8 @@ def main(argv=None, *, prog=None):
         elif args.cmd == "search-enroll":
             result = search_accounting.enroll(ledger, args)
         elif args.cmd == "search-stage":
-            result = stages.transition(ledger, args)
+            with stages.vector_cache.session(args):
+                result = stages.transition(ledger, args)
         elif args.cmd == "improver-eval":
             result = improver_eval.evaluate(ledger, args)
         elif args.cmd == "skill-replay":

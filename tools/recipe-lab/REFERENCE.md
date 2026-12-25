@@ -43,6 +43,37 @@ stores and request-parameter plugins. Missing requests, side-effecting
 plugins, a mismatched parent route or a signal error stop the replay.
 An unobserved model outage cannot be inferred from successful replies.
 
+### Reuse native replay work
+
+For a deterministic, frozen deployment, pass the same `--replay-cache DIR`
+and `--runtime-sha256 SHA` to `replay-deliveries` and `loop search-stage`.
+Use a private directory and a digest of the immutable runtime, model weights,
+tokenizer, deployment settings and worker implementation. Change the digest
+when any of them change. Omit both flags for mutable deployments. The cache
+binds each complete vector to the router executable, ordered evidence,
+prefix bytes, model names and full parent and candidate documents. It stores
+model names and policy hashes. A new parent or packet requires a fresh
+replay. A hit supplies no score, acceptance decision or grade.
+
+Optionally pass `--decision-socket /absolute/path` for a local, frozen
+`model_runtime` deployment on Unix. Only this offline replay uses the
+temporary socket. Successful decisions and decision-only bundles can share
+raw answers within the invocation. The key preserves model, state, question
+order, task IDs and inference options. It excludes the remaining transport
+deadline. Leave this off for latency, failure or nondeterminism studies.
+The native router still evaluates each turn in order on a vector miss.
+
+Set `RECIPE_LAB_TIMINGS_DIR` to a private directory for separate JSON
+timings and cache counters. Durations in seconds are inclusive. For example,
+request time includes encoding and HTTP, and the model call runs within
+HTTP. Worker totals may overlap. Use wall time for elapsed comparisons.
+Timing files never enter the evidence digest.
+
+On a local POSIX filesystem, the development writer flushes referenced
+evidence before publishing its ledger row and syncs completion and schedule
+files before returning. Recovery still verifies receipts. Missing or damaged
+evidence requires reconciliation and never grants a grade automatically.
+
 Inspect the unchanged candidates and distinct behaviors in `coverage.json`
 before passing `deliveries.json` as `--signal-evidence` to `loop search-stage`.
 Candidate enumeration interleaves families. Within a family it visits observed

@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +12,67 @@ from recipe_lab import loop
 from recipe_lab.core import durable, workset
 from recipe_lab.run.decision_cache import Decisions
 from recipe_lab.search import delivery_replay as dr
+from recipe_lab.search import vector_cache
+from tests.test_delivery_replay import inputs
+from tests.test_maintained_recipes import bound
+from tests.test_recipe_draft import PUBLIC, STRONG
+
+
+def test_native_cache_is_shared_across_batches_but_not_inputs(tmp_path):
+    doc, *_ = bound()
+    messages = [{"role": "user", "content": "never cache this prompt"}]
+    _, path, prefixes = inputs(tmp_path, doc, [("plan-hard", STRONG, messages)] * 2)
+    rows = json.loads(path.read_bytes())["requests"]
+    cache = tmp_path / "private"
+    helper = tmp_path / "router"
+    helper.write_bytes(b"pinned")
+    calls = []
+
+    def evaluate(key, cfg, parent):
+        calls.append(key)
+        assert (parent is None) == (key == "root")
+        return [STRONG] * 2, ["f" * 64, dr.fingerprint(key)]
+
+    def batch(keys, runtime="b" * 64):
+        return dr.route_vectors(
+            {k: doc for k in keys},
+            rows,
+            prefixes,
+            helper,
+            PUBLIC,
+            STRONG,
+            executor=evaluate,
+            workers=2,
+            cache_dir=cache,
+            runtime=runtime,
+        )[0]
+
+    original = batch(["root", "a", "b"])
+    calls.clear()
+    stats = {}
+    with workset.scope(metrics=stats):
+        result = batch(["root", "b", "c", "a"])
+    assert list(result) == ["root", "b", "c", "a"]
+    assert calls == ["c"] and stats["vector_hits"] == 3
+    assert all(result[k] == original[k] for k in original)
+    assert result["c"]["policy_mask"] == "01"
+    assert all(b"never cache" not in f.read_bytes() for f in cache.iterdir())
+    for entry in cache.iterdir():
+        entry.write_bytes(b"")
+    calls.clear()
+    assert batch(original) == original and len(calls) == 3
+    calls.clear()
+    batch(original, "d" * 64)
+    helper.write_bytes(b"different")
+    batch(original)
+    prefixes.write_text(prefixes.read_text().replace("321", "322"))
+    batch(original)
+    rows[0]["duration_ms"] += 1
+    batch(original)
+    assert len(calls) == 12
+    args = SimpleNamespace(replay_cache=cache)
+    with pytest.raises(ValueError), vector_cache.session(args):
+        pass
 
 
 def test_only_successful_exact_runtime_answers_are_reused():

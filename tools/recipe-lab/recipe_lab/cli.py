@@ -2767,20 +2767,21 @@ def cmd_replay_deliveries(args: argparse.Namespace) -> int:
         ]
         if len(set(paths)) != len(paths):
             raise ValueError("input, report and evidence paths must be distinct")
-        packet = delivery_replay.replay(
-            args.config,
-            args.signal_evidence,
-            args.prefixes,
-            args.replay_bin,
-            args.public_model,
-            args.strong,
-            args.fast,
-            search=(
-                space_mapping(Path(args.search_options).read_bytes())
-                if args.search_options
-                else None
-            ),
-        )
+        with delivery_replay.vector_cache.session(args):
+            packet = delivery_replay.replay(
+                args.config,
+                args.signal_evidence,
+                args.prefixes,
+                args.replay_bin,
+                args.public_model,
+                args.strong,
+                args.fast,
+                search=(
+                    space_mapping(Path(args.search_options).read_bytes())
+                    if args.search_options
+                    else None
+                ),
+            )
         signal_evidence.write(packet, args.output)
         report = search_tree.delivery_preview(
             args.config,
@@ -4601,6 +4602,9 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument(
         "--signal-evidence", required=True, help="normalized parent signal evidence"
     )
+    from recipe_lab.search import vector_cache  # noqa: PLC0415
+
+    vector_cache.options(replay)
     replay.add_argument("--replay-bin", required=True, help="local router executable")
     replay.add_argument(
         "--output", required=True, help="augmented development evidence packet"

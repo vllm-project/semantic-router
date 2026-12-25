@@ -19,6 +19,7 @@ from recipe_lab.search import (
     search_state,
     search_tree,
     stability,
+    vector_cache,
 )
 
 
@@ -32,6 +33,7 @@ def add_arguments(subs):
         "--parent",
         help="development measurement containing the current policy's request prefixes",
     )
+    vector_cache.options(parser)
     parser.add_argument("--fast")
     parser.add_argument("--signal-evidence", type=Path)
     parser.add_argument(
