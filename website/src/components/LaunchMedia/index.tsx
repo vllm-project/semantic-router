@@ -142,11 +142,14 @@ type NumbersProps = {
   ticks: { value: number, label: string }[]
   note: string
   source: string
+  /* For a post other than the MOBIUS 1.0 release. */
+  label?: string
+  sourceLabel?: string
 }
 
 /* The highlights' numbers beside a latency chart drawn from the same figures: the bars share one linear scale, from 0
  * to the last tick. */
-export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: NumbersProps) {
+export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source, label = 'MOBIUS 1.0 in numbers', sourceLabel = 'Model card' }: NumbersProps) {
   const chart = useRef<HTMLDivElement>(null)
   const [armed, setArmed] = useState(false)
   const [shown, setShown] = useState(false)
@@ -168,7 +171,7 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
   }, [])
 
   return (
-    <section className={clsx(styles.numbers, WIDE)} aria-label="MOBIUS 1.0 in numbers">
+    <section className={clsx(styles.numbers, WIDE)} aria-label={label}>
       <dl className={styles.stats}>
         {stats.map(stat => (
           <div className={clsx(styles.stat, stat.headline && styles.statHeadline)} key={stat.label}>
@@ -212,7 +215,7 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
         <p className={styles.chartNote}>
           {note}
           {' '}
-          <a href={source}>Model card</a>
+          <a href={source}>{sourceLabel}</a>
         </p>
       </div>
     </section>
