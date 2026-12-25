@@ -1,4 +1,6 @@
 ---
+title: 保留
+description: 决策的 retention 属性为该决策添加有界的状态处理说明。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"

@@ -133,7 +133,7 @@ func TestRoutingSessionReportsTheDecisionsReliability(t *testing.T) {
 	require.Nil(t, (&routingSession{ctx: &RequestContext{}}).Reliability())
 }
 
-func TestEnvoyReliabilityHeadersRoundsUpPositiveSubmillisecondDeadlines(t *testing.T) {
+func TestEnvoyReliabilityHeadersPreserveSubmillisecondDeadlines(t *testing.T) {
 	oneHundredUs := 100 * time.Microsecond
 	fifteenHundredUs := 1500 * time.Microsecond
 	zero := time.Duration(0)
@@ -143,7 +143,7 @@ func TestEnvoyReliabilityHeadersRoundsUpPositiveSubmillisecondDeadlines(t *testi
 	}
 	headers := headerValues(envoyReliabilityHeaders(override, true))
 	require.Equal(t, "1", headers["x-envoy-upstream-rq-timeout-ms"])
-	require.Equal(t, "2", headers["x-envoy-upstream-rq-per-try-timeout-ms"])
+	require.Equal(t, "1", headers["x-envoy-upstream-rq-per-try-timeout-ms"])
 
 	zeroOverride := &routing.Reliability{
 		TotalTimeout: &zero,

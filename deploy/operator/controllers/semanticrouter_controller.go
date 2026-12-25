@@ -65,7 +65,6 @@ type SemanticRouterReconciler struct {
 // move the current state of the cluster closer to the desired state.
 func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
-	r.isRunningOnOpenShift(ctx)
 
 	semanticrouter, err := r.fetchSemanticRouter(ctx, req)
 	if err != nil || semanticrouter == nil {
@@ -77,7 +76,11 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 
-	if requeue, progressErr := r.ensureInitialProgressingStatus(ctx, req, semanticrouter, logger); requeue || progressErr != nil {
+	if _, err = r.isRunningOnOpenShift(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if requeue, progressErr := r.ensureInitialProgressingStatus(ctx, req, semanticrouter); requeue || progressErr != nil {
 		if progressErr != nil {
 			return ctrl.Result{}, progressErr
 		}
@@ -93,6 +96,7 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	if err := r.updateStatus(ctx, semanticrouter, baseSR); err != nil {
 		logger.Error(err, "Failed to update SemanticRouter status, will retry on next reconcile")
+		return ctrl.Result{}, fmt.Errorf("update SemanticRouter status: %w", err)
 	}
 
 	return ctrl.Result{RequeueAfter: retryAfter}, nil

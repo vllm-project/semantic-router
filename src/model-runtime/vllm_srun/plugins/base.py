@@ -272,10 +272,35 @@ class GatedAdapterSpec:
 
 @dataclass(frozen=True)
 class AdapterGate:
-    """Which gated adapter a forward runs (``GatedAdapterSpec``), on which rows (None: every row)."""
+    """Which gated adapter(s) a forward runs (``GatedAdapterSpec``).
 
-    name: str
+    Single-adapter form: ``name`` on ``rows`` (``None``: every row).
+    Multi-adapter form: ``per_row`` gives each batch row's adapter name (or ``None`` for base).
+    """
+
+    name: str | None = None
     rows: tuple[bool, ...] | None = None
+    per_row: tuple[str | None, ...] | None = None
+
+
+@dataclass(frozen=True)
+class BranchAdapterSpec:
+    """A LoRA adapter on the backbone's own Linears that a branched forward routes to some blocks only
+    (``BranchBatch.adapters``), and from a layer up to some states' rows (``BranchBatch.forks``).
+
+    ``weight_file`` holds FP32 factors ``<prefix><module>.lora_a`` (rank x
+    in) and ``<prefix><module>.lora_b`` (out x rank), modules named as in the
+    backbone after ``prefix``. A wrapped Linear computes ``y = base(x)`` and
+    adds ``((x[rows].float() @ A.T) @ B.T * (alpha / rank)).to(y.dtype)`` at
+    each routed adapter's packed rows (``index_add``): every other row is
+    ``base(x)`` bit for bit, and with no adapter routed it is ``base(x)``
+    itself, as an extension package's ``MultiBranchLoRALinear`` reads it.
+    """
+
+    weight_file: Path
+    rank: int
+    alpha: float
+    prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -303,6 +328,8 @@ class BackboneSpec:
     layers the checkpoint holds as int4, FP8 or NVFP4 weights (``quantization.py``).
     ``gated`` names gated LoRA adapters on the backbone's own Linears
     (``GatedAdapterSpec``), one of which a forward may switch on.
+    ``branch_adapters`` names LoRA adapters on the backbone's own Linears that
+    a branched forward routes to some of its blocks (``BranchAdapterSpec``).
     ``lm_head`` is how ``generate`` reads next-token logits; none on a model that does not generate.
     """
 
@@ -315,6 +342,7 @@ class BackboneSpec:
     quantized: QuantizedWeights | None = None
     adapters: Mapping[str, AdapterSpec] = field(default_factory=dict)
     gated: Mapping[str, GatedAdapterSpec] = field(default_factory=dict)
+    branch_adapters: Mapping[str, BranchAdapterSpec] = field(default_factory=dict)
     lm_head: LMHeadSpec | None = None
 
     @property
@@ -409,7 +437,9 @@ class EngineOptions:
     the copy the policy consents to on its device. ``cpu_neighbors`` names
     the engines of the process's other CPU models (``auto`` where only loading
     can tell): threads an engine leaves spinning after a run slow another
-    engine's next forward on those cores.
+    engine's next forward on those cores. ``batch_invariant`` runs each kernel
+    slot's ``invariant`` variant where the device registers one
+    (``KernelSet.use_invariant``).
     """
 
     graphs: bool = True
@@ -420,6 +450,7 @@ class EngineOptions:
     threads: int | None = None
     cpu_neighbors: frozenset[str] = frozenset()
     split: Split | None = None
+    batch_invariant: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -602,6 +633,23 @@ class BranchBatch:
     # Per block, the readout positions as offsets from its last token (None: the last token only); ``branch``
     # then returns one hidden state per readout, blocks in batch order.
     readouts: list[tuple[int, ...]] | None = None
+    # Per block, the branch adapter its rows run (``BackboneSpec.branch_adapters``); None: the backbone alone.
+    adapters: list[str | None] | None = None
+    # Per state, a branch adapter that also runs on the state's own rows from a layer index up (a forked
+    # state, which only that adapter's blocks should read); None: the backbone alone.
+    forks: list[tuple[str, int] | None] | None = None
+    # Per state, positions in it whose final hidden states ``branch_reads`` returns too; None: none.
+    state_reads: list[tuple[int, ...] | None] | None = None
+
+
+@dataclass
+class BranchReads:
+    """``EngineModel.branch_reads``: the blocks' hidden states as ``branch`` returns them, and per state the final
+    hidden states of its ``state_reads`` positions (``[positions, hidden]``; None where it asked for none).
+    """
+
+    blocks: torch.Tensor
+    states: list[torch.Tensor | None]
 
 
 class EngineModel(ABC):
@@ -621,6 +669,8 @@ class EngineModel(ABC):
     spec: ModelSpec | None = None
     # Set at load when every encoder forward returns each row the same alone or in any batch.
     batch_invariant: bool = False
+    # The kernel slots without an ``invariant`` variant, when ``EngineOptions.batch_invariant`` loaded it.
+    invariant_gaps: tuple[str, ...] = ()
     # The LM head ``generate`` reads, when the spec names one. A tied head is the input embedding.
     lm_head: torch.Tensor | None = None
 
@@ -663,6 +713,10 @@ class EngineModel(ABC):
     def branch(self, batch: BranchBatch) -> torch.Tensor:
         """Encode each state once and branch its question blocks from it (backbones with a state-once layout)."""
         raise NotImplementedError(f"{type(self).__name__} has no branched forward")
+
+    def branch_reads(self, batch: BranchBatch) -> BranchReads:
+        """``branch``, with the batch's branch adapters routed and its states' ``state_reads`` returned too."""
+        raise NotImplementedError(f"{type(self).__name__} reads no state rows")
 
     @property
     def supports_packed(self) -> bool:
@@ -1018,11 +1072,17 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     idle, instead of handing each batch to the CPU device thread, which saves a
     thread wake-up each way. On any other device each batch still runs through
     the accelerator's ``execute`` (a GPU's device lock).
+
+    ``reads_assets`` says ``plan_surface`` reads a decisions request's
+    ``assets`` as the client sent them, with its own asset types, members and
+    limits: the runtime then leaves them unchecked (``assets.prepare`` reads
+    image assets only).
     """
 
     info: ModelInfo
     engine_model: EngineModel
     device_thread: ClassVar[bool] = True
+    reads_assets: ClassVar[bool] = False
     shared_context_default: ClassVar[bool] = False
     merges_shared_batches: ClassVar[bool] = False
     splits_forwards: ClassVar[bool] = False

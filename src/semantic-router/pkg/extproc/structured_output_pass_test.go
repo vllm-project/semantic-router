@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,8 +51,15 @@ type umbrellaBackend struct {
 	format llmprotocol.WireFormat
 	// status, when set, answers the Router's own calls with an error.
 	status int
+	// billed reports a provider charge on every answer: 0.125 without an
+	// output format, 0.25 with one.
+	billed bool
 	mu     sync.Mutex
 	calls  []llmprotocol.Request
+	// providers, when set, are the providers a Chat answer names, as
+	// OpenRouter does: the first without an output format, the second with
+	// one.
+	providers []string
 }
 
 func newUmbrellaBackend(t *testing.T, format llmprotocol.WireFormat) (*umbrellaBackend, *httptest.Server) {
@@ -102,6 +110,13 @@ func (b *umbrellaBackend) decode(body []byte) llmprotocol.Request {
 // the request asks for a stream.
 func (b *umbrellaBackend) reply(request llmprotocol.Request) ([]byte, string) {
 	answer := umbrellaAnswer(request)
+	if b.billed {
+		cost := 0.125
+		if request.OutputFormat.Kind == llmprotocol.OutputJSONSchema || request.OutputFormat.Kind == llmprotocol.OutputJSONObject {
+			cost = 0.25
+		}
+		answer.Usage.BilledCost = &cost
+	}
 	engine := protocolcodec.NewBuiltinEngine()
 	if request.Stream {
 		frames, _, err := engine.EncodeResponseStream(b.format, answer, llmprotocol.StreamContext{
@@ -111,13 +126,47 @@ func (b *umbrellaBackend) reply(request llmprotocol.Request) ([]byte, string) {
 		if err != nil {
 			b.t.Errorf("encode the backend's stream: %v", err)
 		}
-		return frames, "text/event-stream"
+		return b.nameProvider(request, frames), "text/event-stream"
 	}
 	encoded, err := engine.EncodeResponse(b.format, answer, llmprotocol.Envelope{})
 	if err != nil {
 		b.t.Errorf("encode the backend's answer: %v", err)
 	}
-	return encoded.Body, "application/json"
+	return b.nameProvider(request, encoded.Body), "application/json"
+}
+
+// nameProvider adds the provider the backend names for request to a Chat
+// answer, buffered or every chunk of a stream.
+func (b *umbrellaBackend) nameProvider(request llmprotocol.Request, reply []byte) []byte {
+	if len(b.providers) != 2 || b.format != llmprotocol.OpenAIChatV1 {
+		return reply
+	}
+	provider := b.providers[0]
+	if request.OutputFormat.Kind == llmprotocol.OutputJSONSchema || request.OutputFormat.Kind == llmprotocol.OutputJSONObject {
+		provider = b.providers[1]
+	}
+	name := func(object []byte) []byte {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(object, &fields) != nil {
+			return object
+		}
+		fields["provider"], _ = json.Marshal(provider)
+		named, err := json.Marshal(fields)
+		if err != nil {
+			b.t.Errorf("name the provider: %v", err)
+		}
+		return named
+	}
+	if !request.Stream {
+		return name(reply)
+	}
+	lines := bytes.Split(reply, []byte("\n"))
+	for i, line := range lines {
+		if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok && !bytes.Equal(data, []byte("[DONE]")) {
+			lines[i] = append([]byte("data: "), name(data)...)
+		}
+	}
+	return bytes.Join(lines, []byte("\n"))
 }
 
 func umbrellaAnswer(request llmprotocol.Request) llmprotocol.Response {
@@ -413,6 +462,30 @@ func TestStructuredOutputPassLetsTheModelCallToolsAndHoldsTheFinalAnswerToTheSch
 						require.True(t, hasDiagnosticField(ctx.ProtocolDiagnostics, "output_format.name"),
 							"the schema's loss toward the backend is still reported: %+v", ctx.ProtocolDiagnostics)
 					}
+				})
+			}
+		}
+	}
+}
+
+// The final answer of a two-call turn reports what both calls were charged,
+// as it reports both calls' tokens.
+func TestStructuredOutputPassReportsBothCallsCharges(t *testing.T) {
+	for _, client := range extProcMatrixFormats {
+		for _, backendFormat := range extProcMatrixFormats {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s_client_%s_backend_stream_%v", client, backendFormat, stream), func(t *testing.T) {
+					backend, server := newUmbrellaBackend(t, backendFormat)
+					backend.billed = true
+					router, model := umbrellaRouter(t, backendFormat, server)
+
+					_, answer, _, _ := umbrellaTurn(t, router, backend, client, umbrellaBody(t, umbrellaRequest(client, model, true, stream)), false)
+					require.Len(t, backend.ownCalls(), 1, "a final answer is asked for again with the schema")
+
+					got := clientAnswer(t, client, answer, stream)
+					requireTokens(t, got.Usage, 41, 12)
+					require.NotNil(t, got.Usage.BilledCost, "the charge is reported: %s", answer)
+					require.InDelta(t, 0.375, *got.Usage.BilledCost, 1e-12, answer)
 				})
 			}
 		}

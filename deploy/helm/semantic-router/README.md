@@ -236,7 +236,7 @@ the locked chart dependencies.
 | gateway.mode | string | `"standalone"` | `standalone`: the Router serves the OpenAI-compatible API on `config.listeners` itself, answers `/health` and `/ready` there, and the Service exposes each listener's port; no Envoy runs. `extproc`: the Router serves Envoy's ext_proc gRPC on `service.grpc.port` for a gateway you run (Envoy Gateway, Envoy AI Gateway, Istio, KServe, llm-d). Releases before standalone mode deployed `extproc`; set it to keep such an integration. |
 | gateway.tls.secretName | string | `""` | Standalone only. A `kubernetes.io/tls` Secret mounted at `/app/config/certs`, for listeners whose `tls` names `cert_file: certs/tls.crt` and `key_file: certs/tls.key`. The Secret is mounted as a volume, so a rotated certificate reaches new connections without a restart. |
 | global.imageRegistry | string | `""` | Optional registry prefix applied to all images (e.g., mirror in China such as registry.cn-hangzhou.aliyuncs.com) |
-| global.namespace | string | `""` | Namespace for all resources (if not specified, uses Release.Namespace) |
+| global.namespace | string | `""` | Namespace for Router and Dashboard resources (defaults to the release namespace). Bundled observability Services default to the release namespace; the datasource ConfigMap uses Grafana's namespace. |
 | grafana."grafana.ini".live.allowed_origins | string | `""` | Comma-separated trusted Dashboard origins (scheme://host[:port], no path). Empty preserves Grafana's default origin checks; do not use "*" to bypass validation. |
 | grafana.image.tag | string | `"11.5.1"` |  |
 | image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
@@ -541,8 +541,8 @@ change reaches the mount still returns HTTP 409, and passes once the synced
 file catches up. The existing subPath mounts stay, so relative assets keep
 resolving under `/app/config`. A save that moves a new inline key into the
 chart's key Secret returns a warning: pods load that Secret only when they
-start, so that key still needs a rollout. The checksum rollout for Helm
-upgrades is unchanged. Rendering fails while live reload is enabled if a Router
+start, so that key still needs a rollout. Helm upgrades still use a checksum
+to trigger rollouts. Rendering fails while live reload is enabled if a Router
 `extraVolumeMounts` entry mounts `/app/config-live`, or if
 `dashboard.persistence.enabled` is true and `dashboard.persistence.mountPath` is
 `/app/config-live`: either would duplicate the chart's mount at that path. Move
@@ -554,6 +554,13 @@ the live document with reviewed chart values, set a new
 `configMap.applyValuesRevision` on that upgrade. Reusing that revision on later
 upgrades preserves subsequent API edits. Use a server-side Helm dry run when
 previewing an upgrade: a client-side render cannot look up the live ConfigMap.
+
+The Router checksum is based on the rendered ConfigMap `data`, including
+`config.yaml` and `tools_db.json`. Formatting or metadata changes to the
+ConfigMap alone do not trigger a rollout. When upgrading from a chart that
+hashed the full ConfigMap manifest, expect a one-time rollout as the checksum
+changes to the data-based value.
+
 With one Router replica, the Router stores its config versions under
 `/app/models/.vllm-sr/config-backups`, so the default models PVC keeps rollback
 versions available after the required rollout. A custom `/app/models` mount

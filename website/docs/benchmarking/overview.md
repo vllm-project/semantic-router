@@ -1,5 +1,6 @@
 ---
 title: Benchmarking
+description: Use sr-bench 1.0 to compare a real MoM entrypoint with single models on reusable frozen tasks.
 ---
 
 # Benchmarking

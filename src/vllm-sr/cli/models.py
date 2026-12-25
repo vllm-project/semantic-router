@@ -319,10 +319,11 @@ class Listener(BaseModel):
     apis: Optional[Dict[str, ListenerAPI]] = Field(
         default=None,
         description="The APIs this listener serves, by API name: "
-        "chat_completions, responses, messages, images, speech and systemone (openai "
-        "and anthropic are aliases of chat_completions and messages). Other "
-        "API paths answer 404. Omitted, the listener serves chat_completions, "
-        "responses, messages, images and speech, and not systemone. A model "
+        "chat_completions, responses, messages, images, image_edits, speech and "
+        "systemone (openai and anthropic are aliases of chat_completions and "
+        "messages). Other API paths answer 404. Omitted, the listener serves "
+        "chat_completions, responses, messages, images, image_edits and speech, and "
+        "not systemone. A model "
         "allow-list is enforced in standalone mode; --gateway extproc rejects it. "
         "Standalone mode serves systemone; --gateway extproc rejects it.",
     )
@@ -364,7 +365,7 @@ class Listener(BaseModel):
         if not apis:
             raise ValueError(
                 "apis names no API; name the APIs the listener serves, or omit apis to serve "
-                "chat_completions, responses, messages, images and speech"
+                "chat_completions, responses, messages, images, image_edits and speech"
             )
         resolved: dict[str, ListenerAPI] = {}
         named: dict[str, str] = {}
@@ -718,7 +719,7 @@ class AgentRule(BaseModel):
                 f"harness must be one of {', '.join(AGENT_HARNESSES)},"
                 f" got {self.harness!r}"
             )
-        if self.request_classes and self.harness in ("deepseek_harness", "cursor"):
+        if self.request_classes and self.harness == "cursor":
             raise ValueError(
                 f"{self.harness} calls carry no request class, so"
                 f" request_classes cannot go with harness {self.harness}"
@@ -2554,9 +2555,35 @@ class ProviderReliability(BaseModel):
         return 0 if self.retry_on else DEFAULT_RETRY_COUNT
 
 
+class PromptCacheKeepWarm(BaseModel):
+    """How the Router keeps a prompt cached while the client runs tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        default=False,
+        description="Read a prompt sent over Anthropic Messages again shortly "
+        "before the provider drops it, for as long as the client runs the "
+        "tools its answer asked for.",
+    )
+    max_reads: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=12,
+        description="How many times a prompt is read again after one answer; "
+        "omitted or 0, 4.",
+    )
+    min_prompt_tokens: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The smallest cached prompt worth reading again; omitted "
+        "or 0, 20000 tokens.",
+    )
+
+
 class ModelPromptCache(BaseModel):
     """How the Router marks prompt-cache breakpoints in the requests it sends
-    one provider model."""
+    one provider model, and whether it keeps those prompts cached."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -2571,6 +2598,11 @@ class ModelPromptCache(BaseModel):
         default=None,
         description="How long the provider keeps what the breakpoints mark; "
         "omitted, 5m.",
+    )
+    keep_warm: Optional[PromptCacheKeepWarm] = Field(
+        default=None,
+        description="Whether the Router reads a prompt again while the client "
+        "runs tools, so the provider still holds it when they end.",
     )
 
 
@@ -3015,8 +3047,8 @@ class Model(ModelFacts):
     api_format: Optional[str] = Field(
         default=None,
         description="The API the model's backends serve: chat_completions "
-        "(the default), responses, messages, images, speech or systemone; openai and "
-        "anthropic are aliases of chat_completions and messages.",
+        "(the default), responses, messages, images, image_edits, speech or "
+        "systemone; openai and anthropic are aliases of chat_completions and messages.",
     )
     schema_: Optional[str] = Field(
         default=None,

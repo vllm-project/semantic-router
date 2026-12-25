@@ -233,11 +233,17 @@ func sharedTurnOutcomes(sessionID string, now time.Time) ([]TurnOutcome, bool) {
 // sharedRecentTurnOutcomes recovers the window from the shared store on a
 // local miss.
 func sharedRecentTurnOutcomes(sessionID string, now time.Time, size int, ttl time.Duration) []TurnOutcome {
-	snapshot, ok := loadSharedRouterSessionSnapshotMode(sessionID, now, true)
+	shared, ok := loadSharedRouterSessionSnapshotMode(sessionID, now, false)
 	if !ok {
 		return nil
 	}
-	return trimTurnOutcomes(pruneTurnOutcomes(snapshot.RecentOutcomes, ttl, now), size)
+	live, previous := hydrateRouterSessionSnapshot(shared, now)
+	// Filter both inputs at the reader's cutoff before applying its size
+	// limit. Later outcomes still belong in the live cache.
+	if live.LastSeen.Sub(shared.LastSeen) > routerMemoryTTL {
+		shared.RecentOutcomes = nil
+	}
+	return mergeTurnOutcomeWindows(shared.RecentOutcomes, previous, size, ttl, now)
 }
 
 // windowPolicy returns the session's configured bounds, falling back to the

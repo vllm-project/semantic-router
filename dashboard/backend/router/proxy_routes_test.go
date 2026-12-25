@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -225,6 +226,32 @@ func TestPlaygroundChatProxyPreservesIdentityAndStripsBrowserCredentials(t *test
 				t.Fatalf("browser credential %s reached Envoy", name)
 			}
 		}
+	}
+}
+
+// Playground chat goes to the inference endpoint, never to the Router
+// management API: without TARGET_ENVOY_URL, it says what is missing instead of
+// calling the chat a management mutation.
+func TestPlaygroundChatWithoutAnInferenceEndpointSaysSo(t *testing.T) {
+	var reached atomic.Bool
+	management := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Store(true)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer management.Close()
+	cfg := &config.Config{RouterAPIURL: management.URL, AbsConfigPath: filepath.Join(t.TempDir(), "runtime.yaml")}
+	mux := http.NewServeMux()
+	registerRouterAPIProxy(mux, cfg, configureEnvoyProxy(cfg), nil, nil, nil)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, playgroundChatPath,
+		strings.NewReader(`{"model":"vllm-sr/auto","messages":[{"role":"user","content":"hello"}]}`)))
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "TARGET_ENVOY_URL") ||
+		strings.Contains(response.Body.String(), "management") {
+		t.Fatalf("status = %d, body = %q; want 503 naming TARGET_ENVOY_URL", response.Code, response.Body.String())
+	}
+	if reached.Load() {
+		t.Fatal("the Playground's chat reached the Router management API")
 	}
 }
 
