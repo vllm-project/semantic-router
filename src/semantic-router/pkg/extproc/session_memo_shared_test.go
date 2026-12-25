@@ -166,3 +166,58 @@ func TestAChangingMemoReadsItsLatestCopy(t *testing.T) {
 	_, ok = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes).getLatest(key, time.Minute, at, later)
 	require.False(t, ok)
 }
+
+// A session served by one Router for longer than a memo's ttl keeps the shared
+// store's copy as well as that Router's own, so the Router that serves it next
+// still knows what the first remembered. Reasoning another model signed would
+// otherwise be left out of a request by one Router and sent by the next, and
+// each change of Router would have the provider write the conversation again.
+func TestARouterThatReadsItsOwnMemoKeepsTheSharedCopy(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	key, now := sessionMemoKey{scope: "session-a", id: "signature"}, time.Now()
+	a := newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "", "model-a", ttl, now)
+	require.Len(t, server.Keys(), 1)
+	shared := server.Keys()[0]
+
+	for range 12 { // two hours on Router A, a request every ten minutes
+		server.FastForward(10 * time.Minute)
+		now = now.Add(10 * time.Minute)
+		_, ok := a.get(key, ttl, now)
+		require.True(t, ok)
+		require.Eventually(t, func() bool { return server.TTL(shared) > 10*time.Minute }, time.Second, time.Millisecond,
+			"the store's copy outlives the time to the session's next request")
+	}
+
+	entry, ok := newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes).get(key, ttl, now)
+	require.True(t, ok, "Router B knows the entry")
+	require.Equal(t, "model-a", entry.model)
+}
+
+// Keeping the shared copy alive writes it back when the store lost it, and
+// never puts a Router's earlier value over the one another Router stored.
+func TestKeepingTheSharedCopyLeavesALaterValue(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	key, now := sessionMemoKey{scope: "session-a", id: "start"}, time.Now()
+	a := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "earlier", "", ttl, now)
+	b.put(key, "later", "", ttl, now)
+	shared := server.Keys()[0]
+
+	server.FastForward(20 * time.Minute)
+	now = now.Add(20 * time.Minute)
+	_, ok := a.get(key, ttl, now)
+	require.True(t, ok)
+	require.Eventually(t, func() bool { return server.TTL(shared) == ttl }, time.Second, time.Millisecond)
+	entry, ok := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes).get(key, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "later", entry.value)
+
+	server.FlushAll()
+	_, ok = a.get(key, ttl, now.Add(20*time.Minute))
+	require.True(t, ok)
+	require.Eventually(t, func() bool { return server.Exists(shared) }, time.Second, time.Millisecond)
+}
