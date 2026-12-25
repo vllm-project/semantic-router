@@ -1481,6 +1481,7 @@ promotion:
   guards:
     - {metric: resolved}
   inherit_guards_from: [origin]
+  frontier: [resolved, seconds]
   cost_guards:
     - {metric: seconds, scale: relative, tolerance: 0.10}
     - {metric: strong_requests, scale: relative, tolerance: 0.25}
@@ -1500,6 +1501,15 @@ cohort gains no solved tasks. Use regular guards for unconditional limits.
 Both the current and pooled comparisons apply this test to whole cohorts.
 Declare actual `seconds` separately from the failure-adjusted time whenever
 the final objective requires real acceleration.
+
+An optional `frontier` keeps the non-dominated measured policies in
+`parent_search.measured_frontier`, including the seed. List `resolved` plus
+one or more absolute metrics. Raw `seconds` are always recorded. To include
+`submitted`, `penalized_seconds`, `requests` or `strong_requests`, declare
+them in a baseline objective first. The comparison averages repeats per
+task. Incomplete and segmented trials cannot establish a new frontier.
+Dominated policies cannot initiate a new expansion. Membership alone grants
+neither expansion nor qualification.
 
 An improving step under the enrolled ranking may open a sibling branch with
 zero credit and no final rank. The portfolio checks the latest observation and

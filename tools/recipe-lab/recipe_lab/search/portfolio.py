@@ -1,6 +1,6 @@
 """Allocate full development trials among immutable, independently scored parents."""
 
-from recipe_lab.search import parent_comparison, ranking, stability
+from recipe_lab.search import objectives, parent_comparison, ranking, stability
 
 REVISION = 2
 
@@ -11,6 +11,34 @@ def enabled(enrollment):
 
 def adaptive(enrollment):
     return enrollment.get("portfolio_revision") == REVISION
+
+
+def measured_frontier(enrollment, closed):
+    """Keep tradeoffs visible independently of expansion and final acceptance."""
+    fields = enrollment.get("promotion", {}).get("frontier")
+    if not fields:
+        return None
+    complete = {
+        slot: row
+        for slot, row in closed.items()
+        if row.get("sample") and not row.get("recovery_cost", {}).get("segmented")
+    }
+    groups = stability.observations(enrollment, complete)
+    configs = dict.fromkeys(
+        [
+            enrollment["initial_parent_sha256"],
+            *(r["candidate_sha256"] for r in complete.values()),
+        ]
+    )
+    values = {
+        k: stability.measured_values(groups[k], fields) if k in groups else None
+        for k in configs
+    }
+    options = [dict(row, config_sha256=k) for k, row in values.items() if row]
+    front, _ = frontier(
+        options, [(k, 1 if k in objectives.MAXIMIZE else -1) for k in fields]
+    )
+    return {"values": values, "members": [row["config_sha256"] for row in front]}
 
 
 def describe(enrollment, events, closed, summary):
@@ -36,6 +64,7 @@ def describe(enrollment, events, closed, summary):
     )
     evidence = summary.get("stability", {}).get("policies", {})
     comparisons = {}
+    measured = measured_frontier(enrollment, closed)
     choices = []
     initial = summary.get("initial_assessment", enrollment["initial_assessment"])
     if initial.get("rank") is not None:
@@ -61,6 +90,11 @@ def describe(enrollment, events, closed, summary):
             "status": r["status"],
             "qualified": rank is not None,
         }
+        if measured is not None:
+            member = config in measured["members"]
+            comparisons[slot]["on_frontier"] = member
+            if not member:
+                continue
         if (
             r["status"] != "advance"
             or result["protected_losses"]
@@ -133,6 +167,7 @@ def describe(enrollment, events, closed, summary):
         "main_stage_sha256": main,
         "branches": branches,
         "comparisons": comparisons,
+        **({"measured_frontier": measured} if measured is not None else {}),
         **({"repeat_impacts": impacts} if impacts is not None else {}),
         "available_trials": max(0, available),
         "confirmation": confirmation,

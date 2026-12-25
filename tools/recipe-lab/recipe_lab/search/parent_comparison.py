@@ -8,7 +8,7 @@ def resolve(spec, baselines):
     """Opt in to a separate expansion contract. Never infer a baseline by name."""
     check(
         isinstance(spec, dict)
-        and set(spec) <= {"guards", "inherit_guards_from", "cost_guards"}
+        and set(spec) <= {"guards", "inherit_guards_from", "cost_guards", "frontier"}
         and "guards" in spec,
         "promotion requires immediate-parent guards",
     )
@@ -23,6 +23,29 @@ def resolve(spec, baselines):
         "promotion", {"promotion": {"guards": spec["guards"]}}, guards_only=True
     )
     result = {"guards": goal["guards"], "inherit_guards_from": inherit}
+    if "frontier" in spec:
+        fields = spec["frontier"]
+        # Joint wins and losses are reference-dependent, unlike absolute costs.
+        available = {objectives.QUALITY, "seconds"} | {
+            rule["metric"]
+            for item in baselines.values()
+            for rule in objectives.rules(item["objective"])
+            if rule["metric"]
+            in {
+                objectives.SUBMITTED,
+                objectives.PENALIZED_TIME,
+                "requests",
+                "strong_requests",
+            }
+        }
+        check(
+            isinstance(fields, list)
+            and objectives.QUALITY in fields
+            and all(isinstance(k, str) and k in available for k in fields)
+            and len(fields) == len(set(fields)) > 1,
+            "frontier requires resolved and distinct absolute cohort metrics",
+        )
+        result["frontier"] = fields
     if "cost_guards" in spec:
         costs = objectives.objective(
             "cost", {"cost": {"guards": spec["cost_guards"]}}, guards_only=True

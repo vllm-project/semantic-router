@@ -225,6 +225,23 @@ def _totals(cells, key, metric):
     return tuple(math.fsum(group) if group else None for group in totals)
 
 
+def measured_values(tasks, fields):
+    """Absolute cohort totals, with one vote per task regardless of repeats."""
+    groups = list(tasks.values())
+    sample_cell = groups[0][0]
+    result = {}
+    for metric in fields:
+        if metric in (objectives.QUALITY, "seconds"):
+            value = math.fsum(c[metric] / len(group) for group in groups for c in group)
+        else:
+            key = next(k for k, row in sample_cell["pairs"].items() if metric in row)
+            _, value = _totals(groups, key, metric)
+        if value is None:
+            return None
+        result[metric] = value
+    return result
+
+
 def assess_guards(cells, key, rules):
     return objectives.assess_values(
         {"id": "promotion", "guards": rules},

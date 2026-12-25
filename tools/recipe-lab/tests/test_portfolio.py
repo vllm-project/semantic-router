@@ -133,3 +133,33 @@ def test_optional_repeat_requires_decision_value_and_waits_behind_fresh_edits():
     assert retry["receipt"]["parent_search"]["reason"] == "repeat_sensitive_result"
     repair = measure("old", "other")
     assert portfolio.allocate(report, [candidate, repair]) is repair
+
+
+def test_measured_tradeoffs_use_absolute_metrics_and_ignore_incomplete_trials():
+    from recipe_lab.search import parent_comparison
+    from tests.test_stability import result, study
+
+    setup = study()
+    setup["initial_parent_sha256"] = "origin"
+    setup["initial_assessment"] = result("origin", "seed", 5, 5)
+    setup["promotion"] = parent_comparison.resolve(
+        {"guards": [], "frontier": ["resolved", "seconds"]}, setup["baselines"]
+    )
+    closed = {
+        "fast": result("fast", "f", 2, 2, passed=False),
+        "slow": result("slow", "s", 7, 7),
+        "replica": result("slow", "r", 5, 5),
+        "missing": {"candidate_sha256": "incomplete"},
+        "partial": dict(
+            result("partial", "p", 1, 1), recovery_cost={"segmented": True}
+        ),
+    }
+    evidence = portfolio.measured_frontier(setup, closed)
+    assert evidence["members"] == ["origin", "fast"]
+    assert evidence["values"]["slow"] == {"resolved": 2, "seconds": 12}
+    assert set(evidence["values"]) == {"origin", "fast", "slow"}
+    for invalid in (["seconds"], ["resolved", "submitted"], ["resolved", "resolved"]):
+        with pytest.raises(ValueError, match="frontier"):
+            parent_comparison.resolve(
+                {"guards": [], "frontier": invalid}, setup["baselines"]
+            )
