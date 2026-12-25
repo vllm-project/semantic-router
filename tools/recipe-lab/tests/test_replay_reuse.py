@@ -165,6 +165,13 @@ def test_measurement_index_is_private_and_refreshes_after_append(tmp_path):
         ledger.measure(key)
 
 
+def test_sync_closed_evidence_keeps_source_bytes(tmp_path):
+    source = tmp_path / "proof"
+    source.write_bytes(b"original")
+    durable.sync_files([source])
+    assert source.read_bytes() == b"original"
+
+
 def test_failed_sync_does_not_publish_or_overwrite(tmp_path, monkeypatch):
     ledger = loop.Ledger(tmp_path)
     ledger.append({"kind": "measurement", "split": "dev"})

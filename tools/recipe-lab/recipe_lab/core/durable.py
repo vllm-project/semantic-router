@@ -20,7 +20,8 @@ def sync_files(paths):
     directories = set()
     for name in paths:
         path = Path(name).absolute()
-        with path.open("rb") as source:
+        # Windows _commit requires a writable handle even without a write.
+        with path.open("r+b" if os.name == "nt" else "rb") as source:
             os.fsync(source.fileno())
         directories.update(path.parents)
     for folder in sorted(directories, key=lambda p: len(p.parts), reverse=True):
