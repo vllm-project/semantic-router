@@ -10,13 +10,13 @@ layout: launch
 hide_table_of_contents: true
 dek: "Meet MOBIUS-1, an open 30B decision model built to extend."
 launch_actions:
-  - label: Try it in the Space
+  - label: HF Space
     href: https://huggingface.co/spaces/vllm-sr/mobius-1
     primary: true
+  - label: Model Card
+    href: https://huggingface.co/vllm-sr/mobius-1
   - label: Free API
     href: https://app.vllm-sr.ai
-  - label: Model card
-    href: https://huggingface.co/vllm-sr/mobius-1
 ---
 
 import { ArticleFigure } from '@site/src/components/ArticleMedia';
