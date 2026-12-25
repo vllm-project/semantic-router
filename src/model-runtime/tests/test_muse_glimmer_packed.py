@@ -39,8 +39,10 @@ CONFIG = {
 }
 # States within, at and past the window; blocks that fit it with their state, reach past it from a short or a
 # long state, or outgrow it themselves.
-STATES = [20, 40, 60, 63, 130, 300]
-BLOCKS = [(0, 5), (0, 12), (1, 30), (2, 3), (2, 9), (3, 8), (4, 12), (4, 70), (5, 30)]
+STATES = [20, 40, 60, 63, 64, 130, 300]
+BLOCKS = [
+    (0, 5), (0, 12), (1, 30), (2, 3), (2, 9), (3, 8), (4, 1), (5, 12), (5, 70), (6, 30),
+]  # fmt: skip
 
 
 def _unit(rows: int, heads: int, generator: torch.Generator) -> torch.Tensor:
