@@ -1329,10 +1329,12 @@ travel with jobs; a job whose deadline passes before its next batch runs, or
 during its last one, is answered `deadline_exceeded` and its remaining batches
 are skipped. A client that disconnects before its answer cancels its jobs the
 same way: they leave the queue at once and stop counting against admission,
-and the request is counted with status 499 in the metrics. A forward stops at
-its next layer (`EngineModel.stop_points`) once every job in it is cancelled or
-past its deadline, so the next request does not wait for it; a batch run inside
-a pause stops on its own jobs, not the paused forward's. Admission
+and the request is counted with status 499 in the metrics. A client that leaves
+while still sending its body never queues any jobs and is counted as 499 too.
+A forward stops at its next layer (`EngineModel.stop_points`) once every job
+in it is cancelled or past its deadline, so the next request does not wait
+for it; a batch run inside a pause stops on its own jobs, not the paused
+forward's. Admission
 bounds, per model, the jobs not yet answered (queued, planned or running) and
 their tokens, and answers 429 at once, for a whole group or none of it. On
 CPU, workers of different models share the process's intra-op thread pool
