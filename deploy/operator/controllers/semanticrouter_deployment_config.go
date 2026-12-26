@@ -40,6 +40,20 @@ const deploymentConfigChecksumAnnotation = "vllm.ai/config-checksum"
 // marker no longer applies.
 const standaloneRequestedAnnotation = "vllm.ai/standalone-requested"
 
+// extProcTargetAnnotation records the grpc Service target on the Router's
+// Deployment (a port number, "grpc" for the named port, or
+// extProcTargetUnknown), so a recreated
+// Service, or one back from standalone mode, keeps reaching Pods that serve
+// another port than they declare. An Operator release that does not know
+// extProcTargetUnknown reads it as the named port.
+const extProcTargetAnnotation = "vllm.ai/ext-proc-target-port"
+
+// extProcTargetUnknown is the extProcTargetAnnotation value when the target
+// depends on Pods whose ext_proc port the Operator cannot read, and neither
+// the grpc Service nor a record said which port they serve (see
+// currentExtProcTarget).
+const extProcTargetUnknown = "unknown"
+
 // Roll the Pod when its mounted configuration changes, so backend discovery
 // reaches the Router's model selection as one configuration revision.
 func (r *SemanticRouterReconciler) annotateDeploymentConfig(

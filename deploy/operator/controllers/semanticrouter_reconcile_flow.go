@@ -23,11 +23,14 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -220,7 +223,6 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 		logger.Error(progressErr, "Gateway integration failed")
 		return 0, progressErr
 	}
-	semanticrouter.Status.GatewayMode = gatewayMode
 	logger.Info("Gateway mode determined", "mode", gatewayMode)
 
 	if err := r.reconcileDeployment(ctx, semanticrouter, gatewayMode); err != nil {
@@ -233,7 +235,20 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 		return 0, err
 	}
 
-	if err := r.reconcileService(ctx, semanticrouter, gatewayMode); err != nil {
+	// When reconcileDeployment refused a port the Router could not serve, the
+	// running Pods keep their template, gateway mode included. The Service,
+	// Ingress and Route follow the mode those Pods serve, so they keep sending
+	// them traffic; changes that do not depend on it still apply.
+	trafficMode, err := r.servedGatewayMode(ctx, semanticrouter, gatewayMode)
+	if err != nil {
+		return 0, err
+	}
+	semanticrouter.Status.GatewayMode = trafficMode
+	if trafficMode == "" {
+		// The refused spec is the first one: no Pod serves yet.
+		semanticrouter.Status.GatewayMode = gatewayMode
+		logger.Info("Not creating the Service, Ingress and Route until the Router port is fixed")
+	} else if err := r.reconcileService(ctx, semanticrouter, trafficMode); err != nil {
 		logger.Error(err, "Failed to reconcile Service")
 		return 0, err
 	}
@@ -251,15 +266,68 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 		}
 	}
 
-	if err := r.reconcileIngress(ctx, semanticrouter, gatewayMode); err != nil {
+	if trafficMode == "" {
+		return retryAfter, nil
+	}
+
+	if err := r.reconcileIngress(ctx, semanticrouter, trafficMode); err != nil {
 		logger.Error(err, "Failed to reconcile Ingress")
 		return 0, err
 	}
 
-	if err := reconcileRoute(ctx, r.Client, r.Scheme, semanticrouter, r.isOpenShiftPlatform(), gatewayMode); err != nil {
+	if err := reconcileRoute(ctx, r.Client, r.Scheme, semanticrouter, r.isOpenShiftPlatform(), trafficMode); err != nil {
 		logger.Error(err, "Route reconciliation failed")
 		return 0, err
 	}
 
 	return retryAfter, nil
+}
+
+// servedGatewayMode is the gateway mode whose traffic the Router's Pods serve,
+// which the status reports:
+// gatewayMode, unless reconcileDeployment kept the running template (a
+// refused port, or a port change it could not defer), whose mode then counts. It is empty when the spec was
+// refused before any Deployment existed.
+func (r *SemanticRouterReconciler) servedGatewayMode(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) (string, error) {
+	if podTemplateKept(sr) == nil {
+		return gatewayMode, nil
+	}
+	deployment := &appsv1.Deployment{}
+	if err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, deployment); err != nil {
+		if errors.IsNotFound(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return podTemplateGatewayMode(&deployment.Spec.Template), nil
+}
+
+// podTemplateGatewayMode is the gateway mode a Router Pod template serves,
+// told by port names and by which container declares them, not by port
+// number: an extproc Router may serve grpc on 8801. The Router is the first
+// container. Standalone when the Router declares the inference listener, or
+// when another container, the Envoy sidecar of Operator releases before
+// standalone mode, declares a port on 8801; else extproc when the Router
+// declares a grpc port.
+func podTemplateGatewayMode(template *corev1.PodTemplateSpec) string {
+	containers := template.Spec.Containers
+	if len(containers) == 0 {
+		return GatewayModeStandalone
+	}
+	for _, port := range containers[0].Ports {
+		if port.Name == DefaultListenerName {
+			return GatewayModeStandalone
+		}
+	}
+	for i := 1; i < len(containers); i++ {
+		for _, port := range containers[i].Ports {
+			if port.ContainerPort == DefaultListenerPort {
+				return GatewayModeStandalone
+			}
+		}
+	}
+	if _, _, _, ok := podTemplateGRPCPorts(template); ok {
+		return GatewayModeIntegration
+	}
+	return GatewayModeStandalone
 }
