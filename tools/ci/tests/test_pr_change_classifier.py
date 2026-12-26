@@ -415,6 +415,19 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(domain["checks"], ["make test-agent-task-bench"])
         self.assertEqual(domain["verify"], ["make test-agent-task-bench"])
 
+    def test_legacy_mmlu_diagnostic_selects_the_native_reasoning_checks(self) -> None:
+        # The native checks compare this diagnostic's prompts and grading with the
+        # pinned runtime, so a change to its source or its tests must select them.
+        for path in (
+            "src/vllm-sr/cli/sr_bench/legacy_mmlu.py",
+            "src/vllm-sr/tests/test_sr_bench_legacy_mmlu.py",
+        ):
+            with self.subTest(path=path):
+                result = classify([path])
+                self.assertIn("reasoning-bench", result.domains)
+                self.assertIn("bench-tools", result.selected_jobs)
+                self.assertIn("cli-unit", result.selected_jobs)
+
     def test_shared_component_execution_selects_every_component_consumer(self):
         components = {
             identity
