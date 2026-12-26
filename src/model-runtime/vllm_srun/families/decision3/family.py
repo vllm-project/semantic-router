@@ -271,13 +271,13 @@ class Decision3Family(ModelFamily):
             **details.config["text_config"],
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
-        if details.weights == (gguf.WEIGHT,):
+        if gguf.detects(package.ref):
             return ModelSpec(
                 name=package.model_name,
                 backbone=BackboneSpec(
                     model_type="qwen3_5_text_gguf",
                     config=text,
-                    weight_files=(package.ref.root / gguf.WEIGHT,),
+                    weight_files=(package.ref.root / details.weights[0],),
                 ),
                 dtype=DtypePolicy(autocast=None, bf16_resident=False),
                 max_input_tokens=package.max_input_tokens,
@@ -490,7 +490,7 @@ class Decision3Family(ModelFamily):
             licence=package.licence,
             parameters=parameters,
             dtype=(
-                "Q8_0/fp32-readout"
+                f"{package.model_name.removeprefix('d3-nano-')}/fp32-readout"
                 if spec.backbone.model_type == "qwen3_5_text_gguf"
                 else (
                     "fp32"
