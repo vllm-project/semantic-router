@@ -438,7 +438,6 @@ class TestConfigTranslator:
                         {
                             "name": "public",
                             "port": 8000,
-                            "api_keys": ["${LISTENER_API_KEY}"],
                         }
                     ],
                     "providers": {
@@ -529,7 +528,9 @@ class TestConfigTranslator:
             encoding="utf-8",
         )
 
-        with pytest.raises(ValueError, match=r"listeners\[0\]\.api_keys\[1\]") as exc:
+        with pytest.raises(
+            ValueError, match=r"listeners\[0\]\.api_keys is removed"
+        ) as exc:
             translate_config_to_helm_values(str(config))
 
         assert canary not in str(exc.value)

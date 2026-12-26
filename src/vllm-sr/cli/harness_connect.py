@@ -627,7 +627,7 @@ def codex_settings(
     key_command: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The top-level settings, then the provider's. key_env is left out for a
-    listener without keys: Codex refuses to start while the variable a provider
+    public entrypoint: Codex refuses to start while the variable a provider
     names is unset. login has Codex send its own sign-in, for a gateway that
     presents it upstream. catalog is the model catalog file Codex reads.
     key_command becomes the provider's auth table, whose command output Codex
@@ -1358,6 +1358,6 @@ def profile_values(text: str) -> dict[str, Any]:
 
 
 def token_from(env: dict[str, str], key_env: str) -> tuple[str, bool]:
-    """The key from key_env, or a placeholder for a listener without keys."""
+    """The key from key_env, or a placeholder for a public entrypoint."""
     value = env.get(key_env, "")
     return (value, True) if value else (NO_KEY, False)

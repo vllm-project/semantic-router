@@ -14,6 +14,30 @@ def valid_entrypoint_key_env_name(name: str) -> bool:
     return _ENTRYPOINT_KEY_ENV_NAME.fullmatch(name) is not None
 
 
+def reject_listener_keys(listener: object, path: str = "listeners[]") -> None:
+    if not isinstance(listener, dict):
+        return
+    for field in ("api_keys", "api_key_files"):
+        if field in listener:
+            raise ValueError(
+                f"{path}.{field} is removed. Use entrypoints[].client_auth "
+                "or enforce access at the deployment gateway."
+            )
+
+
+def requires_client_key(
+    document: dict | None, model: str | None, api: str = "chat"
+) -> bool:
+    """Whether a request-facing alias in this API requires a Bearer key."""
+    return any(
+        isinstance(entry, dict)
+        and (entry.get("api") or "chat") == api
+        and model in (entry.get("model_names") or [])
+        and entry.get("client_auth") is not None
+        for entry in (document or {}).get("entrypoints") or []
+    )
+
+
 def entrypoint_key_env_names(document: object) -> set[str]:
     """Collect named client key dependencies without reading their values."""
     entries = document.get("entrypoints") if isinstance(document, dict) else None

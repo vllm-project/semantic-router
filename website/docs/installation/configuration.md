@@ -31,7 +31,7 @@ global:
 | Section | Owns |
 | --- | --- |
 | `version` | Canonical schema version. Use `v0.5`. |
-| `listeners` | Public Router listeners: address, port, timeouts, client API keys, model allowlists, TLS and trusted identity. See [Listeners](#listeners). |
+| `listeners` | Public Router listeners: address, port, timeouts, model allowlists, TLS and trusted identity. See [Listeners](#listeners). |
 | `providers` | Logical provider models: their backend endpoints, pricing, defaults, and the facts routing reads about each model (`capabilities`, `modalities`, context window, LoRA adapters). |
 | `evaluation` | Optional operator-owned benchmark definitions, versioned index DAGs, and model-linked records. |
 | `recipes` | Isolated routing profiles: each recipe's signals, projections, decisions, strategy, fallback, candidate requirements, model bindings, and default plugins. |
@@ -56,8 +56,6 @@ decision, algorithm, plugin and global block.
 | Field | Meaning | Default |
 | --- | --- | --- |
 | `timeout` | The whole call, including its streamed response; it also bounds a stalled stream. `0s` lifts both limits. To lift only one model's call limit, set that model's `total_timeout: 0s`. | `300s` |
-| `api_keys` | Client API keys the listener requires. A `"${NAME}"` entry reads the key from that environment variable, with an uppercase `NAME` as every reference in the configuration. | none |
-| `api_key_files` | Absolute paths of owner-only files that each hold one more client key, read at every load. Standalone mode reads them; `--gateway extproc` refuses them. See [Keep credentials out of configuration](security-hardening.md#keep-credentials-out-of-configuration). | none |
 | `apis` | The APIs the listener serves, by API name: `chat_completions`, `responses`, `messages`, `images` and `systemone` (`openai` and `anthropic` are accepted as aliases of `chat_completions` and `messages`). Any other API path answers `404` with a `detail` naming the listener. Standalone mode serves `systemone`; `--gateway extproc` refuses a listener that serves it. | the four LLM APIs, no `systemone` |
 | `apis.<api>.prefix` | A path root the API is also served under, as an AI Gateway registers a provider's endpoints: `prefix: /anthropic` on `messages` serves `/anthropic/v1/messages` and `/anthropic/v1/messages/count_tokens` as `/v1/messages`. The API's own paths keep working, and the upstream request never carries the prefix. Segments only, with a leading slash and no trailing slash. | none |
 | `apis.<api>.models` | The only request models an API accepts. | every model of its kind |

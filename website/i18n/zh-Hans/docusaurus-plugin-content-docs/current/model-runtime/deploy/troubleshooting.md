@@ -28,7 +28,7 @@ curl -s localhost:9190/metrics | grep '^vsr_model_runtime'
 `vsr_model_runtime_ready{deployment="..."} 1` 表示该 deployment 可以作答。
 路由器日志会列出每个托管运行时进程以及它停止的原因。
 
-使用 `vllm-sr serve ARTIFACT --engine` 时，应访问前端 listener 的 `/v1/systemone/models`。公网 `/v1/models` 列出 Chat 模型，不是私有 worker 清单；配置了 listener API key 时还需要携带相应凭据。
+使用 `vllm-sr serve ARTIFACT --engine` 时，应访问前端 listener 的 `/v1/systemone/models`。公网 `/v1/models` 列出 Chat 模型，不是私有 worker 清单；要查看受保护的别名，请携带相应的入口密钥。
 
 ## 启动会等待模型 {#startup-waits-for-the-models}
 

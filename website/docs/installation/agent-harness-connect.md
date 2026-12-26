@@ -19,8 +19,9 @@ you'd rather write them by hand. For the walkthrough, see
    the local Router serves now, as `vllm-sr config get` does. When nothing
    answers there, it starts the Router from that configuration with the images
    this machine has; `--no-serve` leaves it stopped.
-2. **It needs the key.** When the listener has `api_keys` or `api_key_files`
-   and `VLLM_SR_API_KEY` is unset, it stops before writing anything.
+2. **It checks the selected entrypoint.** If a local entrypoint requires a
+   key through `client_auth`, set `VLLM_SR_API_KEY` or use a supported key
+   helper. Without a key, connect stops before writing anything.
 3. **It refuses a Router that can't serve every decision:** one still in setup,
    or a decision whose models have nowhere to send calls. For the Router that
    runs now, it asks each bound model for a short reply, and refuses while a
@@ -177,7 +178,7 @@ Antigravity run no command for a key.
 {
   "env": {
     "ANTHROPIC_BASE_URL": "http://localhost:8899",
-    "ANTHROPIC_AUTH_TOKEN": "<the listener's API key, or any value without one>",
+    "ANTHROPIC_AUTH_TOKEN": "<the entrypoint's API key, or any value without one>",
     "ANTHROPIC_API_KEY": "",
     "ANTHROPIC_MODEL": "vllm-sr/auto",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL": "vllm-sr/auto",
@@ -209,7 +210,7 @@ wire_api = "responses"
 env_key = "VLLM_SR_API_KEY"
 ```
 
-Leave `env_key` out for a listener without keys: Codex refuses to start while
+Leave `env_key` out for a public entrypoint. Codex refuses to start while
 the variable it names is unset. Connect also writes a model catalog,
 `vllm-sr.models.json`, so Codex knows the entrypoint's window. It turns off
 tool search, which the Router doesn't serve, and the `apply_patch` custom tool,
@@ -240,7 +241,7 @@ as the key itself, so keep the file private:
 ```json
 {
   "providers": [
-    {"name": "vllm-sr", "type": "openai", "baseUrl": "http://localhost:8899/v1", "apiKey": "<the listener's API key>"}
+    {"name": "vllm-sr", "type": "openai", "baseUrl": "http://localhost:8899/v1", "apiKey": "<the entrypoint's API key>"}
   ],
   "models": [
     {"id": "auto", "provider": "vllm-sr", "wireModel": "vllm-sr/auto"}
@@ -255,7 +256,7 @@ CLI assumes 128,000 prompt tokens otherwise.
 **VS Code:** install the
 [extension](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/vscode),
 set `vllm-sr.gatewayUrl`, run **vLLM Semantic Router: Set Gateway API Key**
-when the listener has keys, and set `vllm-sr.maxInputTokens` to the recipe's
+when the entrypoint requires a key, and set `vllm-sr.maxInputTokens` to the recipe's
 smallest context window. After each reply, the status bar shows the model the
 Router chose.
 
@@ -266,7 +267,7 @@ would send, and the Router logs a line for each request it refuses.
 
 | Symptom | Check | Fix |
 | --- | --- | --- |
-| The gateway refuses the key: `401 Unauthorized: missing or invalid API key`. | `vllm-sr connect status` says `the gateway did not accept the key`. | Export the current key as `VLLM_SR_API_KEY` and connect again. Codex and Pi read the variable when they start. In VS Code, run **Set Gateway API Key**. |
+| The gateway returns `401 invalid_api_key`. | `vllm-sr connect status` says `the gateway did not accept the key`. | Export the current key as `VLLM_SR_API_KEY` and connect again. Codex and Pi read the variable when they start. In VS Code, run **Set Gateway API Key**. |
 | Codex: ``Missing environment variable: `VLLM_SR_API_KEY` ``. Pi: `No API key found for vllm-sr.` | `status` says `not probed: $VLLM_SR_API_KEY is not set`. | Export the key before you start the harness, or connect with `--key-command`. |
 | `Connection refused`, or Codex keeps `Reconnecting...`. | `status` says `no connection`. | Start the Router, or connect with the `--config` it serves or with `--base-url`. |
 | A `--key-command` fails or prints nothing. | `status` runs the command as the harness does. | Make the command print the key, such as by unlocking the password store. |

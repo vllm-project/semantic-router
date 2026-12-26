@@ -168,8 +168,7 @@ An automation or deployment agent should:
 6. plan the mutation; apply a hot-reloadable change with the returned
    `current_etag` in `If-Match`. A change the running Router can't take returns
    `RESTART_REQUIRED`: in standalone mode, a new or removed listener or a
-   listener's new `address`, `port`, `timeout` or `tls` paths (its `api_keys`,
-   `apis` and `identity` reload in place); with
+   listener's new `address`, `port`, `timeout` or `tls` paths (its `apis` and `identity` reload in place); with
    `--gateway extproc`, a listener or provider topology change. On local Docker,
    include the change in the full source configuration, even if you started
    with a merge patch. Run `vllm-sr config apply --mode replace --config <file>`

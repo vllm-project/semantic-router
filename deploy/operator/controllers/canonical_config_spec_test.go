@@ -256,7 +256,7 @@ func TestConfigRecipesEntrypointsAndModelFacts(t *testing.T) {
 	}}
 	if err := applyOperatorRecipes(canonical, configRoutingSpec{
 		recipes:     rawCanonicalRoutingJSON(t, `[{"name":"default","strategy":"priority"},{"name":"private","decisions":[]}]`),
-		entrypoints: rawCanonicalRoutingJSON(t, `[{"model_names":["vllm-sr/auto"],"recipe":"default","default":true},{"model_names":["acme/private"],"recipe":"private"}]`),
+		entrypoints: rawCanonicalRoutingJSON(t, `[{"model_names":["vllm-sr/auto"],"recipe":"default","default":true},{"model_names":["acme/private"],"recipe":"private","client_auth":{"type":"bearer_api_key","api_key_envs":["FAST_CURRENT","FAST_NEXT"]}}]`),
 		models:      rawCanonicalRoutingJSON(t, `[{"name":"local","capabilities":["chat"],"context_window_size":32768}]`),
 	}); err != nil {
 		t.Fatal(err)
@@ -266,6 +266,10 @@ func TestConfigRecipesEntrypointsAndModelFacts(t *testing.T) {
 	}
 	if len(canonical.Entrypoints) != 2 || !canonical.Entrypoints[0].Default {
 		t.Fatalf("entrypoints = %+v", canonical.Entrypoints)
+	}
+	auth := canonical.Entrypoints[1].ClientAuth
+	if canonical.Entrypoints[0].ClientAuth != nil || auth == nil || auth.Type != routerconfig.ClientAuthBearerAPIKey || !reflect.DeepEqual(auth.APIKeyEnvs, []string{"FAST_CURRENT", "FAST_NEXT"}) {
+		t.Fatal("the Operator lost the protected entrypoint or changed its key references")
 	}
 	if facts := canonical.Providers.Models[0].ModelFacts; facts.ContextWindowSize != 32768 || len(facts.Capabilities) != 1 {
 		t.Fatalf("model facts = %+v", facts)

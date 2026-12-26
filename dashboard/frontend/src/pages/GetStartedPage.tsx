@@ -344,7 +344,7 @@ function EndpointStep({
             <KeyRound className="mt-0.5 size-3.5 shrink-0 text-info" />
             <span>
               {source === 'listener'
-                ? 'The listener checks client keys.'
+                ? 'This entrypoint requires a client key.'
                 : 'This address requires a client key.'}{' '}
               Send yours as a bearer token; the agent setups read it from{' '}
               <InlineCode>{API_KEY_ENV}</InlineCode>.
@@ -354,13 +354,8 @@ function EndpointStep({
           <p className="flex items-start gap-2">
             <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
             <span>
-              The listener checks no client key. Add <InlineCode>api_keys</InlineCode> in{' '}
-              <Link to="/settings/router" className="font-medium text-primary hover:underline">
-                Router settings
-              </Link>{' '}
-              {source === 'public'
-                ? 'unless the proxy in front checks keys.'
-                : 'before you expose it.'}
+              To restrict access, configure <InlineCode>client_auth</InlineCode> on its entrypoint
+              or protect the gateway before exposing it.
             </span>
           </p>
         )}
@@ -763,6 +758,7 @@ export default function GetStartedPage() {
       name: model.id,
       recipe: model.recipe ?? 'default',
       api: 'chat',
+      requiresKey: false,
       isDefault: index === 0,
       description: model.description || undefined,
       decisions: 0,
@@ -806,11 +802,12 @@ export default function GetStartedPage() {
     publicBaseUrl: data.publicBaseUrl,
     publicRequiresKey: data.publicRequiresKey,
   })
+  const requiresKey = endpoint.requiresKey || Boolean(selected?.requiresKey)
   const target = {
     origin: endpoint.origin,
     apiBase: endpoint.apiBase,
     model: modelName,
-    requiresKey: endpoint.requiresKey,
+    requiresKey,
   }
   const requestSnippets = buildRequestSnippets(target)
   const agentSnippets = buildAgentSnippets(data.harnesses ?? [], target)
@@ -980,7 +977,7 @@ export default function GetStartedPage() {
               source={endpoint.source}
               publicDeclared={Boolean(data.publicBaseUrl)}
               ready={data.setupSettled}
-              requiresKey={endpoint.requiresKey}
+              requiresKey={requiresKey}
               onCustomBase={changeBase}
             />
           </Step>
@@ -1059,7 +1056,7 @@ export default function GetStartedPage() {
                 { label: 'Recipe', value: selected?.recipe ?? 'default', mono: true },
                 {
                   label: 'Client key',
-                  value: endpoint.requiresKey ? 'Required, as a bearer token' : 'Not required',
+                  value: requiresKey ? 'Required, as a bearer token' : 'Not required',
                   loading: !data.setupSettled,
                 },
               ].map((row) => (

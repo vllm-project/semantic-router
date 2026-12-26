@@ -472,8 +472,8 @@ vllm-sr serve --config config.yaml
 ```
 
 Then send a request to its native endpoint. The question names and criteria
-reach each attempted model unchanged. Use your listener's API key if
-authentication is enabled.
+reach each attempted model unchanged. For a protected alias, send its
+entrypoint key.
 
 ```bash
 curl -sS http://localhost:8801/v1/systemone \

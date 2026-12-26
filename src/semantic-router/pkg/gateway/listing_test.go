@@ -9,10 +9,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
-// A keyed listener that serves Chat and systemone answers GET /v1/models with
-// both listings: the systemone handler checks the listener's key itself, so
-// the credential must reach it.
-func TestKeyedListenerListsSystemOneModels(t *testing.T) {
+// Both namespaces see the same Bearer header when serving the combined listing.
+func TestListenerListsSystemOneModels(t *testing.T) {
 	p := &fakeProcessor{effects: map[routing.Phase][]*routing.Effect{
 		routing.PhaseRequestHeaders: {{Immediate: &routing.ImmediateResponse{
 			Status: http.StatusOK,
@@ -23,14 +21,12 @@ func TestKeyedListenerListsSystemOneModels(t *testing.T) {
 	handler, err := NewHandler(Options{Serving: Static(Serving{
 		Engine:         routing.NewEngine(p, routing.DefaultOptions),
 		Upstream:       &fakeUpstream{resp: okUpstream("unused", http.Header{})},
-		APIKeys:        []string{"key"},
 		Models:         []string{"llm-a"},
 		ListsLLM:       true,
 		ListsSystemOne: true,
 		SystemOne: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !newAPIKeys([]string{"key"}).check(r) {
-				writeUnauthorized(w)
-				return
+			if r.Header.Get("Authorization") != "Bearer key" {
+				t.Error("System One lost the caller credential")
 			}
 			_, _ = w.Write([]byte(`{"models":[{"name":"systemone/auto"}]}`))
 		}),
@@ -48,11 +44,5 @@ func TestKeyedListenerListsSystemOneModels(t *testing.T) {
 	}
 	if got := response.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("merged listing has Cache-Control %q, want no-store", got)
-	}
-
-	denied := httptest.NewRecorder()
-	handler.ServeHTTP(denied, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
-	if denied.Code != http.StatusUnauthorized {
-		t.Fatalf("no key = %d", denied.Code)
 	}
 }

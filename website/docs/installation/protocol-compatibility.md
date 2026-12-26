@@ -1078,8 +1078,7 @@ not a requirement:
   stored JSON record. Records from older versions have no origin and are
   accessible only while every entrypoint is public. Older binaries ignore
   the origin and may discard it when rewriting a record. Rolling back restores
-  the older access behavior. The public configuration still reserves
-  `entrypoints[].client_auth` for a later step.
+  the older access behavior. See [entrypoint key migration](../tutorials/global/entrypoints#protect-an-entrypoint).
 - **Conversations.** The Router keeps no Conversations objects, so it can
   neither load a conversation's items nor add a response to them. A request
   that names a `conversation`, as an ID or an object, fails with `400`

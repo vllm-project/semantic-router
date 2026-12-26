@@ -1154,13 +1154,11 @@ def _post(url: str, headers: dict, body: dict, timeout: float):
         return None, None, str(exc)
 
 
-# The listener's answer to a client key it does not hold, the same from the Envoy
-# template and the Router's own listener. A 401 from past it, the Router's when it
-# cannot present the backend's credential or a backend's own, says something else,
-# even with the same code.
-LISTENER_REFUSAL = {
+# Only the Router's entrypoint denial identifies a client credential problem.
+# A provider can send the same error code with a different message.
+ENTRYPOINT_REFUSAL = {
     "code": "invalid_api_key",
-    "message": "Unauthorized: missing or invalid API key",
+    "message": "Authentication failed. The model takes an API key, which the request must present as Authorization: Bearer <key>.",
 }
 
 
@@ -1169,7 +1167,7 @@ def _refused_key(text: str) -> bool:
         error = json.loads(text).get("error")
     except (ValueError, AttributeError):
         return False
-    return isinstance(error, dict) and LISTENER_REFUSAL.items() <= error.items()
+    return isinstance(error, dict) and ENTRYPOINT_REFUSAL.items() <= error.items()
 
 
 def _result(name: str, url: str, response, problem: str, detail: str) -> ProbeResult:

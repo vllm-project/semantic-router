@@ -7,7 +7,7 @@ from cli.commands.runtime_support import (
     sensitive_env_names,
 )
 from cli.models import Entrypoint, UserConfig
-from cli.parser import ConfigParseError, parse_user_config
+from cli.parser import parse_user_config
 from pydantic import ValidationError
 
 
@@ -66,6 +66,6 @@ def test_typed_config_preserves_entrypoint_key_names_before_activation(
     assert runtime_env[name] == secret
     assert secret not in caplog.text
 
-    with pytest.raises(ConfigParseError, match="client_auth") as error:
-        parse_user_config(str(path))
-    assert secret not in str(error.value)
+    parsed = parse_user_config(str(path))
+    assert parsed.model_dump(exclude_none=True)["entrypoints"] == source["entrypoints"]
+    assert secret not in caplog.text

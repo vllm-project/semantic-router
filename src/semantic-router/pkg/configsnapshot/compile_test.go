@@ -18,7 +18,6 @@ listeners:
     address: 0.0.0.0
     port: 8899
     timeout: 300s
-    api_keys: [client-key-1]
 providers:
   defaults:
     model: local-model
@@ -111,7 +110,7 @@ func TestCompileNamesEveryResourceAndItsReferences(t *testing.T) {
 	if got := listener.Spec.(ListenerSpec); got.Port != 8899 || got.Timeout != "300s" {
 		t.Fatalf("listener spec = %+v", got)
 	}
-	if got := refNames(listener.Refs); len(got) != 1 || got[0] != "secret/listener/public" {
+	if got := refNames(listener.Refs); len(got) != 0 {
 		t.Fatalf("listener refs = %v", got)
 	}
 
@@ -163,7 +162,7 @@ func TestCompiledResourcesNeverCarryCredentialValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, value := range []string{"hosted-secret-value", "client-key-1"} {
+		for _, value := range []string{"hosted-secret-value"} {
 			if strings.Contains(string(encoded), value) {
 				t.Fatalf("%s resources expose a credential value: %s", kind, encoded)
 			}
@@ -188,38 +187,6 @@ func TestAKeyFileSecretNamesTheFileNotTheKey(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), "hosted-file-value") {
 		t.Fatalf("secret resources expose the key: %s", encoded)
-	}
-}
-
-func TestARotatedListenerKeyFileMovesOnlyItsSecret(t *testing.T) {
-	t.Setenv("TEST_HOSTED_KEY", "hosted-secret-value")
-	path := filepath.Join(t.TempDir(), "client.key")
-	compileWithKey := func(key string) *Resources {
-		if err := os.WriteFile(path, []byte(key), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		document := strings.Replace(testDocument, "api_keys: [client-key-1]", "api_key_files: ["+path+"]", 1)
-		return compileTest(t, parseTestConfig(t, document))
-	}
-	before, after := compileWithKey("client-file-key-1"), compileWithKey("client-file-key-2")
-	secret := mustGet(t, after, KindSecret, "listener/public")
-	if spec := secret.Spec.(SecretSpec); len(spec.Files) != 1 || spec.Files[0] != path || spec.Inline != 0 {
-		t.Fatalf("listener secret spec = %+v, want the key file", spec)
-	}
-	if secret.Hash == mustGet(t, before, KindSecret, "listener/public").Hash {
-		t.Fatal("a rotated key file left the listener secret's hash unchanged")
-	}
-	if mustGet(t, after, KindListener, "public").Hash != mustGet(t, before, KindListener, "public").Hash {
-		t.Fatal("the listener's own hash depends on its key")
-	}
-	for _, kind := range Kinds {
-		encoded, err := json.Marshal(after.List(kind))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(encoded), "client-file-key-2") {
-			t.Fatalf("%s resources expose the key: %s", kind, encoded)
-		}
 	}
 }
 
@@ -252,11 +219,6 @@ func TestResourceHashesMoveOnlyWithTheirOwnConfiguration(t *testing.T) {
 			edit:    func(doc string) string { return doc },
 			env:     "rotated-secret-value",
 			changed: []string{"secret/cluster/hosted-model"},
-		},
-		{
-			name:    "listener api key",
-			edit:    func(doc string) string { return strings.Replace(doc, "client-key-1", "client-key-2", 1) },
-			changed: []string{"secret/listener/public"},
 		},
 		{
 			name:    "listener timeout",

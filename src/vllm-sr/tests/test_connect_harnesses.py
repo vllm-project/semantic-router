@@ -613,6 +613,32 @@ def test_opencode_leaves_a_jsonc_configuration_alone(homes, gateway):
 
 
 @pytest.mark.parametrize(
+    "harness", ["opencode", "openclaw", "deepseek-harness", "antigravity"]
+)
+def test_connect_requires_the_selected_entrypoints_key(harness, homes, monkeypatch):
+    tmp_path, config = homes
+    monkeypatch.delenv("VLLM_SR_API_KEY")
+    if harness == "deepseek-harness":
+        profile = tmp_path / "dsh/profiles/web"
+        profile.mkdir(parents=True)
+        (profile / "cordis.yml").write_text("[]\n")
+    doc = _router()
+    doc["entrypoints"] = [
+        {"model_names": ["vllm-sr/auto"], "recipe": "default"},
+        {
+            "model_names": ["private"],
+            "recipe": "default",
+            "client_auth": {"type": "bearer_api_key", "api_key_envs": ["CLIENT_KEY"]},
+        },
+    ]
+    config.write_text(yaml.safe_dump(doc))
+    args = ["connect", harness, "--config", str(config), "--model", "private"]
+    result = CliRunner().invoke(main, [*args, "--no-serve", "--yes"])
+    assert result.exit_code == 1, result.output
+    assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
+
+
+@pytest.mark.parametrize(
     "harness, path, before",
     [
         ("opencode", "config/opencode/opencode.json", '{\n  "share": "disabled"\n}'),

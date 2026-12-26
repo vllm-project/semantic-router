@@ -154,13 +154,9 @@ kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/
 kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/refs/heads/main/deploy/kubernetes/istio/envoyfilter.yaml
 ```
 
-The example filter sets `failure_mode_allow: true`, which lets Envoy continue
-its HTTP filter chain when ExtProc is unavailable. It does not guarantee that
-the request reaches a backend: the supplied routes require `x-vsr-route-model`,
-so route selection can still fail when the Router did not add that header. A
-true bypass needs a deliberate catch-all route, which also changes the security
-boundary. Prefer fail-close behavior when semantic routing is an authorization
-or data-boundary control, and test the exact outage path before production use.
+The example sets `failure_mode_allow: false`. Envoy rejects requests when
+ExtProc is unavailable or times out. Keep this behavior when relying on the
+Router for authorization.
 
 ## Step 7: Install gateway routes
 

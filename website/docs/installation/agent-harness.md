@@ -14,11 +14,11 @@ the change to the harness's settings, writes it once you agree, and can check
 the connection and undo it.
 
 **Before you start,** have a running Router whose decisions all have a model,
-as [Quickstart: Router mode](quickstart.md) leaves it. When the Router's
-listener takes an API key, export it first:
+as [Quickstart: Router mode](quickstart.md) leaves it. If the selected
+entrypoint requires an API key, export it first:
 
 ```bash
-export VLLM_SR_API_KEY=<the listener's API key>
+export VLLM_SR_API_KEY='<your entrypoint key>'
 ```
 
 ## Start from a recipe
@@ -163,7 +163,7 @@ dsh web
 
 Connect writes a `vllm-sr` provider into the `web` profile's patch,
 `~/.dsh/profiles/web/cordis.patch.yml`; `--profile headless` connects
-`dsh headless` instead. dsh needs a key, so with a listener that takes none,
+`dsh headless` instead. dsh needs a key, so with a public entrypoint,
 set `VLLM_SR_API_KEY` to any value.
 
 ## Antigravity
@@ -197,7 +197,7 @@ These connect by hand, in **Preview**:
 
 | What you see | Fix |
 | --- | --- |
-| `401`, or "missing or invalid API key" | Export the listener's current key as `VLLM_SR_API_KEY` and run connect again. `vllm-sr connect status` says whether the gateway accepts the key. |
+| `401 invalid_api_key` | Export the entrypoint's current key as `VLLM_SR_API_KEY` and run connect again. `vllm-sr connect status` says whether the gateway accepts the key. |
 | "Connection refused", or Codex keeps "Reconnecting" | Start the Router (`vllm-sr serve`), or connect again with the right `--config` or `--base-url`. |
 | `404 model_not_found` | The harness asked for a model the Router doesn't publish, often from a project's own settings. See [Model names the harness picks itself](agent-harness-router.md#model-names-the-harness-picks-itself). |
 | "Prompt is too long", or `context_length_exceeded` | Run connect again after the recipe's models change, or pass `--context-window`. |

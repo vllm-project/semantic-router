@@ -53,7 +53,11 @@ const config = {
   },
   entrypoints: [
     { model_names: ['vllm-sr/balanced'], recipe: 'default', default: true },
-    { model_names: ['vllm-sr/private', 'private'], recipe: 'privacy' },
+    {
+      model_names: ['vllm-sr/private', 'private'],
+      recipe: 'privacy',
+      client_auth: { type: 'bearer_api_key', api_key_envs: ['PRIVATE_KEY'] },
+    },
     { api: 'systemone', model_names: ['vllm-sr/auto'], recipe: 'decide' },
   ],
   recipes: [
@@ -88,13 +92,13 @@ describe('resolveGatewayEndpoint', () => {
     })
   })
 
-  it('switches to https for TLS listeners and reports client keys', () => {
+  it('switches to https for TLS listeners without inferring client auth', () => {
     const endpoint = resolveGatewayEndpoint({
-      listeners: [{ name: 'tls', port: 8443, tls: { cert_file: 'a' }, api_keys: ['***'] }],
+      listeners: [{ name: 'tls', port: 8443, tls: { cert_file: 'a' } }],
       hostname: '0.0.0.0',
     })
     expect(endpoint.origin).toBe('https://localhost:8443')
-    expect(endpoint.requiresKey).toBe(true)
+    expect(endpoint.requiresKey).toBe(false)
   })
 
   it('falls back to the setup port and lets a typed base URL win', () => {
@@ -140,9 +144,10 @@ describe('resolveGatewayEndpoint', () => {
     })
   })
 
-  it('asks for a key at a public address when the listener behind it checks keys', () => {
+  it('asks for a key at a public address when the deployment requires one', () => {
     const endpoint = resolveGatewayEndpoint({
-      listeners: [{ name: 'keyed', port: 8899, api_key_files: ['/keys'] }],
+      listeners: [{ name: 'public', port: 8899 }],
+      publicRequiresKey: true,
       hostname: 'localhost',
       publicBaseUrl: 'https://mom.vllm-sr.ai',
     })
@@ -172,6 +177,7 @@ describe('listPublicModels', () => {
       ['private', 'chat', 'privacy', false],
       ['vllm-sr/auto', 'systemone', 'decide', false],
     ])
+    expect(models.map((model) => model.requiresKey)).toEqual([false, true, true, false])
     expect(models[0]).toMatchObject({
       description: 'Balanced routing',
       decisions: 1,
@@ -183,6 +189,7 @@ describe('listPublicModels', () => {
   it('adds the implicit vllm-sr/auto default when no entrypoint serves the default recipe', () => {
     const models = listPublicModels({ recipes: [{ name: 'default', routing: {} }] })
     expect(models).toHaveLength(1)
+    expect(models[0].requiresKey).toBe(false)
     expect(models[0]).toMatchObject({ name: 'vllm-sr/auto', recipe: 'default', isDefault: true })
   })
 
@@ -279,7 +286,9 @@ describe('snippets', () => {
       requiresKey: true,
     })
     expect(auto[0].code).not.toContain('--model')
-    expect(auto[0].code).toContain("export VLLM_SR_API_KEY=<the listener's API key>")
+    for (const snippet of auto) {
+      expect(snippet.code).toContain("export VLLM_SR_API_KEY='<your entrypoint key>'")
+    }
   })
 
   it('opens the tab a link names, by connect target or Router id', () => {

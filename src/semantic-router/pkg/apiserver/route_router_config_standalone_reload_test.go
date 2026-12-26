@@ -40,15 +40,14 @@ func TestStandaloneReloadNeedsARestartOnlyForListeners(t *testing.T) {
 }
 
 // A standalone Router's management API takes the listener changes its file
-// watcher takes: keys, APIs and identity reload in place, and only what the
+// watcher takes: APIs and identity reload in place, and only what the
 // Router bound at startup needs a restart.
-func TestStandaloneConfigUpdateReloadsListenerKeysInPlace(t *testing.T) {
+func TestStandaloneConfigUpdateReloadsListenerGrantsInPlace(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		change  func(*config.Listener)
 		restart string
 	}{
-		{name: "api_keys", change: func(l *config.Listener) { l.APIKeys = []string{"rotated-key"} }},
 		{name: "apis", change: func(l *config.Listener) {
 			l.APIs = config.ListenerAPIs{"chat_completions": {Models: []string{"qwen-test"}}}
 		}},

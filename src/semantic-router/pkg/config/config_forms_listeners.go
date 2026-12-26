@@ -8,12 +8,23 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiregistry"
 )
 
-// listenerForms are the listener fields apis replaced: models, the model
-// allow-list of the LLM APIs, and the systemone block. migrate moves both
-// into apis, which then names every API the listener served: the LLM APIs,
-// each with the models, and systemone in the schema its clients spoke,
-// vllm-sr/4.0.
+// Only empty listener key lists can be removed mechanically. The old model
+// allow-list and System One block migrate into the listener's API grants.
 var listenerForms = []ConfigForm{
+	{
+		Code:    CodeRemovedField,
+		Paths:   []string{"listeners[].api_keys", "listeners[].api_key_files"},
+		What:    "listener client keys are removed",
+		Becomes: "entrypoints[].client_auth or access control at the deployment gateway",
+		Migrate: func(m *Migration, at FormMatch) error {
+			// Removing a nonempty gate could publish every model.
+			if at.Node.Kind != yaml.SequenceNode || len(at.Node.Content) != 0 {
+				return fmt.Errorf("move listener access control to the deployment gateway or configure entrypoints[].client_auth before removing %s", at.Path)
+			}
+			m.Delete(at.Parent, at.Key)
+			return nil
+		},
+	},
 	{
 		Code:    CodeRemovedField,
 		Paths:   []string{"listeners[].models"},

@@ -28,7 +28,7 @@ func TestNativeSystemOneBypassesChatPipeline(t *testing.T) {
 }
 
 func TestEngineFrontendRejectsChatButKeepsNative(t *testing.T) {
-	handler, err := NewHandler(Options{Serving: Static(Serving{RoutingDisabled: true, APIKeys: []string{"key"}, SystemOne: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })})})
+	handler, err := NewHandler(Options{Serving: Static(Serving{RoutingDisabled: true, SystemOne: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })})})
 	if err != nil {
 		t.Fatal(err)
 	}

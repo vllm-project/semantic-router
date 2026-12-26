@@ -98,12 +98,12 @@ func TestCLIDecompilePreservesCanonicalValidationError(t *testing.T) {
 	}
 }
 
-func TestCLIDecompileRejectsClientAuthInRoutingFragment(t *testing.T) {
+func TestCLIDecompileRejectsInvalidClientAuthInRoutingFragment(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		auth string
 	}{
-		{"policy", "{type: bearer_api_key, api_key_envs: [FAST_KEY]}"},
+		{"policy", "{type: bearer_api_key, api_key_envs: []}"},
 		{"null", "null"},
 		{"empty", ""},
 	} {
@@ -115,7 +115,7 @@ func TestCLIDecompileRejectsClientAuthInRoutingFragment(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := CLIDecompile(input, output)
-			if err == nil || !strings.Contains(err.Error(), "entrypoints[0].client_auth: entrypoint client authentication is not available yet") {
+			if err == nil || !strings.Contains(err.Error(), "entrypoints[0].client_auth") {
 				t.Errorf("CLIDecompile() = %v, want the client_auth rejection", err)
 			}
 			if _, err := os.Stat(output); !os.IsNotExist(err) {

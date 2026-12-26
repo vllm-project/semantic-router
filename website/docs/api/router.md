@@ -47,7 +47,7 @@ system-message item before the stored input items. Item IDs, `first_id`, and
 Engine mode serves the native System One paths with recipe routing disabled.
 A listener serves the native API when it lists `systemone` in `apis`
 (`listeners[].apis.systemone`, optionally with `models`); the LLM APIs'
-`models` do not grant native access. All APIs use the listener's API keys, and
+`models` do not grant native access. Protected aliases require an entrypoint key.
 `apis.systemone.schema` sets the System One schema the listener speaks
 (`vllm-sr/5.0` by default, or `vllm-sr/4.0`); see
 [System One schemas](../system-one/use/schemas.md).
@@ -146,7 +146,7 @@ A remote Engine backend must expose a concrete model. Native backend calls
 carry `X-VSR-SystemOne-Backend: 1`; a receiving Router returns `409`
 (`systemone_nested_routing`) if that request targets another recipe or remote
 forwarding alias. This prevents recursive cascades. The header grants no access:
-the receiving listener still checks its API key and model allowlist. An external
+the receiving Router still checks entrypoint access and listener model grants. An external
 compatible provider's internal execution remains outside the Router's call
 ledger.
 
@@ -430,8 +430,9 @@ Clients built for Azure OpenAI can call the Router as if it were an Azure
 resource. The deployment Chat path takes the model name from the URL; the
 Responses and v1 Chat paths take it from the request body. In either form,
 A recipe entrypoint selects a route and a concrete model name targets that model directly.
-The Router checks the client's `api-key` header against the listener's
-`api_keys` when they are set, and removes the header before provider dispatch.
+For protected aliases, send `Authorization: Bearer <key>`. An Azure `api-key`
+header does not authenticate an entrypoint. Client credentials are removed
+before provider dispatch.
 
 ```bash
 curl -sS 'http://localhost:8899/openai/v1/chat/completions' \

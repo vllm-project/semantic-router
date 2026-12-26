@@ -115,10 +115,10 @@ func (u *fakeUpstream) Execute(_ context.Context, call *routing.Call, listener s
 	return &upstream.Result{Response: u.resp(), Hops: 1}, nil
 }
 
-func newTestHandler(t *testing.T, p *fakeProcessor, u *fakeUpstream, keys ...string) *Handler {
+func newTestHandler(t *testing.T, p *fakeProcessor, u *fakeUpstream) *Handler {
 	t.Helper()
 	h, err := NewHandler(Options{
-		Serving:  Static(Serving{Engine: routing.NewEngine(p, routing.DefaultOptions), Upstream: u, APIKeys: keys}),
+		Serving:  Static(Serving{Engine: routing.NewEngine(p, routing.DefaultOptions), Upstream: u}),
 		Listener: "http-8899",
 	})
 	if err != nil {
@@ -242,45 +242,6 @@ func TestHandlerKeepsAClientRequestID(t *testing.T) {
 	}
 }
 
-func TestHandlerChecksAPIKeysLikeTheTemplate(t *testing.T) {
-	tests := []struct {
-		name   string
-		header http.Header
-		status int
-	}{
-		{"bearer", http.Header{"Authorization": {"Bearer sk-1"}}, 200},
-		{"lowercase bearer", http.Header{"Authorization": {"bearer   sk-1"}}, 200},
-		{"azure api-key", http.Header{"Api-Key": {"sk-1"}}, 200},
-		{"bad bearer falls back to api-key", http.Header{"Authorization": {"Bearer wrong"}, "Api-Key": {"sk-1"}}, 200},
-		{"wrong key", http.Header{"Authorization": {"Bearer wrong"}}, 401},
-		{"no space", http.Header{"Authorization": {"Bearersk-1"}}, 401},
-		{"BEARER is not a match", http.Header{"Authorization": {"BEARER sk-1"}}, 401},
-		{"missing", http.Header{}, 401},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			p := &fakeProcessor{}
-			u := &fakeUpstream{resp: okUpstream("ok", http.Header{})}
-			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
-			req.Header = test.header.Clone()
-			newTestHandler(t, p, u, "sk-1", "sk-2").ServeHTTP(rec, req)
-			if rec.Code != test.status {
-				t.Fatalf("status = %d, want %d", rec.Code, test.status)
-			}
-			if test.status == 401 {
-				if rec.Body.String() != unauthorizedBody || rec.Header().Get("WWW-Authenticate") != `Bearer realm="vllm-semantic-router"` || len(p.headers) != 0 {
-					t.Fatalf("401 = %q %v; the engine saw %d requests", rec.Body.String(), rec.Header(), len(p.headers))
-				}
-				return
-			}
-			if h := p.headers[0]; h.Has("authorization") || h.Has("api-key") {
-				t.Fatalf("client credentials must not reach the engine: %v", h)
-			}
-		})
-	}
-}
-
 func TestHandlerHandsTheListenersModelsToTheRoutingCore(t *testing.T) {
 	for _, models := range [][]string{nil, {"vllm-sr/auto"}} {
 		p := &fakeProcessor{}
@@ -288,7 +249,7 @@ func TestHandlerHandsTheListenersModelsToTheRoutingCore(t *testing.T) {
 		h, err := NewHandler(Options{
 			Serving: Static(Serving{
 				Engine: routing.NewEngine(p, routing.DefaultOptions), Upstream: u,
-				APIKeys: []string{"sk-1"}, Models: models,
+				Models: models,
 			}),
 			Listener: "public",
 		})
@@ -296,11 +257,6 @@ func TestHandlerHandsTheListenersModelsToTheRoutingCore(t *testing.T) {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"a"}`))
-		h.ServeHTTP(httptest.NewRecorder(), req)
-		if len(p.models) != 0 {
-			t.Fatalf("models %v: a request without a key reached the routing core", models)
-		}
-		req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"a"}`))
 		req.Header.Set("Authorization", "Bearer sk-1")
 		h.ServeHTTP(httptest.NewRecorder(), req)
 		if len(p.models) != 1 || len(p.models[0]) != len(models) || (len(models) > 0 && !p.models[0].Allows(models[0])) {
@@ -639,7 +595,7 @@ func TestHandlerAnswersProbesWithoutRouting(t *testing.T) {
 	u := &fakeUpstream{resp: okUpstream("unused", http.Header{})}
 	ready := false
 	h, err := NewHandler(Options{
-		Serving: Static(Serving{Engine: routing.NewEngine(p, routing.DefaultOptions), Upstream: u, APIKeys: []string{"k"}}),
+		Serving: Static(Serving{Engine: routing.NewEngine(p, routing.DefaultOptions), Upstream: u}),
 		Ready:   func() bool { return ready },
 	})
 	if err != nil {

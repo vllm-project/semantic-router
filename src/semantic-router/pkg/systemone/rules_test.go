@@ -14,7 +14,7 @@ import (
 )
 
 // rulesConfig binds two keyword rules of the default recipe to guard and
-// redact on a listener with a key.
+// redact on a listener.
 func rulesConfig(pattern, enforce string) (*config.RouterConfig, *config.Listener) {
 	cfg := &config.RouterConfig{}
 	cfg.ModelDeployments = map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/vela3-lite"}}
@@ -27,7 +27,7 @@ func rulesConfig(pattern, enforce string) (*config.RouterConfig, *config.Listene
 		Guard:  []config.VSRRule{{SignalRef: config.SignalRef{Type: "keyword", Name: "prod_database"}, Enforce: enforce}},
 		Redact: []config.VSRRule{{SignalRef: config.SignalRef{Type: "keyword", Name: "employee_id"}}},
 	}
-	listener := &config.Listener{Name: "agents", APIKeys: []string{"secret"}, APIs: config.ListenerAPIs{"systemone": {
+	listener := &config.Listener{Name: "agents", APIs: config.ListenerAPIs{"systemone": {
 		Models: []string{"vllm-sr/vela3-lite"}, VSR: &config.VSRProfile{Rules: rules},
 	}}}
 	return cfg, listener
@@ -106,7 +106,7 @@ func askRules(handler http.HandlerFunc, body, key string) *httptest.ResponseReco
 	return response
 }
 
-// The rules endpoint answers on the listener's key, refuses what it cannot
+// The rules endpoint refuses what it cannot
 // bound, and answers the evaluator's results in its own JSON, whatever schema
 // the listener speaks.
 func TestTheRulesEndpointServesTheListenersRules(t *testing.T) {
@@ -145,8 +145,6 @@ func TestTheRulesEndpointServesTheListenersRules(t *testing.T) {
 		status          int
 		code            string
 	}{
-		{"no key", guard, "", handler, http.StatusUnauthorized, "invalid_api_key"},
-		{"wrong key", guard, "other", handler, http.StatusUnauthorized, "invalid_api_key"},
 		{"no evaluator", guard, "secret", Handler(cfg, listener, nil, ClientAuth{}), http.StatusNotFound, "rules_not_published"},
 		{"an app that takes no rules", `{"app":"shield","parts":[{"id":"p","text":"x"}]}`, "secret", handler, http.StatusBadRequest, "invalid_request"},
 		{"no parts", `{"app":"guard","parts":[]}`, "secret", handler, http.StatusBadRequest, "invalid_request"},

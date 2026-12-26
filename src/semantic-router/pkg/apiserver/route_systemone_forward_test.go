@@ -60,11 +60,11 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 			var held atomic.Int32
 			models := &forwardTestModels{t: t, held: &held}
 			registry := routerruntime.NewRegistry(nil)
-			makeSnapshot := func(key string, grants []string) *configsnapshot.Snapshot {
+			makeSnapshot := func(grants []string) *configsnapshot.Snapshot {
 				cfg := &config.RouterConfig{RouterOptions: config.RouterOptions{RouterEnabled: &routing}}
 				cfg.Listeners = []config.Listener{
-					{Name: "public", APIKeys: []string{key}, APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: grants}}},
-					{Name: "private", APIKeys: []string{"private-key"}, APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: []string{"judge-next"}}}},
+					{Name: "public", APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: grants}}},
+					{Name: "private", APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: []string{"judge-next"}}}},
 				}
 				cfg.ModelDeployments = map[string]config.ModelDeployment{
 					"primary": {Provider: config.ModelRuntimeProvider, Artifact: "example/judge", PublicName: "judge"},
@@ -83,8 +83,8 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 				t.Cleanup(func() { _ = snapshot.Release(context.Background()) })
 				return snapshot
 			}
-			active := makeSnapshot("active-key", []string{"judge"})
-			pending := makeSnapshot("pending-key", []string{"judge", "judge-next"})
+			active := makeSnapshot([]string{"judge"})
+			pending := makeSnapshot([]string{"judge", "judge-next"})
 			publish := func(snapshot *configsnapshot.Snapshot) {
 				registry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{Config: snapshot.Config(), ConfigSnapshot: snapshot, AcquireClassification: func() (func(), bool) {
 					held.Add(1)
@@ -128,10 +128,8 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 				discovery            bool
 				status               int
 			}{
-				{"pending-key", "judge", "public", false, 401},
-				{"pending-key", "", "public", true, 401},
 				{"active-key", "judge-next", "public", false, 403},
-				{"active-key", "judge-next", "private", false, 401},
+
 				{"active-key", "judge", "", false, 404},
 			} {
 				response := invoke(test.key, test.model, test.listener, test.discovery)
@@ -146,7 +144,7 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 				t.Fatalf("pending discovery grant exposed: %d %s", response.Code, response.Body.String())
 			}
 			// A forwarded rules call reaches the listener's rules endpoint, outside
-			// the listener's codec, behind the same key.
+			// the listener's codec, with the same listener grant.
 			rules := func(key string) *httptest.ResponseRecorder {
 				// #nosec G117 -- Test-only keys exercise authenticated forwarding.
 				body, _ := json.Marshal(systemone.ForwardRequest{
@@ -157,9 +155,6 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 				mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, systemone.ForwardPath, strings.NewReader(string(body))))
 				return response
 			}
-			if response := rules("pending-key"); response.Code != 401 {
-				t.Fatalf("a forwarded rules call with another generation's key answered %d %s", response.Code, response.Body.String())
-			}
 			if response := rules("active-key"); response.Code != 404 || !strings.Contains(response.Body.String(), "rules_not_published") {
 				t.Fatalf("a forwarded rules call on a listener without rules answered %d %s", response.Code, response.Body.String())
 			}
@@ -168,9 +163,6 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 				t.Fatalf("active inference failed across activation: %d %s", response.Code, response.Body.String())
 			}
 			models.during = nil
-			if response := invoke("active-key", "judge", "public", false); response.Code != 401 {
-				t.Fatal("previous credentials remained authorized after activation")
-			}
 			if response := invoke("pending-key", "judge-next", "public", false); response.Code != 200 {
 				t.Fatalf("activated grant unavailable: %d %s", response.Code, response.Body.String())
 			}

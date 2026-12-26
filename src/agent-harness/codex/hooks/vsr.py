@@ -43,8 +43,7 @@ DEFAULTS = {
     "shieldInject": 0.9,
     "redactPii": 0.7,
     "timeoutSeconds": 3.0,
-    # The variable that holds the listener's key, as `vllm-sr connect codex` names it for a
-    # listener with api_keys; the key itself never sits in vsr.json.
+    # Read the System One entrypoint key from the environment. Keep it out of vsr.json.
     "runtimeTokenEnv": "",
     # The Router management API whose Router Replay records each Codex turn; empty leaves the
     # turn line out.

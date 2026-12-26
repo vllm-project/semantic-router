@@ -37,7 +37,6 @@ func TestSystemOneRouteDiagnosticsUseOperatorPermissionAndActiveGeneration(t *te
 listeners:
   - name: public
     port: 8899
-    api_keys: [public-test-key]
     apis: {chat_completions: {}, responses: {}, messages: {}, images: {}, systemone: {schema: vllm-sr/4.0, models: [public-native]}}
 providers:
   models:

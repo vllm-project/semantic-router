@@ -123,7 +123,7 @@ func isSensitiveConfigKey(key string) bool {
 		}
 	}
 	// A plural names the same secret only when its singular is one of the names
-	// above: listeners[].api_keys, tokens, credentials. It is not a suffix rule,
+	// above, including tokens and credentials. It is not a suffix rule,
 	// which would read a count such as max_tokens as a token.
 	if strings.HasSuffix(compact, "s") && isSensitiveConfigName(strings.TrimSuffix(compact, "s")) {
 		return true

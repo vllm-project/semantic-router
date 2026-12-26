@@ -39,7 +39,7 @@ translation:
 
 `GET /v1/responses/{id}/input_items` 会把非空的存储 `instructions` 作为一个 system 消息条目，放在存储的输入条目之前。对于未改变的存储响应，重复读取时条目 ID、`first_id` 和 `last_id` 保持稳定。
 
-Engine 模式在关闭配方路由的情况下提供原生 System One 路径。在 `apis` 中列出 `systemone` 的监听器（`listeners[].apis.systemone`，可选择带上 `models`）提供原生 API；LLM API 的 `models` 不授予原生访问权限。所有 API 都使用监听器的 API 密钥，`apis.systemone.schema` 设置监听器使用的 System One schema（默认为 `vllm-sr/5.0`，或 `vllm-sr/4.0`）；参见 [System One schema](../system-one/use/schemas.md)。请求示例参见[模型运行时快速开始](../model-runtime/get-started/quickstart.md)。
+Engine 模式在关闭配方路由的情况下提供原生 System One 路径。在 `apis` 中列出 `systemone` 的监听器（`listeners[].apis.systemone`，可选择带上 `models`）提供原生 API；LLM API 的 `models` 不授予原生访问权限。受保护的别名需要入口密钥。`apis.systemone.schema` 设置监听器使用的 System One schema（默认为 `vllm-sr/5.0`，或 `vllm-sr/4.0`）；参见 [System One schema](../system-one/use/schemas.md)。请求示例参见[模型运行时快速开始](../model-runtime/get-started/quickstart.md)。
 
 System One 路径可以读取经过一层 gzip 或 zstd 压缩的请求体（其他任何编码返回 `415` 和 `unsupported_media_type`），以及图像部分作为请求 `assets` 的 `multipart/form-data` 请求体。Router 在读取请求之前先解码它们，并把 JSON 请求（每个部分的图像以 `data_base64` 形式）转发给模型。在 `/v1/systemone` 上，含有失败问题的请求会整体以 `question_failed` 作答，带有该问题的 `question_error`、固定的 `reason` 和 ID（在批量请求中还带有其条目作为 `state`），而 `/v1/decisions` 会就地回答每个问题。请求的模型超出监听器的授权范围时，返回 `403` `model_not_allowed`，并列出调用者可见的模型名称（如有）。关于 assets、Box、track 和长上下文，参见 [System One 兼容性](../model-runtime/reference/http-api.md#system-one-compatibility)。
 
@@ -84,7 +84,7 @@ Auto 目前接受显式的 `choice`、`score` 和 `noul` 问题，包括多个�
 
 格式错误或不受支持的 auto 问题返回 `400` 和 `invalid_request`，消息说明 auto 无法路由什么。没有任何候选模型能回答的请求返回 `400` 和 `unsupported_capability`：例如，决策中没有任何模型能回答 box 问题或读取图像时的 `box` 问题。其消息指出缺少什么，以及每个候选缺少什么、这一信息从何而来（其模型卡、其后端的列表，或其部署声明的内容）；参见[按每个模型能回答的内容路由](../tutorials/algorithm/looper/escalate.md#route-by-what-each-model-answers)。如果没有完整的回答通过声明的接受规则，请求返回 `503` 和 `systemone_unresolved`。耗尽共享的物理调用上限返回 `503`；耗尽其截止时间返回 `504`。两种预算错误都使用 `systemone_budget_exhausted`，并包含原因和 `model_calls` 计数。认证方式为 `credential: delegated` 的模型，在请求不携带委托凭据时（例如 Dashboard 转发的请求）会在调用之前回答 `401`（`delegated_credential_missing`），在调用背后没有客户端请求时（例如操作者的路由诊断）回答 `403`（`delegated_router_call_refused`）。失败的候选永远不会变成空的成功回答。直接的模型请求保持其现有的原生 API 契约，不会运行升级。
 
-远程 Engine 后端必须暴露一个具体模型。原生后端调用会携带 `X-VSR-SystemOne-Backend: 1`；如果该请求的目标是另一个配方或远程转发别名，接收方 Router 会返回 `409`（`systemone_nested_routing`）。这可以防止递归级联。该请求头不授予任何访问权限：接收方监听器仍会检查其 API 密钥和模型允许列表。外部兼容提供方的内部执行不在 Router 的调用账本之内。
+远程 Engine 后端必须暴露一个具体模型。原生后端调用会携带 `X-VSR-SystemOne-Backend: 1`；如果该请求的目标是另一个配方或远程转发别名，接收方 Router 会返回 `409`（`systemone_nested_routing`）。这可以防止递归级联。该请求头不授予任何访问权限：接收方 Router 仍会检查入口权限和监听器的模型允许列表。外部兼容提供方的内部执行不在 Router 的调用账本之内。
 
 Auto 执行按配置的算法、阶段和模型导出 `sr_systemone_stage_total` 和 `sr_systemone_stage_duration_seconds`，以及 `sr_systemone_auto_requests_total` 和 `sr_systemone_auto_duration_seconds`。它们区分接受、拒绝、无效和失败的尝试，以及因其模型无法回答该请求而被跳过的阶段（`outcome="incapable"`，没有任何候选能回答时这也是请求的结果）。它们衡量的是服务行为，而不是基于标签的评估质量。Auto 耗时涵盖算法；之前的配方信号不在该指标之内。
 
@@ -244,7 +244,7 @@ Router 按 Speech API 请求的 `input` 文本路由它，与按用户文本路�
 
 ### Azure OpenAI 客户端 {#azure-openai-clients}
 
-为 Azure OpenAI 构建的客户端可以把 Router 当作 Azure 资源来调用。deployment 形式的 Chat 路径从 URL 中获取模型名称；Responses 和 v1 Chat 路径从请求体中获取。无论哪种形式，配方入口都会选择一条路由，具体的模型名称则直接指定该模型。设置了监听器的 `api_keys` 时，Router 会用它们检查客户端的 `api-key` 请求头，并在派发给提供方之前移除该请求头。
+为 Azure OpenAI 构建的客户端可以把 Router 当作 Azure 资源来调用。deployment 形式的 Chat 路径从 URL 中获取模型名称；Responses 和 v1 Chat 路径从请求体中获取。无论哪种形式，配方入口都会选择一条路由，具体的模型名称则直接指定该模型。受保护的入口要求 `Authorization: Bearer <key>`。Azure 的 `api-key` 请求头不能代替入口凭据。
 
 ```bash
 curl -sS 'http://localhost:8899/openai/v1/chat/completions' \

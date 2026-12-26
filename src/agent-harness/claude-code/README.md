@@ -199,7 +199,7 @@ A System One API serves several decision models and answers only a question that
 Router's own listener, which serves it beside the routed model calls when the listener's `apis`
 include `systemone`, or a hosted one such as `https://app.vllm-sr.ai/v1/decisions`. Point
 `runtimeUrl` at its `/v1/decisions`, set `runtimeModel` to one it lists at `/v1/systemone/models`,
-and set the listener's API key as the token when it takes one. A hosted API has no `/health`, so vSR
+and set the System One entrypoint's Bearer key if required. A hosted API has no `/health`, so vSR
 checks that it is up through its model list instead.
 The router app asks two `score` questions, which vela3-lite answers and models of the runtime's
 `vela3` family, such as vela3-fast, do not: on a model that lists no `score` question type, vSR says

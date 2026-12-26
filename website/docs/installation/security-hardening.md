@@ -37,7 +37,7 @@ Review each boundary separately:
 ## Protect the public listener
 
 The standalone frontend strips untrusted identity and proxy-control headers.
-Configure listener API keys, Chat model allowlists, and native model grants
+Configure entrypoint Bearer keys, Chat model allowlists, and native model grants
 separately; see [Gateway Modes](gateway-modes). Do not treat a Dashboard login
 as a public inference credential.
 
@@ -108,25 +108,11 @@ reload then keeps the previous configuration. A check that resolves no
 reference, such as `vllm-sr config validate` or the one `vllm-sr serve` runs
 with the Router image before it restarts the stack, checks only the path, as
 it leaves an environment variable unread: the file may be mounted only where
-the Router runs. A listener's `api_key_files` are checked the same way.
+the Router runs.
 
-A listener's client keys, the gateway keys clients send, take the same two
-references. An `api_keys` entry written as `"${NAME}"` reads the key from that
-environment variable, and `api_key_files` names files that each hold one more
-key, read at every load:
-
-```yaml
-listeners:
-  - name: public
-    port: 8899
-    api_keys: ["${GATEWAY_KEY}"]
-    api_key_files: [/etc/vllm-sr/gateway-keys/team-a]
-```
-
-Standalone mode reads `api_key_files`. `--gateway extproc` refuses them,
-because the CLI writes the listener's keys into the Envoy configuration it
-generates; it reads each `"${NAME}"` key from its environment when it renders
-that configuration, and a key that expands to nothing stops it.
+For client access use [entrypoint Bearer keys](../tutorials/global/entrypoints#protect-an-entrypoint).
+The Router resolves the names in `client_auth.api_key_envs` at activation.
+Use a deployment gateway for listener-wide restrictions.
 
 Every surface reads a reference the way the Router does when it loads the
 configuration: `${NAME}` and `$NAME`, `${NAME:-default}` (the default when
@@ -156,8 +142,7 @@ namespace and release ownership discipline for every manually managed Secret.
 A key you enter in the Dashboard, in **Connect model** or in a backend's
 **API key** field, never lands in the configuration, and neither does one in a
 file you apply with `vllm-sr config apply` (`PUT` or `PATCH /api/v1/config`).
-Each save moves every literal backend `api_key`, and every literal listener
-`api_keys` entry of a standalone Router, out of the document and writes a
+Each save moves every literal backend `api_key` out of the document and writes a
 reference in its place. The configuration, its history, and every version a
 rollback can restore then hold only references. Your local file is sent as it
 is and never rewritten. An environment reference such as `${OPENAI_API_KEY}`
@@ -171,8 +156,7 @@ read it.
   created with mode `700` beside the configuration file the Router reads:
   `provider-keys/` for a Dashboard save, `router-keys/` for a management API
   save, so neither writer needs to write into a directory the other created.
-  A backend names the file in `auth.api_key_file`, a listener in
-  `api_key_files`. A key already stored keeps its file, so `vllm-sr config
+  A backend names the file in `auth.api_key_file`. A key already stored keeps its file, so `vllm-sr config
   plan` of a file you applied reports no change. A save that fails to write
   the configuration removes the key files it created.
 - **`vllm-sr serve`.** The directories are in `.vllm-sr/` of the stack's state
@@ -186,8 +170,7 @@ read it.
   key goes into the chart's `<release>-provider-keys` Secret under a generated
   name such as `VSR_KEY_3F2A…`. The chart loads that Secret into the Router's
   and the Dashboard's environment, so a backend names the key in
-  `auth.api_key_env` and a listener as a `"${VSR_KEY_3F2A…}"` entry in
-  `api_keys`; the Dashboard reads it there for model verification and Try it.
+  `auth.api_key_env`.
   Like the ConfigMap change itself, a new key takes effect when the pods
   restart. A Helm upgrade keeps the Secret's entries. The chart's
   `rbac.create` grants both service accounts `get` and `update` on that one
@@ -200,9 +183,6 @@ read it.
   written, logs it by path, and answers with a `literal_key_kept` warning per
   key. The key is never logged. Keep such keys in your own Secret and
   reference them with `auth.api_key_env`.
-- **`--gateway extproc`.** A listener's keys stay in `api_keys`, as written:
-  the CLI writes them into the Envoy configuration it generates. Write them as
-  `"${NAME}"` references to keep them out of the Router's configuration.
 - **Your own file, copied as written.** `vllm-sr serve` copies the file you
   give it into `.vllm-sr/runtime-config.yaml` as it is, so the Router loads it
   at its next start, and the Router's configuration history records that load.
@@ -224,9 +204,8 @@ prompt or any other string. A reference is `auth.api_key_file`,
 `$NAME`, with or without a default) in any value the Router expands, anywhere
 in the configuration. Such a user can save a reference only where the saved
 configuration already uses it, on the same destination (`endpoint`,
-`provider`, `protocol` and the other fields a redacted key is checked on). A
-listener's `api_keys` and `api_key_files` check what clients send and are not
-included. Naming a new reference, moving the backend, plugin or store that
+`provider`, `protocol` and the other fields a redacted key is checked on).
+Naming a new reference, moving the backend, plugin or store that
 names one to another host, or naming a file the configuration does not use is
 refused with `403`. To send a value somewhere new, enter the value itself. A
 user with `config.secrets.read` can name any reference.
@@ -455,8 +434,8 @@ someone else, or be used without the person's request:
 - **The issuer only.** The endpoint is `https://api.anthropic.com` for
   `anthropic`, `https://chatgpt.com` or `https://api.openai.com` for `openai`,
   or an endpoint on this machine such as a test stub.
-- **No listener keys.** A listener's `api_keys` read the `Authorization` header,
-  which here carries the login.
+- **No protected entrypoints.** The client's provider login already uses
+  `Authorization`. The Router rejects `client_auth` with caller credentials.
 - **Only the client's request.** A call the Router makes on its own behalf, an
   in-process hop (an executor algorithm, context recovery), a
   `router_replay.shadow` copy and an automatic output render have no login and
@@ -759,7 +738,7 @@ administrators, and do not mount it into a stack container.
 
 | Check | How | Details |
 | --- | --- | --- |
-| Authenticate the public inference listener and the management surface | Listener API keys; bearer authentication on the management API | [Protect the public listener](#protect-the-public-listener) |
+| Authenticate the public inference listener and the management surface | Entrypoint Bearer keys and gateway policy, bearer authentication on the management API | [Protect the public listener](#protect-the-public-listener) |
 | Strip internal control and identity headers at the trusted proxy | `request_headers_to_remove`; remove the delegated credential ahead of ext_proc | [Delegate the user's credential](#delegate-the-users-credential-to-an-upstream) |
 | Bind Router management, ExtProc, metrics and store ports to private interfaces | Expose only the inference listener | [Protect the public listener](#protect-the-public-listener) |
 | Restrict model access and rate limits by role or tenant | Chat model allowlists, native model grants, `role_bindings` | [Gateway Modes](gateway-modes) |

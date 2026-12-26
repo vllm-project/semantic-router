@@ -43,7 +43,7 @@ func requestAs(path string, perms ...string) *http.Request {
 	return request.WithContext(auth.WithAuthContext(request.Context(), auth.AuthContext{UserID: "user", Perms: granted}))
 }
 
-func TestConfigReadEndpointsRequireSecretViewPermissionForListenerKeys(t *testing.T) {
+func TestConfigReadEndpointsProtectLegacyListenerKeys(t *testing.T) {
 	configPath := writeKeyedListenerConfig(t)
 	cases := []struct {
 		name     string
@@ -69,6 +69,12 @@ func TestConfigReadEndpointsRequireSecretViewPermissionForListenerKeys(t *testin
 			t.Run(tc.name+" "+endpoint.path, func(t *testing.T) {
 				response := httptest.NewRecorder()
 				endpoint.handler(response, requestAs(endpoint.path, tc.perms...))
+				if endpoint.path == "/api/router/config/all" {
+					if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), listenerKeyFixture) {
+						t.Fatalf("invalid document returned %d", response.Code)
+					}
+					return
+				}
 				if response.Code != http.StatusOK {
 					t.Fatalf("status = %d: %s", response.Code, response.Body.String())
 				}

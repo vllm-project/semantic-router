@@ -6,6 +6,7 @@ from typing import Dict, Any
 from pydantic import ValidationError
 
 from cli.bootstrap import SETUP_MODE_KEY, validate_setup_metadata
+from cli.runtime_env_names import reject_listener_keys
 from cli.config_contract import iter_routing_profiles
 from cli.config_algorithm_forms import removed_algorithm_forms
 from cli.config_application_forms import removed_application_forms
@@ -144,6 +145,13 @@ def _removed_router_learning_fields(data: Dict[str, Any]) -> list[str]:
 
 
 def _reject_invalid_config_surfaces(data: Dict[str, Any]) -> None:
+    try:
+        listeners = data.get("listeners")
+        if isinstance(listeners, list):
+            for index, listener in enumerate(listeners):
+                reject_listener_keys(listener, f"listeners[{index}]")
+    except ValueError as exc:
+        raise ConfigParseError(str(exc)) from None
     structure_forms = removed_previous_release_forms(data) + removed_structure_forms(
         data
     )

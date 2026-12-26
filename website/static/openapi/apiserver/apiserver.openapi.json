@@ -15621,8 +15621,8 @@
     },
     "/api/v1/diagnostics/models/systemone/forward": {
       "post": {
-        "summary": "Forward a public native inference or discovery request through one active listener grant; requires management authorization and the original listener credentials",
-        "description": "Forward a public native inference or discovery request through one active listener grant; requires management authorization and the original listener credentials",
+        "summary": "Forward a public native inference or discovery request through one active listener grant; requires management authorization and checks the original caller against the entrypoint policy",
+        "description": "Forward a public native inference or discovery request through one active listener grant; requires management authorization and checks the original caller against the entrypoint policy",
         "operationId": "post_api_v1_diagnostics_models_systemone_forward",
         "tags": [
           "diagnostics"
@@ -58725,7 +58725,7 @@
         "security": [
           {},
           {
-            "bearerAuth": []
+            "entrypointBearer": []
           }
         ],
         "responses": {
@@ -58833,142 +58833,10 @@
                 }
               }
             }
-          },
-          "401": {
-            "description": "A management bearer token is required or invalid when bearer authentication is enabled",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        },
-                        "timestamp": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Correlation identifier for this management request.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The authenticated role lacks the operation permission",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        },
-                        "timestamp": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Correlation identifier for this management request.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Management authentication configuration is invalid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        },
-                        "timestamp": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Correlation identifier for this management request.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
           }
         },
-        "x-vllm-sr-permission": "config.read",
-        "x-vllm-sr-sensitivity": "config",
+        "x-vllm-sr-permission": "models.discover",
+        "x-vllm-sr-sensitivity": "public",
         "x-vllm-sr-plane": "data",
         "x-vllm-sr-audiences": [
           "agent",
@@ -58986,6 +58854,11 @@
         "scheme": "bearer",
         "bearerFormat": "opaque management token",
         "description": "Required when global.services.management_api.auth.mode is bearer."
+      },
+      "entrypointBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Optional client key. The catalog lists public models and authorized entrypoints."
       }
     }
   }
