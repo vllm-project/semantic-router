@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 from catalog_common import ASCII_DELETE, ASCII_SPACE, SLUG, CatalogBuildError
 from catalog_common import mapping as _mapping
@@ -11,6 +11,62 @@ from catalog_common import nonempty_string as _nonempty_string
 from catalog_common import reject_unknown as _reject_unknown
 from catalog_common import sequence as _sequence
 from catalog_common import validate_https_url as _validate_https_url
+
+CONFORMANCE_CHECK_FIELDS = (
+    "router",
+    "client",
+    "backend",
+    "operation",
+    "stream",
+    "obtained",
+)
+CONFORMANCE_CHECK_OBTAINED = ("replayed", "observed_live", "not_run")
+ROUTER_DIGEST = re.compile(r"[0-9a-f]{40}|sha256:[0-9a-f]{64}")
+
+
+class ClientRegistry(NamedTuple):
+    """How one package registry names a client and writes one exact release."""
+
+    name: re.Pattern[str]
+    version: re.Pattern[str]
+    version_rule: str
+
+
+NUMBER = r"(?:0|[1-9][0-9]*)"
+SEMVER_IDENTIFIER = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+PEP440_LOCAL_SEGMENT = rf"(?:{NUMBER}|[a-z0-9]*[a-z][a-z0-9]*)"
+# A client package is <registry>/<name>, and its version is the one string the
+# registry records for that release: npm's semver form without the build
+# metadata npm drops (npm reads 7 or 7.82 as a range), or the PEP 440 normal
+# form, which has no leading zeros. The generator also runs in the CLI's
+# isolated build, which declares no semver or PEP 440 library, so these grammars
+# decide it, and the resource schema repeats them.
+CLIENT_REGISTRIES = {
+    "npm": ClientRegistry(
+        name=re.compile(r"(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*"),
+        version=re.compile(
+            rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+            rf"(?:-{SEMVER_IDENTIFIER}(?:\.{SEMVER_IDENTIFIER})*)?"
+        ),
+        version_rule="npm's semver form without build metadata, such as 7.82.1",
+    ),
+    "pypi": ClientRegistry(
+        name=re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),
+        version=re.compile(
+            rf"(?:[1-9][0-9]*!)?{NUMBER}(?:\.{NUMBER})*(?:(?:a|b|rc){NUMBER})?"
+            rf"(?:\.post{NUMBER})?(?:\.dev{NUMBER})?"
+            rf"(?:\+{PEP440_LOCAL_SEGMENT}(?:\.{PEP440_LOCAL_SEGMENT})*)?"
+        ),
+        version_rule="the PEP 440 normal form, such as 3.76.1 or 1!2.0",
+    ),
+}
+# A path under the protocol codec's testdata, with #<case> for one named case of
+# a golden file. Image builds run this generator without that testdata, so the
+# generator checks only the form, and the protocol codec's tests check the file.
+CODEC_FIXTURE = re.compile(
+    r"[a-z0-9][a-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+"
+    r"(?:#[A-Za-z0-9][A-Za-z0-9._-]*)?"
+)
 
 PROVIDER_FIELDS = {
     "id",
@@ -46,8 +102,8 @@ def validate_providers(
         protocols = _validate_provider_identity(item, path, protocol_ids)
         auth = _validate_provider_auth(item, path)
         validate_provider_presentation(item, path, allow_featured=True)
-        _validate_provider_conformance(item, path)
         _validate_provider_operations(item, path, protocols, protocol_definitions)
+        _validate_provider_conformance(item, path)
         _validate_provider_headers(item, path, auth)
 
 
@@ -125,12 +181,113 @@ def validate_provider_presentation(
 
 def _validate_provider_conformance(item: dict[str, Any], path: str) -> None:
     conformance = _mapping(item.get("conformance"), f"{path}.conformance")
-    _reject_unknown(conformance, {"status", "verified_at"}, f"{path}.conformance")
+    _reject_unknown(
+        conformance, {"status", "verified_at", "checks"}, f"{path}.conformance"
+    )
     status = conformance.get("status")
     if status not in {"unverified", "fixture_verified", "live_verified"}:
         raise CatalogBuildError(f"{path}.conformance.status is unsupported")
     if status != "unverified" and not conformance.get("verified_at"):
         raise CatalogBuildError(f"{path}.conformance.verified_at is required")
+    if "checks" in conformance:
+        _validate_conformance_checks(
+            _sequence(conformance["checks"], f"{path}.conformance.checks"),
+            item["supported_operations"],
+            f"{path}.conformance.checks",
+        )
+
+
+def _validate_conformance_checks(
+    checks: list[Any], supported_operations: list[str], path: str
+) -> None:
+    """Reject a row that leaves out a field, claims a result it did not obtain,
+    or says not run beside another row for the same check."""
+
+    if not checks:
+        raise CatalogBuildError(f"{path} must list at least one check")
+    rows: set[tuple[Any, ...]] = set()
+    first_rows: dict[tuple[Any, ...], tuple[int, str]] = {}
+    for index, value in enumerate(checks):
+        label = f"{path}[{index}]"
+        check = _mapping(value, label)
+        _reject_unknown(check, {*CONFORMANCE_CHECK_FIELDS, "fixture"}, label)
+        missing = [field for field in CONFORMANCE_CHECK_FIELDS if field not in check]
+        if missing:
+            raise CatalogBuildError(f"{label} is missing {', '.join(missing)}")
+        router = check["router"]
+        if not isinstance(router, str) or not ROUTER_DIGEST.fullmatch(router):
+            raise CatalogBuildError(
+                f"{label}.router must be the Router's 40-hex source commit "
+                "or a sha256: artifact digest"
+            )
+        package, version = _conformance_check_client(check["client"], label)
+        backend = _nonempty_string(check["backend"], f"{label}.backend")
+        operation = check["operation"]
+        if operation not in supported_operations:
+            raise CatalogBuildError(
+                f"{label}.operation must be one of the provider's supported_operations"
+            )
+        if not isinstance(check["stream"], bool):
+            raise CatalogBuildError(f"{label}.stream must be a boolean")
+        obtained = check["obtained"]
+        if obtained not in CONFORMANCE_CHECK_OBTAINED:
+            raise CatalogBuildError(
+                f"{label}.obtained must be replayed, observed_live or not_run; "
+                "a skipped check is not_run"
+            )
+        fixture = check.get("fixture")
+        if obtained == "replayed":
+            _validate_codec_fixture(fixture, f"{label}.fixture")
+        elif fixture is not None:
+            raise CatalogBuildError(
+                f"{label}.fixture names a replayed capture; a check that was "
+                f"{obtained} has none"
+            )
+        check_id = (router, package, version, backend, operation, check["stream"])
+        row = (*check_id, obtained, fixture)
+        if row in rows:
+            raise CatalogBuildError(f"{label} repeats an earlier check")
+        rows.add(row)
+        # A check can be replayed from several fixtures and observed live as
+        # well, but a not_run row says it has no result, so it stands alone.
+        first, first_obtained = first_rows.setdefault(check_id, (index, obtained))
+        if first != index and "not_run" in (first_obtained, obtained):
+            raise CatalogBuildError(
+                f"{label} and {path}[{first}] list the same check, but a not_run "
+                "row must be the only row for its check"
+            )
+
+
+def _conformance_check_client(value: Any, label: str) -> tuple[str, str]:
+    client = _mapping(value, f"{label}.client")
+    _reject_unknown(client, {"package", "version"}, f"{label}.client")
+    missing = [field for field in ("package", "version") if field not in client]
+    if missing:
+        raise CatalogBuildError(f"{label}.client is missing {', '.join(missing)}")
+    package, version = client["package"], client["version"]
+    registry_id, _, name = (
+        package.partition("/") if isinstance(package, str) else ("", "", "")
+    )
+    registry = CLIENT_REGISTRIES.get(registry_id)
+    if registry is None or not registry.name.fullmatch(name):
+        raise CatalogBuildError(
+            f"{label}.client.package must be npm/<name>, npm/@<scope>/<name> or "
+            "pypi/<name>, named as that registry names it"
+        )
+    if not isinstance(version, str) or not registry.version.fullmatch(version):
+        raise CatalogBuildError(
+            f"{label}.client.version must be one exact version in "
+            f"{registry.version_rule}"
+        )
+    return package, version
+
+
+def _validate_codec_fixture(value: Any, label: str) -> None:
+    if not isinstance(value, str) or not CODEC_FIXTURE.fullmatch(value):
+        raise CatalogBuildError(
+            f"{label} must be a path under the protocol codec testdata, "
+            "such as providers/<capture>, with #<case> for one golden case"
+        )
 
 
 def _validate_provider_operations(

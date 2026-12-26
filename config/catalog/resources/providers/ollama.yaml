@@ -24,3 +24,38 @@ presentation:
 conformance:
   status: live_verified
   verified_at: 2026-11-21
+  # The codec replays check the frames each client protocol receives; no
+  # client package has run against these captures yet.
+  checks:
+  - router: 3aae896667154d7e0377dcf0a65e44776ae39527
+    client:
+      package: pypi/openai
+      version: 3.76.1
+    backend: ollama 0.40.17
+    operation: openai/chat-completions@1#create
+    stream: false
+    obtained: not_run
+  - router: 3aae896667154d7e0377dcf0a65e44776ae39527
+    client:
+      package: pypi/openai
+      version: 3.76.1
+    backend: ollama 0.40.17
+    operation: openai/chat-completions@1#create
+    stream: true
+    obtained: not_run
+  - router: 3aae896667154d7e0377dcf0a65e44776ae39527
+    client:
+      package: npm/openai
+      version: 7.82.1
+    backend: ollama 0.40.17
+    operation: openai/chat-completions@1#create
+    stream: false
+    obtained: not_run
+  - router: 3aae896667154d7e0377dcf0a65e44776ae39527
+    client:
+      package: npm/openai
+      version: 7.82.1
+    backend: ollama 0.40.17
+    operation: openai/chat-completions@1#create
+    stream: true
+    obtained: not_run
