@@ -47,11 +47,12 @@ func (c *Classifier) EvaluateAllSignalsWithHeaders(input SignalEvaluationInput) 
 	return c.applyProjections(c.applySignalGroups(results)), nil
 }
 
-// EvaluateToolResultGuards evaluates guards, the profile's ToolResultGuards,
-// alone, on what input gives them, without authz, partitions or projections:
-// a tool turn that holds its decision checks its tool results with them.
-func (c *Classifier) EvaluateToolResultGuards(input SignalEvaluationInput, guards map[string]bool) *SignalResults {
-	input.rules = guards
+// EvaluateToolTurnSignals evaluates signals alone, on what input gives them,
+// without authz, partitions or projections: a tool turn that holds its
+// decision reads the profile's ToolResultGuards and the decision's
+// ResponseGuardSignals.
+func (c *Classifier) EvaluateToolTurnSignals(input SignalEvaluationInput, signals map[string]bool) *SignalResults {
+	input.rules = signals
 	return c.evaluateBaseSignals(input, nil, false)
 }
 
