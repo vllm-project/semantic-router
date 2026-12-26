@@ -417,7 +417,33 @@ would follow timing noise), but never more than one forward does in 0.3 s
 memory holds. It logs the chosen values and their source, and `engine_args`
 reports them.
 
-The batcher (`scheduler/batching.py`) plans the rows of every queued request
+Decision 3.0 vision models with per-question states can preserve the released
+image batches for online requests. For example, use this entry in the file
+passed to `vllm-srun serve --models models.yaml`.
+
+```yaml
+models:
+  - model: vllm-sr/d3-mini
+    max_num_seqs: 8
+    max_num_batched_tokens: 4096
+    options:
+      strict_image_batches: true
+```
+
+This family option defaults to false. With it enabled, each request with
+images and no video keeps its own forwards in question order, up to eight
+questions per forward. The vision tower reads one image set per row, so the
+feature cache distinguishes the number of copies. This can use more memory
+and reduce batching across requests. If any released forward exceeds the
+serving row limit or the effective padded token budget (including the media
+lane limit), the whole request returns HTTP 413 `request_too_large` before
+any forward runs. This also applies when the `batch_invariant` probe detects
+different answers across batch sizes and lowers the serving row limit to one.
+Text and video batching and the startup golden check
+remain unchanged. This controls batch shapes, with no guarantee of identical
+floating-point answers across devices or kernels.
+
+By default the batcher (`scheduler/batching.py`) plans the rows of every queued request
 together (`coalesced`), one lane at a time (`LoadedModel.lane`; Decision 3.0:
 text rows and rows that read media), with a token budget per lane
 (`coalesced_token_budget(lane)`). Padded forwards take rows longest first; a

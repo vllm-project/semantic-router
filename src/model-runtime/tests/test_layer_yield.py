@@ -222,6 +222,54 @@ def test_a_paused_forward_never_runs_a_batch_that_would_yield():
         scheduler.stop()
 
 
+def test_strict_tail_cannot_overtake_its_first_pass_during_a_pause():
+    model = LayeredModel()
+    planned = []
+
+    def split(items):
+        planned.append(items[0].question_id)
+        return [list(range(len(items)))[i : i + 8] for i in range(0, len(items), 8)]
+
+    model.strict_batches = lambda items: items[0].question_id.startswith("img")
+    model.exact_batches = split
+    scheduler = started(model, layer_yield_tokens=16, max_num_seqs=8, token_cost=0.01)
+    try:
+        outer = scheduler.submit([item("long", 512)], deadline=None)
+        assert model.entered.wait(5)
+        # Eight rows exceed the yield limit but the last row fits in a pause.
+        rows = [item(f"img{i}", 8) for i in range(9)]
+        image = scheduler.submit(rows, deadline=None)
+        other = scheduler.submit([item("img-next", 88)], deadline=None)
+        short = scheduler.submit([item("short", 8)], deadline=None)
+        model.hold.set()
+        for future in (outer, image, other, short):
+            future.result(timeout=5)
+        assert [names for event, names, *_ in model.log if event == "start"] == [
+            ["long"],
+            ["short"],
+            [f"img{i}" for i in range(8)],
+            ["img8"],
+            ["img-next"],
+        ]
+        # Even a single strict batch stays planned when the worker resumes.
+        assert planned == ["img0", "img-next"]
+    finally:
+        model.hold.set()
+        scheduler.stop()
+
+
+def test_an_unrelated_boolean_plugin_attribute_does_not_enable_strict_batches():
+    model = LayeredModel()
+    model.strict_batches = True
+    model.device_thread = False
+    scheduler = Scheduler(model, Batcher(EngineArgs(max_num_seqs=1)))
+    scheduler.batcher.bind(model)
+    (future,) = scheduler.run_now(
+        [[item("a", 8), item("b", 8)]], deadlines=[None]
+    )
+    assert future.result(timeout=5) == [[0.0, 8.0], [0.0, 8.0]]
+
+
 def test_a_turn_runs_its_small_batches_and_leaves_its_large_ones_queued():
     model = LayeredModel()
     scheduler = started(model, layer_yield_tokens=16, max_num_seqs=256)

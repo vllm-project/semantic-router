@@ -352,7 +352,17 @@ class Decision3Family(ModelFamily):
     ) -> Decision3Model:
         """A ``Decision3Model``, or a ``StateOnceModel`` for a package whose layout is state-once."""
         decision = package.details["package"].decision_config
-        return self.load_as(package, spec, engine_model, model_class_of(decision))
+        strict = self.options.model_options.get("strict_image_batches", False)
+        if not isinstance(strict, bool):
+            raise PackageError("options.strict_image_batches must be a boolean")
+        if strict and (pkg.is_state_once(decision) or VISION_TOWER not in spec.towers):
+            raise PackageError(
+                "options.strict_image_batches requires a vision model with per-question states"
+            )
+        model = self.load_as(package, spec, engine_model, model_class_of(decision))
+        if strict:
+            model.strict_batches = _image_request
+        return model
 
     def load_as(
         self,
@@ -541,6 +551,12 @@ class Decision3Family(ModelFamily):
                 },
             )
         return requests
+
+
+def _image_request(items: list[Item]) -> bool:
+    """Per-question D3 assigns the same state media to every row of a request."""
+    media = items[0].media if items else None
+    return media is not None and bool(media.images) and not media.videos
 
 
 def box_padding(options: Mapping[str, Any]) -> img.BoxPadding | None:

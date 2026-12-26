@@ -1118,6 +1118,9 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     batch_invariant: bool = False
     packs_rows: bool = False
     packs_merged_rows: bool = False
+    # Opt selected online jobs into their released, padded forwards. The
+    # scheduler checks serving limits before running any part of such a job.
+    strict_batches: Callable[[list[ItemT]], bool] | None = None
     # Planning can run a forward (a family that generates text while it plans).
     plans_run_forwards: bool = False
 
@@ -1363,6 +1366,8 @@ class Job:
     group: int | None = None
     reference: bool = False
     alone: bool = False
+    # Unlike a golden reference, a strict online job must fit all serving limits.
+    strict: bool = False
 
 
 @dataclass
