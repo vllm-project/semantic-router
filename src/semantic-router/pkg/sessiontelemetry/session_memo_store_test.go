@@ -41,6 +41,23 @@ func TestTheRedisStateStoreKeepsSessionMemos(t *testing.T) {
 	_, found, err = memos.GetMemo("tool-call-ids", "scope\x00call_short", time.Minute)
 	require.NoError(t, err)
 	require.False(t, found)
+
+	// A Router that still has the memo does not bring it back. A new memo
+	// takes the place, and the mark of a dropped one runs out like a memo.
+	keeper := store.(interface {
+		KeepMemo(name, key string, value []byte, ttl time.Duration) error
+	})
+	require.NoError(t, keeper.KeepMemo("tool-call-ids", "scope\x00call_short", value, time.Minute))
+	_, found, err = memos.GetMemo("tool-call-ids", "scope\x00call_short", time.Minute)
+	require.NoError(t, err)
+	require.False(t, found)
+	require.NoError(t, memos.PutMemo("tool-call-ids", "scope\x00call_short", value, time.Minute))
+	_, found, err = memos.GetMemo("tool-call-ids", "scope\x00call_short", time.Minute)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NoError(t, memos.DropMemo("tool-call-ids", "scope\x00call_short"))
+	server.FastForward(time.Minute)
+	require.Empty(t, server.Keys())
 }
 
 // Without a published shared store a memo reads as absent and writes nothing.

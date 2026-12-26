@@ -225,18 +225,23 @@ func TestKeepingTheSharedCopyLeavesALaterValue(t *testing.T) {
 }
 
 // renewalStore is a shared store that counts the renewals it is asked for and
-// fails every write while it is down.
+// fails every write while it is down. While it is silent it takes a write, but
+// its answer is lost.
 type renewalStore struct {
 	sessiontelemetry.RouterSessionStateStore
 	sessiontelemetry.RouterSessionMemoStore
-	down  atomic.Bool
-	asked atomic.Int64
+	down, silent atomic.Bool
+	asked        atomic.Int64
+	beforeKeep   func()
 }
 
 func (store *renewalStore) KeepMemo(name, key string, value []byte, ttl time.Duration) error {
 	store.asked.Add(1)
 	if store.down.Load() {
 		return errors.New("the store is down")
+	}
+	if store.beforeKeep != nil {
+		store.beforeKeep()
 	}
 	return store.RouterSessionMemoStore.(interface {
 		KeepMemo(name, key string, value []byte, ttl time.Duration) error
@@ -247,7 +252,11 @@ func (store *renewalStore) PutMemo(name, key string, value []byte, ttl time.Dura
 	if store.down.Load() {
 		return errors.New("the store is down")
 	}
-	return store.RouterSessionMemoStore.PutMemo(name, key, value, ttl)
+	err := store.RouterSessionMemoStore.PutMemo(name, key, value, ttl)
+	if store.silent.Load() {
+		return errors.New("no answer in time")
+	}
+	return err
 }
 
 func publishRenewalStore(t *testing.T) (*miniredis.Miniredis, *renewalStore) {
@@ -360,6 +369,47 @@ func TestANoteTheStoreFailedToTakeIsNotDropped(t *testing.T) {
 	newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes).drop(key)
 	_, ok = readHeldFailover(key, ttl, now)
 	require.False(t, ok, "another Router dropped the note")
+}
+
+// Between a Router's miss and its second write, another Router may store a
+// later note. That one stays, and the first Router reads it too.
+func TestANoteTheStoreFailedToTakeLeavesALaterOne(t *testing.T) {
+	_, store := publishRenewalStore(t)
+	key, ttl, now := heldFailoverKey("owner-a"), 30*time.Minute, time.Now()
+	a := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	store.down.Store(true)
+	a.put(key, "from a", "", ttl, now)
+	store.down.Store(false)
+	store.beforeKeep = func() { b.put(key, "from b", "", ttl, now) }
+
+	entry, ok := a.getStored(key, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "from b", entry.value)
+	entry, ok = b.getStored(key, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "from b", entry.value)
+}
+
+// A store that does not answer a write may have taken it, and another Router
+// may have read and dropped the note since. Then it stays dropped.
+func TestANoteWhoseWriteTheStoreDoesNotAnswerStaysDropped(t *testing.T) {
+	_, store := publishRenewalStore(t)
+	key, ttl, now := heldFailoverKey("owner-a"), 30*time.Minute, time.Now()
+	a := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	store.silent.Store(true)
+	a.put(key, "from a", "", ttl, now)
+	store.silent.Store(false)
+
+	b := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	entry, ok := b.getStored(key, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "from a", entry.value)
+	b.drop(key)
+	_, ok = a.getStored(key, ttl, now)
+	require.False(t, ok, "another Router dropped the note")
+	_, ok = b.getStored(key, ttl, now)
+	require.False(t, ok)
 }
 
 // A client's history holds keys the shared store knows nothing of, and each

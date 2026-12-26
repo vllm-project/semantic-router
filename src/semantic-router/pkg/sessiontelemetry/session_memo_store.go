@@ -177,11 +177,14 @@ func (s *redisRouterSessionStore) GetMemo(name, key string, ttl time.Duration) (
 	if err != nil {
 		return nil, false, err
 	}
-	return value, true, nil
+	return value, len(value) > 0, nil
 }
 
+// DropMemo leaves an empty value in the memo's place, which reads as a miss,
+// for as long as the memo would have lived. A Router that writes the memo
+// again because its own write failed (KeepMemo) then finds it dropped.
 func (s *redisRouterSessionStore) DropMemo(name, key string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
-	return s.client.Del(ctx, s.memoKey(name, key)).Err()
+	return s.client.SetXX(ctx, s.memoKey(name, key), "", redis.KeepTTL).Err()
 }
