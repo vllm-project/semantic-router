@@ -83,7 +83,12 @@ func (r *OpenAIRouter) recordPrimarySuccess(ctx *RequestContext) {
 	// StartTime tells the breaker whether this request began after the breaker
 	// opened; a late success from an older attempt must not close it. The
 	// session ends its own backoff at the same time.
-	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, ctx.SessionID, ctx.StartTime)
+	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, breakerSessionKey(ctx), ctx.StartTime)
+}
+
+// breakerSessionKey is the session the circuit breaker counts a request under.
+func breakerSessionKey(ctx *RequestContext) string {
+	return sessionKey(ctx, config.DefaultRecipeName, ctx.SessionID)
 }
 
 func (r *OpenAIRouter) primaryBackendForAccounting(ctx *RequestContext, primaryModel string) string {
@@ -117,7 +122,7 @@ func (r *OpenAIRouter) shouldAttemptFallback(ctx *RequestContext) bool {
 func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, model string) *fallback.ExecutionRecord {
 	if ctx.FallbackRecord == nil {
 		record := orch.NewExecutionRecord(ctx.RequestID, ctx.VSRSelectedDecisionName, model)
-		record.SessionID = ctx.SessionID
+		record.SessionID, record.SessionKey = ctx.SessionID, breakerSessionKey(ctx)
 		if ctx.SemanticRequest != nil {
 			record.ConversationID = ctx.SemanticRequest.ConversationID
 		}

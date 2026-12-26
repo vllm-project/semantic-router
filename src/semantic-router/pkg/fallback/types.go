@@ -484,6 +484,10 @@ type ExecutionRecord struct {
 	// with why it could not be prepared.
 	Skipped []SkippedCandidate `json:"skipped,omitempty"`
 
+	// SessionKey is what the circuit breaker tells the request's session apart
+	// by: two users who send the same SessionID have a key each.
+	SessionKey string `json:"-"`
+
 	// circuitTokens ties a backend admitted by the circuit breaker to the
 	// attempt that must report its outcome. It is not serialized.
 	circuitTokens map[string]uint64
