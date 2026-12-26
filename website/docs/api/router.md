@@ -230,7 +230,9 @@ A reply the backend produced names the model as the backend reports it,
 whether it streams or not and whatever format the backend speaks. A stream
 whose backend names no model in its first event keeps the logical name. A
 reply the Router composes itself, from a Looper algorithm or its own refusal,
-names the logical model, the name `x-vsr-selected-model` reports. See
+names the logical model, the name `x-vsr-selected-model` reports. A Looper
+final stage the Router streams natively to a Responses client, or to a Chat
+client from a Chat backend, names the model the client requested. See
 [VSR routing headers](../api/headers) for the stable
 observability contract.
 

@@ -53,12 +53,13 @@ func validateLooperResponsesSynthesisStream(result responseAPIStreamingSSEResult
 	if !strings.Contains(string(result.body), "fusion-none-answer") || strings.Contains(string(result.body), `"fusion"`) {
 		return fmt.Errorf("responses synthesis stream lost its final answer or leaked the optional trace")
 	}
-	traceOmitted := slices.ContainsFunc(parseWarnings(result.protocolWarnings), func(warning warningMember) bool {
-		return warning.Code == "protocol" && warning.Params["action"] == "dropped" &&
-			warning.Params["reason"] == "router_extension_unsupported_protocol" && warning.Params["field"] == "fusion"
+	// A natively streamed synthesis never renders the trace, which Router Replay
+	// keeps; only the buffered path drops it from a rendered Responses answer.
+	traceDropped := slices.ContainsFunc(parseWarnings(result.protocolWarnings), func(warning warningMember) bool {
+		return warning.Code == "protocol" && warning.Params["action"] == "dropped" && warning.Params["field"] == "fusion"
 	})
-	if !traceOmitted || len(result.protocolWarnings) > 4096 {
-		return fmt.Errorf("responses synthesis stream did not publish a bounded trace-omission diagnostic")
+	if traceDropped || len(result.protocolWarnings) > 4096 {
+		return fmt.Errorf("responses synthesis stream was buffered or published unbounded warnings: %s", truncateString(result.protocolWarnings, 400))
 	}
 	return nil
 }

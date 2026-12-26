@@ -144,6 +144,14 @@ func (r *OpenAIRouter) handleLooperExecution(
 		return r.handleLooperStreamingDispatch(ctx, looperReq, decision, request.Model, reqCtx)
 	}
 	r.logLooperStreamingFallbackIfRequested(ownership, reqCtx, request, decision)
+	if isResponseAPIRequest(reqCtx) {
+		// A Responses answer the Router decides up front not to stream natively is
+		// aggregated buffered, so its codec can enforce the existing target
+		// capability and projection gates on the complete neutral result. This
+		// controls internal execution only: the final transport gate renders the
+		// client's requested JSON or SSE representation independently.
+		looperReq.IsStreaming = false
+	}
 
 	resp, errorResponse := r.executeLooper(ctx, looperReq, decision, request.Model, reqCtx)
 	if errorResponse != nil {
@@ -171,7 +179,7 @@ func (r *OpenAIRouter) shouldStreamLooperFinalStage(
 	if request == nil || !request.Stream {
 		return false
 	}
-	if reqCtx.SourceFormat != llmprotocol.OpenAIChatV1 {
+	if !looperStreamsSourceFormat(reqCtx.SourceFormat) {
 		return false
 	}
 	return ownership.Eligibility == looper.StreamingEligible
@@ -218,10 +226,14 @@ func looperStreamingBufferingReason(
 	if !supportsNativeLooperStreaming(decision) {
 		return string(looper.BufferingReasonUnsupportedAlgorithm)
 	}
-	if reqCtx != nil && reqCtx.SourceFormat != llmprotocol.OpenAIChatV1 {
+	if reqCtx != nil && !looperStreamsSourceFormat(reqCtx.SourceFormat) {
 		return "unsupported_source_format"
 	}
 	return "streaming_ineligible"
+}
+
+func looperStreamsSourceFormat(format llmprotocol.WireFormat) bool {
+	return format == llmprotocol.OpenAIChatV1 || format == llmprotocol.OpenAIResponsesV1
 }
 
 func supportsNativeLooperStreaming(decision *config.Decision) bool {
@@ -713,14 +725,7 @@ func (r *OpenAIRouter) buildLooperRequest(
 		modelRefs = reqCtx.VSREligibleModelRefs
 	}
 	// Build looper request.
-	// Responses uses buffered aggregation so its codec can enforce the existing
-	// target capability and projection gates on the complete neutral result.
-	// This controls internal execution only: the final transport gate renders
-	// the client's requested JSON or SSE representation independently.
 	streaming := reqCtx.ExpectStreamingResponse
-	if isResponseAPIRequest(reqCtx) {
-		streaming = false
-	}
 	logging.ComponentEvent("extproc", "looper_execution_started", map[string]interface{}{
 		"request_id":       reqCtx.RequestID,
 		"decision":         decision.Name,
