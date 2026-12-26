@@ -17,14 +17,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from recipe_lab.core import durable
 from recipe_lab.core.contract import (
     LIVE_VERDICTS,
     REPLAY_VERDICTS,
@@ -412,21 +411,9 @@ class Ledger:
                 return existing  # a duplicate append stores nothing new
             if prefix and not prefix.endswith(b"\n"):
                 prefix += b"\n"
-            staged: Path | None = None
-            try:
-                with tempfile.NamedTemporaryFile(
-                    dir=self.path.parent, delete=False
-                ) as tmp:
-                    staged = Path(tmp.name)
-                with staged.open("wb") as output:
-                    output.write(prefix)
-                    output.write(line.encode("utf-8") + b"\n")
-                    output.flush()
-                    os.fsync(output.fileno())
-                os.replace(staged, self.path)
-            finally:
-                if staged is not None:
-                    staged.unlink(missing_ok=True)
+            durable.publish(
+                self.path, prefix + line.encode("utf-8") + b"\n", replace=True
+            )
         return raw
 
     def read(self) -> list[dict]:

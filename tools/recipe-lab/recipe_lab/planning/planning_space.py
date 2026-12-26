@@ -4,10 +4,16 @@ import re
 
 import yaml
 
-from recipe_lab.actions import condition_action, semantic_space
+from recipe_lab.actions import (
+    condition_action,
+    generation,
+    rule_branch_action,
+    semantic_space,
+)
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
 from recipe_lab.actions.first_tool_action import first_tool_edit, verify_guards
+from recipe_lab.actions.maintained import gate_config
 from recipe_lab.actions.priority_action import (
     apply_priority,
 )
@@ -32,6 +38,9 @@ from recipe_lab.actions.window_action import (
     window_bounds,
 )
 from recipe_lab.core.loop_evidence import check, digest, require_isolated, target
+from recipe_lab.core.routing_semantics import algorithm as effective_algorithm
+from recipe_lab.core.routing_semantics import requires_router, strategy
+from recipe_lab.core.routing_semantics import single_static as _static
 from recipe_lab.search.casebook import load_cases
 
 REQUIREMENTS = {"context": "known_limits", "capabilities": "declared"}
@@ -53,10 +62,6 @@ def _refs(lane):
 
 def _guarded(recipe):
     return recipe.get("candidate_requirements") == REQUIREMENTS
-
-
-def _static(lane):
-    return (lane.get("algorithm") or {}).get("type") == "static"
 
 
 def _plain_models(lane):
@@ -154,9 +159,9 @@ def _routing_shape(recipe, strong, fast, *, historical):
     lanes = recipe.get("decisions", [])
     static = {"type": "static"}
     if (
-        recipe.get("strategy") != "priority"
+        strategy(recipe) != "priority"
         or not lanes
-        or any(d.get("algorithm") != static or d.get("action") for d in lanes)
+        or any(d.get("algorithm", static) != static or d.get("action") for d in lanes)
     ):
         return _descriptor(
             "requires_probe", "requires priority routing and static model bindings"
@@ -291,7 +296,7 @@ def _render_blocker(recipe, cards):
     names = [lane.get("name") for lane in lanes]
     priorities = [lane.get("priority") for lane in lanes]
     if (
-        recipe.get("strategy") != "priority"
+        strategy(recipe) != "priority"
         or not lanes
         or len(set(names)) != len(lanes)
         or any(type(p) is not int for p in priorities)
@@ -403,25 +408,23 @@ def _dependencies(rule):
     ]
 
 
-def _existing_edits(doc, recipe, cards, public):
-    """Recognize editable guards by declared signal type, not by one lane shape."""
-    windows, first, seen = [], [], set()
+def _conversation_sources(recipe):
     declared = recipe.get("signals")
     signals = (
         declared.get("conversation") if isinstance(declared, dict) else None
     ) or []
-    sources = {
+    return {
         s["name"]: s.get("feature", {}).get("source", {})
         for s in signals
         if isinstance(s, dict) and "name" in s
     }
-    counters = sorted(
-        name
-        for name, source in sources.items()
-        if source == {"type": "assistant_tool_cycle"}
-    )
-    bindings = [c["name"] for c in cards.values()]
-    pair = set(bindings)
+
+
+def window_targets(doc, recipe, public):
+    """Recognize distinct count windows, including report-only nested guards."""
+    seen = set()
+    sources = _conversation_sources(recipe)
+    signals = (recipe.get("signals") or {}).get("conversation") or []
     for lane in recipe.get("decisions", []):
         rules = lane.get("rules") or {}
         where = {
@@ -444,14 +447,12 @@ def _existing_edits(doc, recipe, cards, public):
                     fields = {**where, "lower_signal": lo, "upper_signal": hi}
                     try:
                         lower, upper = window_bounds(doc, fields)
-                        windows.append(
-                            {
-                                **fields,
-                                "current_lower": lower,
-                                "current_upper": upper,
-                                "editable": True,
-                            }
-                        )
+                        yield {
+                            **fields,
+                            "current_lower": lower,
+                            "current_upper": upper,
+                            "editable": True,
+                        }
                         continue
                     except ValueError:
                         pass
@@ -462,15 +463,32 @@ def _existing_edits(doc, recipe, cards, public):
                         continue
                     if lower > upper or reference_count(recipe, hi) != 1:
                         continue
-                    windows.append(
-                        {
-                            **fields,
-                            "current_lower": lower,
-                            "current_upper": upper,
-                            "editable": False,
-                            "reason": "the window is nested; the editor requires it to be the decision's top-level conjunction",
-                        }
-                    )
+                    yield {
+                        **fields,
+                        "current_lower": lower,
+                        "current_upper": upper,
+                        "editable": False,
+                        "reason": "the window is nested; the editor requires it to be the decision's top-level conjunction",
+                    }
+
+
+def _existing_edits(doc, recipe, cards, public):
+    first = []
+    sources = _conversation_sources(recipe)
+    counters = sorted(
+        name
+        for name, source in sources.items()
+        if source == {"type": "assistant_tool_cycle"}
+    )
+    bindings = [c["name"] for c in cards.values()]
+    pair = set(bindings)
+    for lane in recipe.get("decisions", []):
+        rules = lane.get("rules") or {}
+        where = {
+            "public_model": public,
+            "recipe": recipe["name"],
+            "decision": lane["name"],
+        }
         models = _plain_models(lane)
         if (
             not _guarded(recipe)
@@ -515,7 +533,11 @@ def _existing_edits(doc, recipe, cards, public):
                 }
             )
             break
-    return {"windows": windows, "first": first, "counters": counters}
+    return {
+        "windows": list(window_targets(doc, recipe, public)),
+        "first": first,
+        "counters": counters,
+    }
 
 
 def _inventory(doc, recipe, cards, public, semantic_scores=None):
@@ -541,7 +563,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
             {
                 "name": lane["name"],
                 "priority": lane.get("priority", 0),
-                "algorithm": lane.get("algorithm", {}).get("type"),
+                "algorithm": effective_algorithm(lane),
                 "models": _refs(lane),
                 "dependencies": _dependencies(lane.get("rules") or {}),
                 "plugin_types": [p.get("type") for p in plugins],
@@ -549,8 +571,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
                     {
                         k: v
                         for k, v in p.get("configuration", {}).items()
-                        if k in {"default_max_tokens", "max_tokens_limit"}
-                        and type(v) is int
+                        if k in generation.FIELDS and type(v) is int
                     }
                     for p in plugins
                     if p.get("type") == "request_params"
@@ -599,6 +620,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
     priority = priority_targets(recipe)
     choices = choice_targets(recipe)
     bands = projection_targets(recipe)
+    branches = list(rule_branch_action.discover(recipe))
     editable_windows = [target for target in windows if target["editable"]]
     editable_priority = [target for target in priority if target["editable"]]
     editable_choices = [target for target in choices if target["editable"]]
@@ -666,7 +688,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
     return {
         "public_model": public,
         "recipe": recipe["name"],
-        "strategy": recipe.get("strategy"),
+        "strategy": strategy(recipe, doc),
         "supported": bool(
             editable_windows
             or first
@@ -674,6 +696,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
             or editable_priority
             or editable_choices
             or editable_bands
+            or any(site["editable"] for site in branches)
             or blocker is None
         ),
         "unsupported_reasons": unsupported,
@@ -681,6 +704,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
         "conversation_signals": numbers,
         **({"semantic_thresholds": semantic} if semantic else {}),
         "choice_labels": choices,
+        "rule_branches": branches,
         "projection_boundaries": bands,
         "decision_priorities": priority,
         "decisions": decisions,
@@ -768,6 +792,8 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
             "generation": {
                 "review_when": "effective generation settings explain a measured difference",
                 "source": "decision.plugins.request_params and the recorded dispatch body",
+                "editable_fields": list(generation.FIELDS),
+                "search_evidence": "cost_accounting.generation on served development requests",
                 "status": "attributed_from_receipts",
                 "requires": "a recorded receipt whose dispatch body carries max_tokens, max_completion_tokens, max_output_tokens or reasoning_effort",
                 "evidence": [
@@ -800,6 +826,42 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
             "DSH",
             "grader",
         ],
+    }
+
+
+def _validation(doc, recipe, inventory):
+    reason = requires_router(recipe, doc)
+    output = []
+    for info, lane in zip(inventory["decisions"], recipe["decisions"], strict=True):
+        name = info["name"]
+        local = [
+            key
+            for key in ("decision_priorities", "choice_labels", "rule_branches")
+            if any(
+                t.get("decision") == name and t.get("editable") for t in inventory[key]
+            )
+        ]
+        lane_reason = reason or (None if _static(lane) else "native_selection")
+        output.append(
+            {
+                "decision": name,
+                "edits": local,
+                "status": (
+                    ("native_required" if lane_reason else "replayable")
+                    if local
+                    else "frozen"
+                ),
+                "reason": lane_reason if local else "no_supported_local_edit",
+                "coverage": "unmeasured",
+                "preserved_fields": sorted(
+                    set(lane) - {"rules", "priority", "name", "description"}
+                ),
+            }
+        )
+    return {
+        "replay": "native" if reason else "static",
+        "reason": reason,
+        "decisions": output,
     }
 
 
@@ -862,6 +924,18 @@ def build_space(
     inventory = _inventory(
         doc, recipe, cards, public_model, semantic_scores=semantic_scores
     )
+    inventory["entrypoint_aliases"] = next(
+        list(e["model_names"])
+        for e in doc["entrypoints"]
+        if public_model in e["model_names"]
+    )
+    inventory["validation"] = _validation(doc, recipe, inventory)
+    gate = gate_config(doc)
+    inventory["validation"]["fresh_gate"] = (
+        "requires_fresh_observations"
+        if gate.get("calibration_id") and gate.get("score_threshold") is not None
+        else "frozen_missing_calibration"
+    )
     return {
         "supported": inventory["supported"],
         "unsupported_reasons": inventory["unsupported_reasons"],
@@ -894,7 +968,7 @@ def _window_change(recipe, lane, edit, strong, fast):
     # an observable fast-lane opportunity.
     actual = _count_predicate(recipe, lane)
     if (
-        recipe.get("strategy") != "priority"
+        strategy(recipe) != "priority"
         or len(lane["rules"]["conditions"]) != 2  # noqa: PLR2004
         or actual
         != {"feature": "tool_results", "lower": edit["lower"], "upper": before}
@@ -904,7 +978,7 @@ def _window_change(recipe, lane, edit, strong, fast):
         )
         return result
     if (
-        lane.get("algorithm") != {"type": "static"}
+        lane.get("algorithm", {"type": "static"}) != {"type": "static"}
         or _refs(lane) not in ([fast], [fast, strong])
         or lane.get("action")
     ):
@@ -943,7 +1017,16 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
     args = {"public_model": public_model, "config_sha256": base_sha}
     candidates = []
     decision = None
-    if space.get("action") == "tool_result_window_upper":
+    from recipe_lab.actions import maintained  # noqa: PLC0415
+
+    if space.get("action") in maintained.ACTIONS:
+        changed, edit = maintained.apply(doc, space, space["after"], **args)
+        candidate = _descriptor(
+            "requires_probe", "verify the edited policy with native session replay"
+        )
+        candidate["predicate_scope"] = "native_delivery"
+        candidates.append((space["after"], changed, edit, candidate))
+    elif space.get("action") == "tool_result_window_upper":
         decision = named(recipe["decisions"], space.get("decision"), "decision")
         space = load_space(raw_space)
         _, before = window_bounds(doc, space)
@@ -1057,6 +1140,53 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             )
             candidate["predicate_scope"] = "conversation_condition"
             candidates.append((state, changed, edit, candidate))
+    elif space.get("action") == generation.ACTION:
+        for proposal in generation.proposals(
+            doc, public_model, base_sha, search=space.get("generation_search")
+        ):
+            if proposal["space"] == space:
+                value = proposal["value"]
+                changed, edit = generation.apply(doc, space, value, **args)
+                candidate = _descriptor(
+                    "requires_probe",
+                    "verify effective limits on measured development deliveries",
+                )
+                candidate["predicate_scope"] = generation.ACTION
+                candidates.append((value, changed, edit, candidate))
+        check(candidates, "invalid or stale parent-bound generation edit")
+    elif space.get("action") == "joint_edit":
+        from recipe_lab.actions import native_action  # noqa: PLC0415
+
+        changed, edit = native_action.apply(doc, raw_space, "apply", **args)
+        candidate = _descriptor(
+            "requires_probe",
+            "verify the interacting edits on the same development requests",
+        )
+        candidate["predicate_scope"] = "joint_edit"
+        candidates.append(("apply", changed, edit, candidate))
+    elif space.get("action") == "remove_rule_branch":
+        space = rule_branch_action.load_space(raw_space)
+        decision = named(recipe["decisions"], space.get("decision"), "decision")
+        ref = rule_branch_action.branch_ref(space)
+        changed, edit = rule_branch_action.apply_branch(
+            doc, raw_space, value=rule_branch_action.branch_key(ref), **args
+        )
+        candidate = _descriptor(
+            "requires_probe",
+            "the removed disjunct narrows which requests match this decision; "
+            "replay signal values or probe the gateway",
+            predicate={
+                "feature": "rule_branch",
+                "decision": decision["name"],
+                "type": ref["type"],
+                "name": ref["name"],
+                "label": ref["label"],
+            },
+        )
+        candidate["predicate_scope"] = "rule_branch"
+        candidates.append(
+            (rule_branch_action.branch_key(ref), changed, edit, candidate)
+        )
     else:
         raise ValueError("unsupported native edit space")
     result = []
@@ -1066,6 +1196,7 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             source="declared_edit_space",
             space_sha256=source,
             edit=edit,
+            value=value,
         )
         if decision is not None:
             candidate["target_decision"] = decision["name"]

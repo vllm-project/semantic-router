@@ -688,39 +688,58 @@ def _post_messages(
     timeout: float,
     request_id: str | None = None,
     session_identity: str | None = None,
-    conversation_identity: bool = True,
+    conversation_identity: bool | str = True,
+    user_agent: str | None = None,
+    body_fields: dict | None = None,
+    timings: dict | None = None,
 ) -> int:
     """Send one recorded request through the router, identity headers on.
 
     The route-replay tier replays a conversation in order, so every request
-    carries the conversation's `x-session-id` and `x-conversation-id`
-    (conversation-scoped protection binds to both, see AG1/W1) plus the
-    candidate-scoped `x-request-id` the replay store keeps verbatim. A case
-    with `session_only_identity` replays a client that sends only the
-    session header (Z7: the missing-conversation-header scenario - the
-    protection's conversation identity resolves missing and the protection
-    skips the request entirely).
+    normally carries `x-session-id` and `x-conversation-id` plus the
+    candidate-scoped `x-request-id` the replay store keeps verbatim.
+    `session_only_identity` omits the conversation header. With a recognized
+    session, conversation scope can derive the conversation from its start.
     """
-    body = json.dumps({"model": model, "max_tokens": 64, "messages": messages}).encode(
-        "utf-8"
-    )
+    started = time.monotonic()
+    payload = {"max_tokens": 64} if body_fields is None else dict(body_fields)
+    payload.update(model=model, messages=messages)
+    body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if request_id:
         headers["x-request-id"] = request_id
+    if user_agent is not None:
+        from recipe_lab.evidence.replay_export import replay_user_agent  # noqa: PLC0415
+
+        headers["User-Agent"] = replay_user_agent(user_agent)
     if session_identity:
         headers["x-session-id"] = session_identity
         if conversation_identity:
-            headers["x-conversation-id"] = session_identity
+            headers["x-conversation-id"] = (
+                session_identity
+                if conversation_identity is True
+                else conversation_identity
+            )
     request = urllib.request.Request(
         router_url + "/v1/chat/completions",
         data=body,
         headers=headers,
     )
+    sent = time.monotonic()
+    if timings is not None:
+        timings["encode_s"] = timings.get("encode_s", 0.0) + sent - started
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
+            if body_fields is not None:
+                # Complete even streaming responses before the next session step.
+                while response.read(65536):
+                    pass
             return int(response.status)
     except urllib.error.HTTPError as exc:
         return int(exc.code)
+    finally:
+        if timings is not None:
+            timings["http_s"] = timings.get("http_s", 0.0) + time.monotonic() - sent
 
 
 def probe_route_replay(
@@ -836,14 +855,30 @@ def probe_route_replay(
                     request["messages"],
                     request_timeout,
                     request_id=request_id,
+                    timings=timings,
                     session_identity=identity,
-                    conversation_identity=not case.get("session_only_identity"),
+                    **(
+                        {"user_agent": request["user_agent"]}
+                        if "user_agent" in request
+                        else {}
+                    ),
+                    conversation_identity=request.get(
+                        "conversation", not case.get("session_only_identity")
+                    )
+                    or False,
+                    **(
+                        {"body_fields": request["body_fields"]}
+                        if "body_fields" in request
+                        else {}
+                    ),
                 )
         timings["request_s"] = time.monotonic() - request_started
 
         check_deadline("replay fetch")
         fetch_started = time.monotonic()
-        records = fetch_replays(management_url, api_key_env=env.api_key_env)
+        records = fetch_replays(
+            management_url, api_key_env=env.api_key_env, page_size=100
+        )
         if request_id_prefix is not None:
             records = [
                 record
@@ -853,7 +888,9 @@ def probe_route_replay(
         timings["fetch_s"] = time.monotonic() - fetch_started
         return records, statuses, timings
     finally:
+        stop_started = time.monotonic()
         _stop_procs(procs)
+        timings["shutdown_s"] = time.monotonic() - stop_started
 
 
 def route_replay_phases(

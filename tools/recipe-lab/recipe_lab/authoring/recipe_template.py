@@ -197,6 +197,8 @@ def compose_bound(
     *,
     decision_model: str | None = None,
     platform: str | None = "cpu",
+    starts: dict[str, dict[str, str]] | None = None,
+    source=None,
 ) -> dict[str, Any]:
     """The template composed with each group bound to its models, in order.
 
@@ -207,7 +209,7 @@ def compose_bound(
     left with no model.
     """
     root = Path(template["recipes_root"])
-    recipes = tree(root)
+    recipes = source or tree(root)
     entries = {entry["name"]: entry for entry in providers}
     unknown = sorted(set(bindings) - set(template["groups"]))
     if unknown:
@@ -218,6 +220,18 @@ def compose_bound(
             "bound models are not in the provider config: " + ", ".join(missing)
         )
     recipe = copy.deepcopy(recipes.recipe(template["recipe"]))
+    for name, start in (starts or {}).items():
+        before = recipe["bindings"].get(name) or {}
+        if (
+            not before.get("start")
+            or set(start) - {"start", "effort"}
+            or start.get("start") not in bindings
+        ):
+            raise ContractError("invalid starting step for a bound decision")
+        recipe["bindings"][name] = {
+            **{k: v for k, v in before.items() if k != "effort"},
+            **start,
+        }
     style = copy.deepcopy(recipes.style(template["style"]))
     style.update(
         id=f"{template['style']}-bound",
@@ -295,7 +309,13 @@ def into_provider_config(
         {**routed[model["name"]], **model} if model.get("name") in routed else model
         for model in section.get("models") or []
     ]
-    candidate["recipes"] = copy.deepcopy(composed["recipes"])
+    # Updating a draft must not discard independent recipes or entrypoints.
+    other_recipes = [
+        r
+        for r in candidate.get("recipes", [])
+        if r["name"] != composed["recipes"][0]["name"]
+    ]
+    candidate["recipes"] = [*copy.deepcopy(composed["recipes"]), *other_recipes]
     entrypoints = copy.deepcopy(composed.get("entrypoints") or [])
     recipe = composed["recipes"][0]["name"]
     for entrypoint in entrypoints:
@@ -305,14 +325,29 @@ def into_provider_config(
         ):
             entrypoint["model_names"] = [*entrypoint["model_names"], model_name]
             break
-    candidate["entrypoints"] = entrypoints
+    others = [e for e in candidate.get("entrypoints", []) if e["recipe"] != recipe]
+    aliases = {n for e in entrypoints for n in e["model_names"]}
+    if any(aliases.intersection(e["model_names"]) for e in others):
+        raise ContractError("composed recipe would replace an existing public alias")
+    if any(e.get("default") for e in others):
+        for e in entrypoints:
+            e.pop("default", None)
+    candidate["entrypoints"] = [*entrypoints, *others]
 
-    def fill_missing(target: dict[str, Any], defaults: dict[str, Any]) -> None:
+    def fill_missing(
+        target: dict[str, Any], defaults: dict[str, Any], path: tuple[str, ...] = ()
+    ) -> None:
         for key, value in defaults.items():
             if key not in target:
                 target[key] = copy.deepcopy(value)
-            elif isinstance(target[key], dict) and isinstance(value, dict):
-                fill_missing(target[key], value)
+            elif (
+                path != ("model_catalog", "deployments")
+                and isinstance(target[key], dict)
+                and isinstance(value, dict)
+            ):
+                # Match the Router's whole-entry deployment overrides. A remote
+                # endpoint cannot inherit a local runtime's device or artifact.
+                fill_missing(target[key], value, (*path, key))
 
     fill_missing(candidate.setdefault("global", {}), composed.get("global") or {})
     if not candidate.get("listeners") and composed.get("listeners"):

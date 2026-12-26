@@ -10,26 +10,25 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions.choice_action import apply_choice
-from recipe_lab.actions.condition_action import apply_condition
-from recipe_lab.actions.first_tool_action import first_tool_edit
-from recipe_lab.actions.priority_action import apply_priority
-from recipe_lab.actions.projection_action import apply_projection
-from recipe_lab.actions.semantic_space import apply_semantic
-from recipe_lab.actions.window_action import apply_window, load_space, space_mapping
+from recipe_lab.actions import edit_spaces, native_action
+from recipe_lab.actions.maintained import gate_config, score_owner
+from recipe_lab.actions.window_action import space_mapping
+from recipe_lab.core import durable, workset
 from recipe_lab.core.loop_evidence import (
+    AGENT_BUDGET_STOPS,
     HTTP_OK,
     FrozenSplitMismatchError,
     InvalidExecutionError,
     check,
     check_client,
     check_termination,
+    component,
     digest,
     packet_split,
     read_run,
@@ -37,14 +36,19 @@ from recipe_lab.core.loop_evidence import (
     target,
 )
 from recipe_lab.eval import improver_eval
-from recipe_lab.evidence import decision_summary, skill_replay
+from recipe_lab.evidence import (
+    decision_summary,
+    replay_export,
+    run_receipts,
+    skill_replay,
+)
 from recipe_lab.evidence import schedule as experiment_schedule
 from recipe_lab.evidence import signature as window_signature
 from recipe_lab.planning import planner
 from recipe_lab.planning.dev_screen import screen_dev
 from recipe_lab.planning.headroom import headroom
 from recipe_lab.report.report_delivery import snapshot
-from recipe_lab.search import search_accounting, search_protocol
+from recipe_lab.search import search_accounting, search_protocol, stages
 from recipe_lab.search.casebook import search_cases
 
 
@@ -97,24 +101,33 @@ class Ledger:
             # last line. Publish the unchanged prefix and new line atomically.
             prefix = self.path.read_bytes() if rows else b""
             line = json.dumps(record, ensure_ascii=False, allow_nan=False)
-            with tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False) as tmp:
-                staged = Path(tmp.name)
-            try:
-                with staged.open("wb") as output:
-                    output.write(prefix)
-                    output.write(line.encode("utf-8") + b"\n")
-                    output.flush()
-                    os.fsync(output.fileno())
-                os.replace(staged, self.path)
-            finally:
-                staged.unlink(missing_ok=True)
+            if record.get("kind") == "measurement" and record.get("split") == "dev":
+                durable.sync_files(record.get("evidence", {}))
+            durable.publish(
+                self.path, prefix + line.encode("utf-8") + b"\n", replace=True
+            )
         return record
 
-    def measure(self, ident):
-        for row in self.rows():
-            if row["kind"] == "measurement" and row["record_id"] == ident:
-                return row
+    def measure(self, ident, *, kind="measurement"):
+        if self.path.exists() and workset.option("memo") is not None:
+
+            def index():
+                return {(r["kind"], r["record_id"]): r for r in reversed(self.rows())}
+
+            rows = workset.reuse("ledger_index", workset.identity(self.path), index)
+            if (kind, ident) in rows:
+                return deepcopy(rows[kind, ident])
+        else:
+            for row in self.rows():
+                if row["kind"] == kind and row["record_id"] == ident:
+                    return row
         raise ValueError(f"unknown measurement: {ident}")
+
+
+def _terminal_source(path):
+    # Source names belong to the producer. Even a file named frozen.json
+    # is opaque under the episode's proof directory.
+    return path.parent.name == "proof" and path.parent.parent.name == "main"
 
 
 def verify_evidence(row):
@@ -122,16 +135,25 @@ def verify_evidence(row):
     # Check the original allocation before inspecting or returning case outcomes.
     for name, expected in row["evidence"].items():
         path = Path(name)
-        if path.name == "frozen.json":
+        if path.name == "frozen.json" and not _terminal_source(path):
             raw = path.read_bytes()
             check(digest(raw) == expected, f"evidence changed: {path}")
             packet_split(json.loads(raw), row["split"])
     for name, expected in row["evidence"].items():
         path = Path(name)
-        if path.name == "frozen.json":
+        if path.name == "frozen.json" and not _terminal_source(path):
+            continue
+        if path.name == "requests.jsonl" and not _terminal_source(path):
+            workset.reuse(
+                "request_check",
+                (workset.identity(path), expected),
+                lambda path=path, expected=expected: _verify_requests(path, expected),
+            )
             continue
         raw = path.read_bytes()
         check(digest(raw) == expected, f"evidence changed: {path}")
+        if _terminal_source(path):
+            continue
         if path.name == "result.json" and path.parent.name == "main":
             result = json.loads(raw)
             case = path.parents[2].name
@@ -151,18 +173,26 @@ def verify_evidence(row):
                 row["public_model"],
                 row["cases"][case]["controls"]["client_window"],
             )
-        if path.name == "requests.jsonl":
-            for line in raw.splitlines():
-                reply = json.loads(line)
-                if (
-                    reply["event"] == "response"
-                    and reply.get("http") == HTTP_OK
-                    and reply.get("done") is True
-                ):
-                    check(
-                        reply.get("selected_model") and reply.get("returned_model"),
-                        "complete stream lacks selected or returned model",
-                    )
+
+
+def _verify_requests(path, expected):
+    raw = path.read_bytes()
+    check(digest(raw) == expected, f"evidence changed: {path}")
+    for line in raw.splitlines():
+        reply = json.loads(line)
+        # A harness request log is evidence too, but it has no DSH
+        # dispatch/response events; only the receipt is checked here.
+        if "event" not in reply:
+            continue
+        if (
+            reply["event"] == "response"
+            and reply.get("http") == HTTP_OK
+            and reply.get("done") is True
+        ):
+            check(
+                reply.get("selected_model") and reply.get("returned_model"),
+                "complete stream lacks selected or returned model",
+            )
 
 
 def history_warnings(row):
@@ -204,12 +234,15 @@ def same_deployment(left, right):
             and row["strong_model"] == left["strong_model"],
             "target or strong model differs",
         )
-    docs = []
-    for row in (left, right):
-        doc = baseline_config(row)
-        recipe = target(doc, row["public_model"])
+    docs = [baseline_config(row) for row in (left, right)]
+    recipes = [target(doc, left["public_model"]) for doc in docs]
+    # Compare scores normally for an observe/apply toggle. Exempt only
+    # a calibrated score edit whose policy is active in both documents.
+    if all(score_owner(doc, recipe) for doc, recipe in zip(docs, recipes, strict=True)):
+        for doc in docs:
+            gate_config(doc)["score_threshold"] = None
+    for doc, recipe in zip(docs, recipes, strict=True):
         doc["recipes"].remove(recipe)
-        docs.append(doc)
     check(docs[0] == docs[1], "deployment differs outside the target recipe")
 
 
@@ -225,9 +258,14 @@ def comparable(base, candidate):
 
 
 def released_assignments(ledger, cards):
+    return released_from_summaries(
+        decision_summary.summarize(ledger, path) for path in cards
+    )
+
+
+def released_from_summaries(summaries):
     released = set()
-    for path in cards:
-        result = decision_summary.summarize(ledger, path)
+    for result in summaries:
         check(
             result["complete"], "assigned episodes require a completed --schedule-card"
         )
@@ -247,6 +285,21 @@ def check_visible(rows, released):
                 not planner.pending_assignment(row, released),
                 "assigned episodes require a completed --schedule-card",
             )
+
+
+def delivery_summary(cases):
+    """Summarize verified delivery outcomes, independent of the producing agent."""
+    outcomes = list(cases.values())
+    stops = [case["termination"] for case in outcomes if "grade_status" in case]
+    counts = {
+        "tasks": len(outcomes),
+        "strict_passes": sum(case["correct"] for case in outcomes),
+        "budget_stops": sum(reason in AGENT_BUDGET_STOPS for reason in stops),
+    }
+    agent_stops = len(stops) - counts["budget_stops"]
+    if agent_stops:
+        counts["agent_stops"] = agent_stops
+    return counts
 
 
 def compare(ledger, args):
@@ -294,19 +347,79 @@ def compare(ledger, args):
         not args.disposition or bool(args.reason and args.reason.strip()),
         "record the reason for the disposition",
     )
-    result = ledger.append(
-        {
-            "kind": "comparison",
-            "baseline": base["record_id"],
-            "candidate": candidate["record_id"],
-            "split": base["split"],
-            "wins": wins,
-            "losses": losses,
-            "jointly_correct": jointly_correct,
-            "disposition": args.disposition,
-            "reason": args.reason,
-        }
-    )
+    delivery = {
+        "baseline": delivery_summary(base["cases"]),
+        "candidate": delivery_summary(candidate["cases"]),
+    }
+    comparison = {
+        "kind": "comparison",
+        "baseline": base["record_id"],
+        "candidate": candidate["record_id"],
+        "split": base["split"],
+        "wins": wins,
+        "losses": losses,
+        "jointly_correct": jointly_correct,
+        "disposition": args.disposition,
+        "reason": args.reason,
+    }
+    if getattr(args, "search_study", None):
+        from recipe_lab.search import baselines  # noqa: PLC0415
+
+        check(
+            base["split"] == "dev", "search feedback requires development measurements"
+        )
+        enrollment_path = (
+            search_accounting.enrollment_root(ledger)
+            / component(args.search_study)
+            / "enrollment.json"
+        )
+        enrollment = json.loads(enrollment_path.read_bytes())
+        check(
+            enrollment.get("baselines") and enrollment["study"] == args.search_study,
+            "study lacks frozen baseline objectives",
+        )
+        candidate_attempts = baselines.measurement_attempts(candidate)
+        if "ranking" in enrollment:
+            check(
+                candidate["cases"].keys() == enrollment["development_controls"].keys(),
+                "ranked comparison needs the complete development cohort",
+            )
+        check(
+            all(
+                enrollment["development_controls"].get(a["task"])
+                == a["controls_sha256"]
+                for a in candidate_attempts
+            ),
+            "comparison differs from enrolled development tasks or controls",
+        )
+        comparison.update(
+            search_study=enrollment["study"],
+            search_enrollment=enrollment["enrollment"],
+            **baselines.development_context(
+                ledger,
+                enrollment,
+                base,
+                candidate_attempts,
+                baselines.measurement_attempts(base),
+                candidate["config_sha256"],
+            ),
+        )
+    if getattr(args, "decision_receipt", None):
+        from recipe_lab.search import legacy_comparisons  # noqa: PLC0415
+
+        comparison["search_event"] = legacy_comparisons.bind_receipt(
+            args.decision_receipt,
+            base,
+            candidate,
+            baseline_config(base),
+            baseline_config(candidate),
+        )
+    if any(
+        counts["budget_stops"] or counts.get("agent_stops")
+        for counts in delivery.values()
+    ):
+        comparison["delivery"] = delivery
+    result = ledger.append(comparison)
     if getattr(args, "workspace", None):
         # The local handoff lives outside the signed comparison record.
         report = snapshot(Path(args.workspace), result)
@@ -332,41 +445,93 @@ def propose(ledger, args):
         "projection_boundary": args.projection_band,
         "semantic_cutoff": args.semantic_cutoff,
         "toggle_conversation_condition": args.condition,
+        "remove_rule_branch": args.remove_rule_branch,
     }
-    if args.space is not None:
-        raw = args.space.read_bytes()
+    member = getattr(args, "space_member", None)
+    check(not member or args.space is not None, "--space-member requires --space")
+    receipt_path = getattr(args, "decision_receipt", None)
+    if receipt_path:
+        check(
+            all(value is None for value in values.values()),
+            "--decision-receipt supplies the action and value",
+        )
+        decision = json.loads(receipt_path.read_bytes())
+        receipt = decision.get("receipt") or {}
+        check(
+            decision.get("schema") == "recipe-lab-decide-v1"
+            and receipt.get("parent") == row["record_id"],
+            "decision did not select an executable edit for this parent",
+        )
+        if receipt.get("effective_mode") == "MEASURE":
+            selected = (receipt.get("measurement") or {}).get("target") or {}
+            check(
+                receipt.get("mode") == "MEASURE"
+                and selected.get("parent") == row["record_id"]
+                and selected.get("cases"),
+                "repeat requires the requested parent and paired cases",
+            )
+            candidate_sha = selected.get("candidate_sha256")
+        else:
+            check(
+                receipt.get("effective_mode") in ("EXPLORE", "EXPLOIT"),
+                "decision did not select an executable edit for this parent",
+            )
+            selected = receipt.get("selected") or {}
+            candidate_sha = selected.get("config_sha256")
+        proposal = selected.get("proposal") or {}
+        check(
+            set(proposal) == {"space", "value"},
+            "decision lacks an executable proposal; a historical repeat requires the verified candidate bytes",
+        )
+        raw = json.dumps(proposal["space"]).encode()
+        doc, action = native_action.apply(
+            doc,
+            raw,
+            proposal["value"],
+            public_model=row["public_model"],
+            config_sha256=row["config_sha256"],
+        )
+        check(
+            digest(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).encode())
+            == candidate_sha,
+            "decision candidate fingerprint mismatch",
+        )
+        edit = {
+            "edit": action,
+            "class_id": selected["class_id"],
+            "space_sha256": digest(raw),
+            "base_config_sha256": row["config_sha256"],
+        }
+    elif args.space is not None:
+        raw = edit_spaces.proposal(args.space, member)
         declared = space_mapping(raw).get("action")
+        if declared == "joint_edit":
+            values[declared] = "apply"
         check(declared in values, "unsupported edit space")
-        check(
-            values[declared] is not None,
-            f"--space requires the action value for {declared}",
-        )
-        check(
-            sum(value is not None for value in values.values()) == 1,
-            "--space accepts exactly one action value",
-        )
+        if declared == "remove_rule_branch":
+            # The space names the one declared leaf, so no separate value is
+            # required or accepted.
+            check(
+                all(value is None for key, value in values.items() if key != declared),
+                "--space accepts exactly one action value",
+            )
+        else:
+            check(
+                values[declared] is not None,
+                f"--space requires the action value for {declared}",
+            )
+            check(
+                sum(value is not None for value in values.values()) == 1,
+                "--space accepts exactly one action value",
+            )
         kwargs = {
             "public_model": row["public_model"],
             "config_sha256": row["config_sha256"],
         }
-        if declared == "tool_result_window_upper":
-            doc, action = apply_window(
-                doc, load_space(raw), upper=values[declared], **kwargs
-            )
-        elif declared == "first_tool_model":
-            doc, action = first_tool_edit(doc, raw, model=values[declared], **kwargs)
-        elif declared == "decision_priority":
-            doc, action = apply_priority(doc, raw, priority=values[declared], **kwargs)
-        elif declared == "choice_label":
-            doc, action = apply_choice(doc, raw, label=values[declared], **kwargs)
-        elif declared == "semantic_cutoff":
-            doc, action = apply_semantic(doc, raw, cutoff=values[declared], **kwargs)
-        elif declared == "toggle_conversation_condition":
-            doc, action = apply_condition(
-                doc, raw, present=values[declared] == "on", **kwargs
-            )
-        else:
-            doc, action = apply_projection(doc, raw, value=values[declared], **kwargs)
+        value = values[declared]
+        if declared == "toggle_conversation_condition":
+            value = value == "on"
+        doc, action = native_action.apply(doc, raw, value, **kwargs)
         edit = {
             "edit": action,
             "space_sha256": digest(raw),
@@ -399,15 +564,7 @@ def propose(ledger, args):
 
 def publish_config(path, text):
     raw = text.encode("utf-8")
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as fh:
-        staged = Path(fh.name)
-    try:
-        staged.write_bytes(raw)
-        # Publish a complete candidate once, even if another proposer chose
-        # the same destination between composing and publishing the recipe.
-        os.link(staged, path)
-    finally:
-        staged.unlink(missing_ok=True)
+    durable.publish(path, raw)
     return digest(raw)
 
 
@@ -429,17 +586,12 @@ def next_context(ledger, extra, schedule_cards=()):
         if row["kind"] == "comparison":
             comparisons.append(row)
             continue
+        if row["kind"] != "measurement":
+            continue
         # An assigned arm may reach the ledger before its pair. Only its
         # completed schedule can release that arm, even for an unscoped next.
-        for name, expected in row["evidence"].items():
-            path = Path(name)
-            if path.parent.parent.name == "bindings" and path.suffix == ".json":
-                raw = path.read_bytes()
-                check(digest(raw) == expected, "development binding changed")
-                if json.loads(raw).get("assignment_id"):
-                    assigned.add(row["record_id"])
-                    break
-        if row["record_id"] in assigned:
+        if planner.pending_assignment(row, set()):
+            assigned.add(row["record_id"])
             continue
         try:
             verify(row)
@@ -501,6 +653,15 @@ def build_parser(*, prog=None):
     for flag in ("run", "arm", "config", "public-model", "strong", "hypothesis"):
         record.add_argument("--" + flag, required=True)
     record.add_argument(
+        "--format",
+        choices=("legacy", "endpoint", "routed"),
+        default="legacy",
+        help="Import a benchmark receipt bundle or the original run layout",
+    )
+    record.add_argument(
+        "--fast", help="model alias to label as fast in execution usage"
+    )
+    record.add_argument(
         "--based-on", help="development measurement that motivated this change"
     )
     record.add_argument(
@@ -508,6 +669,17 @@ def build_parser(*, prog=None):
         choices=("dev", "holdout"),
         help="use the frozen packet split, defaulting to dev for unlabelled legacy packets",
     )
+    export = subs.add_parser(
+        "export-replay",
+        help="export verified development requests to a fresh private directory",
+    )
+    export.add_argument("--measurement", required=True)
+    export.add_argument("--output-dir", type=Path, required=True)
+    export.add_argument(
+        "--user-agent",
+        help="declared public User-Agent from the measured client for missing dispatch headers",
+    )
+    export.add_argument("--schedule-card", type=Path, action="append", default=[])
     nxt = subs.add_parser(
         "next", help="export development attribution and relevant cases as JSON"
     )
@@ -536,7 +708,7 @@ def build_parser(*, prog=None):
         type=Path,
         action="append",
         default=[],
-        help="pinned native edit space that declares untried candidate classes",
+        help="native edit declaration, directory of declarations or pinned manifest",
     )
     tree.add_argument(
         "--legacy-comparisons",
@@ -556,7 +728,7 @@ def build_parser(*, prog=None):
         type=Path,
         action="append",
         default=[],
-        help="pinned native edit space that declares untried candidate classes",
+        help="native edit declaration, directory of declarations or pinned manifest",
     )
     state.add_argument(
         "--legacy-comparisons",
@@ -595,7 +767,7 @@ def build_parser(*, prog=None):
         type=Path,
         action="append",
         default=[],
-        help="pinned native edit space that declares untried candidate classes",
+        help="native edit declaration, directory of declarations or pinned manifest",
     )
     decide.add_argument(
         "--legacy-comparisons",
@@ -605,6 +777,7 @@ def build_parser(*, prog=None):
     planner.add_arguments(subs)
     improver_eval.add_arguments(subs)
     search_accounting.add_arguments(subs)
+    stages.add_arguments(subs)
     skill_replay.add_arguments(
         subs.add_parser(
             "skill-replay",
@@ -616,11 +789,28 @@ def build_parser(*, prog=None):
         help="read a verified development decision without dispatching work",
     )
     summary.add_argument("--card", type=Path, required=True)
+    cb_export = subs.add_parser(
+        "casebook-export", help="export the workspace casebook as JSONL"
+    )
+    cb_export.add_argument("--output", type=Path, required=True)
+    cb_merge = subs.add_parser(
+        "casebook-merge", help="merge reviewed casebook cards (dry-run by default)"
+    )
+    cb_merge.add_argument("--input", type=Path, required=True)
+    cb_merge.add_argument("--cases", type=Path)
+    cb_merge.add_argument("--apply", action="store_true")
+    cb_merge.add_argument("--expect-sha256")
     prop = subs.add_parser("propose", help="replace only the targeted v0.5 recipe")
     prop.add_argument("--base", required=True)
     source = prop.add_mutually_exclusive_group(required=True)
     source.add_argument("--recipe", type=Path)
+    source.add_argument(
+        "--decision-receipt",
+        type=Path,
+        help="materialize the exact native candidate chosen by loop decide",
+    )
     source.add_argument("--space", type=Path, help="pinned edit space")
+    prop.add_argument("--space-member", help="filename in the pinned --space manifest")
     value = prop.add_mutually_exclusive_group()
     value.add_argument(
         "--upper", type=int, help="new inclusive tool-result count bound"
@@ -650,12 +840,26 @@ def build_parser(*, prog=None):
         choices=("on", "off"),
         help="add or remove the declared negated conversation condition",
     )
+    value.add_argument(
+        "--remove-rule-branch",
+        metavar="KEY",
+        help="declared SystemOne disjunct the space removes (informational)",
+    )
     prop.add_argument("--out", type=Path, required=True)
     comp = subs.add_parser("compare", help="record paired strict/task timing evidence")
     comp.add_argument("--baseline", required=True)
+    comp.add_argument(
+        "--search-study",
+        help="also report development gaps to this enrollment's fixed baselines",
+    )
     comp.add_argument("--candidate", required=True)
     comp.add_argument("--disposition", choices=("keep-baseline", "advance-to-holdout"))
     comp.add_argument("--reason")
+    comp.add_argument(
+        "--decision-receipt",
+        type=Path,
+        help="bind this comparison to the executed loop decide output",
+    )
     for command in (prop, comp, record):
         command.add_argument(
             "--schedule-card",
@@ -702,6 +906,7 @@ def build_parser(*, prog=None):
     return parser
 
 
+@workset.operation("command")
 def main(argv=None, *, prog=None):
     parser = build_parser(prog=prog)
     args = parser.parse_args(argv)
@@ -709,7 +914,10 @@ def main(argv=None, *, prog=None):
     try:
         if args.cmd == "record":
             check(args.hypothesis.strip(), "record the hypothesis")
-            result = read_run(args)
+            if args.format == "legacy":
+                result = read_run(args)
+            else:
+                result = run_receipts.read_bundle(args)
             if args.based_on:
                 base = ledger.measure(args.based_on)
                 check(base["split"] == "dev", "proposals require a development parent")
@@ -720,6 +928,14 @@ def main(argv=None, *, prog=None):
                     comparable(base, result)
             result = ledger.append(result)
             result = {"record_id": result["record_id"], "arm": result["arm"]}
+        elif args.cmd == "export-replay":
+            row = ledger.measure(args.measurement)
+            check(row["split"] == "dev", "only development requests may be exported")
+            check_visible([row], released_assignments(ledger, args.schedule_card))
+            verify(row)
+            result = replay_export.export(
+                row, args.output_dir, user_agent=args.user_agent
+            )
         elif args.cmd == "next":
             result = next_context(ledger, args.symptom, args.schedule_card)
             if args.memory == "selective":
@@ -740,6 +956,8 @@ def main(argv=None, *, prog=None):
                     signal_evidence=args.signal_evidence,
                     headroom=args.headroom,
                 )
+                if args.signal_evidence is not None:
+                    tree_module.require_sufficient_evidence(tree)
                 selected = memory_module.selective(tree)
                 result["memory"] = selected
                 extra = search_cases(
@@ -765,30 +983,9 @@ def main(argv=None, *, prog=None):
                 edit_spaces=args.edit_space,
                 legacy=args.legacy_comparisons,
             )
-        elif args.cmd == "state":
-            from recipe_lab.search import (  # noqa: PLC0415
-                mode_control,
-                search_state,
-            )
-            from recipe_lab.search import (  # noqa: PLC0415
-                search_tree as tree_module,
-            )
-
-            tree = tree_module.build(
-                ledger,
-                args.parent,
-                fast=args.fast,
-                cards=args.schedule_card,
-                signal_evidence=args.signal_evidence,
-                headroom=args.headroom,
-                edit_spaces=args.edit_space,
-                legacy=args.legacy_comparisons,
-            )
-            result = search_state.build(tree, headroom=args.headroom)
-            result["mode"] = mode_control.diagnose(
-                result, mode_control.previous_from_tree(tree)
-            )
-        elif args.cmd == "decide":
+            if args.signal_evidence is not None:
+                tree_module.require_sufficient_evidence(result)
+        elif args.cmd in ("state", "decide"):
             from recipe_lab.search import (  # noqa: PLC0415
                 allocator,
                 mode_control,
@@ -808,13 +1005,20 @@ def main(argv=None, *, prog=None):
                 edit_spaces=args.edit_space,
                 legacy=args.legacy_comparisons,
             )
+            if args.signal_evidence is not None:
+                tree_module.require_sufficient_evidence(tree)
             state = search_state.build(tree, headroom=args.headroom)
-            mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
-            result = {
-                "schema": "recipe-lab-decide-v1",
-                "mode": mode,
-                "receipt": allocator.select(tree, state, mode),
-            }
+            mode = mode_control.diagnose(
+                state, mode_control.previous_from_tree(tree), tree=tree
+            )
+            if args.cmd == "state":
+                result = {**state, "mode": mode}
+            else:
+                result = {
+                    "schema": "recipe-lab-decide-v1",
+                    "mode": mode,
+                    "receipt": allocator.select(tree, state, mode),
+                }
         elif args.cmd == "capture":
             from recipe_lab.evidence import capture as capture_module  # noqa: PLC0415
 
@@ -825,12 +1029,34 @@ def main(argv=None, *, prog=None):
             result = improver_eval.freeze(ledger, args)
         elif args.cmd == "search-enroll":
             result = search_accounting.enroll(ledger, args)
+        elif args.cmd == "search-stage":
+            with stages.vector_cache.session(args):
+                result = stages.transition(ledger, args)
         elif args.cmd == "improver-eval":
             result = improver_eval.evaluate(ledger, args)
         elif args.cmd == "skill-replay":
             result = skill_replay.run(ledger, args)
         elif args.cmd == "decision-summary":
+            from recipe_lab.search import casebook_store  # noqa: PLC0415
+
             result = decision_summary.summarize(ledger, args.card)
+            casebook_store.record(ledger.path.parent, result)
+        elif args.cmd == "casebook-export":
+            from recipe_lab.search import casebook_store  # noqa: PLC0415
+
+            result = casebook_store.export(args.workspace, args.output)
+        elif args.cmd == "casebook-merge":
+            from recipe_lab.search import casebook_store  # noqa: PLC0415
+
+            cases = (
+                args.cases or Path(__file__).resolve().parent / "search" / "cases.json"
+            )
+            result = casebook_store.merge(
+                args.input,
+                cases,
+                apply=args.apply,
+                expect_sha256=args.expect_sha256,
+            )
         elif args.cmd == "propose":
             result = propose(ledger, args)
         elif args.cmd == "headroom":

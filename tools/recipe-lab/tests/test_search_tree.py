@@ -8,9 +8,16 @@ from unittest import mock
 
 import test_schedule
 import test_window_action
+
 from recipe_lab import loop
 from recipe_lab.actions.window_action import apply_window
-from recipe_lab.search import allocator, control_map, search_tree
+from recipe_lab.search import (
+    allocator,
+    control_map,
+    parameter_space,
+    search_protocol,
+    search_tree,
+)
 
 
 class SearchTreeTest(unittest.TestCase):
@@ -60,7 +67,8 @@ class SearchTreeTest(unittest.TestCase):
         self.assertEqual(first["evidence"]["cards"], [])
         trigger = first["root"]["families"][0]
         self.assertEqual(
-            [item["class_id"] for item in trigger["classes"]], ["window:1:3"]
+            [item["class_id"] for item in trigger["classes"]],
+            ["window:1:2", "window:1:3", "window:1:4"],
         )
         self.assertEqual(trigger["classes"][0]["n"], 0)
         self.assertIsNone(trigger["classes"][0]["changed_requests"])
@@ -212,7 +220,7 @@ class SearchTreeTest(unittest.TestCase):
             verify=lambda row: None,
             verify_evidence=lambda row: None,
             history_warnings=lambda row: [],
-            released_assignments=lambda ledger, paths: set(),
+            released_from_summaries=lambda summaries: set(),
             check_visible=lambda rows, released: None,
             baseline_config=lambda row: {},
         )
@@ -223,6 +231,7 @@ class SearchTreeTest(unittest.TestCase):
         )
         annotated = {
             "packet_sha256": "e" * 64,
+            "parent_diagnostics": {"status": "insufficient_evidence"},
             "rows": 1,
             "evaluated_requests": 1,
             "parent_mismatches": 0,
@@ -242,6 +251,9 @@ class SearchTreeTest(unittest.TestCase):
             ],
         }
         with (
+            mock.patch.object(
+                search_tree.exposure, "automatic_spaces", return_value=[]
+            ),
             mock.patch.object(search_tree, "_loop", return_value=stub),
             mock.patch.object(
                 search_tree, "build_space", return_value={"inventory": inventory}
@@ -293,6 +305,44 @@ class SearchTreeTest(unittest.TestCase):
                     search_tree._space_target(self.f.card, card, action),
                     (family, class_id),
                 )
+
+    def test_same_cutoff_on_two_boundaries_keeps_distinct_study_ids(self):
+        boundaries = [
+            {"mapping": "effort", "upper_band": "low", "lower_band": "medium"},
+            {"mapping": "effort", "upper_band": "medium", "lower_band": "high"},
+        ]
+        ids = set()
+        for target in boundaries:
+            raw = json.dumps({**target, "action": "projection_boundary"}).encode()
+            (Path(self.f.root) / "space.json").write_bytes(raw)
+            family, ident = search_tree._space_target(
+                self.f.card,
+                {"space": "space.json"},
+                {"candidate": f"edit-{search_tree.digest(raw)[:12]}-0.5"},
+                boundaries=boundaries,
+            )
+            self.assertEqual(family, "projection")
+            self.assertEqual(
+                ident,
+                search_protocol._class_id(
+                    family, {**target, "after_boundary": 0.5}, boundaries
+                ),
+            )
+            self.assertEqual(
+                ident,
+                search_tree._exposure_class(
+                    {**target, "family": "projection_boundary", "class": 0.5},
+                    boundaries,
+                ),
+            )
+            ids.add(ident)
+        self.assertEqual(len(ids), 2)
+        nodes = [
+            {"family": "projection", "class_id": ident, "signature": ["same-row"]}
+            for ident in ids
+        ]
+        search_tree._merge_classes(nodes, {}, [])
+        self.assertEqual(len(nodes), 2)
 
     def test_native_window_and_condition_cards_recover_their_class(self):
         doc = loop.baseline_config(self.f.ledger.measure(self.f.base))
@@ -578,6 +628,66 @@ class SearchTreeTest(unittest.TestCase):
             class_id,
         )
 
+    def test_directory_freezes_the_same_window_for_decide_and_propose(self):
+        directory = self.f.root / "spaces"
+        directory.mkdir()
+        member = directory / "window.yaml"
+        member.write_bytes(self.f.space.read_bytes())
+        args = ["--parent", self.f.base, "--fast", "B", "--edit-space"]
+        tree = self.f.run.cli("tree", *args, directory)
+        lock = directory / "manifest.lock"
+        lock.write_text(json.dumps(tree["evidence"]["edit_spaces"]["manifest"]))
+        receipt = self.f.run.cli("decide", *args, lock)["receipt"]
+        self.assertTrue(receipt["search_scope"]["pinned"])
+        result = self.f.run.cli(
+            "propose",
+            "--base",
+            self.f.base,
+            "--space",
+            lock,
+            "--space-member",
+            member.name,
+            "--upper",
+            8,
+            "--out",
+            self.f.root / "manifest-candidate.yaml",
+        )
+        self.assertEqual(
+            result["space_sha256"], search_tree.digest(member.read_bytes())
+        )
+        member.write_bytes(member.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+            search_tree.build(self.f.ledger, self.f.base, fast="B", edit_spaces=[lock])
+
+    def test_priority_order_merges_repeats_even_with_partial_replay(self):
+        nodes = []
+        for index, (name, rank) in enumerate([("early", 319), ("late", 401)]):
+            node = search_tree._class(
+                {
+                    "class_id": f"priority:{name}:{rank}",
+                    "family": "priority",
+                    "ordered": False,
+                    "representative": rank,
+                    "direction": "ambiguous",
+                    "editable": True,
+                    "source": name,
+                }
+            )
+            node.update(partial=True, trials=[{"order": index, "counted": True}])
+            nodes.append(node)
+        by_id = {item["class_id"]: item for item in nodes}
+        search_tree._merge_classes(
+            nodes,
+            by_id,
+            [],
+            ranks={"early": 400, "late": 320, "default": 1},
+            replay=False,
+        )
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["equivalence"], "priority_order")
+        self.assertEqual(len(nodes[0]["trials"]), 2)
+        self.assertTrue(nodes[0]["partial"])
+
     def test_shared_window_bounds_keep_distinct_classes(self):
         inventory = {
             "families": {
@@ -631,7 +741,9 @@ class SearchTreeTest(unittest.TestCase):
             "lower": 1,
         }
         self.assertEqual(
-            search_tree._exposure_class(entry, inventory),
+            search_tree._exposure_class(
+                entry, windows=parameter_space.window_sites(inventory)
+            ),
             "window:fast:started:late:1:8",
         )
         predicate = {
@@ -642,7 +754,7 @@ class SearchTreeTest(unittest.TestCase):
             "signal": "delayed",
         }
         self.assertEqual(
-            search_tree._locate(predicate, inventory),
+            search_tree._locate(predicate, parameter_space.window_sites(inventory)),
             ("trigger", "window:slow:began:delayed:1:8"),
         )
 
@@ -686,7 +798,18 @@ class SearchTreeTest(unittest.TestCase):
         tree = search_tree.build(
             self.f.ledger, self.f.base, fast="B", edit_spaces=[self.f.space]
         )
-        receipt = allocator.select(tree, {"features": {}}, {"mode": "EXPLORE"})
+        automatic = allocator.select(tree, {"features": {}}, {"mode": "EXPLORE"})
+        self.assertNotEqual(automatic["selected"]["class_id"], "window:1:3")
+        self.assertIn(
+            {"class_id": "window:1:3", "reason": "parent_class"}, automatic["excluded"]
+        )
+        # Only the frozen manifest restricts exploration to the declared upper.
+        lock = self.f.space.with_name("manifest.lock")
+        lock.write_text(json.dumps(tree["evidence"]["edit_spaces"]["manifest"]))
+        pinned = search_tree.build(
+            self.f.ledger, self.f.base, fast="B", edit_spaces=[lock]
+        )
+        receipt = allocator.select(pinned, {"features": {}}, {"mode": "EXPLORE"})
         self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
         self.assertIn(
             {"class_id": "window:1:3", "reason": "parent_class"},
@@ -835,12 +958,15 @@ class SearchTreeTest(unittest.TestCase):
             verify=lambda row: None,
             verify_evidence=lambda row: None,
             history_warnings=lambda row: [],
-            released_assignments=lambda ledger, paths: set(),
+            released_from_summaries=lambda summaries: set(),
             check_visible=lambda rows, released: None,
             baseline_config=lambda row: {},
         )
         with (
             mock.patch.object(search_tree, "_loop", return_value=stub),
+            mock.patch.object(
+                search_tree.exposure, "automatic_spaces", return_value=[]
+            ),
             mock.patch.object(
                 search_tree, "build_space", return_value={"inventory": inventory}
             ),
@@ -882,6 +1008,7 @@ class SearchTreeTest(unittest.TestCase):
         )
         annotated = {
             "packet_sha256": "d" * 64,
+            "parent_diagnostics": {"status": "insufficient_evidence"},
             "rows": 2,
             "evaluated_requests": 2,
             "parent_mismatches": 0,
@@ -908,6 +1035,9 @@ class SearchTreeTest(unittest.TestCase):
             ],
         }
         with (
+            mock.patch.object(
+                search_tree.exposure, "automatic_spaces", return_value=[]
+            ),
             mock.patch.object(search_tree, "_loop", return_value=stub),
             mock.patch.object(
                 search_tree, "build_space", return_value={"inventory": inventory}
@@ -929,7 +1059,8 @@ class SearchTreeTest(unittest.TestCase):
         excluded = {
             item["class_id"]: item for item in enriched["root"]["excluded_classes"]
         }
-        self.assertTrue(excluded["priority:fast:100"]["pruned"])
+        self.assertFalse(enriched["evidence"]["exposure"]["sufficient"])
+        self.assertNotIn("priority:fast:100", excluded)
         kept = next(
             item
             for family in enriched["root"]["families"]
@@ -939,6 +1070,46 @@ class SearchTreeTest(unittest.TestCase):
         self.assertEqual(kept["signature"], ["r1", "r2"])
         self.assertEqual(kept["exposure_seconds"], 1.5)
         self.assertEqual(enriched["evidence"]["signal_evidence_sha256"], "d" * 64)
+        self.assertEqual(
+            enriched["evidence"]["parent_diagnostics"], annotated["parent_diagnostics"]
+        )
+
+    def test_insufficient_evidence_is_rejected(self):
+        tree = {
+            "evidence": {
+                "exposure": {
+                    "sufficient": False,
+                    "insufficient_reason": "parent measurement contributes no request scope",
+                }
+            }
+        }
+        with self.assertRaises(ValueError):
+            search_tree.require_sufficient_evidence(tree)
+        search_tree.require_sufficient_evidence(
+            {"evidence": {"exposure": {"sufficient": True}}}
+        )
+        search_tree.require_sufficient_evidence({"evidence": {}})
+
+    def test_sufficiency_requires_parent_scope_and_enough_coverage(self):
+        def check(**overrides):
+            values = {
+                "parent_requests": 5,
+                "parent_rows": 5,
+                "scope_requests": 30,
+                "rows": 30,
+                "mismatches": 0,
+                "evaluated": 30,
+            }
+            values.update(overrides)
+            return search_tree._exposure_sufficiency(**values)
+
+        self.assertFalse(check(parent_requests=0)[0])
+        self.assertFalse(check(parent_rows=0, rows=25, evaluated=25)[0])
+        self.assertTrue(check(parent_rows=4, rows=29, evaluated=29)[0])
+        self.assertFalse(check(rows=6, evaluated=6)[0])
+        self.assertFalse(check(mismatches=2, evaluated=28)[0])
+        self.assertFalse(check(evaluated=3)[0])
+        self.assertTrue(check()[0])
 
     def test_cli_requires_fast(self):
         with self.assertRaises(SystemExit):

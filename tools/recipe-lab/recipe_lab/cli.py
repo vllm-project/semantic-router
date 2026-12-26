@@ -2736,11 +2736,11 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     # A later FAIL for the same candidate, such as its --final frozen_test
     # verdict, withdraws an earlier PASS.
     records: list[dict] = []
-    for r in ledger.filter(tier="live"):
-        if r.get("verdict") == "PASS":
-            records.append(r)
-        elif r.get("verdict") == "FAIL":
-            records = [p for p in records if ref(p) != ref(r)]
+    for candidate in ledger.filter(tier="live"):
+        if candidate.get("verdict") == "PASS":
+            records.append(candidate)
+        elif candidate.get("verdict") == "FAIL":
+            records = [p for p in records if ref(p) != ref(candidate)]
     if not records:
         _fail(
             "no PASS live record that a later FAIL did not withdraw; nothing to draft"
@@ -2752,6 +2752,96 @@ def cmd_record_draft(args: argparse.Namespace) -> int:
     _print_json(
         {"draft": args.output, "candidate": (record.get("candidate") or {}).get("ref")}
     )
+    return 0
+
+
+def cmd_replay_deliveries(args: argparse.Namespace) -> int:
+    """Replay the parent and each discovered policy before allocating trials."""
+    from recipe_lab.actions.window_action import space_mapping  # noqa: PLC0415
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+    from recipe_lab.search import delivery_replay, search_tree  # noqa: PLC0415
+
+    try:
+        paths = [
+            Path(p).resolve()
+            for p in (
+                args.config,
+                args.signal_evidence,
+                args.prefixes,
+                args.replay_bin,
+                *([args.search_options] if args.search_options else []),
+                args.output,
+                args.report,
+            )
+        ]
+        if len(set(paths)) != len(paths):
+            raise ValueError("input, report and evidence paths must be distinct")
+        with delivery_replay.vector_cache.session(args):
+            packet = delivery_replay.replay(
+                args.config,
+                args.signal_evidence,
+                args.prefixes,
+                args.replay_bin,
+                args.public_model,
+                args.strong,
+                args.fast,
+                search=(
+                    space_mapping(Path(args.search_options).read_bytes())
+                    if args.search_options
+                    else None
+                ),
+            )
+        signal_evidence.write(packet, args.output)
+        report = search_tree.delivery_preview(
+            args.config,
+            args.output,
+            public=args.public_model,
+            strong=args.strong,
+            fast=args.fast,
+        )
+        signal_evidence.write(report, args.report)
+    except (
+        RunnerError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        yaml.YAMLError,
+    ) as exc:
+        _fail(str(exc))
+    _print_json(
+        {
+            "output": args.output,
+            "report": args.report,
+            "rows": report["rows"],
+            "candidates": len(report["candidates"]),
+            "behaviors": len(report["behaviors"]),
+            "unchanged": len(report["unchanged"]),
+            "sufficient": report["sufficient"],
+        }
+    )
+    return 0
+
+
+def cmd_compare_continuations(args: argparse.Namespace) -> int:
+    """Read paired development branches without touching the search ledger."""
+    from recipe_lab.core.loop_evidence import digest  # noqa: PLC0415
+    from recipe_lab.eval import continuations  # noqa: PLC0415
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
+
+    try:
+        source, output = Path(args.evidence), Path(args.output)
+        if source.resolve() == output.resolve() or (
+            output.exists() and source.samefile(output)
+        ):
+            raise ValueError("evidence and report must be distinct")
+        raw = source.read_bytes()
+        report = continuations.compare(json.loads(raw))
+        report["evidence_sha256"] = digest(raw)
+        signal_evidence.write(report, output)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        _fail(str(exc))
+    _print_json({"output": args.output, "statuses": report["statuses"]})
     return 0
 
 
@@ -2774,6 +2864,15 @@ def cmd_signal_evidence(args: argparse.Namespace) -> int:
 
         records = fetch_replays(args.management_url)
     packet = signal_evidence.normalize(records)
+    if args.paired_timings:
+        from recipe_lab.evidence import prefix_timings  # noqa: PLC0415
+
+        try:
+            prefix_timings.attach(
+                packet, records, Path(args.paired_timings).read_bytes()
+            )
+        except ValueError as error:
+            _fail(str(error))
     signal_evidence.write(packet, args.output)
     _print_json(
         {
@@ -4509,6 +4608,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft.add_argument("--output", required=True, help="output Markdown draft path")
     p_draft.set_defaults(func=cmd_record_draft)
 
+    replay = sub.add_parser(
+        "replay-deliveries",
+        help="replay bound recipe candidates on complete development sessions",
+    )
+    replay.add_argument("--config", required=True, help="exact development parent YAML")
+    replay.add_argument("--public-model", required=True)
+    replay.add_argument("--strong", required=True)
+    replay.add_argument("--fast", required=True)
+    replay.add_argument("--search-options", help="optional bounded search YAML")
+    replay.add_argument(
+        "--prefixes", required=True, help="ordered local development requests JSONL"
+    )
+    replay.add_argument(
+        "--signal-evidence", required=True, help="normalized parent signal evidence"
+    )
+    from recipe_lab.search import vector_cache  # noqa: PLC0415
+
+    vector_cache.options(replay)
+    replay.add_argument("--replay-bin", required=True, help="local router executable")
+    replay.add_argument(
+        "--output", required=True, help="augmented development evidence packet"
+    )
+    replay.add_argument(
+        "--report", required=True, help="diagnostics and exploration preview"
+    )
+    replay.set_defaults(func=cmd_replay_deliveries)
+
+    paired = sub.add_parser(
+        "compare-continuations",
+        help="compare matched development continuations at verified endpoints",
+    )
+    paired.add_argument("--evidence", required=True, help="paired development JSON")
+    paired.add_argument("--output", required=True, help="diagnostic report JSON")
+    paired.set_defaults(func=cmd_compare_continuations)
+
     p_sig = sub.add_parser(
         "signal-evidence",
         help="normalize router replay records into per-request routing evidence",
@@ -4522,6 +4656,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="router management base URL to fetch replay records from",
     )
     p_sig.add_argument("--output", required=True, help="output packet JSON path")
+    p_sig.add_argument(
+        "--paired-timings",
+        help="optional same-input development probes (recipe-lab-paired-prefix-timings-v1)",
+    )
     p_sig.set_defaults(func=cmd_signal_evidence)
 
     p_bundle = sub.add_parser(

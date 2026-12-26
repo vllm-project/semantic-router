@@ -88,6 +88,11 @@ def read_point(ledger, card_path, count):
         "cutoff outside the recorded development history",
     )
     prefix = dict(state, attempts=state["attempts"][:count])
+    if "launches" in state:
+        visible = {r["assignment_id"] for r in prefix["attempts"]}
+        prefix["launches"] = {
+            k: v for k, v in state["launches"].items() if k in visible
+        }
     past = replay_attempts(ledger, card, report, parent, prefix)
     check(
         decision(card, report, past)["status"] == "run",
@@ -100,17 +105,9 @@ def read_point(ledger, card_path, count):
         for attempt in past
         if attempt["valid"] and attempt["evidence"].get("measurement") in order
     ]
-    # The checkpoint sits after the last visible attempt and before the first
-    # attempt that is still hidden. Pin the comparison records created up to it.
+    # Pin the cutoff to the last visible record at export. Later comparisons or
+    # attempts cannot move it, so the same checkpoint keeps the same packet.
     cutoff = max((order[item] for item in measurements), default=-1)
-    hidden = [
-        attempt["evidence"].get("measurement")
-        for attempt in state["attempts"][count:]
-        if attempt.get("valid")
-        and attempt.get("evidence", {}).get("measurement") in order
-    ]
-    if hidden:
-        cutoff = min(order[item] for item in hidden) - 1
     available = {
         row["record_id"]
         for index, row in enumerate(rows)

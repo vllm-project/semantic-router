@@ -39,3 +39,47 @@ families:
     ordered: false
     direction: target_lane
     check: target_binding
+  - name: branch
+    ordered: false
+    direction: "fixed:toward_fast"
+    check: target_binding
+  - name: generation_limit
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
+  - name: recipe_binding
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none
+  - name: reasoning_effort
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none
+  - name: rule_probability
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
+  - name: signal_probability
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
+  - name: context_limit
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
+  - name: fresh_score
+    ordered: true
+    direction: "fixed:ambiguous"
+    check: none
+  - name: fresh_gate
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none
+  - name: rule_logic
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none
+  - name: joint
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none

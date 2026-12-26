@@ -9,15 +9,28 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from urllib.parse import quote
 
-from recipe_lab.actions import semantic_space
+import yaml
+
+from recipe_lab.actions import edit_spaces as space_inputs
+from recipe_lab.actions import generation, projection_action, semantic_space
 from recipe_lab.actions.window_action import space_mapping, window_bounds
+from recipe_lab.core import workset
 from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.evidence import decision_summary
 from recipe_lab.planning.planning_space import build_space, native_edits
-from recipe_lab.search import control_map, exposure, legacy_comparisons
+from recipe_lab.search import (
+    baselines,
+    control_map,
+    coverage,
+    delivery_search,
+    exposure,
+    interactions,
+    legacy_comparisons,
+    parameter_space,
+)
 from recipe_lab.search.allocator import MECHANISMS
+from recipe_lab.search.interventions import Interventions
 
 SCHEMA = "recipe-lab-search-tree-v1"
 FAMILIES = control_map.FAMILIES
@@ -41,6 +54,12 @@ def local_studies(tree):
         for item in family["classes"]
         for study in item["trials"]
     ]
+    # Replay can prune a class with only deferred or invalid (unscored) trials.
+    rows.extend(
+        study
+        for item in tree["root"].get("excluded_classes", [])
+        for study in item.get("trials", [])
+    )
     rows.extend(
         study
         for study in tree["root"].get("unmatched_studies") or []
@@ -80,54 +99,14 @@ def _semantic_direction(site, after, strong, fast):
     return "ambiguous"
 
 
-def _window_targets(inventory):
-    return (
-        inventory["families"]["trigger"]["tool_result_window_upper"].get("targets")
-        or []
-    )
-
-
-def _window_class(target, lower, upper, targets):
-    """Name a window class; qualify it only when the lower bound is shared."""
-    bound = "open" if upper is None else _number(upper)
-    prefix = f"window:{_number(lower)}"
-    shared = sum(1 for item in targets if item.get("current_lower") == lower) > 1
-    fields = (
-        target.get("decision"),
-        target.get("lower_signal"),
-        target.get("upper_signal"),
-    )
-    if shared and all(isinstance(field, str) and field for field in fields):
-        prefix = (
-            "window:"
-            + ":".join(quote(field, safe="") for field in fields)
-            + f":{_number(lower)}"
-        )
-    return f"{prefix}:{bound}"
-
-
 def _window_bounds(inventory, class_id):
-    parts = class_id.split(":")
-    targets = _window_targets(inventory)
-    if len(parts) == 3 and parts[0] == "window":  # noqa: PLR2004
-        lower = parts[1]
-        sites = [item for item in targets if _number(item["current_lower"]) == lower]
-    elif len(parts) == 6 and parts[0] == "window":  # noqa: PLR2004
-        lower = parts[4]
-        sites = [
-            item
-            for item in targets
-            if item.get("decision") == parts[1]
-            and item.get("lower_signal") == parts[2]
-            and item.get("upper_signal") == parts[3]
-            and _number(item["current_lower"]) == lower
-        ]
-    else:
-        return None
+    sites = parameter_space.matching_windows(
+        class_id, parameter_space.window_sites(inventory)
+    )
     if len(sites) != 1:
         return None
-    after = None if parts[-1] == "open" else float(parts[-1])
-    return sites[0].get("current_upper"), after
+    upper = class_id.rsplit(":", 1)[-1]
+    return sites[0].get("current_upper"), None if upper == "open" else float(upper)
 
 
 def _class_direction(family, class_id, inventory, control, strong, fast):
@@ -176,7 +155,7 @@ def _representative(family, class_id, action):
         if upper is not None:
             return upper
         parts = class_id.split(":")
-        if len(parts) in (3, 6) and parts[0] == "window":
+        if parts[0] == "window":
             return None if parts[-1] == "open" else int(parts[-1])
         return None
     if family == "priority":
@@ -194,7 +173,7 @@ def _representative(family, class_id, action):
     return (action.get("predicate") or {}).get("after")
 
 
-def _space_target(path, card, action, doc=None, inventory=None):
+def _space_target(path, card, action, doc=None, boundaries=(), windows=()):
     """Recover a native-edit class from the card's pinned edit space."""
     candidate = (action or {}).get("candidate")
     name = card.get("space")
@@ -218,20 +197,31 @@ def _space_target(path, card, action, doc=None, inventory=None):
         if kind == "projection_boundary":
             return (
                 "projection",
-                f"projection:{space['mapping']}:{_number(float(value))}",
+                projection_action.class_id(space, value, boundaries),
             )
         if kind == "first_tool_model":
             return "binding", f"first_tool:{space['decision']}:{value}"
         if kind == "semantic_cutoff":
             return (
                 "semantic",
-                f"semantic:{space['signal']}:direct_predicate:"
-                f"{_number(float(value))}",
+                f"semantic:{space['signal']}:direct_predicate:{_number(float(value))}",
             )
         if kind == "toggle_conversation_condition":
             return (
                 "condition",
                 f"condition:{space['decision']}:{space['condition']['signal']}:negated",
+            )
+        if kind == "remove_rule_branch":
+            return (
+                "branch",
+                _branch_class(
+                    {
+                        "decision": space["decision"],
+                        "type": space["branch"]["type"],
+                        "name": space["branch"]["name"],
+                        "label": space["branch"].get("label"),
+                    }
+                ),
             )
         if kind == "tool_result_window_upper":
             lower = action.get("lower")
@@ -239,22 +229,8 @@ def _space_target(path, card, action, doc=None, inventory=None):
                 if doc is None:
                     return None, None
                 lower, _ = window_bounds(doc, space)
-            upper = int(value)
-            if inventory is None:
-                return "trigger", f"window:{_number(lower)}:{_number(upper)}"
-            targets = _window_targets(inventory)
-            return (
-                "trigger",
-                _window_class(
-                    {
-                        "decision": space.get("decision"),
-                        "lower_signal": space.get("lower_signal"),
-                        "upper_signal": space.get("upper_signal"),
-                    },
-                    lower,
-                    upper,
-                    targets,
-                ),
+            return "trigger", parameter_space.window_class(
+                space, lower, int(value), windows
             )
     except (KeyError, TypeError, ValueError):
         return None, None
@@ -308,7 +284,8 @@ def _class(payload):
         "direction": payload["direction"],
         "editable": payload["editable"],
         "source": payload["source"],
-        "parent": bool(payload.get("parent")),
+        "parent": bool(payload.get("parent", False)),
+        "config_sha256": payload.get("config_sha256"),
         "aliases": [payload["class_id"]],
         "merged_from": [],
         "untried": False,
@@ -336,29 +313,83 @@ def _representative_key(node):
     return (1, 0.0, node["class_id"])
 
 
-def _merge_classes(classes, by_id, families):
-    """Collapse same-signature classes inside one family.
+def _priority_order(node, ranks):
+    """A single rank edit preserves every rule and delivery setting."""
+    if node["family"] != "priority" or not ranks or len(ranks) < 2:  # noqa: PLR2004
+        return None
+    decision, _, value = node["class_id"].removeprefix("priority:").rpartition(":")
+    if decision not in ranks or not value.isdigit():
+        return None
+    changed = {**ranks, decision: int(value)}
+    if len(set(changed.values())) != len(changed):
+        return None
+    return tuple(sorted(changed, key=changed.get, reverse=True))
 
-    A signature is the set of requests the edit re-routes. Two values with the
-    same signature are one behavior class; keeping them apart dilutes N/Q and
-    duplicates Pareto points. Merging only happens when a packet observed the
-    signature, because without it two values cannot be proven equivalent.
+
+def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
+    """Merge identical priority orders even with partial or absent replay.
+
+    Other families need complete evidence with matching destinations. Preserve
+    separate studies under the canonical class so repeats still count.
     """
     grouped = {}
     for node in list(classes):
-        if node.get("unknown_routes") or node.get("unknown_conditions"):
-            # A recorded request could still tell these classes apart once the
-            # missing evidence arrives, so never collapse them now.
+        for study in node.get("trials") or []:
+            study.setdefault("class_id", node["class_id"])
+        order = _priority_order(node, ranks)
+        if order:
+            if order == tuple(sorted(ranks, key=ranks.get, reverse=True)):
+                node["parent"] = True
+            # Lowering a strong lane can send requests to the fast lane.
+            # The edited lane alone does not determine the direction.
+            counts = node.get("directions") or {}
+            observed = [
+                key for key in ("toward_fast", "toward_strong") if counts.get(key)
+            ]
+            node["direction"] = (
+                observed[0] if replay and len(observed) == 1 else "ambiguous"
+            )
+            grouped.setdefault(("priority_order", order), []).append(node)
             continue
         signature = node.get("signature")
-        if not isinstance(signature, list) or not signature:
+        if (
+            not replay
+            or node.get("partial")
+            or node.get("unknown_routes")
+            or node.get("unknown_conditions")
+            or not signature
+        ):
             continue
-        grouped.setdefault((node["family"], tuple(signature)), []).append(node)
+        family = node["family"]
+        # Two different boundaries can move the same rows into different lanes.
+        group = node["class_id"].rsplit(":", 1)[0] if family == "projection" else family
+        if (
+            node.get("route_digest")
+            and node.get("delivery")
+            and family != generation.ACTION
+        ):
+            # A complete vector includes destinations, unlike the set of changed IDs.
+            group = (
+                "native_delivery"
+                if node.get("source") == "native_delivery"
+                else "static_delivery"
+            )
+        behavior = node.get("route_digest") or tuple(signature)
+        grouped.setdefault((group, behavior), []).append(node)
     for nodes in grouped.values():
         if len(nodes) == 1:
             continue
+        observed = [node for node in nodes if node.get("signature") is not None]
+        available = observed or nodes
+        declared = [node for node in available if node.get("declared")]
+        if nodes[0].get("source") == "native_delivery":
+            # Keep ordered coordinates addressable and prefer a single edit
+            # over a redundant joint one. All other proposals remain aliases.
+            declared = [n for n in available if n["ordered"]] or [
+                n for n in available if n["family"] != "joint"
+            ]
         canonical = min(
-            nodes,
+            declared or available,
             key=(
                 _representative_key
                 if nodes[0].get("ordered")
@@ -366,17 +397,17 @@ def _merge_classes(classes, by_id, families):
             ),
         )
         aliases = sorted(node["class_id"] for node in nodes)
+        canonical["coordinates"] = sorted(
+            (parameter_space.coordinate(node) for node in nodes),
+            key=lambda coord: coord["class_id"],
+        )
         canonical["aliases"] = aliases
         canonical["merged_from"] = sorted(
             node["class_id"] for node in nodes if node is not canonical
         )
-        canonical["changed_requests"] = len(nodes[0]["signature"])
-        canonical["exposure_seconds"] = max(
-            node.get("exposure_seconds") or 0 for node in nodes
+        canonical["equivalence"] = (
+            "priority_order" if _priority_order(canonical, ranks) else "replayed_routes"
         )
-        canonical["magnitude"] = canonical["exposure_seconds"]
-        if any("partial" in node for node in nodes):
-            canonical["partial"] = any(node["partial"] for node in nodes)
         canonical["editable"] = any(node["editable"] for node in nodes)
         canonical["trials"] = sorted(
             (study for node in nodes for study in node["trials"]),
@@ -386,11 +417,8 @@ def _merge_classes(classes, by_id, families):
         directions = [
             node.get("directions") for node in nodes if node.get("directions")
         ]
-        canonical["directions"] = (
-            directions[0]
-            if directions and all(item == directions[0] for item in directions)
-            else {"toward_fast": 0, "toward_strong": 0, "other": 0}
-        )
+        if directions:
+            canonical["directions"] = directions[0]
         mechanisms = {}
         for node in nodes:
             for name, count in (node.get("mechanisms") or {}).items():
@@ -409,24 +437,41 @@ def _merge_classes(classes, by_id, families):
 
 
 def _edit_space_classes(
-    doc, spaces, parent, strong, fast, controls, inventory, by_id, classes, families
+    doc,
+    spaces,
+    parent,
+    strong,
+    fast,
+    controls,
+    inventory,
+    by_id,
+    classes,
+    families,
+    *,
+    automatic=(),
 ):
     """Add the untried classes a pinned window edit space declares."""
     trigger = next(family for family in families if family["family"] == "trigger")
     condition_family = next(
         family for family in families if family["family"] == "condition"
     )
+    branch_family = next(family for family in families if family["family"] == "branch")
     trigger_control = next(
         row for row in controls["families"] if row["name"] == "trigger"
     )
     condition_control = next(
         row for row in controls["families"] if row["name"] == "condition"
     )
-    for raw_space in spaces:
+    branch_control = next(
+        row for row in controls["families"] if row["name"] == "branch"
+    )
+    proposals = {}
+    explicit = set()
+    for raw_space in dict.fromkeys([*spaces, *automatic]):
         payload = (
             raw_space if isinstance(raw_space, bytes) else Path(raw_space).read_bytes()
         )
-        for candidate, _ in native_edits(
+        for candidate, changed in native_edits(
             doc,
             payload,
             base_sha=parent["config_sha256"],
@@ -435,11 +480,35 @@ def _edit_space_classes(
             fast=fast,
         ):
             edit = candidate.get("edit") or {}
-            if edit.get("action") == "tool_result_window_upper":
-                lower, upper = edit.get("lower"), edit.get("after_upper")
-                class_id = _window_class(edit, lower, upper, _window_targets(inventory))
-                if class_id in by_id:
-                    continue
+            config_sha256 = digest(
+                yaml.safe_dump(changed, sort_keys=False, allow_unicode=True).encode()
+            )
+            family = parameter_space.ACTION_FAMILY[edit["action"]]
+            class_id = parameter_space.edit_class(
+                family,
+                edit,
+                inventory["projection_boundaries"],
+                parameter_space.window_sites(inventory),
+            )
+            if raw_space in spaces:
+                explicit.add(class_id)
+            if class_id in proposals:
+                check(
+                    proposals[class_id][0] == config_sha256,
+                    "ambiguous native class on this parent",
+                )
+                continue
+            proposals[class_id] = (
+                config_sha256,
+                {"space": space_mapping(payload), "value": candidate["value"]},
+            )
+            if class_id in by_id:
+                by_id[class_id]["config_sha256"] = config_sha256
+                if family == "priority" and raw_space in spaces:
+                    by_id[class_id]["declared"] = True
+                continue
+            if family == "trigger":
+                upper = edit["after_upper"]
                 node = _class(
                     {
                         "class_id": class_id,
@@ -455,15 +524,40 @@ def _edit_space_classes(
                         ),
                         "editable": True,
                         "source": "declared_edit_space",
+                        "config_sha256": config_sha256,
                     }
                 )
                 classes.append(node)
                 by_id[class_id] = node
                 trigger["classes"].append(class_id)
+            elif family == generation.ACTION:
+                group = next((f for f in families if f["family"] == family), None)
+                if group is None:
+                    group = {
+                        "family": family,
+                        "classes": [],
+                        "editable": True,
+                        "ordered": control_map.row(controls, family)["ordered"],
+                        "reason": None,
+                    }
+                    families.append(group)
+                node = _class(
+                    {
+                        "class_id": class_id,
+                        "family": family,
+                        "ordered": group["ordered"]
+                        and edit["after"] != generation.INHERIT,
+                        "representative": edit["after"],
+                        "editable": True,
+                        "direction": "ambiguous",
+                        "source": "declared_edit_space",
+                        "config_sha256": config_sha256,
+                    }
+                )
+                classes.append(node)
+                by_id[class_id] = node
+                group["classes"].append(class_id)
             elif edit.get("action") == "toggle_conversation_condition":
-                class_id = f"condition:{edit['decision']}:{edit['signal']}:negated"
-                if class_id in by_id:
-                    continue
                 node = _class(
                     {
                         "class_id": class_id,
@@ -478,11 +572,43 @@ def _edit_space_classes(
                         ),
                         "editable": True,
                         "source": "declared_edit_space",
+                        "config_sha256": config_sha256,
                     }
                 )
                 classes.append(node)
                 by_id[class_id] = node
                 condition_family["classes"].append(class_id)
+            elif edit.get("action") == "remove_rule_branch":
+                node = _class(
+                    {
+                        "class_id": class_id,
+                        "family": "branch",
+                        "representative": None,
+                        "ordered": branch_control["ordered"],
+                        "direction": _direction(branch_control, [], strong, fast),
+                        "editable": True,
+                        "source": "declared_edit_space",
+                        "config_sha256": config_sha256,
+                    }
+                )
+                classes.append(node)
+                by_id[class_id] = node
+                branch_family["classes"].append(class_id)
+                branch_family["editable"] = True
+    for class_id, (_, proposal) in proposals.items():
+        if class_id in by_id:
+            by_id[class_id]["proposal"] = proposal
+            if (
+                by_id[class_id]["source"] == "declared_edit_space"
+                and class_id not in explicit
+            ):
+                by_id[class_id]["source"] = "discovered_edit_space"
+    # Generation changes need measured usage. Do not combine them with route edits.
+    return {
+        key: item
+        for key, item in proposals.items()
+        if item[1]["space"]["action"] != generation.ACTION
+    }
 
 
 def _inventory_classes(inventory, strong, fast, controls):
@@ -536,13 +662,14 @@ def _inventory_classes(inventory, strong, fast, controls):
             )
         )
     window = inventory["families"]["trigger"]["tool_result_window_upper"]
-    window_targets = window.get("targets") or []
-    for item in window_targets:
+    for item in window.get("targets") or []:
         lower, upper = item["current_lower"], item["current_upper"]
         trigger.append(
             make(
                 "trigger",
-                class_id=_window_class(item, lower, upper, window_targets),
+                class_id=parameter_space.window_class(
+                    item, lower, upper, window["targets"]
+                ),
                 representative=upper,
                 direction="ambiguous",
                 editable=item["editable"],
@@ -604,19 +731,29 @@ def _inventory_classes(inventory, strong, fast, controls):
             )
     add("choice", choice)
 
+    consumers = {
+        ref["name"]
+        for lane in inventory.get("decisions") or []
+        for ref in lane.get("dependencies") or []
+        if ref["type"] == "projection"
+    }
     projection = []
     for item in inventory["projection_boundaries"]:
         for value in item.get("classes") or []:
-            projection.append(
-                make(
-                    "projection",
-                    class_id=f"projection:{item['mapping']}:{_number(value)}",
-                    representative=value,
-                    direction=_direction(controls["projection"], [], strong, fast),
-                    editable=item["editable"],
-                    source=item["mapping"],
-                )
+            node = make(
+                "projection",
+                class_id=projection_action.class_id(
+                    item, value, inventory["projection_boundaries"]
+                ),
+                representative=value,
+                direction=_direction(controls["projection"], [], strong, fast),
+                editable=item["editable"],
+                source=item["mapping"],
             )
+            node["consumed"] = bool(
+                consumers & {item["upper_band"], item["lower_band"]}
+            )
+            projection.append(node)
     add("projection", projection)
 
     semantic = []
@@ -639,7 +776,11 @@ def _inventory_classes(inventory, strong, fast, controls):
         entry = make(
             "semantic",
             class_id=f"semantic:{item['signal']}:{item['shape']}",
-            representative=item["before"],
+            # An ordered-fallback target needs prefix evidence to propose its
+            # new cutoff. Its current value is not an executable neighbor.
+            representative=(
+                None if item["shape"] == "ordered_fallback" else item["before"]
+            ),
             direction=_semantic_direction(item, item["before"], strong, fast),
             editable=bool(item.get("editable")),
             source=source,
@@ -651,9 +792,14 @@ def _inventory_classes(inventory, strong, fast, controls):
             excluded.append(entry)
     add("semantic", semantic)
     add("condition", [])
+    add("branch", [])
+    if "joint" in controls:
+        add("joint", [])
 
     family_list = []
     for name in FAMILIES:
+        if name not in families:
+            continue
         family = families[name]
         if not family["classes"]:
             if name == "semantic" and any(
@@ -672,71 +818,82 @@ def _study_predicate(action):
     predicate = action.get("predicate") if isinstance(action, dict) else None
     if isinstance(predicate, dict):
         return predicate
+    if isinstance(action, dict) and action.get("action") == "remove_rule_branch":
+        return {
+            "feature": "rule_branch",
+            "decision": action["decision"],
+            "type": action["type"],
+            "name": action["name"],
+            "label": action.get("label"),
+        }
     if isinstance(action, dict) and {"lower", "after_upper"} <= set(action):
-        result = {
+        return {
             "feature": "tool_results",
-            "lower": action["lower"],
+            **action,
             "upper": action["after_upper"],
         }
-        if isinstance(action.get("decision"), str):
-            result["decision"] = action["decision"]
-        if isinstance(action.get("upper_signal"), str):
-            result["signal"] = action["upper_signal"]
-        return result
     return {}
 
 
-def _locate(predicate, inventory=None):
+def _locate(predicate, windows=()):
     feature = predicate.get("feature")
     if feature == "tool_results":
         lower, upper = predicate.get("lower"), predicate.get("upper")
-        if inventory is None:
-            return (
-                "trigger",
-                f"window:{_number(lower)}:"
-                + ("open" if upper is None else _number(upper)),
-            )
-        targets = _window_targets(inventory)
-        sites = [item for item in targets if item.get("current_lower") == lower]
-        if len(sites) == 1:
-            return "trigger", _window_class(sites[0], lower, upper, targets)
-        site = next(
-            (
-                item
-                for item in sites
-                if item.get("decision") == predicate.get("decision")
-                and item.get("upper_signal") == predicate.get("signal")
-            ),
-            None,
-        )
-        if site is not None:
-            return "trigger", _window_class(site, lower, upper, targets)
-        # Without a unique site the legacy bound still names the edit.
         return (
             "trigger",
-            f"window:{_number(lower)}:" + ("open" if upper is None else _number(upper)),
+            parameter_space.window_class(predicate, lower, upper, windows),
         )
     if feature == "conversation_condition":
         return (
             "condition",
             f"condition:{predicate.get('decision')}:{predicate.get('signal')}:negated",
         )
+    if feature == "rule_branch":
+        return "branch", _branch_class(predicate)
     if feature == "semantic_depth":
         shape = "ordered_fallback" if "bindings" in predicate else "direct_predicate"
         class_id = f"semantic:{predicate.get('signal')}:{shape}"
-        if shape == "direct_predicate" and is_number(predicate.get("after")):
+        if is_number(predicate.get("after")):
             class_id += f":{_number(predicate['after'])}"
         return "semantic", class_id
     return None, None
 
 
+def _study_location(path, card, action, doc, inventory):
+    """Prefer the actual native edit or pinned declaration to the probe's scope."""
+    windows = parameter_space.window_sites(inventory)
+    boundaries = inventory["projection_boundaries"]
+    family = parameter_space.ACTION_FAMILY.get(action.get("action"))
+    if family:
+        try:
+            return family, parameter_space.edit_class(
+                family, action, boundaries, windows
+            )
+        except KeyError:
+            # Old signatures can name the action without its target or value.
+            pass
+    pinned = _space_target(path, card, action, doc, boundaries, windows)
+    if pinned[0] is not None:
+        return pinned
+    return _locate(_study_predicate(action), windows)
+
+
 def _reward(summary, parent):
+    if summary.get("within_noise"):
+        return None
+    if "objective_reward" in summary:
+        return summary["objective_reward"]
     status = summary["decision"]
     if status == "revise":
         return 0.0
     if status == "drop":
         return -1.0
     if status != "advance":
+        return None
+    acceptance = summary.get("baseline_acceptance")
+    if acceptance == "not_met":
+        return 0.0
+    if acceptance == "insufficient_evidence":
         return None
     gains, saved = 0, 0.0
     for stats in (summary.get("by_task") or {}).values():
@@ -765,22 +922,7 @@ def _reward(summary, parent):
 
 
 def _explanation(summary):
-    status, reason = summary["decision"], summary.get("reason") or ""
-    if status == "drop":
-        if "guard" in reason:
-            return "guard_regression"
-        if "target" in reason:
-            return "target_regression"
-    if status == "defer":
-        for prefix, name in (
-            ("no observed target predicate change", "no_observed_change"),
-            ("episode budget exhausted", "budget_exhausted"),
-            ("fresh guard baseline", "guard_not_reproduced"),
-            ("opposite paired quality outcomes", "unstable_pairs"),
-        ):
-            if reason.startswith(prefix):
-                return name
-    return "other" if status in ("drop", "defer") else None
+    return decision_summary.explanation_class(summary)
 
 
 def _seconds_saved(summary):
@@ -815,16 +957,45 @@ def _reopen_if(card, summary):
 
 def _study(summary, card):
     status = summary["decision"]
-    counted = status in ("advance", "revise", "drop")
+    counted = status in ("advance", "revise", "drop") and not summary.get(
+        "within_noise"
+    )
     cost = summary.get("cost") or {}
     guard = (summary.get("by_task") or {}).get(summary.get("guard_task") or "", {})
     attempts = guard.get("attempts") or []
-    baseline = next((item for item in attempts if item.get("role") == "baseline"), {})
-    candidate = next((item for item in attempts if item.get("role") == "candidate"), {})
-    guard_regressed = bool(baseline.get("strict")) and not bool(candidate.get("strict"))
+    paired = guard.get("paired") or {}
+    if "paired_regressions" in paired:
+        guard_regressed = paired["paired_regressions"] > 0
+    else:
+        valid = {
+            (a.get("repeat", 1), a["role"]): a.get("strict")
+            for a in attempts
+            if a.get("valid", True)
+        }
+        guard_regressed = any(
+            passed and role == "baseline" and valid.get((rep, "candidate")) is False
+            for (rep, role), passed in valid.items()
+        )
     mechanism = card.get("mechanism")
     return {
         "study": summary["study"],
+        "parent": summary["parent"],
+        **(
+            {
+                "search_study": summary["search_study"],
+                "baseline_feedback": summary["baseline_feedback"],
+                **(
+                    {"baseline_acceptance": summary["baseline_acceptance"]}
+                    if "baseline_acceptance" in summary
+                    else {}
+                ),
+            }
+            if "baseline_feedback" in summary
+            else {}
+        ),
+        "execution_mode": (summary.get("allocator_receipt") or {}).get(
+            "effective_mode", summary.get("mode")
+        ),
         "card_sha256": summary["card_sha256"],
         "decision": status,
         "complete": bool(summary["complete"]),
@@ -833,7 +1004,12 @@ def _study(summary, card):
         "reward": None,
         "guard_task": summary["guard_task"],
         "target_task": summary["target_task"],
-        "guard_regressed": guard_regressed,
+        "guard_regressed": guard_regressed and "objective_reward" not in summary,
+        **(
+            {"measurement_cases": list(summary["task_controls_sha256"])}
+            if len(summary.get("task_controls_sha256", {})) > 2  # noqa: PLR2004
+            else {}
+        ),
         "mechanism": mechanism if mechanism in MECHANISMS else None,
         "candidate_sha256": summary["candidate_sha256"],
         "reflection": {
@@ -876,6 +1052,68 @@ def _aggregate(node):
         if name:
             mechanisms[name] = mechanisms.get(name, 0) + 1
     node["mechanisms"] = dict(sorted(mechanisms.items()))
+
+
+def _correctness_headroom(parent, studies):
+    """Whether a quality gain is still possible on this parent's cases.
+
+    When every measured case passes, another route cannot improve the strict
+    pass count on these cases. Its latency still needs to be measured.
+    """
+    flags = [case.get("correct") for case in (parent.get("cases") or {}).values()]
+    known = bool(flags) and all(isinstance(flag, bool) for flag in flags)
+    passes = sum(1 for flag in flags if flag is True)
+    regressions = sum(
+        1 for study in studies if study.get("counted") and study.get("guard_regressed")
+    )
+    return {
+        "parent_cases": len(flags),
+        "parent_strict_passes": passes,
+        "guard_regressions": regressions,
+        "no_correctness_headroom": known and passes == len(flags) and regressions == 0,
+    }
+
+
+def _exposure_sufficiency(
+    *, parent_requests, parent_rows, scope_requests, rows, mismatches, evaluated
+):
+    """Whether one packet can prove a class inert on this parent.
+
+    The parent measurement must contribute its own request scope, the packet
+    must cover that scope, the recorded routing must agree with the parent, and
+    enough requests must survive to make a zero count meaningful.
+    """
+    if parent_requests <= 0:
+        return False, "parent measurement contributes no request scope"
+    if parent_rows / parent_requests < exposure.MIN_SCOPE_COVERAGE:
+        return False, (
+            f"signal evidence covers {parent_rows} of {parent_requests} parent requests"
+        )
+    if mismatches > 0:
+        return (
+            False,
+            f"{mismatches} of {rows} scoped requests disagree with the parent routing",
+        )
+    coverage = rows / scope_requests if scope_requests else 0.0
+    if coverage < exposure.MIN_SCOPE_COVERAGE:
+        return (
+            False,
+            f"signal evidence covers {rows} of {scope_requests} scoped requests "
+            f"({coverage:.0%})",
+        )
+    if evaluated < exposure.MIN_EVALUATED_REQUESTS:
+        return False, f"only {evaluated} scoped requests were evaluated"
+    return True, None
+
+
+def require_sufficient_evidence(tree):
+    """Raise when a tree's packet cannot support an allocation decision."""
+    summary = (tree.get("evidence") or {}).get("exposure") or {}
+    if summary.get("sufficient") is False:
+        raise ValueError(
+            "signal evidence is insufficient: "
+            + (summary.get("insufficient_reason") or "coverage is unknown")
+        )
 
 
 def _prune_zero_behavior(classes, excluded, by_id, *, evaluated, mismatches, rows=None):
@@ -950,40 +1188,41 @@ def _ancestry(ledger, parent, fast):
     return list(reversed(chain))
 
 
-def _exposure_class(entry, inventory=None):
+def _branch_class(payload):
+    key = f"{payload['type']}:{payload['name']}"
+    if payload.get("label") is not None:
+        key += f":{payload['label']}"
+    return f"branch:{payload['decision']}:{key}"
+
+
+def _exposure_class(entry, boundaries=(), windows=()):
     name = entry["family"]
+    if name == generation.ACTION:
+        return parameter_space.edit_class(
+            name, {**entry, "action": name, "after": entry["class"]}
+        )
     if name == "decision_priority":
         return f"priority:{entry['decision']}:{_number(entry['class'])}"
     if name == "choice_label":
         return f"choice:{entry['decision']}:{entry['signal']}:{entry['class']}"
     if name == "projection_boundary":
-        return f"projection:{entry['mapping']}:{_number(entry['class'])}"
+        return projection_action.class_id(entry, entry["class"], boundaries)
     if name == "semantic_cutoff":
-        return (
-            f"semantic:{entry['signal']}:direct_predicate:" f"{_number(entry['class'])}"
-        )
+        return f"semantic:{entry['signal']}:direct_predicate:{_number(entry['class'])}"
     if name == "tool_result_window_upper":
-        targets = _window_targets(inventory or {})
-        site = next(
-            (
-                item
-                for item in targets
-                if item.get("decision") == entry.get("decision")
-                and item.get("upper_signal") == entry.get("signal")
-                and item.get("current_lower") == entry["lower"]
-            ),
-            None,
+        return parameter_space.window_class(
+            entry, entry["lower"], entry["class"], windows
         )
-        if site is not None:
-            return _window_class(site, entry["lower"], entry["class"], targets)
-        return f"window:{_number(entry['lower'])}:{_number(entry['class'])}"
     if name == "conversation_condition":
         return f"condition:{entry['decision']}:{entry['signal']}:negated"
+    if name == "rule_branch":
+        return _branch_class(entry)
     return f"first_tool:{entry['decision']}:{entry['class']}"
 
 
 def _attach_legacy(
     legacy,
+    studies,
     parent_id,
     ancestry_by_id,
     by_id,
@@ -995,11 +1234,7 @@ def _attach_legacy(
     fast,
     unmatched,
 ):
-    """Attach read-only legacy studies to the tree's classes.
-
-    Each study keeps the ledger order recorded by the comparison row, so old
-    results cannot look newer than scheduled studies completed later.
-    """
+    """Attach read-only legacy studies to the tree's classes."""
     for study in legacy:
         family, class_id = study["family"], study["class_id"]
         if study["parent"] in ancestry_by_id:
@@ -1033,8 +1268,73 @@ def _attach_legacy(
                 "classes"
             ].append(class_id)
         node["trials"].append(study)
+        studies.append(study)
 
 
+def delivery_preview(config, packet, *, public, strong, fast):
+    """Preview the allocator without inventing a measurement or a decision receipt."""
+    from recipe_lab.search import allocator  # noqa: PLC0415
+
+    data = Path(config).read_bytes()
+    doc = yaml.safe_load(data)
+    result, classes, families = delivery_search.project(
+        doc,
+        packet,
+        public=public,
+        strong=strong,
+        fast=fast,
+        base=digest(data),
+        controls=control_map.load()[0],
+        make_class=_class,
+    )
+    by_id = {node["class_id"]: node for node in classes}
+    report = {
+        "scope": "development_prefixes_only",
+        "rows": result["rows"],
+        "parent": result["parent_diagnostics"]["native_delivery"],
+        "inventory": result["parent_diagnostics"]["inventory"],
+        "candidates": [
+            {
+                "class_id": node["class_id"],
+                "proposal": node["proposal"],
+                "config_sha256": node["config_sha256"],
+                "changed_requests": node["changed_requests"],
+                "directions": node["directions"],
+                "route_digest": node["route_digest"],
+                **node["window_summary"],
+            }
+            for node in classes
+        ],
+    }
+    enough = result["rows"] >= exposure.MIN_EVALUATED_REQUESTS
+    excluded = []
+    if enough:
+        _merge_classes(classes, by_id, families)
+        _prune_zero_behavior(
+            classes, excluded, by_id, evaluated=result["rows"], mismatches=0
+        )
+    for family in families:
+        family["classes"] = [by_id[key] for key in family["classes"] if key in by_id]
+    tree = {
+        "root": {"record_id": "offline-preview", "families": families},
+        "evidence": {
+            "exposure": {**result, "sufficient": enough},
+            "signal_evidence_sha256": result["packet_sha256"],
+        },
+    }
+    selection = allocator.select(tree, {}, {"mode": "EXPLORE"})
+    return {
+        **report,
+        "sufficient": enough,
+        "unchanged": [node["class_id"] for node in excluded],
+        "behaviors": (
+            {node["class_id"]: node["aliases"] for node in classes} if enough else {}
+        ),
+        "exploration_preview": selection["selected"],
+    }
+
+
+@workset.operation("tree")
 def build(
     ledger,
     parent_id,
@@ -1045,6 +1345,10 @@ def build(
     headroom=None,
     edit_spaces=(),
     legacy=False,
+    include_trial_prefixes=True,
+    prior_configs=(),
+    acceptance_baselines=None,
+    balance_quality=False,
 ):
     """Project the evidence bundle into one deterministic search tree."""
     loop = _loop()
@@ -1053,61 +1357,177 @@ def build(
     loop.verify_evidence(parent)
     parent_warnings = [str(error) for error in loop.history_warnings(parent)]
     paths = [Path(path) for path in cards]
-    loop.check_visible([parent], loop.released_assignments(ledger, paths))
+    summaries = [decision_summary.summarize(ledger, path) for path in paths]
+    loop.check_visible([parent], loop.released_from_summaries(summaries))
+    scoped_measurements = [parent]
+    prefix_cards = paths if include_trial_prefixes else ()
+    for card_path in prefix_cards:
+        card = json.loads(card_path.read_text(encoding="utf-8"))
+        study = card.get("study") if isinstance(card, dict) else None
+        if not isinstance(study, str) or not study:
+            continue
+        state_path = ledger.path.parent / "schedules" / study / "state.json"
+        if not state_path.is_file():
+            continue
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        for attempt in state.get("attempts") or []:
+            if attempt.get("role") != "baseline":
+                continue
+            measurement = (attempt.get("evidence") or {}).get("measurement")
+            if isinstance(measurement, str) and measurement:
+                baseline = ledger.measure(measurement)
+                if (
+                    baseline.get("split") == "dev"
+                    and baseline.get("config_sha256") == parent["config_sha256"]
+                ):
+                    scoped_measurements.append(baseline)
     controls, control_sha = control_map.load()
     doc = loop.baseline_config(parent)
     public, strong = parent["public_model"], parent["strong_model"]
-    scores = (
-        semantic_space.read_scores(signal_evidence)
-        if signal_evidence is not None
-        else None
-    )
+    files, declared = space_inputs.resolve(edit_spaces)
+    edit_spaces = [raw for _, raw in files]
+    scores = None
+    native_delivery = delivery_search.present(signal_evidence)
+    allowed_edits = None
+    if native_delivery:
+        check(
+            not legacy, "native delivery replay cannot be mixed with legacy comparisons"
+        )
+        if edit_spaces or declared["pinned"]:
+            allowed_edits = [space_mapping(raw) for raw in edit_spaces]
+            edit_spaces = []
+    if signal_evidence is not None:
+        parent_scope = exposure.request_scope(parent)
+        scope = exposure.request_scope_many(scoped_measurements[1:])
+        scope.update(parent_scope)
+        scores = semantic_space.read_scores(signal_evidence, scope=scope)
+    joint_spaces = [
+        space_mapping(raw)
+        for raw in edit_spaces
+        if space_mapping(raw).get("action") == "joint_edit"
+    ]
+    edit_spaces = [
+        raw for raw in edit_spaces if space_mapping(raw).get("action") != "joint_edit"
+    ]
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
-    inventory = space["inventory"]
-    classes, excluded, families = _inventory_classes(
-        inventory, strong, fast, {row["name"]: row for row in controls["families"]}
+    interventions = (
+        Interventions(parent, parent_scope, doc)
+        if signal_evidence is not None and parent_scope and scope == parent_scope
+        else None
     )
+    quality_goal = {} if balance_quality else None
+    if native_delivery:
+        result, classes, families = delivery_search.project(
+            doc,
+            signal_evidence,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base=parent["config_sha256"],
+            controls=controls,
+            make_class=_class,
+            scope=scope,
+            parent_scope=parent_scope,
+            allowed_spaces=allowed_edits,
+            interventions=interventions,
+        )
+        excluded = []
+    elif signal_evidence is not None:
+        result = exposure.annotate(
+            doc,
+            space,
+            signal_evidence,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base_sha=parent["config_sha256"],
+            edit_spaces=edit_spaces,
+            scope=scope,
+            parent_scope=parent_scope,
+            frozen=declared["pinned"],
+            interventions=interventions,
+        )
+    else:
+        exposure.include_declared(
+            doc,
+            space["inventory"],
+            edit_spaces,
+            base_sha=parent["config_sha256"],
+            public=public,
+            strong=strong,
+            fast=fast,
+        )
+    inventory = space["inventory"]
+    if not native_delivery:
+        classes, excluded, families = _inventory_classes(
+            inventory, strong, fast, {row["name"]: row for row in controls["families"]}
+        )
     by_id = {item["class_id"]: item for item in classes}
     excluded_ids = {item["class_id"] for item in excluded}
     ancestry = _ancestry(ledger, parent, fast)
     ancestry_by_id = {entry["record_id"]: entry for entry in ancestry}
     studies, unmatched = [], []
+    seen_cards = set()
     ledger_order = {}
+    scheduled_baselines = {}
 
-    for index, path in enumerate(paths):
-        summary = decision_summary.summarize(ledger, path)
+    for index, (path, summary) in enumerate(zip(paths, summaries, strict=True)):
         check(summary["complete"], f"incomplete schedule card: {path}")
         card = json.loads(path.read_bytes())
         study = _study(summary, card)
-        measurements = {
-            attempt["measurement"]
-            for stats in (summary.get("by_task") or {}).values()
-            for attempt in stats.get("attempts") or []
-            if attempt.get("measurement")
-        }
-        if measurements and not ledger_order:
+        check(study["study"] not in seen_cards, "duplicate development schedule")
+        seen_cards.add(study["study"])
+        by_role = {"baseline": set(), "candidate": set()}
+        for task in (summary.get("by_task") or {}).values():
+            for attempt in task.get("attempts") or []:
+                if attempt.get("measurement"):
+                    by_role[attempt["role"]].add(attempt["measurement"])
+        measurements = by_role["baseline"] | by_role["candidate"]
+        for candidate in by_role["candidate"]:
+            scheduled_baselines.setdefault(candidate, set()).update(
+                by_role["baseline"] | {study["parent"]}
+            )
+        cursor = summary.get("completed_after_record")
+        if (measurements or cursor) and not ledger_order:
             ledger_order = {row["record_id"]: i for i, row in enumerate(ledger.rows())}
         if measurements:
             check(
                 measurements <= set(ledger_order),
                 "scheduled measurements are absent from the ledger",
             )
+        if cursor is not None:
+            check(
+                cursor in ledger_order,
+                "schedule completion record is absent from the ledger",
+            )
+            study["order"] = ledger_order[cursor]
+            study["completed_at_ns"] = summary["completed_at_ns"]
+            study["order_source"] = "schedule_completion"
+        elif measurements:
             study["order"] = max(ledger_order[ref] for ref in measurements)
             study["order_source"] = "ledger_measurement"
         else:
             study["order"] = index
             study["order_source"] = "inferred_card_order"
-        family, class_id = _locate(
-            _study_predicate(summary.get("action") or {}), inventory
-        )
-        if family is None:
-            family, class_id = _space_target(
-                path, card, summary.get("action") or {}, doc, inventory
-            )
+        action = summary.get("action") or {}
+        family, class_id = _study_location(path, card, action, doc, inventory)
         study["family"] = family
         study["class_id"] = class_id
+        receipt = card.get("allocator_receipt") or {}
+        issued = (
+            receipt.get("selected")
+            or (receipt.get("measurement") or {}).get("target")
+            or {}
+        )
+        issued_sha = issued.get("config_sha256") or issued.get("candidate_sha256")
+        if (
+            issued.get("class_id") == class_id
+            and issued_sha == summary["candidate_sha256"]
+            and issued.get("proposal")
+        ):
+            study["proposal"] = issued["proposal"]
         if summary["parent"] in ancestry_by_id:
             study["reward"] = _reward(summary, ledger.measure(summary["parent"]))
             ancestry_by_id[summary["parent"]]["studies"].append(study)
@@ -1127,6 +1547,10 @@ def build(
             continue
         study["reward"] = _reward(summary, parent)
         node = by_id.get(class_id)
+        if node is None and (native_delivery or family == generation.ACTION):
+            study["unmatched_reason"] = "outside replayed delivery space"
+            unmatched.append(study)
+            continue
         if node is None:
             representative = _representative(
                 family, class_id, summary.get("action") or {}
@@ -1155,23 +1579,116 @@ def build(
         node["trials"].append(study)
         studies.append(study)
 
-    _edit_space_classes(
-        doc,
-        edit_spaces,
-        parent,
-        strong,
-        fast,
-        controls,
-        inventory,
-        by_id,
-        classes,
-        families,
+    proposals = (
+        {}
+        if native_delivery
+        else _edit_space_classes(
+            doc,
+            edit_spaces,
+            parent,
+            strong,
+            fast,
+            controls,
+            inventory,
+            by_id,
+            classes,
+            families,
+            automatic=(
+                ()
+                if declared["pinned"]
+                else exposure.automatic_spaces(
+                    inventory, parent["config_sha256"], public
+                )
+            ),
+        )
     )
+    joint_report = {
+        "status": "insufficient_evidence",
+        "reason": "no development prefix packet",
+    }
+    if native_delivery:
+        joint_report = {
+            "status": "native_delivery",
+            "evaluated": sum(n["family"] == "joint" for n in classes),
+        }
+    if signal_evidence is not None and parent_scope and (proposals or joint_spaces):
+        _, packet_rows = exposure.load(
+            signal_evidence, expected_config=parent["config_sha256"]
+        )
+        joints, joint_report = interactions.discover(
+            doc,
+            proposals,
+            packet_rows,
+            parent_scope,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base_sha=parent["config_sha256"],
+            declared=joint_spaces,
+            pinned=declared["pinned"],
+            interventions=interventions,
+        )
+        for fingerprint, joint in joints.items():
+            class_id = f"joint:{fingerprint}"
+            node = by_id.get(class_id)
+            if node is None:
+                node = _class(
+                    {
+                        "class_id": class_id,
+                        "family": "joint",
+                        "representative": None,
+                        "editable": True,
+                        "ordered": False,
+                        "direction": "ambiguous",
+                        "source": "four_way_replay",
+                        "config_sha256": fingerprint,
+                    }
+                )
+                by_id[class_id] = node
+                classes.append(node)
+            family = next(f for f in families if f["family"] == "joint")
+            family["editable"], family["reason"] = True, None
+            node.update(
+                {
+                    k: v
+                    for k, v in joint.items()
+                    if k
+                    not in {
+                        "changed_rows",
+                        "witnesses",
+                        "witness_count",
+                        "paths",
+                        "consumers",
+                    }
+                }
+            )
+            node["interaction"] = {
+                k: joint[k]
+                for k in ("paths", "consumers", "witness_count", "witnesses")
+            }
+            node["magnitude"] = node["exposure_seconds"]
+            directions = [k for k, v in node["directions"].items() if v]
+            node["direction"] = (
+                directions[0]
+                if len(directions) == 1 and directions[0] != "other"
+                else "ambiguous"
+            )
+            proposals[class_id] = (fingerprint, joint["proposal"])
+    if declared["pinned"] and not native_delivery:
+        for node in list(classes):
+            if node["class_id"] not in proposals and not node["parent"]:
+                node.update(editable=False, reason="outside frozen edit space")
+                classes.remove(node)
+                excluded.append(node)
+                by_id.pop(node["class_id"], None)
     legacy_report = None
     if legacy:
-        legacy_studies, legacy_report = legacy_comparisons.normalize(ledger, parent_id)
+        legacy_studies, legacy_report = legacy_comparisons.normalize(
+            ledger, parent_id, scheduled_baselines=scheduled_baselines
+        )
         _attach_legacy(
             legacy_studies,
+            studies,
             parent_id,
             ancestry_by_id,
             by_id,
@@ -1183,22 +1700,27 @@ def build(
             fast,
             unmatched,
         )
-    for node in classes:
+    for node in classes + excluded:
+        key = parameter_space.parameter_key(node["class_id"], inventory)
+        node["parameter_key"] = key
+        if key is None:
+            node["parameter_reason"] = (
+                "parameter cannot be identified uniquely on this parent"
+            )
+        for trial in node["trials"]:
+            trial["parameter_key"] = key
+            trial["parameter_value"] = node["representative"]
         node["untried"] = not node["trials"]
 
     if signal_evidence is not None:
-        result = exposure.annotate(
-            doc,
-            space,
-            signal_evidence,
-            public=public,
-            strong=strong,
-            fast=fast,
-            base_sha=parent["config_sha256"],
-            edit_spaces=edit_spaces,
-        )
         for entry in result["entries"]:
-            node = by_id.get(_exposure_class(entry, inventory))
+            node = by_id.get(
+                _exposure_class(
+                    entry,
+                    inventory["projection_boundaries"],
+                    parameter_space.window_sites(inventory),
+                )
+            )
             if node is None:
                 continue
             for key in (
@@ -1207,37 +1729,122 @@ def build(
                 "signature",
                 "directions",
                 "partial",
+                "unreplayable",
+                "route_digest",
+                "delivery",
+                "by_task",
+                "reason",
                 "unknown_routes",
                 "unknown_conditions",
+                "undecidable_requests",
+                "unscored_requests",
             ):
                 if key in entry:
                     node[key] = entry[key]
-            node["magnitude"] = node["exposure_seconds"]
+            node["magnitude"] = (node.get("delivery") or {}).get(
+                "exposure_seconds", node["exposure_seconds"]
+            )
         packet_sha = result["packet_sha256"]
         exposure_summary = {
             key: result[key]
             for key in (
                 "rows",
                 "evaluated_requests",
+                "stateful_unknown_requests",
                 "parent_mismatches",
+                "parent_rows",
+                "parent_choice_profile",
                 "unknown_conditions",
+                "scope",
             )
+            if key in result
         }
+        projection_spaces = [
+            target["edit_space"]
+            for target in inventory["projection_boundaries"]
+            if "edit_space" in target
+        ]
+        if projection_spaces:
+            exposure_summary["projection_edit_spaces"] = projection_spaces
+        exposure_summary["parent_scope_requests"] = len(parent_scope)
+        sufficient, reason = _exposure_sufficiency(
+            parent_requests=len(parent_scope),
+            parent_rows=result.get("parent_rows", 0),
+            scope_requests=len(scope or {}),
+            rows=result.get("rows") or 0,
+            mismatches=result.get("parent_mismatches") or 0,
+            evaluated=result.get("evaluated_requests") or 0,
+        )
+        if result.get("stateful_unknown_requests"):
+            sufficient = False
+            reason = (inventory.get("validation") or {}).get(
+                "reason"
+            ) or "native_replay_required"
+        exposure_summary["sufficient"] = sufficient
+        exposure_summary["insufficient_reason"] = reason
     else:
         packet_sha, exposure_summary = None, None
 
-    _merge_classes(classes, by_id, families)
+    ranks = {}
+    defaults = (doc.get("global") or {}).get("router") or {}
+    strategy = inventory.get("strategy") or defaults.get("strategy") or "priority"
+    if strategy == "priority" and all(
+        type(item.get("priority")) is int for item in inventory["decisions"]
+    ):
+        ranks = {item["name"]: item["priority"] for item in inventory["decisions"]}
+    _merge_classes(
+        classes,
+        by_id,
+        families,
+        ranks=ranks,
+        replay=bool((exposure_summary or {}).get("sufficient")),
+    )
 
     for node in classes:
         _aggregate(node)
-    _prune_zero_behavior(
-        classes,
-        excluded,
-        by_id,
-        evaluated=(exposure_summary or {}).get("evaluated_requests") or 0,
-        mismatches=(exposure_summary or {}).get("parent_mismatches") or 0,
-        rows=(exposure_summary or {}).get("rows") or 0,
-    )
+        if prior_configs:
+            matches = sorted(
+                {
+                    c["config_sha256"]
+                    for c in parameter_space.coordinates(node)
+                    if c.get("config_sha256") in prior_configs
+                }
+            )
+            if matches:
+                # A historical observation supplies coverage but no new visit,
+                # reward, direction bias, parameter cap or losing streak.
+                node["prior_behavior"] = matches
+    if (exposure_summary or {}).get("sufficient"):
+        _prune_zero_behavior(
+            classes,
+            excluded,
+            by_id,
+            evaluated=exposure_summary["evaluated_requests"],
+            mismatches=exposure_summary["parent_mismatches"],
+            rows=exposure_summary.get("rows") or 0,
+        )
+        if (
+            scope == parent_scope
+            and exposure_summary["evaluated_requests"] == len(parent_scope)
+            and not exposure_summary.get("unknown_conditions")
+        ):
+            coverage.annotate_margins(
+                classes,
+                parent,
+                signal_evidence,
+                packet_sha,
+                parent_scope,
+                profiles=interventions.profiles if interventions else None,
+            )
+            if interventions and acceptance_baselines:
+                interventions.annotate_quality(
+                    classes,
+                    baselines.quality_gaps(
+                        ledger, acceptance_baselines, parent, goal=quality_goal
+                    ),
+                )
+                if quality_goal:
+                    quality_goal["requests"] = len(parent_scope)
 
     for family in families:
         nodes = sorted(
@@ -1250,6 +1857,18 @@ def build(
             round(family["reward_sum"] / family["n"], 6) if family["n"] else None
         )
         family["classes"] = nodes
+        parameters = {}
+        for node in nodes:
+            for coord in parameter_space.coordinates(node):
+                if key := coord["parameter_key"]:
+                    parameters.setdefault(key, []).append(
+                        {
+                            "value": coord["value"],
+                            "class_id": coord["class_id"],
+                            "behavior_class_id": node["class_id"],
+                        }
+                    )
+        family["parameters"] = parameters
         if not nodes:
             family["reason"] = family.get("reason") or (
                 "direct predicates are report-only on this parent"
@@ -1291,12 +1910,29 @@ def build(
             "ledger": str(ledger.path.resolve()),
             "through": parent_id,
             "cards": [_evidence_card(path) for path in paths],
+            "edit_spaces": declared,
+            "interactions": {**joint_report, "declared": len(joint_spaces)},
+            "unsupported_branches": [
+                site
+                for site in inventory.get("rule_branches", [])
+                if not site["editable"]
+            ],
             "signal_evidence_sha256": packet_sha,
             "control_map_sha256": control_sha,
             "headroom_sha256": (
                 digest(Path(headroom).read_bytes()) if headroom is not None else None
             ),
             "exposure": exposure_summary,
+            "parent_diagnostics": (
+                result["parent_diagnostics"]
+                if signal_evidence is not None
+                else {
+                    "status": "insufficient_evidence",
+                    "reason": "no signal-evidence packet",
+                }
+            ),
+            "correctness_headroom": _correctness_headroom(parent, studies),
+            **({"quality_goal": quality_goal} if quality_goal else {}),
             "legacy_comparisons": legacy_report,
         },
         "control_map": control_report,

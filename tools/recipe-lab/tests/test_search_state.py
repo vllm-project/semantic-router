@@ -45,12 +45,40 @@ class SearchStateTest(unittest.TestCase):
         mode = mode_control.diagnose(state)
         self.assertEqual(mode["mode"], "EXPLORE")
 
+    def test_sparse_deferred_history_records_missing_repeat_evidence(self):
+        state = {"features": {"F4": {"value": 1, "basis": ["prior"]}}}
+        history = [
+            {
+                "study": "prior",
+                "decision": "defer",
+                "class_id": "example",
+                "candidate_sha256": "c" * 64,
+            }
+        ]
+        result = mode_control.diagnose(state, history)
+        self.assertEqual(result["mode"], "MEASURE")
+        self.assertIn("paired cases", result["measurement"]["missing_evidence"])
+
     def test_an_empty_tree_reports_nulls_and_starts_with_explore(self):
         state = self.build()
         for name in ("F1", "F2", "F3", "F4", "F5", "F7"):
             self.assertIsNone(state["features"][name]["value"])
             self.assertTrue(state["features"][name]["null_reason"])
         self.assertEqual(mode_control.diagnose(state)["mode"], "EXPLORE")
+
+    def test_new_schedules_discount_measured_behavior_without_importing_visits(self):
+        tree = search_tree.build(self.f.ledger, self.f.base, fast="B")
+        node = next(n for f in tree["root"]["families"] for n in f["classes"])
+        node.update(
+            consumed=True,
+            changed_requests=1,
+            n=0,
+            stage_exclusion="previously_measured_behavior",
+        )
+        self.assertEqual(search_state.build(tree)["features"]["F2"]["value"], 0)
+        legacy = search_state.build(tree, respect_exclusions=False)
+        self.assertEqual(legacy["features"]["F2"]["value"], 1)
+        self.assertEqual(legacy["studies"], 0)
 
     def test_headroom_report_is_divided_by_mde(self):
         self.complete()
@@ -216,10 +244,16 @@ class SearchStateTest(unittest.TestCase):
         tree = search_tree.build(
             self.f.ledger, self.f.base, fast="B", cards=[self.f.card]
         )
-        self.assertEqual(
-            mode_control.previous_from_tree(tree),
-            [{"mode": "EXPLOIT", "reward": 1.0}],
-        )
+        history = mode_control.previous_from_tree(tree)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["parent"], self.f.base)
+        self.assertEqual(history[0]["decision"], "advance")
+        self.assertEqual(history[0]["mode_source"], "inferred_search")
+        self.assertEqual(history[0]["order_source"], "schedule_completion")
+        with self.assertRaisesRegex(ValueError, "duplicate development schedule"):
+            search_tree.build(
+                self.f.ledger, self.f.base, fast="B", cards=[self.f.card] * 2
+            )
 
     def test_unscored_studies_do_not_form_a_losing_streak(self):
         tree = search_tree.build(self.f.ledger, self.f.base, fast="B")
@@ -236,13 +270,17 @@ class SearchStateTest(unittest.TestCase):
         ]
         previous = mode_control.previous_from_tree(tree)
         self.assertEqual(previous, [])
+        for study in tree["root"]["unmatched_studies"]:
+            study.update(parent=self.f.base, order_source="ledger_comparison")
+        previous = mode_control.previous_from_tree(tree)
+        self.assertEqual([item["reward"] for item in previous], [None] * 3)
         state = search_state.build(tree)
         self.assertNotEqual(mode_control.diagnose(state, previous)["mode"], "STOP")
         # Even a caller that passes unscored rounds cannot form a losing streak.
         self.assertNotEqual(
-            mode_control.diagnose(state, [{"mode": "EXPLORE", "reward": None}] * 3)[
-                "mode"
-            ],
+            mode_control.diagnose(
+                state, [{"parent": self.f.base, "mode": "EXPLORE", "reward": None}] * 3
+            )["mode"],
             "STOP",
         )
 
@@ -281,10 +319,17 @@ class SearchStateTest(unittest.TestCase):
         ]
         tree["root"]["unmatched_studies"] = []
         tree["root"]["ancestry"] = []
+        for study in tree["root"]["families"][0]["classes"][0]["trials"]:
+            study["parent"] = self.f.base
+            study["order_source"] = (
+                "schedule_completion"
+                if study["study"] == "new"
+                else "ledger_comparison"
+            )
         previous = mode_control.previous_from_tree(tree)
         self.assertEqual(
-            [item["mode"] for item in previous],
-            ["EXPLORE", "EXPLORE", "EXPLOIT"],
+            [item["study"] for item in previous],
+            ["old-1", "old-2", "new"],
         )
         diagnosis = mode_control.diagnose({"features": {}}, previous)
         self.assertNotEqual(diagnosis["mode"], "MEASURE")
@@ -326,8 +371,8 @@ class SearchStateTest(unittest.TestCase):
         braked = mode_control.diagnose(
             state(F3={"mean_reward": 0.5, "studies_since_positive": 0}, F5=0.0),
             previous=[
-                {"mode": "EXPLOIT", "reward": 0},
-                {"mode": "EXPLORE", "reward": 0},
+                {"mode": "EXPLOIT", "decision": "drop", "reward": -1},
+                {"mode": "EXPLORE", "decision": "drop", "reward": -1},
             ],
         )
         self.assertEqual(braked["mode"], "MEASURE")
@@ -351,6 +396,7 @@ class SearchStateTest(unittest.TestCase):
         self.assertEqual(three_losses["mode"], "STOP")
 
     def test_state_cli_prints_features_and_mode(self):
+        self.complete()
         output = io.StringIO()
         with redirect_stdout(output):
             loop.main(
@@ -362,8 +408,101 @@ class SearchStateTest(unittest.TestCase):
                     self.f.base,
                     "--fast",
                     "B",
+                    "--schedule-card",
+                    str(self.f.card),
                 ]
             )
         result = json.loads(output.getvalue())
         self.assertEqual(result["schema"], "recipe-lab-search-state-v1")
         self.assertIn(result["mode"]["mode"], {"STOP", "MEASURE", "EXPLORE", "EXPLOIT"})
+        output = io.StringIO()
+        with redirect_stdout(output):
+            loop.main(
+                [
+                    "--workspace",
+                    str(self.f.run.workspace),
+                    "decide",
+                    "--parent",
+                    self.f.base,
+                    "--fast",
+                    "B",
+                    "--schedule-card",
+                    str(self.f.card),
+                ]
+            )
+        self.assertEqual(result["mode"], json.loads(output.getvalue())["mode"])
+
+    def test_confirm_before_stopping_the_current_stage(self):
+        event = {
+            "study": "s1",
+            "parent": "p",
+            "mode": "EXPLOIT",
+            "decision": "drop",
+            "reward": -1,
+            "candidate_sha256": "a" * 64,
+            "cases": ["g", "t"],
+            "class_id": "priority:fast:10",
+            "family": "decision_priority",
+        }
+        second = {**event, "study": "s2", "candidate_sha256": "b" * 64}
+        losses = [event, second]
+        state = {"parent": "p", "features": {}}
+        repeated = {**second, "mode": "MEASURE", "study": "repeat"}
+        mode = mode_control.diagnose(state, losses)
+        self.assertEqual(mode["mode"], "MEASURE")
+        self.assertEqual(mode["measurement"]["target"]["study"], "s2")
+        self.assertIsNone(mode["measurement"]["missing_evidence"])
+        self.assertEqual(mode["deferrable_repeat"], "s2")
+        for history in (
+            [*losses, second],
+            [*losses, repeated],
+            [event, {**second, "cases": []}],
+        ):
+            self.assertNotIn("deferrable_repeat", mode_control.diagnose(state, history))
+        self.assertEqual(
+            mode_control.diagnose(state, [*losses, second])["mode"], "MEASURE"
+        )
+        pending = mode_control.diagnose(state, [*losses, second], adaptive=True)
+        self.assertEqual(pending["deferrable_repeat"], "s2")
+        for changed in ({"candidate_sha256": "c" * 64}, {"cases": ["other"]}):
+            trial = {**repeated, **changed}
+            self.assertEqual(
+                mode_control.diagnose(state, [*losses, trial])["mode"], "MEASURE"
+            )
+        for decision, reward in (("invalid", None), ("defer", None), ("revise", 0)):
+            trial = {**repeated, "decision": decision, "reward": reward}
+            self.assertEqual(
+                mode_control.diagnose(state, [event, trial, second])["mode"], "EXPLORE"
+            )
+            self.assertEqual(
+                mode_control.diagnose(state, [*losses, trial])["mode"], "MEASURE"
+            )
+            self.assertEqual(
+                mode_control.diagnose(state, [*losses, trial, repeated])["mode"], "STOP"
+            )
+        gained = {**repeated, "decision": "advance", "reward": 1}
+        self.assertEqual(
+            mode_control.diagnose(state, [*losses, gained])["mode"], "EXPLORE"
+        )
+
+        state["features"] = {"F7": {"value": 0.21}, "F4": {"value": 0.31}}
+        stopped = mode_control.diagnose(state, losses)
+        self.assertEqual(stopped["mode"], "STOP")
+        self.assertIn("F7=", stopped["reason"])
+        self.assertEqual(
+            [item["mode"] for item in stopped["matched_rules"]],
+            ["STOP", "MEASURE", "MEASURE"],
+        )
+        self.assertIsNone(stopped["measurement"])
+        self.assertNotIn("deferrable_repeat", stopped)
+        state["features"] = {"F7": {"value": 0.2}, "F4": {"value": 0.3}}
+        self.assertEqual(mode_control.diagnose(state)["mode"], "EXPLORE")
+        state["features"]["F4"]["value"] = 0.31
+        self.assertNotIn("deferrable_repeat", mode_control.diagnose(state, losses))
+        self.assertNotIn(
+            "deferrable_repeat",
+            mode_control.diagnose(state, [*losses, second], adaptive=True),
+        )
+        missing = mode_control.diagnose(state)["measurement"]
+        self.assertIsNone(missing["target"])
+        self.assertTrue(missing["missing_evidence"])

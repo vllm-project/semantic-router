@@ -7,7 +7,7 @@ the agent recipe's decisions classifying through the real decision model,
 session protection holding the tool loop, and the Z5 cause split computing
 from the replay records' own protection traces.
 
-Three candidates replay the same recorded session (one code task whose
+The candidates replay the same recorded session (one code task whose
 tool loop is joined mid-way by two deliberately general requests - the
 drift prompts are unambiguous so they classify general):
 
@@ -21,10 +21,9 @@ drift prompts are unambiguous so they classify general):
   switch lands in the unprotected residual (gate fails) and the drift
   gate sees zero (passes) - the "decision_drift counted separately"
   proof is this contrast.
-- missing conversation header: the protected config replayed with
-  `session_only_identity` cases (only x-session-id on the wire) - the
-  conversation identity resolves missing, the protection skips the
-  request entirely, and the gate fails exactly like the disabled one.
+- With only x-session-id on the wire, conversation scope can derive a
+  conversation from its start. A control that expects a different session
+  header has neither identity and leaves the switches unprotected.
 
 Skips unless RECIPE_LAB_ROUTER_BIN points at a router built from the
 stack top; the classifier artifact (vllm-sr/Vela-2.0-0.8B, the AG8
@@ -92,7 +91,12 @@ def _free_port() -> int:
 
 
 def _candidate_config(
-    tmp_path: Path, backend_port: int, name: str, *, protection: bool
+    tmp_path: Path,
+    backend_port: int,
+    name: str,
+    *,
+    protection: bool,
+    session_header: str = "x-session-id",
 ) -> Path:
     """The agent recipe's decisions on the AG8 real-stack infrastructure."""
     fixture = yaml.safe_load(
@@ -156,7 +160,7 @@ def _candidate_config(
                         "scope": "conversation",
                         "identity": {
                             "headers": {
-                                "session": "x-session-id",
+                                "session": session_header,
                                 "conversation": "x-conversation-id",
                             }
                         },
@@ -387,7 +391,7 @@ def test_route_replay_real_judges_the_causes(
     assert unprotected_gates["max_decision_drift_switches_per_task"] == "pass"
 
 
-def test_route_replay_real_missing_conversation_header_fails(
+def test_route_replay_real_conversation_start_requires_session(
     router_bin: str,
     recipe_lab_bin: Path,
     hf_home: str | None,
@@ -395,9 +399,17 @@ def test_route_replay_real_missing_conversation_header_fails(
 ) -> None:
     backend_port = _free_port()
     protected = _candidate_config(tmp_path, backend_port, "protected", protection=True)
+    missing = _candidate_config(
+        tmp_path,
+        backend_port,
+        "missing",
+        protection=True,
+        session_header="x-other-session",
+    )
     candidates = tmp_path / "cands"
     candidates.mkdir()
     protected.rename(candidates / "a-protected.yaml")
+    missing.rename(candidates / "b-missing.yaml")
     _write_spec(tmp_path / "spec.yaml")
     cases = tmp_path / "cases.jsonl"
     _write_cases(cases, session_only=True)
@@ -412,8 +424,8 @@ def test_route_replay_real_missing_conversation_header_fails(
         backend_port=backend_port,
         hf_home=hf_home,
     )
-    gates = _gates_by_candidate(ledger)["a-protected"]
-    # the conversation identity resolves missing, so the protection never
-    # engages and every in-loop switch is unprotected (the W1 failure shape)
-    assert gates["max_unprotected_tool_loop_switches"] == "fail"
-    assert gates["max_decision_drift_switches_per_task"] == "pass"
+    gates = _gates_by_candidate(ledger)
+    assert gates["a-protected"]["max_unprotected_tool_loop_switches"] == "pass"
+    assert gates["a-protected"]["max_decision_drift_switches_per_task"] == "fail"
+    assert gates["b-missing"]["max_unprotected_tool_loop_switches"] == "fail"
+    assert gates["b-missing"]["max_decision_drift_switches_per_task"] == "pass"
