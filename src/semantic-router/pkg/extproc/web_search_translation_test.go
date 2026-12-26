@@ -229,3 +229,99 @@ func TestSearchHistoryOnTheNextTurn(t *testing.T) {
 		})
 	}
 }
+
+// A Messages client sends back the reply of a search the Router translated
+// from GPT's as it received it. The next backend gets the answer without the
+// search and without the citations the Router wrote for it, whose
+// encrypted_index only Anthropic can fill, and x-vsr-warnings reports each of
+// the two drops once: on a GPT or a Claude rung that searches itself, and on
+// a Chat model server in a turn without the tool.
+func TestMessagesClientReplaysTranslatedSearchHistory(t *testing.T) {
+	question := "SEARCHGPT Perform a web search for the query: latest stable Linux kernel"
+	searchTool := `"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}],`
+	for _, backend := range []struct{ rung, model, tools, turns, answer string }{
+		{
+			"SEARCHGPT", "search-gpt", searchTool, "input",
+			`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + searchAnswerText + `","annotations":[]}]}`,
+		},
+		{"SEARCHCLAUDE", "search-claude", searchTool, "messages", `{"role":"assistant","content":[{"type":"text","text":"` + searchAnswerText + `"}]}`},
+		{"CHATONLY", "chat-only", "", "messages", `{"role":"assistant","content":"` + searchAnswerText + `"}`},
+	} {
+		t.Run(backend.model, func(t *testing.T) {
+			h := newServedModelHarness(t, withSearchModels)
+			first := h.send(t, "/v1/messages", claudeCodeSearchTurn(question, false))
+			require.Equal(t, http.StatusOK, first.status, string(first.body))
+			require.Equal(t, []string{"search-gpt"}, first.called)
+			var reply struct {
+				Content json.RawMessage `json:"content"`
+			}
+			require.NoError(t, json.Unmarshal(first.body, &reply), string(first.body))
+			require.Contains(t, string(reply.Content), `"id":"srvtoolu_ws_search_1"`)
+			require.Contains(t, string(reply.Content), `"encrypted_index":""`)
+
+			next := fmt.Sprintf(`{"model":"vllm-sr/auto","max_tokens":1024,%s"messages":[{"role":"user","content":%q},`+
+				`{"role":"assistant","content":%s},{"role":"user","content":%q}]}`,
+				backend.tools, question, reply.Content, backend.rung+" And the one before it?")
+			answer := h.send(t, "/v1/messages", next)
+			require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+			require.Equal(t, []string{backend.model}, answer.called)
+			turns, _ := answer.bodies[0][backend.turns].([]any)
+			require.Len(t, turns, 3)
+			requireJSONField(t, turns[1], backend.answer)
+			warnings := strings.Join(answer.header.Values("x-vsr-warnings"), ", ")
+			require.Equal(t, 1, strings.Count(warnings, `field="content.server_tool"`), warnings)
+			require.Equal(t, 1, strings.Count(warnings, `field="content.citations"`), warnings)
+			require.Contains(t, warnings, droppedFieldWarning("citations the Router wrote for a translated search are left out with it; the cited text stays", "content.citations"))
+		})
+	}
+}
+
+// The same reply sent back after a turn with Anthropic's own search. A Claude
+// rung keeps that turn whole, with its search and its citation, and gets the
+// translated turn as text. A GPT rung reads neither search: both answers
+// reach it as text, and x-vsr-warnings reports the history it cannot read
+// beside the two drops.
+func TestMessagesClientReplaysTranslatedSearchAfterAnthropicsOwn(t *testing.T) {
+	own := `[` + serverToolCall + `,` + serverToolResult + `,` + serverToolCited + `]`
+	unread := "server tool calls, results and citations left out for a backend that cannot read them"
+	responsesText := func(text string) string {
+		return `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + text + `","annotations":[]}]}`
+	}
+	for _, backend := range []struct {
+		rung, model, turns, ownTurn, translatedTurn string
+		unread                                      int
+	}{
+		{
+			"SEARCHCLAUDE", "search-claude", "messages", `{"role":"assistant","content":` + own + `}`,
+			`{"role":"assistant","content":[{"type":"text","text":"` + searchAnswerText + `"}]}`, 0,
+		},
+		{"SEARCHGPT", "search-gpt", "input", responsesText("Go 1.27.4 is current."), responsesText(searchAnswerText), 1},
+	} {
+		t.Run(backend.model, func(t *testing.T) {
+			h := newServedModelHarness(t, withSearchModels)
+			searched := h.send(t, "/v1/messages", claudeCodeSearchTurn("SEARCHGPT Which Linux kernel is current?", false))
+			require.Equal(t, http.StatusOK, searched.status, string(searched.body))
+			require.Equal(t, []string{"search-gpt"}, searched.called)
+			var reply struct {
+				Content json.RawMessage `json:"content"`
+			}
+			require.NoError(t, json.Unmarshal(searched.body, &reply), string(searched.body))
+			require.Contains(t, string(reply.Content), `"id":"srvtoolu_ws_search_1"`)
+			require.Contains(t, string(reply.Content), `"encrypted_index":""`)
+			next := fmt.Sprintf(`{"model":"vllm-sr/auto","max_tokens":1024,"messages":[{"role":"user","content":"Which Go release is current?"},`+
+				`{"role":"assistant","content":%s},{"role":"user","content":"Which Linux kernel is current?"},{"role":"assistant","content":%s},`+
+				`{"role":"user","content":%q}]}`, own, reply.Content, backend.rung+" What came before?")
+			answer := h.send(t, "/v1/messages", next)
+			require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+			require.Equal(t, []string{backend.model}, answer.called)
+			turns, _ := answer.bodies[0][backend.turns].([]any)
+			require.Len(t, turns, 5)
+			requireJSONField(t, turns[1], backend.ownTurn)
+			requireJSONField(t, turns[3], backend.translatedTurn)
+			warnings := strings.Join(answer.header.Values("x-vsr-warnings"), ", ")
+			require.Equal(t, 1+backend.unread, strings.Count(warnings, `field="content.server_tool"`), warnings)
+			require.Equal(t, backend.unread, strings.Count(warnings, unread), warnings)
+			require.Equal(t, 1, strings.Count(warnings, `field="content.citations"`), warnings)
+		})
+	}
+}
