@@ -77,6 +77,41 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             len(public_snapshot["index_results"]),
         )
 
+    def test_minimax_m4_public_catalog_preserves_documented_capabilities_and_scores(
+        self,
+    ) -> None:
+        outputs = catalog.render_outputs()
+        snapshot = json.loads(outputs[catalog.WEBSITE_OUTPUT])
+        model_id = "minimax/minimax-m4"
+        model = next(model for model in snapshot["models"] if model["id"] == model_id)
+        self.assertIn("video", model["capabilities"])
+        self.assertIn("video", model["modalities"]["input"])
+        self.assertEqual(model["limits"]["max_output_tokens"], 262_144)
+
+        metrics = {
+            record["benchmark"]: record["metrics"]
+            for record in snapshot["evaluations"]
+            if record["model"] == model_id and record["reasoning_effort"] == "max"
+        }
+        expected_metrics = {
+            "artificial-analysis/briefcase@1.1.0": {
+                "elo": 1627.05,
+                "elo_lower": 1616.27,
+                "elo_upper": 1637.95,
+            },
+            "artificial-analysis/omniscience@1.1.0": {
+                "accuracy": 0.4096666666666667,
+                "net_score": 16.4,
+                "hallucination_rate": 0.4161490683229814,
+            },
+            "artificial-analysis/gdp-pdf@1.0.0": {"all_pass": 0.274},
+            "cais/hle-diamond@1.0.0": {"accuracy": 0.437},
+            "harbor/terminal-bench@4.1.0": {"resolved": 0.560606060606061},
+        }
+        for benchmark, expected in expected_metrics.items():
+            with self.subTest(benchmark=benchmark):
+                self.assertEqual(metrics[benchmark], expected)
+
     def test_default_intelligence_index_is_public_and_complete_case(self) -> None:
         _, resources, _ = catalog.load_and_validate()
         indices = {item["id"]: item for item in resources["indices"]}
