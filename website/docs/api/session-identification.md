@@ -67,7 +67,7 @@ configured, because protection reads what they send:
 | DeepSeek Harness, with the provider compat `vllm-sr connect deepseek-harness` writes | none: its session in `prompt_cache_key` | on a subagent's calls, its own session, in the same field |
 | Cursor, with a custom OpenAI base URL | none | none |
 | Cursor CLI, as `cursor-agent-local` | `x-agent-id`, read for Cursor CLI | none: its subagents send the same `x-agent-id` |
-| OpenClaw, with `compat.supportsPromptCacheKey: true` on its model entry | none: its session in `prompt_cache_key`, which its subagents share | on a subagent's calls, its own session, from the internal context that opens its task |
+| OpenClaw, with `compat.supportsPromptCacheKey: true` on its model entry | none: the session its runtime context names, `Runtime: agent=<id> \| session=<key> \| ...`, or a subagent's requester session | on a subagent's calls, its own session, from the internal context that opens its task |
 | Antigravity (`agy`), in enterprise gateway mode | none: `Conversation ID: <id>` in its system prompt; on a subagent's calls, the caller's conversation | on a subagent's calls, its own conversation |
 | Copilot CLI, on its bring-your-own-key provider | `x-client-session-id`, read for Copilot CLI | on a subagent's calls (`x-interaction-type: conversation-subagent`), one agent its subagents share |
 
@@ -90,9 +90,12 @@ does not supply a separate Router agent identity.
   `invoked by a caller agent (name: "…", id: "<id>")`, and that conversation is
   its session. Only the last such blocks are read, which Antigravity writes
   after the rules and skills a user adds. Without a pinned session, an
-  OpenClaw call's session is the `prompt_cache_key` it sends, `openclaw-<hash>`
-  (from versions before 2026.12.16, the part before `:` as
-  `openclaw-<session>`), and a DeepSeek Harness call's is
+  OpenClaw call's session is `openclaw-<key>`, for the session key its runtime
+  context names, or a subagent's requester session, since the
+  `prompt_cache_key` OpenClaw 2026.12.15 and later send, `openclaw-<hash>`, is
+  the same for every conversation of an agent and model (from earlier
+  versions, the part before `:` of the key as `openclaw-<session>`), and a
+  DeepSeek Harness call's is
   `deepseek-harness-<prompt_cache_key>`. The Router takes this session before
   the decision, as it takes a session header, and reports it with the identity
   source `harness`.
@@ -138,9 +141,10 @@ does not supply a separate Router agent identity.
   therefore files a Cursor or OpenClaw call that pins no session under
   `cursor-start-<hash>` or `openclaw-start-<hash>`. OpenClaw names its session
   in `prompt_cache_key` when its model entry sets
-  `compat.supportsPromptCacheKey: true`, and protection then keys on it:
-  `openclaw-<hash>` as OpenClaw 2026.12.16 sends it, or from earlier versions
-  the part before `:` as `openclaw-<session>`, kept across its compactions. A
+  `compat.supportsPromptCacheKey: true`, and protection then keys on it: the
+  session key OpenClaw 2026.12.16's runtime context names, or from earlier
+  versions the part before `:` as `openclaw-<session>`, kept across its
+  compactions. A
   DeepSeek Harness call without its session in `prompt_cache_key` is filed the
   same way, under `deepseek_harness-start-<hash>`. The hash covers
   the whole first user message, the first 512 characters of the system instructions, the

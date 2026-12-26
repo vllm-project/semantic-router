@@ -289,3 +289,38 @@ func TestReplayFilesOpenClawsCompactionInItsSession(t *testing.T) {
 	require.Equal(t, turn.SessionID, compaction.SessionID)
 	require.Equal(t, config.AgentRequestClassMain, turn.Agent.RequestClass)
 }
+
+// OpenClaw 2026.12.15 and later send the same prompt_cache_key for every
+// conversation of an agent and model, openclaw- and a hash of them, so the
+// session is the one each request's runtime context names, a subagent's being
+// its requester's. A release that keys the cache per session keeps that key.
+func TestOpenClawSessionsUnderOnePerAgentCacheKeyStayApart(t *testing.T) {
+	const agentKey = "openclaw-00000000000000000000000000000001"
+	turn := func(key string, user ...string) *RequestContext {
+		messages := []llmprotocol.Message{{Role: llmprotocol.RoleSystem, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: openClawTestSystem}}}}
+		for _, text := range user {
+			messages = append(messages, llmprotocol.Message{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}})
+		}
+		return &RequestContext{
+			Headers:         map[string]string{headers.UserAgent: openClawTestUserAgent},
+			SemanticRequest: &llmprotocol.Request{PromptCacheKey: key, Messages: messages},
+		}
+	}
+	runtime := func(session string) string {
+		return "OpenClaw runtime context:\nEnd OpenClaw runtime context.\n\nRuntime: agent=main | session=" + session + " | host=h | shell=bash"
+	}
+	subagent := "[[OPENCLAW_INTERNAL_CONTEXT_BEGIN]]\n[Subagent Context] You are running as a subagent.\n" +
+		"- Requester session: agent:main:a.\n- Your session: agent:main:subagent:1.\n[[OPENCLAW_INTERNAL_CONTEXT_END]]"
+	session := func(ctx *RequestContext) string {
+		id, _ := protectionSessionID(ctx, config.RouterLearningProtectionConfig{})
+		return id
+	}
+
+	first, second := turn(agentKey, runtime("agent:main:a"), "Say hello."), turn(agentKey, runtime("agent:main:b"), "Say hello.")
+	require.Equal(t, "openclaw-agent:main:a", session(first))
+	require.Equal(t, "openclaw-agent:main:b", session(second))
+	require.Equal(t, "openclaw-agent:main:a", session(turn(agentKey, subagent, runtime("agent:main:subagent:1"))))
+	// a request that names no session keeps the key, as before
+	require.Equal(t, agentKey, session(turn(agentKey, "Say hello.")))
+	require.Equal(t, "openclaw-3b1d9a4e", session(turn("3b1d9a4e:0", runtime("agent:main:a"), "Say hello.")))
+}
