@@ -34,15 +34,21 @@ MAX_LISTED_COMMITS = 5
 # Reason codes this script reports. PULL_REQUEST_UPDATED (the Author pushed) is
 # left out. A code alone does not say what went wrong, so the comment links to
 # Mergify's own explanation and names #5661 only when that explanation says the
-# required PR Gate check was not received.
+# required PR Gate check was not received. After the ruleset switch (#7538,
+# #9969) the required checks are PR Qualification and CI Execution, and
+# Mergify names whichever one GitHub did not receive.
 REPORTABLE = {"INCOMPATIBILITY_WITH_BRANCH_PROTECTIONS"}
+REQUIRED_CHECKS = ("PR Gate", "PR Qualification", "CI Execution")
 GATE_NOT_RECEIVED = re.compile(
-    r"required status check `PR Gate` has not been received", re.I
+    r"required status check `("
+    + "|".join(map(re.escape, REQUIRED_CHECKS))
+    + r")` has not been received",
+    re.I,
 )
 MERGIFY_LINK_PREFIX = "https://github.com/"
 NEXT_STEP = {
     stale_base.STALE: (
-        "Update the branch so PR Gate reruns, or post Local evidence for the "
+        "Update the branch so CI reruns, or post Local evidence for the "
         "pull request merged onto current `main`, before merging it."
     ),
 }
@@ -91,9 +97,18 @@ def decide(event: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     return "report", payload
 
 
+def missing_check(comment_body: str) -> str | None:
+    """The required check Mergify's own explanation says was not received."""
+    match = GATE_NOT_RECEIVED.search(comment_body or "")
+    if not match:
+        return None
+    # Name it as the ruleset does, whatever case Mergify wrote it in.
+    return next(name for name in REQUIRED_CHECKS if name.lower() == match[1].lower())
+
+
 def gate_not_received(comment_body: str) -> bool:
-    """Whether Mergify's own explanation confirms the PR Gate check was missing."""
-    return bool(GATE_NOT_RECEIVED.search(comment_body or ""))
+    """Whether Mergify's own explanation confirms a required check was missing."""
+    return missing_check(comment_body) is not None
 
 
 def build_comment(
@@ -102,6 +117,7 @@ def build_comment(
     verdict: stale_base.Verdict | None,
     mergify_url: str | None = None,
     gate_missing: bool = False,
+    missing: str = "PR Gate",
 ) -> str:
     lines = [f"This pull request left the merge queue (`{code}`)."]
     if mergify_url and mergify_url.startswith(MERGIFY_LINK_PREFIX):
@@ -109,7 +125,7 @@ def build_comment(
     if gate_missing:
         lines.append(
             "Mergify's explanation says GitHub did not receive the required "
-            "`PR Gate` check for the final merge (#5661), and requeueing as it is "
+            f"`{missing}` check for the final merge (#5661), and requeueing as it is "
             "runs into the same refusal."
         )
     else:
@@ -242,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
             head,
             "result",
         )
+    missing = missing_check(comment.get("body", ""))
     post_comment(
         args.repo,
         number,
@@ -250,7 +267,8 @@ def main(argv: list[str] | None = None) -> int:
             left_at,
             verdict,
             mergify_url=comment.get("html_url"),
-            gate_missing=gate_not_received(comment.get("body", "")),
+            gate_missing=missing is not None,
+            missing=missing or "PR Gate",
         ),
     )
     print("comment posted")

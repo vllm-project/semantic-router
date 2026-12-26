@@ -184,6 +184,32 @@ class CommentTests(unittest.TestCase):
         self.assertFalse(dequeue_report.gate_not_received(body()))
         self.assertFalse(dequeue_report.gate_not_received(""))
 
+    def test_the_missing_check_is_named_after_the_ruleset_switch(self) -> None:
+        # #9969: the ruleset requires PR Qualification and CI Execution.
+        for name in ("PR Gate", "PR Qualification", "CI Execution"):
+            detail = (
+                f"> GitHub refuses to merge because the required status check `{name}` "
+                "has not been received"
+            )
+            with self.subTest(check=name):
+                self.assertEqual(dequeue_report.missing_check(detail), name)
+                self.assertTrue(dequeue_report.gate_not_received(detail))
+                text = dequeue_report.build_comment(
+                    CODE, LEFT_AT, None, gate_missing=True, missing=name
+                )
+                self.assertIn(f"required `{name}` check", text)
+        self.assertEqual(
+            dequeue_report.missing_check(
+                "the required status check `pr qualification` has not been received"
+            ),
+            "PR Qualification",
+        )
+        self.assertIsNone(
+            dequeue_report.missing_check(
+                "the required status check `Stale Base` has not been received"
+            )
+        )
+
     def test_a_pending_comment_gives_the_step_for_its_reason(self) -> None:
         for reason in (
             stale_base.NO_GATE,
@@ -332,6 +358,16 @@ class MainTests(unittest.TestCase):
         self.assertIn("#5661", with_detail[0][2])
         self.assertIn(url, without[0][2])
         self.assertNotIn("#5661", without[0][2])
+
+    def test_the_posted_comment_names_the_check_mergify_named(self) -> None:
+        confirmed = event()
+        confirmed["comment"]["body"] += (
+            "\n> GitHub refuses to merge because the required status check "
+            "`CI Execution` has not been received\n"
+        )
+        _, posted = self.run_main(confirmed, "--post")
+        self.assertIn("required `CI Execution` check", posted[0][2])
+        self.assertNotIn("`PR Gate` check", posted[0][2])
 
     def test_with_post_a_repeated_edit_writes_nothing(self) -> None:
         marker = dequeue_report.MARKER.format(left_at=LEFT_AT)
