@@ -51,6 +51,10 @@ type anthropicRequestWire struct {
 	ServiceTier       json.RawMessage            `json:"service_tier,omitempty"`
 	ContextManagement json.RawMessage            `json:"context_management,omitempty"`
 	Safeguards        json.RawMessage            `json:"safeguards,omitempty"`
+	// Thread is the Anthropic SDKs' server-held conversation state. Routing a
+	// turn reads the whole conversation, so the Router refuses it with the
+	// error code their SDKs retry without.
+	Thread json.RawMessage `json:"thread,omitempty"`
 }
 
 type anthropicMessageWire struct {
@@ -186,6 +190,9 @@ func (AnthropicMessagesCodec) DecodeRequest(body []byte, policy llmprotocol.Poli
 }
 
 func validateAnthropicRequestWire(wire anthropicRequestWire) error {
+	if err := rejectAnthropicThread(wire.Thread); err != nil {
+		return err
+	}
 	if wire.TopK != nil && *wire.TopK < 0 {
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_top_k", "Messages top_k cannot be negative", nil)
 	}
@@ -221,6 +228,26 @@ func validateAnthropicRequestWire(wire anthropicRequestWire) error {
 		)
 	}
 	return nil
+}
+
+const anthropicThreadUnsupportedCode = "thread_unsupported_request"
+
+// rejectAnthropicThread refuses server-held message threads. Anthropic's SDKs
+// act on error.details.error_code = thread_unsupported_request by retrying
+// without thread and sending the full conversation.
+func rejectAnthropicThread(thread json.RawMessage) error {
+	trimmed := bytes.TrimSpace(thread)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	protocolError := llmprotocol.NewError(
+		llmprotocol.ErrorInvalidRequest,
+		anthropicThreadUnsupportedCode,
+		"Anthropic message threads are not supported; send the full conversation without thread",
+		nil,
+	)
+	protocolError.DetailsErrorCode = anthropicThreadUnsupportedCode
+	return protocolError
 }
 
 func decodeAnthropicRequestFields(

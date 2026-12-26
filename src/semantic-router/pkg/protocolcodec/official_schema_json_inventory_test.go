@@ -315,6 +315,7 @@ func TestOfficialNestedJSONInventoriesAreClosed(t *testing.T) {
 		"anthropic_output_usage_details":  reflect.TypeOf(anthropicOutputUsageDetailsWire{}),
 		"anthropic_server_tool_usage":     reflect.TypeOf(anthropicServerToolUsageWire{}),
 		"anthropic_error":                 reflect.TypeOf(anthropicErrorWire{}),
+		"anthropic_error_details":         reflect.TypeOf(anthropicErrorDetailsWire{}),
 		"anthropic_transport_error":       reflect.TypeOf(anthropicTransportErrorWire{}),
 		"anthropic_message_delta_usage":   reflect.TypeOf(anthropicMessageDeltaUsageWire{}),
 	}

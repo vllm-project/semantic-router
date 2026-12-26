@@ -10,9 +10,11 @@ import (
 // OpenAI OpenAPI contract at 690521b1753dce0c6d6b275f583d22537679cff9 and the
 // generated Anthropic Messages API types at
 // d19dea9ed85bbb5fdb2d6f20fb6f903920ed23fa, plus the later published
-// context-editing, thinking-token-count, iteration-usage, and speed-mode fields.
-// Every field is either represented semantically or decoded into an explicit
-// unsupported_feature error; adding a silent JSON sink is not allowed.
+// context-editing, thinking-token-count, iteration-usage, speed-mode, and
+// message-thread fields.
+// Every field is either represented semantically, decoded into an explicit
+// unsupported_feature error, or refused with a dedicated documented request
+// error; adding a silent JSON sink is not allowed.
 func TestOfficialRequestFieldInventoriesAreClosed(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -53,7 +55,7 @@ func TestOfficialRequestFieldInventoriesAreClosed(t *testing.T) {
 			official: fields(
 				"cache_control", "container", "context_management", "inference_geo", "max_tokens", "messages", "metadata", "model",
 				"output_config", "service_tier", "stop_sequences", "stream", "system", "temperature", "thinking",
-				"tool_choice", "tools", "top_k", "top_p",
+				"thread", "tool_choice", "tools", "top_k", "top_p",
 			),
 			// Claude Code's auto mode sends it for Anthropic's classifier review.
 			extensions: fields("safeguards"),
@@ -78,6 +80,7 @@ func TestOfficialRequestFieldDispositionsAreClosed(t *testing.T) {
 		semantic    []string
 		transport   []string
 		unsupported []string
+		rejected    []string
 		extensions  []string
 		dropped     []string
 	}{
@@ -125,15 +128,18 @@ func TestOfficialRequestFieldDispositionsAreClosed(t *testing.T) {
 				"system", "temperature", "thinking", "tool_choice", "tools", "top_k", "top_p",
 			),
 			unsupported: fields("cache_control", "container", "inference_geo", "service_tier"),
-			extensions:  fields("safeguards"),
+			// Anthropic's SDKs act on the thread-specific error code, so the
+			// field fails with a dedicated invalid_request code, not unsupported_<field>.
+			rejected:   fields("thread"),
+			extensions: fields("safeguards"),
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			assertClosedFieldDisposition(t, test.name, jsonFieldNames(reflect.TypeOf(test.wire)), map[string][]string{
 				"semantic": test.semantic, "transport": test.transport,
-				"unsupported": test.unsupported, "extension": test.extensions,
-				"dropped": test.dropped,
+				"unsupported": test.unsupported, "rejected": test.rejected,
+				"extension": test.extensions, "dropped": test.dropped,
 			})
 		})
 	}

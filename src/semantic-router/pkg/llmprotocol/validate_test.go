@@ -496,6 +496,9 @@ func TestValidateResponseBoundsErrorIdentityAndMessage(t *testing.T) {
 		"error parameter": func(response *Response) {
 			response.Error.Parameter = strings.Repeat("p", limits.IdentifierBytes+1)
 		},
+		"error details code": func(response *Response) {
+			response.Error.DetailsErrorCode = strings.Repeat("d", limits.IdentifierBytes+1)
+		},
 		"error message": func(response *Response) {
 			response.Error.Message = strings.Repeat("m", limits.TextBytes+1)
 		},
@@ -565,6 +568,15 @@ func TestValidateProtocolErrorsRequireClosedCategoryAndMessage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateTransportErrorBoundsDetailsErrorCode(t *testing.T) {
+	limits := DefaultPolicy().Limits
+	transportError := TransportError{Error: &ProtocolError{
+		Category: ErrorInvalidRequest, Code: "thread_unsupported_request", Message: "request failed",
+		DetailsErrorCode: strings.Repeat("d", limits.IdentifierBytes+1),
+	}}
+	requireLLMProtocolErrorCode(t, ValidateTransportError(transportError, limits), "transport_error_limit")
 }
 
 func TestValidateErrorResponseStillValidatesUsage(t *testing.T) {

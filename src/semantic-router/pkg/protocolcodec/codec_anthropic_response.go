@@ -55,8 +55,13 @@ type anthropicServerToolUsageWire struct {
 }
 
 type anthropicErrorWire struct {
-	Type    string `json:"type"`
-	Message string `json:"message"`
+	Type    string                     `json:"type"`
+	Message string                     `json:"message"`
+	Details *anthropicErrorDetailsWire `json:"details,omitempty"`
+}
+
+type anthropicErrorDetailsWire struct {
+	ErrorCode string `json:"error_code"`
 }
 
 type anthropicTransportErrorWire struct {
@@ -136,7 +141,10 @@ func decodeAnthropicResponseResource(wire anthropicResponseWire, policy llmproto
 		Reported: llmprotocol.ReportedIdentity{Model: wire.Model},
 	}
 	if wire.Error != nil {
-		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Type), Code: wire.Error.Type, Message: wire.Error.Message, ProviderFramed: true}
+		response.Error = &llmprotocol.ProtocolError{
+			Category: decodeProviderErrorCategory(wire.Error.Type), Code: wire.Error.Type, Message: wire.Error.Message,
+			DetailsErrorCode: anthropicErrorDetailsCode(wire.Error.Details), ProviderFramed: true,
+		}
 		response.StopReason = llmprotocol.StopError
 	}
 	contents, err := decodeAnthropicResponseContent(wire.Content, policy)
@@ -460,7 +468,7 @@ func (AnthropicMessagesCodec) DecodeTransportError(
 		Error: &llmprotocol.ProtocolError{
 			Category: decodeProviderErrorCategory(wire.Error.Type),
 			Code:     wire.Error.Type, Message: wire.Error.Message,
-			ProviderFramed: true,
+			DetailsErrorCode: anthropicErrorDetailsCode(wire.Error.Details), ProviderFramed: true,
 		},
 		ProviderRequestID: wire.RequestID,
 	}, diagnostics, nil
@@ -473,10 +481,31 @@ func (AnthropicMessagesCodec) EncodeTransportError(transportError llmprotocol.Tr
 	}
 	wire := anthropicTransportErrorWire{
 		Type: "error", RequestID: transportError.ProviderRequestID,
-		Error: &anthropicErrorWire{Type: canonicalAnthropicErrorType(protocolError), Message: protocolError.Message},
+		Error: anthropicErrorWireFromProtocol(protocolError),
 	}
 	body, _ := json.Marshal(wire)
 	return body
+}
+
+// anthropicErrorWireFromProtocol renders a neutral error in the Messages
+// envelope, carrying details.error_code when the Router or a provider named
+// one.
+func anthropicErrorWireFromProtocol(protocolError *llmprotocol.ProtocolError) *anthropicErrorWire {
+	if protocolError == nil {
+		protocolError = llmprotocol.NewError(llmprotocol.ErrorInternal, "internal", "request failed", nil)
+	}
+	wire := &anthropicErrorWire{Type: canonicalAnthropicErrorType(protocolError), Message: protocolError.Message}
+	if protocolError.DetailsErrorCode != "" {
+		wire.Details = &anthropicErrorDetailsWire{ErrorCode: protocolError.DetailsErrorCode}
+	}
+	return wire
+}
+
+func anthropicErrorDetailsCode(details *anthropicErrorDetailsWire) string {
+	if details == nil {
+		return ""
+	}
+	return details.ErrorCode
 }
 
 func canonicalAnthropicErrorType(protocolError *llmprotocol.ProtocolError) string {
