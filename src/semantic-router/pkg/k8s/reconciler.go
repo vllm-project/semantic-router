@@ -26,6 +26,8 @@ import (
 	"time"
 
 	yamlv3 "gopkg.in/yaml.v3"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -47,6 +49,7 @@ const statusUpdateTimeout = 2 * time.Second
 // Reconciler reconciles IntelligentPool and IntelligentRoute CRDs
 type Reconciler struct {
 	client         client.Client
+	apiReader      client.Reader
 	scheme         *runtime.Scheme
 	runtimeManager manager.Manager
 	namespace      string
@@ -56,6 +59,10 @@ type Reconciler struct {
 	mu             sync.RWMutex
 	lastPool       *v1alpha1.IntelligentPool
 	lastRoute      *v1alpha1.IntelligentRoute
+	// servingPrevious describes the stored generation this replica serves
+	// while it has activated no current generation.
+	servingPrevious string
+	lastActiveSaved bool
 }
 
 // ReconcilerConfig holds configuration for the reconciler
@@ -86,6 +93,9 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to add v1alpha1 to scheme: %w", err)
 	}
+	if err = corev1.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("failed to add core/v1 to scheme: %w", err)
+	}
 
 	// Create manager options
 	options := manager.Options{
@@ -109,6 +119,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 
 	reconciler := &Reconciler{
 		client:         mgr.GetClient(),
+		apiReader:      mgr.GetAPIReader(),
 		scheme:         scheme,
 		runtimeManager: mgr,
 		namespace:      cfg.Namespace,
@@ -257,6 +268,11 @@ func (r *Reconciler) reconcile(ctx context.Context) error {
 		// repair external status changes without rebuilding the generation.
 		r.updatePoolStatus(ctx, pool, metav1.ConditionTrue, "Ready", "Configuration is active on this router")
 		r.updateRouteStatus(ctx, route, metav1.ConditionTrue, "Ready", "Configuration is active on this router")
+		if !r.lastActiveSaved {
+			if err := r.recordLastActive(ctx, pool, route); err != nil {
+				logging.Debugf("Retry of last active configuration write failed: %v", err)
+			}
+		}
 		return nil
 	}
 
@@ -271,6 +287,7 @@ func (r *Reconciler) reconcile(ctx context.Context) error {
 	r.mu.Lock()
 	r.lastPool = pool.DeepCopy()
 	r.lastRoute = route.DeepCopy()
+	r.servingPrevious = ""
 	r.mu.Unlock()
 
 	return nil
@@ -303,44 +320,15 @@ func (r *Reconciler) reportConflict(ctx context.Context, pools []v1alpha1.Intell
 
 // validateAndUpdate validates CRDs and updates configuration
 func (r *Reconciler) validateAndUpdate(ctx context.Context, pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute) error {
-	// Validate
-	if err := r.validate(pool, route); err != nil {
+	newConfig, err := r.buildCandidate(pool, route)
+	if err != nil {
 		return r.rejectInvalidCandidate(ctx, pool, route, err)
-	}
-
-	canonicalBase := config.CanonicalStaticConfigFromRouterConfig(r.staticConfig)
-	canonicalCfg, err := r.converter.Convert(pool, route, &canonicalBase)
-	if err != nil {
-		return r.rejectInvalidCandidate(ctx, pool, route, fmt.Errorf("failed to convert CRDs to canonical config: %w", err))
-	}
-
-	canonicalBytes, err := yamlv3.Marshal(canonicalCfg)
-	if err != nil {
-		return r.rejectInvalidCandidate(ctx, pool, route, fmt.Errorf("failed to marshal canonical config: %w", err))
-	}
-
-	newConfig, err := config.ParseYAMLBytes(canonicalBytes)
-	if err != nil {
-		return r.rejectInvalidCandidate(ctx, pool, route, fmt.Errorf("failed to normalize canonical config: %w", err))
-	}
-	newConfig.ConfigSource = config.ConfigSourceKubernetes
-
-	// Parsing already validates static global settings. Now validate the complete
-	// routing graph from CRDs before publishing the candidate to the runtime.
-	if err := config.ValidateKubernetesConfigContracts(newConfig); err != nil {
-		return r.rejectInvalidCandidate(ctx, pool, route, fmt.Errorf("kubernetes config validation failed: %w", err))
 	}
 
 	// Status publication is best-effort; it must never prevent runtime activation.
 	r.updatePoolStatus(ctx, pool, metav1.ConditionFalse, "Activating", "Waiting for runtime activation")
 	r.updateRouteStatus(ctx, route, metav1.ConditionFalse, "Activating", "Waiting for runtime activation")
-	var activationErr error
-	if r.onConfigUpdate == nil {
-		activationErr = errors.New("runtime activation callback is not configured")
-	} else {
-		activationErr = r.onConfigUpdate(ctx, newConfig)
-	}
-	if activationErr != nil {
+	if activationErr := r.activate(ctx, newConfig); activationErr != nil {
 		r.updatePoolStatus(ctx, pool, metav1.ConditionFalse, "ActivationFailed", activationErr.Error())
 		r.updateRouteStatus(ctx, route, metav1.ConditionFalse, "ActivationFailed", activationErr.Error())
 		return fmt.Errorf("config activation failed: %w", activationErr)
@@ -349,17 +337,74 @@ func (r *Reconciler) validateAndUpdate(ctx context.Context, pool *v1alpha1.Intel
 	// Update status to Ready
 	r.updatePoolStatus(ctx, pool, metav1.ConditionTrue, "Ready", "Configuration is active on this router")
 	r.updateRouteStatus(ctx, route, metav1.ConditionTrue, "Ready", "Configuration is active on this router")
+	if err := r.recordLastActive(ctx, pool, route); err != nil {
+		logging.Warnf("Failed to record the last active configuration: %v", err)
+	}
 
 	logging.Infof("Configuration updated successfully from CRDs")
 	return nil
 }
 
+// buildCandidate validates the pool and route and converts them, with the
+// static config, into the runtime config.
+func (r *Reconciler) buildCandidate(pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute) (*config.RouterConfig, error) {
+	if err := r.validate(pool, route); err != nil {
+		return nil, err
+	}
+
+	canonicalBase := config.CanonicalStaticConfigFromRouterConfig(r.staticConfig)
+	canonicalCfg, err := r.converter.Convert(pool, route, &canonicalBase)
+	if err != nil {
+		return nil, fmt.Errorf("failed to convert CRDs to canonical config: %w", err)
+	}
+
+	canonicalBytes, err := yamlv3.Marshal(canonicalCfg)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal canonical config: %w", err)
+	}
+
+	newConfig, err := config.ParseYAMLBytes(canonicalBytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed to normalize canonical config: %w", err)
+	}
+	newConfig.ConfigSource = config.ConfigSourceKubernetes
+
+	// Parsing already validates static global settings. Now validate the complete
+	// routing graph from CRDs before publishing the candidate to the runtime.
+	if err := config.ValidateKubernetesConfigContracts(newConfig); err != nil {
+		return nil, fmt.Errorf("kubernetes config validation failed: %w", err)
+	}
+	return newConfig, nil
+}
+
+func (r *Reconciler) activate(ctx context.Context, cfg *config.RouterConfig) error {
+	if r.onConfigUpdate == nil {
+		return errors.New("runtime activation callback is not configured")
+	}
+	return r.onConfigUpdate(ctx, cfg)
+}
+
+// recordLastActive is best-effort. Transient errors are retried on later ticks;
+// missing RBAC or an oversized spec are not.
+func (r *Reconciler) recordLastActive(ctx context.Context, pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute) error {
+	saveCtx, cancel := context.WithTimeout(ctx, statusUpdateTimeout)
+	defer cancel()
+	err := r.saveLastActive(saveCtx, pool, route)
+	r.lastActiveSaved = err == nil || apierrors.IsForbidden(err) || apierrors.IsInvalid(err) ||
+		apierrors.IsRequestEntityTooLargeError(err)
+	return err
+}
+
 // Every pre-activation failure must replace a previous Ready condition with
 // the rejected generation and its cause, including converter/encoding errors.
-// The last successfully activated snapshot remains unchanged for retries.
+// A replica with nothing active falls back to the last activated snapshot.
 func (r *Reconciler) rejectInvalidCandidate(ctx context.Context, pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute, err error) error {
-	r.updatePoolStatus(ctx, pool, metav1.ConditionFalse, "ValidationFailed", err.Error())
-	r.updateRouteStatus(ctx, route, metav1.ConditionFalse, "ValidationFailed", err.Error())
+	reason, message := "ValidationFailed", err.Error()
+	if serving := r.servePreviousGeneration(ctx, pool, route); serving != "" {
+		reason, message = "ServingPreviousGeneration", message+"; "+serving
+	}
+	r.updatePoolStatus(ctx, pool, metav1.ConditionFalse, reason, message)
+	r.updateRouteStatus(ctx, route, metav1.ConditionFalse, reason, message)
 	return err
 }
 

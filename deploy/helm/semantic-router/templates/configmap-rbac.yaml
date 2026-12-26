@@ -40,4 +40,40 @@ subjects:
     name: {{ include "semantic-router.dashboardServiceAccountName" . }}
     namespace: {{ include "semantic-router.namespace" . }}
   {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "semantic-router.fullname" . }}-last-active-config
+  namespace: {{ include "semantic-router.namespace" . }}
+  labels:
+    {{- include "semantic-router.labels" . | nindent 4 }}
+rules:
+  # With config_source kubernetes, the Router records the last activated
+  # IntelligentPool/IntelligentRoute specs so a new replica can serve them
+  # while the current generation is invalid (issue #9565). Kubernetes cannot
+  # limit create by resourceNames.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["semantic-router-last-active-config"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "semantic-router.fullname" . }}-last-active-config
+  namespace: {{ include "semantic-router.namespace" . }}
+  labels:
+    {{- include "semantic-router.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "semantic-router.fullname" . }}-last-active-config
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "semantic-router.serviceAccountName" . }}
+    namespace: {{ include "semantic-router.namespace" . }}
 {{- end }}
