@@ -66,7 +66,7 @@ def test_null_count_is_not_an_omitted_count(path: str) -> None:
 
 
 @pytest.mark.parametrize("layout", ["single", "split", "intermediate"])
-@pytest.mark.parametrize("initial_write", [None, 10])
+@pytest.mark.parametrize("initial_write", [None, 0, 10])
 def test_prompt_bucket_agreement_across_usage_snapshots(
     layout: str, initial_write: int | None
 ) -> None:

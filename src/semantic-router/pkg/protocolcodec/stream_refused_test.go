@@ -19,8 +19,12 @@ func TestStreamRefusedReadsARefusalBeforeTheAnswer(t *testing.T) {
 		sseEvent("message_stop", `{"type":"message_stop"}`)
 	text := sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`) +
 		sseEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Here"}}`)
+	thinking := sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`)
+	redacted := sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"c2VhbGVk"}}`)
 	role := chatStartChunk(`{"role":"assistant"}`, "null")
 	done := "data: [DONE]\n\n"
+	created := sseEvent("response.created", `{"type":"response.created","sequence_number":0,"response":{"id":"resp_1","model":"m","status":"in_progress","output":[]}}`)
+	reasoningItem := sseEvent("response.output_item.added", `{"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[]}}`)
 
 	tests := []struct {
 		name             string
@@ -33,7 +37,13 @@ func TestStreamRefusedReadsARefusalBeforeTheAnswer(t *testing.T) {
 		{"messages refused after its answer started", llmprotocol.AnthropicMessagesV1, messageStart + text + refusal, true, false},
 		{"messages empty answer", llmprotocol.AnthropicMessagesV1, messageStart + endTurn, true, false},
 		{"messages answer", llmprotocol.AnthropicMessagesV1, messageStart + text, true, false},
+		{"messages thinking with its text left out", llmprotocol.AnthropicMessagesV1, messageStart + thinking, true, false},
+		{"messages redacted thinking", llmprotocol.AnthropicMessagesV1, messageStart + redacted, true, false},
+		{"messages refused after it started thinking", llmprotocol.AnthropicMessagesV1, messageStart + thinking + refusal, true, false},
+		{"responses opening", llmprotocol.OpenAIResponsesV1, created, false, false},
+		{"responses reasoning with its text left out", llmprotocol.OpenAIResponsesV1, created + reasoningItem, true, false},
 		{"chat opening", llmprotocol.OpenAIChatV1, role, false, false},
+		{"chat opening with empty reasoning", llmprotocol.OpenAIChatV1, chatStartChunk(`{"role":"assistant","content":"","reasoning_content":""}`, "null"), false, false},
 		{"chat filtered before its answer", llmprotocol.OpenAIChatV1, role + chatStartChunk(`{}`, `"content_filter"`) + done, true, true},
 		{"chat refusal alone", llmprotocol.OpenAIChatV1, role + chatStartChunk(`{"refusal":"I can't help with that."}`, "null") + chatStartChunk(`{}`, `"stop"`) + done, true, true},
 		{"chat empty answer", llmprotocol.OpenAIChatV1, role + chatStartChunk(`{}`, `"stop"`) + done, true, false},

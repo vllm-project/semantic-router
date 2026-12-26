@@ -119,6 +119,11 @@ def _summary(
             else "selected model observation is incomplete"
         )
         failures.append(f"{label}: {reason}")
+    if any(
+        row["transport_status"] == "completed" and row["response_model"] is None
+        for row in turns
+    ):
+        failures.append(f"{label}: response model observation is incomplete")
     prompt = _sum_known([row["prompt_tokens"] for row in turns])
     output = _sum_known([row["completion_tokens"] for row in turns])
     ratio = probe["cached_prompt_ratio"]
@@ -177,7 +182,10 @@ def _summary(
                 Counter(
                     row["cached_token_source"]
                     for row in turns
-                    if row["success"] and row["cached_token_source"] is not None
+                    if row["success"]
+                    and row["transport_status"] == "completed"
+                    and row["output_complete"] is True
+                    and row["cached_token_source"] is not None
                 ).items()
             )
         ),

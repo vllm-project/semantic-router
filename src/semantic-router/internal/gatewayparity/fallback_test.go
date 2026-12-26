@@ -310,19 +310,38 @@ func TestNativeFallbackDeadlineCoversProviderRetries(t *testing.T) {
 
 func TestNativeFallbackDispatchesBeforePrimaryErrorBodyFinishes(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		prefix string
+		name     string
+		prefix   string
+		failover bool
 	}{
-		{"headers only", ""},
-		{"partial error body", `{"error":`},
+		{"headers only", "", false},
+		{"partial error body", `{"error":`, false},
+		{"failover headers only", "", true},
+		{"failover partial error body", `{"error":{"message":"overloaded"`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			maxAttempts := "2"
+			if tc.failover {
+				maxAttempts = "3"
+			}
 			configYAML := strings.NewReplacer(
 				"    - name: primary-model\n", "    - name: primary-model\n      reliability:\n        first_byte_timeout: 5s\n",
-				"      max_attempts: 3\n", "      max_attempts: 2\n      total_timeout: 1s\n      per_attempt_timeout: 500ms\n",
+				"      max_attempts: 3\n", "      max_attempts: "+maxAttempts+"\n      total_timeout: 1s\n      per_attempt_timeout: 500ms\n",
 			).Replace(fallbackConfig)
+			if tc.failover {
+				configYAML += `
+global:
+  router:
+    learning:
+      enabled: true
+      adaptation: {enabled: false}
+      protection: {enabled: true, scope: session, session_policy: {enabled: true, failover: {enabled: true}}}
+`
+			}
 			backupStarted := make(chan struct{})
+			var primaryHits, secondaryHits atomic.Int32
 			primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				primaryHits.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = io.WriteString(w, tc.prefix)
@@ -334,20 +353,35 @@ func TestNativeFallbackDispatchesBeforePrimaryErrorBodyFinishes(t *testing.T) {
 				}
 			})
 			secondary := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				close(backupStarted)
+				if secondaryHits.Add(1) == 1 {
+					close(backupStarted)
+				}
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, `data: {"id":"chatcmpl-backup","object":"chat.completion.chunk","created":1,"model":"fallback-model","choices":[{"index":0,"delta":{"role":"assistant","content":"from backup"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
 			})
 			frontend := gatewayOver(t, configYAML, map[string]http.Handler{"PRIMARY": primary, "SECONDARY": secondary}, true)
 			payload := strings.Replace(fallbackRequest, "{", `{"stream":true,`, 1)
-			resp, err := frontend.Client().Post(frontend.URL+"/v1/chat/completions", "application/json", strings.NewReader(payload))
+			req, err := http.NewRequest(http.MethodPost, frontend.URL+"/v1/chat/completions", strings.NewReader(payload))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			req.Header.Set("Content-Type", "application/json")
+			if tc.failover {
+				req.Header.Set("x-claude-code-session-id", t.Name())
+			}
+			resp, err := frontend.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
 			body, err := io.ReadAll(resp.Body)
 			if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "from backup") || !strings.Contains(string(body), "data: [DONE]") {
-				t.Fatalf("status=%d body=%q err=%v, want the backup stream", resp.StatusCode, body, err)
+				t.Fatalf("status=%d primary=%d secondary=%d body=%q err=%v, want the backup stream",
+					resp.StatusCode, primaryHits.Load(), secondaryHits.Load(), body, err)
+			}
+			if primaryHits.Load() != 1 || secondaryHits.Load() != 1 {
+				t.Fatalf("hits primary=%d secondary=%d, want 1 primary and 1 secondary call",
+					primaryHits.Load(), secondaryHits.Load())
 			}
 		})
 	}

@@ -223,6 +223,8 @@ leaves each group's `correct` and `accuracy` null. The Dashboard shows
 **Not applicable** for cache-only quality and for the target summary when a
 cache observation is mixed with graded cases. Individual graded benchmarks
 retain their own scores.
+Binary replays retain the saved grades in their fault summaries; routing previews
+have no grades.
 Observed cases do not become scored cases. Binary-only comparison, replay,
 regrade and training export reject
 them. Latency, URL differences and a stable session ID do not prove cache reuse,

@@ -28,7 +28,13 @@ checkpoint's compressed tensors as they are stored:
   as the per-row epilogue applies them; exact kernels keep the scaled product.
   Before PyTorch 2.12 Ada's per-row kernel cannot run in a graph, so approximate
   kernels take every product unscaled there and exact kernels run without graphs
-  (``capture_safe``).
+  (``capture_safe``). On compute capability 12.1 (GB10) the CUDA image's
+  PyTorch 2.10 cannot run the per-row product: CUDA 12.8 builds its kernel for
+  12.0's arch-specific target only. Where a later PyTorch runs it (2.14, 2.15)
+  it turns slow from a few thousand rows (1.9x the BF16 GEMM at 8192), so every
+  product on 12.1 is unscaled: exact kernels in FP32, approximate kernels in
+  BF16 (0.54-0.85x the BF16 GEMM, where FP32 reaches 1.35x; within 2.4 BF16
+  ulps of FP32).
   The scaled product writes BF16 whatever the dtype (hipBLASLt's row-wise
   scaling writes nothing else), cast to the activation dtype after, and a cast
   of the whole model to another dtype leaves the FP8 weight as stored.
@@ -201,9 +207,11 @@ class Float8Linear(nn.Module):
 
     weight: torch.Tensor
     weight_scale: torch.Tensor
-    unscaled_product: bool = False  # approximate kernels on Ada (``UNSCALED_ROWS``)
+    unscaled_product: bool = False  # approximate kernels on Ada and 12.1
     unscaled_rows = UNSCALED_ROWS
+    unscaled_dtype = torch.float32  # what the approximate unscaled product writes
     ada = False
+    rowwise = True  # False on 12.1: every product unscaled
 
     def __init__(self, linear: nn.Linear):
         super().__init__()
@@ -253,8 +261,13 @@ class Float8Linear(nn.Module):
             raise ValueError(FLOAT8_DEVICES)
         if torch.version.hip is None:
             capability = torch.cuda.get_device_capability(self.weight.device)
-            self.ada = self.unscaled_product = capability == (8, 9)
-            self.unscaled_rows = UNSCALED_ROWS if ROWWISE_CAPTURE_SAFE else 0
+            self.ada = capability == (8, 9)
+            self.rowwise = capability != (12, 1)
+            self.unscaled_product = self.ada or not self.rowwise
+            self.unscaled_rows = (
+                UNSCALED_ROWS if ROWWISE_CAPTURE_SAFE and self.rowwise else 0
+            )
+            self.unscaled_dtype = torch.float32 if self.rowwise else torch.bfloat16
             self.one = torch.ones((), device=self.weight.device)
         if fmt == torch.float8_e4m3fnuz and self.weight.dtype == torch.float8_e4m3fn:
             # The same bits mean half the value in e4m3fnuz; -128 (negative zero in
@@ -267,25 +280,44 @@ class Float8Linear(nn.Module):
             self.weight_scale = self.weight_scale * 2
         # views and the kernel bound once: without graphs every call's host time counts
         self.weight_t, self.scale_t = self.weight.t(), self.weight_scale.t()
+        self.scale_t_bf16 = self.scale_t.to(torch.bfloat16)
         from ...accel.triton_fp8 import quantize_rows
 
         self.quantize_rows = quantize_rows
 
+    def _unscaled(
+        self, q: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype
+    ) -> torch.Tensor:
+        # one scale per operand, then the row and channel scales as the per-row epilogue applies them
+        out = torch._scaled_mm(
+            q, self.weight_t, scale_a=self.one, scale_b=self.one, out_dtype=dtype
+        )
+        if dtype == torch.float32:
+            return out * scale * self.scale_t
+        return out * scale.to(dtype) * self.scale_t_bf16
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        shape = x.shape
-        rows = x.reshape(-1, shape[-1])
+        out = self.product(*self.quantize(x), x.dtype)
+        return out.reshape(*x.shape[:-1], self.out_features)
+
+    def quantize(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """``x``'s rows in the weight's FP8 format, and each row's scale."""
+        rows = x.reshape(-1, x.shape[-1])
         if rows.stride(-1) != 1:
             rows = rows.contiguous()
-        q, scale = self.quantize_rows(rows, self.weight.dtype)
-        if self.unscaled_product and rows.shape[0] >= self.unscaled_rows:
-            out = torch._scaled_mm(
-                q,
-                self.weight_t,
-                scale_a=self.one,
-                scale_b=self.one,
-                out_dtype=torch.float32,
-            )
-            out = (out * scale * self.scale_t).to(x.dtype)
+        codes: tuple[torch.Tensor, torch.Tensor] = self.quantize_rows(
+            rows, self.weight.dtype
+        )
+        return codes
+
+    def product(
+        self, q: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype
+    ) -> torch.Tensor:
+        """The layer's output ``[rows, out]`` in ``dtype`` from its input's quantized rows (``quantize``)."""
+        if self.unscaled_product and q.shape[0] >= self.unscaled_rows:
+            out = self._unscaled(q, scale, self.unscaled_dtype).to(dtype)
+        elif not self.rowwise:
+            out = self._unscaled(q, scale, torch.float32).to(dtype)
         else:
             # row-wise scales write BF16 only (hipBLASLt refuses FP16 and FP32)
             out = torch._scaled_mm(
@@ -294,10 +326,8 @@ class Float8Linear(nn.Module):
                 scale_a=scale,
                 scale_b=self.scale_t,
                 out_dtype=torch.bfloat16,
-            ).to(x.dtype)
-        if self.bias is not None:
-            out = out + self.bias
-        return out.reshape(*shape[:-1], self.out_features)
+            ).to(dtype)
+        return out if self.bias is None else out + self.bias
 
 
 class NVFP4Linear(nn.Module):
@@ -486,12 +516,15 @@ def _slices(rows: torch.Tensor) -> tuple[torch.Tensor, ...]:
 
 
 def project(x: torch.Tensor, *projections: nn.Module) -> list[torch.Tensor]:
-    """``[projection(x) for projection in projections]``, quantizing ``x`` once per NVFP4 input global scale.
+    """``[projection(x) for projection in projections]``, quantizing ``x`` once for FP8 layers and once per NVFP4
+    input global scale.
 
-    Projections that read one input (q / k / v, gate / up) hold one input
-    global scale in the NVFP4 packages compressed-tensors writes, so their FP4
-    activations are the same bytes: quantized once, each product is the one its
-    own call gives. Other layers, and NVFP4 layers of another scale, run alone.
+    FP8 activations are scaled by their own rows, so every FP8 layer that
+    reads ``x`` reads the same bytes. Projections that read one input (q / k /
+    v, gate / up) hold one input global scale in the NVFP4 packages
+    compressed-tensors writes, so their FP4 activations are the same bytes
+    too: quantized once, each product is the one its own call gives. Other
+    layers, and NVFP4 layers of another scale, run alone.
     Long inputs go slice by slice, as a layer alone takes them, so only one
     slice's FP4 copy per input global scale is alive at a time.
     """
@@ -499,6 +532,17 @@ def project(x: torch.Tensor, *projections: nn.Module) -> list[torch.Tensor]:
     group = first.merged if isinstance(first, NVFP4Linear) else None
     if group is not None and group.is_all_of(projections):
         return group.project(x, projections)
+    fp8 = [p for p in projections if isinstance(p, Float8Linear)]
+    if len(fp8) > 1:
+        codes8 = fp8[0].quantize(x)
+        return [
+            (
+                p.product(*codes8, x.dtype).reshape(*x.shape[:-1], p.out_features)
+                if isinstance(p, Float8Linear)
+                else p(x)
+            )
+            for p in projections
+        ]
     fp4 = [p for p in projections if isinstance(p, NVFP4Linear)]
     products: dict[int, list[torch.Tensor]] = {id(p): [] for p in fp4}
     if fp4:

@@ -16,6 +16,7 @@ from cli.sr_bench.service import Server
 from cli.sr_bench.transport import normalize_usage
 from test_sr_bench_cache_probe import (
     ROOT,
+    Handler,
     Provider,
     benchmark_cli,
     document,
@@ -419,8 +420,14 @@ def test_unknown_evidence_cannot_pass_release_readers_via_native_defaults(
             assert export["router"]["prompt_tokens"] == 300
             assert export["router"]["completion_tokens"] is None
         if problem == "model_missing":
+            assert export["validation_failures"] == [
+                "router: response model observation is incomplete"
+            ]
             assert all(
-                row["response_model"] is None for row in export["router"]["turns"]
+                row["selected_model"] == "reported-model"
+                and row["response_model"] is None
+                and row["cached_tokens"] == 40
+                for row in export["router"]["turns"]
             )
         if problem == "selection_header_missing":
             assert (
@@ -502,6 +509,9 @@ def test_failed_repeat_keeps_only_the_reported_router_selection(
         _, error, undispatched = export["router"]["turns"]
         assert error["status"] == status and error["success"] is False
         assert error["selected_model"] == selected
+        assert error["config_hash"] == (
+            provider.config_hash if selected is not None else None
+        )
         assert error["response_model"] is None and error["cached_tokens"] is None
         assert undispatched["status"] is None and undispatched["selected_model"] is None
         assert (
@@ -549,12 +559,95 @@ def test_failed_calls_and_unstarted_baseline_remain_in_compatibility_output(
             assert export["router"]["turns"][1]["status"] is None
             assert "0" not in export["router"]["status_counts"]
         failed_turn = export["router"]["turns"][1]
+        expected_hash = (
+            provider.config_hash if fault in {"truncated", "length"} else None
+        )
+        assert failed_turn["config_hash"] == expected_hash
+        assert (
+            service.store.calls(report["run_id"])[1].get("config_hash") == expected_hash
+        )
+        assert export["router"]["cached_token_source_counts"] == {
+            "usage.prompt_tokens_details.cached_tokens": 1
+        }
         assert failed_turn["response_model"] == (
             "reported-model" if fault in {"truncated", "length"} else None
         )
         if fault == "truncated":
             assert failed_turn["selected_model"] is None
         assert backend.requests == []
+
+
+@pytest.mark.parametrize(
+    ("fault", "effect"),
+    [("http", {"status": 503}), ("truncated", {"stream_cut_short": True})],
+    ids=["http-503", "cut-stream"],
+)
+def test_acknowledged_router_fault_skips_only_the_dependent_cache_arm(
+    tmp_path: Path,
+    provider: Provider,
+    service: Server,
+    fault: str,
+    effect: dict[str, int | bool],
+) -> None:
+    case_id = cache_probe.BENCHMARK_ID + "/repeated-prefix"
+    receipt = {"call_index": provider.fault_at, **effect}
+
+    class ScheduledFault(Handler):
+        def end_headers(self) -> None:
+            schedule = self.headers.get("x-vsr-fault-schedule-id")
+            index = self.headers.get("x-vsr-fault-call-index")
+            if (schedule, index) == (case_id, str(provider.fault_at)):
+                self.send_header("x-mock-fault-injected", "true")
+                self.send_header("x-mock-fault-receipt", json.dumps(receipt))
+            super().end_headers()
+
+    provider.RequestHandlerClass = ScheduledFault
+    provider.fault = fault
+    with running_provider() as backend:
+        value = paired_document(root=tmp_path, router=provider, backend=backend)
+        cache_case = json.loads(Path(value.pop("dataset")["path"]).read_text())
+        control = {
+            "id": "control",
+            "benchmark": "mmlu-pro",
+            "messages": [{"role": "user", "content": "Return A"}],
+            "answer": "A",
+        }
+        value["cases"] = [cache_case, control]
+        value["fault_schedules"] = {case_id: [receipt]}
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 2, result.stderr
+        report = json.loads(result.stdout)
+        assert [request["body"]["messages"] for request in backend.requests] == [
+            control["messages"]
+        ]
+        calls = service.store.calls(report["run_id"])
+        router_calls = [
+            c for c in calls if c["case_id"] == case_id and c["target_id"] == "router"
+        ]
+        assert len(router_calls) == provider.fault_at + 1
+        assert (
+            router_calls[-1]["scheduled_fault"]
+            == router_calls[-1]["injected_fault"]
+            == receipt
+        )
+        assert router_calls[-1]["status"] == "failed"
+        assert router_calls[-1]["response_status"] == effect.get(
+            "status", HTTPStatus.OK
+        )
+        assert {
+            row["target_id"]: row["status"]
+            for row in service.store.results(report["run_id"])
+            if row["case_id"] == "control"
+        } == {"router": "completed", "direct-backend": "completed"}
+        direct = next(
+            b["cache_observation"]
+            for b in report["benchmarks"]
+            if b["benchmark"] == cache_probe.BENCHMARK_ID
+            and b["target_id"] == "direct-backend"
+        )
+        assert direct["attempted_repeats"] == 0
+        assert direct["undispatched_repeats"] == direct["planned_repeats"] == 3
+        assert direct["cached_prompt_ratio"] is None
 
 
 def test_direct_only_and_mixed_runs_do_not_claim_a_native_router_pair(
@@ -746,6 +839,66 @@ def test_report_rechecks_final_counts_in_previously_qualified_receipts(
     probe = json.loads(reopened.stdout)["benchmarks"][0]["cache_observation"]
     assert probe["cached_prompt_ratio"] is None
     assert probe["validation"]["status"] == "incomplete"
+    assert service.store.calls(run_id) == saved
+
+
+@pytest.mark.parametrize("initial_write", [None, 10], ids=["omitted", "positive"])
+def test_legacy_normalized_writes_do_not_invent_field_presence(
+    tmp_path: Path, provider: Provider, service: Server, initial_write: int | None
+) -> None:
+    first = usage()
+    if initial_write is not None:
+        first["prompt_tokens_details"]["cache_write_tokens"] = initial_write
+    provider.usage_by_request = [
+        [
+            first,
+            {**usage(cached=None), "prompt_tokens_details": {"cache_write_tokens": 20}},
+        ],
+        [usage()],
+    ]
+    with running_provider() as backend:
+        value = paired_document(
+            root=tmp_path, router=provider, backend=backend, repeats=2
+        )
+        value["benchmark_options"] = {
+            cache_probe.BENCHMARK_ID: {
+                "evidence_ref": DECLARED_REF,
+                "evidence_image_tag": DECLARED_IMAGE,
+                "thresholds": {"min_cached_prompt_ratio": 0.3},
+            }
+        }
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 0, result.stderr
+    run_id = json.loads(result.stdout)["run_id"]
+    call = service.store.calls(run_id)[0]
+    legacy = {**call["provider_cache_observation"], "event_issues": {}}
+    legacy.pop("stream_prompt_buckets")
+    service.store.finish_call(
+        call["id"], "completed", {"provider_cache_observation": legacy}
+    )
+    saved = service.store.calls(run_id)
+
+    reread = benchmark_cli(service=service, args=["report", run_id])
+    assert reread.returncode == 0, reread.stderr
+    report = json.loads(reread.stdout)
+    probe = report["benchmarks"][0]["cache_observation"]
+    matches = initial_write is None
+    assert probe["cached_prompt_ratio"] == (0.4 if matches else None)
+    assert probe["validation"]["status"] == ("pass" if matches else "incomplete")
+    if matches:
+        assert (
+            probe["repeats"][0]["provider_cache_observation"]["usage"][
+                "cache_write_tokens"
+            ]
+            == 20
+        )
+    export = report["cache_probe_compatibility"]
+    assert export["status"] == ("complete" if matches else "incomplete")
+    artifact = tmp_path / "cache.json"
+    artifact.write_text(json.dumps(export))
+    branch, ga = consume_cache_artifact(artifact=artifact, output=tmp_path / "consumer")
+    assert branch["checks"]["cache_token_probe_ok"] is matches
+    assert ga["status"] == ("passed" if matches else "blocked")
     assert service.store.calls(run_id) == saved
 
 

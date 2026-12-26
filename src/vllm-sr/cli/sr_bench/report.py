@@ -533,7 +533,7 @@ def metric(
             subject,
             total,
             planned_case_ids=planned_case_ids,
-            binary_grades=mode == "live" and not non_binary,
+            binary_grades=mode != "preview" and not non_binary,
         ),
         "queue_wait_p50_s": percentile(
             [r["queue_wait_s"] for r in results if r.get("queue_wait_s") is not None],
@@ -941,6 +941,13 @@ def cache_observation_report(
         for row in completed
         if isinstance(row["provider_cache_observation"], dict)
     ]
+    reporting_observations = [
+        row["provider_cache_observation"]
+        for row in successes
+        if row["status"] == "completed"
+        and row["output_complete"] is True
+        and isinstance(row["provider_cache_observation"], dict)
+    ]
     receipts = [
         row["provider_cache_observation"]
         for row in repeats
@@ -951,7 +958,9 @@ def cache_observation_report(
         for row in observations
     )
     states = [
-        row["state"] for row in observations if row["state"] in CACHE_REPORTING_STATES
+        row["state"]
+        for row in reporting_observations
+        if row["state"] in CACHE_REPORTING_STATES
     ]
     usage_complete = (
         execution_complete
@@ -972,7 +981,7 @@ def cache_observation_report(
         if tokens is not None
         else None
     )
-    field_count = sum(row["field_present"] is True for row in observations)
+    field_count = sum(row["field_present"] is True for row in reporting_observations)
     latencies = [
         row["latency_s"] * 1000 for row in completed if row["latency_s"] is not None
     ]
@@ -992,7 +1001,11 @@ def cache_observation_report(
         "planned_repeats": len(repeats),
         "attempted_repeats": sum(row["call_id"] is not None for row in repeats),
         "completed_repeats": len(completed),
-        "failed_repeats": sum(row["status"] == "failed" for row in repeats),
+        "failed_repeats": sum(
+            row["status"] == "failed"
+            or (row["status"] == "completed" and row["output_complete"] is False)
+            for row in repeats
+        ),
         "cancelled_repeats": sum(
             row["status"] in {"cancelled", "interrupted"} for row in repeats
         ),
@@ -1015,7 +1028,9 @@ def cache_observation_report(
             max(states, key=CACHE_REPORTING_STATES.index) if states else None
         ),
         "cache_reporting_counts": dict(
-            Counter(row["state"] or row["qualification"] for row in observations)
+            Counter(
+                row["state"] or row["qualification"] for row in reporting_observations
+            )
         ),
         "cached_token_field_present": field_count,
         "cached_token_field_rate": (
@@ -1024,7 +1039,7 @@ def cache_observation_report(
             else None
         ),
         "cached_token_source_counts": dict(
-            Counter(row["source"] for row in observations if row["source"])
+            Counter(row["source"] for row in reporting_observations if row["source"])
         ),
         "evidence_reason_counts": dict(
             Counter(reason for row in receipts for reason in row["reasons"])
@@ -1772,7 +1787,7 @@ def make_report(store, run_id):
             results,
             [c for c in calls if c["role"] == "subject"],
             len(cells),
-            binary_grades=manifest["mode"] == "live"
+            binary_grades=manifest["mode"] != "preview"
             and all(
                 m.get("result_kind", BINARY_RESULT) == BINARY_RESULT for m in metrics
             ),

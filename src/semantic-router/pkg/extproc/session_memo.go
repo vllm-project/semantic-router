@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -39,6 +40,12 @@ type sessionMemoEntry struct {
 	value   string // what the Router keeps for it
 	model   string // the model whose reply carried it
 	expires time.Time
+	// shared is when the shared state store last took the entry's copy or
+	// kept it for another ttl.
+	shared time.Time
+	// absent marks a key the shared state store has nothing for. Only getHeld
+	// leaves one.
+	absent bool
 }
 
 func (entry *sessionMemoEntry) size() int {
@@ -55,6 +62,16 @@ type sessionMemo struct {
 	limit   int
 	budget  int // bytes
 	bytes   int
+	// due are the entries whose copy in the shared state store has to be kept
+	// for another ttl, which one goroutine at a time does (keepShared).
+	due     []sessionMemoRenewal
+	keeping bool
+}
+
+// sessionMemoRenewal is an entry whose shared copy is kept for another ttl.
+type sessionMemoRenewal struct {
+	entry sessionMemoEntry
+	ttl   time.Duration
 }
 
 func newSessionMemo(name string, limit, budget int) *sessionMemo {
@@ -93,13 +110,13 @@ func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, 
 			return
 		}
 		memo.bytes -= entry.size()
-		entry.value, entry.model, entry.expires = value, model, now.Add(ttl)
+		entry.value, entry.model, entry.expires, entry.shared, entry.absent = value, model, now.Add(ttl), now, false
 		memo.bytes += entry.size()
 		memo.order.MoveToFront(element)
 	} else if expected != "" {
 		return
 	} else {
-		entry := &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl)}
+		entry := &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl), shared: now}
 		memo.entries[key] = memo.order.PushFront(entry)
 		memo.bytes += entry.size()
 	}
@@ -111,24 +128,100 @@ func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, 
 	}
 }
 
-// get returns the entry for key and keeps it for another ttl: a session that
-// keeps using an entry keeps it. An entry another Router remembered comes from
-// the shared state store and is kept here too. This Router's own entry, when
-// it has one, comes first.
+// get returns the entry for key and keeps it for another ttl, here and in the
+// shared state store: a session that keeps using an entry keeps it, whichever
+// Router serves it next. An entry another Router remembered comes from the
+// shared state store and is kept here too. This Router's own entry, when it
+// has one, comes first.
 func (memo *sessionMemo) get(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
-	if entry, ok := memo.getLocal(key, ttl, now); ok {
-		return entry, true
+	entry, found, _ := memo.lookup(key, ttl, now)
+	return entry, found
+}
+
+// getHeld is get for a key in a client's history, such as a tool-call id. The
+// Router remembered it, if it did, before the client had it, so a miss is
+// final and is remembered as well. The history of a long tool loop holds a
+// thousand keys the store knows nothing of, and each request projects the
+// history for every candidate: asking for each key every time takes seconds.
+// Only the newest reply's keys may still be on their way to the store, from
+// the Router that served it, so their misses are asked for again.
+func (memo *sessionMemo) getHeld(key sessionMemoKey, newest bool, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
+	entry, found, answered := memo.lookup(key, ttl, now)
+	if !found && answered && !newest {
+		memo.putAbsent(key, ttl, now)
 	}
-	encoded, ok := sessiontelemetry.GetSessionMemo(memo.name, key.shared(), ttl)
-	if !ok {
-		return sessionMemoEntry{}, false
+	return entry, found
+}
+
+// lookup reads the entry for key as get does. answered is false when neither
+// this Router nor a shared state store could tell.
+func (memo *sessionMemo) lookup(key sessionMemoKey, ttl time.Duration, now time.Time) (entry sessionMemoEntry, found, answered bool) {
+	if local, ok := memo.getLocal(key, ttl, now); ok {
+		if local.absent {
+			return sessionMemoEntry{}, false, true
+		}
+		if now.Sub(local.shared) >= ttl/2 {
+			memo.keepShared(local, ttl, now)
+		}
+		return local, true, true
 	}
+	encoded, found, answered := sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
 	var shared sharedSessionMemo
-	if json.Unmarshal(encoded, &shared) != nil {
-		return sessionMemoEntry{}, false
+	if !found || json.Unmarshal(encoded, &shared) != nil {
+		return sessionMemoEntry{}, false, answered
 	}
 	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
-	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
+	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true, true
+}
+
+// putAbsent remembers here that the shared state store has nothing for key,
+// for as long as an entry is kept.
+func (memo *sessionMemo) putAbsent(key sessionMemoKey, ttl time.Duration, now time.Time) {
+	memo.putLocal(key, "", "", ttl, now)
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	if element, ok := memo.entries[key]; ok {
+		element.Value.(*sessionMemoEntry).absent = true
+	}
+}
+
+// keepShared has the shared state store keep its copy of entry for another
+// ttl. Only a read of the store does so otherwise, and a Router that has an
+// entry of its own reads that: without this the store's copy would run out
+// while the session goes on, and the next Router to serve the session would
+// know nothing of the entry. The store is written to behind the request, so a
+// long history costs it nothing.
+func (memo *sessionMemo) keepShared(entry sessionMemoEntry, ttl time.Duration, now time.Time) {
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	element, ok := memo.entries[entry.key]
+	if !ok || now.Sub(element.Value.(*sessionMemoEntry).shared) < ttl/2 {
+		return // dropped, or another request of the session was first
+	}
+	element.Value.(*sessionMemoEntry).shared = now
+	memo.due = append(memo.due, sessionMemoRenewal{entry: entry, ttl: ttl})
+	if !memo.keeping {
+		memo.keeping = true
+		go memo.keepDue()
+	}
+}
+
+// keepDue keeps the shared copies that are due until none is left.
+func (memo *sessionMemo) keepDue() {
+	for {
+		memo.mu.Lock()
+		if len(memo.due) == 0 {
+			memo.due, memo.keeping = nil, false
+			memo.mu.Unlock()
+			return
+		}
+		next := memo.due[0]
+		memo.due = memo.due[1:]
+		memo.mu.Unlock()
+		if encoded, err := json.Marshal(sharedSessionMemo{Value: next.entry.value, Model: next.entry.model}); err == nil {
+			sessiontelemetry.KeepSessionMemo(memo.name, next.entry.key.shared(), encoded, next.ttl)
+		}
+	}
 }
 
 // getLatest returns the later of this Router's entry for key and the shared
@@ -237,6 +330,20 @@ func sessionMemoScope(ctx *RequestContext) string {
 	}
 	sum := sha256.Sum256([]byte(extractUserID(ctx) + "\x00" + ctx.SessionID))
 	return hex.EncodeToString(sum[:16])
+}
+
+// newestReply is the index of the first message of the newest reply in a
+// history: the assistant messages before whatever the client sent last, such
+// as the results of the reply's tool calls.
+func newestReply(messages []llmprotocol.Message) int {
+	index := len(messages)
+	for index > 0 && messages[index-1].Role != llmprotocol.RoleAssistant {
+		index--
+	}
+	for index > 0 && messages[index-1].Role == llmprotocol.RoleAssistant {
+		index--
+	}
+	return index
 }
 
 // sessionMemoTTL is how long a session keeps an entry unused: protection's

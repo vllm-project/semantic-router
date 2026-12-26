@@ -45,6 +45,8 @@ budget at 256, so every forward carries one row; with the chunk at
 
 ## Numerics
 
+### vela3-mini (59-request trajectory corpus)
+
 The serve-level comparison over the 59 requests' answers (118 answers: the
 paired choice and score difficulty readouts):
 
@@ -52,20 +54,58 @@ paired choice and score difficulty readouts):
   against the reference serve's recorded outputs.
 - Kernel level, random inputs at the served shape: max |Δ| 9.8e-4, at the
   BF16 GDN rounding floor.
-- Not covered by this round: the per-layer injection and FP64 audit probes
-  the 910B1 round ran, and the 60-leaf label-diff corpus (this round used the
-  trajectory corpus above). The quantized d3 combination remains unmeasured
-  here, as on the other SoCs.
+
+### d3-mini BF16 label-diff (the decision3 consent)
+
+`vllm-sr/d3-mini` (BF16, the decision3 family's own consent) on the same chip,
+the exact serve against the fla serve on the branch's own activation chain
+(SoC-scoped family consent + `FLA_NPU_APPROXIMATE=1`, no patch), back-to-back:
+
+- Corpus: 60 requests × 10 questions = 600 leaves (480 choice, 60 score, 60
+  noul), built from the repository's e2e data (44 domain-classification, 12
+  jailbreak-detection and 4 agent-routing states; the eight router choice
+  questions plus `reasoning` (noul) and `difficulty` (score)); state lengths
+  15 / 87 / 1370 characters (min / median / max). It is not the 950DT round's
+  60-answer office corpus (unreachable this round).
+
+| comparison | choice (480) | score (60) | noul (60) |
+| --- | --- | --- | --- |
+| flips (exact vs fla, 3 rounds) | 0 | 0 | 0 |
+| agreement | 100% | 100% | 100% |
+| max \|Δp\| / \|Δscore\| / \|Δnoul\| | 0.0209 | 0.0146 (\|Δscore\|, prob 0.0096) | 0.0075 |
+| p99 | 0.0089 | 0.0102 | 0.0073 |
+
+- The single leaf over the readiness `GPU_TOLERANCE` (0.02) is `domain-12`'s
+  `swe_difficulty` (trivial 0.713 → 0.692, same choice, top-1 margin 0.46 /
+  0.43); every other leaf moves at most 0.0163 and p95 is 0.005.
+- exact-vs-exact rerun: bitwise identical (max diff 0); fla round-to-round
+  (3 rounds): 0 flips, max |Δp| 0.0038. The smallest decision margin in the
+  corpus (`domain-31`, 0.029) moves 0.0020.
+- Both serves passed their startup golden check (the readiness gate refuses to
+  serve on a mismatch; reference `npu`).
+- Latency on this 10-question workload: exact median 6.913 s/request (60 in
+  418.4 s), fla median 0.234 s/request (60 in 14.6 s).
+
+**Consent verdict**: 0 decisions changed and 100% agreement per answer type
+meet the family-policy bar (`DtypePolicy`), so the BF16 decision3 packages
+consent to the slot on `ascend910_93` alone
+(`approximate_accelerators={"npu:ascend910_93"}`); 950DT keeps them exact
+(its 93.3% verdict above), the BF16 packages have no 910B1 record, and the
+quantized d3 combination remains unmeasured here. The opt-in stays required.
+The per-layer injection and FP64 audit probes the 910B1 round ran are not
+repeated for this round.
 
 ## Registration
 
 The slot registers on this SoC through four gates, all required: the
 soc_version recorded here (`ascend910_93`, `accel/npu_soc.py`), the device's
 measured set (`accel/npu_fla.py`), the family's approximate consent scoped to
-the npu (`DtypePolicy.approximate_kernels` with
-`approximate_accelerators={"npu"}`), and the explicit `FLA_NPU_APPROXIMATE`
-opt-in. A registration self-test runs the slot once on a small shape and keeps
-the reference when it cannot launch.
+this SoC for the BF16 decision3 packages (`DtypePolicy.approximate_kernels`
+with `approximate_accelerators={"npu:ascend910_93"}`, applied by the engine
+through `Accelerator.kernel_target`), and the explicit `FLA_NPU_APPROXIMATE`
+opt-in. vela3_d3 keeps its npu-wide consent (`{"npu"}`, every measured SoC).
+A registration self-test runs the slot once on a small shape and keeps the
+reference when it cannot launch.
 
 ## Environment caveats
 

@@ -124,12 +124,20 @@ class Handler(BaseHTTPRequestHandler):
             if fault == "routed_error":
                 self.send_response(HTTPStatus.TOO_MANY_REQUESTS)
                 self.send_header("x-vsr-selected-model", "reported-model")
+                if provider.config_hash is not None:
+                    self.send_header(
+                        TRACE_HEADER, f"config_hash={json.dumps(provider.config_hash)}"
+                    )
             else:
                 self.send_response(HTTPStatus.NOT_FOUND)
             self.end_headers()
             return
         streamed = body.get("stream") is True and fault != "buffered"
-        self.send_response(HTTPStatus.OK)
+        self.send_response(
+            HTTPStatus.MULTIPLE_CHOICES
+            if fault == "multiple_choices"
+            else HTTPStatus.OK
+        )
         self.send_header(
             "Content-Type", "text/event-stream" if streamed else "application/json"
         )
@@ -143,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
             if provider.config_hash is not None:
                 trace.append(f"config_hash={json.dumps(provider.config_hash)}")
             self.send_header(keyword=TRACE_HEADER, value=", ".join(trace))
-        if not provider.omit_model and not provider.omit_selection_header:
+        if not provider.omit_selection_header:
             self.send_header("x-vsr-selected-model", "reported-model")
         if fault == "acknowledged_delay":
             self.send_header("x-mock-fault-injected", "true")
@@ -521,6 +529,8 @@ def test_stopped_sequences_retain_every_planned_repeat(
     assert probe["execution_complete"] is False
     assert len(provider.requests) == 2
     assert len(probe["repeats"]) == 6
+    assert probe["completed_repeats"] == 1
+    assert probe["failed_repeats"] == 1
     assert probe["undispatched_repeats"] == 4
     assert all(row["status"] == "undispatched" for row in probe["repeats"][2:])
     assert probe["cached_prompt_ratio"] is None
@@ -531,6 +541,7 @@ def test_stopped_sequences_retain_every_planned_repeat(
         else HTTPStatus.SERVICE_UNAVAILABLE if fault == "http" else HTTPStatus.OK
     )
     if fault == "length":
+        assert probe["repeats"][1]["status"] == "completed"
         assert probe["repeats"][1]["output_complete"] is False
     else:
         assert probe["repeats"][1]["status"] == "failed"
@@ -735,6 +746,51 @@ def test_native_field_rate_rounding_does_not_fill_a_missing_cache_bucket(
     assert probe["validation"]["status"] == expected
 
 
+@pytest.mark.parametrize("success_hits", [None, 0], ids=["missing", "reported-zero"])
+def test_non_successful_stream_cannot_qualify_cache_reporting(
+    tmp_path: Path, provider: Provider, service: Server, success_hits: int | None
+) -> None:
+    provider.fault = "multiple_choices"
+    provider.usage_by_request = [
+        [usage(cached=success_hits)],
+        [usage(source="deepseek")],
+    ]
+    value = document(root=tmp_path, provider=provider, repeats=2)
+    value["benchmark_options"] = {
+        cache_probe.BENCHMARK_ID: {
+            "thresholds": {
+                "min_success_rate": 0,
+                "min_cached_token_reporting": "positive",
+                "min_cached_token_field_rate": 1,
+            }
+        }
+    }
+    result = run_cli(service=service, value=value)
+    assert result.returncode == 0, result.stderr
+    probe = json.loads(result.stdout)["summary"]["targets"][0]["cache_observation"]
+    assert probe["execution_complete"] and probe["http_status_counts"] == {
+        "200": 1,
+        "300": 1,
+    }
+    assert probe["repeats"][1]["provider_cache_observation"]["cached_tokens"] == 40
+    state = "missing" if success_hits is None else "reported_zero"
+    assert probe["cached_token_reporting"] == state
+    assert probe["cache_reporting_counts"] == {state: 1}
+    assert (
+        probe["cached_token_field_present"]
+        == probe["cached_token_field_rate"]
+        == (0 if success_hits is None else 1)
+    )
+    assert probe["cached_token_source_counts"] == (
+        {} if success_hits is None else {"usage.prompt_tokens_details.cached_tokens": 1}
+    )
+    assert (
+        probe["validation"]["predicates"]["min_cached_token_reporting"]["status"]
+        == "fail"
+    )
+    assert probe["cached_prompt_ratio"] == (None if success_hits is None else 0.2)
+
+
 @pytest.mark.parametrize("later_omission", [False, True])
 def test_stream_snapshots_and_duplicate_aliases_are_not_added(
     tmp_path: Path, provider: Provider, service: Server, later_omission: bool
@@ -845,6 +901,7 @@ def test_unobserved_model_is_not_the_requested_model(
     tmp_path: Path, provider: Provider, service: Server
 ) -> None:
     provider.omit_model = True
+    provider.omit_selection_header = True
     result = run_cli(
         service=service, value=document(root=tmp_path, provider=provider, repeats=1)
     )

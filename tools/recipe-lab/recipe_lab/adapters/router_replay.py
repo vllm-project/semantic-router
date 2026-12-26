@@ -63,7 +63,7 @@ from pathlib import Path
 from typing import Any
 
 from recipe_lab.core.contract import ContractError
-from recipe_lab.evidence.session_cases import request_phase_of
+from recipe_lab.evidence.session_cases import record_phase_of
 
 REPLAYS_PATH = "/api/v1/observability/replays"
 
@@ -225,6 +225,21 @@ def _record_field(record: dict, *names: str) -> Any:
     return None
 
 
+def _session_diagnostic_field(
+    record: dict[str, Any],
+    diagnostics: dict[str, Any] | None,
+    *names: str,
+) -> Any:
+    """Read a session diagnostic field from top-level or nested route_diagnostics."""
+    for container in (record, diagnostics):
+        if container is None:
+            continue
+        value = _record_field(container, *names)
+        if value not in (None, ""):
+            return value
+    return None
+
+
 def _record_evidence(record: dict[str, Any]) -> dict[str, Any]:
     """The record-side tail every attribution row carries.
 
@@ -251,13 +266,17 @@ def _record_evidence(record: dict[str, Any]) -> dict[str, Any]:
     response_status = _record_field(record, "response_status", "ResponseStatus")
     if response_status is not None:
         evidence["response_status"] = response_status
+    raw_diagnostics = _record_field(record, "route_diagnostics", "RouteDiagnostics")
+    diagnostics = raw_diagnostics if isinstance(raw_diagnostics, dict) else None
     session_evidence = {
         "conversation_id": _record_field(record, "conversation_id", "ConversationID"),
         "session_id": _record_field(record, "session_id", "SessionID"),
         "turn_index": _record_field(record, "turn_index", "TurnIndex"),
-        "session_action": _record_field(record, "session_action", "SessionAction"),
-        "selection_reasoning": _record_field(
-            record, "selection_reasoning", "SelectionReasoning"
+        "session_action": _session_diagnostic_field(
+            record, diagnostics, "session_action", "SessionAction"
+        ),
+        "selection_reasoning": _session_diagnostic_field(
+            record, diagnostics, "selection_reasoning", "SelectionReasoning"
         ),
     }
     if any(value is not None for value in session_evidence.values()):
@@ -317,22 +336,29 @@ def session_rows_for_run(
     return rows
 
 
-def _record_phase(record: dict) -> str | None:
-    """AG4: the arriving request's session phase, derived from the recorded
-    request body's messages (the record carries no phase of its own; the
-    rule mirrors the Router's tool-loop classification)."""
-    body = _record_field(record, "request_body", "RequestBody")
-    if isinstance(body, str):
-        try:
-            body = json.loads(body)
-        except json.JSONDecodeError:
-            body = None
-    if not isinstance(body, dict):
-        return None
-    messages = body.get("messages")
-    if not isinstance(messages, list) or not messages:
-        return None
-    return request_phase_of(messages)
+def _record_agent_id(record: dict[str, Any]) -> str | None:
+    """Resolve the client agent marker from top-level agent_id/AgentID,
+    store.AgentIdentity (`agent.id`), or `session_policy.identity.agent.hash`."""
+    agent_id = _record_field(record, "agent_id", "AgentID")
+    if isinstance(agent_id, str):
+        if agent_id.strip():
+            return agent_id
+    elif agent_id:
+        return str(agent_id)
+    agent = _record_field(record, "agent", "Agent")
+    if isinstance(agent, dict):
+        nested_id = _record_field(agent, "id", "ID")
+        if isinstance(nested_id, str) and nested_id.strip():
+            return nested_id
+    policy = _record_field(record, "session_policy", "SessionPolicy")
+    if isinstance(policy, dict):
+        identity = policy.get("identity")
+        agent_part = identity.get("agent") if isinstance(identity, dict) else None
+        if isinstance(agent_part, dict):
+            agent_hash = agent_part.get("hash")
+            if isinstance(agent_hash, str) and agent_hash.strip():
+                return agent_hash
+    return None
 
 
 def _row_extras(record: dict) -> dict[str, Any]:
@@ -340,12 +366,12 @@ def _row_extras(record: dict) -> dict[str, Any]:
     session phase, the client agent marker (when the router records one) and
     the verbatim session-policy block (identity status included)."""
     extras: dict[str, Any] = {}
-    phase = _record_phase(record)
+    phase = record_phase_of(record)
     if phase is not None:
         extras["phase"] = phase
-    agent_id = _record_field(record, "agent_id", "AgentID")
+    agent_id = _record_agent_id(record)
     if agent_id:
-        extras["agent_id"] = str(agent_id)
+        extras["agent_id"] = agent_id
     policy = _record_field(record, "session_policy", "SessionPolicy")
     if isinstance(policy, dict):
         extras["session_policy"] = policy
@@ -468,30 +494,7 @@ def records_to_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             or {},
             "decision_tier": _record_field(record, "decision_tier", "DecisionTier"),
         }
-        record_ts = _record_field(record, "timestamp", "Timestamp")
-        if record_ts is not None:
-            row["record_ts"] = str(record_ts)
-        lifecycle_state = _record_field(record, "lifecycle_state", "LifecycleState")
-        if lifecycle_state:
-            row["lifecycle_state"] = str(lifecycle_state)
-        terminal_reason = _record_field(record, "terminal_reason", "TerminalReason")
-        if terminal_reason:
-            row["terminal_reason"] = str(terminal_reason)
-        session_evidence = {
-            "conversation_id": _record_field(
-                record, "conversation_id", "ConversationID"
-            ),
-            "session_id": _record_field(record, "session_id", "SessionID"),
-            "turn_index": _record_field(record, "turn_index", "TurnIndex"),
-            "session_action": _record_field(record, "session_action", "SessionAction"),
-            "selection_reasoning": _record_field(
-                record, "selection_reasoning", "SelectionReasoning"
-            ),
-        }
-        if any(value is not None for value in session_evidence.values()):
-            row["session"] = {
-                k: v for k, v in session_evidence.items() if v is not None
-            }
+        row.update(_record_evidence(record))
         row.update(_row_extras(record))
         rows.append(row)
     return rows

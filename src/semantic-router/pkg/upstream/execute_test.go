@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/budget"
@@ -218,4 +219,150 @@ func TestExecuteStopsWhenTheClientGoesAway(t *testing.T) {
 	if _, err := set.Execute(ctx, plannedCall("primary", fallback), ""); KindOf(err) != KindCanceled {
 		t.Fatalf("error = %v, want %s", err, KindCanceled)
 	}
+}
+
+type statusOnlyFallback struct {
+	scriptedFallback
+	statuses map[int]bool
+}
+
+func (f *statusOnlyFallback) CanUsePrimaryStatus(status int) bool {
+	return f.statuses[status]
+}
+
+func TestExecutePrimaryStatusBodySkipped(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		method      string
+		handler     func(unblock <-chan struct{}) http.HandlerFunc
+		wantEmpty   bool
+		wantSkipped bool
+		wantBody    string
+	}{
+		{
+			name:   "content-length zero",
+			method: http.MethodPost,
+			handler: func(<-chan struct{}) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			},
+			wantEmpty:   true,
+			wantSkipped: false,
+			wantBody:    "",
+		},
+		{
+			name:   "content-length non-zero",
+			method: http.MethodPost,
+			handler: func(<-chan struct{}) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					w.Header().Set("Content-Length", "12")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, "primary down")
+				}
+			},
+			wantEmpty:   false,
+			wantSkipped: true,
+			wantBody:    "primary down",
+		},
+		{
+			name:   "chunked",
+			method: http.MethodPost,
+			handler: func(unblock <-chan struct{}) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, "partial")
+					w.(http.Flusher).Flush()
+					select {
+					case <-unblock:
+						_, _ = io.WriteString(w, "-tail")
+					case <-r.Context().Done():
+					case <-time.After(2 * time.Second):
+					}
+				}
+			},
+			wantEmpty:   false,
+			wantSkipped: true,
+			wantBody:    "partial-tail",
+		},
+		{
+			name:   "close-delimited",
+			method: http.MethodPost,
+			handler: func(<-chan struct{}) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					conn, rw, err := http.NewResponseController(w).Hijack()
+					if err != nil {
+						return
+					}
+					_, _ = rw.WriteString("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\nclose-delimited")
+					_ = rw.Flush()
+					_ = conn.Close()
+				}
+			},
+			wantEmpty:   false,
+			wantSkipped: true,
+			wantBody:    "close-delimited",
+		},
+		{
+			name:   "HEAD with non-zero content-length",
+			method: http.MethodHead,
+			handler: func(<-chan struct{}) http.HandlerFunc {
+				return func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Length", "42")
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			},
+			wantEmpty:   true,
+			wantSkipped: false,
+			wantBody:    "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unblock := make(chan struct{})
+			set := fallbackSet(t, tc.handler(unblock), answering(http.StatusOK, "unused"))
+			fb := &statusOnlyFallback{
+				scriptedFallback: scriptedFallback{onNext: func() { close(unblock) }},
+				statuses:         map[int]bool{http.StatusServiceUnavailable: true},
+			}
+			call := plannedCall("primary", fb)
+			call.Request.Header[0] = routing.HeaderField{Name: ":method", Value: tc.method}
+			if tc.method == http.MethodHead {
+				call.Request.Body = nil
+			}
+			result := execute(t, set, call)
+			if len(fb.outcomes) != 1 {
+				t.Fatalf("outcomes = %d, want 1", len(fb.outcomes))
+			}
+			outcome := fb.outcomes[0]
+			if result.Response.BodyEmpty != tc.wantEmpty || outcome.BodySkipped != tc.wantSkipped || len(outcome.Body) != 0 {
+				t.Fatalf("BodyEmpty=%t BodySkipped=%t len(Body)=%d, want BodyEmpty=%t BodySkipped=%t len(Body)=0",
+					result.Response.BodyEmpty, outcome.BodySkipped, len(outcome.Body), tc.wantEmpty, tc.wantSkipped)
+			}
+			if body, err := readAll(t, result.Response); err != nil || body != tc.wantBody {
+				t.Fatalf("body = %q err = %v, want %q", body, err, tc.wantBody)
+			}
+		})
+	}
+
+	t.Run("local transport error", func(t *testing.T) {
+		refused := EndpointSpec{Name: "refused", Scheme: "http", Host: "127.0.0.1", Port: closedPort(t), Weight: 1}
+		set := newSet(t, Options{}, clusterOf("primary", refused))
+		fb := &statusOnlyFallback{statuses: map[int]bool{http.StatusServiceUnavailable: true}}
+		result := execute(t, set, plannedCall("primary", fb))
+		if len(fb.outcomes) != 1 {
+			t.Fatalf("outcomes = %d, want 1", len(fb.outcomes))
+		}
+		outcome := fb.outcomes[0]
+		if !outcome.Local || outcome.Failure != string(KindConnectFailure) ||
+			outcome.Status != http.StatusServiceUnavailable || outcome.BodySkipped {
+			t.Fatalf("outcome = %+v, want local connect failure with BodySkipped=false", outcome)
+		}
+		if body, err := readAll(t, result.Response); err != nil || !strings.HasPrefix(body, "upstream connect error") {
+			t.Fatalf("body = %q err = %v, want Envoy local reply", body, err)
+		}
+	})
 }

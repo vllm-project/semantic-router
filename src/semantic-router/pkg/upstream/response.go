@@ -14,6 +14,9 @@ type Response struct {
 	// Body streams the rest of the response. The caller must close it; doing
 	// so ends the call.
 	Body io.ReadCloser
+	// BodyEmpty reports that the HTTP response headers already proved an empty
+	// body (Content-Length: 0 or http.NoBody).
+	BodyEmpty bool
 	// Deadline is the effective total deadline of the served call. Zero means
 	// the call has no deadline.
 	Deadline time.Time

@@ -5,7 +5,7 @@ description: Interpret repeated-prefix cache observations, check validation thre
 
 # Cache probe results
 
-The [repeated-prefix cache diagnostic](./tasks-and-targets.md#repeated-prefix-cache-diagnostic)
+The [repeated-prefix cache diagnostic](./tasks-and-targets#repeated-prefix-cache-diagnostic)
 records what the provider reports about prompt-cache use. A completed probe
 means the repeats finished, not that the cache thresholds passed.
 
@@ -16,7 +16,8 @@ target identity and every planned repeat. Each repeat links its call ID, session
 HTTP `response_status`, transport status, output completion, observed model and
 config acknowledgement. Undispatched repeats have no invented response or token
 values. Requested models and session IDs sent are distinct from Router response
-evidence.
+evidence. A failed call retains the configuration hash acknowledged in
+`x-vsr-trace` if response headers arrived. The expected hash is not a receipt.
 
 Call receipts retain a `provider-cache-observation-v1` observation with the
 selected source, present fields, qualification and usage-event index. Full call
@@ -49,8 +50,10 @@ ratio unknown and cache-dependent checks incomplete, even if a subsequent
 event repeats the original values. For older receipts, the report checks the
 selected observation against both the separately saved cache read and the final
 usage. A saved read of zero conflicts with a later hit count of 40 even if the
-final event reports only completion tokens. Reporting does not change the stored
-provider snapshot or billing.
+final event reports only completion tokens. Older normalized receipts used zero
+for omitted writes, so that zero alone cannot contradict a later write count.
+An explicitly recorded stream bucket still counts, even when it is zero.
+Reporting does not change the stored provider snapshot or billing.
 
 ## Ratios and validation thresholds
 
@@ -62,6 +65,10 @@ the report does not substitute the successful or reported-field subset. Generic
 from this probe's response-facing observations. Final-response cache fields do
 not establish cache reporting for hidden MoM child calls.
 
+The reporting state, field count and source counts use only completed 2xx
+responses. A non-2xx response cannot satisfy a reporting threshold, even if it
+streams a cache count. Its receipt remains visible in the full cohort.
+
 The frozen native thresholds produce pass/fail/incomplete predicates under
 `validation`. Rates use the native four-decimal rounding and the cache ratio uses
 six decimals. Zero-valued numeric thresholds are disabled, with
@@ -72,8 +79,9 @@ Cache-dependent predicates remain incomplete when they need malformed,
 conflicting, unqualified or incomplete usage.
 
 `success_rate` counts HTTP successes over all planned repeats. While outcomes are
-missing it is an observed lower bound. Strict sequence completion also requires
-complete output. The normal run command can therefore finish successfully even
+missing it is an observed lower bound. A length-limited response can be an HTTP
+success and a completed transport, but it counts as a failed probe repeat.
+The normal run command can therefore finish successfully even
 when a configured observation threshold fails. Gate the report explicitly:
 
 ```bash
@@ -105,8 +113,9 @@ a total. Conflicting prompt buckets cannot supply a cache ratio.
 Every planned repeat stays present, including an unstarted baseline. Unknown
 HTTP status, usage, latency and model names remain null rather than adopting the
 native runner's zero or empty-string defaults. `response_model` requires an actual
-provider model field and retains it even if the stream ends early. A requested
-model or selected-model header does not fill it.
+provider model field and retains it even if the stream ends early. If a completed
+turn lacks that field, the projection is incomplete even when the Router sent its
+selection header. Neither the requested model nor the header fills `response_model`.
 For a MoM target, `selected_model` requires the recorded `x-vsr-selected-model`
 response header, including when a routed request returns an HTTP error. A model
 in the SSE body identifies the backend response, not the Router's selection.
