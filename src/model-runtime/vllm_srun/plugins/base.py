@@ -410,6 +410,8 @@ class ModelSpec:
     graph_spin_us: Mapping[str, int] = field(default_factory=dict)
     requires: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     towers: Mapping[str, BackboneSpec] = field(default_factory=dict)
+    # Optional device bytes retained for serving-time text state snapshots.
+    state_cache_bytes: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -733,6 +735,10 @@ class EngineModel(ABC):
         """Encode each state once and branch its question blocks from it (backbones with a state-once layout)."""
         raise NotImplementedError(f"{type(self).__name__} has no branched forward")
 
+    def caches_branch_states(self) -> bool:
+        """Whether text questions should enter the cross-batch state-cache path."""
+        return False
+
     def branch_reads(self, batch: BranchBatch) -> BranchReads:
         """``branch``, with the batch's branch adapters routed and its states' ``state_reads`` returned too."""
         raise NotImplementedError(f"{type(self).__name__} reads no state rows")
@@ -782,6 +788,12 @@ class EngineModel(ABC):
 
     def close(self) -> None:  # noqa: B027 - optional hook
         """Release device memory."""
+
+    def verify_state_cache(self, check: Callable[[], None]) -> None:
+        """Run the golden probes with a temporary cache before serving."""
+        raise ValueError(
+            "state_cache_bytes requires an engine that verifies state reuse"
+        )
 
     def begin_traffic(self) -> None:  # noqa: B027 - optional hook
         """The startup verification has passed; serving traffic may begin."""

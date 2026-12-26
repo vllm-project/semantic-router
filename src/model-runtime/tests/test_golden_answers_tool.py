@@ -390,13 +390,15 @@ def test_auto_serves_fp32_where_the_bf16_answers_are_not_deterministic(
         ],
     )
 
-    def drifting(run, *args):
+    def drifting(run, *args, **kwargs):
         """``golden_check`` whose BF16 runs answer differently each time."""
         if args[-1] != "bfloat16":
-            return golden_check(run, *args)
+            return golden_check(run, *args, **kwargs)
         calls = iter(range(1_000_000))
         return golden_check(
-            lambda surface, body: {**run(surface, body), "run": next(calls)}, *args
+            lambda surface, body: {**run(surface, body), "run": next(calls)},
+            *args,
+            **kwargs,
         )
 
     monkeypatch.setattr("vllm_srun.runtime.golden_check", drifting)

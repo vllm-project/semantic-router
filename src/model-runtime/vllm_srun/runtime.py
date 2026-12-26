@@ -492,6 +492,11 @@ class ServedModel:
                 )
             package = replace(package, max_input_tokens=limit)
         spec = family.describe(package)
+        if spec.state_cache_bytes and self.requested_args.batch_invariant:
+            raise UnsupportedArgumentError(
+                "state_cache_bytes must be 0 with batch_invariant: "
+                "cache hits and misses can round probabilities differently"
+            )
         # A grafted LM head loads beside the backbone at the backbone's dtype.
         parameters = (package.loaded_parameters or 0) + lm_head_parameters(spec)
         budget = (
@@ -615,7 +620,7 @@ class ServedModel:
             model,
         )
         try:
-            self._start(process, execute)
+            self._start(process, execute, bool(spec.state_cache_bytes))
 
             with self.runtime._lifecycle_lock:
                 if self.runtime._stopping.is_set():
@@ -657,7 +662,9 @@ class ServedModel:
             self.numerics,
         )
 
-    def _start(self, process: ServeConfig, execute: Callable[[Any], Any]) -> None:
+    def _start(
+        self, process: ServeConfig, execute: Callable[[Any], Any], verify_cache: bool
+    ) -> None:
         """Build the batcher from the engine arguments, start the worker and pass the golden check."""
         assert self.model is not None and self.placement is not None
         model, placement = self.model, self.placement
@@ -733,6 +740,9 @@ class ServedModel:
                 for key in placement.accelerator.golden_references(placement.device)
             ),
             self.golden_dtype or self.dtype,
+            verify_cache=(
+                model.engine_model.verify_state_cache if verify_cache else None
+            ),
         )
         if self.dtype != "auto" and self.health.golden.status == "unverified":
             self.health.golden = replace(

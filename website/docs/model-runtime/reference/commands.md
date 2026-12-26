@@ -143,3 +143,23 @@ takes `max_scan_tokens`, its [scan budget](./http-api.md#long-inputs)) and the
 `max_num_batched_tokens`, `batch_window_ms`, `dtype`,
 `enable_shared_context`, `max_model_len`, `layer_yield_tokens` and `batch_invariant`; an entry that leaves one out takes the process's
 command-line value. The Router writes this file for the processes it manages.
+
+For state-once Decision 3.0 models, set `options.state_cache_bytes` to a
+positive byte limit to reuse encoded text across batches on one model
+instance. The default is `0`. Packages with `header-v1` include questions in the
+state and reject this option. With `batch_invariant` enabled, leave the cache
+at `0`. Hits and misses can round probabilities differently, so the runtime
+rejects a positive cache budget in this mode.
+
+At startup, the runtime checks cold and warm answers against the uncached
+golden run and any available reference. Startup fails if the cache cannot
+demonstrate a miss and a hit, including when the budget cannot hold a golden
+state. Serving starts with an empty cache and evicts least recently used
+states. Use `--result-cache-entries 0` when benchmarking so previously
+answered questions run again. The general cache path runs eager branched
+forwards, even for shapes that use CUDA Graphs with caching disabled.
+
+For FP8 weights on NVIDIA Ada, eligible eager text batches reuse full
+attention for one state and retain the ordinary packed projections. A hit
+requires the same state tokens and question lengths. CUDA Graph batches
+continue to use their graphs.

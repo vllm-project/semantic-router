@@ -35,6 +35,23 @@ def test_gguf_spec(package, d3_text_package):
     native = family.verify(PackageRef(d3_text_package))
     assert spec.max_input_tokens == native.max_input_tokens
     assert not spec.towers
+    assert spec.state_cache_bytes == 0
+
+
+def test_gguf_state_cache_budget(package):
+    family, ref = package
+    verified = family.verify(ref)
+
+    def describe(budget):
+        options = replace(family.options, model_options={"state_cache_bytes": budget})
+        return Decision3Family(options).describe(verified)
+
+    assert describe(0) == family.describe(verified)
+    with pytest.raises(ValueError, match="requires a state-once model"):
+        describe(1024)
+    for invalid in (-1, True, "1024"):
+        with pytest.raises(ValueError, match="non-negative integer"):
+            describe(invalid)
 
 
 @pytest.mark.parametrize(
