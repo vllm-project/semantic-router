@@ -92,6 +92,7 @@ describe('recipe-aware config managers', () => {
     const markup = render(
       createElement(ConfigPageSignalsSection, {
         config,
+        configETag: null,
         isReadonly: false,
         signalsSearch: '',
         onSignalsSearchChange: vi.fn(),
@@ -110,6 +111,7 @@ describe('recipe-aware config managers', () => {
     const markup = render(
       createElement(ConfigPageDecisionsSection, {
         config,
+        configETag: null,
         isReadonly: false,
         decisionsSearch: '',
         onDecisionsSearchChange: vi.fn(),
@@ -131,6 +133,7 @@ describe('recipe-aware config managers', () => {
     const markup = render(
       createElement(ConfigPageProjectionsSection, {
         config,
+        configETag: null,
         isReadonly: false,
         saveConfig: vi.fn(),
         openEditModal: vi.fn(),
@@ -150,6 +153,7 @@ describe('recipe selection in the URL', () => {
     const markup = render(
       createElement(ConfigPageProjectionsSection, {
         config,
+        configETag: null,
         isReadonly: false,
         saveConfig: vi.fn(),
       }),
@@ -163,6 +167,7 @@ describe('recipe selection in the URL', () => {
     const markup = render(
       createElement(ConfigPageDecisionsSection, {
         config,
+        configETag: null,
         isReadonly: true,
         decisionsSearch: '',
         onDecisionsSearchChange: vi.fn(),
