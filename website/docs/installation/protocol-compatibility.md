@@ -221,6 +221,11 @@ streaming translation path. It does not mean every field from one protocol can
 be represented by every other protocol, or that every model behind an endpoint
 supports the requested capability.
 
+Codex CLI 0.179.0 completed both Terminal-Bench 2.1 tasks through the
+Responses endpoint on each backend format (Chat Completions, Responses
+and Messages). See the [Harbor results](https://github.com/vllm-project/semantic-router/blob/main/bench/coding_agent_live/README.md#codex-cli-01790-results) for the models, client settings
+and Replay counts.
+
 ## Feature portability
 
 The Router checks required semantics before encoding a backend request. A

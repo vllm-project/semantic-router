@@ -14,6 +14,7 @@ off before its result event still joins replay through its init event.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import sys
 import urllib.parse
@@ -63,7 +64,7 @@ SUBAGENT_API_ERROR: str = "terminated early due to an API error"
 
 
 def stream_events(lines: Iterable[str]) -> list[dict[str, Any]]:
-    """Claude Code's stream-json events, in order."""
+    """JSON object events in order, ignoring diagnostics and partial lines."""
     events = []
     for line in lines:
         if not line.startswith("{"):
@@ -159,13 +160,17 @@ def agent_kind(record: dict[str, Any]) -> str:
     return "sub" if agent.get("status") == "present" else "main"
 
 
-def summarize_replays(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
+def summarize_replays(
+    records: Iterable[dict[str, Any]], *, split_agents: bool = True
+) -> dict[str, Any]:
     calls: Counter[str] = Counter()
     tokens: Counter[str] = Counter()
     statuses: Counter[str] = Counter()
     actions: Counter[str] = Counter()
     for record in records:
-        key = f"{agent_kind(record)}:{record.get('selected_model') or '?'}"
+        key = record.get("selected_model") or "?"
+        if split_agents:
+            key = f"{agent_kind(record)}:{key}"
         calls[key] += 1
         tokens[key] += record.get("total_tokens") or 0
         statuses[str(record.get("response_status") or "none")] += 1
@@ -198,28 +203,59 @@ def fetch_replays(
             request.add_header("Authorization", "Bearer " + token)
         with opener(request, timeout=30) as response:
             page = json.load(response)
-        records += page.get("data") or []
+        batch = page.get("data") if isinstance(page, dict) else None
+        if not isinstance(batch, list) or not all(
+            isinstance(row, dict) for row in batch
+        ):
+            raise ValueError("invalid Replay page")
+        records.extend(batch)
         if not page.get("has_more"):
             return records
-        offset = page["next_offset"]
+        next_offset = page.get("next_offset")
+        if not isinstance(next_offset, int) or next_offset <= offset:
+            raise ValueError("invalid Replay next_offset")
+        offset = next_offset
 
 
-def trial_row(
-    trial_dir: Path,
-    replays: Callable[[str], list[dict[str, Any]]] | None,
-) -> dict[str, Any]:
+ReplayLookup = Callable[[str], list[dict[str, Any]]]
+
+
+def trial_fields(trial_dir: Path) -> dict[str, Any]:
     result = json.loads((trial_dir / "result.json").read_text())
     rewards = (result.get("verifier_result") or {}).get("rewards") or {}
     exception = result.get("exception_info") or {}
+    return {
+        "task": result.get("task_name"),
+        "trial": result.get("trial_name") or trial_dir.name,
+        "reward": rewards.get("reward"),
+        "exception": exception.get("exception_type"),
+    }
+
+
+def attach_replays(
+    row: dict[str, Any], replays: ReplayLookup | None, *, split_agents: bool
+) -> str:
+    """Keep the trial result even when its Replay lookup fails."""
+    if replays is None:
+        return "disabled"
+    if not row["session_id"]:
+        return "missing_session"
+    try:
+        records = replays(row["session_id"])
+        row["router"] = summarize_replays(records, split_agents=split_agents)
+        return "ok" if records else "empty"
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        row["router_error"] = f"{type(error).__name__}: {error}"
+        return "error"
+
+
+def trial_row(trial_dir: Path, replays: ReplayLookup | None) -> dict[str, Any]:
     stream = trial_dir / "agent" / "claude-code.txt"
     lines = stream.read_text(errors="replace").splitlines() if stream.exists() else []
     event = last_result_event(lines)
     stats = event.get("subagent_stats") or {}
     row: dict[str, Any] = {
-        "task": result.get("task_name"),
-        "trial": result.get("trial_name") or trial_dir.name,
-        "reward": rewards.get("reward"),
-        "exception": exception.get("exception_type"),
+        **trial_fields(trial_dir),
         "session_id": event.get("session_id") or init_session_id(lines),
         "terminal_reason": event.get("terminal_reason"),
         "turns": event.get("num_turns"),
@@ -229,12 +265,7 @@ def trial_row(
         "api_errors": api_errors(lines),
         "ended_on_api_error": ended_on_api_error(lines, event),
     }
-    if replays is not None and row["session_id"]:
-        try:
-            row["router"] = summarize_replays(replays(row["session_id"]))
-        except (OSError, ValueError) as error:
-            # A failed lookup leaves the trial's own result in the report.
-            row["router_error"] = f"{type(error).__name__}: {error}"
+    attach_replays(row, replays, split_agents=True)
     return row
 
 
@@ -247,19 +278,27 @@ def trial_dirs(job_dir: Path) -> list[Path]:
     return found
 
 
-def summarize_job(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
+def trial_counts(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
     exceptions = Counter(row["exception"] for row in rows if row["exception"])
     return {
         "trials": len(rows),
         "passed": sum(1 for row in rows if row["reward"] == 1),
         "ended_on_api_error": sum(1 for row in rows if row["ended_on_api_error"]),
         "exceptions": dict(sorted(exceptions.items())),
+    }
+
+
+def summarize_job(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        **trial_counts(rows),
         "subagents_spawned": sum(row["subagents_spawned"] or 0 for row in rows),
     }
 
 
-def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def parse_args(
+    argv: Sequence[str] | None = None, description: str = __doc__.splitlines()[0]
+) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("job_dir", type=Path, help="Harbor job directory")
     parser.add_argument(
         "--replay-url",
@@ -272,19 +311,26 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    args = parse_args(argv)
+def run_report(
+    args: argparse.Namespace,
+    build_row: Callable[[Path, ReplayLookup | None], dict[str, Any]],
+    summarize: Callable[[Sequence[dict[str, Any]]], dict[str, Any]],
+) -> int:
     replays = None
     if args.replay_url:
 
         def replays(session_id: str) -> list[dict[str, Any]]:
             return fetch_replays(args.replay_url, session_id, args.replay_token)
 
-    rows = [trial_row(path, replays) for path in trial_dirs(args.job_dir)]
+    rows = [build_row(path, replays) for path in trial_dirs(args.job_dir)]
     for row in rows:
         print(json.dumps(row, sort_keys=True))
-    print(json.dumps({"summary": summarize_job(rows)}, sort_keys=True))
+    print(json.dumps({"summary": summarize(rows)}, sort_keys=True))
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return run_report(parse_args(argv), trial_row, summarize_job)
 
 
 if __name__ == "__main__":

@@ -144,6 +144,10 @@ providers.models[claude-via-gateway].backend_refs[0]: compat_gateway was removed
 
 “支持”表示 Router 负责请求、响应、传输错误和流式的翻译路径。它并不表示一种协议的每个字段都能用其他每种协议表示，也不表示端点背后的每个模型都支持所请求的能力。
 
+Codex CLI 0.179.0 通过 Responses 端点连接 Chat Completions、Responses 和 Messages
+三种后端，在每种后端上均通过了两项 Terminal-Bench 2.1 任务。具体模型、客户端设置和
+Replay 调用次数见 [Harbor 实测结果](https://github.com/vllm-project/semantic-router/blob/main/bench/coding_agent_live/README.md#codex-cli-01790-results)。
+
 ## 功能可移植性 {#feature-portability}
 
 Router 在编码后端请求之前检查所需的语义。所选后端格式无法表示的功能会明确失败，而不是被悄悄丢弃。可选的采样控制是例外：它会对该后端省略并报告为 `dropped`，因此模型永远不会因为它而被跳过（参见[可选的采样控制](#optional-sampling-controls)）。
