@@ -26,6 +26,12 @@ func TestMarkToolResultMedia(t *testing.T) {
 			marked:  []bool{false, false, false, true},
 		},
 		{
+			// Pi over Chat Completions, as its read tool's image was recorded.
+			name:    "Pi's label and image after the tool results",
+			history: []Message{call, tool("call_read", "Read image file docs/diagram.png [image/png]"), tool("call_ls", "(no output)"), user(text("Attached image(s) from tool result:"), image)},
+			marked:  []bool{false, false, false, true},
+		},
+		{
 			name:    "media alone after a tool result",
 			history: []Message{call, tool("call_read", "Image read successfully"), user(image), user(pdf)},
 			marked:  []bool{false, false, true, true},

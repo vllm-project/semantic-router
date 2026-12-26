@@ -81,6 +81,28 @@ def test_families_consent_to_copies_and_approximate_kernels_explicitly():
     assert policy.approximate_accelerators is None
 
 
+def test_approximate_consent_scopes_to_an_accelerator_target():
+    """A bare accelerator name covers every target; ``accelerator:target`` covers one and fails closed."""
+    scoped = DtypePolicy(
+        approximate_kernels=True,
+        approximate_accelerators=frozenset({"npu:ascend910_93"}),
+    )
+    assert scoped.consents_on("npu", False, "ascend910_93") is True
+    assert scoped.consents_on("npu", False, "ascend950dt") is False
+    assert scoped.consents_on("npu", False, "ascend910b") is False
+    # An unknown target matches no scoped entry.
+    assert scoped.consents_on("npu", False) is False
+    assert scoped.consents_on("cuda", False, "sm_90") is False
+    # The CPU consent rests on approximate_cpu_kernels alone.
+    assert scoped.consents_on("cpu", True, "x86_64") is scoped.approximate_cpu_kernels
+    bare = DtypePolicy(
+        approximate_kernels=True, approximate_accelerators=frozenset({"npu"})
+    )
+    assert bare.consents_on("npu", False, "ascend910_93") is True
+    assert bare.consents_on("npu", False) is True
+    assert bare.consents_on("cuda", False, "sm_90") is False
+
+
 def test_third_party_entry_points_are_loaded(monkeypatch):
     class FakeEntry:
         def __init__(self, name, value):

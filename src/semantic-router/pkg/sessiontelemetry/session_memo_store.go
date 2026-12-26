@@ -38,6 +38,26 @@ func PutSessionMemo(name, key string, value []byte, ttl time.Duration) {
 	}
 }
 
+// KeepSessionMemo has the shared state store keep a memo for another ttl. It
+// writes value when the store has none and never replaces the value another
+// Router wrote. A store without it is left as it is.
+func KeepSessionMemo(name, key string, value []byte, ttl time.Duration) {
+	store, release, ok := acquireMemoStore()
+	if !ok {
+		return
+	}
+	defer release()
+	keeper, ok := store.(interface {
+		KeepMemo(name, key string, value []byte, ttl time.Duration) error
+	})
+	if !ok {
+		return
+	}
+	if err := keeper.KeepMemo(name, key, value, ttl); err != nil {
+		logging.ComponentWarnEvent("router", "session_memo_keep_failed", map[string]interface{}{"memo": name, "error": err.Error()})
+	}
+}
+
 // ReplaceSessionMemo updates an outstanding dispatch only while it is still
 // current. Stores without atomic replacement keep the original observation.
 func ReplaceSessionMemo(name, key string, expected, value []byte, ttl time.Duration) {
@@ -118,6 +138,16 @@ func (s *redisRouterSessionStore) PutMemo(name, key string, value []byte, ttl ti
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
 	return s.client.Set(ctx, s.memoKey(name, key), value, ttl).Err()
+}
+
+func (s *redisRouterSessionStore) KeepMemo(name, key string, value []byte, ttl time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	pipe, memo := s.client.Pipeline(), s.memoKey(name, key)
+	pipe.SetNX(ctx, memo, value, ttl)
+	pipe.PExpire(ctx, memo, ttl)
+	_, err := pipe.Exec(ctx)
+	return err
 }
 
 var replaceMemo = redis.NewScript(`
