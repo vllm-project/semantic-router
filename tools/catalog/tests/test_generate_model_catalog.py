@@ -827,8 +827,8 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_stepfun_creator_has_exact_efforts_and_real_bindings(self) -> None:
         manifest, resources, _ = catalog.load_and_validate()
         stepfun_models = {
+            "stepfun/step-5",
             "stepfun/step-3.7-flash",
-            "stepfun/step-3.5-flash",
             "stepfun/step3-vl-10b",
         }
         creators = {
@@ -839,11 +839,11 @@ class ModelCatalogCompilerTests(unittest.TestCase):
 
         buckets = _evaluation_benchmarks_by_bucket(resources, stepfun_models)
         self.assertGreaterEqual(
-            len(buckets[("stepfun/step-3.7-flash", "high", "third_party")]),
+            len(buckets[("stepfun/step-5", "unspecified", "third_party")]),
             5,
         )
         self.assertGreaterEqual(
-            len(buckets[("stepfun/step-3.5-flash", "enabled", "third_party")]),
+            len(buckets[("stepfun/step-3.7-flash", "high", "third_party")]),
             5,
         )
         self.assertGreaterEqual(
@@ -857,6 +857,16 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertEqual(
             reasoning_families["step-3.7"]["levels"],
             ["low", "medium", "high"],
+        )
+        self.assertEqual(
+            reasoning_families["step-5"]["levels"],
+            ["low", "medium", "high", "xhigh", "max"],
+        )
+        self.assertNotIn("default", reasoning_families["step-5"])
+        models = {model["id"]: model for model in resources["models"]}
+        self.assertEqual(
+            models["stepfun/step-5"]["limits"],
+            {"context_window_size": 1_000_000, "max_output_tokens": 65_536},
         )
         providers = {provider["id"]: provider for provider in resources["providers"]}
         self.assertEqual(
@@ -877,6 +887,18 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             },
         )
         expected_bindings = {
+            (
+                "stepfun",
+                "stepfun/step-5",
+                "step-5",
+                "first_party",
+            ),
+            (
+                "stepfun",
+                "stepfun/step-5-preview",
+                "step-5-preview",
+                "first_party",
+            ),
             (
                 "stepfun",
                 "stepfun/step-3.7-flash",
@@ -902,6 +924,10 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                 "self_hosted",
             ),
         }
+        bound_stepfun_models = stepfun_models | {
+            "stepfun/step-5-preview",
+            "stepfun/step-3.5-flash",
+        }
         actual_bindings = {
             (
                 provider["id"],
@@ -911,17 +937,93 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             )
             for provider in resources["providers"]
             for binding in provider.get("models", [])
-            if binding["catalog"] in stepfun_models
+            if binding["catalog"] in bound_stepfun_models
         }
         self.assertTrue(expected_bindings.issubset(actual_bindings))
 
         evaluations = {
             evaluation["id"]: evaluation for evaluation in resources["evaluations"]
         }
+        expected_step_5_metrics = {
+            "independent/step-5-unspecified-gdp-pdf@1.1.0": {"all_pass": 0.332},
+            "independent/step-5-unspecified-terminal-bench@4.1.0": {
+                "resolved": 0.444444444444444
+            },
+            "independent/step-5-unspecified-briefcase@1.1.0": {
+                "elo": 1475.46,
+                "elo_lower": 1464.42,
+                "elo_upper": 1487.06,
+            },
+            "independent/step-5-unspecified-omniscience@1.1.0": {
+                "accuracy": 0.5013333333333333,
+                "net_score": 32.13333333333333,
+                "hallucination_rate": 0.3609625668449198,
+            },
+            "independent/step-5-unspecified-hle-diamond@1.0.0": {"accuracy": 0.435},
+        }
+        for evaluation_id, metrics in expected_step_5_metrics.items():
+            evaluation = evaluations[evaluation_id]
+            self.assertEqual(evaluation["reasoning_effort"], "unspecified")
+            self.assertEqual(evaluation["evidence"]["provenance"], "third_party")
+            self.assertEqual(evaluation["metrics"], metrics)
         self.assertEqual(
             evaluations["independent/step3-vl-10b-enabled-lcr@1.1.0"]["metrics"],
             {"score": 0},
         )
+
+    def test_step_5_public_catalog_preserves_video_and_gdp_v11_methodology(
+        self,
+    ) -> None:
+        _, resources, _ = catalog.load_and_validate()
+        public = json.loads(catalog.WEBSITE_OUTPUT.read_text(encoding="utf-8"))
+        for snapshot in (resources, public):
+            models = {model["id"]: model for model in snapshot["models"]}
+            step_5 = models["stepfun/step-5"]
+            self.assertIn("video", step_5["capabilities"])
+            self.assertIn("video", step_5["modalities"]["input"])
+
+            evaluations = {
+                evaluation["id"]: evaluation for evaluation in snapshot["evaluations"]
+            }
+            historical_snapshot = (
+                "https://thelatent.co/score/releases/"
+                "tli-2026-v1.0-2026-12-16-refresh-103/step-5"
+            )
+            for evaluation_id in (
+                "independent/step-5-unspecified-terminal-bench@4.1.0",
+                "independent/step-5-unspecified-briefcase@1.1.0",
+            ):
+                self.assertEqual(
+                    evaluations[evaluation_id]["subject"]["corroborating_snapshot"],
+                    historical_snapshot,
+                )
+            gdp = evaluations["independent/step-5-unspecified-gdp-pdf@1.1.0"]
+            self.assertEqual(gdp["benchmark"], "artificial-analysis/gdp-pdf@1.1.0")
+            self.assertEqual(
+                gdp["subject"],
+                {
+                    "source_model": "Step 5",
+                    "source_model_slug": "step-5",
+                    "run_kind": "independent",
+                    "methodology_source": "https://artificialanalysis.ai/evaluations/gdp-pdf",
+                    "agent_harness": "Stirrup",
+                    "task_count": 100,
+                    "repeats": 5,
+                    "document_input": "Original PDF",
+                    "document_preparation": (
+                        "Agent extracts text, runs OCR, or renders pages with tools "
+                        "in the sandbox"
+                    ),
+                    "image_viewing_tool": "Available to models supporting image input",
+                    "sandbox_network_access": False,
+                    "judge": "GPT-6 Luna (medium)",
+                    "judge_sessions_per_attempt": 5,
+                    "grading": (
+                        "Majority verdict per criterion across five agentic judge sessions; "
+                        "all criteria must pass for all-pass"
+                    ),
+                },
+            )
 
     def test_catalog_inventory_is_bound_and_includes_provider_baseline(self) -> None:
         _, resources, _ = catalog.load_and_validate()
