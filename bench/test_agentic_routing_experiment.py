@@ -1,6 +1,10 @@
 import importlib.util
+import random
 import sys
+from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 FULL_PERCENT = 100.0
 
@@ -239,3 +243,81 @@ def test_unknown_profile_via_explicit_path(tmp_path):
     profile = exp.load_profile(str(p))
     verdict = exp.evaluate_against_profile({"route_correctness_pct": 75.0}, profile)
     assert verdict["passed"] is True
+
+
+def test_single_idle_mode_returns_one_valid_nonzero_turn():
+    exp = load_experiment_module()
+    scenario = replace(exp.SCENARIOS["balanced"], idle_mode="single")
+
+    for seed in range(20):
+        idle_turns = exp.idle_turns_for(10, scenario, random.Random(seed))
+
+        assert len(idle_turns) == 1
+        assert all(1 <= turn < 10 for turn in idle_turns)
+
+
+def test_rare_idle_mode_returns_one_valid_nonzero_turn():
+    exp = load_experiment_module()
+    scenario = replace(exp.SCENARIOS["frontier-heavy"], idle_mode="rare")
+
+    for seed in range(20):
+        idle_turns = exp.idle_turns_for(10, scenario, random.Random(seed))
+
+        assert len(idle_turns) == 1
+        assert all(1 <= turn < 10 for turn in idle_turns)
+
+
+def test_frequent_idle_mode_returns_valid_turns_for_short_sessions():
+    exp = load_experiment_module()
+    scenario = replace(exp.SCENARIOS["idle-heavy"], idle_mode="frequent")
+
+    idle_turns = exp.idle_turns_for(4, scenario, random.Random(42))
+
+    assert idle_turns
+    assert all(1 <= turn < 4 for turn in idle_turns)
+
+
+def test_all_default_scenarios_generate_valid_idle_turns():
+    exp = load_experiment_module()
+
+    for scenario in exp.SCENARIOS.values():
+        idle_turns = exp.idle_turns_for(10, scenario, random.Random(42))
+
+        assert idle_turns, f"{scenario.name} generated no idle turns"
+        assert all(
+            1 <= turn < 10 for turn in idle_turns
+        ), f"{scenario.name} generated invalid idle turns: {idle_turns}"
+
+
+def test_idle_turns_rejects_sessions_with_fewer_than_two_turns():
+    exp = load_experiment_module()
+    scenario = exp.SCENARIOS["balanced"]
+
+    for turn_count in (0, 1):
+        with pytest.raises(ValueError, match="turn_count must be at least 2"):
+            exp.idle_turns_for(turn_count, scenario, random.Random(42))
+
+
+def test_idle_turns_rejects_unsupported_mode():
+    exp = load_experiment_module()
+    scenario = replace(exp.SCENARIOS["balanced"], idle_mode="unknown")
+
+    with pytest.raises(ValueError, match="Unsupported idle_mode"):
+        exp.idle_turns_for(10, scenario, random.Random(42))
+
+
+def test_simulation_marks_generated_idle_boundaries():
+    exp = load_experiment_module()
+    scenario = replace(exp.SCENARIOS["balanced"], idle_mode="single")
+
+    rows = exp.simulate_workload(
+        session_count=1,
+        turn_count=10,
+        seed=42,
+        scenario=scenario,
+    )
+
+    idle_rows = [row for row in rows if row["idle_expired"]]
+
+    assert len(idle_rows) == 1
+    assert 1 <= idle_rows[0]["turn"] < 10
