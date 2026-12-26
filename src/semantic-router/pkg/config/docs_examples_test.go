@@ -13,10 +13,12 @@ import (
 // Pages and files whose YAML examples the Router must load. Each one is also
 // a path of the router-checked-docs domain, so editing it runs this test in
 // PR CI. A block titled values.yaml holds Helm chart values; the Helm gate
-// renders those (deploy/helm/test_data_volume.py).
+// renders those (deploy/helm/test_data_volume.py). A block titled litellm.yaml
+// holds a LiteLLM proxy configuration, which is not a Router configuration.
 var routerCheckedDocPages = slices.Concat([]string{
 	repoRel("website", "docs", "installation", "protocol-compatibility.md"),
 	repoRel("website", "docs", "installation", "storage-overview.md"),
+	repoRel("website", "docs", "installation", "litellm-gateway.md"),
 	repoRel("website", "i18n", "zh-Hans", "docusaurus-plugin-content-docs", "current", "installation", "storage-overview.md"),
 	repoRel("website", "docs", "training", "router-embeddings-huggingface.md"),
 }, bothLocales(
@@ -55,6 +57,7 @@ func bothLocales(pages ...string) []string {
 
 var routerCheckedConfigFiles = []string{
 	repoRel("tools", "docker", "riscv64", "standalone.yaml"),
+	repoRel("website", "static", "files", "litellm-gateway", "router.yaml"),
 }
 
 type docFence struct {
@@ -66,6 +69,10 @@ type docFence struct {
 
 func (f docFence) helmValues() bool {
 	return strings.Contains(f.info, `title="values.yaml"`)
+}
+
+func (f docFence) litellmConfig() bool {
+	return strings.Contains(f.info, `title="litellm.yaml"`)
 }
 
 // removedForm marks an example of a form the Router no longer reads, as
@@ -176,7 +183,9 @@ func TestDocYAMLExamplesLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if checkYAMLExamples(t, page, content, docFence.helmValues) == 0 {
+			if checkYAMLExamples(t, page, content, func(f docFence) bool {
+				return f.helmValues() || f.litellmConfig()
+			}) == 0 {
 				t.Fatalf("%s has no YAML examples to check", page)
 			}
 		})
