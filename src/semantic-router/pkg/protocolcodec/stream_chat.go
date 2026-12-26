@@ -188,6 +188,12 @@ type chatChunkDeltaWire struct {
 	LegacyFunctionCall *chatLegacyCallWire       `json:"function_call,omitempty"`
 	ToolCalls          []chatChunkToolCallWire   `json:"tool_calls,omitempty"`
 	Annotations        []chatAnnotationWire      `json:"annotations,omitempty"`
+
+	// contentText is the string decoded from Content by
+	// normalizeChatStreamChoices. It lets the event builders ask for the
+	// delta text without json.Unmarshal-ing the same raw message again.
+	contentText string
+	contentSet  bool
 }
 
 type chatChunkToolCallWire struct {
@@ -381,7 +387,7 @@ func (decoder *chatStreamDecoder) releaseHeld(next *chatChunkWire) ([]llmprotoco
 	decoder.answerFirst = next != nil && len(next.Choices) == 1 &&
 		chatDeltaReasoning(next.Choices[0]) != nil && !chatDeltaHasText(next.Choices[0])
 	defer func() { decoder.answerFirst = false }()
-	return decoder.decodeChoice(*held)
+	return decoder.decodeChoice(nil, *held)
 }
 
 func (decoder *chatStreamDecoder) nextAfterHeld(event llmprotocol.Event) ([]llmprotocol.Event, error) {
@@ -708,7 +714,7 @@ func chatStreamFailureEvent(wire *chatErrorWire) llmprotocol.Event {
 }
 
 func (decoder *chatStreamDecoder) decodeChunkEvents(chunk chatChunkWire) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
-	events := make([]llmprotocol.Event, 0, 8)
+	events := make([]llmprotocol.Event, 0, 2)
 	if !decoder.started {
 		start := llmprotocol.Event{Type: llmprotocol.EventResponseStarted, ResponseID: chunk.ID, Model: chunk.Model}
 		if chunk.Created > 0 {
@@ -721,11 +727,11 @@ func (decoder *chatStreamDecoder) decodeChunkEvents(chunk chatChunkWire) ([]llmp
 		events = append(events, event)
 	}
 	for _, choice := range chunk.Choices {
-		choiceEvents, choiceErr := decoder.decodeChoice(choice)
+		var choiceErr error
+		events, choiceErr = decoder.decodeChoice(events, choice)
 		if choiceErr != nil {
 			return nil, nil, choiceErr
 		}
-		events = append(events, choiceEvents...)
 	}
 	if chunk.Usage != nil {
 		usage, usageErr := decodeChatUsage(*chunk.Usage)
@@ -741,14 +747,14 @@ func (decoder *chatStreamDecoder) decodeChunkEvents(chunk chatChunkWire) ([]llmp
 	return events, nil, nil
 }
 
-func (decoder *chatStreamDecoder) decodeChoice(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
+func (decoder *chatStreamDecoder) decodeChoice(events []llmprotocol.Event, choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
 	if choice.Index != 0 {
 		return nil, errStreamMultipleChoices()
 	}
 	if decoder.deferredToolCompletion && (chatChoiceNeedsItem(choice) || len(choice.Delta.ToolCalls) > 0) {
 		return nil, invalidProviderResponse("invalid_item_lifecycle", "Chat stream emitted output after its finish reason")
 	}
-	events, err := decoder.decodeChoiceTextEvents(choice)
+	events, err := decoder.decodeChoiceTextEvents(events, choice)
 	if err != nil {
 		return nil, err
 	}
@@ -761,8 +767,7 @@ func (decoder *chatStreamDecoder) decodeChoice(choice chatChunkChoiceWire) ([]ll
 	return append(events, completed...), err
 }
 
-func (decoder *chatStreamDecoder) decodeChoiceTextEvents(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
-	events := make([]llmprotocol.Event, 0, 5)
+func (decoder *chatStreamDecoder) decodeChoiceTextEvents(events []llmprotocol.Event, choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
 	if chatChoiceNeedsItem(choice) && !decoder.items[choice.Index] {
 		event, err := decoder.next(llmprotocol.Event{Type: llmprotocol.EventOutputItemStarted, ItemIndex: choice.Index, Role: llmprotocol.RoleAssistant})
 		if err != nil {
@@ -770,13 +775,20 @@ func (decoder *chatStreamDecoder) decodeChoiceTextEvents(choice chatChunkChoiceW
 		}
 		events = append(events, event)
 	}
-	for _, create := range decoder.chatChoiceEventFactories(choice) {
-		event, err := create()
+	for _, kind := range decoder.chatChoiceEventOrder(choice) {
+		var err error
+		switch kind {
+		case chatDeltaContentEvent:
+			events, err = decoder.decodeContentDelta(events, choice)
+		case chatDeltaAnnotationsEvent:
+			events, err = decoder.decodeAnnotations(events, choice)
+		case chatDeltaReasoningEvent:
+			events, err = decoder.decodeReasoningDelta(events, choice)
+		case chatDeltaRefusalEvent:
+			events, err = decoder.decodeRefusalDelta(events, choice)
+		}
 		if err != nil {
 			return nil, err
-		}
-		if event != nil {
-			events = append(events, event...)
 		}
 	}
 	return events, nil
@@ -801,15 +813,10 @@ func chatDeltaHasText(choice chatChunkChoiceWire) bool {
 	return ok && text != ""
 }
 
+// chatDeltaText returns the content string normalizeChatStreamChoices decoded
+// from the choice's delta.content.
 func chatDeltaText(choice chatChunkChoiceWire) (string, bool) {
-	if len(choice.Delta.Content) == 0 {
-		return "", false
-	}
-	var text string
-	if json.Unmarshal(choice.Delta.Content, &text) != nil {
-		return "", false
-	}
-	return text, true
+	return choice.Delta.contentText, choice.Delta.contentSet
 }
 
 // normalizeChatStreamChoices validates every choice's delta.content and
@@ -824,6 +831,8 @@ func normalizeChatStreamChoices(choices []chatChunkChoiceWire, policy llmprotoco
 		}
 		var text string
 		if json.Unmarshal(trimmed, &text) == nil {
+			choices[index].Delta.contentText = text
+			choices[index].Delta.contentSet = true
 			continue
 		}
 		if !hasJSONArrayEnvelope(trimmed) {
@@ -835,11 +844,8 @@ func normalizeChatStreamChoices(choices []chatChunkChoiceWire, policy llmprotoco
 		}
 		choices[index].Delta.Content = nil
 		if parts.hasText && parts.answerText != "" {
-			encoded, marshalErr := json.Marshal(parts.answerText)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			choices[index].Delta.Content = encoded
+			choices[index].Delta.contentText = parts.answerText
+			choices[index].Delta.contentSet = true
 		}
 		if parts.thinkingText != "" {
 			reasoning := parts.thinkingText
@@ -853,13 +859,19 @@ func normalizeChatStreamChoices(choices []chatChunkChoiceWire, policy llmprotoco
 	return nil
 }
 
-type chatEventFactory func() ([]llmprotocol.Event, error)
+// chatDeltaEventKind is one delta part decodeChoiceTextEvents reads for a choice.
+type chatDeltaEventKind uint8
 
-func (decoder *chatStreamDecoder) chatChoiceEventFactories(choice chatChunkChoiceWire) []chatEventFactory {
-	reasoning := func() ([]llmprotocol.Event, error) { return decoder.decodeReasoningDelta(choice) }
-	content := func() ([]llmprotocol.Event, error) { return decoder.decodeContentDelta(choice) }
-	annotations := func() ([]llmprotocol.Event, error) { return decoder.decodeAnnotations(choice) }
-	refusal := func() ([]llmprotocol.Event, error) { return decoder.decodeRefusalDelta(choice) }
+const (
+	chatDeltaContentEvent chatDeltaEventKind = iota
+	chatDeltaAnnotationsEvent
+	chatDeltaReasoningEvent
+	chatDeltaRefusalEvent
+)
+
+// chatChoiceEventOrder returns the delta parts of one choice in the order
+// their events are emitted. A value array keeps this allocation-free.
+func (decoder *chatStreamDecoder) chatChoiceEventOrder(choice chatChunkChoiceWire) [4]chatDeltaEventKind {
 	// vLLM can end the reasoning and start the answer in one delta, and a short
 	// think block can fit whole in the choice's first delta with text. So the
 	// reasoning goes first while it is in progress (the choice's last text was
@@ -868,15 +880,15 @@ func (decoder *chatStreamDecoder) chatChoiceEventFactories(choice chatChunkChoic
 	// first.
 	_, textStarted := decoder.contentIndexes[chatContentKey{item: choice.Index, kind: llmprotocol.ContentText}]
 	if !decoder.answerFirst && (decoder.lastWasReasoning || !textStarted && chatDeltaHasText(choice)) {
-		return []chatEventFactory{reasoning, content, annotations, refusal}
+		return [4]chatDeltaEventKind{chatDeltaReasoningEvent, chatDeltaContentEvent, chatDeltaAnnotationsEvent, chatDeltaRefusalEvent}
 	}
-	return []chatEventFactory{content, annotations, reasoning, refusal}
+	return [4]chatDeltaEventKind{chatDeltaContentEvent, chatDeltaAnnotationsEvent, chatDeltaReasoningEvent, chatDeltaRefusalEvent}
 }
 
-func (decoder *chatStreamDecoder) decodeContentDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
+func (decoder *chatStreamDecoder) decodeContentDelta(events []llmprotocol.Event, choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
 	text, ok := chatDeltaText(choice)
 	if !ok || text == "" {
-		return nil, nil
+		return events, nil
 	}
 	decoder.lastWasReasoning = false
 	content := llmprotocol.Content{Kind: llmprotocol.ContentText, Text: text}
@@ -885,17 +897,21 @@ func (decoder *chatStreamDecoder) decodeContentDelta(choice chatChunkChoiceWire)
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentText),
 		Delta:        text, Content: &content,
 	})
-	return []llmprotocol.Event{event}, err
+	if err != nil {
+		return events, err
+	}
+	return append(events, event), nil
 }
 
 // OpenRouter sends the plain reasoning text beside the typed blocks in each
 // delta. Both are kept, as in a buffered reply: clients render the text, and
 // the provider needs the blocks back.
-func (decoder *chatStreamDecoder) decodeReasoningDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
-	events, err := decoder.decodeReasoningDetails(choice)
+func (decoder *chatStreamDecoder) decodeReasoningDelta(events []llmprotocol.Event, choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
+	details, err := decoder.decodeReasoningDetails(choice)
 	if err != nil {
-		return nil, err
+		return events, err
 	}
+	events = append(events, details...)
 	reasoning := chatDeltaReasoning(choice)
 	if reasoning == nil {
 		return events, nil
@@ -909,12 +925,15 @@ func (decoder *chatStreamDecoder) decodeReasoningDelta(choice chatChunkChoiceWir
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentReasoning),
 		Delta:        *reasoning, Content: &content,
 	})
-	return append(events, event), err
+	if err != nil {
+		return events, err
+	}
+	return append(events, event), nil
 }
 
-func (decoder *chatStreamDecoder) decodeRefusalDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
+func (decoder *chatStreamDecoder) decodeRefusalDelta(events []llmprotocol.Event, choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
 	if choice.Delta.Refusal == nil {
-		return nil, nil
+		return events, nil
 	}
 	content := llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: *choice.Delta.Refusal}
 	event, err := decoder.next(llmprotocol.Event{
@@ -922,23 +941,29 @@ func (decoder *chatStreamDecoder) decodeRefusalDelta(choice chatChunkChoiceWire)
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentRefusal),
 		Delta:        *choice.Delta.Refusal, Content: &content,
 	})
-	return []llmprotocol.Event{event}, err
+	if err != nil {
+		return events, err
+	}
+	return append(events, event), nil
 }
 
-func (decoder *chatStreamDecoder) decodeAnnotations(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
+func (decoder *chatStreamDecoder) decodeAnnotations(events []llmprotocol.Event, choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
 	if len(choice.Delta.Annotations) == 0 {
-		return nil, nil
+		return events, nil
 	}
 	citations, err := decodeChatAnnotations(choice.Delta.Annotations)
 	if err != nil {
-		return nil, err
+		return events, err
 	}
 	content := llmprotocol.Content{Kind: llmprotocol.ContentText, Citations: citations}
 	event, err := decoder.next(llmprotocol.Event{
 		Type: llmprotocol.EventOutputTextDelta, ItemIndex: choice.Index,
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentText), Content: &content,
 	})
-	return []llmprotocol.Event{event}, err
+	if err != nil {
+		return events, err
+	}
+	return append(events, event), nil
 }
 
 func (decoder *chatStreamDecoder) chatContentIndex(itemIndex int, kind llmprotocol.ContentKind) int {
