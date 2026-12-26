@@ -24,6 +24,7 @@ from cli.commands.recipe_learning_metrics import (
 
 _SUCCESS_VERDICTS = frozenset({"good_fit", "overprovisioned"})
 _FAILURE_VERDICTS = frozenset({"underpowered", "failed"})
+_SHADOW_DISPATCH_SOURCE = "shadow_dispatch"
 _WILSON_Z = 1.96
 MIN_RUNS_FOR_RECOMMENDATION = 20
 # A sample spread needs at least two values.
@@ -64,10 +65,15 @@ def run_identity(record: dict[str, Any]) -> str:
 
 
 def record_run_outcome(record: dict[str, Any]) -> tuple[float, bool] | None:
-    """The latest model-target outcome on a record, as (time, success)."""
+    """The latest model-target outcome for the served run, as (time, success).
+
+    Shadow-dispatch outcomes belong to secondary candidate models rather than
+    the model that answered the run, so they are ignored here."""
     latest: tuple[float, bool] | None = None
     for outcome in record.get("outcomes") or []:
         if not isinstance(outcome, dict) or outcome.get("target") != "model":
+            continue
+        if str(outcome.get("source") or "").strip().lower() == _SHADOW_DISPATCH_SOURCE:
             continue
         verdict = str(outcome.get("verdict") or "")
         if verdict not in _SUCCESS_VERDICTS | _FAILURE_VERDICTS:
