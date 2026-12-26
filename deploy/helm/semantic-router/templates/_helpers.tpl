@@ -422,14 +422,6 @@ response_cache plugin needs an embedding provider (mode is not exact).
 {{- end }}
 
 {{/*
-Resolve Response API Milvus address for dependency-based deployments.
-*/}}
-{{- define "semantic-router.responseApi.milvusAddress" -}}
-{{- $host := .Values.dependencies.responseApi.milvus.host | default (printf "%s-semantic-cache-milvus" .Release.Name) -}}
-{{- printf "%s:%d" $host (int .Values.dependencies.responseApi.milvus.port) -}}
-{{- end }}
-
-{{/*
 Resolve an alert threshold. A threshold set to 0 is kept: Sprig's `default`
 treats 0 as empty and would replace it with the chart default.
 */}}

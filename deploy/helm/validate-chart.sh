@@ -262,6 +262,10 @@ log_info "Testing that the bundled Prometheus scrapes the Router metrics..."
 python3 -m unittest discover -s deploy/helm -p test_metrics_scrape.py -v
 echo ""
 
+log_info "Testing Responses API storage backends..."
+python3 -m unittest discover -s deploy/helm -p test_response_api_backends.py -v
+echo ""
+
 log_info "Testing Service names stay within 63 characters..."
 python3 -m unittest discover -s deploy/helm -p test_service_names.py -v
 echo ""
