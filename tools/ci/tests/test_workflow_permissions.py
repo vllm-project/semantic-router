@@ -100,6 +100,29 @@ class ReusableWorkflowPermissionTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+class InactivitySweepTests(unittest.TestCase):
+    def test_reconcile_successful_removals_even_after_partial_failure(self) -> None:
+        path = REPO_ROOT / ".github" / "workflows" / "unassign-inactive-assignees.yml"
+        job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"][
+            "unassign-inactive"
+        ]
+        steps = job["steps"]
+        sweep = next(step for step in steps if step.get("id") == "sweep")
+        script = sweep["with"]["script"]
+        self.assertLess(
+            script.index("core.setOutput('released'"), script.index("core.setFailed")
+        )
+        sync = next(
+            step for step in steps if "sync-released-issues" in step.get("run", "")
+        )
+        self.assertLess(steps.index(sweep), steps.index(sync))
+        self.assertIn("!cancelled()", sync["if"])
+        self.assertIn("steps.sweep.outputs.released != ''", sync["if"])
+        self.assertIn("steps.sweep.outputs.released", sync["env"]["RELEASED_ISSUES"])
+        self.assertIn("GH_TOKEN", sync["env"])
+        self.assertEqual(job["permissions"]["issues"], "write")
+
+
 class CommunityLabelSyncConcurrencyTests(unittest.TestCase):
     def setUp(self) -> None:
         path = REPO_ROOT / ".github" / "workflows" / "community-labels.yml"
