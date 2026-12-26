@@ -26,6 +26,8 @@ from torch import nn
 
 from ....plugins.base import AdapterGate, GatedAdapterSpec
 
+_PACKED_RANK = 3
+
 
 def _row_selector(
     indices: list[int], batch: int, device: torch.device
@@ -49,6 +51,7 @@ class Gate(threading.local):
     name: str | None = None
     rows: tuple[bool, ...] | None = None
     per_row: tuple[str | None, ...] | None = None
+    token_spans: tuple[tuple[str, int, int], ...] | None = None
     _mask: torch.Tensor | None = None
     _groups: tuple[tuple[str, torch.Tensor | slice | None], ...] | None = None
     _groups_key: tuple[int, torch.device] | None = None
@@ -60,6 +63,7 @@ class Gate(threading.local):
             self.name,
             self.rows,
             self.per_row,
+            self.token_spans,
             self._mask,
             self._groups,
             self._groups_key,
@@ -68,10 +72,17 @@ class Gate(threading.local):
             self.name = None
             self.rows = None
             self.per_row = None
+            self.token_spans = None
+        elif adapter.token_spans is not None:
+            self.name = None
+            self.rows = None
+            self.per_row = None
+            self.token_spans = adapter.token_spans
         elif adapter.per_row is not None:
             self.name = None
             self.rows = None
             self.per_row = adapter.per_row
+            self.token_spans = None
         else:
             self.name = adapter.name
             self.rows = (
@@ -80,6 +91,7 @@ class Gate(threading.local):
                 else None
             )
             self.per_row = None
+            self.token_spans = None
         self._mask = None
         self._groups = None
         self._groups_key = None
@@ -90,6 +102,7 @@ class Gate(threading.local):
                 self.name,
                 self.rows,
                 self.per_row,
+                self.token_spans,
                 self._mask,
                 self._groups,
                 self._groups_key,
@@ -206,6 +219,40 @@ class GatedLinear(nn.Module):
 
     def add_delta(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         """``y``, the base output for ``x``, plus each gated adapter's update on its rows."""
+        spans = self.gate.token_spans if self.gate._held is None else None
+        if spans is not None:
+            if x.device.type == "cpu":
+                for name, start, end in spans:
+                    factor = self.factors.get(name)
+                    if factor is None:
+                        continue
+                    a, b, scaling = factor
+                    delta = ((x[:, start:end].float() @ a.T) @ b.T * scaling).to(
+                        y.dtype
+                    )
+                    y[:, start:end] = y[:, start:end] + delta
+                return y
+            if x.ndim == _PACKED_RANK and x.shape[0] == 1:
+                x_2d = x[0]
+                y_2d = y[0]
+                for name, start, end in spans:
+                    prepared = self._prepared.get(name)
+                    if prepared is None:
+                        continue
+                    a_t, b_scaled_t = prepared
+                    delta = torch.mm(
+                        torch.mm(x_2d[start:end].float(), a_t), b_scaled_t
+                    ).to(y.dtype)
+                    y_2d[start:end].add_(delta)
+                return y
+            for name, start, end in spans:
+                prepared = self._prepared.get(name)
+                if prepared is None:
+                    continue
+                a_t, b_scaled_t = prepared
+                delta = ((x[:, start:end].float() @ a_t) @ b_scaled_t).to(y.dtype)
+                y[:, start:end].add_(delta)
+            return y
         groups = self.gate.active_groups(y.shape[0], y.device)
         if not groups:
             return y

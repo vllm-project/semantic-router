@@ -286,11 +286,13 @@ class AdapterGate:
 
     Single-adapter form: ``name`` on ``rows`` (``None``: every row).
     Multi-adapter form: ``per_row`` gives each batch row's adapter name (or ``None`` for base).
+    Packed form: ``token_spans`` gives ``(adapter_name, start_tok, end_tok)`` slices along dim 1.
     """
 
     name: str | None = None
     rows: tuple[bool, ...] | None = None
     per_row: tuple[str | None, ...] | None = None
+    token_spans: tuple[tuple[str, int, int], ...] | None = None
 
 
 @dataclass(frozen=True)

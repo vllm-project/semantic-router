@@ -19,20 +19,31 @@ released runtime does.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
 from typing import Any, ClassVar, NoReturn
 
+import numpy as np
 import torch
 
 from ...errors import QuestionError, question_error
-from ...plugins.base import AdapterGate, Expired, ImageInputs, SurfacePlan
+from ...plugins.base import (
+    AdapterGate,
+    Expired,
+    ForwardBatch,
+    ImageInputs,
+    SurfacePlan,
+)
 from ...plugins.decisions import RequestPlan, ResolvedDecision
-from ..decision3.family import Decision3Model, Item, passes
+from ...scheduler import yielding
+from ..decision3.family import COST_SMOOTHING, Decision3Model, Item, passes
 from ..decision3.state_once import StateOnceModel
 from ..vela3_shared import invalid
 from .gates import Gates
 from .span_read import SpanItem
+from .span_read import answer as span_answer
+from .span_read import combine as combine_spans
 from .spans import Spans, is_span
 
 
@@ -351,12 +362,195 @@ class Vela3D3Model(Decision3Model):
         return finish_spans(super().finish_surface(plan, results), plan, results)
 
 
+_MIN_PACKED_ROWS = 2
+
+
 class GatedDecisions(Vela3D3Model):
     """vela3-lite, -mini and -flash: the base's own batches, each gated row routed to its adapter in one pass.
 
     A batch with gated rows runs one backbone forward with ``AdapterGate(per_row=...)``
-    so each row receives only its own adapter's LoRA delta, and is never packed.
+    so each row receives only its own adapter's LoRA delta. When the engine supports
+    packed variable-length forwards (``supports_packed``) and a coalesced batch on an
+    accelerator carries noncausal text decision and/or span windows, ``run_approximate``
+    packs the rows back to back sorted by adapter with ``AdapterGate(token_spans=...)``
+    so each active adapter executes once over a contiguous zero-padding slice.
     """
+
+    def coalesced_token_budget(self, lane: str = "text") -> int | None:
+        """Trust calibrated ``forward_token_budget`` for packed text batches.
+
+        Short launch-bound requests inflate the linear ``seconds / tokens`` EMA
+        and would otherwise collapse the coalesced token budget back down to
+        ``MIN_COALESCED_TOKENS``, splitting medium requests into multiple
+        backbone forwards even when startup calibration already bounded
+        ``max_num_batched_tokens``.
+        """
+        if (
+            lane == "text"
+            and getattr(self.engine_model, "supports_packed", False)
+            and self.spans.reader._allows_batching()
+        ):
+            return self.forward_token_budget()
+        return super().coalesced_token_budget(lane)
+
+    def run_approximate(self, items: list[Item]) -> list[list[float] | None]:
+        """Run mixed decision/span and variable-length text rows in one packed forward when supported."""
+        part = partition(items, self.replay_gated)
+        if (
+            part.replays
+            or not getattr(self.engine_model, "noncausal", False)
+            or not getattr(self.engine_model, "supports_packed", False)
+            or not self.spans.reader._allows_batching()
+        ):
+            return super().run_approximate(items)
+        dec_items = [items[i] for i in part.base]
+        if any(
+            item.media is not None
+            or item.state is not None
+            or item.readouts is not None
+            for item in dec_items
+        ):
+            return super().run_approximate(items)
+        span_items = [
+            item
+            for item in (items[i] for i in part.spans)
+            if isinstance(item, SpanItem)
+        ]
+        if len(span_items) != len(part.spans):
+            return super().run_approximate(items)
+
+        entries: list[tuple[int, Any, Any, list[int], list[int]]] = []
+        for s_idx, s_item in enumerate(span_items):
+            for window in s_item.windows:
+                if not window.word_offsets:
+                    continue
+                words = list(window.word_tokens)
+                positions = words + [
+                    t for a, b in window.option_ranges for t in range(a, b + 1)
+                ]
+                entries.append((s_idx, window, s_item.route, words, positions))
+
+        total_rows = len(dec_items) + len(entries)
+        lengths = [len(it.ids) for it in dec_items] + [len(e[1].ids) for e in entries]
+        token_limit = self.forward_token_budget()
+        if total_rows >= _MIN_PACKED_ROWS and (
+            token_limit is None or sum(lengths) <= token_limit
+        ):
+            has_both = bool(dec_items and entries)
+            has_varlen = max(lengths) > min(lengths)
+            if has_both or has_varlen:
+                return self._run_packed_unified(
+                    items, part, dec_items, span_items, entries
+                )
+        return super().run_approximate(items)
+
+    def _run_packed_unified(
+        self,
+        items: list[Item],
+        part: Partition,
+        dec_items: list[Item],
+        span_items: list[SpanItem],
+        entries: list[tuple[int, Any, Any, list[int], list[int]]],
+    ) -> list[Any]:
+        """Pack decision and span rows back-to-back sorted by adapter (zero padding, contiguous LoRA spans)."""
+        rows_meta: list[tuple[str | None, Any, bool, int, list[int] | None]] = []
+        for idx, item in enumerate(dec_items):
+            rows_meta.append((adapter_of(item), item.ids, False, idx, None))
+        for entry_idx, (_, window, route, _, positions) in enumerate(entries):
+            rows_meta.append((route, window.ids, True, entry_idx, positions))
+        # Group identical adapters contiguously so each active adapter runs one slice per layer.
+        rows_meta.sort(key=lambda r: (r[0] is not None, r[0] or ""))
+
+        flat_ids: list[int] = []
+        lengths: list[int] = []
+        dec_query = [0] * len(dec_items)
+        span_gather: list[int] = []
+        span_slices: dict[int, tuple[int, int]] = {}
+        raw_spans: list[tuple[str, int, int]] = []
+
+        tok_offset = 0
+        for adapter_name, seq_ids, is_span_row, local_idx, row_positions in rows_meta:
+            seq_len = len(seq_ids)
+            flat_ids.extend(seq_ids)
+            lengths.append(seq_len)
+            if adapter_name is not None:
+                if (
+                    raw_spans
+                    and raw_spans[-1][0] == adapter_name
+                    and raw_spans[-1][2] == tok_offset
+                ):
+                    raw_spans[-1] = (
+                        adapter_name,
+                        raw_spans[-1][1],
+                        tok_offset + seq_len,
+                    )
+                else:
+                    raw_spans.append((adapter_name, tok_offset, tok_offset + seq_len))
+            if is_span_row:
+                assert row_positions is not None
+                g_start = len(span_gather)
+                span_gather.extend(tok_offset + p for p in row_positions)
+                span_slices[local_idx] = (g_start, len(span_gather))
+            else:
+                dec_query[local_idx] = tok_offset + seq_len - 1
+            tok_offset += seq_len
+
+        total_tokens = len(flat_ids)
+        query_t = (
+            torch.tensor(dec_query, dtype=torch.long)
+            if dec_items
+            else torch.tensor([total_tokens - 1], dtype=torch.long)
+        )
+        gather_t = (
+            torch.tensor(span_gather, dtype=torch.long) if span_gather else query_t
+        )
+        gate = AdapterGate(token_spans=tuple(raw_spans)) if raw_spans else None
+
+        paused = yielding.paused()
+        started = time.perf_counter()
+        output = self.engine_model.forward(
+            ForwardBatch(
+                input_ids=torch.tensor([flat_ids], dtype=torch.long),
+                attention_mask=torch.empty((1, 0), dtype=torch.long),
+                gather=gather_t,
+                query=query_t,
+                lengths=lengths,
+                packed=True,
+                adapter=gate,
+            )
+        )
+
+        values: list[Any] = [None] * len(items)
+        if dec_items:
+            dec_probs = self._probabilities(dec_items, output.query)
+            for index, val in zip(part.base, dec_probs, strict=True):
+                values[index] = val
+
+        if span_items:
+            per_item_windows: list[list[Any]] = [[] for _ in span_items]
+            per_item_scores: list[list[np.ndarray]] = [[] for _ in span_items]
+            reader = self.spans.reader
+            for entry_idx, (s_idx, window, route, words, _) in enumerate(entries):
+                g_start, g_end = span_slices[entry_idx]
+                states = output.gathered[g_start:g_end]
+                per_item_windows[s_idx].append(window)
+                per_item_scores[s_idx].append(
+                    reader._score_window(route, window, words, states)
+                )
+            for index, s_item, w_list, s_list in zip(
+                part.spans, span_items, per_item_windows, per_item_scores, strict=True
+            ):
+                values[index] = span_answer(
+                    s_item, *combine_spans(w_list, s_list, len(s_item.names))
+                )
+
+        seconds = time.perf_counter() - started - (yielding.paused() - paused)
+        if total_tokens > 0 and seconds > 0:
+            sample = seconds / total_tokens
+            self._token_seconds["text"] += COST_SMOOTHING * (
+                sample - self._token_seconds["text"]
+            )
+        return values
 
     def _packs(self, items: list[Item]) -> bool:
         if any(adapter_of(item) is not None for item in items):
