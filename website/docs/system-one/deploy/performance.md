@@ -19,14 +19,8 @@ is not asked, and a stage with no question makes no call.
 
 ## Calls per request
 
-| Stage | Calls | Asked when |
-| --- | --- | --- |
-| Request signals | One per deployment, with every question about every state in it | A decision, projection or request plugin reads a rule |
-| `systemone` selector | One | The matched decision uses the selector |
-| Judges (`same_request`, `relevance`, `tool_need` + `tool_rank`) | One per feature, with one entry per judged candidate | The feature runs and has candidates |
-| `masking` | One, for the text the request stage did not already answer | The decision masks |
-| Response signals | One per deployment | A `response_guard` rule reads them |
-| `escalate` checks | One per judged answer | `accept.systemone` or `accept.refusal` |
+What each stage costs in model calls is tabulated in
+[performance records](../reference/performance-records.md#calls-per-request).
 
 ## Batching
 
@@ -58,12 +52,8 @@ is not asked, and a stage with no question makes no call.
 
 ## Budgets and deadlines
 
-| Setting | Bounds |
-| --- | --- |
-| A rule's or judge's `timeout_ms` | Its answer, up to 60,000 ms; else the deployment's, else 1,000 ms |
-| A deployment's `timeout_ms` | One attempt of a call to an attached or remote deployment, and each failover attempt on a worker the Router starts |
-| `global.model_catalog.signal_timeout_ms` | All of a request's signals; 0 (the default) derives it from the request's own deadline |
-| An executor's `budget` | `escalate`'s deadline and calls, its `answer_check` calls included in the deadline |
+Every setting that bounds an answer is listed in
+[performance records](../reference/performance-records.md#budgets-and-deadlines).
 
 :::note
 A late answer leaves its questions unknown, and the failure policy of each rule
@@ -235,10 +225,9 @@ read their whole input: `domains`, `complexity`, `modality`, `fact_check`,
   refuses the request. A window's key includes all the text before it, so what
   one conversation's windows answered never serves, or speeds up, another.
 - Kept answers save the second read, not the first. The first request that
-  brings a long input to a Router still reads all of its windows: on one
-  deployment, with 2,048-token windows four at a time, a fresh 80K-token turn
-  took about 5.5 s to route and a 300K-token turn about 20 s, and the same turn
-  read again on that Router about 1 s. By default each Router keeps its own answers, so a
+  brings a long input to a Router still reads all of its windows
+  ([observed latencies](../reference/performance-records.md#observed-latencies)).
+  By default each Router keeps its own answers, so a
   session whose requests reach several Router replicas reads a long turn once
   on each, and a restarted Router starts with none. The optional shared
   verdict store below lets replicas reuse completed checks.
@@ -269,15 +258,8 @@ global:
         scan_window: {tokens: 4096, overlap: 256}
 ```
 
-| Setting | Default | Bounds |
-| --- | --- | --- |
-| `routing_view.max_tokens` | 8,192; 1,024 for `provider: systemone` | 256 to 1,048,576 |
-| `routing_view.head_share` | 0.25 | 0 to 1 |
-| `scan_window.tokens` | 8,192; 4,096 for `provider: systemone` | 256 to 1,048,576 |
-| `scan_window.overlap` | 512; 256 for `provider: systemone` | 0 to less than half a window |
-| `scan_window.max_parallel` | 4 | 1 to 64 |
-| `scan_window.max_tokens` | the model's validated length less 1,024 | `scan_window.tokens` to 1,048,576 |
-| `scan_window.reread_margin` | 3 (log-odds below the rule's threshold) | 0 to 20 (0 reads no window again) |
+The defaults and bounds of every view and window setting are listed in
+[performance records](../reference/performance-records.md#views-and-windows).
 
 **Views and windows are sized in bytes.** A view takes the bytes that
 `max_tokens` tokens of its input take, by the Router's estimate and at most four
@@ -300,10 +282,9 @@ takes T seconds to answer the smallest call, a view of up to
 `(timeout - T) × R` tokens answers in time: an API that reads 2,000 tokens a
 second and takes 2 s for the smallest call reads about 8,000 tokens in a 6 s
 timeout, a `max_tokens` of 8,000, or a `scan_window.tokens` of about 2,700 if
-turns are often JSON or base64. A slower API needs a smaller view: one decision
-model measured at about 0.9 s for a short state and 3.7 s for a 1,700-token
-view of logs, which is why a `provider: systemone` view defaults to 1,024
-tokens. A scan's windows share the deadline: the deployment reads
+turns are often JSON or base64. A slower API needs a smaller view
+([observed latencies](../reference/performance-records.md#observed-latencies)),
+which is why a `provider: systemone` view defaults to 1,024 tokens. A scan's windows share the deadline: the deployment reads
 `scan_window.max_parallel` of them at a time, the tail and the head first, so
 the windows read when the deadline comes are the ones a partial scan decides
 on. A window not read in time counts as unread, and with `best_effort` the rule
@@ -352,12 +333,8 @@ Coverage is reported for every guard rule that read its input in windows:
 - `x-vsr-trace` carries it as `scan_coverage` for a caller allowed the debug
   header.
 
-| Model | Validated length per question | Maximum |
-| --- | --- | --- |
-| vela3-fast | 32,768 tokens; its own 8,192-token windows for router and span questions | 32,768 |
-| vela3-lite, -mini, -flash | 262,144 tokens; 32,768 per span target | 262,144 |
-| vela3-turbo, d3-turbo | 32,768 tokens | 262,144 with long context |
-| d3-ultra | 131,072 tokens | 262,144 with long context |
+The validated length of each model is listed in
+[performance records](../reference/performance-records.md#validated-input-lengths).
 
 :::warning
 A whole-input scan of a long request on a CPU with few cores can take longer

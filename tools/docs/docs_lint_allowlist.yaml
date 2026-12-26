@@ -23,10 +23,6 @@ entries:
     rules: [length]
     reason: Four tasks on one page; split into listener keys and identity, the clients' own logins, debug headers, and network exposure.
     issue: https://github.com/vllm-project/semantic-router/issues/9579
-  - page: system-one/deploy/performance.md
-    rules: [length]
-    reason: Keep the guidance here; move the measurement tables to a records page.
-    issue: https://github.com/vllm-project/semantic-router/issues/9579
   - page: tutorials/algorithm/looper/escalate.md
     rules: [length]
     reason: Keep one worked example here; move the option reference and the trace format to a reference page.

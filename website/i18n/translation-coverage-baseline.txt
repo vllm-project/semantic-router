@@ -142,6 +142,7 @@ zh-Hans	system-one/deploy/performance.md
 zh-Hans	system-one/get-started/concepts.md
 zh-Hans	system-one/get-started/overview.md
 zh-Hans	system-one/reference/configuration.md
+zh-Hans	system-one/reference/performance-records.md
 zh-Hans	system-one/reference/presets.md
 zh-Hans	system-one/reference/support-matrix.md
 zh-Hans	system-one/use/api.md
