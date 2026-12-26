@@ -19,8 +19,12 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
+const testUpdateClaimsCollection = "sr_memory_updates_42"
+
 // MockMilvusClient facilitates testing without a running Milvus instance
 type MockMilvusClient struct {
+	// Keep claim traffic separate from the memory row hooks and counters.
+	updateClaims            map[string]string
 	SearchFunc              func(ctx context.Context, coll string, parts []string, expr string, out []string, vectors []entity.Vector, vField string, mType entity.MetricType, topK int, sp entity.SearchParam, opts ...client.SearchQueryOptionFunc) ([]client.SearchResult, error)
 	HasCollectionFunc       func(ctx context.Context, coll string) (bool, error)
 	InsertFunc              func(ctx context.Context, coll string, part string, cols ...entity.Column) (entity.Column, error)
@@ -209,6 +213,11 @@ func (m *MockMilvusClient) GetIndexBuildProgress(context.Context, string, string
 }
 
 func (m *MockMilvusClient) Insert(ctx context.Context, coll string, part string, cols ...entity.Column) (entity.Column, error) {
+	if coll == testUpdateClaimsCollection {
+		claim := cols[0].(*entity.ColumnVarChar).Data()[0]
+		m.updateClaims[claim] = cols[1].(*entity.ColumnVarChar).Data()[0]
+		return cols[0], nil
+	}
 	m.InsertCallCount++
 	if m.InsertFunc != nil {
 		return m.InsertFunc(ctx, coll, part, cols...)
@@ -224,7 +233,13 @@ func (m *MockMilvusClient) FlushV2(context.Context, string, bool, ...client.Flus
 	return nil, nil, 0, make(map[string]msgpb.MsgPosition), nil
 }
 
-func (m *MockMilvusClient) DeleteByPks(context.Context, string, string, entity.Column) error {
+func (m *MockMilvusClient) DeleteByPks(ctx context.Context, coll, _ string, ids entity.Column) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if coll == testUpdateClaimsCollection {
+		delete(m.updateClaims, ids.(*entity.ColumnVarChar).Data()[0])
+	}
 	return nil
 }
 
@@ -249,6 +264,15 @@ func (m *MockMilvusClient) QueryByPks(context.Context, string, []string, entity.
 }
 
 func (m *MockMilvusClient) Query(ctx context.Context, coll string, parts []string, expr string, out []string, opts ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+	if coll == testUpdateClaimsCollection {
+		var ids []string
+		for claim, id := range m.updateClaims {
+			if expr == milvusEqString("memory_id", id) {
+				ids = append(ids, claim)
+			}
+		}
+		return client.ResultSet{entity.NewColumnVarChar("claim_id", ids)}, nil
+	}
 	m.QueryCallCount++
 	if m.QueryFunc != nil {
 		return m.QueryFunc(ctx, coll, parts, expr, out, opts...)
@@ -347,14 +371,14 @@ func (m *MockMilvusClient) ReplicateMessage(context.Context, string, uint64, uin
 }
 
 func setupTestStore() (*MilvusStore, *MockMilvusClient) {
-	mockClient := &MockMilvusClient{}
+	mockClient := &MockMilvusClient{updateClaims: make(map[string]string)}
 	// The qwen3 model type stores the test provider's full output
 	testEmbeddingConfig := EmbeddingConfig{
 		Provider:   memoryTestEmbeddingProvider(),
 		Deployment: "qwen3-embedding",
 	}
 	mockClient.DescribeCollectionFunc = func(_ context.Context, collection string) (*entity.Collection, error) {
-		return &entity.Collection{Schema: memoryCollectionSchema(collection, testEmbeddingConfig.Provider.Dimension())}, nil
+		return &entity.Collection{ID: 42, Schema: memoryCollectionSchema(collection, testEmbeddingConfig.Provider.Dimension())}, nil
 	}
 	options := MilvusStoreOptions{
 		Client:          mockClient,
@@ -1163,6 +1187,45 @@ func TestMilvusStore_Update_NotFound(t *testing.T) {
 	assert.ErrorContains(t, err, "memory not found")
 	assert.Equal(t, 1, mockClient.QueryCallCount)
 	assert.Zero(t, mockClient.UpsertCallCount, "Update must not create a missing memory")
+	assert.Empty(t, mockClient.updateClaims)
+}
+
+func TestMilvusStore_UpdateReleasesOnlyItsOwnClaim(t *testing.T) {
+	store, mock := setupTestStore()
+	mock.updateClaims["other-writer"] = "busy"
+	err := store.Update(t.Context(), "busy", &Memory{Source: "new"})
+	require.ErrorIs(t, err, ErrMemoryUpdateConflict)
+	require.Zero(t, mock.QueryCallCount, "conflicting update must stop before reading the memory")
+	require.Equal(t, map[string]string{"other-writer": "busy"}, mock.updateClaims)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	mock.QueryFunc = func(context.Context, string, []string, string, []string, ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+		cancel()
+		return nil, ctx.Err()
+	}
+	err = store.Update(ctx, "different-id", &Memory{Source: "new"})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, map[string]string{"other-writer": "busy"}, mock.updateClaims)
+	require.Zero(t, mock.UpsertCallCount)
+}
+
+func TestMilvusStore_UnconfirmedUpsertBlocksNextWriter(t *testing.T) {
+	store, mock := setupTestStore()
+	mock.QueryFunc = func(context.Context, string, []string, string, []string, ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+		mem := &Memory{ID: "pending", UserID: "owner", Content: "original"}
+		return newMemoryRowColumns(mem, memoryUpdateTestVector(1), "{}").insertArgs(), nil
+	}
+	mock.UpsertFunc = func(context.Context, string, string, ...entity.Column) (entity.Column, error) {
+		return nil, context.DeadlineExceeded
+	}
+	err := store.Update(t.Context(), "pending", &Memory{Source: "new"})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, errMilvusUpdateUnconfirmed)
+	require.Len(t, mock.updateClaims, 1)
+	err = store.Update(t.Context(), "pending", &Memory{ProjectID: "another"})
+	require.ErrorIs(t, err, ErrMemoryUpdateConflict)
+	require.Equal(t, 1, mock.UpsertCallCount)
 }
 
 // ============================================================================

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
+	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/internal/testutil/storagetest"
@@ -54,7 +55,74 @@ func TestMilvusUpdateContract(t *testing.T) {
 		EmbeddingConfig: reinforcementEmbeddingConfig(),
 	})
 	require.NoError(t, err)
+	t.Cleanup(func() {
+		if store.updateClaims != "" {
+			_ = milvus.DropCollection(context.Background(), store.updateClaims)
+		}
+	})
 	assertMemoryUpdateContract(t, store)
+	t.Run("overlapping replica updates", func(t *testing.T) {
+		assertMilvusReplicaUpdates(t, store, address)
+	})
+}
+
+// Pause the replacement after the read and merge, at the last possible point
+// before the RPC. Even a second read immediately before Upsert would be stale.
+type pausedMemoryUpsert struct {
+	client.Client
+	once    sync.Once
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (c *pausedMemoryUpsert) Upsert(ctx context.Context, collection, partition string, cols ...entity.Column) (entity.Column, error) {
+	c.once.Do(func() { close(c.entered) })
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.resume:
+		return c.Client.Upsert(ctx, collection, partition, cols...)
+	}
+}
+
+func assertMilvusReplicaUpdates(t *testing.T, first *MilvusStore, address string) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	other, err := client.NewClient(ctx, client.Config{Address: address})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = other.Close() })
+	paused := &pausedMemoryUpsert{Client: other, entered: make(chan struct{}), resume: make(chan struct{})}
+	second, err := NewMilvusStore(MilvusStoreOptions{
+		Client: paused, CollectionName: first.collectionName, Enabled: true,
+		EmbeddingConfig: reinforcementEmbeddingConfig(),
+	})
+	require.NoError(t, err)
+	const id = "replica-update"
+	require.NoError(t, first.Store(ctx, &Memory{
+		ID: id, UserID: "owner", Content: "original", ProjectID: "old-project", Source: "old-source",
+		Type: MemoryTypeSemantic, Embedding: memoryUpdateUnitVector(0),
+	}))
+
+	done := make(chan error, 1)
+	go func() { done <- second.Update(ctx, id, &Memory{Source: "new-source"}) }()
+	select {
+	case <-paused.entered:
+	case updateErr := <-done:
+		t.Fatalf("update returned before upsert: %v", updateErr)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	patch := &Memory{ProjectID: "new-project"}
+	conflict := first.Update(ctx, id, patch)
+	close(paused.resume)
+	require.NoError(t, <-done)
+	require.ErrorIs(t, conflict, ErrMemoryUpdateConflict)
+	require.Equal(t, &Memory{ProjectID: "new-project"}, patch)
+	require.NoError(t, first.Update(ctx, id, patch))
+	got, err := first.get(ctx, id, client.WithSearchQueryConsistencyLevel(entity.ClStrong))
+	require.NoError(t, err)
+	require.Equal(t, "new-source", got.Source)
+	require.Equal(t, "new-project", got.ProjectID)
 }
 
 // StorageIntegration: valkey
