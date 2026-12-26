@@ -233,18 +233,25 @@ func optionErrors(route *rawRouteDecl) []error {
 		}
 	}
 	for _, item := range route.Body {
-		if item.Model == nil {
-			continue
-		}
-		for _, ref := range item.Model.Models {
-			name := unquote(ref.Model)
-			for _, opt := range ref.Options {
-				switch {
-				case !modelOptionKeys[opt.Key]:
-					errs = append(errs, fmt.Errorf("%s: unknown model option %q for %q", opt.Pos, opt.Key, name))
-				case !optionShape(opt.Value, opt.Key):
-					errs = append(errs, fmt.Errorf("%s: model option %q for %q cannot be read from this value", opt.Pos, opt.Key, name))
-				}
+		errs = append(errs, modelOptionErrors(item.Model)...)
+	}
+	return errs
+}
+
+// modelOptionErrors applies the same MODEL option contract to routes and tree branches.
+func modelOptionErrors(models *rawModelList) []error {
+	if models == nil {
+		return nil
+	}
+	var errs []error
+	for _, ref := range models.Models {
+		name := unquote(ref.Model)
+		for _, opt := range ref.Options {
+			switch {
+			case !modelOptionKeys[opt.Key]:
+				errs = append(errs, fmt.Errorf("%s: unknown model option %q for %q", opt.Pos, opt.Key, name))
+			case !optionShape(opt.Value, opt.Key):
+				errs = append(errs, fmt.Errorf("%s: model option %q for %q cannot be read from this value", opt.Pos, opt.Key, name))
 			}
 		}
 	}

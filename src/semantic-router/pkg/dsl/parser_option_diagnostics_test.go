@@ -119,3 +119,64 @@ func TestRouteOptionDiagnosticsAcrossScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionTreeModelOptionDiagnostics(t *testing.T) {
+	const declarations = "MODEL m {}\nSIGNAL domain math { labels: [\"math\"] }\nSIGNAL domain code { labels: [\"code\"] }\n"
+	const tree = `DECISION_TREE routing_policy {
+  IF domain("math") { MODEL "m" (%s) }
+  ELSE IF domain("code") { MODEL "m" (%s) }
+  ELSE { MODEL "m" (%s) }
+}`
+	const valid = `effort = "high", reasoning = true`
+	for _, scope := range []string{"root", "recipe"} {
+		for _, tc := range []struct {
+			name   string
+			option string
+			want   string
+		}{
+			{"unknown key", `effrot = "high"`, `unknown model option "effrot"`},
+			{"invalid value", `reasoning = "true"`, `model option "reasoning"`},
+			{"valid options", valid, ""},
+		} {
+			for branch, branchName := range []string{"if", "else-if", "else"} {
+				t.Run(scope+"/"+branchName+"/"+tc.name, func(t *testing.T) {
+					options := []any{valid, valid, valid}
+					options[branch] = tc.option
+					source := fmt.Sprintf(tree, options...)
+					if scope == "recipe" {
+						// Keep signal declarations in the recipe's routing scope.
+						source = "MODEL m {}\nRECIPE support {\n" + strings.TrimPrefix(declarations, "MODEL m {}\n") + source + "\n}"
+					} else {
+						source = declarations + source
+					}
+					_, errs := Compile(source)
+					formatted, err := Format(source)
+					if tc.want == "" {
+						if len(errs) != 0 || err != nil {
+							t.Fatalf("valid options rejected: compile=%v format=%v", errs, err)
+						}
+						for _, key := range []string{"effort", "reasoning"} {
+							if strings.Count(formatted, key) != 3 {
+								t.Fatalf("Format dropped valid %s: %s", key, formatted)
+							}
+						}
+						return
+					}
+					if len(errs) != 1 || !strings.Contains(errs[0].Error(), tc.want) {
+						t.Fatalf("Compile errors = %v, want %q", errs, tc.want)
+					}
+					if err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("Format error = %v, want %q", err, tc.want)
+					}
+					diags, _ := Validate(source)
+					for _, diag := range diags {
+						if diag.Level == DiagError && strings.Contains(diag.Message, tc.want) {
+							return
+						}
+					}
+					t.Fatalf("Validate diagnostics = %v, want error %q", diags, tc.want)
+				})
+			}
+		}
+	}
+}
