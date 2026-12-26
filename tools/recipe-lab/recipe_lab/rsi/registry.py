@@ -223,7 +223,7 @@ def collect_candidates(
             cand.compute_digest()
             if cand.config_digest in seen:
                 continue
-            ok, why = validator.validate(cand, intent)
+            ok, why = validator.validate(cand, intent, parent=version.document)
             cand.validation = {
                 "schema": "pass" if ok else "fail",
                 "router_validate": "pass" if ok else "fail",
