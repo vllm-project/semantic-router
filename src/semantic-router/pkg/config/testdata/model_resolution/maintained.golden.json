@@ -286,6 +286,9 @@
       "model_runtime vllm-sr/Vela-1.0-Encoder-307M-Embedding@1e57cebf5a7b7fec6e6973f05bbca97c5cca4436 cpu replicas=0"
     ]
   },
+  "deploy/helm/semantic-router-operator/Chart.yaml": {
+    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: apiVersion, appVersion, description, home, icon, keywords, maintainers, name, sources, type"
+  },
   "deploy/helm/semantic-router/Chart.yaml": {
     "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: apiVersion, appVersion, dependencies, description, home, icon, keywords, maintainers, name, sources, type"
   },
