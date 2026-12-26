@@ -316,6 +316,18 @@ domains:
     checks: [make agent-vscode-test]
     verifications: [agent-plugins]
 
+  opencode-plugin:
+    owner: developer-experience
+    documentation_check: true
+    paths:
+      - src/agent-harness/opencode/**
+      # What the OpenCode plugin ports or copies from the Claude Code plugin: shell.ts, the
+      # listener's profile and rules, and the runtime pin and service its setup shares.
+      - src/agent-harness/claude-code/hooks/lib/**
+      - src/agent-harness/claude-code/skills/setup/scripts/**
+    checks: [make agent-opencode-test]
+    verifications: [agent-plugins]
+
   vela-omni-artifacts:
     owner: model-runtime
     paths:
