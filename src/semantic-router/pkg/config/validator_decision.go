@@ -31,6 +31,9 @@ func validateDecisionContracts(cfg *RouterConfig) error {
 	if err := validateDecisionHandoffContracts(cfg); err != nil {
 		return err
 	}
+	if err := validateModelRefSystemPromptContracts(cfg); err != nil {
+		return err
+	}
 	reportAmbiguousConfidencePools(cfg)
 	return validateDecisionPluginContracts(cfg)
 }
