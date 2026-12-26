@@ -252,7 +252,13 @@ def test_zero_gap_packed_conv1d_is_bit_exact_against_gapped(
         )
 
     got = _convolve_packed(conv_fn, mixed_in, packed, weight, None, "silu", window)
-    assert torch.equal(got, want)
+    if dtype == torch.bfloat16:
+        assert torch.equal(got, want)
+    else:
+        # On x86_64 CPU, vectorized F.conv1d / F.silu over different sequence
+        # lengths (T vs gapped T' vs edge window - 1) can differ by 1 FP32 ULP
+        # between SIMD vector lanes and scalar tails (cf. kernels.rowwise).
+        torch.testing.assert_close(got, want, atol=1e-6, rtol=1e-6)
     if channels_last and (len(lengths) == 1 or min(lengths[1:]) >= window - 1):
         assert got.is_contiguous()
 
