@@ -41,7 +41,8 @@ type sessionMemoEntry struct {
 	model   string // the model whose reply carried it
 	expires time.Time
 	// shared is when the shared state store last took the entry's copy or
-	// kept it for another ttl.
+	// kept it for another ttl. A renewal counts from when it is queued, and
+	// keepAgain takes that back when the store fails it.
 	shared time.Time
 	// absent marks a key the shared state store has nothing for. Only getHeld
 	// leaves one.
@@ -72,6 +73,7 @@ type sessionMemo struct {
 type sessionMemoRenewal struct {
 	entry sessionMemoEntry
 	ttl   time.Duration
+	at    time.Time // when it was queued
 }
 
 func newSessionMemo(name string, limit, budget int) *sessionMemo {
@@ -199,7 +201,7 @@ func (memo *sessionMemo) keepShared(entry sessionMemoEntry, ttl time.Duration, n
 		return // dropped, or another request of the session was first
 	}
 	element.Value.(*sessionMemoEntry).shared = now
-	memo.due = append(memo.due, sessionMemoRenewal{entry: entry, ttl: ttl})
+	memo.due = append(memo.due, sessionMemoRenewal{entry: entry, ttl: ttl, at: now})
 	if !memo.keeping {
 		memo.keeping = true
 		go memo.keepDue()
@@ -218,9 +220,27 @@ func (memo *sessionMemo) keepDue() {
 		next := memo.due[0]
 		memo.due = memo.due[1:]
 		memo.mu.Unlock()
-		if encoded, err := json.Marshal(sharedSessionMemo{Value: next.entry.value, Model: next.entry.model}); err == nil {
-			sessiontelemetry.KeepSessionMemo(memo.name, next.entry.key.shared(), encoded, next.ttl)
+		encoded, err := json.Marshal(sharedSessionMemo{Value: next.entry.value, Model: next.entry.model})
+		if err == nil && sessiontelemetry.KeepSessionMemo(memo.name, next.entry.key.shared(), encoded, next.ttl) {
+			memo.keepAgain(next)
 		}
+	}
+}
+
+// keepAgain makes a renewal the shared state store failed due again after an
+// eighth of the ttl. The store's copy has up to half a ttl left, so it gets
+// three more tries before it runs out, and a store that stays down is not
+// asked for every key of a long history at every request.
+func (memo *sessionMemo) keepAgain(failed sessionMemoRenewal) {
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	element, ok := memo.entries[failed.entry.key]
+	if !ok {
+		return
+	}
+	// An entry written since then has a newer copy in the store.
+	if entry := element.Value.(*sessionMemoEntry); entry.shared.Equal(failed.at) {
+		entry.shared = failed.at.Add(failed.ttl/8 - failed.ttl/2)
 	}
 }
 
