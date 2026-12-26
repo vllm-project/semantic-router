@@ -64,7 +64,12 @@ type Receipt struct {
 	// CacheReported is false when the backend reported no cache counts, so a
 	// zero cache read means unknown rather than cold.
 	CacheReported bool
-	At            time.Time
+	// CacheReadsOnly is true when the backend reported cache reads but no
+	// cache-write count, as prefix caching does (vLLM, OpenAI-style automatic
+	// caching), and has shown that it caches: the prompt it served is then in
+	// its cache, writes unreported.
+	CacheReadsOnly bool
+	At             time.Time
 }
 
 // Breakdown is the normalized, mutually exclusive token allocation.

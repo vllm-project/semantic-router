@@ -36,6 +36,9 @@ type responseUsageMetrics struct {
 	reasoningTokens int
 	invalid         bool
 	invalidReason   string
+	// cacheCountsAggregated marks counts summed over several calls, where an
+	// omitted cache field and a zero look the same.
+	cacheCountsAggregated bool
 }
 
 func responseUsageTotal(usage responseUsageMetrics) int {

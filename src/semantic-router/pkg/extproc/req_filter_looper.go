@@ -885,6 +885,7 @@ func looperResponseUsageMetrics(usage looper.TokenUsage) responseUsageMetrics {
 		cachedPromptTokensReported: usage.CachedInputTokens > 0,
 		cacheWriteTokens:           int(usage.CacheWriteTokens),
 		cacheWriteTokensReported:   usage.CacheWriteTokens > 0,
+		cacheCountsAggregated:      true,
 		completionTokens:           int(usage.CompletionTokens),
 		completionTokensReported:   true,
 		totalTokens:                int(usage.TotalTokens),

@@ -786,9 +786,9 @@ global:
 
 | Number | What it is |
 | --- | --- |
-| prefix | The last response's cache reads plus cache writes: what the next request on the current model would read. |
-| current turn cost | The last response priced at the current model's rates, its cached tokens at the cache-read rate. |
-| proposed turn cost | The same response priced at the proposed model's rates, once its cache holds the prefix. |
+| prefix | The last response's cache reads plus cache writes: what the next request on the current model would read. A backend that reports cache reads but no write count (a self-hosted engine, for example) shows only what was already cached; once it has shown a cache read on that model in the session, the prefix is the last response's whole prompt. |
+| current turn cost | The next turn on the current model, priced at its rates: the last response's input and output, with the prefix read from the cache at the cache-read rate. A response that wrote the prefix, or read only part of it, is priced as warm, as the next turn would read it. |
+| proposed turn cost | The same warm turn priced at the proposed model's rates, once its cache holds the prefix. |
 | rewrite cost | prefix × (proposed cache-write rate − proposed cache-read rate): the proposed model's first request writes the prefix instead of reading it. The 1-hour write rate applies when the last response wrote 1-hour entries. |
 | saving | (current turn cost − proposed turn cost) × remaining turns. |
 
@@ -806,12 +806,13 @@ The switch goes ahead when:
 Otherwise protection keeps the current model (`switch_does_not_pay`). For
 example, with 19,000 tokens cached on a model priced $3 input, $0.30 cache
 read, $3.75 cache write and $15 output per million tokens, a last response with
-1,000 uncached input tokens and 500 output tokens costs $0.01965:
+1,000 uncached input tokens and 500 output tokens prices the next turn at
+$0.0162, whether that response read the 19,000 tokens or wrote some of them:
 
-- A model at a third of those prices costs $0.00655 for the same turn, saves
-  $0.0393 over 3 turns and rewrites the prefix for $0.02185: the switch goes
+- A model at a third of those prices costs $0.0054 for the same turn, saves
+  $0.0324 over 3 turns and rewrites the prefix for $0.02185: the switch goes
   ahead.
-- A model at 90% of them saves $0.0059 over 3 turns but rewrites the prefix for
+- A model at 90% of them saves $0.00486 over 3 turns but rewrites the prefix for
   $0.0590: the current model is kept.
 
 Cache lifetime:
@@ -862,10 +863,10 @@ each priced candidate in `session_policy.candidate_traces.<model>.cache_economic
   "cache_ttl_seconds": 300,
   "remaining_turns": 3,
   "remaining_turns_source": "default",
-  "current_turn_cost": 0.01965,
-  "proposed_turn_cost": 0.017685,
+  "current_turn_cost": 0.0162,
+  "proposed_turn_cost": 0.01458,
   "rewrite_cost": 0.058995,
-  "saving": 0.005895
+  "saving": 0.00486
 }
 ```
 

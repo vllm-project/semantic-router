@@ -44,6 +44,48 @@ func TestRouterSessionMemoryKeepsTheLatestCacheReceipt(t *testing.T) {
 		t.Fatalf("shared store dropped the receipt: %+v %v %v", decoded.LastCacheReceipt, found, err)
 	}
 
+	// A backend that reports cache reads only marks its receipt so once it has
+	// shown that it caches; the mark then carries over its cold turns on the
+	// same model, survives the shared store, and means nothing without
+	// reported counts.
+	readsOnlyTurn := func(session, model string, read int, reported bool, at time.Time) *modelpricing.Receipt {
+		RecordSessionUsage(SessionUsageParams{
+			SessionID: session, Model: model, PromptTokens: 20000, CachedPromptTokens: read, CompletionTokens: 500,
+			CacheReported: reported, CacheReadsOnly: true, Timestamp: at,
+		})
+		latest, _ := PeekRouterSessionSnapshot(session, at)
+		return latest.LastCacheReceipt
+	}
+	for _, step := range []struct {
+		name      string
+		model     string
+		read      int
+		readsOnly bool
+	}{
+		{"a cold first turn has not shown caching (caching may be off)", "premium", 0, false},
+		{"a cache read shows it", "premium", 18000, true},
+		{"a later cold turn on the same model keeps it", "premium", 0, true},
+		{"another model has not shown it", "cheap", 0, false},
+	} {
+		at = at.Add(time.Second)
+		if got := readsOnlyTurn("sess-reads-only", step.model, step.read, true, at); got == nil || got.CacheReadsOnly != step.readsOnly {
+			t.Fatalf("%s: receipt = %+v", step.name, got)
+		}
+	}
+	if got := readsOnlyTurn("sess-unreported", "premium", 0, false, at); got == nil || got.CacheReadsOnly {
+		t.Fatalf("unreported counts marked reads-only: %+v", got)
+	}
+	readsOnlyTurn("sess-reads-only", "cheap", 100, true, at.Add(time.Second))
+	readsOnly, _ := PeekRouterSessionSnapshot("sess-reads-only", at.Add(time.Second))
+	payload, err = encodeRedisRouterSessionSnapshot(readsOnly)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	if decoded, _, err := decodeRedisRouterSessionSnapshot(payload, "sess-reads-only"); err != nil ||
+		decoded.LastCacheReceipt == nil || !decoded.LastCacheReceipt.CacheReadsOnly {
+		t.Fatalf("shared store dropped the reads-only flag: %+v %v", decoded.LastCacheReceipt, err)
+	}
+
 	older := snapshot
 	older.LastCacheReceipt = &modelpricing.Receipt{Model: "cheap", At: at.Add(-time.Minute)}
 	for _, merged := range []RouterSessionSnapshot{
