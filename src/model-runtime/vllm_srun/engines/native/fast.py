@@ -25,7 +25,8 @@ four scored panels), so it runs at the published precision by default:
   concurrent traffic forms many distinct large shapes whose captures would cost
   several forwards each. Graphs are captured until there are ``MAX_GRAPHS`` of
   them or the captures have taken ``MAX_GRAPH_BYTES`` of device memory or half
-  of what was free at the first, whichever is less; after that, new shapes run eagerly. Captured graphs are never destroyed while serving: on ROCm,
+  of what was free at the first, whichever is less; after that, new shapes run eagerly. A model
+  with gated adapters (``models/gated_lora.py``) keys its graphs by each adapter's row count too. Captured graphs are never destroyed while serving: on ROCm,
   evicting large graphs from the shared memory pool, between large eager
   batches of Index traffic, led to GPU memory access faults. On CUDA the same
   runner also replays Vela 2.0's forest forward (``models/forest.py``) per
@@ -60,6 +61,7 @@ from .models.branch import (
 )
 from .models.common import AllKeys, attention
 from .models.forest import Forest, forest_attention, forest_gated_delta
+from .models.gated_lora import Gate
 from .models.lora import LoRALinear
 from .models.packed import Packed, is_packed, packed_rule
 from .models.qwen3_5 import noncausal_masks
@@ -797,10 +799,14 @@ class Graphs:
         max_tokens: int = MAX_GRAPH_TOKENS,
         max_bytes: int = MAX_GRAPH_BYTES,
         first_capture_tokens: int = 0,
+        gate: Gate | None = None,
     ):
         """A shape of at most ``first_capture_tokens`` tokens is captured the first time it runs,
-        any other the ``capture_after``-th time."""
+        any other the ``capture_after``-th time. With ``gate``, forwards with the same
+        adapters on as many rows replay graphs of their own, which read the gated rows from buffers.
+        """
         self.backbone = backbone
+        self.gate = gate
         self.first_capture_tokens = first_capture_tokens
         self.masks = masks
         self.capture_after = capture_after
@@ -827,10 +833,28 @@ class Graphs:
     ) -> torch.Tensor:
         rows, length = input_ids.shape
         padded = any(n != length for n in lengths)
+        gate = self.gate
+        groups = gate.indices(rows, input_ids.device) if gate is not None else ()
+        if gate is None or not groups:
+            return self.run(
+                (rows, length, padded),
+                (input_ids, attention_mask),
+                lambda ids, mask: self.eager(ids, mask, padded),
+                rows * length,
+            )
+
+        names = [name for name, _ in groups]
+
+        def gated(
+            ids: torch.Tensor, mask: torch.Tensor, *held: torch.Tensor
+        ) -> torch.Tensor:
+            with gate.holding(tuple(zip(names, held, strict=True))):
+                return self.eager(ids, mask, padded)
+
         return self.run(
-            (rows, length, padded),
-            (input_ids, attention_mask),
-            lambda ids, mask: self.eager(ids, mask, padded),
+            (rows, length, padded, tuple((name, len(index)) for name, index in groups)),
+            (input_ids, attention_mask, *(index for _, index in groups)),
+            gated,
             rows * length,
         )
 
