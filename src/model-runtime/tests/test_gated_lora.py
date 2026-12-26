@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import torch
 from vllm_srun.accel.cpu import CPUAccelerator
+from vllm_srun.engines.native import quantized
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.engines.native.models.gated_lora import Gate, GatedLinear
 from vllm_srun.families.decision3.family import Decision3Family
@@ -141,6 +142,17 @@ def batch(adapter: AdapterGate | None = None) -> ForwardBatch:
 @pytest.fixture(scope="module")
 def engines(written):
     return load(written, gated=False), load(written, gated=True)
+
+
+@pytest.mark.parametrize("safe", [False, True])
+def test_turbo_graphs_require_safe_capture(tmp_path, monkeypatch, safe) -> None:
+    written = fixture.write_fixture(tmp_path / "pkg", "turbo", 5)
+    engine = load(written, gated=True)
+    monkeypatch.setattr(quantized, "capture_safe", lambda backbone: safe)
+    engine._install_fast()
+    assert (engine.noncausal_graphs is not None) is safe
+    assert (engine.branch_graphs is not None) is safe
+    assert ("graphs_skipped" in engine.receipt()) is not safe
 
 
 def test_engine_keeps_the_base_with_every_adapter_off(engines) -> None:
