@@ -70,6 +70,94 @@ func TestSearchParsesResultsFromHTMLEndpoint(t *testing.T) {
 	}
 }
 
+// Issue #9499: a result without a snippet must not take the next result's
+// snippet.
+func TestParseResultsKeepsEachSnippetWithItsOwnResult(t *testing.T) {
+	link := func(href, title string) string {
+		return `<h2 class="result__title"><a rel="nofollow" class="result__a" href="` + href + `">` + title + `</a></h2>`
+	}
+	tests := []struct {
+		name string
+		page string
+		want []Result
+	}{
+		{
+			name: "first result has no snippet",
+			page: `<div class="result__body">` + link("https://a.example", "A") + `</div>` +
+				`<div class="result__body">` + link("https://b.example", "B") + `<a class="result__snippet">B only</a></div>`,
+			want: []Result{
+				{Title: "A", URL: "https://a.example", Snippet: "", Domain: "a.example"},
+				{Title: "B", URL: "https://b.example", Snippet: "B only", Domain: "b.example"},
+			},
+		},
+		{
+			name: "middle result has no snippet behind redirect links",
+			page: `<div class="result__body">` + link("//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2F&amp;rut=1", "A") +
+				`<a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2F&amp;rut=1">About <b>A</b></a></div>` +
+				`<div class="result__body">` + link("//duckduckgo.com/l/?uddg=https%3A%2F%2Fb.example%2F&amp;rut=2", "B") + `</div>` +
+				`<div class="result__body">` + link("//duckduckgo.com/l/?uddg=https%3A%2F%2Fc.example%2F&amp;rut=3", "C") +
+				`<a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fc.example%2F&amp;rut=3">About C</a></div>`,
+			want: []Result{
+				{Title: "A", URL: "https://a.example/", Snippet: "About A", Domain: "a.example"},
+				{Title: "B", URL: "https://b.example/", Snippet: "", Domain: "b.example"},
+				{Title: "C", URL: "https://c.example/", Snippet: "About C", Domain: "c.example"},
+			},
+		},
+		{
+			name: "dropped link without a snippet",
+			page: `<div class="result__body">` + link("javascript:alert(1)", "Script") + `</div>` +
+				`<div class="result__body">` + link("https://a.example", "A") + `</div>` +
+				`<div class="result__body">` + link("https://b.example", "B") + `<a class="result__snippet">B only</a></div>`,
+			want: []Result{
+				{Title: "A", URL: "https://a.example", Snippet: "", Domain: "a.example"},
+				{Title: "B", URL: "https://b.example", Snippet: "B only", Domain: "b.example"},
+			},
+		},
+		{
+			name: "dropped ad with its own snippet",
+			page: `<div class="result__body">` + link("//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Fad&amp;rut=1", "Ad") +
+				`<a class="result__snippet">Ad copy</a></div>` +
+				`<div class="result__body">` + link("https://a.example", "A") + `</div>` +
+				`<div class="result__body">` + link("https://b.example", "B") + `<a class="result__snippet">B only</a></div>`,
+			want: []Result{
+				{Title: "A", URL: "https://a.example", Snippet: "", Domain: "a.example"},
+				{Title: "B", URL: "https://b.example", Snippet: "B only", Domain: "b.example"},
+			},
+		},
+		{
+			name: "result__a link the link pattern cannot read",
+			page: `<div class="result__body">` + link("https://a.example", "A") + `</div>` +
+				`<div class="result__body"><h2 class="result__title"><a href="https://b.example" class="result__a">B</a></h2>` +
+				`<a class="result__snippet">B only</a></div>`,
+			want: []Result{
+				{Title: "A", URL: "https://a.example", Snippet: "", Domain: "a.example"},
+			},
+		},
+		{
+			name: "alternate snippet markup without result__body",
+			page: link("https://a.example", "A") +
+				link("https://b.example", "B") + `<div class="result__snippet">B only</div>`,
+			want: []Result{
+				{Title: "A", URL: "https://a.example", Snippet: "", Domain: "a.example"},
+				{Title: "B", URL: "https://b.example", Snippet: "B only", Domain: "b.example"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseResults(tt.page, 10, t.Logf)
+			if len(got) != len(tt.want) {
+				t.Fatalf("results = %+v, want %+v", got, tt.want)
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Fatalf("result %d = %+v, want %+v", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
 func TestSearchSkipsUnsafeAndInternalLinks(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(fixture(t, "unsafe.html"))

@@ -17,6 +17,7 @@ var (
 	uddgPattern            = regexp.MustCompile(`uddg=([^&"]+)`)
 	titlePattern           = regexp.MustCompile(`result__a[^>]*>([^<]+)`)
 	snippetFallbackPattern = regexp.MustCompile(`result__snippet[^>]*>([^<]+)`)
+	resultAnchorPattern    = regexp.MustCompile(`class="[^"]*\bresult__a\b`)
 	htmlTagPattern         = regexp.MustCompile(`<[^>]*>`)
 	whitespacePattern      = regexp.MustCompile(`\s+`)
 )
@@ -27,19 +28,13 @@ var (
 func parseResults(page string, maxResults int, logf func(string, ...any)) []Result {
 	var results []Result
 
-	linkMatches := linkPattern.FindAllStringSubmatch(page, -1)
-	snippetMatches := snippetPattern.FindAllStringSubmatch(page, -1)
-	if len(snippetMatches) == 0 {
-		snippetMatches = snippetAltPattern.FindAllStringSubmatch(page, -1)
-	}
+	linkMatches := linkPattern.FindAllStringSubmatchIndex(page, -1)
 
 	for i := 0; i < len(linkMatches) && len(results) < maxResults; i++ {
-		if len(linkMatches[i]) < 3 {
-			continue
-		}
-		title := cleanExtraWhitespace(html.UnescapeString(strings.TrimSpace(linkMatches[i][2])))
+		match := linkMatches[i]
+		title := cleanExtraWhitespace(html.UnescapeString(strings.TrimSpace(page[match[4]:match[5]])))
 
-		actualURL := extractActualURL(linkMatches[i][1])
+		actualURL := extractActualURL(page[match[2]:match[3]])
 		if actualURL == "" {
 			continue
 		}
@@ -51,10 +46,14 @@ func parseResults(page string, maxResults int, logf func(string, ...any)) []Resu
 			continue
 		}
 
-		snippet := ""
-		if i < len(snippetMatches) && len(snippetMatches[i]) > 1 {
-			snippet = cleanExtraWhitespace(html.UnescapeString(cleanHTMLTags(snippetMatches[i][1])))
+		// A result's snippet sits between its link and the next result__a
+		// anchor, so a result without one gets "" rather than its neighbour's,
+		// even when that neighbour's link does not match linkPattern.
+		end := len(page)
+		if next := resultAnchorPattern.FindStringIndex(page[match[1]:]); next != nil {
+			end = match[1] + next[0]
 		}
+		snippet := extractSnippet(page[match[1]:end])
 
 		results = append(results, Result{
 			Title:   title,
@@ -112,6 +111,19 @@ func parseSimpleResults(page string, maxResults int) []Result {
 		}
 	}
 	return results
+}
+
+// extractSnippet reads the first snippet in one result's part of the page,
+// trying the primary pattern before the looser alternate one.
+func extractSnippet(segment string) string {
+	snippetMatch := snippetPattern.FindStringSubmatch(segment)
+	if snippetMatch == nil {
+		snippetMatch = snippetAltPattern.FindStringSubmatch(segment)
+	}
+	if len(snippetMatch) < 2 {
+		return ""
+	}
+	return cleanExtraWhitespace(html.UnescapeString(cleanHTMLTags(snippetMatch[1])))
 }
 
 // extractActualURL unwraps DuckDuckGo's redirect form
