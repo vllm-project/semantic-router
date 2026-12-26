@@ -320,7 +320,7 @@ func (s *RecipeSetupService) respond(w http.ResponseWriter, r *http.Request, sel
 
 // View answers GET /api/setup/recipe.
 func (s *RecipeSetupService) View(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeRecipeSetupError(w, recipeSetupFailure(http.StatusMethodNotAllowed, "method_not_allowed", "Only GET is supported."))
 		return
 	}

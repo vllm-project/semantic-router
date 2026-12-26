@@ -19,7 +19,7 @@ type RecipeSetupHarnesses struct {
 // vllm-sr package, with or without a recipe being set up, for the pages that
 // connect an agent outside the setup.
 func (s *RecipeSetupService) Harnesses(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeRecipeSetupError(w, recipeSetupFailure(http.StatusMethodNotAllowed, "method_not_allowed", "Only GET is supported."))
 		return
 	}

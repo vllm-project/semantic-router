@@ -257,7 +257,7 @@ func testedFacts(facts recipesetup.ModelFacts, test recipesetup.TestResult) reci
 // Connect answers GET /api/setup/recipe/connect: during the setup, and after
 // it from the recipe the last activation served.
 func (s *RecipeSetupService) Connect(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeRecipeSetupError(w, recipeSetupFailure(http.StatusMethodNotAllowed, "method_not_allowed", "Only GET is supported."))
 		return
 	}
