@@ -27,3 +27,20 @@ func TestDecisionMultiFactorWiresRuntimeMetrics(t *testing.T) {
 		t.Fatal("per-request selectors do not share cache")
 	}
 }
+
+func TestDecisionMultiFactorKeepsHealthyPDPool(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"workers":[
+			{"url":"prefill","model_id":"m","worker_type":"prefill","is_healthy":true,"load":0},
+			{"url":"decode","model_id":"m","worker_type":"decode","is_healthy":true,"load":0}
+		]}`)
+	}))
+	defer server.Close()
+	router := &OpenAIRouter{}
+	cfg := &config.MultiFactorSelectionConfig{RuntimeMetrics: &config.RuntimeMetricsConfig{Type: "vllm_router", Endpoint: server.URL}}
+	selector := router.newDecisionMultiFactorSelector(cfg)
+	result, err := selector.Select(t.Context(), &selection.SelectionContext{CandidateModels: []config.ModelRef{{Model: "m"}}})
+	if err != nil || result.SelectedModel != "m" || !strings.Contains(result.Reasoning, "load=unknown_pd") {
+		t.Fatalf("healthy PD pool was rejected by runtime metrics: %+v %v", result, err)
+	}
+}
