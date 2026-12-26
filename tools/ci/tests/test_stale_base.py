@@ -17,6 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/ci"))
 
+import manual_ci  # noqa: E402
 import stale_base  # noqa: E402
 from stale_base import FRESH, PENDING, STALE, MainCommit  # noqa: E402
 
@@ -24,11 +25,54 @@ BASE = "c" * 40
 HEAD = "h" * 40
 TARGET = "t" * 40
 PR = 7723
-PULL_REQUEST = {"head": {"sha": HEAD}, "base": {"ref": "main"}}
+PULL_REQUEST = {
+    "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork/r"}},
+    "base": {"ref": "main"},
+}
 
 
 def commit(sha: str, subject: str, *files: str) -> MainCommit:
     return MainCommit(sha, subject, tuple(files))
+
+
+def qualification(
+    state="success",
+    run=111,
+    attempt=1,
+    updated="2026-12-03T20:15:37Z",
+    context="PR Qualification",
+    repo="o/r",
+    target_url=None,
+    creator=(41898282, "github-actions[bot]"),
+) -> dict:
+    """A PR Qualification commit status, as the publisher writes it."""
+    return {
+        "context": context,
+        "state": state,
+        "target_url": target_url
+        or manual_ci.qualification_status_url(repo, run, attempt),
+        "creator": {"id": creator[0], "login": creator[1]},
+        "created_at": updated,
+        "updated_at": updated,
+    }
+
+
+def workflow_run(
+    event="pull_request",
+    head=HEAD,
+    pulls=(PR,),
+    path=".github/workflows/pr.yml",
+    source=("fork/r", "feature"),
+) -> dict:
+    """A workflow run read, with the pull requests GitHub lists for it."""
+    return {
+        "event": event,
+        "path": path,
+        "head_sha": head,
+        "head_repository": {"full_name": source[0]},
+        "head_branch": source[1],
+        "pull_requests": [{"number": number} for number in pulls],
+    }
 
 
 def check(
@@ -1915,6 +1959,64 @@ class PassingGateTests(unittest.TestCase):
         self.assertIsNone(stale_base.passing_gate_run([check("failure")], PR))
 
 
+class PassingQualificationTests(unittest.TestCase):
+    """After the ruleset switch, the PR Qualification status names the run (#9969)."""
+
+    def test_the_passing_status_names_its_run(self) -> None:
+        self.assertEqual(
+            stale_base.passing_qualification([qualification(run=41)], "o/r"),
+            ("2026-12-03T20:15:37Z", 41),
+        )
+
+    def test_a_newer_failed_or_pending_status_does_not_hide_the_pass(self) -> None:
+        statuses = [
+            qualification("pending", run=43, updated="2026-12-05T09:00:00Z"),
+            qualification("failure", run=42, updated="2026-12-04T09:00:00Z"),
+            qualification(run=41, updated="2026-12-03T20:15:37Z"),
+        ]
+        self.assertEqual(stale_base.passing_qualification(statuses, "o/r")[1], 41)
+
+    def test_the_latest_pass_wins(self) -> None:
+        statuses = [
+            qualification(run=42, updated="2026-12-04T09:00:00Z"),
+            qualification(run=41, updated="2026-12-03T20:15:37Z"),
+        ]
+        self.assertEqual(stale_base.passing_qualification(statuses, "o/r")[1], 42)
+
+    def test_another_context_repository_url_or_author_does_not_count(self) -> None:
+        statuses = [
+            qualification(context="Stale Base"),
+            # Anyone with status access can post one under the same name.
+            qualification(creator=(1, "someone")),
+            qualification(creator=(41898282, "someone")),
+            qualification(repo="fork/r"),
+            qualification(target_url="https://github.com/o/r/actions/runs/41"),
+            qualification(
+                target_url="https://example.com/o/r/actions/runs/41/attempts/1"
+            ),
+            qualification(target_url=None) | {"target_url": None},
+        ]
+        self.assertIsNone(stale_base.passing_qualification(statuses, "o/r"))
+
+    def test_the_run_must_be_a_pull_request_run_of_this_head_and_pr(self) -> None:
+        def qualifies(run):
+            return stale_base.run_qualifies_head(run, PR, HEAD, PULL_REQUEST)
+
+        self.assertTrue(qualifies(workflow_run()))
+        # GitHub lists no pull request for a fork's run.
+        self.assertTrue(qualifies(workflow_run(pulls=())))
+        self.assertTrue(qualifies(workflow_run(pulls=(1, PR))))
+        self.assertFalse(qualifies(workflow_run(pulls=(1,))))
+        self.assertFalse(qualifies(workflow_run(head="f" * 40)))
+        self.assertFalse(qualifies(workflow_run(event="workflow_dispatch")))
+        # Another workflow's run, even one that uploads a ci-plan artifact.
+        self.assertFalse(qualifies(workflow_run(path=".github/workflows/x.yml")))
+        # The same head pushed to another branch or repository.
+        self.assertFalse(qualifies(workflow_run(pulls=(), source=("fork/r", "other"))))
+        self.assertFalse(qualifies(workflow_run(pulls=(), source=("o/r", "feature"))))
+        self.assertFalse(qualifies({"pull_requests": None}))
+
+
 class GatePlanTests(unittest.TestCase):
     def test_a_full_sha_base_is_used(self) -> None:
         self.assertEqual(stale_base.gate_base({"base_sha": BASE}), BASE)
@@ -2016,6 +2118,9 @@ class CollectTests(unittest.TestCase):
         check_runs_error=None,
         module_roots=(),
         commit_go_files=None,
+        statuses=(),
+        runs=None,
+        statuses_error=None,
     ):
         """Run collect against mocked GitHub reads.
 
@@ -2034,7 +2139,10 @@ class CollectTests(unittest.TestCase):
         target branch tip read, pr_files_error fails the PR's file list
         read, commit_read_errors are commit shas whose file list cannot be
         read, and check_runs_error is an error the check-runs read raises,
-        or a reply it gives instead. graph_revision is the commit the graph
+        or a reply it gives instead. statuses are the head commit's commit
+        statuses, statuses_error is an error their read raises or a reply it
+        gives instead, and runs maps a run id to the workflow run read for it
+        (a missing one fails the test). graph_revision is the commit the graph
         checkout is at (None when git cannot name it), or a mock to stand
         in for read_graph_revision. module_roots are the checkout's module
         roots, or a mock to stand in for go_module_roots.
@@ -2073,11 +2181,25 @@ class CollectTests(unittest.TestCase):
                 self.assertEqual(base, BASE)
                 return {"status": "ahead", "files": files_of[head]}
             if endpoint == f"repos/o/r/pulls/{PR}":
-                return {**PULL_REQUEST, "head": {"sha": pr_head()}}
+                return {
+                    **PULL_REQUEST,
+                    "head": {**PULL_REQUEST["head"], "sha": pr_head()},
+                }
             if endpoint.startswith("repos/o/r/git/ref/heads/"):
                 if target_ref_error:
                     raise subprocess.CalledProcessError(1, "gh")
                 return {"object": {"sha": TARGET}}
+            if endpoint == f"repos/o/r/commits/{HEAD}/statuses?per_page=100":
+                if isinstance(statuses_error, BaseException):
+                    raise statuses_error
+                if statuses_error is not None:
+                    return statuses_error
+                return list(statuses)
+            if endpoint.startswith("repos/o/r/actions/runs/"):
+                run_id = int(endpoint.rsplit("/", 1)[1])
+                if run_id not in (runs or {}):
+                    raise AssertionError(f"run {run_id} read")
+                return runs[run_id]
             self.assertIn(f"repos/o/r/commits/{HEAD}/check-runs", endpoint)
             if isinstance(check_runs_error, BaseException):
                 raise check_runs_error
@@ -2495,6 +2617,81 @@ class CollectTests(unittest.TestCase):
         _, verdict, read_plan, _ = self.collect([check("failure")])
         self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_GATE))
         read_plan.assert_not_called()
+
+    def test_a_head_with_only_a_passing_qualification_uses_its_run(self) -> None:
+        # After the ruleset switch the head has no PR Gate check (#9969).
+        _, verdict, read_plan, _ = self.collect(
+            [],
+            plan={"base_sha": BASE},
+            listed=[],
+            statuses=[qualification(run=51)],
+            runs={51: workflow_run()},
+        )
+        self.assertEqual(verdict.state, FRESH)
+        read_plan.assert_called_once_with("o/r", 51)
+
+    def test_a_head_with_only_an_old_gate_still_uses_it(self) -> None:
+        _, verdict, read_plan, _ = self.collect(
+            [check(run=41)], plan={"base_sha": BASE}, listed=[]
+        )
+        self.assertEqual(verdict.state, FRESH)
+        read_plan.assert_called_once_with("o/r", 41)
+
+    def test_the_later_of_gate_and_qualification_wins(self) -> None:
+        for gate_time, status_time, want in (
+            ("2026-12-04T09:00:00Z", "2026-12-03T20:15:37Z", 41),
+            ("2026-12-03T20:15:37Z", "2026-12-04T09:00:00Z", 51),
+        ):
+            with self.subTest(want=want):
+                _, _, read_plan, _ = self.collect(
+                    [check(run=41, completed=gate_time)],
+                    plan={"base_sha": BASE},
+                    listed=[],
+                    statuses=[qualification(run=51, updated=status_time)],
+                    runs={51: workflow_run()},
+                )
+                read_plan.assert_called_once_with("o/r", want)
+
+    def test_a_qualification_from_another_run_kind_is_refused(self) -> None:
+        for run in (
+            workflow_run(pulls=(1,)),
+            workflow_run(head="f" * 40),
+            workflow_run(event="push"),
+            workflow_run(path=".github/workflows/other.yml"),
+            workflow_run(pulls=(), source=("fork/r", "other")),
+        ):
+            with self.subTest(run=run):
+                _, verdict, read_plan, _ = self.collect(
+                    [], statuses=[qualification(run=51)], runs={51: run}
+                )
+                self.assertEqual(
+                    (verdict.state, verdict.reason), (PENDING, stale_base.NO_GATE)
+                )
+                read_plan.assert_not_called()
+
+    def test_a_failed_or_pending_qualification_is_ignored(self) -> None:
+        _, verdict, read_plan, _ = self.collect(
+            [], statuses=[qualification("failure"), qualification("pending", run=52)]
+        )
+        self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_GATE))
+        read_plan.assert_not_called()
+
+    def test_a_failed_status_or_run_read_is_pending(self) -> None:
+        for kwargs in (
+            {"statuses_error": subprocess.CalledProcessError(1, "gh")},
+            {"statuses_error": {"not": "a list"}},
+            {"statuses": [qualification(run=51)], "runs": {51: ["not", "a run"]}},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    _, verdict, read_plan, _ = self.collect(
+                        [check(run=41)], plan={"base_sha": BASE}, listed=[], **kwargs
+                    )
+                self.assertEqual(
+                    (verdict.state, verdict.reason),
+                    (PENDING, stale_base.NO_CHECKS_READ),
+                )
+                read_plan.assert_not_called()
 
     def test_an_unavailable_plan_is_pending(self) -> None:
         _, verdict, _, _ = self.collect([check()], plan=None)
@@ -3486,7 +3683,7 @@ class ReportTests(unittest.TestCase):
         # when its plan could not be downloaded.
         step = stale_base.pending_step(stale_base.NO_PLAN)
         self.assertIn("ci-plan artifact", step)
-        self.assertIn("re-run PR Gate", step)
+        self.assertIn("re-run CI", step)
         self.assertNotEqual(step, stale_base.RETRY_AFTER_GATE)
 
     def test_a_graph_failure_points_to_the_log_not_to_a_new_gate(self) -> None:
