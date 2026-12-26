@@ -325,12 +325,18 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	if activeToolLoop {
 		phase = selection.AgenticPhaseToolLoop
 	}
+	previousCandidate := snapshot.CurrentCandidate
+	if hold := reqCtx.toolTurnHold; hold != nil && hold.handoff != "" {
+		// The decision's handoff gave the loop to this model, which protection
+		// locks it to from here on.
+		previousModel, previousCandidate = hold.candidate.Model, &hold.candidate
+	}
 	return &selection.AgenticSessionContext{
 		ID:                          sessionID,
 		UserID:                      userID,
 		TurnIndex:                   reqCtx.TurnIndex,
 		PreviousModel:               previousModel,
-		PreviousCandidate:           snapshot.CurrentCandidate,
+		PreviousCandidate:           previousCandidate,
 		PreviousResponseID:          reqCtx.PreviousResponseID,
 		MemoryPresent:               hasMemory,
 		MemoryTurnCount:             snapshot.TurnCount,

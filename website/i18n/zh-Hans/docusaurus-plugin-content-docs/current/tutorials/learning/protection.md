@@ -175,6 +175,48 @@ global:
 
 被保持的轮次只运行其工具结果守卫。其匹配信号的请求头和 Replay 的信号字段显示这次守卫检查读取的内容：守卫的回答，以及运行关键词守卫时每条关键词规则的匹配。在没有守卫的配方上为空。其回答不会写入响应缓存，因为响应缓存的 PII 检查没有运行。配方的 `authz` 绑定仍会运行。
 
+### 把工具循环的剩余部分交给更便宜的模型 {#hand-the-rest-of-a-tool-loop-over}
+
+智能体的大部分花费都在工具循环里：每一轮都会重新发送整个对话。真正需要强模型的部分在前面：阅读、确定做法、第一次尝试。决策的 `handoff` 让它选中的模型完成这一部分，再把循环的剩余部分交给更便宜的模型：
+
+```yaml
+recipes:
+  - name: default
+    decisions:
+      - name: implement
+        rules: {type: systemone, name: role, label: implement}
+        modelRefs:
+          - {model: strong-model, reasoning_effort: high}
+          - {model: small-model}
+        handoff:
+          to: small-model            # 该决策 modelRefs 中的一个
+          after_tool_turns: 10       # 默认 10
+          return_after_failures: 3   # 默认 3；0 表示不退回
+
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true
+```
+
+以下条件全部满足时，被保持的工具轮次会交给 `handoff` 的模型。它们都从客户端发来的对话中读取，因此不需要决策调用，在每个副本上读到的结果也相同：
+
+| 条件 | 读取自 |
+| --- | --- |
+| 选中的模型已经回答了该指令的 `after_tool_turns` 个工具轮次 | 用户最近一条指令之后的工具调用 |
+| 已经做出了东西 | 调用编辑工具，或写入文件的 shell 命令 |
+| 之后又运行过 | 启动程序、构建或测试的 shell 命令；只查看（`ls`、`git diff`）或安装软件包的命令不算 |
+| 当前没有失败 | 最近一个工具结果没有失败，且最近一次通过之后没有失败的测试运行 |
+
+- **每个方向最多换一次。** 循环会留在 `handoff` 的模型上，直到指令结束。如果在那里连续有 `return_after_failures` 个工具结果或测试运行失败，循环会回到该指令最初选中的模型，并一直留在那里。循环不会来回切换，因为每次更换都要让下一个提供商重新读取整个提示。
+- **下一条指令从最初选中的模型开始**，因此 `keep`、`up` 或新的决策都从它出发，与故障转移之后相同。
+- **以下情况保持不动：** `handoff` 的模型无法处理该请求；对话带有只有原模型才能读取的提供商状态（提供商的 `previous_response_id`）；或回退、拒答已经移动过该循环。在阶梯（`retention.move`）上，循环已经处于 `handoff` 的梯级或更低时也保持不动。
+- **选择便宜得多的模型。** 更换的代价是把提示写入新模型的缓存一次。只比原模型便宜一点的模型很少能赚回这笔开销；便宜许多倍的模型几个轮次就能赚回。
+- **可追踪。** 交出循环的那一轮，阶梯移动为 `handoff`，防护原因为 `planned_handoff`；退回的那一轮分别为 `return` 和 `handoff_return`。两者之间的轮次是被保持的轮次（`hold`）。
+
 ### 智能体会话路由 {#agent-session-routing}
 
 对于智能体 harness，以下三个选项让每条用户指令只做一次路由决策：
@@ -247,7 +289,7 @@ global:
         hold_decision_on_tool_turns: true
 ```
 
-每个响应都在 `x-vsr-selected-reasoning-effort` 中说明其模型发送时所用的推理强度，并在 `x-vsr-ladder-move` 中说明它走的那一步（`effort_up`、`model_up`、`effort_down`、`model_down`、`keep`、`end`、`hold` 或 `fresh`）；缓冲响应在 `x-vsr-reasoning-tokens` 中给出其推理 token 数。Router Replay 记录 `ladder_move`、`reasoning_effort`、`reasoning_effort_source` 以及用量中的 `cost_accounting.reasoning_tokens`。
+每个响应都在 `x-vsr-selected-reasoning-effort` 中说明其模型发送时所用的推理强度，并在 `x-vsr-ladder-move` 中说明它走的那一步（`effort_up`、`model_up`、`effort_down`、`model_down`、`keep`、`end`、`hold`、`handoff`、`return` 或 `fresh`）；缓冲响应在 `x-vsr-reasoning-tokens` 中给出其推理 token 数。Router Replay 记录 `ladder_move`、`reasoning_effort`、`reasoning_effort_source` 以及用量中的 `cost_accounting.reasoning_tokens`。
 
 ### 多租户网关 {#multi-tenant-gateways}
 
