@@ -15,6 +15,7 @@ from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.families.vela3.family import Vela3Family
 from vllm_srun.families.vela3_pico import fallback
 from vllm_srun.families.vela3_pico.family import Vela3PicoFamily
+from vllm_srun.families.vela3_shared import normalize_state
 from vllm_srun.plugins.base import DEADLINE, EngineOptions, PackageRef, SurfacePlan
 from vllm_srun.runtime import Runtime
 from vllm_srun.testing.vela3 import write_encoder_package
@@ -169,9 +170,10 @@ def test_decisions_alone_read_one_sequence_each(model) -> None:
     plan = model.plan(STATE, questions)
     assert plan.one_pass is None
     assert len(plan.items) == 2
-    # The whole state as one part, compact JSON (the package's to_row).
+    # The whole state as one part, compact JSON (the package's to_row), in the
+    # form a decision reads it (vela3_shared.normalize_state).
     state = model.tokens.ids(
-        json.dumps(STATE, ensure_ascii=False, separators=(",", ":"))
+        normalize_state(json.dumps(STATE, ensure_ascii=False, separators=(",", ":")))
     )
     tail = [model.layouts.markers["[SEG_user]"], *state, model.layouts.eos]
     for item in plan.items:

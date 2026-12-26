@@ -270,6 +270,25 @@ These are paired diagnostic results on 12 base prompts; they identify concrete
 normalization/wrapper failure modes, not population rates. The base ids and
 scores are in the JSON artifact.
 
+### What the state normalisation covers
+
+`vela3_shared.normalize_state` reads a decision's state and a router question's
+state in one form: `NFKC`, then every character the reader cannot see (the
+`Cf` format characters and the combining grapheme joiner, the Mongolian free
+variation selectors and the variation selectors) is dropped. Two rows of the
+table above are this change: `zero_width` moved scores by up to 0.997 and
+flipped both benign originals to false positives, and `unicode_nfkc` was the
+no-op control. Every visible character stays as the caller sent it, so a state
+the references were measured on reads as before.
+
+`combining_marks` (max Δ 0.984) and `mixed_case` (max Δ 0.999) also move the
+score, but both change a visible character: a mark spells a letter in Japanese,
+Devanagari and Vietnamese, and case is a different string. Folding either
+changes the text a released package answers, and this record measures no
+accuracy for that trade, so both wait for a paired run on a larger sample. The
+span questions keep the caller's text whole in every case, because their
+character offsets address it.
+
 ## Input length, windowing and latency
 
 ### Benchmark (single run, live runtime, CPU)

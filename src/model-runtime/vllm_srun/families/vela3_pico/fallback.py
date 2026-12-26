@@ -97,6 +97,9 @@ def _decisions(
         text("" if request.raw_state is None else request.raw_state),
         layouts.max_len,
         any(entry.question.truncate for entry in asked),
+        # The pico's one pass reads the state's parts as sent, because span
+        # offsets address them; the fallback reads the same state the same way.
+        folded=False,
     )
     call = Call(None, DECISION_BUDGET)
     for entry in asked:

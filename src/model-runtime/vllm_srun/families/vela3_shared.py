@@ -2,17 +2,18 @@
 
 The package description's name, model text, a question's threshold override,
 the trained presets, the wordings that mark a relation or evidence question,
-the base UltraBERT tokenizer, the marker layout and the marker check come from
-the same released code for every Vela 3.0 package, so the families share them
-here rather than one importing another's internals. The rows that replace a
-row whose full-input proof failed (``isolate_strict``) are the runtime's rule,
-shared for the same reason.
+the base UltraBERT tokenizer, the marker layout, the marker check and the
+normalisation of a decision's state come from the same released code for every
+Vela 3.0 package, so the families share them here rather than one importing
+another's internals. The rows that replace a row whose full-input proof failed
+(``isolate_strict``) are the runtime's rule, shared for the same reason.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -70,17 +71,55 @@ def tokens(root: Path) -> Tokens:
     )
 
 
+# Code points no reader can see and no language spells a word with: the
+# combining grapheme joiner, the Mongolian free variation selectors and the
+# variation selectors (emoji presentation). Format characters (``Cf``: zero-width
+# space, byte-order mark, bidi controls, soft hyphen) are dropped by category.
+INVISIBLE = ((0x034F, 0x034F), (0x180B, 0x180D), (0xFE00, 0xFE0F))
+
+
+def invisible(char: str) -> bool:
+    """Whether ``char`` is a character the text is read without."""
+    if unicodedata.category(char) == "Cf":
+        return True
+    point = ord(char)
+    return any(low <= point <= high for low, high in INVISIBLE)
+
+
+def normalize_state(text: str) -> str:
+    """A decision's or router question's state in the form the model reads it.
+
+    Compatibility forms are folded (``NFKC``: full-width letters, ligatures)
+    and the characters a reader cannot see (`invisible`) are dropped, so
+    padding a prompt with them cannot move its tokens.
+
+    Every visible character stays as it is. Combining marks are not removed:
+    in Japanese, Devanagari and Vietnamese a mark is part of the letter
+    (``がっこう``, ``नमस्ते``, ``tiếng Việt``), so dropping marks would change the
+    meaning of text the reports never call an attack. Case is kept for the
+    same reason: an uppercase state is a state the references were measured
+    on, and reading it folded changes their answers.
+    """
+    normalized = unicodedata.normalize("NFKC", text)
+    return "".join(char for char in normalized if not invisible(char))
+
+
 def decision_state(
-    tokens: Tokens, state: str, max_len: int, truncates: bool
+    tokens: Tokens, state: str, max_len: int, truncates: bool, folded: bool = True
 ) -> list[int] | None:
     """The first ``max_len + 1`` tokens of a decision's state, read only that far.
 
-    A decision fits its whole state, keeps the state's first tokens
-    (``overflow: truncate``) or fails with ``max_length_exceeded``, so one
-    token past the input tells a longer state from one that fits. ``None`` for
-    a state certainly over the input when no decision ``truncates``: each of
-    them fails, and the state is not read at all.
+    The state is read in ``normalize_state``'s form unless ``folded`` is False,
+    for a reader that shares the state's tokens with span questions and their
+    character offsets (the pico's one pass). A decision fits its whole state,
+    keeps the state's first tokens (``overflow: truncate``) or fails with
+    ``max_length_exceeded``, so one token past the input tells a longer state
+    from one that fits. ``None`` for a state certainly over the input when no
+    decision ``truncates``: each of them fails, and the state is not read at
+    all.
     """
+    if folded:
+        state = normalize_state(state)
     if not truncates and bounds.surely_over(tokens.tokenizer, state, max_len):
         return None
     need = max_len + 1
