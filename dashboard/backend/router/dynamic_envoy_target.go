@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,10 @@ import (
 )
 
 const maxDynamicEnvoyConfigBytes = 16 << 20
+
+// errRuntimeConfigUnavailable reports a runtime configuration that Playground
+// cannot read (missing, unreadable, oversized, or not a regular file).
+var errRuntimeConfigUnavailable = errors.New("runtime config is unavailable")
 
 // resolveDynamicEnvoyTarget keeps Dashboard's stable service hostname while
 // following the active runtime listener. In standalone mode the Router
@@ -53,22 +58,30 @@ func parseDynamicEnvoyTarget(configuredURL string) (*url.URL, error) {
 }
 
 func readDynamicRuntimeConfig(configPath string) ([]byte, error) {
-	info, err := os.Lstat(configPath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > maxDynamicEnvoyConfigBytes {
-		return nil, errors.New("runtime config is unavailable")
-	}
-	file, err := os.Open(configPath)
+	// Kubernetes ConfigMap directory mounts (configMap.liveReload) expose the
+	// document as a symlink (config.yaml -> ..data/config.yaml -> ..timestamp/
+	// config.yaml). Resolve it like the Router's loader does so Playground can
+	// read the live configuration, then validate the resolved regular file.
+	resolved, err := filepath.EvalSymlinks(configPath)
 	if err != nil {
-		return nil, errors.New("runtime config is unavailable")
+		return nil, errRuntimeConfigUnavailable
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxDynamicEnvoyConfigBytes {
+		return nil, errRuntimeConfigUnavailable
+	}
+	file, err := os.Open(resolved)
+	if err != nil {
+		return nil, errRuntimeConfigUnavailable
 	}
 	defer func() { _ = file.Close() }()
 	openedInfo, err := file.Stat()
 	if err != nil || !os.SameFile(info, openedInfo) {
-		return nil, errors.New("runtime config changed while opening")
+		return nil, errRuntimeConfigUnavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxDynamicEnvoyConfigBytes+1))
 	if err != nil || len(data) > maxDynamicEnvoyConfigBytes {
-		return nil, errors.New("runtime config is unavailable")
+		return nil, errRuntimeConfigUnavailable
 	}
 	return data, nil
 }

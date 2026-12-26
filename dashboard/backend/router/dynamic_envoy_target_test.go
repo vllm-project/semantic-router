@@ -1,6 +1,11 @@
 package router
 
-import "testing"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestResolveDynamicEnvoyTargetSelectsStandalonePrimaryListener(t *testing.T) {
 	t.Setenv("VLLM_SR_GATEWAY", "standalone")
@@ -81,5 +86,59 @@ func TestResolveDynamicEnvoyTargetSkipsOffsetForManagedRouter(t *testing.T) {
 				t.Fatalf("target=%v err=%v", target, err)
 			}
 		})
+	}
+}
+
+// A Kubernetes ConfigMap directory mount (configMap.liveReload) exposes the
+// config as a symlink. Playground must follow it, mirroring the Router's
+// loader (config/loader.go, #7789).
+func TestReadDynamicRuntimeConfigFollowsConfigMapSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "config.yaml")
+	want := []byte("version: v0.5\nlisteners:\n  - port: 8899\n")
+	if err := os.WriteFile(real, want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "config-live")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readDynamicRuntimeConfig(link)
+	if err != nil {
+		t.Fatalf("readDynamicRuntimeConfig(symlink) returned error: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("read config = %q, want %q", got, want)
+	}
+}
+
+func TestReadDynamicRuntimeConfigRejectsMissingFile(t *testing.T) {
+	_, err := readDynamicRuntimeConfig(filepath.Join(t.TempDir(), "does-not-exist.yaml"))
+	if !errors.Is(err, errRuntimeConfigUnavailable) {
+		t.Fatalf("err = %v, want runtime config unavailable", err)
+	}
+}
+
+func TestReadDynamicRuntimeConfigRejectsOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, make([]byte, maxDynamicEnvoyConfigBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readDynamicRuntimeConfig(path)
+	if !errors.Is(err, errRuntimeConfigUnavailable) {
+		t.Fatalf("err = %v, want runtime config unavailable", err)
+	}
+}
+
+func TestReadDynamicRuntimeConfigRejectsSymlinkToMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "config-live")
+	if err := os.Symlink(filepath.Join(dir, "missing.yaml"), link); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readDynamicRuntimeConfig(link)
+	if !errors.Is(err, errRuntimeConfigUnavailable) {
+		t.Fatalf("err = %v, want runtime config unavailable", err)
 	}
 }
