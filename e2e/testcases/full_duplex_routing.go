@@ -1,6 +1,7 @@
 package testcases
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -44,7 +45,7 @@ type fullDuplexGateway struct {
 
 func init() {
 	pkgtestcases.Register("envoy-full-duplex-routing", pkgtestcases.TestCase{
-		Description: "Verify raw Envoy FULL_DUPLEX_STREAMED requests reach the backend x-vsr-route-model names with the provider path and credential, and an end-of-stream rejection reaches no backend",
+		Description: "Verify raw Envoy FULL_DUPLEX_STREAMED requests reach the backend x-vsr-route-model names with the provider path and credential, their FULL_DUPLEX_STREAMED JSON and SSE responses reach the client whole with the first SSE event before the backend finishes, and an end-of-stream rejection reaches no backend",
 		Tags:        []string{"streaming", "gateway", "routing"},
 		Fn: fullDuplexRoutingTest(fullDuplexGateway{
 			service: pkgtestcases.ServiceConfig{
@@ -63,6 +64,9 @@ type fullDuplexRequest struct {
 	delay   time.Duration
 	trailer bool
 	reject  bool // the Router rejects the body at end of stream
+	// stream asks for an SSE answer, which the backend holds after its first
+	// event until the test has read that event
+	stream bool
 }
 
 func fullDuplexRequests() []fullDuplexRequest {
@@ -86,6 +90,10 @@ func fullDuplexRequests() []fullDuplexRequest {
 		// complete, so the Router's immediate response replaces the held reply.
 		// This case also passes without the held reply; the three above do not.
 		{name: "end-of-stream rejection", chunks: body("full-duplex-unknown", "four"), reject: true},
+		// The answer returns in FULL_DUPLEX_STREAMED response bodies, which
+		// Envoy rejects unless each body reply is a streamed_response. Its first
+		// event must reach the client while the backend still holds the rest.
+		{name: "streamed answer", chunks: append(body(fullDuplexModel, "five __mock_held_stream__")[:2], `"stream":true,"max_tokens":16}`), stream: true},
 	}
 }
 
@@ -140,7 +148,7 @@ func checkFullDuplexRequest(
 	request fullDuplexRequest,
 	sessionID string,
 ) error {
-	status, responseBody, err := sendFullDuplexRequest(ctx, httpClient, url, request, sessionID)
+	status, contentType, responseBody, err := sendFullDuplexRequest(ctx, httpClient, url, backends[fullDuplexSelected], request, sessionID)
 	if err != nil {
 		return err
 	}
@@ -168,6 +176,9 @@ func checkFullDuplexRequest(
 	if status != http.StatusOK {
 		return fmt.Errorf("expected HTTP 200, got %d: %s", status, responseBody)
 	}
+	if err := checkFullDuplexAnswer(request, contentType, responseBody); err != nil {
+		return err
+	}
 	if selected == nil {
 		return fmt.Errorf("%s never received the request (%s received %v)", fullDuplexSelected, fullDuplexDefault, unrouted)
 	}
@@ -185,9 +196,10 @@ func sendFullDuplexRequest(
 	ctx context.Context,
 	httpClient *http.Client,
 	url string,
+	backend *fixtures.ServiceSession,
 	request fullDuplexRequest,
 	sessionID string,
-) (int, string, error) {
+) (int, string, string, error) {
 	var body io.Reader = strings.NewReader(request.chunks[0])
 	if len(request.chunks) > 1 {
 		reader, writer := io.Pipe()
@@ -206,7 +218,7 @@ func sendFullDuplexRequest(
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", fullDuplexClientAuth)
@@ -217,11 +229,63 @@ func sendFullDuplexRequest(
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 	defer resp.Body.Close()
-	responseBody, err := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(responseBody), err
+	reader := bufio.NewReader(resp.Body)
+	var first string
+	if request.stream && resp.StatusCode == http.StatusOK {
+		if first, err = readWhileHeld(ctx, backend, reader, sessionID); err != nil {
+			return resp.StatusCode, "", "", err
+		}
+	}
+	rest, err := io.ReadAll(reader)
+	return resp.StatusCode, resp.Header.Get("Content-Type"), first + string(rest), err
+}
+
+// readWhileHeld reads the answer's first event while the backend holds the
+// rest of the stream, then releases the backend. A gateway that buffers the
+// answer delivers nothing until the release.
+func readWhileHeld(ctx context.Context, backend *fixtures.ServiceSession, reader *bufio.Reader, sessionID string) (string, error) {
+	first, err := readFirstEvent(reader, 15*time.Second)
+	if err != nil {
+		return "", fmt.Errorf("no event reached the client while the backend held the stream, so the answer was buffered: %w", err)
+	}
+	state, err := heldStreamState(ctx, backend, sessionID, "")
+	if err != nil {
+		return "", fmt.Errorf("read the backend stream state after the first event: %w", err)
+	}
+	if state != "holding" {
+		return "", fmt.Errorf("the backend stream is %q after the first event, want holding", state)
+	}
+	if _, err = heldStreamState(ctx, backend, sessionID, "/release"); err != nil {
+		return "", err
+	}
+	return first, nil
+}
+
+// checkFullDuplexAnswer checks that the answer reached the client whole: one
+// JSON object, or an SSE stream with its events and one terminal [DONE].
+func checkFullDuplexAnswer(request fullDuplexRequest, contentType, body string) error {
+	if !request.stream {
+		if !json.Valid([]byte(body)) {
+			return fmt.Errorf("expected one JSON answer, got: %s", body)
+		}
+		return nil
+	}
+	if !strings.HasPrefix(contentType, "text/event-stream") {
+		return fmt.Errorf("expected text/event-stream, got %q: %s", contentType, body)
+	}
+	events := 0
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "data: ") && line != "data: [DONE]" {
+			events++
+		}
+	}
+	if events < 2 || strings.Count(body, "data: [DONE]") != 1 || !strings.HasSuffix(body, "data: [DONE]\n\n") {
+		return fmt.Errorf("expected at least two events and one terminal [DONE], got: %s", body)
+	}
+	return nil
 }
 
 type fullDuplexObserved struct {

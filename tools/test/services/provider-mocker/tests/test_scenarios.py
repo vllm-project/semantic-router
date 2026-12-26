@@ -1,5 +1,6 @@
 """Scenario acceptance boundaries migrated from separate backend servers."""
 
+import asyncio
 import hashlib
 import json
 from unittest.mock import AsyncMock
@@ -377,3 +378,25 @@ async def test_forbidden_headers_fail_the_request_before_the_fixture_answers():
         assert "x-vsr-delegated-credential" in leaked.json()["error"]["message"]
         clean = await client.post("/v1/chat/completions", json=request)
         assert clean.status_code == 200
+
+
+async def test_cli_holds_a_marked_stream_until_released():
+    async with client_for("cli") as client:
+        request = body("__mock_held_stream__ hello", stream=True)
+        headers = {"x-vsr-test-session-id": "cli-held"}
+        answer = asyncio.ensure_future(
+            client.post("/provider/v1/chat/completions", json=request, headers=headers)
+        )
+        state = ""
+        for _ in range(100):
+            state = (await client.get("/debug/held-stream/cli-held")).json()["state"]
+            if state == "holding":
+                break
+            await asyncio.sleep(0.01)
+        assert state == "holding"
+        assert not answer.done()
+        await client.post("/debug/held-stream/cli-held/release")
+        response = await answer
+        assert response.text.endswith("data: [DONE]\n\n")
+        state = (await client.get("/debug/held-stream/cli-held")).json()["state"]
+        assert state == "released"

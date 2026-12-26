@@ -144,6 +144,11 @@ func (r *OpenAIRouter) finalizeResponsePolicy(
 ) (*ext_proc.ProcessingResponse, []byte, []*core.HeaderValueOption) {
 	plan := r.prepareResponsePolicy(ctx, semanticResponse, clientBody)
 	if plan.blocked == nil {
+		// The refusal already ended the replay record, which the caller's
+		// failAnsweredRouterReplay then keeps.
+		if refused := r.refuseOversizedFullDuplexReply(ctx, len(plan.finalBody)); refused != nil {
+			return refused, plan.finalBody, nil
+		}
 		r.finishNativeFallbackResponse(ctx, "")
 	} else {
 		r.finishNativeFallbackResponse(ctx, "policy_blocked")
