@@ -8,6 +8,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..errors import VerificationError
+
 STATES = ("starting", "loading", "warming", "ready", "degraded", "failed")
 GPU_TOLERANCE = 0.02
 # CPU kernels round differently across instruction sets (AVX2, AVX-512, NEON).
@@ -182,6 +184,8 @@ def golden_check(
     device_class: str,
     reference_key: str | Sequence[str] | None = None,
     dtype: str = "auto",
+    *,
+    verify_cache: Callable[[Callable[[], None]], None] | None = None,
 ) -> GoldenResult:
     """Run each golden request twice; require determinism, well-formed answers and the reference when known.
 
@@ -200,6 +204,7 @@ def golden_check(
     result = GoldenResult(status="unverified")
     keys = (reference_key,) if isinstance(reference_key, str) else reference_key or ()
     tolerance = CPU_TOLERANCE if device_class == "cpu" else GPU_TOLERANCE
+    probes = []
     for golden in goldens:
         surface, body = golden["surface"], golden["body"]
         first = run(surface, body)
@@ -228,6 +233,8 @@ def golden_check(
             qualified(device_class, dtype),
         )
         reference = expected.get(selected)
+        if verify_cache is not None:
+            probes.append((surface, body, first, reference))
         # The npu class's two runs drift independently, so both are checked
         # against the reference; on the other classes the second run equals
         # the first bitwise and checking it again would only double the
@@ -253,6 +260,26 @@ def golden_check(
                     reference=selected,
                     detail="golden answers differ from the reference",
                 )
+    if verify_cache is not None:
+        # Preserve the reference check above, including bitwise repeatability.
+        # The two cached paths may round differently from the reference forward.
+        def check() -> None:
+            for surface, body, baseline, reference in probes:
+                for phase in ("cold", "warm"):
+                    values = run(surface, body)
+                    gap = drift(values, baseline)
+                    counts = compare(surface, values, reference or {}, tolerance)
+                    if (
+                        gap is None
+                        or gap > tolerance
+                        or counts is None
+                        or counts[0] != counts[1]
+                    ):
+                        raise VerificationError(
+                            f"{phase} state cache failed the golden check"
+                        )
+
+        verify_cache(check)
     if result.reference is not None:
         result.status = "matched"
     return result

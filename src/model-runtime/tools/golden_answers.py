@@ -62,9 +62,15 @@ def unreferenced() -> Iterator[None]:
     check = serving.golden_check
 
     def without_references(
-        run: Any, compare: Any, goldens: list[dict[str, Any]], *args: Any
+        run: Any,
+        compare: Any,
+        goldens: list[dict[str, Any]],
+        *args: Any,
+        **kwargs: Any,
     ) -> Any:
-        return check(run, compare, [{**g, "expected": {}} for g in goldens], *args)
+        return check(
+            run, compare, [{**g, "expected": {}} for g in goldens], *args, **kwargs
+        )
 
     serving.golden_check = without_references
     try:
