@@ -658,9 +658,10 @@ test('re-run of a live run ignores a stale saved preview context', async ({ page
   await expect(page.getByRole('heading', { name: 'Plan ready for review' })).toBeVisible()
   expect(requests[0]).toMatchObject({ manifest: { mode: 'live', seed: 42 } })
   expect((requests[0] as { manifest: object }).manifest).not.toHaveProperty('preview_context')
+  expect(requests[0]).not.toHaveProperty('match_options_from_run')
 })
 
-test('re-run preserves the cache dataset seed and exact request sampling', async ({ page }) => {
+test('re-run keeps the cache dataset, sampling and saved benchmark options', async ({ page }) => {
   const requests = await mockBench(page)
   const subject = { ...target, session_mode: 'session_aware' }
   const saved = {
@@ -688,6 +689,7 @@ test('re-run preserves the cache dataset seed and exact request sampling', async
   await reviewPlan(page)
   await expect(page.getByRole('heading', { name: 'Plan ready for review' })).toBeVisible()
   expect(requests[0]).toEqual({
+    match_options_from_run: saved.id,
     manifest: expect.objectContaining({ seed: 0, sampling: { temperature: 0, max_tokens: 16 } }),
   })
 })

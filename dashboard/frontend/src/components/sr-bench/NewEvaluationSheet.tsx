@@ -563,7 +563,10 @@ function Composer({
         }
         const issue = validateManifest(manifest)
         if (issue) throw new Error(issue)
-        evidence = await benchApi.plan(manifest)
+        evidence = await benchApi.plan(
+          manifest,
+          frozenDataset && mode === 'live' ? rerun?.matchOptionsFromRun : undefined,
+        )
       }
       if (!current()) return
       setPreparation(null)

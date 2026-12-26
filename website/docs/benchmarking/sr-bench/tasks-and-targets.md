@@ -388,6 +388,10 @@ Native overrides use preparation's `--max-tokens`, `--temperature` and `--timeou
 The manifest's effective generation settings and request timeout must match that
 frozen source. A Dashboard re-run reuses the dataset seed and saved sampling
 settings; the run's output ceiling does not replace a smaller request token cap.
+When reusing the same questions, the worker also checks the benchmark options
+against the saved run. If the operator changed a threshold, evidence ref or
+image tag, review stops before dispatch. Start a new evaluation to use the
+changed settings.
 Preflight rejects extra generation fields, stateless targets,
 concurrent execution and insufficient call budgets. The existing output, idle,
 case and run limits still apply.
