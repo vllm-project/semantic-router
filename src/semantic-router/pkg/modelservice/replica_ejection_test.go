@@ -302,6 +302,33 @@ func TestReplicaEjectionHoldsAtMaxEjectionPercent(t *testing.T) {
 	}
 }
 
+// An expired exchange backs its replica off before the ejection is decided,
+// and a backed-off replica still counts toward max_ejection_percent.
+func TestReplicaEjectionCountsReplicasInBackoff(t *testing.T) {
+	_, pool, replicas := ejectionPool(t, &config.DeploymentOutlierDetection{ConsecutiveTimeouts: intPtr(1), MaxEjectionPercent: 25}, "a", "b", "c", "d")
+	var releases []func(replicaOutcome)
+	for range 4 {
+		_, release, err := pool.retain(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
+	}
+	releases[3](replicaOK)
+	for _, release := range releases[:3] {
+		release(replicaExpired)
+	}
+	ejected := 0
+	for _, replica := range replicas {
+		if replica.ejected() {
+			ejected++
+		}
+	}
+	if ejected != 1 {
+		t.Fatalf("%d of 4 replicas ejected, want 1", ejected)
+	}
+}
+
 // One replica's forward hangs while its /health stays ready (the Nov 10
 // incident): every exchange it takes runs out of its deadline, the caller's
 // or, sooner, the deployment's timeout_ms, which also backs it off between

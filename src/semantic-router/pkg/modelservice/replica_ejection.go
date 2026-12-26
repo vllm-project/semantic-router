@@ -66,7 +66,7 @@ func (p *replicaPool) eject(w replicaWorker, timeouts int) {
 	defer p.manager.ejecting.Unlock()
 	now := time.Now()
 	p.mu.Lock()
-	ready, ejected, _ := p.classifyLocked(now)
+	ready, _, _ := p.classifyLocked(now)
 	p.mu.Unlock()
 	load := &w.member.served.load
 	load.mu.Lock()
@@ -78,10 +78,18 @@ func (p *replicaPool) eject(w replicaWorker, timeouts int) {
 			answering = true
 		}
 	}
-	for _, other := range ejected {
-		if other.id != w.id {
+	// Count every running ejection. classifyLocked leaves a replica in health
+	// backoff out of its ejected list, and it is still ejected.
+	for _, other := range p.workers {
+		if other.id == w.id {
+			continue
+		}
+		served := &other.member.served.load
+		served.mu.Lock()
+		if now.Before(served.ejected) {
 			out++
 		}
+		served.mu.Unlock()
 	}
 	withheld := ""
 	switch {
