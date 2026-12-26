@@ -1191,7 +1191,9 @@ is the base's. Fused layers would bypass the gate, so a model with gated
 adapters runs without them on GPUs. Its graphs are captured per adapter and
 number of its rows (every adapter off included) and read the gated rows from
 device buffers each replay rewrites; d3-turbo's branched forwards, which run with
-every adapter off, replay their own.
+every adapter off, replay their own. On a noncausal base (d3-lite, -mini and
+-flash), a span pass is a forward of the base's own layout, so its windows replay
+these graphs too.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |
