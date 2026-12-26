@@ -2279,10 +2279,11 @@ recipes:
             rung: 1
         retention:
           move: up
-        # Once the instruction's tool loop has made something and run it, the
-        # rest of the loop goes to a cheaper model of the decision, no sooner
-        # than after_tool_turns tool turns, and comes back once when
-        # return_after_failures results in a row fail there (0 never returns).
+        # Once two tool turns of the instruction's loop have edited the work
+        # and something ran since, the rest of the loop goes to a cheaper model
+        # of the decision, no sooner than after_tool_turns tool turns, and comes
+        # back once when return_after_failures results in a row fail there (0
+        # never returns).
         handoff:
           to: qwen3-8b
           after_tool_turns: 10

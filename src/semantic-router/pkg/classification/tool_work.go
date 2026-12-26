@@ -1,23 +1,27 @@
 package classification
 
 import (
+	"cmp"
 	"encoding/json"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// ToolWork is what an agent's tool call does to its task: it makes something,
-// an edit or a command that leaves files changed, or it runs something, such as
-// a program, a build or a test. A call that only looks, or installs a package,
-// does neither.
+// ToolWork is what an agent's tool call does to its task: it edits the work, or
+// it runs something, such as a program, a build or a test. A call that only
+// looks does neither, and neither does one that makes a branch or a folder,
+// copies or moves files, commits, or installs a package.
 type ToolWork struct {
+	// Makes is an edit of a file of the work (isWork).
 	Makes bool
 	Runs  bool
-	// RunsMade is a single command that makes something and then runs
-	// something, as in "cat > check.py <<EOF ... EOF; python check.py".
+	// RunsMade is a single command that edits the work and then runs
+	// something, as in "sed -i s/a/b/ a.go && go test ./...".
 	RunsMade bool
 }
 
@@ -44,11 +48,63 @@ func ToolWorkOf(call *llmprotocol.ToolCall) ToolWork {
 	}
 	switch name := strings.ToLower(call.Name); {
 	case editTools[name]:
-		return ToolWork{Makes: true}
+		return ToolWork{Makes: editsWork(call.Arguments)}
 	case shellTools[name]:
 		return shellWork(shellCommand(call.Arguments))
 	}
 	return ToolWork{}
+}
+
+// editsWork reports whether an edit tool's call edits a file of the work, which
+// it does when its arguments name none.
+func editsWork(arguments string) bool {
+	var input map[string]any
+	if json.Unmarshal([]byte(arguments), &input) != nil {
+		return patchesWork(arguments)
+	}
+	text := func(key string) string { value, _ := input[key].(string); return value }
+	if text("command") == "view" { // str_replace_editor also shows files.
+		return false
+	}
+	if file := cmp.Or(text("file_path"), text("filePath"), text("path"), text("notebook_path"), text("TargetFile")); file != "" {
+		return isWork(file)
+	}
+	return patchesWork(cmp.Or(text("input"), text("patch"), text("patchText")))
+}
+
+// patchHeaders name the files a patch changes, in apply_patch's format and in a
+// unified diff.
+var patchHeaders = regexp.MustCompile(`(?m)^(?:\*\*\* (?:Add|Update|Delete) File: |\+\+\+ (?:b/)?)([^\t\n]+)`)
+
+func patchesWork(patch string) bool {
+	files := patchHeaders.FindAllStringSubmatch(patch, -1)
+	return len(files) == 0 || slices.ContainsFunc(files, func(file []string) bool { return isWork(file[1]) })
+}
+
+// aside are the names of files that are not the work itself, as a folder or as
+// a word of the file's own name: tests, what a model tries things out in, and
+// the folders Claude Code and Antigravity keep their plans in.
+var aside = toolNames("test", "tests", "spec", "specs", "testdata", "e2e", "tmp", ".tmp", "tmpdir", "temp", "scratch", "probe", "repro", "reproduce", "debug", ".claude", ".gemini")
+
+// isWork reports whether a file is part of the work, as far as its path tells.
+// Before a model changes anything, it often writes a test or a script to see how
+// the code behaves, so an edit of one does not say that the work has begun. Nor
+// does a log, or a path that begins with a variable, such as $TMPDIR.
+func isWork(file string) bool {
+	file = strings.ReplaceAll(file, `\`, "/")
+	folders, name := path.Split(file)
+	if strings.HasPrefix(file, "$") || strings.HasPrefix(file, "/dev/") || path.Ext(name) == ".log" || path.Ext(name) == ".out" {
+		return false
+	}
+	for _, folder := range strings.Split(folders, "/") {
+		if aside[strings.Trim(strings.ToLower(folder), "_")] {
+			return false
+		}
+	}
+	words := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) })
+	return !slices.ContainsFunc(words, func(word string) bool {
+		return aside[strings.ToLower(word)] || strings.HasSuffix(word, "Test") || strings.HasSuffix(word, "Tests")
+	})
 }
 
 // shellCommand is the command line in a shell tool's arguments: a string, or
@@ -81,14 +137,22 @@ func shellCommand(arguments string) string {
 
 func shellWork(command string) ToolWork {
 	var work ToolWork
+	var edited []string
+	output := false // whether a step writes down what a program printed
 	for _, step := range shellSteps(command, 0) {
-		makes, runs := step.work()
-		if runs {
-			work.Runs = true
-			work.RunsMade = work.RunsMade || work.Makes
+		edits, runs := step.work()
+		output = runs || output && (step.piped || len(step.words) == 0)
+		switch {
+		case runs:
+			// A script the command wrote and now runs asks how the code behaves.
+			edited = slices.DeleteFunc(edited, step.names)
+			work.Runs, work.RunsMade = true, work.RunsMade || slices.ContainsFunc(edited, isWork)
+		case !output:
+			edited = append(edited, edits...)
 		}
-		work.Makes = work.Makes || makes
 	}
+	work.Makes = slices.ContainsFunc(edited, isWork)
+	work.RunsMade = work.RunsMade && work.Makes // What it had edited may have been such a script.
 	return work
 }
 
@@ -103,24 +167,36 @@ var (
 		"readlink", "realpath", "basename", "dirname", "md5sum", "sha1sum", "sha256sum", "history", "man", "help", "export", "set", "unset", "source", ".", "alias", "read",
 		"wait", "kill", "pkill", "pgrep", "lsof", "netstat", "ss", "curl", "wget", "nproc", "lscpu", "for", "done", "fi", "esac", "case", "in", "return", "exit", "trap", "umask", "ulimit",
 		"command_not_found", "objdump", "nm", "ldd", "readelf", "tmux", "clear", "tput", "seq", "rev", "fold", "paste", "comm", "sed")
-	// makers change files without running what is in them.
-	makers = toolNames("mv", "cp", "rm", "mkdir", "rmdir", "touch", "chmod", "chown", "ln", "tar", "unzip", "gunzip", "gzip", "zip", "tee", "patch", "apply_patch", "dd", "truncate", "rsync", "install")
+	// movers set the work up or tidy it, and write none of it.
+	movers = toolNames("git", "mv", "cp", "rm", "mkdir", "rmdir", "touch", "chmod", "chown", "ln", "tar", "unzip", "gunzip", "gzip", "zip", "dd", "truncate", "rsync", "install")
 	// installers bring packages, which is neither the work nor a check of it.
 	installers = toolNames("pip", "pip3", "pipx", "apt", "apt-get", "apk", "yum", "dnf", "brew", "conda", "mamba", "gem", "corepack", "nvm", "rustup", "tlmgr", "dpkg")
 	// managers install with some subcommands and run with the others.
 	managers        = toolNames("npm", "yarn", "pnpm", "bun", "cargo", "go", "uv", "poetry", "bundle", "composer")
 	installCommands = toolNames("install", "i", "ci", "add", "remove", "update", "upgrade", "get", "mod", "sync", "lock", "fetch", "download", "pip", "init", "create", "venv")
-	gitLooks        = toolNames("log", "status", "diff", "show", "branch", "blame", "grep", "remote", "rev-parse", "ls-files", "ls-tree", "describe", "config", "reflog", "shortlog", "cat-file", "rev-list", "tag", "fetch", "help", "version")
+	// inPlace is the flag sed and perl edit a file with, alone or among others.
+	inPlace = regexp.MustCompile(`^(?:-[a-z0-9E]*i|--in-place)`)
 )
 
 // shellStep is one simple command of a command line.
 type shellStep struct {
 	words []string
-	// writes is a redirect of its output into a file.
-	writes bool
+	// writes are the files its output goes into, and input is the text of its
+	// here-documents. piped says that it reads the output of the step before.
+	writes []string
+	input  string
+	piped  bool
 }
 
-func (s shellStep) work() (makes, runs bool) {
+// names reports whether a file is among a step's words, by its own name.
+func (s shellStep) names(file string) bool {
+	return file != "" && slices.ContainsFunc(s.words, func(word string) bool { return path.Base(word) == path.Base(file) })
+}
+
+// work is what a step does: the files it writes, "" for one of the work that it
+// changes in place, and whether it runs something. What a program prints into a
+// file is its output and no edit.
+func (s shellStep) work() (edits []string, runs bool) {
 	words := s.words
 	for len(words) > 0 {
 		word := words[0]
@@ -141,27 +217,61 @@ func (s shellStep) work() (makes, runs bool) {
 	if len(words) == 0 {
 		return s.writes, false
 	}
-	program, rest := path.Base(words[0]), words[1:]
-	sub := ""
-	for _, word := range rest {
-		if !strings.HasPrefix(word, "-") {
-			sub = word
-			break
-		}
+	program, script := path.Base(words[0]), strings.Join(words[1:], "\n")+"\n"+s.input
+	arguments := slices.DeleteFunc(slices.Clone(words[1:]), func(word string) bool { return strings.HasPrefix(word, "-") })
+	sub, last := "", ""
+	if len(arguments) > 0 {
+		sub, last = arguments[0], arguments[len(arguments)-1]
 	}
+	changes := false
 	switch {
-	case program == "git":
-		return s.writes || !gitLooks[sub], false
-	case program == "sed":
-		return s.writes || slices.ContainsFunc(rest, func(word string) bool { return strings.HasPrefix(word, "-i") || word == "--in-place" }), false
+	case program == "tee":
+		return arguments, false
+	case program == "patch", program == "apply_patch", program == "git" && (sub == "apply" || sub == "am"):
+		changes = patchesWork(script)
+	case (program == "sed" || program == "perl") && slices.ContainsFunc(words[1:], inPlace.MatchString):
+		// The file was there before, so one that a loop's variable names counts.
+		changes = isWork(strings.TrimPrefix(last, "$"))
 	case lookers[program]:
 		return s.writes, false
-	case makers[program]:
-		return true, false
-	case installers[program], managers[program] && installCommands[sub]:
-		return s.writes, false
+	case movers[program], installers[program], managers[program] && installCommands[sub]:
+	default:
+		files := scriptWrites(script)
+		changes, runs = slices.ContainsFunc(files, isWork), len(files) == 0
 	}
-	return s.writes, true
+	if changes {
+		edits = []string{""}
+	}
+	return edits, runs
+}
+
+// A script on the command line, in Python or for Node, writes a file with one of
+// these calls. A path is told when it is written out, in the call or where the
+// script gives it a name.
+var (
+	scriptWrite = regexp.MustCompile(`\bopen\(((?:[^()]|\([^()]*\))*),\s*(?:mode\s*=\s*)?["'](?:[wax]|r\+)[bt+]*["']` +
+		`|(\S+)\.write_(?:text|bytes)\(|\b(?:write|append)(?:Text)?File(?:Sync)?\(([^,\n]*)`)
+	scriptPath  = regexp.MustCompile(`^\s*(?:[\w.]+\()?["']([^"'\n]+)["']`)
+	scriptNamed = regexp.MustCompile(`(\w+)\s*=\s*(?:[\w.]+\()?["']([^"'\n]+)["']`)
+)
+
+// scriptWrites are the files that a script on the command line writes, "$" for
+// one whose path it does not tell. Models often edit this way, and a script that
+// writes checks nothing.
+func scriptWrites(script string) (files []string) {
+	named := map[string][]string{}
+	for _, name := range scriptNamed.FindAllStringSubmatch(script, -1) {
+		named[name[1]] = append(named[name[1]], name[2])
+	}
+	for _, write := range scriptWrite.FindAllStringSubmatch(script, -1) {
+		target := write[1] + write[2] + write[3]
+		if told := scriptPath.FindStringSubmatch(target); told != nil {
+			files = append(files, told[1])
+		} else {
+			files = append(append(files, "$"), named[strings.TrimSpace(target)]...)
+		}
+	}
+	return files
 }
 
 func isAssignment(word string) bool {
@@ -182,12 +292,16 @@ const maxShellDepth = 3
 // It reads quoting, here-documents and redirects, which is enough to tell the
 // programs from their arguments and the text they write.
 func shellSteps(command string, depth int) []shellStep {
+	type heredoc struct {
+		tag  string
+		step int
+	}
 	var (
 		steps    []shellStep
 		step     shellStep
 		word     strings.Builder
 		inWord   bool
-		heredocs []string
+		heredocs []heredoc
 	)
 	endWord := func() {
 		if inWord {
@@ -198,7 +312,7 @@ func shellSteps(command string, depth int) []shellStep {
 	}
 	endStep := func() {
 		endWord()
-		if len(step.words) > 0 || step.writes {
+		if len(step.words) > 0 || len(step.writes) > 0 {
 			steps = append(steps, scriptSteps(step, depth)...)
 		}
 		step = shellStep{}
@@ -222,14 +336,18 @@ func shellSteps(command string, depth int) []shellStep {
 		case c == '\n':
 			endStep()
 			i++
-			for _, tag := range heredocs {
-				i = afterHeredoc(command, i, tag)
+			for _, doc := range heredocs {
+				start := i
+				i = afterHeredoc(command, i, doc.tag)
+				if doc.step < len(steps) {
+					steps[doc.step].input += command[start:i]
+				}
 			}
 			heredocs = nil
 		case strings.HasPrefix(command[i:], "<<") && !strings.HasPrefix(command[i:], "<<<"):
 			endWord()
 			tag, next := heredocTag(command, i+2)
-			heredocs = append(heredocs, tag)
+			heredocs = append(heredocs, heredoc{tag: tag, step: len(steps)})
 			i = next
 		case c == '>':
 			stderr := inWord && word.String() == "2"
@@ -238,7 +356,9 @@ func shellSteps(command string, depth int) []shellStep {
 				inWord = false
 			}
 			target, next := redirectTarget(command, i)
-			step.writes = step.writes || target != "" && !stderr && !strings.HasPrefix(target, "/dev/")
+			if target != "" && !stderr {
+				step.writes = append(step.writes, target)
+			}
 			i = next
 		case c == ' ' || c == '\t' || c == '\r':
 			endWord()
@@ -246,8 +366,12 @@ func shellSteps(command string, depth int) []shellStep {
 		case c == '&' && i+1 < len(command) && command[i+1] == '>':
 			endWord()
 			i++
+		case strings.HasPrefix(command[i:], "||"):
+			endStep()
+			i += 2
 		case strings.IndexByte(";|&()", c) >= 0, (c == '{' || c == '}') && !inWord:
 			endStep()
+			step.piped = c == '|'
 			i++
 		default:
 			word.WriteByte(c)
