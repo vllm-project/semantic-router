@@ -38,6 +38,15 @@ var (
 		[]string{"signal_type", "signal_name"},
 	)
 
+	// SignalErrorsTotal tracks the total number of signal evaluation errors by type, name, and reason
+	SignalErrorsTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "llm_signal_errors_total",
+			Help: "Total number of signal evaluation errors by type, name, and reason",
+		},
+		[]string{"signal_type", "signal_name", "reason"},
+	)
+
 	// SignalScanCoverageTotal counts the guard rules (jailbreak, safety, pii)
 	// by how much of their input they read: full, partial (some windows) or
 	// none.
@@ -212,6 +221,20 @@ func RecordSignalMatch(signalType, signalName string) {
 		signalName = consts.UnknownLabel
 	}
 	SignalMatchTotal.WithLabelValues(signalType, signalName).Inc()
+}
+
+// RecordSignalError records a signal evaluation error by type, name, and reason
+func RecordSignalError(signalType, signalName, reason string) {
+	if signalType == "" {
+		signalType = consts.UnknownLabel
+	}
+	if signalName == "" {
+		signalName = consts.UnknownLabel
+	}
+	if reason == "" {
+		reason = consts.UnknownLabel
+	}
+	SignalErrorsTotal.WithLabelValues(signalType, signalName, reason).Inc()
 }
 
 // RecordSignalScanCoverage records how much of its input a guard rule,
