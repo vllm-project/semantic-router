@@ -378,6 +378,7 @@ func (r *OpenAIRouter) decodeClientResponse(
 	}
 	ctx.SemanticResponse = &decoded.Response
 	r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+	r.recordToolCallExtraContent(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
 	ctx.ResponseEnvelope = decoded.Envelope
 	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||
 		decoded.Envelope.Generation != 0 && decoded.Response.Generation != decoded.Envelope.Generation // the mutation changed the reply

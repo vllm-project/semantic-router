@@ -96,6 +96,9 @@ type heldChatToolCall struct {
 	name      string
 	callType  string
 	arguments []byte
+	// extraContent holds Gemini's thought signature, which the client needs in
+	// order to continue from the repaired call.
+	extraContent json.RawMessage
 }
 
 // chatFilterToolCallWire is the tool-call delta the public filter reads to
@@ -108,6 +111,7 @@ type chatFilterToolCallWire struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+	ExtraContent json.RawMessage `json:"extra_content"`
 }
 
 // errChatUpstreamErrorFrame marks a provider error event. The filter drops it
@@ -357,6 +361,9 @@ func (filter *ChatUsageStreamFilter) holdToolFrame(frame []byte, choices []json.
 			if call.callType == "" && toolCall.Type != "" {
 				call.callType = toolCall.Type
 			}
+			if extra := chatExtraContent(toolCall.ExtraContent); extra != nil {
+				call.extraContent = extra
+			}
 			call.arguments = append(call.arguments, toolCall.Function.Arguments...)
 		}
 	}
@@ -421,6 +428,7 @@ func (filter *ChatUsageStreamFilter) repairHeldToolCalls() ([]byte, bool) {
 		name     string
 		callType string
 		members  string
+		extra    json.RawMessage
 	}
 	calls := make([]repairedCall, 0, len(filter.heldOrder))
 	for _, key := range filter.heldOrder {
@@ -434,7 +442,7 @@ func (filter *ChatUsageStreamFilter) repairHeldToolCalls() ([]byte, bool) {
 		}
 		calls = append(calls, repairedCall{
 			choice: key.choice, tool: key.tool, id: call.id, name: call.name,
-			callType: call.callType, members: members,
+			callType: call.callType, members: members, extra: call.extraContent,
 		})
 	}
 	toolCallsByChoice := make(map[int][]map[string]any, len(calls))
@@ -447,7 +455,7 @@ func (filter *ChatUsageStreamFilter) repairHeldToolCalls() ([]byte, bool) {
 		if callType == "" {
 			callType = "function"
 		}
-		toolCallsByChoice[call.choice] = append(toolCallsByChoice[call.choice], map[string]any{
+		repaired := map[string]any{
 			"index": call.tool,
 			"id":    call.id,
 			"type":  callType,
@@ -455,7 +463,11 @@ func (filter *ChatUsageStreamFilter) repairHeldToolCalls() ([]byte, bool) {
 				"name":      call.name,
 				"arguments": call.members,
 			},
-		})
+		}
+		if call.extra != nil {
+			repaired["extra_content"] = call.extra
+		}
+		toolCallsByChoice[call.choice] = append(toolCallsByChoice[call.choice], repaired)
 	}
 	deltaChoices := make([]map[string]any, 0, len(choiceOrder))
 	finishChoices := make([]map[string]any, 0, len(choiceOrder))

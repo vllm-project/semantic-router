@@ -7,6 +7,9 @@ from provider_mocker.app import create_app
 from provider_mocker.settings import Settings
 from provider_mocker.signed_tool_call_fixture import (
     ANSWER,
+    EXTRA_CONTENT,
+    EXTRA_CONTENT_ID,
+    EXTRA_CONTENT_MARKER,
     LONG_MARKER,
     LONG_SIGNED_ID,
     MARKER,
@@ -87,3 +90,35 @@ async def test_only_the_signed_id_carries_the_call_back(streamed, markers, signe
         )
         assert rewritten.status_code == 400
         assert "missing a thought_signature" in rewritten.json()["error"]["message"]
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_extra_content_must_come_back_with_the_call(streamed):
+    markers = f"{MARKER} {EXTRA_CONTENT_MARKER}"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(Settings())),
+        base_url="http://fixture",
+    ) as client:
+
+        async def send(messages: list[dict]) -> httpx.Response:
+            return await client.post(
+                "/v1/chat/completions",
+                json={
+                    "model": "m",
+                    "tools": TOOLS,
+                    "stream": streamed,
+                    "messages": messages,
+                },
+            )
+
+        first = await send([{"role": "user", "content": f"Price the deal. {markers}"}])
+        assert first.status_code == 200
+        assert EXTRA_CONTENT_ID in first.text
+        assert EXTRA_CONTENT["google"]["thought_signature"] in first.text
+
+        history = follow_up(markers, EXTRA_CONTENT_ID)
+        assert (await send(history)).status_code == 400
+        history[1]["tool_calls"][0]["extra_content"] = EXTRA_CONTENT
+        kept = await send(history)
+        assert kept.status_code == 200
+        assert ANSWER in kept.text

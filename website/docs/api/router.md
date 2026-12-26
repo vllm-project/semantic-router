@@ -471,6 +471,21 @@ A fragment of another type under the same index starts a new block, as Gemini
 models do for the encrypted signature of a tool call. Blocks without either
 identifier remain separate; the Router does not infer their identity.
 
+Chat Completions also accepts `extra_content` on an assistant message's tool
+calls and returns it on buffered and streamed replies. Gemini puts its thought
+signature there, as `extra_content.google.thought_signature`, and Gemini 3
+refuses a tool result when the signature does not come back with its call. Send
+the object back unchanged. If a client drops it, or uses Responses or Messages,
+which have no such field, the Router restores it from the session. The object
+goes to `gemini` and `vertex-ai` providers and to the model that made the call.
+Other models receive the call without it, and the Router reports the dropped
+field in `x-vsr-warnings` when the client sent one.
+A Responses or Messages reply with such a tool call is not stored in the response
+cache, since a hit would give another session the call without its signature.
+The Router keeps the session's record, which also says which model made a call,
+for at least a day after its last use. After that, only these two provider types
+receive an object the client sends back.
+
 Responses separately carries its own encrypted reasoning state as
 `encrypted_content` on reasoning items, including items with no text. Send
 `include: ["reasoning.encrypted_content"]` to request it. Buffered replies and

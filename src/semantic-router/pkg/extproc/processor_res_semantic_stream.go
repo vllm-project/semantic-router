@@ -811,6 +811,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		}
 		ctx.SemanticResponse = semanticResponse
 		r.recordReasoningSigners(ctx, semanticResponse, ctx.VSRSelectedModel)
+		r.recordToolCallExtraContent(ctx, semanticResponse, ctx.VSRSelectedModel)
 		if replace != nil && !ctx.StreamingAborted {
 			semanticResponse = replace(semanticResponse)
 		}

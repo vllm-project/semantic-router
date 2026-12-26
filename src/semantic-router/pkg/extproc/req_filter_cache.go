@@ -359,6 +359,7 @@ func (r *OpenAIRouter) createCacheHitResponse(
 		return r.createErrorResponse(502, "The cached response is invalid")
 	}
 	refreshCachedSemanticResponse(semanticResponse, ctx)
+	r.recordToolCallExtraContent(ctx, semanticResponse, ctx.CacheSelectedModel)
 	contentType := "application/json"
 	var responseBody []byte
 	if ctx.ExpectStreamingResponse {

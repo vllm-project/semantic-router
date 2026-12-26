@@ -1,0 +1,29 @@
+{
+  "id": "gemini-signed-1",
+  "object": "chat.completion",
+  "created": 1,
+  "model": "gemini-3.8-flash",
+  "choices": [
+    {
+      "index": 0,
+      "finish_reason": "tool_calls",
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "weather", "arguments": "{\"city\":\"Paris\"}"},
+            "extra_content": {"google": {"thought_signature": "CiQBjz1rX+9yT/v2=="}}
+          },
+          {
+            "id": "call_2",
+            "type": "function",
+            "function": {"name": "weather", "arguments": "{\"city\":\"Tokyo\"}"}
+          }
+        ]
+      }
+    }
+  ]
+}

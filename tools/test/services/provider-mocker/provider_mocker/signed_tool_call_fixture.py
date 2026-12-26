@@ -8,6 +8,10 @@ characters. A later request of the conversation must send the call and its
 result back under that very id: any other id has lost the signature, and the
 gateway answers with its 400. The payload is a fixed pattern, not a real
 signature.
+
+With EXTRA_CONTENT_MARKER as well, the fixture stands for Gemini's own Chat API:
+the id is EXTRA_CONTENT_ID and the signature is in the call's extra_content,
+which must come back unchanged.
 """
 
 import json
@@ -21,8 +25,11 @@ from .provider_boundary import invalid_request_response
 
 MARKER = "__mock_signed_tool_call__"
 LONG_MARKER = "__mock_long_signature__"
+EXTRA_CONTENT_MARKER = "__mock_extra_content__"
 SIGNED_ID = "call_" + ("CiQBjz1rX+9yT/v2" * 28)[:434] + "=="
 LONG_SIGNED_ID = "call_" + ("CiQBjz1rX+9yT/v2" * 256)[:4094] + "=="
+EXTRA_CONTENT_ID = "call_5051723961708335007"
+EXTRA_CONTENT = {"google": {"thought_signature": "CiQBjz1rX+9yT/v2=="}}
 ANSWER = "signature verified"
 MISSING_SIGNATURE = (
     "Generate one or more content (text prompts) completions by VertexGenAI returned "
@@ -33,6 +40,8 @@ MISSING_SIGNATURE = (
 
 
 def signed_id(req: ChatRequest) -> str:
+    if chat_contains(req, EXTRA_CONTENT_MARKER):
+        return EXTRA_CONTENT_ID
     return LONG_SIGNED_ID if chat_contains(req, LONG_MARKER) else SIGNED_ID
 
 
@@ -41,10 +50,14 @@ def follow_up(req: ChatRequest) -> bool:
 
 
 def signatures_intact(req: ChatRequest) -> bool:
-    """Every tool call and tool result of the conversation carries the signed id."""
+    """Every tool call and result carries the signed id, and the call the
+    extra_content it was made with."""
     ids: list[str | None] = []
+    extra_content = _extra_content(req).get("extra_content")
     for message in req.messages:
         for call in message.tool_calls or []:
+            if call.get("extra_content") != extra_content:
+                return False
             ids.append(call.get("id"))
         if message.role == "tool":
             ids.append(message.tool_call_id)
@@ -53,6 +66,12 @@ def signatures_intact(req: ChatRequest) -> bool:
 
 def missing_signature_response() -> JSONResponse:
     return invalid_request_response(MISSING_SIGNATURE)
+
+
+def _extra_content(req: ChatRequest) -> dict:
+    if chat_contains(req, EXTRA_CONTENT_MARKER):
+        return {"extra_content": EXTRA_CONTENT}
+    return {}
 
 
 def _tool_call(req: ChatRequest) -> dict:
@@ -65,6 +84,7 @@ def _tool_call(req: ChatRequest) -> dict:
     return {
         "id": signed_id(req),
         "type": "function",
+        **_extra_content(req),
         "function": {"name": name, "arguments": '{"path":"deal.md"}'},
     }
 
