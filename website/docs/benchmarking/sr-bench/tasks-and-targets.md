@@ -492,6 +492,9 @@ Unknown native toggles and the legacy OpenAI `reasoning: bool` shape fail
 explicitly. An AR profile may use a supported top-level `reasoning_effort` or
 native `chat_template_kwargs` control. Controls belong in target profiles, not
 shared `sampling`; conflicting or incorrectly typed controls are rejected.
+Other options in a shared `sampling.chat_template_kwargs`, such as a fixed date,
+are merged under the nested control of an NR, NR_REASONING or AR target rather
+than replaced by it.
 No adapter overrides frozen generation parameters during execution.
 
 XC runs only when at least one of the first ten selected questions has nonblank

@@ -354,6 +354,11 @@ def _bind_controls(
         elif mode == "AR":
             if not actual:
                 raise ValueError("AR requires an explicit supported reasoning profile")
+            if not frozen and "chat_template_kwargs" in params:
+                params["chat_template_kwargs"] = {
+                    **sampling.get("chat_template_kwargs", {}),
+                    **params["chat_template_kwargs"],
+                }
         elif actual:
             raise ValueError(f"{mode} must not carry a reasoning override")
         effective = {**sampling, **params}

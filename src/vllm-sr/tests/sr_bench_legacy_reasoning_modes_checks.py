@@ -44,7 +44,7 @@ from cli.sr_bench.legacy_reasoning_modes import (
 from cli.sr_bench.report import make_report
 from cli.sr_bench.service import PREFIX, Handler, Server
 from cli.sr_bench.store import Store
-from cli.sr_bench.transport import SESSION_ID_HEADER
+from cli.sr_bench.transport import SESSION_ID_HEADER, effective_request
 from cli.vsr_trace import TRACE_HEADER
 from sr_bench_legacy_reasoning_native_checks import (
     native_python,
@@ -1231,6 +1231,64 @@ def test_validation_uses_actual_frozen_template_kwargs(
     for profile in (
         altered["targets"][0],
         altered[FIELD]["conditions"][0]["target"],
+    ):
+        profile["request_params"]["chat_template_kwargs"].pop("date_string", None)
+    with pytest.raises(ValueError, match="non-reasoning"):
+        plan(altered)
+    assert not target.requests
+
+
+def shared_nested_kwargs_template(
+    target: Any, modes: tuple[str, ...]
+) -> dict[str, Any]:
+    """A template whose shared sampling and AR control both use chat_template_kwargs."""
+    source = template(target, modes)
+    source["sampling"] = {"chat_template_kwargs": {"date_string": "fixture-date"}}
+    source["targets"][-1]["request_params"] = {
+        "chat_template_kwargs": {"enable_thinking": True}
+    }
+    return source
+
+
+@pytest.mark.parametrize("modes", [("NR", "AR"), ("AR",)])
+def test_ar_keeps_the_shared_nested_template_kwargs(
+    modes: tuple[str, ...], bundle: Path, target: Any
+) -> None:
+    # The runtime replaces a shared object with a target's own, so an AR control
+    # declared there must carry what the other conditions still send.
+    compiled = export_manifest(
+        manifest=shared_nested_kwargs_template(target, modes),
+        dataset="mmlu",
+        source_bundle=bundle,
+        samples_per_category=1,
+    )
+    messages = [{"role": "user", "content": "probe"}]
+    sent = [
+        effective_request(profile, messages, compiled["sampling"])[
+            "chat_template_kwargs"
+        ]
+        for profile in compiled["targets"]
+    ]
+    assert sent == [
+        {"date_string": "fixture-date", "enable_thinking": mode == "AR"}
+        for mode in modes
+    ]
+    assert not target.requests
+
+
+def test_validation_uses_actual_frozen_ar_template_kwargs(
+    bundle: Path, target: Any
+) -> None:
+    compiled = export_manifest(
+        manifest=shared_nested_kwargs_template(target, ("NR", "AR")),
+        dataset="mmlu",
+        source_bundle=bundle,
+        samples_per_category=1,
+    )
+    altered = copy.deepcopy(compiled)
+    for profile in (
+        altered["targets"][1],
+        altered[FIELD]["conditions"][1]["target"],
     ):
         profile["request_params"]["chat_template_kwargs"].pop("date_string", None)
     with pytest.raises(ValueError, match="non-reasoning"):
