@@ -691,6 +691,8 @@ only tools are hosted, as in Claude Code's WebSearch call, or its
   `Web search error: unavailable` and carries on. A request made for another
   server tool, such as `web_fetch`, goes to an executor that runs it too,
   and is refused with HTTP 400 when none does.
+- **Not with `tool_choice: none`.** Such a request calls no tool, so it keeps
+  the decision's order, like any turn that merely carries the tool.
 
 `global.router.hosted_tool_executors` names the executors by
 `providers.models[].name`, in order of preference. A recipe's
