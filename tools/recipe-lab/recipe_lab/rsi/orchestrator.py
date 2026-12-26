@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +37,15 @@ from recipe_lab.rsi.registry import build_registry, collect_candidates, feasible
 from recipe_lab.rsi.resolve import resolve_goal
 from recipe_lab.rsi.store import FileLedger, FileVersionStore
 from recipe_lab.rsi.validate import CandidateValidator
+
+try:
+    import fcntl
+except ImportError:  # no flock (Windows): one process per workdir is on the operator
+    fcntl = None  # type: ignore[assignment]
+
+
+class WorkdirBusy(RuntimeError):
+    """Another process holds the workdir: its run, rollback or approval."""
 
 
 @dataclass
@@ -105,6 +117,38 @@ class RSIOrchestrator:
         self._goal: ResolvedGoal | None = None
         self._restore_graduation()
 
+    @contextlib.contextmanager
+    def _exclusive(self) -> Iterator[None]:
+        """This thread's and this process's hold on the workdir. A second process
+        (the Dashboard's Run once beside its loop) is refused, not queued, since
+        a round can run for as long as its canary soaks."""
+        with self._lock:
+            if fcntl is None:
+                yield
+                return
+            with (self.workdir / ".lock").open("a") as fh:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise WorkdirBusy(
+                        f"another RSI process holds {self.workdir}"
+                    ) from exc
+                try:
+                    yield
+                finally:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+
+    def _count_promotions_today(self) -> None:
+        """promotions_today is the UTC day's promotion.applied events in the
+        ledger, counted again each time, so promotions another process made
+        count, a restart keeps them and each day starts at zero."""
+        today = utc_ts()[:10]
+        self.promotions_today = sum(
+            1
+            for row in self.ledger.list(kind="promotion.applied", limit=1_000_000)
+            if str(row.get("ts", "")).startswith(today)
+        )
+
     def _restore_graduation(self) -> None:
         """Graduation progress lives in the ledger, so a restart keeps it."""
         rows = self.ledger.list(kind="graduation.state", limit=1)
@@ -115,6 +159,7 @@ class RSIOrchestrator:
                 "canary_successes",
                 "rollback_rate_7d",
                 "open_require_human",
+                "shadow_since",
             ):
                 if k in st:
                     setattr(
@@ -123,12 +168,25 @@ class RSIOrchestrator:
                         type(getattr(self.graduation_state, k))(st[k]),
                     )
 
+    def _shadow_clock(self, *, passed: bool = False) -> None:
+        """shadow_days is the time since shadowing first passed. A state from
+        before shadow_since existed starts its clock that many days back."""
+        st = self.graduation_state
+        if not st.shadow_since and (passed or st.shadow_days > 0):
+            started = time.time() - st.shadow_days * 86400.0
+            st.shadow_since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
+        if st.shadow_since:
+            since = datetime.strptime(st.shadow_since, "%Y-%m-%dT%H:%M:%SZ")
+            since = since.replace(tzinfo=timezone.utc).timestamp()
+            st.shadow_days = (time.time() - since) / 86400.0
+
     def _persist_graduation(self) -> None:
         self.ledger.append(
             "graduation.state", {**self.graduation_state.to_dict(), "at": utc_ts()}
         )
 
     def plan(self) -> dict[str, Any]:
+        self._shadow_clock()
         inv = self.inventory.snapshot(self.intent)
         goal = resolve_goal(self.intent, inv)
         self._goal = goal
@@ -157,6 +215,8 @@ class RSIOrchestrator:
         }
 
     def status(self) -> dict[str, Any]:
+        self._shadow_clock()
+        self._count_promotions_today()
         active = self.versions.get_active()
         return {
             "intent_name": self.intent.name,
@@ -169,7 +229,7 @@ class RSIOrchestrator:
         }
 
     def ensure_bootstrap(self) -> dict[str, Any]:
-        with self._lock:
+        with self._exclusive():
             return self._ensure_bootstrap_locked()
 
     def _ensure_bootstrap_locked(self) -> dict[str, Any]:
@@ -188,6 +248,7 @@ class RSIOrchestrator:
         return {"status": "bootstrapped", "version": version.to_dict()}
 
     def set_autonomy(self, mode: str) -> dict[str, Any]:
+        self._shadow_clock()
         target = AutonomyMode(mode)
         if target in (AutonomyMode.AUTO, AutonomyMode.CANARY):
             decision = check_graduation(
@@ -200,13 +261,15 @@ class RSIOrchestrator:
         return {"status": "ok", "mode": target.value}
 
     def run_once(self) -> IterationResult:
-        with self._lock:
+        with self._exclusive():
             try:
                 return self._run_once_locked()
             finally:
                 self._persist_graduation()
 
     def _run_once_locked(self) -> IterationResult:
+        # graduation reads the clock as it is now, not as the last shadow left it
+        self._shadow_clock()
         if not self.circuit.allow():
             return IterationResult(
                 status="circuit_open",
@@ -341,14 +404,14 @@ class RSIOrchestrator:
             )
             self.actuator.apply(shadow.document, mode="shadow", traffic_percent=0)
             self.versions.put(shadow, activate=False)
-            self.graduation_state.shadow_days += (
-                1.0 / 24.0
-            )  # fractional day per run approx
+            # the days since shadowing passed first, whatever the loop's period
+            self._shadow_clock(passed=True)
             result.status = "shadowed"
             result.promotion = {"version_id": shadow.id, "mode": "shadow"}
             return result
 
         # canary / auto promotion saga
+        self._count_promotions_today()
         if self.promotions_today >= self.intent.schedule.max_promotions_per_day:
             result.status = "rate_limited"
             return result
@@ -420,7 +483,7 @@ class RSIOrchestrator:
 
     def approve(self, candidate_id: str) -> IterationResult:
         """Promote a previously proposed candidate (propose mode)."""
-        with self._lock:
+        with self._exclusive():
             active = self.versions.get_active()
             if active is None:
                 return IterationResult(status="error", detail="no active version")
@@ -467,7 +530,7 @@ class RSIOrchestrator:
             )
 
     def rollback(self, version_id: str | None = None) -> dict[str, Any]:
-        with self._lock:
+        with self._exclusive():
             active = self.versions.get_active()
             target_id = version_id or (active.rollback_target if active else None)
             if not target_id:
