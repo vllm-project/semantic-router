@@ -829,6 +829,66 @@ def test_report_rechecks_final_counts_in_previously_qualified_receipts(
     assert service.store.calls(run_id) == saved
 
 
+@pytest.mark.parametrize("initial_write", [None, 10], ids=["omitted", "positive"])
+def test_legacy_normalized_writes_do_not_invent_field_presence(
+    tmp_path: Path, provider: Provider, service: Server, initial_write: int | None
+) -> None:
+    first = usage()
+    if initial_write is not None:
+        first["prompt_tokens_details"]["cache_write_tokens"] = initial_write
+    provider.usage_by_request = [
+        [
+            first,
+            {**usage(cached=None), "prompt_tokens_details": {"cache_write_tokens": 20}},
+        ],
+        [usage()],
+    ]
+    with running_provider() as backend:
+        value = paired_document(
+            root=tmp_path, router=provider, backend=backend, repeats=2
+        )
+        value["benchmark_options"] = {
+            cache_probe.BENCHMARK_ID: {
+                "evidence_ref": DECLARED_REF,
+                "evidence_image_tag": DECLARED_IMAGE,
+                "thresholds": {"min_cached_prompt_ratio": 0.3},
+            }
+        }
+        result = run_cli(service=service, value=value)
+        assert result.returncode == 0, result.stderr
+    run_id = json.loads(result.stdout)["run_id"]
+    call = service.store.calls(run_id)[0]
+    legacy = {**call["provider_cache_observation"], "event_issues": {}}
+    legacy.pop("stream_prompt_buckets")
+    service.store.finish_call(
+        call["id"], "completed", {"provider_cache_observation": legacy}
+    )
+    saved = service.store.calls(run_id)
+
+    reread = benchmark_cli(service=service, args=["report", run_id])
+    assert reread.returncode == 0, reread.stderr
+    report = json.loads(reread.stdout)
+    probe = report["benchmarks"][0]["cache_observation"]
+    matches = initial_write is None
+    assert probe["cached_prompt_ratio"] == (0.4 if matches else None)
+    assert probe["validation"]["status"] == ("pass" if matches else "incomplete")
+    if matches:
+        assert (
+            probe["repeats"][0]["provider_cache_observation"]["usage"][
+                "cache_write_tokens"
+            ]
+            == 20
+        )
+    export = report["cache_probe_compatibility"]
+    assert export["status"] == ("complete" if matches else "incomplete")
+    artifact = tmp_path / "cache.json"
+    artifact.write_text(json.dumps(export))
+    branch, ga = consume_cache_artifact(artifact=artifact, output=tmp_path / "consumer")
+    assert branch["checks"]["cache_token_probe_ok"] is matches
+    assert ga["status"] == ("passed" if matches else "blocked")
+    assert service.store.calls(run_id) == saved
+
+
 def test_report_reconciles_separately_saved_cache_read_usage(
     tmp_path: Path, provider: Provider, service: Server
 ) -> None:

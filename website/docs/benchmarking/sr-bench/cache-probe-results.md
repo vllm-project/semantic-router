@@ -49,8 +49,10 @@ ratio unknown and cache-dependent checks incomplete, even if a subsequent
 event repeats the original values. For older receipts, the report checks the
 selected observation against both the separately saved cache read and the final
 usage. A saved read of zero conflicts with a later hit count of 40 even if the
-final event reports only completion tokens. Reporting does not change the stored
-provider snapshot or billing.
+final event reports only completion tokens. Older normalized receipts used zero
+for omitted writes, so that zero alone cannot contradict a later write count.
+An explicitly recorded stream bucket still counts, even when it is zero.
+Reporting does not change the stored provider snapshot or billing.
 
 ## Ratios and validation thresholds
 
