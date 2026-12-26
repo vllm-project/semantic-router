@@ -529,7 +529,7 @@ def test_shadow_failures_do_not_change_recommendation_and_keep_shadow_evidence(
     assert len(default_findings) == 1
     assert default_findings[0]["evidence"]["recommended_model"] == "A"
 
-    # Shadow outcomes stay intact for decision-level metrics and per-model experience seeds.
+    # Shadow outcomes stay intact for decision metrics and per-model experience seeds.
     assert (
         artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"]["failed"] == 20
     )
@@ -566,3 +566,127 @@ def test_shadow_failures_do_not_change_recommendation_and_keep_shadow_evidence(
         cli_artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"]["failed"]
         == 20
     )
+
+
+def _keep_warm_outcome(
+    verdict="failed",
+    stamp="2026-10-20T02:00:00Z",
+    target_ref="primary-a",
+    source="prompt_cache_keep_warm",
+    redacted=False,
+):
+    outcome = {
+        "timestamp": stamp,
+        "source": source,
+        "target": "model",
+        "verdict": verdict,
+    }
+    if redacted:
+        outcome["content_redacted"] = True
+    else:
+        outcome["target_ref"] = target_ref
+        outcome["reason"] = "call_failed" if verdict == "failed" else "kept_warm"
+    return outcome
+
+
+@pytest.mark.parametrize(
+    "warm_read",
+    [
+        _keep_warm_outcome(verdict="failed", target_ref="primary-a"),
+        _keep_warm_outcome(verdict="failed", redacted=True),
+        _keep_warm_outcome(
+            verdict="failed", source=" PROMPT_CACHE_KEEP_WARM ", redacted=True
+        ),
+    ],
+    ids=["with-target-ref", "redacted-without-target-ref", "trimmed-case-source"],
+)
+def test_failed_prompt_cache_keep_warm_outcome_alone_leaves_run_unlabeled(warm_read):
+    record = _record("run-1", 0, "primary-a", 0.01)
+    record["outcomes"].append(warm_read)
+
+    payload = build_run_model_choice([record])
+    stats = payload["per_decision"]["code"]["models"]["primary-a"]
+    assert payload["runs"] == 1
+    assert payload["labeled_runs"] == 0
+    assert stats["runs"] == 1
+    assert stats["labeled_runs"] == 0
+    assert stats["success_rate"] is None
+
+
+@pytest.mark.parametrize(
+    "warm_first", [False, True], ids=["primary-first", "warm-first"]
+)
+@pytest.mark.parametrize("redacted", [False, True], ids=["full", "redacted"])
+def test_later_prompt_cache_keep_warm_failure_does_not_override_primary_good_fit(
+    warm_first, redacted
+):
+    primary = {
+        "timestamp": "2026-10-20T01:00:00Z",
+        "source": "agent",
+        "target": "model",
+        "target_ref": "primary-a",
+        "verdict": "good_fit",
+    }
+    warm_read = _keep_warm_outcome(
+        verdict="failed",
+        stamp="2026-10-20T02:00:00Z",
+        target_ref="primary-a",
+        redacted=redacted,
+    )
+    record = _record("run-1", 0, "primary-a", 0.01)
+    record["outcomes"] = [warm_read, primary] if warm_first else [primary, warm_read]
+
+    payload = build_run_model_choice([record])
+    stats = payload["per_decision"]["code"]["models"]["primary-a"]
+    assert payload["labeled_runs"] == 1
+    assert stats["labeled_runs"] == 1
+    assert stats["success_rate"] == 1.0
+
+
+def test_redacted_shadow_failure_skips_experience_attribution_and_preserves_evidence():
+    unlabeled_record = _record("run-unlabeled", 0, "A", 0.01)
+    unlabeled_record["outcomes"].append(
+        _shadow_outcome(verdict="failed", stamp="2026-10-20T02:00:00Z", redacted=True)
+    )
+    unlabeled_artifact = build_recipe_learning_artifact([unlabeled_record], {})
+    assert unlabeled_artifact["metrics"]["runs"]["labeled_runs"] == 0
+    assert (
+        unlabeled_artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"][
+            "failed"
+        ]
+        == 1
+    )
+    assert unlabeled_artifact["experience_seed_pack"]["records"] == []
+
+    labeled_record = _record(
+        "run-labeled",
+        0,
+        "A",
+        0.01,
+        outcome="good_fit",
+        stamp="2026-10-20T01:00:00Z",
+    )
+    labeled_record["outcomes"][0]["source"] = "agent"
+    labeled_record["outcomes"].append(
+        _shadow_outcome(verdict="failed", stamp="2026-10-20T02:00:00Z", redacted=True)
+    )
+    labeled_artifact = build_recipe_learning_artifact([labeled_record], {})
+    assert (
+        labeled_artifact["metrics"]["runs"]["per_decision"]["code"]["models"]["A"][
+            "success_rate"
+        ]
+        == 1.0
+    )
+    assert (
+        labeled_artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"][
+            "failed"
+        ]
+        == 1
+    )
+    seeds = {
+        item["model"]: item
+        for item in labeled_artifact["experience_seed_pack"]["records"]
+    }
+    assert list(seeds) == ["A"]
+    assert seeds["A"]["good_fit_count"] == 1
+    assert seeds["A"]["failed_count"] == 0
