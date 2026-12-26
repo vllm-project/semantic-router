@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Report whether main moved under a pull request's PR Gate run.
+"""Report whether main moved under a pull request's qualifying CI run.
 
-The PR Gate that passed for the head commit tested the PR merged onto one main
-commit, recorded as base_sha in that run's ci-plan artifact. A main commit that
+The CI run that qualified the head commit, "the Gate" below, tested the PR
+merged onto one main commit, recorded as base_sha in that run's ci-plan
+artifact. It is named by the head's passing PR Qualification status or, before
+the ruleset switch (#7538), its passing PR Gate check. A main commit that
 lands after that base and touches the PR's files or Go packages was never tested
 together with the PR. The merge queue covers this by testing on a draft pull
 request built on current main; a manual merge does not.
@@ -81,10 +83,21 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from core_test_selection import COMPILED_SUFFIXES, INPUTS, MODULE_PATH, load_graph
+from manual_ci import GITHUB_ACTIONS_BOT_ID, PR_QUALIFICATION_CONTEXT
 
 GATE_CHECK = "PR Gate"
 # The Gate check's external_id is semantic-router-ci:<pr>:<run id>:<attempt>.
 GATE_EXTERNAL_ID = re.compile(r"semantic-router-ci:(\d+):(\d+):(\d+)")
+# The commit status that replaces the PR Gate check once the ruleset requires
+# it (#7538, #9969). The publisher points its target_url at the run attempt
+# that qualified the head: manual_ci.qualification_status_url.
+QUALIFICATION_CONTEXT = PR_QUALIFICATION_CONTEXT
+QUALIFICATION_CREATOR = (GITHUB_ACTIONS_BOT_ID, "github-actions[bot]")
+# The only workflow whose runs qualify a pull request.
+PR_WORKFLOW = ".github/workflows/pr.yml"
+QUALIFICATION_URL = re.compile(
+    r"https://github\.com/([^/]+/[^/]+)/actions/runs/(\d+)/attempts/(\d+)"
+)
 PLAN_ARTIFACT = "ci-plan"
 SHA = re.compile(r"[0-9a-f]{40}")
 STATUS_CONTEXT = "Stale Base"
@@ -99,14 +112,14 @@ FRESH = "FRESH"
 STALE = "STALE"
 PENDING = "PENDING"
 STATE_TO_STATUS = {FRESH: "success", STALE: "failure", PENDING: "pending"}
-NO_GATE = "no passing PR Gate on the head commit"
+NO_GATE = "no passing PR Qualification or PR Gate on the head commit"
 NO_PLAN = "the passing Gate's plan is not available"
 NO_BASE = "the Gate's base is not an ancestor of the target branch"
 NO_GRAPH = "the Go package graph could not be loaded"
 NO_HEAD_READ = "a changed Router Go file could not be read at the PR head"
 NO_HEAD_TIME = "the changed Router Go files at the PR head were not all read in time"
 NO_PR_FILES = f"the API lists no more than {COMPARE_FILE_CAP} of the PR's files"
-NO_CHECKS_READ = "the head commit's PR Gate checks could not be read"
+NO_CHECKS_READ = "the head commit's qualifying CI run could not be read"
 NO_TARGET = "the target branch's tip could not be read"
 NO_COMPARE = "the comparison of the Gate's base with the target could not be read"
 NO_PR_FILES_READ = "the PR's changed files could not be read"
@@ -119,12 +132,13 @@ NO_MAIN_READ = (
     "a Router Go file main changed after the Go graph's checkout could not be read"
 )
 RETRY_AFTER_GATE = (
-    "Run Stale Base again once a passing PR Gate exists for the head commit."
+    "Run Stale Base again once the head commit has a passing PR Qualification "
+    "or PR Gate."
 )
 # For a limit a rerun meets again. A Gate on current main has no base for main
 # to move past, so nothing needs comparing or reading.
 UPDATE_BRANCH = (
-    "Update the branch so PR Gate reruns on current main, or post Local "
+    "Update the branch so CI reruns on current main, or post Local "
     "evidence for the PR merged onto current main."
 )
 # For a GitHub read that failed or came back in the wrong shape.
@@ -138,8 +152,8 @@ PENDING_STEPS = {
     # A passing Gate exists, but its plan could not be downloaded or had no
     # base: the artifact may have expired, or the download failed.
     NO_PLAN: (
-        "If the passing PR Gate's ci-plan artifact has expired, re-run PR Gate "
-        "for the head commit; otherwise run Stale Base again."
+        "If the passing run's ci-plan artifact has expired, re-run CI for the "
+        "head commit; otherwise run Stale Base again."
     ),
     NO_GRAPH: (
         "Run Stale Base again; if it stays PENDING, its run log names the error "
@@ -1197,9 +1211,7 @@ def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
     lines = [f"### Stale Base: {verdict.state}", ""]
     lines.append(f"Pull request #{pr_number}, head `{head[:9]}`.")
     if verdict.base_sha:
-        lines.append(
-            f"PR Gate tested the PR merged onto main at `{verdict.base_sha[:9]}`."
-        )
+        lines.append(f"CI tested the PR merged onto main at `{verdict.base_sha[:9]}`.")
     if verdict.target_sha:
         lines.append(f"Comparison target `{verdict.target_sha[:9]}`.")
     if verdict.graph_revision:
@@ -1215,7 +1227,7 @@ def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
             lines += [f"  - `{unit}`" for unit in overlap.units]
         lines += [
             "",
-            "Clear it with a new PR Gate on an updated branch, or with Local "
+            "Clear it with a new CI run on an updated branch, or with Local "
             "evidence for the PR merged onto current main.",
         ]
     elif verdict.state == PENDING:
@@ -1258,7 +1270,13 @@ def gh_pages(endpoint: str) -> list:
 
 
 def passing_gate_run(checks: list[dict], pr_number: int) -> int | None:
-    """Return the run id of the latest passing PR Gate for this pull request.
+    """Return the run id of the latest passing PR Gate for this pull request."""
+    best = passing_gate_check(checks, pr_number)
+    return best[1] if best else None
+
+
+def passing_gate_check(checks: list[dict], pr_number: int) -> tuple[str, int] | None:
+    """Return (time, run id) of the latest passing PR Gate for this pull request.
 
     Only a successful Gate check says a revision qualified, and its external_id
     names the run that produced it. A newer failed, neutral, or pending Gate
@@ -1274,7 +1292,83 @@ def passing_gate_run(checks: list[dict], pr_number: int) -> int | None:
         candidate = (check.get("completed_at") or "", int(match[2]))
         if best is None or candidate > best:
             best = candidate
-    return best[1] if best else None
+    return best
+
+
+def passing_qualification(statuses: list[dict], repo: str) -> tuple[str, int] | None:
+    """Return (time, run id) of the latest passing PR Qualification status.
+
+    As with the Gate, only a success says a revision qualified, and a newer
+    failed or pending status does not replace an earlier pass. Only the
+    GitHub Actions bot's statuses count, as for manual_ci, since anyone with
+    status access can post one under the same name. The run id comes from
+    the status's target_url, which must name a run of this repository.
+    """
+    best: tuple[str, int] | None = None
+    for status in statuses:
+        creator = status.get("creator") or {}
+        if (
+            status.get("context") != QUALIFICATION_CONTEXT
+            or status.get("state") != "success"
+            or (creator.get("id"), creator.get("login")) != QUALIFICATION_CREATOR
+        ):
+            continue
+        match = QUALIFICATION_URL.fullmatch(status.get("target_url") or "")
+        if not match or match[1].lower() != repo.lower():
+            continue
+        candidate = (
+            status.get("updated_at") or status.get("created_at") or "",
+            int(match[2]),
+        )
+        if best is None or candidate > best:
+            best = candidate
+    return best
+
+
+def run_qualifies_head(run: dict, pr_number: int, head: str, pull: dict) -> bool:
+    """Whether a workflow run is a PR workflow run of this pull request's head.
+
+    A commit status, unlike the Gate's external_id, names no pull request, so
+    the run must be a pull_request run of the PR workflow at this head, from
+    the pull request's own repository and branch, as manual_ci requires.
+    GitHub lists the run's pull requests only for a branch of this
+    repository: an empty list (a fork's PR) is accepted on the branch match,
+    and a list without this PR is refused.
+    """
+    source = pull.get("head") or {}
+    if (
+        run.get("event") != "pull_request"
+        or run.get("path") != PR_WORKFLOW
+        or run.get("head_sha") != head
+        or (run.get("head_repository") or {}).get("full_name")
+        != (source.get("repo") or {}).get("full_name")
+        or run.get("head_branch") != source.get("ref")
+    ):
+        return False
+    pulls = run.get("pull_requests") or []
+    return not pulls or any(item.get("number") == pr_number for item in pulls)
+
+
+def qualifying_run(repo: str, pr_number: int, head: str, pull: dict) -> int | None:
+    """Return the run whose plan says what the head was tested on.
+
+    The latest of the passing PR Gate check and the passing PR Qualification
+    status, so heads from before and after the ruleset switch both resolve.
+    A status's run counts only once the run itself is a PR workflow run of
+    this head (run_qualifies_head). A failed read raises GitReadError, also
+    when a passing Gate exists: a newer qualification may be the one that
+    could not be read, so falling back to the Gate could use an older base.
+    """
+    candidates: list[tuple[str, int]] = []
+    gate = passing_gate_check(read_check_runs(repo, head), pr_number)
+    if gate is not None:
+        candidates.append(gate)
+    qualification = passing_qualification(read_statuses(repo, head), repo)
+    if qualification is not None and run_qualifies_head(
+        read_run(repo, qualification[1]), pr_number, head, pull
+    ):
+        candidates.append(qualification)
+    return max(candidates)[1] if candidates else None
 
 
 def read_plan(repo: str, run_id: int) -> dict | None:
@@ -1342,6 +1436,45 @@ def read_check_runs(repo: str, head: str) -> list[dict]:
         ),
         _check_runs,
         f"the PR Gate checks of {head}",
+    )
+
+
+def _statuses(value) -> list[dict]:
+    """Check a commit statuses read and return its statuses."""
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise ValueError("statuses is not a list of objects")
+    return value
+
+
+def _run(value) -> dict:
+    """Check a workflow run read."""
+    if not isinstance(value, dict):
+        raise ValueError("the run is not an object")
+    return value
+
+
+def read_statuses(repo: str, head: str) -> list[dict]:
+    """Return the head commit's commit statuses, newest first.
+
+    One page of 100 is enough: the publisher and Stale Base post a few per
+    run, and a pass older than the newest 100 statuses is left out, which
+    leaves the Gate, if any, or PENDING: an older base at worst, never a
+    newer one. A failed read or an invalid
+    shape raises GitReadError.
+    """
+    return _checked(
+        lambda: gh_json(f"repos/{repo}/commits/{head}/statuses?per_page=100"),
+        _statuses,
+        f"the commit statuses of {head}",
+    )
+
+
+def read_run(repo: str, run_id: int) -> dict:
+    """Return a workflow run. A failed read raises GitReadError."""
+    return _checked(
+        lambda: gh_json(f"repos/{repo}/actions/runs/{run_id}"),
+        _run,
+        f"workflow run {run_id}",
     )
 
 
@@ -1817,10 +1950,9 @@ def read_pull(repo: str, pr_number: int) -> tuple[str, dict]:
 def check(repo: str, pr_number: int, head: str, pull: dict) -> tuple[str, Verdict]:
     """Check the head against main, from the head's pull request data."""
     try:
-        checks = read_check_runs(repo, head)
+        run_id = qualifying_run(repo, pr_number, head, pull)
     except GitReadError:
         return head, Verdict(PENDING, reason=NO_CHECKS_READ)
-    run_id = passing_gate_run(checks, pr_number)
     if run_id is None:
         return head, Verdict(PENDING, reason=NO_GATE)
     base = gate_base(read_plan(repo, run_id))

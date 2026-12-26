@@ -49,7 +49,7 @@ jobs:
         with:
           go-version: "1.25"
           cache-dependency-path: '**/go.sum'
-      - name: Compare the PR's files with main commits made after PR Gate started
+      - name: Compare the PR's files with main commits made after the qualifying CI run started
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr }}
