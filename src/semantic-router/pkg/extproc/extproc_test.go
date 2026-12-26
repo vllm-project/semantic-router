@@ -2893,3 +2893,78 @@ func TestStreamingFallbackImmediateResponseEOFNotCountedAsTimeout(t *testing.T) 
 		})
 	}
 }
+
+func TestStreamingHeadersResetIdleWindowBeforeFirstChunk(t *testing.T) {
+	r := &OpenAIRouter{
+		Config: &config.RouterConfig{
+			BackendModels: config.BackendModels{
+				ModelConfig: map[string]config.ModelParams{
+					"slow-prefill-model": {
+						Reliability: config.ProviderReliability{
+							TotalTimeout: "15s",
+							IdleTimeout:  "2s",
+						},
+					},
+				},
+			},
+		},
+	}
+	ctx := &RequestContext{
+		RequestModel:        "slow-prefill-model",
+		RequestID:           "req-prefill-then-disconnect",
+		StartTime:           time.Now().Add(-3 * time.Second),
+		ProcessingStartTime: time.Now().Add(-3 * time.Second),
+	}
+	labels := map[string]string{"reason": "timeout", "model": "slow-prefill-model"}
+	before := getCounterValue("llm_request_errors_total", labels)
+
+	resp, err := r.handleResponseHeaders(&ext_proc.ProcessingRequest_ResponseHeaders{
+		ResponseHeaders: &ext_proc.HttpHeaders{
+			Headers: &core.HeaderMap{
+				Headers: []*core.HeaderValue{
+					{Key: ":status", RawValue: []byte("200")},
+					{Key: "content-type", RawValue: []byte("text/event-stream")},
+				},
+			},
+		},
+	}, ctx)
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	require.True(t, ctx.IsStreamingResponse)
+	require.False(t, ctx.LastStreamChunkTime.IsZero())
+
+	require.NoError(t, r.handleProcessReceiveError(ctx, io.EOF))
+	require.Equal(t, before, getCounterValue("llm_request_errors_total", labels))
+}
+
+func TestLoRAStreamIdleTimeoutInheritsBaseModelReliability(t *testing.T) {
+	r := &OpenAIRouter{
+		Config: &config.RouterConfig{
+			BackendModels: config.BackendModels{
+				ModelConfig: map[string]config.ModelParams{
+					"base-lora-model": {
+						Reliability: config.ProviderReliability{
+							TotalTimeout: "15s",
+							IdleTimeout:  "1s",
+						},
+					},
+				},
+			},
+		},
+	}
+	ctx := &RequestContext{
+		RequestModel:         "lora-expert",
+		VSRSelectedModel:     "lora-expert",
+		VSRSelectedCandidate: &config.ModelRef{Model: "base-lora-model", LoRAName: "lora-expert"},
+		UpstreamStatusCode:   http.StatusOK,
+		IsStreamingResponse:  true,
+		StartTime:            time.Now().Add(-2 * time.Second),
+		ProcessingStartTime:  time.Now().Add(-2 * time.Second),
+		LastStreamChunkTime:  time.Now().Add(-1500 * time.Millisecond),
+	}
+	labels := map[string]string{"reason": "timeout", "model": "lora-expert"}
+	before := getCounterValue("llm_request_errors_total", labels)
+
+	require.NoError(t, r.handleProcessReceiveError(ctx, io.EOF))
+	require.Equal(t, before+1, getCounterValue("llm_request_errors_total", labels))
+}

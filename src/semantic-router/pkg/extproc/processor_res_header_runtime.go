@@ -60,6 +60,9 @@ func evaluateResponseHeaderOutcome(
 		ctx.UpstreamBodyStreamed = outcome.bodyStreamed
 		ctx.IsStreamingResponse = outcome.isSuccessful &&
 			(isStreamingContentType(v.ResponseHeaders.Headers) || isResponseAPIStreamRequest(ctx))
+		if ctx.IsStreamingResponse {
+			ctx.LastStreamChunkTime = time.Now()
+		}
 	}
 	recordResponseHeaderErrorMetrics(ctx, outcome.statusCode)
 	return outcome

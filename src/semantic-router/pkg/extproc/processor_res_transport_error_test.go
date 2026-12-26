@@ -211,3 +211,36 @@ func TestUpstreamTransportErrorOpenRouterEnvelopeReachesEveryClientFormat(t *tes
 		})
 	}
 }
+
+func TestNon503ConnectionTimeoutBodyIsNotClassifiedAsConnectTimeout(t *testing.T) {
+	router := &OpenAIRouter{}
+	const model = "non-503-conn-timeout-model"
+	timeoutLabels := map[string]string{"reason": "timeout", "model": model}
+	err5xxLabels := map[string]string{"reason": "upstream_5xx", "model": model}
+	invalidLabels := map[string]string{"reason": "invalid_upstream_error", "model": model}
+
+	beforeTimeout := getCounterValue("llm_request_errors_total", timeoutLabels)
+	before5xx := getCounterValue("llm_request_errors_total", err5xxLabels)
+	beforeInvalid := getCounterValue("llm_request_errors_total", invalidLabels)
+
+	ctx := &RequestContext{
+		SourceFormat:       llmprotocol.OpenAIChatV1,
+		TargetFormat:       llmprotocol.OpenAIChatV1,
+		UpstreamStatusCode: 502,
+		RequestID:          "req-502-conn-timeout",
+		RequestModel:       model,
+	}
+	response := router.handleUpstreamTransportError([]byte("proxy connection timeout"), ctx)
+	if response == nil {
+		t.Fatal("expected non-nil response from handleUpstreamTransportError")
+	}
+	if got := getCounterValue("llm_request_errors_total", timeoutLabels); got != beforeTimeout {
+		t.Fatalf("502 connection timeout body must not increment timeout: before=%v after=%v", beforeTimeout, got)
+	}
+	if got := getCounterValue("llm_request_errors_total", err5xxLabels); got != before5xx+1 {
+		t.Fatalf("502 connection timeout body must increment upstream_5xx: before=%v after=%v", before5xx, got)
+	}
+	if got := getCounterValue("llm_request_errors_total", invalidLabels); got != beforeInvalid+1 {
+		t.Fatalf("502 undecodable connection timeout body must increment invalid_upstream_error: before=%v after=%v", beforeInvalid, got)
+	}
+}

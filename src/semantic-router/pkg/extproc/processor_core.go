@@ -278,6 +278,9 @@ func (r *OpenAIRouter) getEffectiveTimeouts(ctx *RequestContext) (totalTimeout, 
 		return "", ""
 	}
 	rel := r.getModelReliability(ctx.RequestModel)
+	if backend := ctx.backendModelForCandidate(ctx.RequestModel); backend != ctx.RequestModel && rel.TotalTimeout == "" && rel.IdleTimeout == "" {
+		rel = r.getModelReliability(backend)
+	}
 	totalTimeout = rel.TotalTimeout
 	idleTimeout = rel.IdleTimeout
 	if ctx.VSRSelectedDecision != nil && ctx.VSRSelectedDecision.Reliability != nil {

@@ -45,7 +45,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	if err != nil {
 		return r.answerInPlaceOfUpstream(ctx, http.StatusServiceUnavailable, "protocol runtime unavailable", "request_processing_failed")
 	}
-	isConnectTimeout := isConnectTimeoutError(body)
+	isConnectTimeout := ctx != nil && ctx.UpstreamStatusCode == http.StatusServiceUnavailable && isConnectTimeoutError(body)
 	if ctx != nil && !ctx.UpstreamErrorMetricRecorded {
 		if isConnectTimeout {
 			metrics.RecordRequestError(ctx.RequestModel, "timeout")
