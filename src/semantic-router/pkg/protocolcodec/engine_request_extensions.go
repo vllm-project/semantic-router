@@ -201,6 +201,7 @@ var declaredTopLevelMembers = sync.OnceValue(func() map[llmprotocol.WireFormat]m
 		llmprotocol.OpenAIResponsesV1:   responsesRequestWire{},
 		llmprotocol.AnthropicMessagesV1: anthropicRequestWire{},
 		llmprotocol.OpenAIImagesV1:      imagesRequestWire{},
+		llmprotocol.OpenAIEmbeddingsV1:  embeddingsRequestWire{},
 	}
 	declared := make(map[llmprotocol.WireFormat]map[string]bool, len(table))
 	for format, specimen := range table {

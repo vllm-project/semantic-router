@@ -913,6 +913,7 @@
             "images",
             "image_edits",
             "speech",
+            "embeddings",
             "systemone",
             "openai",
             "anthropic"

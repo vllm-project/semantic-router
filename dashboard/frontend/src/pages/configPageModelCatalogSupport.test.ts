@@ -75,6 +75,7 @@ describe('effective model API format', () => {
       'messages',
       'images',
       'speech',
+      'embeddings',
       'systemone',
     ])
   })

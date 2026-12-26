@@ -36,6 +36,7 @@ _API_FORMAT_TO_PROTOCOL = {
     "images": "openai/images@1",
     "image_edits": "openai/images@1",
     "speech": "openai/audio-speech@1",
+    "embeddings": "openai/embeddings@1",
     "systemone": "vllm-sr/systemone@1",
 }
 # image_edits shares images' protocol, so a protocol reads back as the first
@@ -519,8 +520,8 @@ def _protocol_for_api_format(api_format: str, path: str) -> str:
     if protocol is None:
         raise CatalogProviderProjectionError(
             f"{path}.api_format {api_format!r} is unsupported; use chat_completions, "
-            "responses, messages, images, image_edits, speech or systemone (openai and "
-            "anthropic are aliases of chat_completions and messages)"
+            "responses, messages, images, image_edits, speech, embeddings or systemone "
+            "(openai and anthropic are aliases of chat_completions and messages)"
         )
     return protocol
 

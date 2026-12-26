@@ -494,6 +494,8 @@ func apiFormatForProtocol(protocol string) (string, error) {
 		return APIFormatImageEdits, nil
 	case "openai/audio-speech@1":
 		return APIFormatSpeech, nil
+	case "openai/embeddings@1":
+		return APIFormatEmbeddings, nil
 	default:
 		return "", fmt.Errorf("protocol %q has no runtime codec", protocol)
 	}

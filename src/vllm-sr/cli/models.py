@@ -14,6 +14,7 @@ from .api_registry import (
     LISTENER_SCHEMAS,
     SCHEMAS,
     canonical_api,
+    canonical_listener_api,
     upstream_schema,
 )
 from .api_registry import SETTINGS as API_SETTINGS
@@ -370,7 +371,10 @@ class Listener(BaseModel):
         resolved: dict[str, ListenerAPI] = {}
         named: dict[str, str] = {}
         for key in sorted(apis):
-            name = canonical_api(key)
+            try:
+                name = canonical_listener_api(key)
+            except ValueError as error:
+                raise ValueError(f"apis.{key}: {error}") from None
             if name in named:
                 first, second = named[name], key
                 if first == name:
@@ -3047,8 +3051,9 @@ class Model(ModelFacts):
     api_format: Optional[str] = Field(
         default=None,
         description="The API the model's backends serve: chat_completions "
-        "(the default), responses, messages, images, image_edits, speech or "
-        "systemone; openai and anthropic are aliases of chat_completions and messages.",
+        "(the default), responses, messages, images, image_edits, speech, "
+        "embeddings or systemone; openai and anthropic are aliases of "
+        "chat_completions and messages.",
     )
     schema_: Optional[str] = Field(
         default=None,

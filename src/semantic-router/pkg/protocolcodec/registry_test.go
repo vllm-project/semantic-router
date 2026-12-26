@@ -38,6 +38,17 @@ func TestRegistryCapabilitiesForResolvesBuiltinFormats(t *testing.T) {
 	if chat.Supports(llmprotocol.CapabilitySpeechGeneration) {
 		t.Fatalf("chat wire must not advertise speech_generation capability")
 	}
+
+	embeddings, ok := registry.CapabilitiesFor(llmprotocol.OpenAIEmbeddingsV1)
+	if !ok {
+		t.Fatalf("embeddings format did not resolve")
+	}
+	if !embeddings.Supports(llmprotocol.CapabilityEmbeddings) || embeddings.Supports(llmprotocol.CapabilityText) {
+		t.Fatalf("embeddings wire must advertise embeddings and not text, got %v", embeddings.Names())
+	}
+	if chat.Supports(llmprotocol.CapabilityEmbeddings) {
+		t.Fatalf("chat wire must not advertise embeddings capability")
+	}
 }
 
 func TestRegistryCapabilitiesForUnknownFormat(t *testing.T) {

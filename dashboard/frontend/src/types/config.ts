@@ -166,8 +166,11 @@ export type APIName =
   | 'messages'
   | 'images'
   | 'speech'
+  | 'embeddings'
   | 'systemone'
 export type APIAlias = 'openai' | 'anthropic'
+// The APIs a listener may name: embeddings is upstream-only.
+export type ListenerAPIName = Exclude<APIName, 'embeddings'>
 
 // One API a listener serves: its schema (systemone only), the models it
 // accepts and its settings.
@@ -240,7 +243,7 @@ export interface Listener {
   api_key_files?: string[]
   // The APIs the listener serves, by API name (or alias); omitted, the four
   // LLM APIs and not systemone.
-  apis?: Partial<Record<APIName | APIAlias, ListenerAPI>>
+  apis?: Partial<Record<ListenerAPIName | APIAlias, ListenerAPI>>
   tls?: ListenerTLS
   identity?: ListenerIdentity
 }

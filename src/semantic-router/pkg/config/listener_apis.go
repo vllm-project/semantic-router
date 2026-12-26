@@ -413,6 +413,17 @@ func normalizeListenerAPIs(listeners []Listener) error {
 	return nil
 }
 
+// listenerAPINames are the APIs a listener may name, in registry order.
+func listenerAPINames() []string {
+	var names []string
+	for _, api := range apiregistry.All() {
+		if !api.UpstreamOnly {
+			names = append(names, string(api.Name))
+		}
+	}
+	return names
+}
+
 func listenerPath(listener Listener, rest string) string {
 	label := listener.Name
 	if label == "" {
@@ -437,9 +448,14 @@ func validateListenerAPIs(cfg *RouterConfig, listener Listener) error {
 	for _, name := range names {
 		entry := listener.APIs[name]
 		path := listenerPath(listener, "apis."+name)
-		api, err := apiregistry.Resolve(name)
-		if err != nil {
-			return CheckError(path, CodeInvalidValue, err.Error())
+		api, ok := apiregistry.Lookup(name)
+		if !ok {
+			return CheckError(path, CodeInvalidValue, fmt.Sprintf("api %q is not supported; the apis are %s",
+				name, strings.Join(listenerAPINames(), ", ")))
+		}
+		if api.UpstreamOnly {
+			return CheckError(path, CodeInvalidValue,
+				fmt.Sprintf("the %s API is upstream-only: name it in providers.models[].api_format, not in listeners[].apis", api.Name))
 		}
 		if _, err := api.ListenerSchema(entry.Schema); err != nil {
 			return CheckError(path+".schema", CodeInvalidValue, err.Error())
