@@ -35,8 +35,9 @@ vllm-sr serve vllm-sr/d3-edge -e --platform rocm
 
 <!-- END GENERATED MODEL TABLE -->
 
-- **d3-edge 到 d3** 是普通规格。它们的答案与包自带的运行时逐位一致（[一致性记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-parity.md)）。
+- **d3-edge 到 d3**（d3.1-nano 除外）是普通规格。它们的答案与包自带的运行时逐位一致（[一致性记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-parity.md)）。
 - **d3-turbo 和 d3-ultra** 是 27B 的只读一次状态（state-once）模型，见下文。
+- **d3.1-nano** 是与 d3-nano 同规格的较新版本，也是 2B 的只读一次状态模型，见下文。
 - d3-edge 是剪枝后的 d3-lite。d3-lite、d3-mini、d3-flash 和 d3-turbo 也是更大的 [Vela 3.0](../vela-3/overview.md) 规格的基座。
 
 :::warning 不支持 span
@@ -56,6 +57,8 @@ d3 不回答 span 问题。当某个 d3 规格作为决策模型时，把 `pii` 
 - 纯文本请求会把其问题列表放在状态之前读取，因此每个问题都能看到还问了什么；带图像或视频的请求按 d3-turbo 的方式读取。
 - 只有一个问题的请求按包为它设置的温度作答。
 - 在一块 AMD Instinct MI325X 上，每个问题默认最多读取 131,072 个 token。
+
+`vllm-sr/d3.1-nano` 以同样的方式只读取一次请求的输入，规模为 2B。它回答 `choice`、`noul` 和 `score` 问题。
 
 ## 量化包 {#quantized-packages}
 
