@@ -268,12 +268,23 @@ local Router reproductions.
 
 ## Muse Wonder and Muse Ember
 
-Bind `meta/muse-wonder-1.0` or `meta/muse-ember-1.0` to the `meta` Provider.
-Wonder is in preview. Both API model IDs use Meta's Standard service mode.
-The catalog includes five independent evaluations for each model, measured
-at `max` for Wonder and `xhigh` for Ember. [Meta models](https://dev.meta.ai/docs/models)
+Bind `meta/muse-wonder-1.0`, `meta/muse-ember-1.1`, or
+`meta/muse-ember-1.0` to the `meta` Provider. Wonder is in preview. All three
+API model IDs use Meta's Standard service mode. Meta recommends Ember 1.1 for
+new work; the Ember 1.0 card remains available for existing workloads.
+[Meta Muse Ember](https://dev.meta.ai/docs/muse-ember)
 
-Both models use reasoning on every request and default to `max`. Set
+The catalog includes five independent evaluations for each model, measured at
+`max` for Wonder and Ember 1.1 and at `xhigh` for Ember 1.0. The Ember 1.1
+records are GDP.pdf v1.0, Terminal-Bench 4.1, AA-Briefcase v1.1,
+AA-Omniscience v1.1, and HLE-Diamond from
+[Artificial Analysis](https://artificialanalysis.ai/models/muse-ember-1-1).
+The GDP.pdf v1.0 score is an independent Artificial Analysis result
+[republished by Meta](https://research.meta.ai/blog/muse-ember-1-1).
+Artificial Analysis now displays [GDP.pdf v1.1](https://artificialanalysis.ai/evaluations/gdp-pdf),
+which uses a different run and grading method; the scores are not directly comparable.
+
+All three models use reasoning on every request and default to `max`. Set
 `use_reasoning: true` on the decision's model reference. Use `reasoning_effort` to choose `minimal`, `low`,
 `medium`, `high`, `xhigh`, or `max`. The Router sends it as `reasoning_effort`
 on Chat Completions and as `reasoning.effort` on Responses.

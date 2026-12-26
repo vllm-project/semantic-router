@@ -24,6 +24,7 @@ const helperJavaScript = ts.transpileModule(helperSource, {
 const {
   modelHubEvaluationConditionLabel,
   modelHubEvaluationDateLabel,
+  modelHubEvaluationSourceLabel,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(helperJavaScript).toString('base64')}`,
 )
@@ -85,6 +86,16 @@ test('model hub distinguishes configurable effort from published run conditions'
   )
 })
 
+test('model hub identifies a vendor republication of an independent result', () => {
+  assert.equal(modelHubEvaluationSourceLabel({}), 'Source')
+  assert.equal(
+    modelHubEvaluationSourceLabel({
+      subject: { source_kind: 'official_vendor_republication' },
+    }),
+    'Vendor report of independent result',
+  )
+})
+
 test('website detail evidence uses the shared condition label', () => {
   const detail = readFileSync(
     resolve(repositoryRoot, 'website/src/components/model-hub/ModelHubDetail.tsx'),
@@ -96,6 +107,7 @@ test('website detail evidence uses the shared condition label', () => {
   )
 
   assert.equal(detail.match(/modelHubEvaluationConditionLabel\(/g)?.length, 1)
+  assert.match(detail, /modelHubEvaluationSourceLabel\(evaluation\)/)
   assert.doesNotMatch(detail, /readable\([^)]*reasoning_effort[^)]*\)/)
   assert.match(primitives, /if \(!value\) return 'Not published'/)
   assert.doesNotMatch(primitives, /Release date unavailable/)

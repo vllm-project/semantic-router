@@ -31,7 +31,7 @@ recipes:
 }
 
 func TestMetaMuseCatalogRequest(t *testing.T) {
-	for _, model := range []string{"muse-wonder-1.0", "muse-ember-1.0"} {
+	for _, model := range []string{"muse-wonder-1.0", "muse-ember-1.1", "muse-ember-1.0"} {
 		for _, format := range []string{config.APIFormatChatCompletions, config.APIFormatResponses} {
 			for _, level := range []string{"default", "minimal", "low", "medium", "high", "xhigh", "max"} {
 				t.Run(model+"/"+format+"/"+level, func(t *testing.T) {
@@ -83,7 +83,7 @@ func checkMuseCatalogRequest(t *testing.T, model, format, level string) {
 }
 
 func TestMetaMuseCatalogRejectsUnsupportedReasoning(t *testing.T) {
-	for _, model := range []string{"muse-wonder-1.0", "muse-ember-1.0"} {
+	for _, model := range []string{"muse-wonder-1.0", "muse-ember-1.1", "muse-ember-1.0"} {
 		for _, test := range []struct{ control, wantErr string }{
 			{"use_reasoning: false", "always-on reasoning family"},
 			{"use_reasoning: true, reasoning_effort: none", `reasoning_effort "none" is not supported`},
