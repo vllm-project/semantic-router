@@ -39,20 +39,28 @@ func (s *Store) CreateSession(ctx context.Context, sessionID, userID string, iss
 		return nil
 	}
 
-	_, err := s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO auth_sessions(id, user_id, issued_at, expires_at)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			user_id = excluded.user_id,
-			issued_at = excluded.issued_at,
-			expires_at = excluded.expires_at,
-			revoked_at = NULL`,
+		SELECT ?, id, ?, ?
+		FROM users
+		WHERE id = ? AND status = ?`,
 		sessionID,
-		userID,
 		issuedAt,
 		expiresAt,
+		userID,
+		defaultUserStatusActive,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrUserNotActive
+	}
+	return nil
 }
 
 func (s *Store) SessionActive(ctx context.Context, sessionID, userID string, atUnix int64) (bool, error) {
@@ -93,6 +101,16 @@ func (s *Store) RevokeSession(ctx context.Context, sessionID string) error {
 		`UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`,
 		nowUnix(),
 		sessionID,
+	)
+	return err
+}
+
+func revokeUserSessionsTx(ctx context.Context, tx *sql.Tx, userID string, revokedAt int64) error {
+	_, err := tx.ExecContext(
+		ctx,
+		`UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+		revokedAt,
+		userID,
 	)
 	return err
 }
