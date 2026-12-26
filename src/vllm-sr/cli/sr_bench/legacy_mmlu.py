@@ -33,7 +33,7 @@ ANSWER_PATTERNS: tuple[str, ...] = (
 )
 
 # The native runner sends exactly these option lists to its Yes/No extractor.
-# https://github.com/vllm-project/semantic-router/blob/8485be9dadbaba727ad0ee897dad150f103a8e6b/bench/reasoning/router_reason_bench_multi_dataset.py#L352-L360
+# https://github.com/vllm-project/semantic-router/blob/fc21655e22cf90da96a4f0b9334580f7e2452036/bench/reasoning/router_reason_bench_multi_dataset.py#L352-L360
 BINARY_OPTIONS: tuple[tuple[str, str], ...] = (("Yes", "No"), ("No", "Yes"))
 BINARY_CHOICE_COUNT: int = 2
 BINARY_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
