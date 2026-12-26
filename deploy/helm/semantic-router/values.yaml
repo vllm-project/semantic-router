@@ -797,7 +797,7 @@ dependencies:
     prometheus:
       enabled: false
     grafana:
-      # -- Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`.
+      # -- Deploy the bundled Grafana, provisioned with the Router dashboard (uid `vllm-semantic-router`) that the Dashboard's Open Grafana link opens. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`.
       enabled: false
 semantic-cache-redis:
   architecture: standalone
@@ -827,4 +827,6 @@ grafana:
       allowed_origins: ""
   sidecar:
     datasources:
+      enabled: true
+    dashboards:
       enabled: true
