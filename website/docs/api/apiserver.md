@@ -768,6 +768,12 @@ Manage Router-owned memories, files, vector stores, cache partitions, and contex
 | `DELETE` | `/api/v1/storage/files/{id}` | Delete an uploaded file |
 | `GET` | `/api/v1/storage/files/{id}/content` | Download uploaded-file content |
 
+For vector store searches, set `filters.file_id` to a single file ID or a
+list such as `["file_a", "file_b"]`. Vector and hybrid searches restrict
+the candidates to those files before selecting the top results. Omit the
+filter to search all files. An empty list, blank ID or non-string entry
+returns HTTP 400.
+
 ### plugins
 
 Discover recipe-scoped plugin bindings, dependencies, and typed behavior previews.

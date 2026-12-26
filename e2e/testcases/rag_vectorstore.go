@@ -13,6 +13,7 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/vllm-project/semantic-router/e2e/pkg/fixtures"
 	pkgtestcases "github.com/vllm-project/semantic-router/e2e/pkg/testcases"
 )
 
@@ -74,6 +75,22 @@ func RAGVectorStoreTestCase(ctx context.Context, client *kubernetes.Clientset, o
 	err = searchAndVerify(ctx, httpClient, baseURL, vectorStoreID, opts)
 	if err != nil {
 		return fmt.Errorf("step 5 (search) failed: %w", err)
+	}
+
+	// The same query must not find the uploaded file outside the requested list.
+	url := fmt.Sprintf("%s/api/v1/storage/vector-stores/%s/search", baseURL, vectorStoreID)
+	filtered, err := fixtures.DoPOSTRequest(ctx, httpClient, url, map[string]any{
+		"query":   "What is the PTO policy?",
+		"filters": map[string]any{"file_id": []string{"file_missing"}},
+	})
+	if err != nil {
+		return fmt.Errorf("search by file ID: %w", err)
+	}
+	var hits struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if filtered.StatusCode != http.StatusOK || filtered.DecodeJSON(&hits) != nil || len(hits.Data) != 0 {
+		return fmt.Errorf("expected no results for an unrelated file ID, got %d: %s", filtered.StatusCode, filtered.Body)
 	}
 
 	// Cleanup: delete vector store

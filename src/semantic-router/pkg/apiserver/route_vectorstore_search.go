@@ -104,6 +104,9 @@ func (s *ClassificationAPIServer) parseVectorStoreSearchParams(r *http.Request) 
 		return vectorStoreSearchParams{}, fmt.Errorf("query is required")
 	}
 
+	if err := normalizeFileIDFilter(req.Filters); err != nil {
+		return vectorStoreSearchParams{}, err
+	}
 	req.Filters = ensureVectorStoreSearchFilters(req.Filters, req.Query)
 	return vectorStoreSearchParams{
 		storeID:   storeID,
@@ -111,6 +114,32 @@ func (s *ClassificationAPIServer) parseVectorStoreSearchParams(r *http.Request) 
 		topK:      normalizeVectorStoreSearchLimit(req.MaxNumResults),
 		threshold: vectorStoreSearchThreshold(req.RankingOptions),
 	}, nil
+}
+
+// JSON arrays in the filter map decode to []any. The backends expect
+// []string and treat an empty list as unrestricted.
+func normalizeFileIDFilter(filters map[string]any) error {
+	value, present := filters["file_id"]
+	if !present {
+		return nil
+	}
+	if id, ok := value.(string); ok && strings.TrimSpace(id) != "" {
+		return nil
+	}
+	values, ok := value.([]any)
+	if !ok || len(values) == 0 {
+		return fmt.Errorf("filters.file_id must be a non-empty string or a non-empty list of strings")
+	}
+	ids := make([]string, len(values))
+	for i, raw := range values {
+		id, ok := raw.(string)
+		if !ok || strings.TrimSpace(id) == "" {
+			return fmt.Errorf("filters.file_id[%d] must be a non-empty string", i)
+		}
+		ids[i] = id
+	}
+	filters["file_id"] = ids
+	return nil
 }
 
 func normalizeVectorStoreSearchLimit(limit int) int {
