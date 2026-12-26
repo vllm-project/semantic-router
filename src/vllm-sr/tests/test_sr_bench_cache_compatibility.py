@@ -420,8 +420,14 @@ def test_unknown_evidence_cannot_pass_release_readers_via_native_defaults(
             assert export["router"]["prompt_tokens"] == 300
             assert export["router"]["completion_tokens"] is None
         if problem == "model_missing":
+            assert export["validation_failures"] == [
+                "router: response model observation is incomplete"
+            ]
             assert all(
-                row["response_model"] is None for row in export["router"]["turns"]
+                row["selected_model"] == "reported-model"
+                and row["response_model"] is None
+                and row["cached_tokens"] == 40
+                for row in export["router"]["turns"]
             )
         if problem == "selection_header_missing":
             assert (

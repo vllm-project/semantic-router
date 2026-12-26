@@ -143,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
             if provider.config_hash is not None:
                 trace.append(f"config_hash={json.dumps(provider.config_hash)}")
             self.send_header(keyword=TRACE_HEADER, value=", ".join(trace))
-        if not provider.omit_model and not provider.omit_selection_header:
+        if not provider.omit_selection_header:
             self.send_header("x-vsr-selected-model", "reported-model")
         if fault == "acknowledged_delay":
             self.send_header("x-mock-fault-injected", "true")
@@ -845,6 +845,7 @@ def test_unobserved_model_is_not_the_requested_model(
     tmp_path: Path, provider: Provider, service: Server
 ) -> None:
     provider.omit_model = True
+    provider.omit_selection_header = True
     result = run_cli(
         service=service, value=document(root=tmp_path, provider=provider, repeats=1)
     )

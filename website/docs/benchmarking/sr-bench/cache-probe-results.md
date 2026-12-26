@@ -105,8 +105,9 @@ a total. Conflicting prompt buckets cannot supply a cache ratio.
 Every planned repeat stays present, including an unstarted baseline. Unknown
 HTTP status, usage, latency and model names remain null rather than adopting the
 native runner's zero or empty-string defaults. `response_model` requires an actual
-provider model field and retains it even if the stream ends early. A requested
-model or selected-model header does not fill it.
+provider model field and retains it even if the stream ends early. If a completed
+turn lacks that field, the projection is incomplete even when the Router sent its
+selection header. Neither the requested model nor the header fills `response_model`.
 For a MoM target, `selected_model` requires the recorded `x-vsr-selected-model`
 response header, including when a routed request returns an HTTP error. A model
 in the SSE body identifies the backend response, not the Router's selection.
