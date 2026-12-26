@@ -11,6 +11,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	modelselection "github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/decisionmedia"
 )
 
 // ClassifyIntentForEval performs intent classification specifically for evaluation scenarios.
@@ -43,7 +44,7 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 	}
 
 	wantTrace := req.Options != nil && req.Options.Trace
-	input.requestFacts.Context = ctx
+	input.requestFacts.Context = classifier.RequestDecisionContext(ctx, decisionmedia.FromRequest(input.semanticRequest))
 	signalFacts := input.requestFacts
 	if input.semanticRequest != nil && len(classifier.Config.ContextRules) > 0 {
 		// Live context signals count input on the decoded request. Keep the

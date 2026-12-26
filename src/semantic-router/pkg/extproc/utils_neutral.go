@@ -11,6 +11,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/decisionmedia"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/imageurl"
 )
 
@@ -80,6 +81,7 @@ func extractSemanticRequestSignals(request *llmprotocol.Request) *requestSignalS
 func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *routinginput.Selector) *requestSignalSnapshot {
 	result := &requestSignalSnapshot{
 		Model: request.Model, Stream: request.Stream,
+		DecisionMedia:  decisionmedia.FromRequest(request),
 		JailbreakInput: extractJailbreakInput(request),
 		sourceFormat:   request.Trusted.SourceFormat,
 		toolCalls:      map[string]*llmprotocol.ToolCall{},
@@ -168,6 +170,7 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		}
 		result.TurnOutcomes.User(text, message.WithToolResults)
 		recordUserInputModalities(result, message.Content, text)
+
 		if text != "" {
 			if result.UserContent != "" {
 				result.PriorUserMessages = append(result.PriorUserMessages, result.UserContent)
