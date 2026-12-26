@@ -240,13 +240,13 @@ func (c *call) run(ctx context.Context) (*Response, *Error) {
 				wait = waits.wait()
 			}
 		}
-		metrics.RecordUpstreamRetry(c.cluster.spec.Name, outcomeLabel(resp, failure))
 		c.discard(resp)
 		c.retrySlot = release
 		if err := c.sleep(ctx, wait); err != nil {
 			c.endRetry()
 			return nil, err
 		}
+		metrics.RecordUpstreamRetry(c.cluster.spec.Name, outcomeLabel(resp, failure))
 	}
 }
 
