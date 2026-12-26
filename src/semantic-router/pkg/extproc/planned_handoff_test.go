@@ -21,11 +21,19 @@ func handoffConfig(handoff string) string {
 
 const testHandoff = "{to: fast, after_tool_turns: 3, return_after_failures: 2}"
 
-// step is one tool turn of a loop: a call and its result.
+// step is one tool turn of a loop: a call and its result, or twice the same at
+// once.
 type step struct {
 	tool, command, output string
-	failed                bool
+	failed, twice         bool
 }
+
+// The scratch tests and scripts a model asks the code with before it changes it.
+const (
+	scratchTest   = "mkdir -p tests/tmp && cat > tests/tmp/probe.test.ts <<'E'\nx\nE\nnpx vitest run tests/tmp"
+	scratchScript = "cat > a.mjs <<'E'\nx\nE\nnode a.mjs"
+	editScript    = "python3 - <<'E'\np = 'src/a.ts'\nopen(p, 'w').write(s)\nE"
+)
 
 func bash(command string) step { return step{tool: "Bash", command: command, output: "ok"} }
 func edit() step               { return step{tool: "Edit", output: "edited"} }
@@ -36,11 +44,13 @@ func loop(messages []map[string]any, instruction string, steps ...step) []map[st
 	messages = append(slices.Clone(messages), agentUserText(instruction))
 	for _, s := range steps {
 		id := fmt.Sprintf("t%d", len(messages))
-		messages = append(messages, map[string]any{"role": "assistant", "content": []map[string]any{
-			{"type": "tool_use", "id": id, "name": s.tool, "input": map[string]any{"command": s.command}},
-		}}, map[string]any{"role": "user", "content": []map[string]any{
-			{"type": "tool_result", "tool_use_id": id, "content": s.output, "is_error": s.failed},
-		}})
+		calls := []map[string]any{{"type": "tool_use", "id": id, "name": s.tool, "input": map[string]any{"command": s.command}}}
+		results := []map[string]any{{"type": "tool_result", "tool_use_id": id, "content": s.output, "is_error": s.failed}}
+		if s.twice {
+			calls = append(calls, map[string]any{"type": "tool_use", "id": id + "b", "name": s.tool, "input": map[string]any{"command": s.command}})
+			results = append(results, map[string]any{"type": "tool_result", "tool_use_id": id + "b", "content": s.output})
+		}
+		messages = append(messages, map[string]any{"role": "assistant", "content": calls}, map[string]any{"role": "user", "content": results})
 	}
 	return messages
 }
@@ -69,12 +79,13 @@ func handoffRouter(t *testing.T, handoff string, roles ...string) (*OpenAIRouter
 	return agentSessionRouter(t, handoffConfig(handoff), roles...)
 }
 
-// The loop goes to the handoff's model once something was made and ran, no
-// sooner than its tool turns say, and stays there without another decision
-// call; the next instruction starts from the model the first was decided on.
+// The loop goes to the handoff's model once the work was edited in two tool
+// turns and something ran after that, no sooner than its tool turns say, and
+// stays there without another decision call; the next instruction starts from
+// the model the first was decided on.
 func TestAToolLoopIsHandedOverOnceTheWorkIsUnderWay(t *testing.T) {
 	router, decider := handoffRouter(t, testHandoff, "plan", "keep")
-	steps := []step{bash("ls"), edit(), bash("go test ./..."), bash("cat a.go"), bash("go vet ./...")}
+	steps := []step{edit(), edit(), bash("go test ./..."), bash("cat a.go"), bash("go vet ./...")}
 	got, turns := run(t, router, "s1", nil, "Plan and make the cache migration.", steps...)
 	if want := "strong strong strong fast(handoff) fast fast"; got != want {
 		t.Fatalf("the loop ran on %q, want %q", got, want)
@@ -95,8 +106,8 @@ func TestAToolLoopIsHandedOverOnceTheWorkIsUnderWay(t *testing.T) {
 	}
 }
 
-// What keeps a loop where it is: too few turns, nothing made, nothing run
-// since, a failure now, a failing test, or no handoff at all.
+// What keeps a loop where it is: too few turns, a change that has not begun,
+// nothing run since, a failure now, a failing test, or no handoff at all.
 func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 	failedTests := step{tool: "Bash", command: "pytest", output: "==== 2 failed, 10 passed in 0.12s ===="}
 	passedTests := step{tool: "Bash", command: "pytest", output: "==== 12 passed in 0.12s ===="}
@@ -105,14 +116,21 @@ func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 		steps   []step
 		want    string
 	}{
-		"too few turns":              {testHandoff, []step{edit(), bash("go test ./...")}, "strong strong strong"},
-		"nothing made":               {testHandoff, []step{bash("ls"), bash("cat a.go"), bash("go test ./..."), bash("rg x")}, "strong strong strong strong strong"},
-		"nothing run since":          {testHandoff, []step{bash("go test ./..."), edit(), edit(), bash("cat a.go")}, "strong strong strong strong strong"},
-		"a failure now":              {testHandoff, []step{edit(), bash("go build ./..."), failing(bash("go vet ./...")), bash("go vet ./...")}, "strong strong strong strong fast(handoff)"},
+		"too few turns":              {testHandoff, []step{edit(), bash("sed -i s/a/b/ a.go && go test ./...")}, "strong strong strong"},
+		"nothing edited":             {testHandoff, []step{bash("ls"), bash("cat a.go"), bash("go test ./..."), bash("rg x")}, "strong strong strong strong strong"},
+		"a branch, then the change":  {testHandoff, []step{bash("cat a.go && git checkout -b feat/x"), bash("go test ./..."), edit(), edit(), bash("go test ./...")}, "strong strong strong strong strong fast(handoff)"},
+		"one edit":                   {testHandoff, []step{edit(), bash("go test ./..."), bash("go test ./..."), bash("cat a.go")}, "strong strong strong strong strong"},
+		"two edits at once":          {testHandoff, []step{{tool: "Edit", output: "edited", twice: true}, bash("go test ./..."), bash("go test ./..."), bash("cat a.go")}, "strong strong strong strong strong"},
+		"run before the second edit": {testHandoff, []step{edit(), bash("go test ./... && sed -i s/a/b/ a.go"), bash("cat a.go"), bash("cat b.go")}, "strong strong strong strong strong"},
+		"scratch tests":              {testHandoff, []step{bash(scratchTest), bash(scratchTest), bash(scratchTest), bash("npm test")}, "strong strong strong strong strong"},
+		"scratch scripts":            {testHandoff, []step{bash(scratchScript), bash(scratchScript), bash(scratchScript), bash("npm test")}, "strong strong strong strong strong"},
+		"nothing run since":          {testHandoff, []step{edit(), bash("go test ./..."), edit(), bash("cat a.go")}, "strong strong strong strong strong"},
+		"an edit is no check":        {testHandoff, []step{bash(editScript), bash(editScript), bash(editScript), bash("npm test")}, "strong strong strong strong fast(handoff)"},
+		"a failure now":              {testHandoff, []step{edit(), edit(), failing(bash("go vet ./...")), bash("go vet ./...")}, "strong strong strong strong fast(handoff)"},
 		"failing tests":              {testHandoff, []step{edit(), failedTests, edit(), passedTests}, "strong strong strong strong fast(handoff)"},
-		"made and run in one":        {testHandoff, []step{bash("ls"), bash("ls -la"), bash("cat > a.py <<'E'\nprint(1)\nE\npython a.py")}, "strong strong strong fast(handoff)"},
-		"no handoff on the decision": {"null", []step{edit(), bash("make"), bash("make"), bash("make")}, "strong strong strong strong strong"},
-		"ten turns without a number": {"{to: fast}", append([]step{edit()}, slices.Repeat([]step{bash("make")}, 9)...), strings.Repeat("strong ", 10) + "fast(handoff)"},
+		"edited and run in one":      {testHandoff, []step{edit(), bash("ls"), bash("sed -i s/a/b/ a.go && go test ./...")}, "strong strong strong fast(handoff)"},
+		"no handoff on the decision": {"null", []step{edit(), edit(), bash("make"), bash("make")}, "strong strong strong strong strong"},
+		"ten turns without a number": {"{to: fast}", append([]step{edit(), edit()}, slices.Repeat([]step{bash("make")}, 8)...), strings.Repeat("strong ", 10) + "fast(handoff)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			router, _ := handoffRouter(t, tt.handoff, "plan")
@@ -127,7 +145,7 @@ func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 // goes back and forth.
 func TestAStuckHandoffComesBackForGood(t *testing.T) {
 	router, _ := handoffRouter(t, testHandoff, "plan", "keep")
-	steps := []step{edit(), bash("make"), bash("make"), failing(bash("make")), failing(bash("make")), bash("make"), bash("make")}
+	steps := []step{edit(), edit(), bash("make"), failing(bash("make")), failing(bash("make")), bash("make"), bash("make")}
 	got, turns := run(t, router, "s1", nil, "Plan it.", steps...)
 	if want := "strong strong strong fast(handoff) fast strong(return) strong strong"; got != want {
 		t.Fatalf("the loop ran on %q, want %q", got, want)
@@ -149,16 +167,16 @@ func TestAStuckHandoffComesBackForGood(t *testing.T) {
 // starts a loop nor ends one.
 func TestEachInstructionIsHandedOverOnItsOwn(t *testing.T) {
 	router, _ := handoffRouter(t, testHandoff, "plan", "plan")
-	first := []step{edit(), bash("make"), bash("make")}
+	first := []step{edit(), edit(), bash("make")}
 	if got, _ := run(t, router, "s1", nil, "Plan it.", first...); got != "strong strong strong fast(handoff)" {
 		t.Fatalf("the first loop ran on %q", got)
 	}
 	before := append(loop(nil, "Plan it.", first...), agentAssistantText("Done."))
-	if got, _ := run(t, router, "s1", before, "Now plan the next one.", edit(), bash("make"), bash("make")); got != "strong strong strong fast(handoff)" {
+	if got, _ := run(t, router, "s1", before, "Now plan the next one.", edit(), edit(), bash("make")); got != "strong strong strong fast(handoff)" {
 		t.Errorf("the second loop ran on %q", got)
 	}
 	router, _ = handoffRouter(t, testHandoff, "plan")
-	messages := loop(nil, "Plan it.", edit(), bash("make"))
+	messages := loop(nil, "Plan it.", edit(), bash("sed -i s/a/b/ a.go && make"))
 	for n := 1; n <= len(messages); n += 2 {
 		routeAgentTurn(t, router, "s2", messages[:n])
 	}
@@ -176,7 +194,7 @@ func TestEachInstructionIsHandedOverOnItsOwn(t *testing.T) {
 // failover before it leaves the loop where the failover put it.
 func TestAHandoffIsNotedOnceItsRequestLeaves(t *testing.T) {
 	router, _ := handoffRouter(t, testHandoff, "plan")
-	steps := []step{edit(), bash("make"), bash("make")}
+	steps := []step{edit(), edit(), bash("make")}
 	_, turns := run(t, router, "s1", nil, "Plan it.", steps[:2]...)
 	owner := turns[2].ctx.committedSessionDecision
 	if owner == nil {
