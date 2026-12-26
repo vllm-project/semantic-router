@@ -482,9 +482,7 @@ class TriageTests(unittest.TestCase):
     ) -> tuple[str, dict[str, str], mock.Mock, dict[str, mock.Mock]]:
         gh_pages = mock.Mock(return_value=list(existing))
         mocks = {
-            "read_pull": mock.Mock(
-                return_value=("h" * 40, {"base": {"ref": "main"}})
-            ),
+            "read_pull": mock.Mock(return_value=("h" * 40, {"base": {"ref": "main"}})),
             "check": mock.Mock(
                 return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))
             ),
@@ -538,7 +536,7 @@ class TriageTests(unittest.TestCase):
         return out.getvalue(), outputs, gh_pages, mocks
 
     def _assert_no_report_side_effects(self, mocks: dict[str, mock.Mock]) -> None:
-        for name, m in mocks.items():
+        for m in mocks.values():
             m.assert_not_called()
 
     def test_genuine_enabled_dequeue_needs_report_without_running_stale_base(
@@ -608,9 +606,7 @@ class TriageTests(unittest.TestCase):
         self._assert_no_report_side_effects(mocks)
 
         spoof = {"user": {"id": 5, "login": "github-actions[bot]"}, "body": marker}
-        _, outputs_spoof, _, _ = self.run_triage(
-            event(), "--post", existing=[spoof]
-        )
+        _, outputs_spoof, _, _ = self.run_triage(event(), "--post", existing=[spoof])
         self.assertEqual(outputs_spoof, {"needs_report": "true"})
 
     def test_forged_events_never_trigger_api_or_stale_base(self) -> None:
@@ -786,7 +782,9 @@ class WorkflowTests(unittest.TestCase):
         # Locate steps by role and verify ordering and gating.
         triage_idx = next(i for i, s in enumerate(steps) if s.get("id") == "triage")
         go_idx = next(
-            i for i, s in enumerate(steps) if (s.get("uses") or "").startswith("actions/setup-go@")
+            i
+            for i, s in enumerate(steps)
+            if (s.get("uses") or "").startswith("actions/setup-go@")
         )
         self.assertLess(triage_idx, go_idx)
 
@@ -795,7 +793,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(initial_checkout["uses"].startswith("actions/checkout@"))
         self.assertEqual(initial_checkout["with"]["ref"], "${{ github.sha }}")
         self.assertFalse(initial_checkout["with"]["persist-credentials"])
-        self.assertIn("tools/ci/dequeue_report.py", initial_checkout["with"]["sparse-checkout"])
+        self.assertIn(
+            "tools/ci/dequeue_report.py", initial_checkout["with"]["sparse-checkout"]
+        )
 
         # Full checkout, Go setup, and report step are all gated on triage output.
         gate = "steps.triage.outputs.needs_report == 'true'"
