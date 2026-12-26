@@ -114,7 +114,8 @@ service:
     enabled: true
     # -- Metrics port number
     port: 9190
-    # -- Metrics target port
+    # -- Metrics target port. The chart passes it to the Router as
+    # `-metrics-port`, so the Router serves metrics where the Service sends scrapes.
     targetPort: 9190
     # -- Metrics protocol
     protocol: TCP

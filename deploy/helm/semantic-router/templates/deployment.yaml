@@ -59,28 +59,22 @@
 {{- end }}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
 {{- if not $standalone -}}
-{{- $grpcTargetPort := toString .Values.service.grpc.targetPort -}}
-{{- $args := .Values.args | default list -}}
-{{- range $i, $raw := $args -}}
-{{- $arg := toString $raw -}}
-{{- if regexMatch "^--?port(=|$)" $arg -}}
-{{- /* The Router accepts both -port=N and -port N. */ -}}
-{{- $value := "" -}}
-{{- $shown := $arg -}}
-{{- if contains "=" $arg -}}
-{{- $value = regexReplaceAll "^--?port=" $arg "" -}}
-{{- else if lt (add1 $i) (len $args) -}}
-{{- $value = toString (index $args (add1 $i)) -}}
-{{- $shown = printf "%s %s" $arg $value -}}
-{{- else -}}
-{{- fail (printf "args set %s without a value: remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $arg) -}}
-{{- end -}}
-{{- if ne $value $grpcTargetPort -}}
-{{- fail (printf "args set %s, but the Router's ext_proc port must match service.grpc.targetPort (%s): remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $shown $grpcTargetPort) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
+{{- include "semantic-router.requirePortArg" (dict
+  "args" (.Values.args | default list)
+  "flag" "port"
+  "want" (toString .Values.service.grpc.targetPort)
+  "what" "the Router's ext_proc port"
+  "value" "service.grpc.targetPort"
+  "derives" "from which the chart derives the Router's -port, probes and Services") -}}
 {{- end }}
+{{- include "semantic-router.requirePortArg" (dict
+  "args" (.Values.args | default list)
+  "flag" "metrics-port"
+  "want" (toString .Values.service.metrics.targetPort)
+  "off" "^(0|-[0-9]+)$"
+  "what" "the Router's metrics port"
+  "value" "service.metrics.targetPort"
+  "derives" "from which the chart derives the Router's -metrics-port, metrics container port and Service") -}}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
 {{- $extprocGRPCTLS := and (not $standalone) (eq (include "semantic-router.extprocGRPCTLS" .) "true") -}}
 {{- $listeners := list -}}
@@ -197,6 +191,7 @@ spec:
           # follow service.grpc.targetPort reach a port it listens on.
           - -port={{ .Values.service.grpc.targetPort }}
           {{- end }}
+          - -metrics-port={{ .Values.service.metrics.targetPort }}
           {{- if .Values.configMap.liveReload }}
           # The directory mount refreshes in place, so the Router loads a saved
           # document without a rollout.
