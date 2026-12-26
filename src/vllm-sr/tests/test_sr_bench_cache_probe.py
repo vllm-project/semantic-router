@@ -521,6 +521,8 @@ def test_stopped_sequences_retain_every_planned_repeat(
     assert probe["execution_complete"] is False
     assert len(provider.requests) == 2
     assert len(probe["repeats"]) == 6
+    assert probe["completed_repeats"] == 1
+    assert probe["failed_repeats"] == 1
     assert probe["undispatched_repeats"] == 4
     assert all(row["status"] == "undispatched" for row in probe["repeats"][2:])
     assert probe["cached_prompt_ratio"] is None
@@ -531,6 +533,7 @@ def test_stopped_sequences_retain_every_planned_repeat(
         else HTTPStatus.SERVICE_UNAVAILABLE if fault == "http" else HTTPStatus.OK
     )
     if fault == "length":
+        assert probe["repeats"][1]["status"] == "completed"
         assert probe["repeats"][1]["output_complete"] is False
     else:
         assert probe["repeats"][1]["status"] == "failed"

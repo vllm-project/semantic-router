@@ -926,7 +926,11 @@ def cache_observation_report(
         "planned_repeats": len(repeats),
         "attempted_repeats": sum(row["call_id"] is not None for row in repeats),
         "completed_repeats": len(completed),
-        "failed_repeats": sum(row["status"] == "failed" for row in repeats),
+        "failed_repeats": sum(
+            row["status"] == "failed"
+            or (row["status"] == "completed" and row["output_complete"] is False)
+            for row in repeats
+        ),
         "cancelled_repeats": sum(
             row["status"] in {"cancelled", "interrupted"} for row in repeats
         ),

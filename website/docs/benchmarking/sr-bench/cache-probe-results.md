@@ -74,8 +74,9 @@ Cache-dependent predicates remain incomplete when they need malformed,
 conflicting, unqualified or incomplete usage.
 
 `success_rate` counts HTTP successes over all planned repeats. While outcomes are
-missing it is an observed lower bound. Strict sequence completion also requires
-complete output. The normal run command can therefore finish successfully even
+missing it is an observed lower bound. A length-limited response can be an HTTP
+success and a completed transport, but it counts as a failed probe repeat.
+The normal run command can therefore finish successfully even
 when a configured observation threshold fails. Gate the report explicitly:
 
 ```bash
