@@ -199182,6 +199182,117 @@
       "conformance": {
         "status": "unverified"
       },
+      "default_base_url": "https://api.publicai.co/v1",
+      "default_protocol": "openai/chat-completions@1",
+      "description": "Public and sovereign open models through the Public AI API.",
+      "display_name": "Public AI",
+      "id": "publicai",
+      "models": [],
+      "presentation": {
+        "featured": false,
+        "logo": "package:publicai",
+        "monochrome": true,
+        "monogram": "PA"
+      },
+      "price_list": [
+        {
+          "id": "swiss-ai/apertus-v1.5-8b",
+          "pricing": {
+            "completion_per_1m": 0.2,
+            "currency": "USD",
+            "prompt_per_1m": 0.1
+          },
+          "verification": {
+            "source": "https://platform.publicai.co/models",
+            "status": "claimed",
+            "verified_at": "2026-12-16"
+          }
+        },
+        {
+          "id": "swiss-ai/apertus-v1.5-8b-thinking",
+          "pricing": {
+            "completion_per_1m": 0.2,
+            "currency": "USD",
+            "prompt_per_1m": 0.1
+          },
+          "verification": {
+            "source": "https://platform.publicai.co/models",
+            "status": "claimed",
+            "verified_at": "2026-12-16"
+          }
+        },
+        {
+          "id": "swiss-ai/apertus-v1.5-70b",
+          "pricing": {
+            "completion_per_1m": 2.92,
+            "currency": "USD",
+            "prompt_per_1m": 0.82
+          },
+          "verification": {
+            "source": "https://platform.publicai.co/models",
+            "status": "claimed",
+            "verified_at": "2026-12-16"
+          }
+        },
+        {
+          "id": "swiss-ai/apertus-v1.5-70b-thinking",
+          "pricing": {
+            "completion_per_1m": 2.92,
+            "currency": "USD",
+            "prompt_per_1m": 0.82
+          },
+          "verification": {
+            "source": "https://platform.publicai.co/models",
+            "status": "claimed",
+            "verified_at": "2026-12-16"
+          }
+        },
+        {
+          "id": "swiss-ai/apertus-8b-instruct",
+          "pricing": {
+            "completion_per_1m": 0.2,
+            "currency": "USD",
+            "prompt_per_1m": 0.1
+          },
+          "verification": {
+            "source": "https://platform.publicai.co/models",
+            "status": "claimed",
+            "verified_at": "2026-12-22"
+          }
+        },
+        {
+          "id": "swiss-ai/apertus-70b-instruct",
+          "pricing": {
+            "completion_per_1m": 2.92,
+            "currency": "USD",
+            "prompt_per_1m": 0.82
+          },
+          "verification": {
+            "source": "https://platform.publicai.co/models",
+            "status": "claimed",
+            "verified_at": "2026-12-22"
+          }
+        }
+      ],
+      "protocols": [
+        "openai/chat-completions@1"
+      ],
+      "support_tier": "compatible",
+      "supported_operations": [
+        "openai/chat-completions@1#create",
+        "openai/chat-completions@1#list_models"
+      ]
+    },
+    {
+      "auth": {
+        "header": "Authorization",
+        "prefix": "Bearer",
+        "strategy": "bearer"
+      },
+      "category": "model_api",
+      "conformance": {
+        "status": "unverified"
+      },
       "default_base_url": "https://api.reflection.ai/openai/v1",
       "default_protocol": "openai/chat-completions@1",
       "description": "Beam models through the Reflection API.",
