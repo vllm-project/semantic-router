@@ -13,7 +13,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
@@ -89,7 +88,7 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	}
 	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
-	if evaluation.CanFallback && failed == nil && !totalTimeoutSpent(orch, ctx, record) &&
+	if evaluation.CanFallback && failed == nil && !outcome.BodySkipped && !totalTimeoutSpent(orch, ctx, record) &&
 		r.sameModelRetry(ctx, orch, record, attemptFailure{status: outcome.Status, local: outcome.Local, failure: outcome.Failure, body: outcome.Body}) &&
 		waitSameModelRetry(callCtx) {
 		if step, _, err := f.prepare(callCtx, orch, ctx.VSRSelectedCandidate); err == nil {
@@ -220,6 +219,7 @@ func (f *sessionFallback) prepare(
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
 	call.Started = s.candidateStarted(candidate)
+	candidate.trackInflight(ctx)
 	f.current, f.sent = candidate, now
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
@@ -308,8 +308,8 @@ func (f *sessionFallback) failedAttempt(outcome routing.Outcome) fallback.Attemp
 			format = f.current.dispatch.targetFormat
 		}
 		f.session.router.noteLengthRefusal(f.session.ctx, &attempt, format, body)
-		// A compressed body the Router could not read is not an empty one.
-		noteEscalationFailure(f.session.ctx, &attempt, body, len(body) > 0 || len(outcome.Body) == 0)
+		// A skipped or undecodable body is not an empty one.
+		noteEscalationFailure(f.session.ctx, &attempt, body, !outcome.BodySkipped && (len(body) > 0 || len(outcome.Body) == 0))
 	}
 	if f.current != nil {
 		attempt.ErrorMessage = string(body)
@@ -338,10 +338,6 @@ func (f *sessionFallback) beginResponse(status int) {
 	}
 	f.current, f.primary = nil, nil
 	ctx := f.session.ctx
-	if ctx.InflightToken != 0 {
-		inflight.End(ctx.InflightModel, ctx.InflightToken)
-		ctx.InflightToken = 0
-	}
 	ctx.SemanticRequest = candidate.request
 	ctx.responseGroundingRequest = candidate.projectedRequest
 	// A candidate's request carries its output format: only the primary
@@ -353,6 +349,7 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.VSRSelectedModel = candidate.model
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
+	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)
 	ctx.ResponsePath = headers.ResponsePathFallback
 	ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: candidate, status: status, duration: time.Since(f.sent)}
 }

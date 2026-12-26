@@ -776,8 +776,6 @@ class Qwen3_5Backbone(nn.Module):
         """
         if not self.state_once:
             raise ValueError(f"attention mode {self.layout!r} cannot branch")
-        if self.split is not None:
-            raise ValueError("a split model runs no branched forward")
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(embeds, positions[:, None])
         hidden_states = embeds
@@ -787,6 +785,9 @@ class Qwen3_5Backbone(nn.Module):
         pausing = yielding.active()
         launched: torch.cuda.Event | None = None
         for index, layer in enumerate(self.layers):
+            hidden_states, rotary, branches, rows = self._stage(
+                index, (hidden_states, rotary, branches, rows)
+            )
             mask = branches
             if rows is not None and index == last and is_static(branches):
                 mask = branches.reading(rows)
@@ -801,7 +802,7 @@ class Qwen3_5Backbone(nn.Module):
         if rows is not None and not is_static(branches):
             hidden_states = hidden_states[:, rows]
         normed: torch.Tensor = self.norm(hidden_states)
-        return normed
+        return self._home(normed)
 
     def forward_packed(self, input_ids: torch.Tensor, packed: Packed) -> torch.Tensor:
         """Packed text rows (``[1, T]`` ids, ``packed.py``) through every layer; ``[1, T, hidden]``."""

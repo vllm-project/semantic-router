@@ -15,6 +15,8 @@ import (
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 // MockMilvusClient facilitates testing without a running Milvus instance
@@ -368,6 +370,7 @@ func setupTestStore() (*MilvusStore, *MockMilvusClient) {
 func TestMilvusStore_Retrieve_InflateJSONMetadata(t *testing.T) {
 	store, mockClient := setupTestStore()
 	ctx := context.Background()
+	createdAt := time.Date(2026, time.September, 30, 12, 0, 0, 0, time.UTC)
 
 	mockResults := []client.SearchResult{
 		{
@@ -378,11 +381,13 @@ func TestMilvusStore_Retrieve_InflateJSONMetadata(t *testing.T) {
 				entity.NewColumnVarChar("content", []string{"The budget is $50k"}),
 				entity.NewColumnVarChar("memory_type", []string{"semantic"}),
 				entity.NewColumnVarChar("metadata", []string{`{"source":"slack","importance":"high","created_by_user_id":"user-origin","conversation_id":"conversation-123","created_via":"llm_extraction"}`}),
+				entity.NewColumnInt64("created_at", []int64{createdAt.Unix()}),
 			},
 		},
 	}
 
 	mockClient.SearchFunc = func(ctx context.Context, coll string, parts []string, expr string, out []string, vectors []entity.Vector, vField string, mType entity.MetricType, topK int, sp entity.SearchParam, opts ...client.SearchQueryOptionFunc) ([]client.SearchResult, error) {
+		assert.Contains(t, out, "created_at")
 		// Verify TopK floor of 20 (default limit 5 * 4 = 20, or minimum 20)
 		assert.GreaterOrEqual(t, topK, 20, "Expected topK to be at least 20, got %d", topK)
 		return mockResults, nil
@@ -398,11 +403,92 @@ func TestMilvusStore_Retrieve_InflateJSONMetadata(t *testing.T) {
 	assert.Equal(t, "The budget is $50k", results[0].Memory.Content)
 	assert.Equal(t, MemoryTypeSemantic, results[0].Memory.Type)
 	assert.Equal(t, "slack", results[0].Memory.Source)
+	assert.Equal(t, time.Unix(createdAt.Unix(), 0), results[0].Memory.CreatedAt)
 	assert.Equal(t, "user-origin", results[0].Memory.CreatedByUserID)
 	assert.Equal(t, "conversation-123", results[0].Memory.ConversationID)
 	assert.Equal(t, "llm_extraction", results[0].Memory.CreatedVia)
 	assert.Equal(t, float32(0.95), results[0].Score)
 	// Note: "importance": "high" is a string, so it won't be set in Memory.Importance (which is float32)
+}
+
+func TestMilvusSameSecondCorrection(t *testing.T) {
+	store, mock := setupTestStore()
+	var row client.ResultSet
+	mock.InsertFunc = func(_ context.Context, _, _ string, fields ...entity.Column) (entity.Column, error) {
+		row = fields
+		return nil, nil
+	}
+	mock.UpsertFunc = mock.InsertFunc
+	mock.QueryFunc = func(_ context.Context, _ string, _ []string, _ string, _ []string, _ ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+		return row, nil
+	}
+	mock.SearchFunc = func(_ context.Context, _ string, _ []string, _ string, _ []string, _ []entity.Vector, _ string, _ entity.MetricType, _ int, _ entity.SearchParam, _ ...client.SearchQueryOptionFunc) ([]client.SearchResult, error) {
+		return []client.SearchResult{{Fields: row, ResultCount: 1, Scores: []float32{0.8}}}, nil
+	}
+	second := time.Now().Add(-time.Hour).Truncate(time.Second)
+	read := func(t *testing.T, id, content string, offset time.Duration, legacy bool) *RetrieveResult {
+		t.Helper()
+		at := second.Add(offset)
+		mem := &Memory{ID: id, Content: content, UserID: "user", Source: turnChunkSource, CreatedAt: at}
+		require.NoError(t, store.Store(t.Context(), mem))
+		for i, col := range row {
+			if col.Name() == "metadata" && legacy {
+				row[i] = entity.NewColumnVarChar("metadata", []string{`{"source":"conversation","user_id":"user"}`})
+				at = second
+			}
+			if col.Name() == "created_at" {
+				seconds, err := col.(*entity.ColumnInt64).ValueByIdx(0)
+				require.NoError(t, err)
+				require.Equal(t, second.Unix(), seconds, "the Milvus column remains Unix seconds")
+			}
+		}
+		got, err := store.Get(t.Context(), id)
+		require.NoError(t, err)
+		listed, err := store.List(t.Context(), ListOptions{UserID: "user"})
+		require.NoError(t, err)
+		require.Len(t, listed.Memories, 1)
+		require.NoError(t, store.Update(t.Context(), id, &Memory{Importance: 0.8}))
+		recalled, err := store.Retrieve(t.Context(), RetrieveOptions{Query: "residence", UserID: "user"})
+		require.NoError(t, err)
+		require.Len(t, recalled, 1)
+		for _, result := range []*Memory{got, listed.Memories[0], recalled[0].Memory} {
+			assert.True(t, result.CreatedAt.Equal(at), "got %s, want %s", result.CreatedAt, at)
+		}
+		// The retrieval cache serializes the results before reflection sees them.
+		cached, err := json.Marshal(recalled[0])
+		require.NoError(t, err)
+		var result RetrieveResult
+		require.NoError(t, json.Unmarshal(cached, &result))
+		return &result
+	}
+	for _, tc := range []struct {
+		name                 string
+		oldTime, newTime     time.Duration
+		oldLegacy, newLegacy bool
+		hide                 bool
+	}{
+		{"consecutive nanoseconds", 123, 124, false, false, true},
+		{"exact second is known", 0, 1, false, false, true},
+		{"correction actually earlier", 124, 123, false, false, false},
+		{"indistinguishable times", 124, 124, false, false, false},
+		{"legacy pair", 0, 0, true, true, false},
+		{"one unknown fraction", 0, 123, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := read(t, "z", bostonTurn, tc.oldTime, tc.oldLegacy)
+			move := read(t, "a", denverTurn, tc.newTime, tc.newLegacy)
+			kept := NewReflectionGate(config.MemoryReflectionConfig{}, nil).Filter([]*RetrieveResult{move, old})
+			var contents []string
+			for _, result := range kept {
+				contents = append(contents, result.Memory.Content)
+			}
+			want := []string{denverTurn}
+			if !tc.hide {
+				want = append(want, bostonTurn)
+			}
+			assert.ElementsMatch(t, want, contents)
+		})
+	}
 }
 
 func TestMemoryMetadataJSON_ProvenanceRoundTrip(t *testing.T) {

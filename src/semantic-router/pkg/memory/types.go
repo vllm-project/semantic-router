@@ -50,6 +50,10 @@ type Memory struct {
 	// CreatedAt is when the memory was first stored
 	CreatedAt time.Time `json:"created_at"`
 
+	// CreatedAtSecondsOnly marks a legacy timestamp with an unknown fraction.
+	// Preserve this on a retrieval-cache round trip rather than guessing an order.
+	CreatedAtSecondsOnly bool `json:"created_at_seconds_only,omitempty"`
+
 	// UpdatedAt is when the memory was last modified
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
 
