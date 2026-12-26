@@ -1,0 +1,31 @@
+# Lightweight router image with VLLM_SR_SELECT_ONLY support (external-gateway model-selection-only mode).
+# Avoids the multi-GB PyTorch model-runtime image: with external systemone decision endpoints
+# (e.g. vela3-flash) the router is a single Go process and needs no in-container Python runtime.
+#
+# Build from repository root (/home/tgh/workspace/semantic-router):
+#   docker build --provenance=false -f tools/docker/Dockerfile.select-only \
+#     -t registry.tydic.com/ai-studio/vllm-sr:20261225-so1 .
+#
+# Deploy to semantic-router-poc:
+#   kubectl -n semantic-router set image deployment/semantic-router-poc \
+#     semantic-router=registry.tydic.com/ai-studio/vllm-sr:20261225-so1
+#   kubectl -n semantic-router set env deployment/semantic-router-poc VLLM_SR_SELECT_ONLY=true
+#
+FROM golang:1.25-bookworm AS build
+ENV GOPROXY="https://goproxy.cn,direct"
+WORKDIR /src
+COPY src/semantic-router/go.mod src/semantic-router/go.sum ./
+RUN go mod download
+COPY src/semantic-router/ ./
+RUN CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -buildvcs=false -ldflags="-s -w" -o /out/router ./cmd
+
+FROM docker.m.daocloud.io/library/python:3.12-slim
+RUN mkdir -p /app/config /app/models && \
+    useradd --uid 65532 --no-create-home --shell /usr/sbin/nologin vllm-sr && \
+    chown -R 65532:65532 /app
+ENV USER=vllm-sr
+COPY --chmod=0755 src/vllm-sr/start-router.sh /app/start-router.sh
+COPY --link --from=build /out/router /usr/local/bin/router
+WORKDIR /app
+ENTRYPOINT ["/app/start-router.sh"]

@@ -111,6 +111,9 @@ type RequestContext struct {
 	// IngressBodyBytes records only transport size. Source bytes live in the
 	// bounded, ephemeral protocol envelope and are never general-purpose state.
 	IngressBodyBytes  int
+	// rawRequestBody holds the original ingress request body bytes for
+	// select-only external-gateway model selection (VLLM_SR_SELECT_ONLY).
+	rawRequestBody    []byte
 	RequestModel      string
 	RequestQuery      string
 	CacheRequestModel string
