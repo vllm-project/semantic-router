@@ -38,12 +38,33 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 
 // CanonicalStaticConfigFromRouterConfig exports the static canonical base used
 // by K8s CRD reconciliation. Dynamic routing state is expected to come from the
-// CRDs, so recipes and entrypoints are left empty.
+// CRDs, so recipes and entrypoints are left empty. The reconciler parses this
+// base again, so providers.models keeps its authored order: the data plane's
+// default route serves the first authored model that has a backend and is not a
+// System One backend.
 func CanonicalStaticConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 	canonical := CanonicalConfigFromRouterConfig(cfg)
 	canonical.Entrypoints = nil
 	canonical.Recipes = nil
+	if cfg != nil {
+		orderProviderModels(canonical.Providers.Models, cfg.ProviderModelOrder)
+	}
 	return canonical
+}
+
+// orderProviderModels sorts models into the given order. A name that stands
+// twice counts at its first place. Models the order does not name follow, as
+// they stood.
+func orderProviderModels(models []CanonicalProviderModel, order []string) {
+	rank := make(map[string]int, len(order))
+	for i, name := range order {
+		if _, ranked := rank[name]; !ranked {
+			rank[name] = i - len(order) // negative: a model the order does not name has rank 0
+		}
+	}
+	sort.SliceStable(models, func(i, j int) bool {
+		return rank[models[i].Name] < rank[models[j].Name]
+	})
 }
 
 // ModelCardsFromRouterConfig exports the facts the providers.models[] entries
