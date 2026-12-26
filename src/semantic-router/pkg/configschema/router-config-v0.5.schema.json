@@ -4755,6 +4755,9 @@
         },
         "reasoning_effort": {
           "type": "string"
+        },
+        "request_params": {
+          "$ref": "#/$defs/RequestParamsPluginConfig"
         }
       },
       "additionalProperties": false,
@@ -6108,6 +6111,39 @@
         },
         "max_n": {
           "type": "integer"
+        },
+        "temperature": {
+          "type": "number",
+          "maximum": 2,
+          "minimum": 0
+        },
+        "top_p": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        },
+        "top_k": {
+          "type": "integer",
+          "minimum": -1
+        },
+        "min_p": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        },
+        "repetition_penalty": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "frequency_penalty": {
+          "type": "number",
+          "maximum": 2,
+          "minimum": -2
+        },
+        "presence_penalty": {
+          "type": "number",
+          "maximum": 2,
+          "minimum": -2
         }
       },
       "additionalProperties": false,

@@ -22,6 +22,24 @@ func DefaultAutomaticOutput(request *Request) bool {
 	return true
 }
 
+func DefaultFloat64(dst **float64, value *float64) bool {
+	if dst == nil || *dst != nil || value == nil {
+		return false
+	}
+	v := *value
+	*dst = &v
+	return true
+}
+
+func DefaultInt64(dst **int64, value *int64) bool {
+	if dst == nil || *dst != nil || value == nil {
+		return false
+	}
+	v := *value
+	*dst = &v
+	return true
+}
+
 // CapOutputTokens clamps an explicit request value; it never invents a limit.
 func CapOutputTokens(request *Request, limit *int) bool {
 	if request != nil && request.Sampling.AutomaticOutput && limit != nil {

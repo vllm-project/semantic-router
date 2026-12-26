@@ -51,6 +51,16 @@ def removed_plugin_forms(data: dict[str, Any]) -> list[str]:
                     code, what, becomes = form
                     path = f"{prefix}.decisions[{label}].plugins[{position}]"
                     lines.append(f"{path}: {code}: {what}; {MIGRATE} ({becomes})")
+            if isinstance(decision.get("modelRefs"), list):
+                for mr_index, mr in enumerate(decision["modelRefs"]):
+                    if (
+                        isinstance(mr, dict)
+                        and isinstance(mr.get("request_params"), dict)
+                        and "strip_unknown" in mr["request_params"]
+                    ):
+                        code, what, becomes = STRIP_UNKNOWN
+                        path = f"{prefix}.decisions[{label}].modelRefs[{mr_index}].request_params"
+                        lines.append(f"{path}: {code}: {what}; {MIGRATE} ({becomes})")
         lines += _strip_unknown_lines(f"{prefix}.plugins", routing.get("plugins"))
     global_section = data.get("global")
     if isinstance(global_section, dict):

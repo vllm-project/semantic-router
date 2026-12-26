@@ -658,6 +658,8 @@ type RequestContext struct {
 	// FallbackRequest preserves the input before candidate-specific compression.
 	FallbackRequest          *llmprotocol.Request
 	fallbackNeedsCompression bool
+	callerRequestParams      *callerRequestParamsState
+	appliedRequestParams     *config.RequestParamsPluginConfig
 	OriginalContextHistory   *contextcompression.HistorySnapshot
 	ContextRequestIR         *contextcompression.RequestIR
 	ContextHistorySteps      []contextcompression.TransformationStep

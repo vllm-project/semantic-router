@@ -209,3 +209,117 @@ def test_request_params_default_cli_rejects_invalid_values(tmp_path, value):
     result = CliRunner().invoke(main, ["config", "validate", "--config", str(path)])
     assert result.exit_code != 0, result.output
     assert "default_max_tokens" in result.output
+
+
+@pytest.mark.parametrize(
+    "invalid_sampling",
+    [
+        {"temperature": -0.1},
+        {"temperature": 2.1},
+        {"top_p": -0.01},
+        {"top_p": 1.01},
+        {"top_k": -2},
+        {"min_p": -0.01},
+        {"min_p": 1.01},
+        {"repetition_penalty": 0.0},
+        {"repetition_penalty": -1.0},
+        {"frequency_penalty": -2.1},
+        {"frequency_penalty": 2.1},
+        {"presence_penalty": -2.1},
+        {"presence_penalty": 2.1},
+    ],
+)
+def test_request_params_sampling_bounds_reject_invalid_values(invalid_sampling):
+    with pytest.raises(ValidationError):
+        RequestParamsPluginConfig.model_validate(invalid_sampling)
+
+
+def test_model_ref_request_params_cli_validation_and_roundtrip(tmp_path):
+    document = {
+        "version": "v0.5",
+        "providers": {
+            "models": [
+                {
+                    "name": "gemma4",
+                    "backend_refs": [
+                        {
+                            "name": "gemma-backend",
+                            "provider": "vllm",
+                            "endpoint": "localhost:8000",
+                            "protocol": "http",
+                        }
+                    ],
+                },
+                {
+                    "name": "qwen35",
+                    "backend_refs": [
+                        {
+                            "name": "qwen-backend",
+                            "provider": "vllm",
+                            "endpoint": "localhost:8001",
+                            "protocol": "http",
+                        }
+                    ],
+                },
+            ]
+        },
+        "recipes": [
+            {
+                "name": "default",
+                "decisions": [
+                    {
+                        "name": "chat",
+                        "priority": 1,
+                        "modelRefs": [
+                            {
+                                "model": "gemma4",
+                                "use_reasoning": True,
+                                "request_params": {
+                                    "temperature": 1.0,
+                                    "top_p": 0.95,
+                                    "top_k": 64,
+                                    "default_max_tokens": "auto",
+                                },
+                            },
+                            {
+                                "model": "qwen35",
+                                "use_reasoning": False,
+                                "request_params": {
+                                    "temperature": 0.7,
+                                    "top_p": 0.8,
+                                    "top_k": 20,
+                                    "min_p": 0.05,
+                                    "repetition_penalty": 1.05,
+                                    "frequency_penalty": 0.1,
+                                    "presence_penalty": 1.5,
+                                },
+                            },
+                        ],
+                        "plugins": [
+                            {
+                                "type": "request_params",
+                                "configuration": {
+                                    "max_n": 1,
+                                    "temperature": 0.5,
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(document))
+    runner = CliRunner()
+    result = runner.invoke(main, ["config", "validate", "--config", str(path)])
+    assert result.exit_code == 0, result.output
+
+    generated = runner.invoke(main, ["config", "router", "--config", str(path)])
+    assert generated.exit_code == 0, generated.output
+    assert yaml.safe_load(generated.stdout) == document
+
+    defs = schema_document()["$defs"]
+    assert "request_params" in defs["ModelRef"]["properties"]
+    assert "temperature" in defs["RequestParamsPluginConfig"]["properties"]
+    assert "top_k" in defs["RequestParamsPluginConfig"]["properties"]

@@ -477,8 +477,11 @@ func (v *Validator) checkConstraints() {
 	}
 
 	for _, plugin := range v.prog.Plugins {
-		if config.NormalizeDecisionPluginType(plugin.PluginType) == config.DecisionPluginPromptCache {
+		switch config.NormalizeDecisionPluginType(plugin.PluginType) {
+		case config.DecisionPluginPromptCache:
 			v.checkPromptCachePluginConstraints(plugin.Pos, plugin.Fields)
+		case config.DecisionPluginRequestParams:
+			v.checkRequestParamsPluginConstraints(plugin.Pos, plugin.Fields)
 		}
 	}
 
@@ -614,7 +617,10 @@ func (v *Validator) checkRouteConstraints(r *RouteDecl) {
 
 	for _, plugin := range r.Plugins {
 		v.checkPromptCachePluginRefConstraints(plugin)
+		v.checkRequestParamsPluginRefConstraints(plugin)
 	}
+
+	v.checkRouteModelRefConstraints(r, context)
 
 	for _, iter := range r.CandidateIterations {
 		v.checkCandidateIterationConstraints(r, iter, context)

@@ -2,9 +2,20 @@ package config
 
 import "fmt"
 
+func decisionHasAutomaticOutput(decision Decision) bool {
+	if params := decision.GetRequestParamsConfig(); params != nil && params.DefaultMaxTokens.IsAuto() {
+		return true
+	}
+	for i := range decision.ModelRefs {
+		if params := decision.EffectiveRequestParams(&decision.ModelRefs[i]); params != nil && params.DefaultMaxTokens.IsAuto() {
+			return true
+		}
+	}
+	return false
+}
+
 func validateDecisionAutomaticOutput(decision Decision) error {
-	params := decision.GetRequestParamsConfig()
-	if params == nil || !params.DefaultMaxTokens.IsAuto() {
+	if !decisionHasAutomaticOutput(decision) {
 		return nil
 	}
 	if replay := decision.GetRouterReplayConfig(); replay != nil && replay.Shadow != nil {
@@ -25,12 +36,15 @@ func validateDecisionAutomaticOutput(decision Decision) error {
 // validateDecisionAutomaticOutputCandidates refuses automatic output over a
 // delegated candidate: the render that sizes the output is a Router-own call.
 func validateDecisionAutomaticOutputCandidates(cfg *RouterConfig, decision Decision) error {
-	params := decision.GetRequestParamsConfig()
-	if cfg == nil || params == nil || !params.DefaultMaxTokens.IsAuto() {
+	if cfg == nil {
 		return nil
 	}
-	for _, ref := range decision.ModelRefs {
-		if path, mode, ok := cfg.CredentialBackendOf(ref.Model); ok {
+	for i := range decision.ModelRefs {
+		params := decision.EffectiveRequestParams(&decision.ModelRefs[i])
+		if params == nil || !params.DefaultMaxTokens.IsAuto() {
+			continue
+		}
+		if path, mode, ok := cfg.CredentialBackendOf(decision.ModelRefs[i].Model); ok {
 			return requestCredentialRouterOwnError(path, mode, fmt.Sprintf("the automatic output render (decisions[%s]) calls it as the Router", decision.Name))
 		}
 	}

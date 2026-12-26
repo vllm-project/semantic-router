@@ -190,6 +190,11 @@ func validateDecisionModelRefs(cfg *RouterConfig, decision Decision) error {
 		if err := validateModelRefReasoningControl(cfg, decision.Name, i, modelRef); err != nil {
 			return err
 		}
+		if modelRef.RequestParams != nil {
+			if err := ValidateRequestParamsPluginConfig(modelRef.RequestParams); err != nil {
+				return fmt.Errorf("decision '%s', modelRefs[%d].request_params: %w", decision.Name, i, err)
+			}
+		}
 		if modelRef.LoRAName == "" {
 			continue
 		}
@@ -291,6 +296,9 @@ func validateDecisionCandidateIterationModels(models []ModelRef, context string)
 		if strings.TrimSpace(modelRef.Model) == "" {
 			return fmt.Errorf("%s, models[%d]: model name cannot be empty", context, j)
 		}
+		if modelRef.RequestParams != nil {
+			return fmt.Errorf("%s, models[%d]: request_params belongs on decision modelRefs, not candidateIterations models", context, j)
+		}
 	}
 	return nil
 }
@@ -370,6 +378,14 @@ func validateOneDecisionPluginContracts(
 	}
 	if err := validatePluginContracts(cfg, decision.Name, decision.Plugins, configuration); err != nil {
 		return err
+	}
+	for i := range decision.ModelRefs {
+		if decision.ModelRefs[i].RequestParams == nil {
+			continue
+		}
+		if err := ValidateRequestParamsPluginConfig(decision.EffectiveRequestParams(&decision.ModelRefs[i])); err != nil {
+			return fmt.Errorf("%s: %w", cfg.ScopePath(fmt.Sprintf("decisions[%s].modelRefs[%d].request_params", decision.Name, i)), err)
+		}
 	}
 	if err := validateDecisionSignalsCompression(decision, configuration); err != nil {
 		return err

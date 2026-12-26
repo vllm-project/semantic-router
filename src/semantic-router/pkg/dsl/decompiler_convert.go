@@ -146,6 +146,9 @@ func (d *decompiler) decisionToRoute(dec *config.Decision) *RouteDecl {
 			Weight:               mr.Weight,
 			Rung:                 mr.Rung,
 		}
+		if mr.RequestParams != nil {
+			ref.RequestParams = requestParamsConfigToFields(mr.RequestParams)
+		}
 		ref.ParamSize = routeParamSize(d.cfg.ModelConfig, mr.Model)
 		route.Models = append(route.Models, ref)
 	}
@@ -315,6 +318,9 @@ func modelRefOptions(mr *config.ModelRef, modelConfig map[string]config.ModelPar
 	}
 	if size := routeParamSize(modelConfig, mr.Model); size != "" {
 		opts = append(opts, fmt.Sprintf("param_size = %q", size))
+	}
+	if mr.RequestParams != nil {
+		opts = append(opts, "request_params = "+formatInlineRequestParamsConfig(mr.RequestParams))
 	}
 	return strings.Join(opts, ", ")
 }

@@ -78,9 +78,16 @@ func pluginFieldsFastResponse(p *config.DecisionPlugin) map[string]Value {
 }
 
 func pluginFieldsRequestParams(p *config.DecisionPlugin) map[string]Value {
-	fields := make(map[string]Value)
 	cfg, ok := decodePluginConfig[config.RequestParamsPluginConfig](p)
 	if !ok {
+		return map[string]Value{}
+	}
+	return requestParamsConfigToFields(cfg)
+}
+
+func requestParamsConfigToFields(cfg *config.RequestParamsPluginConfig) map[string]Value {
+	fields := make(map[string]Value)
+	if cfg == nil {
 		return fields
 	}
 	if len(cfg.BlockedParams) > 0 {
@@ -102,6 +109,27 @@ func pluginFieldsRequestParams(p *config.DecisionPlugin) map[string]Value {
 	}
 	if cfg.MaxN != nil {
 		fields["max_n"] = IntValue{V: *cfg.MaxN}
+	}
+	if cfg.Temperature != nil {
+		fields["temperature"] = FloatValue{V: *cfg.Temperature}
+	}
+	if cfg.TopP != nil {
+		fields["top_p"] = FloatValue{V: *cfg.TopP}
+	}
+	if cfg.TopK != nil {
+		fields["top_k"] = IntValue{V: int(*cfg.TopK)}
+	}
+	if cfg.MinP != nil {
+		fields["min_p"] = FloatValue{V: *cfg.MinP}
+	}
+	if cfg.RepetitionPenalty != nil {
+		fields["repetition_penalty"] = FloatValue{V: *cfg.RepetitionPenalty}
+	}
+	if cfg.FrequencyPenalty != nil {
+		fields["frequency_penalty"] = FloatValue{V: *cfg.FrequencyPenalty}
+	}
+	if cfg.PresencePenalty != nil {
+		fields["presence_penalty"] = FloatValue{V: *cfg.PresencePenalty}
 	}
 	return fields
 }

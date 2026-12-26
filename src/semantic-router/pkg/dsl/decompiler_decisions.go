@@ -82,11 +82,13 @@ func candidateIterationsCoverModelRefs(dec config.Decision) bool {
 		return false
 	}
 	// Omitting MODEL rebuilds the modelRefs from the iteration's models, so a
-	// modelRef whose reasoning_description differs keeps its MODEL line.
+	// modelRef whose reasoning_description or request_params differs keeps its
+	// MODEL line.
 	for i := range dec.ModelRefs {
 		if dec.ModelRefs[i].Model != iter.Models[i].Model ||
 			dec.ModelRefs[i].LoRAName != iter.Models[i].LoRAName ||
-			dec.ModelRefs[i].ReasoningDescription != iter.Models[i].ReasoningDescription {
+			dec.ModelRefs[i].ReasoningDescription != iter.Models[i].ReasoningDescription ||
+			dec.ModelRefs[i].RequestParams != nil {
 			return false
 		}
 	}

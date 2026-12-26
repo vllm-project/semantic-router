@@ -619,8 +619,9 @@ type ModelRef struct {
 	ParamSize            string
 	Weight               float64
 	// Rung is the model's place on the route's ladder (RETENTION move).
-	Rung int
-	Pos  Position
+	Rung          int
+	RequestParams map[string]Value
+	Pos           Position
 }
 
 // ---------- Algorithm Specification ----------

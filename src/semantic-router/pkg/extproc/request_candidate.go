@@ -25,6 +25,34 @@ func (ctx *RequestContext) backendModelForCandidate(model string) string {
 	return model
 }
 
+// candidateModelRef resolves the exact ModelRef for a dispatched model,
+// preferring VSRSelectedCandidate before falling back to eligible and declared
+// decision ModelRefs (such as Looper stage hops).
+func (ctx *RequestContext) candidateModelRef(model string) *config.ModelRef {
+	if ctx == nil || ctx.VSRSelectedDecision == nil {
+		return nil
+	}
+	if ref := ctx.VSRSelectedCandidate; ref != nil && (model == "" || candidateModelIdentity(*ref) == model) {
+		return ref
+	}
+	if model == "" {
+		return nil
+	}
+	for i := range ctx.VSREligibleModelRefs {
+		r := &ctx.VSREligibleModelRefs[i]
+		if candidateModelIdentity(*r) == model {
+			return r
+		}
+	}
+	for i := range ctx.VSRSelectedDecision.ModelRefs {
+		r := &ctx.VSRSelectedDecision.ModelRefs[i]
+		if candidateModelIdentity(*r) == model {
+			return r
+		}
+	}
+	return nil
+}
+
 // decisionForCandidate provides a request-local reasoning view without mutating
 // the shared decision or its plugin/candidate configuration. Both standard wire
 // codecs and provider extensions must use the same exact post-policy choice.
@@ -32,27 +60,10 @@ func (ctx *RequestContext) decisionForCandidate(model string) *config.Decision {
 	if ctx == nil || ctx.VSRSelectedDecision == nil {
 		return nil
 	}
-	ref := ctx.VSRSelectedCandidate
-	if ref != nil && candidateModelIdentity(*ref) == model {
+	if ref := ctx.candidateModelRef(model); ref != nil {
 		decision := *ctx.VSRSelectedDecision
 		decision.ModelRefs = []config.ModelRef{*ref}
 		return &decision
-	}
-	for i := range ctx.VSREligibleModelRefs {
-		r := &ctx.VSREligibleModelRefs[i]
-		if candidateModelIdentity(*r) == model {
-			decision := *ctx.VSRSelectedDecision
-			decision.ModelRefs = []config.ModelRef{*r}
-			return &decision
-		}
-	}
-	for i := range ctx.VSRSelectedDecision.ModelRefs {
-		r := &ctx.VSRSelectedDecision.ModelRefs[i]
-		if candidateModelIdentity(*r) == model {
-			decision := *ctx.VSRSelectedDecision
-			decision.ModelRefs = []config.ModelRef{*r}
-			return &decision
-		}
 	}
 	return ctx.VSRSelectedDecision
 }

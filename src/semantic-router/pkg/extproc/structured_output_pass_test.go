@@ -75,6 +75,20 @@ func (b *umbrellaBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		b.t.Errorf("read the Router's call: %v", err)
 	}
+	if strings.HasSuffix(r.URL.Path, "/chat/completions/render") {
+		var rendered struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &rendered)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":           rendered.Model,
+			"token_ids":       make([]int, 12),
+			"features":        nil,
+			"sampling_params": map[string]any{"max_tokens": 8180},
+		})
+		return
+	}
 	request := b.decode(body)
 	b.mu.Lock()
 	b.calls = append(b.calls, request)

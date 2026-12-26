@@ -99,10 +99,13 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 		request.ReasoningMode, request.ReasoningEffort = dispatch.callerMode, dispatch.callerEffort
 		request.ReasoningDisplay, request.ReasoningBudgetTokens = dispatch.callerDisplay, dispatch.callerBudget
 		request.Sampling.MaxOutputTokens = dispatch.callerOutputLimit
+		ctx.callerRequestParams.restore(request, ctx.appliedRequestParams, true)
 		r.applyDispatchReasoning(request, alternate, &view)
-		if _, policyErr := pluginruntime.ApplyRequestParams(request, r.dispatchRequestParams(&view)); policyErr != nil {
+		alternatePolicy := r.dispatchRequestParamsForRef(&view, &ref)
+		if _, policyErr := pluginruntime.ApplyRequestParams(request, alternatePolicy); policyErr != nil {
 			return dispatchCandidate{}, admission, policyErr
 		}
+		view.appliedRequestParams = alternatePolicy
 		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
 		if explicitAnthropicReasoningDisabled(&view, alternate) {
 			view.VSRReasoningMode = "off"
@@ -152,6 +155,7 @@ func commitDispatchCandidate(ctx *RequestContext, dispatch *providerDispatch, ca
 	ctx.VSRReasoningMode, ctx.VSRReasoningReason = view.VSRReasoningMode, view.VSRReasoningReason
 	ctx.PromptCacheAction, ctx.PromptCacheReason = view.PromptCacheAction, view.PromptCacheReason
 	ctx.PromptCacheInserted, ctx.PromptCachePreserved = view.PromptCacheInserted, view.PromptCachePreserved
+	ctx.appliedRequestParams = view.appliedRequestParams
 	ctx.TraceContext = view.TraceContext
 	ctx.copyDispatchCompression(view)
 	ctx.PluginBackendModel = model
