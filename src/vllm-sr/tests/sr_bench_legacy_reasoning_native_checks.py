@@ -115,7 +115,7 @@ def source_bundle(directory: Path) -> Path:
         rows=[
             {
                 "question": f"How many items in sum {index}?",
-                "answer": "PRIVATE-GSM-SOLUTION\n#### 1,234",
+                "answer": "PRIVATE-GSM-SOLUTION\n#### 12",
             }
             for index in range(4)
         ],
@@ -169,7 +169,7 @@ def source_bundle(directory: Path) -> Path:
                 "distractor3": "condensation",
                 "support": "Background supplied by the native source.",
             }
-            for index in range(4)
+            for index in range(32)
         ],
     )
     add(
@@ -374,6 +374,25 @@ print(json.dumps({"names": DatasetFactory.get_available_datasets(), "cases": res
     } == {"train", "validation"}
 
 
+def test_sciq_answer_positions_vary_and_repeat_with_the_same_seed(bundle: Path) -> None:
+    def answer_positions() -> list[str]:
+        exported = export_manifest(
+            manifest={}, dataset="sciq", source_bundle=bundle, seed=42
+        )
+        positions = []
+        for case in exported["cases"]:
+            question = case["answer"]
+            position = "ABCD"[question["options"].index("evaporation")]
+            assert question["correct_answer"] == position
+            positions.append(position)
+        return positions
+
+    positions = answer_positions()
+    assert len(positions) == 32
+    assert positions == answer_positions()
+    assert len(set(positions)) > 1
+
+
 def test_alias_repeat_and_source_changes_have_explicit_identity(
     bundle: Path, catalog_cases: dict[str, dict[str, Any]], tmp_path: Path
 ) -> None:
@@ -572,6 +591,24 @@ def wait_for_run(store: Store, run_id: str) -> dict[str, Any]:
             return run
         time.sleep(0.05)
     raise AssertionError("Native reasoning run did not terminate")
+
+
+def test_gsm8k_rejects_fraction_for_integer_reference(
+    bundle: Path, target, tmp_path: Path
+) -> None:
+    exported = export_manifest(
+        manifest={}, dataset="gsm8k", source_bundle=bundle, samples_per_category=1
+    )
+    (case,) = exported["cases"]
+    assert case["answer"]["correct_answer"] == "12"
+    target.answer = "ANSWER: 1/2"
+    store = Store(tmp_path)
+    run = Engine(store).start(manifest(target, **exported))
+    assert wait_for_run(store=store, run_id=run["id"])["status"] == "completed"
+    (result,) = store.results(run["id"])
+    assert result["status"] == "completed"
+    assert result["answer"] == "1/2"
+    assert result["correct"] is False
 
 
 def test_catalog_uses_real_bridge_http_store_and_separate_reports(
