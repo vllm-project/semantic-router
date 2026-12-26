@@ -1,0 +1,132 @@
+package extproc
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
+)
+
+// A session keeps its context tier: once a turn of a session the client
+// declares has been served by a model, a later turn whose selection falls on
+// a model with a smaller context window moves to a candidate as wide, when
+// the decision has one. An agent sizes its conversation to the window it was
+// served with, and a smaller one forces it to compact or fail. The tier is the
+// widest window among the models that have served the session, read from the
+// session memory the Router already keeps, so a turn that a fallback or a
+// narrower decision served on a smaller window does not lower it, and it ends
+// with that memory, needing no state of its own. It pins no model: any
+// candidate as wide stays open, wider windows included, and fallback,
+// failover and final admission keep every candidate selection left eligible.
+
+const selectionMethodContextTier = "session_context_tier"
+
+// sessionContextTier is the widest context window among the models that
+// have served a session the client declares (a session header, the Responses
+// API's retained state, or a harness's own session), and the model that set
+// it. It reads the session memory kept under the session's key, which the
+// recipe and the authenticated user scope; a Responses API thread, which has
+// no session memory, reads the model its previous response came from. A
+// session the Router only derives from a fingerprint of the conversation's
+// first messages, which unrelated conversations can share, has no tier, nor
+// have models whose windows are unknown.
+func (r *OpenAIRouter) sessionContextTier(ctx *RequestContext, selCtx *selection.SelectionContext) (string, int) {
+	if ctx == nil || selCtx == nil || selCtx.AgenticSession == nil || selCtx.SessionID == "" ||
+		!isTrustedStickySessionProvenance(ctx.SessionProvenance) {
+		return "", 0
+	}
+	session := selCtx.AgenticSession
+	served := slices.Sorted(maps.Keys(session.MemoryModelTurnCnts))
+	if ctx.responseThread != nil {
+		served = append(served, session.PreviousModel)
+	}
+	widest, tier := "", 0
+	for _, model := range served {
+		model = strings.TrimSpace(model)
+		if window := r.contextWindowSize(model); window > tier {
+			widest, tier = model, window
+		}
+	}
+	return widest, tier
+}
+
+// holdSessionContextTier moves a selection whose context window is below the
+// session's tier to the candidate on the tier the selector ranks first, among
+// the candidates selection left eligible (selection.ContextTierCandidates).
+// The selection stands when the session has no tier, the selected model's
+// window is unknown or reaches the tier, no eligible candidate reaches it, a
+// session lock holds the selection, or the client released the session for a
+// fresh decision: a tier never turns a request the decision can serve into a
+// refusal. A decision whose algorithm runs several models keeps its
+// selection.
+func (r *OpenAIRouter) holdSessionContextTier(
+	ctx *RequestContext, selCtx *selection.SelectionContext, decision *config.Decision,
+	selected *config.ModelRef, eligible []config.ModelRef,
+) (*config.ModelRef, bool) {
+	if selected == nil || r.shouldUseLooper(decision) {
+		return selected, false
+	}
+	tierModel, tier := r.sessionContextTier(ctx, selCtx)
+	window := r.contextWindowSize(selected.Model)
+	if tier <= 0 || window <= 0 || window >= tier {
+		return selected, false
+	}
+	open := selectionEligibleModelRefs(ctx, eligible)
+	held := selection.ContextTierCandidates(ctx.dispatchSelection.OrderCandidates(open), r.modelContextWindows(open), tier)
+	var target *config.ModelRef
+	reason := ""
+	switch {
+	case len(held) == 0:
+		reason = "no_candidate_reaches_tier"
+	case failoverHardLocked(ctx):
+		reason = "hard_locked"
+	case ctx.pendingSessionDecision != nil && ctx.pendingSessionDecision.Released:
+		reason = "released"
+	default:
+		step := held[0]
+		target = &step
+	}
+	if !ctx.contextPreview {
+		fields := map[string]interface{}{
+			"request_id":      ctx.RequestID,
+			"decision":        selCtx.DecisionName,
+			"tier_model":      tierModel,
+			"context_tier":    tier,
+			"selected_model":  selected.Model,
+			"selected_window": window,
+			"held_candidates": len(held),
+			"applied":         target != nil,
+		}
+		if target != nil {
+			fields["held_model"] = target.Model
+		} else {
+			fields["reason"] = reason
+		}
+		logging.ComponentEvent("extproc", "session_context_tier_held", fields)
+	}
+	if target == nil {
+		return selected, false
+	}
+	ctx.VSRSelectedCandidate = (&selection.SelectionResult{}).WithCandidate(*target).SelectedCandidate
+	if pending := ctx.pendingSessionDecision; pending != nil {
+		pending.SelectedModel, pending.SelectedCandidate = target.Model, ctx.VSRSelectedCandidate
+	}
+	return target, true
+}
+
+// selectionEligibleModelRefs is the part of eligible, in its order, that
+// selection left eligible: its capability, selector and policy filters.
+func selectionEligibleModelRefs(ctx *RequestContext, eligible []config.ModelRef) []config.ModelRef {
+	kept := make([]config.ModelRef, 0, len(eligible))
+	for _, ref := range eligible {
+		if (ctx.VSREligibleModelRefs != nil && !modelRefInEligibility(ref, ctx.VSREligibleModelRefs)) ||
+			(ctx.VSRPolicyEligibleModelRefs != nil && !modelRefInEligibility(ref, ctx.VSRPolicyEligibleModelRefs)) {
+			continue
+		}
+		kept = append(kept, ref)
+	}
+	return kept
+}
