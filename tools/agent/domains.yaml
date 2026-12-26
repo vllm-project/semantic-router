@@ -238,6 +238,8 @@ domains:
     paths:
       - website/docs/installation/protocol-compatibility.md
       - website/docs/installation/storage-overview.md
+      - website/docs/installation/litellm-gateway.md
+      - website/static/files/litellm-gateway/router.yaml
       - website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/installation/storage-overview.md
       - website/docs/api/headers.md
       - website/docs/system-one/**
@@ -798,9 +800,14 @@ domains:
     owner: evaluation-quality
     paths:
       - bench/reasoning/**
+      - src/vllm-sr/cli/sr_bench/legacy_reasoning*.py
+      - src/vllm-sr/cli/sr_bench/legacy-reasoning-requirements.*
+      - src/vllm-sr/tests/test_sr_bench_legacy_reasoning*.py
+      - src/vllm-sr/tests/sr_bench_legacy_reasoning_native_checks.py
       - bench/requirements.txt
       - tools/make/tooling.mk
     checks: [make test-reasoning-bench]
+    verify: [make test-sr-bench-legacy-reasoning]
     verifications: [bench-tools]
 
   router-flow-bench:

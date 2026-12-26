@@ -494,7 +494,11 @@ class ServedModel:
         spec = family.describe(package)
         # A grafted LM head loads beside the backbone at the backbone's dtype.
         parameters = (package.loaded_parameters or 0) + lm_head_parameters(spec)
-        budget = config.memory_budget_gib or process.memory_budget_gib
+        budget = (
+            process.memory_budget_gib
+            if config.memory_budget_gib is None
+            else config.memory_budget_gib
+        )
         dtype = self.requested_args.dtype
         placement = place(
             spec,

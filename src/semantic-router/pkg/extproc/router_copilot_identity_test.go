@@ -9,6 +9,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
@@ -158,4 +159,27 @@ func TestCursorCLIIsCursorAndNamesItsChat(t *testing.T) {
 			require.Equal(t, tc.session, ctx.SessionID)
 		})
 	}
+}
+
+// The turns Copilot CLI writes: its reminders, its notifications and the
+// summary a compacted conversation starts from are its own, the date it puts
+// before an instruction leaves the instruction the user's, and a user who
+// writes about a reminder still gives an instruction.
+func TestCopilotCLITurnsItWroteAreHeld(t *testing.T) {
+	copilot := turnAuthors{harness: store.HarnessCopilotCLI}
+	reminder := "<system_reminder>\n<environment_limitations>\nYou are *not* operating in a sandboxed environment.\n</environment_limitations>\n</system_reminder>"
+	for text, want := range map[string]string{
+		reminder: headers.TurnKindContext,
+		"<system_notification>\nAgent \"note-reader\" (explore) has finished processing and is now idle.\n</system_notification>": headers.TurnKindContext,
+		copilotSummaryOpenings[0] + "\n\nHere were the user messages:\n<user_message>\nFix the parser.\n</user_message>":          headers.TurnKindContext,
+		copilotSummaryOpenings[1] + "\n\n<summary>\n<overview>Fix the parser.</overview>\n</summary>":                             headers.TurnKindContext,
+		"<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nFix the parser.":                                        headers.TurnKindInstruction,
+		"Why does the system_reminder say the sandbox is off? Fix it.":                                                            headers.TurnKindInstruction,
+	} {
+		require.Equal(t, want, requestTurnKind([]llmprotocol.Message{userText(text)}, copilot), text)
+	}
+	afterSummary := []llmprotocol.Message{userText(copilotSummaryOpenings[0]), userText(reminder)}
+	require.Equal(t, headers.TurnKindContext, requestTurnKind(afterSummary, copilot))
+	require.Equal(t, headers.TurnKindInstruction, requestTurnKind(append(afterSummary, userText("Fix the parser.")), copilot),
+		"after /compact the next instruction follows the summary")
 }

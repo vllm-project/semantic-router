@@ -65,6 +65,9 @@ def _layers(
     assert backbone.kernels is not None, "bind kernels before running the backbone"
     states: list[LayerState] = []
     for index, layer in enumerate(backbone.layers):
+        hidden, rotary, full_mask, linear_mask = backbone._stage(
+            index, (hidden, rotary, full_mask, linear_mask)
+        )
         hidden, state = cast(Qwen3_5Layer, layer).forward_cached(
             hidden,
             rotary,
@@ -74,7 +77,7 @@ def _layers(
             None if past is None else past[index],
         )
         states.append(state)
-    return backbone.norm(hidden), states
+    return backbone._home(backbone.norm(hidden)), states
 
 
 def prefill(

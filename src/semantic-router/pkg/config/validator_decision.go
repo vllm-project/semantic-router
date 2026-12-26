@@ -28,6 +28,9 @@ func validateDecisionContracts(cfg *RouterConfig) error {
 	if err := validateDecisionRetentionContracts(cfg); err != nil {
 		return err
 	}
+	if err := validateDecisionHandoffContracts(cfg); err != nil {
+		return err
+	}
 	reportAmbiguousConfidencePools(cfg)
 	return validateDecisionPluginContracts(cfg)
 }
