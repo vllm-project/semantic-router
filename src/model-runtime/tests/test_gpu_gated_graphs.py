@@ -117,6 +117,30 @@ def test_an_adapter_changes_the_replayed_rows_only(tmp_path):
         assert torch.equal(got[1], every[1])
 
 
+def test_each_row_replays_as_its_adapter_alone(tmp_path):
+    graphed, eager = load(tmp_path, "text", ((True, True), (True, False)))
+    generator = torch.Generator().manual_seed(11)
+    base = rows(ROWS[0], generator, None)
+    mixed = ("decision_df", None, "decision")
+    alone = [
+        (
+            replace(base, adapter=AdapterGate(name, tuple(n == name for n in mixed)))
+            if name
+            else base
+        )
+        for name in mixed
+    ]
+    want = [eager.forward(batch) for batch in alone]
+    batch = replace(base, adapter=AdapterGate(per_row=mixed))
+    for engine in (eager, graphed):
+        for _ in range(3):
+            got = engine.forward(batch)
+            for row, single in enumerate(want):
+                assert torch.equal(got.query[row], single.query[row]), row
+                assert torch.equal(got.gathered[row], single.gathered[row]), row
+    assert graphed.receipt()["graphs"]["replays"] > 0
+
+
 def test_gated_branches_replay_the_base_graphs(tmp_path):
     graphed, plain = load(tmp_path, "turbo", ((True, True), (False, True)))
     assert graphed.static_branches() and graphed.branch_graphs is not None
