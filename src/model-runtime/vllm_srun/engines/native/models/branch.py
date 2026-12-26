@@ -38,6 +38,7 @@ import numpy.typing as npt
 import torch
 import torch.nn.functional as F
 
+from ....accel.kernels import gated_delta_heads
 from ..quantized import project
 from .tree import varlen
 
@@ -1035,11 +1036,10 @@ def branch_gated_delta(
     value = value.reshape(1, length, -1, m.head_v_dim)
     beta = b.sigmoid()
     g = -m.A_log.float().exp() * F.softplus(a.float() + m.dt_bias)
-    if m.num_v_heads // m.num_k_heads > 1:
-        query = query.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
-        key = key.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
+    rule = delta_kernel(kernels, branches)
+    query, key = gated_delta_heads(rule, query, key, value)
     core = branch_rule(
-        delta_kernel(kernels, branches),
+        rule,
         branches,
         query.contiguous(),
         key.contiguous(),
