@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
 import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
-import { engineSelection, routerSelection } from "../../src/lib/selection.js";
+import { engineSelection, fitReplicas, routerSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
 import { hardwareState, unsupportedReasons } from "../../src/lib/hardware.js";
 import { modeAnimation } from "../../src/lib/catalog.js";
@@ -278,6 +278,20 @@ test("an Engine link's hardware is kept only where the model runs", () => {
   const data = { dm: flash, hardware: HW, judgments: {} };
   assert.equal(engineSelection(data, { hardware: "mi355x" }).hw, "mi355x");
   assert.equal(engineSelection(data, { hardware: "rtx_4090" }).hw, "cpu");
+});
+
+test("an Engine link and a hardware change never ask for more replicas than the node has GPUs", () => {
+  const hardware = { cpu: { id: "cpu", platform: "cpu" }, one: { id: "one", platform: "nvidia", gpuCount: 1 }, eight: { id: "eight", platform: "amd", gpuCount: 8 } };
+  const dm = { id: "vllm-sr/x", platforms: {}, serving: { nvidia: {}, amd: {}, cpu: {} } };
+  const open = (hw) => engineSelection({ dm, hardware, judgments: {} }, { hardware: hw, replicas: "8" });
+  assert.equal(open("one").replicas, 1);
+  assert.equal(open("one").loweredFrom, 8);
+  assert.match(serveCommand(dm, "nvidia", { replicas: open("one").replicas }), /--device-ids 0$/);
+  assert.equal(open("eight").replicas, 8);
+  assert.equal(open("cpu").replicas, 8);
+  assert.equal(open("eight").loweredFrom, undefined);
+  assert.deepEqual(fitReplicas(8, hardware.one), { replicas: 1, loweredFrom: 8 });
+  assert.deepEqual(fitReplicas(1, hardware.one), { replicas: 1, loweredFrom: null });
 });
 
 const signals = {

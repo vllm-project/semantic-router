@@ -6,17 +6,25 @@ import { HardwarePicker } from "@/components/HardwarePicker";
 import { INSTALL } from "@/lib/router";
 import { hardwareState } from "@/lib/hardware";
 import { memoryNote, readiness, requestExamples, serveCommand } from "@/lib/engine";
-import { engineSelection, readQuery } from "@/lib/selection";
+import { engineSelection, fitReplicas, maxReplicas, readQuery } from "@/lib/selection";
 import { SITE } from "@/lib/site";
 
 const QUERY_KEYS = ["judgment", "hardware", "target", "replicas", "lang"];
 
 export function EngineBuilder({ data, initial }) {
   const [sel, setSel] = useState(initial);
-  useEffect(() => setSel(engineSelection(data, readQuery(QUERY_KEYS))), [data]);
+  useEffect(() => {
+    const opened = engineSelection(data, readQuery(QUERY_KEYS));
+    setSel(opened);
+    if (opened.loweredFrom) writeUrl(opened);
+  }, [data]);
   const choose = (patch) => {
-    const next = { ...sel, ...patch };
+    const merged = { ...sel, ...patch };
+    const next = { ...merged, ...fitReplicas(merged.replicas, data.hardware[merged.hw]) };
     setSel(next);
+    writeUrl(next);
+  };
+  const writeUrl = (next) => {
     const q = new URLSearchParams();
     if (next.judgment) q.set("judgment", next.judgment);
     q.set("hardware", next.hw);
@@ -29,6 +37,7 @@ export function EngineBuilder({ data, initial }) {
   const { dm } = data;
   const hw = data.hardware[sel.hw];
   const platform = hw?.platform || "cpu";
+  const gpus = maxReplicas(hw) === 1 ? "one GPU" : `${maxReplicas(hw)} GPUs`;
   const state = hardwareState(dm, hw, data.hardware);
   const judgmentSet = data.judgments[sel.judgment];
   const examples = useMemo(() => requestExamples(dm, judgmentSet), [dm, judgmentSet]);
@@ -84,12 +93,12 @@ export function EngineBuilder({ data, initial }) {
             renderOption={(o) => <span className="font-semibold">{o.label}</span>}
           />
         </ConfigRow>
-        <ConfigRow id="row-replicas" label="Replicas" hint={platform === "cpu" ? "Independent workers on the host's CPUs." : "One worker per GPU; each needs the model's memory."}>
+        <ConfigRow id="row-replicas" label="Replicas" hint={platform === "cpu" ? "Independent workers on the host's CPUs." : sel.loweredFrom ? `Lowered from ${sel.loweredFrom} to ${sel.replicas}: ${where} has ${gpus}.` : "One worker per GPU; each needs the model's memory."}>
           <PillGroup
             label="Replicas"
             value={String(sel.replicas)}
             onChange={(n) => choose({ replicas: Number(n) })}
-            options={["1", "2", "4", "8"].map((n) => ({ id: n, label: n, disabled: platform !== "cpu" && hw && Number(n) > Math.max(hw.gpuCount, 1) }))}
+            options={["1", "2", "4", "8"].map((n) => ({ id: n, label: n, disabled: Number(n) > maxReplicas(hw) }))}
             renderOption={(o) => <span className="font-mono font-semibold">{o.label}</span>}
           />
         </ConfigRow>

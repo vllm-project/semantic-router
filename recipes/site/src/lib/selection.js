@@ -56,6 +56,15 @@ export function routerSelection(data, query = {}) {
   return { pack: p, dm, hw, harness, target, ...(renamed ? { styleRenamedFrom: query.style } : {}) };
 }
 
+// One worker per GPU, so a GPU node takes no more replicas than it has; CPU workers share the host.
+export const maxReplicas = (hw) => (hw && hw.platform !== "cpu" ? Math.max(hw.gpuCount || 0, 1) : 8);
+
+// The replica count this hardware can run, and the count asked for when it had to be lowered.
+export function fitReplicas(asked, hw) {
+  const replicas = Math.min(asked, maxReplicas(hw));
+  return { replicas, loweredFrom: replicas < asked ? asked : null };
+}
+
 // Engine mode: the link's hardware unless the model doesn't run there, else where it's verified.
 export function engineSelection(data, query = {}) {
   const asked = valid(data.hardware, query.hardware);
@@ -63,9 +72,10 @@ export function engineSelection(data, query = {}) {
   const hw = (runs ? asked : null) || firstVerifiedHardware(data.hardware, data.dm) || Object.keys(data.hardware)[0];
   const judgment = valid(data.judgments, query.judgment) || Object.keys(data.judgments)[0] || null;
   const target = query.target === "kubernetes" ? "kubernetes" : "docker";
-  const replicas = Math.min(Math.max(parseInt(query.replicas, 10) || 1, 1), 8);
+  const wanted = Math.min(Math.max(parseInt(query.replicas, 10) || 1, 1), 8);
+  const { replicas, loweredFrom } = fitReplicas(wanted, data.hardware[hw]);
   const lang = ["curl", "python", "typescript"].includes(query.lang) ? query.lang : "curl";
-  return { hw, judgment, target, replicas, lang };
+  return { hw, judgment, target, replicas, lang, ...(loweredFrom ? { loweredFrom } : {}) };
 }
 
 export function readQuery(keys) {
