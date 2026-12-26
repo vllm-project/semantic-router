@@ -489,6 +489,18 @@ global:
   both bands. `context_window_counted` logs how long the count took and how
   long the request waited for it after its signals, which
   `llm_context_window_wait_seconds` records: about zero.
+- **How far off the counts are.** `llm_request_demand_prompt_ratio` is the
+  Router's count of the request it sent over the prompt tokens the provider
+  reported for it, by `model` and `counting_source`: `exact`, `proxy`, or
+  `fallback` for a request with media. Ratios that fall further from 1 than the
+  model's band (`margin`, or `proxy_margin` for a proxy count) mean it needs a
+  `tokenizer` or a wider band. Only answers of the provider the request was
+  first sent to are compared, for prompts of 1,000 reported tokens or more. A
+  request is left out when its provider adds to the prompt or cuts it: with a
+  conversation it holds, with tools of its own, with context edits, or with
+  `truncation: auto`. So is one the Router sent with another prompt than it
+  counted, such as `tool_choice: none`, which a Chat Completions backend
+  receives without its tools.
 - **Without a count.** A request with media is never refused for its length.
   Its token estimate still steers it away from a candidate whose window looks
   too small, and when it rules out every candidate, the widest ones stay.
