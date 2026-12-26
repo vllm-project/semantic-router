@@ -445,7 +445,9 @@ func (h *RSIHandler) StartLoopHandler(w http.ResponseWriter, r *http.Request) {
 			h.loopState.Running = false
 			h.loopState.PID = 0
 			h.loopState.LastOutput = out.String()
-			if waitErr != nil && !errors.Is(waitErr, context.Canceled) {
+			// A stop cancels ctx and SIGTERMs the process, which then exits
+			// with a signal or a non-zero status: that is not a failure.
+			if waitErr != nil && ctx.Err() == nil {
 				h.loopState.LastError = waitErr.Error()
 			}
 		}
