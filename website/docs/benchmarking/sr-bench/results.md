@@ -131,7 +131,7 @@ values:
 
 ## Reasoning-condition measurements
 
-Runs from the [native condition compiler](./tasks-and-targets.md#legacy-reasoning-conditions)
+Runs from the [native condition compiler](./legacy-reasoning-conditions.md#compile-reasoning-conditions)
 add a `legacy_reasoning_conditions` report section. Read it through the ordinary
 command:
 

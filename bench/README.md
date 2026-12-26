@@ -89,7 +89,7 @@ files, or committed configuration.
 ## Reasoning evaluations
 
 sr-bench also runs the suite's MMLU-Pro plain-prompt protocol as the
-[`legacy-mmlu-pro` diagnostic](../website/docs/benchmarking/sr-bench/tasks-and-targets.md#legacy-mmlu-pro-diagnostic).
+[`legacy-mmlu-pro` diagnostic](../website/docs/benchmarking/sr-bench/legacy-reasoning-conditions.md#legacy-mmlu-pro-diagnostic).
 It uses sr-bench's request accounting and limits without changing the published
 MMLU-Pro protocol or score. Its prepared samples need not match this runner's
 per-category samples; compare the same frozen questions explicitly.
@@ -125,7 +125,7 @@ to preserve source bytes, selection and reference meaning. The fixture gate is
 Fixture results do not qualify a full corpus or model quality. Existing commands,
 explicit-CoT evaluation, reasoning-mode comparisons and plots remain supported.
 
-The [reasoning-condition compiler](../website/docs/benchmarking/sr-bench/tasks-and-targets.md#legacy-reasoning-conditions)
+The [reasoning-condition compiler](../website/docs/benchmarking/sr-bench/legacy-reasoning-conditions.md#compile-reasoning-conditions)
 shares one native selection across requested NR/AR/XC conditions and
 standard/reasoning aliases. It preserves each plain protocol and gives
 explicit-CoT its own identity. Its reports provide descriptive condition/category
