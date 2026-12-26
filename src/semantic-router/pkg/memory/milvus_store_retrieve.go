@@ -153,16 +153,9 @@ func (m *MilvusStore) searchMemoryVectors(ctx context.Context, embedding []float
 
 func (m *MilvusStore) finalizeRetrieveResults(sr client.SearchResult, opts RetrieveOptions, limit int, threshold float32) []*RetrieveResult {
 	candidates := retainProjectMatches(m.parseCandidates(sr, opts.UserID), opts.ProjectID)
-	if opts.HybridSearch && len(candidates) > 1 {
-		candidates = hybridRerankCandidates(candidates, opts)
-	}
-	if opts.AdaptiveThreshold && len(candidates) > 1 {
-		threshold = adaptiveThresholdElbow(candidates, threshold)
-	}
-
 	// No access-count write-back: a background read-modify-upsert under Bounded
 	// consistency could recreate a memory forgotten in the meantime.
-	return applyRetrieveThreshold(candidates, limit, threshold)
+	return finalizePolicyRetrieve(candidates, opts, threshold, limit)
 }
 
 // retainProjectMatches keeps candidates whose stored project id equals the
@@ -199,6 +192,19 @@ func qdrantRetrieveQuery(limit int, threshold float32, opts RetrieveOptions) (ui
 }
 
 func finalizePolicyRetrieve(candidates []*RetrieveResult, opts RetrieveOptions, threshold float32, limit int) []*RetrieveResult {
+	// RRF combines ranks, so its scores are not cosine similarities.
+	// Find the elbow on the full vector window, then rank every eligible
+	// memory before taking the limit. Weighted fusion keeps its own floor.
+	if opts.HybridSearch && opts.HybridMode == "rrf" && len(candidates) > 1 {
+		if opts.AdaptiveThreshold {
+			threshold = adaptiveThresholdElbow(candidates, threshold)
+		}
+		eligible := applyRetrieveThreshold(candidates, len(candidates), threshold)
+		if len(eligible) > 1 {
+			eligible = hybridRerankCandidates(eligible, opts)
+		}
+		return eligible[:min(limit, len(eligible))]
+	}
 	if opts.HybridSearch && len(candidates) > 1 {
 		candidates = hybridRerankCandidates(candidates, opts)
 	}

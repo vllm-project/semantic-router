@@ -1432,3 +1432,19 @@ func TestMilvusStore_Retrieve_KeepsANonPositiveMinSimilarity(t *testing.T) {
 		assert.Len(t, results, tt.want, tt.name)
 	}
 }
+
+func TestMilvusRRFSimilarityFloor(t *testing.T) {
+	store, _ := setupTestStore()
+	sr := client.SearchResult{
+		ResultCount: 2, Scores: []float32{1, 0.1},
+		Fields: []entity.Column{
+			entity.NewColumnVarChar("id", []string{"a", "b"}),
+			entity.NewColumnVarChar("content", []string{"project budget", "rain tomorrow"}),
+			entity.NewColumnVarChar("memory_type", []string{"semantic", "semantic"}),
+		},
+	}
+	opts := RetrieveOptions{Query: "project budget", HybridSearch: true, HybridMode: "rrf"}
+	got := store.finalizeRetrieveResults(sr, opts, 2, 0.7)
+	require.Len(t, got, 1)
+	require.Equal(t, "a", got[0].Memory.ID)
+}
