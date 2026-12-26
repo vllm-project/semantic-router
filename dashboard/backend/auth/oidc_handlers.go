@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -330,33 +329,40 @@ func oidcCallbackHandler(svc *Service, w http.ResponseWriter, r *http.Request) {
 		fail("", outcome, http.StatusUnauthorized, map[string]string{"reason": err.Error()})
 		return
 	}
-	domain := identity.Email[strings.LastIndex(identity.Email, "@")+1:]
+	domain := ""
+	if at := strings.LastIndex(identity.Email, "@"); at >= 0 {
+		domain = identity.Email[at+1:]
+	}
 	if !emailDomainAllowed(identity.Email, svc.oidc.cfg.Domains) {
 		fail("", "domain", http.StatusForbidden, map[string]string{"domain": domain})
 		return
 	}
 	role := svc.oidc.roleFor(identity.Claims)
-	user, outcome, err := svc.syncOIDCAccount(r, identity, role)
+	syncResult, err := svc.store.SyncOIDCAccount(r.Context(), OIDCSyncInput{
+		Email:  identity.Email,
+		Name:   identity.Name,
+		Role:   role,
+		Domain: domain,
+	}, auditOriginFromRequest(r))
 	if err != nil {
-		var userID string
-		if user != nil {
-			userID = user.ID
-		}
-		if outcome == "" {
+		var refusal *oidcRefusalError
+		if errors.As(err, &refusal) {
+			fail(refusal.userID, refusal.outcome, http.StatusForbidden, map[string]string{"domain": domain, "role": role})
+		} else {
 			log.Printf("OIDC account sync failed: %v", err)
-			outcome = "error"
+			fail("", "error", http.StatusInternalServerError, map[string]string{"domain": domain, "role": role})
 		}
-		fail(userID, outcome, http.StatusForbidden, map[string]string{"domain": domain, "role": role})
 		return
 	}
-	token, err := svc.issueTokenForContext(r.Context(), user)
+	// The account sync and its audit event have already committed.
+	// Session issuance failure records auth.oidc.error without setting session cookies.
+	token, err := svc.issueTokenForContext(r.Context(), syncResult.User)
 	if err != nil {
 		log.Printf("OIDC session failed: %v", err)
-		fail(user.ID, "error", http.StatusInternalServerError, nil)
+		fail(syncResult.User.ID, "error", http.StatusInternalServerError, nil)
 		return
 	}
 	setSessionCookies(w, r, svc, token)
-	svc.auditOIDC(r, user.ID, outcome, http.StatusOK, map[string]string{"role": user.Role, "domain": domain})
 	http.Redirect(w, r, flow.Next, http.StatusFound)
 }
 
@@ -390,53 +396,9 @@ func (p *oidcProvider) roleFor(claims map[string]any) string {
 	return best
 }
 
-// syncOIDCAccount finds the account of a verified email or creates it, and
-// sets its role to the mapped one at every sign-in, a demotion included. It
-// returns the outcome to audit; on an error, a non-empty outcome is a refusal
-// the person should see.
-func (s *Service) syncOIDCAccount(r *http.Request, identity *oidcIdentity, role string) (*User, string, error) {
-	ctx := r.Context()
-	id, _, _, currentRole, status, _, _, _, _, err := s.store.GetUserByEmail(ctx, identity.Email)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		if role == "" {
-			return nil, "role", errors.New("no role for this account")
-		}
-		name := identity.Name
-		if name == "" {
-			name, _, _ = strings.Cut(identity.Email, "@")
-		}
-		user, createErr := s.store.CreateUser(ctx, identity.Email, name, "", role, defaultUserStatusActive)
-		if createErr != nil {
-			return nil, "", createErr
-		}
-		return user, "created", s.store.UpdateLoginTime(ctx, user.ID)
-	case err != nil:
-		return nil, "", err
-	}
-	existing := &User{ID: id}
-	if status != defaultUserStatusActive {
-		return existing, "disabled", ErrUserNotActive
-	}
-	if role == "" {
-		return existing, "role", errors.New("no role for this account")
-	}
-	outcome := "linked"
-	if role != currentRole {
-		if _, updateErr := s.store.UpdateUserRoleOrStatus(ctx, id, role, ""); updateErr != nil {
-			return existing, "", updateErr
-		}
-		outcome = "role_synced"
-	}
-	if err = s.store.UpdateLoginTime(ctx, id); err != nil {
-		return existing, "", err
-	}
-	user, err := s.store.GetUserByID(ctx, id)
-	return user, outcome, err
-}
-
-// auditOIDC records one sign-in outcome. It never records a token, a code or
-// the email itself.
+// auditOIDC records OIDC refusals and errors outside a write transaction.
+// SyncOIDCAccount records created, linked, and role_synced events atomically
+// with the account sync. auditOIDC never records a token, code, or email address.
 func (s *Service) auditOIDC(r *http.Request, userID, outcome string, status int, extra map[string]string) {
 	payload := map[string]string{"outcome": outcome}
 	for key, value := range extra {
