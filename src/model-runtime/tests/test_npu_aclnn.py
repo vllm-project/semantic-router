@@ -13,13 +13,18 @@ from vllm_srun.accel import npu_aclnn
 from vllm_srun.accel.kernels import (
     Kernel,
     chunk_gated_delta_rule_ref,
+    gated_delta_heads,
     l2norm,
     reference_kernels,
 )
 from vllm_srun.accel.npu import NPUAccelerator
 from vllm_srun.engines.native.engine import NativeEngineModel
-from vllm_srun.engines.native.models.packed import packed_unavailable
-from vllm_srun.engines.native.models.qwen3_5 import Qwen3_5Backbone
+from vllm_srun.engines.native.models.packed import (
+    Packed,
+    packed_gated_delta,
+    packed_unavailable,
+)
+from vllm_srun.engines.native.models.qwen3_5 import GatedDeltaNet, Qwen3_5Backbone
 from vllm_srun.engines.native.models.tree import varlen
 
 
@@ -32,16 +37,18 @@ def _inputs(
     t: int,
     *,
     heads: int = 4,
+    k_heads: int | None = None,
     k_dim: int = 16,
     v_dim: int | None = None,
     dtype: torch.dtype = torch.bfloat16,
     seed: int = 0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     torch.manual_seed(seed)
+    kh = heads if k_heads is None else k_heads
     vd = k_dim if v_dim is None else v_dim
     return (
-        torch.randn(b, t, heads, k_dim, dtype=dtype),
-        torch.randn(b, t, heads, k_dim, dtype=dtype),
+        torch.randn(b, t, kh, k_dim, dtype=dtype),
+        torch.randn(b, t, kh, k_dim, dtype=dtype),
         torch.randn(b, t, heads, vd, dtype=dtype),
         -torch.rand(b, t, heads, dtype=torch.float32) * 0.5,
         torch.rand(b, t, heads, dtype=dtype) * 0.5,
@@ -59,12 +66,13 @@ def fake_npu_chunk_gated_delta_rule(
     scale: float,
     g: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Stand-in CANN ACLNN op: checks packed 3D contract and runs exact per-seq ref."""
+    """Stand-in CANN ACLNN op: checks packed 3D contract (with grouped Q/K) and runs per-seq ref."""
     assert q.ndim == k.ndim == v.ndim == 3
     assert {q.dtype, k.dtype, v.dtype, beta.dtype, initial_state.dtype} == {
         torch.bfloat16
     }
     assert g.dtype == torch.float32 and actual_seq_lengths.dtype == torch.int32
+    assert v.shape[1] % q.shape[1] == 0 and q.shape[1] == k.shape[1]
     assert initial_state.shape == (
         actual_seq_lengths.numel(),
         v.shape[1],
@@ -73,12 +81,18 @@ def fake_npu_chunk_gated_delta_rule(
     )
     assert scale == pytest.approx(k.shape[2] ** -0.5)
 
+    q_exp, k_exp = q, k
+    if v.shape[1] > q.shape[1]:
+        rep = v.shape[1] // q.shape[1]
+        q_exp = q.repeat_interleave(rep, dim=1)
+        k_exp = k.repeat_interleave(rep, dim=1)
+
     outs, states, offset = [], [], 0
     for idx, length in enumerate(actual_seq_lengths.tolist()):
         end = offset + int(length)
         out_i, st_i = chunk_gated_delta_rule_ref(
-            q[offset:end].unsqueeze(0),
-            k[offset:end].unsqueeze(0),
+            q_exp[offset:end].unsqueeze(0),
+            k_exp[offset:end].unsqueeze(0),
             v[offset:end].unsqueeze(0),
             g[offset:end].unsqueeze(0),
             beta[offset:end].unsqueeze(0),
@@ -363,3 +377,140 @@ def test_native_engine_generate_disables_approximate_only(monkeypatch):
     # Minimal stubs without a kernels attribute still work.
     del model.kernels
     assert call() == [[1, 2]]
+
+
+def test_grouped_heads_zero_state_cache_and_actual_seq_lengths(
+    fake_torch_npu, monkeypatch
+):
+    """ACLNN receives unexpanded grouped Q/K, reuses cached zero state, and uses ``Packed.actual_seq_lengths``."""
+    monkeypatch.setattr(npu_aclnn, "_ZERO_STATE_CACHE", {})
+    seen: list[dict[str, object]] = []
+
+    def recording_op(q, k, v, **kwargs):
+        seen.append(
+            {
+                "q_heads": q.shape[1],
+                "k_heads": k.shape[1],
+                "v_heads": v.shape[1],
+                "init_ptr": kwargs["initial_state"].data_ptr(),
+                "init_is_inference": kwargs["initial_state"].is_inference(),
+                "seq_lengths": kwargs["actual_seq_lengths"],
+            }
+        )
+        return fake_npu_chunk_gated_delta_rule(q, k, v, **kwargs)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "torch_npu",
+        SimpleNamespace(npu_chunk_gated_delta_rule=recording_op),
+    )
+
+    q, k, v, g, beta = _inputs(1, 30, heads=4, k_heads=2, seed=11)
+    q_aclnn, k_aclnn = gated_delta_heads(npu_aclnn.chunk_gated_delta_rule, q, k, v)
+    assert q_aclnn.shape[2] == 2 and k_aclnn.shape[2] == 2
+    q_ref, k_ref = gated_delta_heads(chunk_gated_delta_rule_ref, q, k, v)
+    assert q_ref.shape[2] == 4 and k_ref.shape[2] == 4
+
+    packed = Packed([11, 19], torch.device("cpu"))
+    with torch.inference_mode():
+        out1, _ = npu_aclnn.chunk_gated_delta_rule(
+            q_aclnn,
+            k_aclnn,
+            v,
+            g=g,
+            beta=beta,
+            use_qk_l2norm_in_kernel=True,
+            cu_seqlens=packed.cu_seqlens,
+            cu_seqlens_cpu=packed.cu_seqlens_cpu,
+            actual_seq_lengths=packed.actual_seq_lengths,
+        )
+    out2, _ = npu_aclnn.chunk_gated_delta_rule(
+        q_aclnn,
+        k_aclnn,
+        v,
+        g=g,
+        beta=beta,
+        use_qk_l2norm_in_kernel=True,
+        cu_seqlens=packed.cu_seqlens,
+        cu_seqlens_cpu=packed.cu_seqlens_cpu,
+        actual_seq_lengths=packed.actual_seq_lengths,
+    )
+    assert torch.equal(out1, out2)
+    assert len(seen) == 2
+    assert (
+        seen[0]["q_heads"] == 2 and seen[0]["k_heads"] == 2 and seen[0]["v_heads"] == 4
+    )
+    assert seen[0]["init_ptr"] == seen[1]["init_ptr"]
+    assert seen[0]["init_is_inference"] is False
+    assert seen[0]["seq_lengths"] is packed.actual_seq_lengths
+
+    # Fallback on FP32 expands grouped heads cleanly.
+    fp32 = _inputs(1, 12, heads=4, k_heads=2, dtype=torch.float32, seed=12)
+    got_fb, _ = npu_aclnn.chunk_gated_delta_rule(*fp32, use_qk_l2norm_in_kernel=True)
+    ref_fb, _ = chunk_gated_delta_rule_ref(
+        fp32[0].repeat_interleave(2, dim=2),
+        fp32[1].repeat_interleave(2, dim=2),
+        fp32[2],
+        fp32[3],
+        fp32[4],
+        use_qk_l2norm_in_kernel=True,
+    )
+    assert torch.equal(got_fb, ref_fb)
+
+
+def test_gdn_module_grouped_heads_forward_and_packed(fake_torch_npu, monkeypatch):
+    """``GatedDeltaNet.forward`` and ``packed_gated_delta`` pass unexpanded grouped heads to ACLNN."""
+    seen_q_heads: list[int] = []
+
+    def recording_op(q, k, v, **kwargs):
+        seen_q_heads.append(int(q.shape[1]))
+        return fake_npu_chunk_gated_delta_rule(q, k, v, **kwargs)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "torch_npu",
+        SimpleNamespace(npu_chunk_gated_delta_rule=recording_op),
+    )
+    cfg = {
+        "hidden_size": 32,
+        "linear_num_value_heads": 4,
+        "linear_num_key_heads": 2,
+        "linear_key_head_dim": 8,
+        "linear_value_head_dim": 8,
+        "linear_conv_kernel_dim": 4,
+        "rms_norm_eps": 1e-6,
+    }
+    torch.manual_seed(20)
+    gdn = GatedDeltaNet(cfg).to(torch.bfloat16)
+    with torch.no_grad():
+        gdn.A_log.normal_(0.0, 0.2)
+        gdn.dt_bias.normal_(0.0, 0.2)
+
+    kernels_aclnn = reference_kernels("cpu")
+    kernels_aclnn.register(
+        Kernel(
+            "chunk_gated_delta_rule",
+            npu_aclnn.chunk_gated_delta_rule,
+            "torch-npu-aclnn",
+            exact=False,
+        )
+    )
+    kernels_aclnn.allow_approximate = True
+    kernels_ref = reference_kernels("cpu")
+
+    # Standard padded/unpadded forward.
+    x_pad = torch.randn(2, 10, 32, dtype=torch.bfloat16)
+    with torch.inference_mode():
+        y_aclnn = gdn(x_pad, None, kernels_aclnn)
+        y_ref = gdn(x_pad, None, kernels_ref)
+    assert seen_q_heads == [2]
+    assert torch.allclose(y_aclnn.float(), y_ref.float(), atol=2e-2, rtol=2e-2)
+
+    # Packed varlen forward.
+    packed = Packed([7, 9], torch.device("cpu"))
+    x_pack = torch.randn(1, 16, 32, dtype=torch.bfloat16)
+    with torch.inference_mode():
+        p_aclnn = packed_gated_delta(gdn, x_pack, packed, kernels_aclnn)
+        p_ref = packed_gated_delta(gdn, x_pack, packed, kernels_ref)
+    assert seen_q_heads == [2, 2]
+    assert torch.allclose(p_aclnn.float(), p_ref.float(), atol=2e-2, rtol=2e-2)

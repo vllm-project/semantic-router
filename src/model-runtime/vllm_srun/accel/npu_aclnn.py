@@ -31,7 +31,9 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 _CACHE: dict[str, Any] = {}
 _SEQ_LEN_CACHE: dict[tuple[str, int | None, int, int], torch.Tensor] = {}
+_ZERO_STATE_CACHE: dict[tuple[str, int | None, int, int, int], torch.Tensor] = {}
 _MAX_SEQ_LEN_CACHE = 256
+_MIN_ZERO_STATE_SLOTS = 16
 _DEFAULT_CHUNK_SIZE = 64
 _PROBE = (1, 64, 32, 16, 128)
 
@@ -74,9 +76,33 @@ def _uniform_seq_lengths(
     if cached is None:
         if len(_SEQ_LEN_CACHE) >= _MAX_SEQ_LEN_CACHE:
             _SEQ_LEN_CACHE.clear()
-        cached = torch.full((batch_size,), seq_len, dtype=torch.int32, device=device)
+        with torch.inference_mode(False):
+            cached = torch.full(
+                (batch_size,), seq_len, dtype=torch.int32, device=device
+            )
         _SEQ_LEN_CACHE[key] = cached
     return cached
+
+
+def _zero_initial_state(
+    num_seqs: int, v_heads: int, v_dim: int, k_dim: int, device: torch.device
+) -> torch.Tensor:
+    """Shared read-only zero BF16 initial state sliced to ``num_seqs``.
+
+    ``torch_npu.npu_chunk_gated_delta_rule`` reads ``initial_state`` without
+    in-place mutation, so reusing a cached zero buffer removes 24 per-layer
+    HBM allocations and zero-fills per forward.
+    """
+    key = (device.type, device.index, v_heads, v_dim, k_dim)
+    buf = _ZERO_STATE_CACHE.get(key)
+    if buf is None or buf.shape[0] < num_seqs:
+        cap = max(num_seqs, _MIN_ZERO_STATE_SLOTS)
+        with torch.inference_mode(False):
+            buf = torch.zeros(
+                (cap, v_heads, v_dim, k_dim), dtype=torch.bfloat16, device=device
+            )
+        _ZERO_STATE_CACHE[key] = buf
+    return buf[:num_seqs]
 
 
 def self_test(device: int | None) -> str | None:
@@ -105,10 +131,8 @@ def _probe(device: int | None) -> str | None:
         return torch.rand(*shape, generator=generator).to(target, torch.bfloat16)
 
     try:
-        query = randn(batch, time, heads, dim)
-        key = randn(batch, time, key_heads, dim).repeat_interleave(
-            heads // key_heads, dim=2
-        )
+        query = randn(batch, time, key_heads, dim)
+        key = randn(batch, time, key_heads, dim)
         value = randn(batch, time, heads, dim)
         g = -rand(batch, time, heads).float()
         beta = rand(batch, time, heads)
@@ -138,6 +162,10 @@ def _fallback(
     cu_seqlens_cpu: torch.Tensor | None,
     chunk_size: int = _DEFAULT_CHUNK_SIZE,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
+    if value.shape[-2] > query.shape[-2]:
+        rep = value.shape[-2] // query.shape[-2]
+        query = query.repeat_interleave(rep, dim=2)
+        key = key.repeat_interleave(rep, dim=2)
     if cu_seqlens is None:
         return chunk_gated_delta_rule_ref(
             query,
@@ -207,6 +235,7 @@ def chunk_gated_delta_rule(
     use_qk_l2norm_in_kernel: bool = False,
     cu_seqlens: torch.Tensor | None = None,
     cu_seqlens_cpu: torch.Tensor | None = None,
+    actual_seq_lengths: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Native ``torch_npu.npu_chunk_gated_delta_rule`` wrapper for ``[B, T, H, D]`` and packed varlen inputs."""
     op = _aclnn_op()
@@ -235,47 +264,71 @@ def chunk_gated_delta_rule(
     if cu_seqlens is not None:
         if batch_size != 1:
             raise ValueError(f"cu_seqlens requires batch_size == 1, got {batch_size}")
-        if cu_seqlens_cpu is not None and bool(
-            (cu_seqlens_cpu[1:] <= cu_seqlens_cpu[:-1]).any()
-        ):
-            return _fallback(
-                query,
-                key,
-                value,
-                g,
-                beta,
-                initial_state,
-                output_final_state,
-                use_qk_l2norm_in_kernel,
-                cu_seqlens,
-                cu_seqlens_cpu,
-                chunk_size=chunk_size,
+        if actual_seq_lengths is not None:
+            seq_lengths = actual_seq_lengths
+            num_seqs = int(seq_lengths.numel())
+        else:
+            if cu_seqlens_cpu is not None and bool(
+                (cu_seqlens_cpu[1:] <= cu_seqlens_cpu[:-1]).any()
+            ):
+                return _fallback(
+                    query,
+                    key,
+                    value,
+                    g,
+                    beta,
+                    initial_state,
+                    output_final_state,
+                    use_qk_l2norm_in_kernel,
+                    cu_seqlens,
+                    cu_seqlens_cpu,
+                    chunk_size=chunk_size,
+                )
+            seq_lengths = (
+                (cu_seqlens[1:] - cu_seqlens[:-1]).to(dtype=torch.int32).contiguous()
             )
-        actual_seq_lengths = (
-            (cu_seqlens[1:] - cu_seqlens[:-1]).to(dtype=torch.int32).contiguous()
-        )
-        num_seqs = int(actual_seq_lengths.numel())
+            num_seqs = int(seq_lengths.numel())
     else:
-        actual_seq_lengths = _uniform_seq_lengths(batch_size, seq_len, query.device)
+        seq_lengths = _uniform_seq_lengths(batch_size, seq_len, query.device)
         num_seqs = batch_size
 
     q_flat = query.reshape(-1, k_heads, k_dim)
     k_flat = key.reshape(-1, key.shape[-2], k_dim)
     if use_qk_l2norm_in_kernel:
-        q_flat = l2norm(q_flat.float(), dim=-1, eps=1e-6).to(torch.bfloat16)
-        k_flat = l2norm(k_flat.float(), dim=-1, eps=1e-6).to(torch.bfloat16)
-    q_flat = q_flat.contiguous()
-    k_flat = k_flat.contiguous()
-    v_flat = value.reshape(-1, v_heads, v_dim).contiguous()
-    g_flat = g.reshape(-1, v_heads).to(torch.float32).contiguous()
-    beta_flat = beta.reshape(-1, v_heads).to(torch.bfloat16).contiguous()
+        if q_flat.shape == k_flat.shape:
+            # Fuse Q and K FP32 L2-norm into one launch chain; stack copies
+            # strided splits once and unbind yields contiguous [T, H, D] views.
+            qk = torch.stack((q_flat, k_flat), dim=0).float()
+            qk = l2norm(qk, dim=-1, eps=1e-6).to(torch.bfloat16)
+            q_flat, k_flat = qk[0], qk[1]
+        else:
+            q_flat = l2norm(q_flat.float(), dim=-1, eps=1e-6).to(torch.bfloat16)
+            k_flat = l2norm(k_flat.float(), dim=-1, eps=1e-6).to(torch.bfloat16)
+            if not q_flat.is_contiguous():
+                q_flat = q_flat.contiguous()
+            if not k_flat.is_contiguous():
+                k_flat = k_flat.contiguous()
+    else:
+        if not q_flat.is_contiguous():
+            q_flat = q_flat.contiguous()
+        if not k_flat.is_contiguous():
+            k_flat = k_flat.contiguous()
+    v_flat = value.reshape(-1, v_heads, v_dim)
+    if not v_flat.is_contiguous():
+        v_flat = v_flat.contiguous()
+    g_flat = g.reshape(-1, v_heads)
+    if g_flat.dtype != torch.float32:
+        g_flat = g_flat.to(torch.float32)
+    if not g_flat.is_contiguous():
+        g_flat = g_flat.contiguous()
+    beta_flat = beta.reshape(-1, v_heads)
+    if beta_flat.dtype != torch.bfloat16:
+        beta_flat = beta_flat.to(torch.bfloat16)
+    if not beta_flat.is_contiguous():
+        beta_flat = beta_flat.contiguous()
 
     if initial_state is None:
-        state_in = torch.zeros(
-            (num_seqs, v_heads, v_dim, k_dim),
-            dtype=torch.bfloat16,
-            device=query.device,
-        )
+        state_in = _zero_initial_state(num_seqs, v_heads, v_dim, k_dim, query.device)
     else:
         state_in = initial_state.transpose(-1, -2).to(torch.bfloat16).contiguous()
 
@@ -285,7 +338,7 @@ def chunk_gated_delta_rule(
         v_flat,
         beta=beta_flat,
         initial_state=state_in,
-        actual_seq_lengths=actual_seq_lengths,
+        actual_seq_lengths=seq_lengths,
         scale=float(k_dim**-0.5),
         g=g_flat,
     )
@@ -296,3 +349,9 @@ def chunk_gated_delta_rule(
         else None
     )
     return out, state
+
+
+# ``torch_npu.npu_chunk_gated_delta_rule`` accepts grouped key heads natively
+# (``k_heads < v_heads``), matching ``kernels.gated_delta_heads``.
+chunk_gated_delta_rule.grouped_heads = True  # type: ignore[attr-defined]
+chunk_gated_delta_rule.accepts_actual_seq_lengths = True  # type: ignore[attr-defined]
