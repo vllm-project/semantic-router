@@ -39,45 +39,45 @@ models:
     summary: >-
       The smallest Decision 3.0 model, a pruned d3-lite. It answers your own
       questions about text, images and video on a small GPU.
-    records: [decision3-parity.md, decision3-batching.md, d3-edge-cuda-validation.md]
+    records: [decision3-parity.md, decision3-batching.md, d3-edge-cuda-validation.md, cuda-b200-parity.md]
   vllm-sr/d3-lite:
     page: d3-lite
     summary: >-
       A small Decision 3.0 model for questions about text, images and video,
       and the base that vela3-lite's adapters were trained on.
-    records: [decision3-parity.md]
+    records: [decision3-parity.md, cuda-b200-parity.md]
   vllm-sr/d3-nano:
     page: d3-nano
     summary: >-
       A 2B Decision 3.0 model for your own questions about text, images and
       video.
-    records: [decision3-parity.md]
+    records: [decision3-parity.md, cuda-b200-parity.md]
   vllm-sr/d3.1-nano:
     page: d3-1-nano
     summary: >-
       A 2B Decision 3.0 model for your own questions about text, images and
       video, released after d3-nano. It reads a request's input once and
       answers every question from that reading.
-    records: [rocm-d3.1-nano.md]
+    records: [rocm-d3.1-nano.md, cuda-b200-parity.md]
   vllm-sr/d3-mini:
     page: d3-mini
     summary: >-
       A 4B Decision 3.0 model for your own questions about text, images and
       video, and the base of vela3-mini.
-    records: [decision3-parity.md, npu-bf16-ascend950dt.md]
+    records: [decision3-parity.md, npu-bf16-ascend950dt.md, cuda-b200-parity.md]
   vllm-sr/d3-flash:
     page: d3-flash
     summary: >-
       A 9B Decision 3.0 model for your own questions about text, images and
       video, and the base of vela3-flash.
-    records: [decision3-parity.md]
+    records: [decision3-parity.md, cuda-b200-parity.md]
   vllm-sr/d3:
     page: d3
     summary: >-
       The 27B Decision 3.0 model, the family's largest, for your own questions
       about text, images and video. Its quantized packages hold it in a third
       to three fifths of the memory.
-    records: [decision3-parity.md, decision3-quantized.md, decision3-device-memory.md]
+    records: [decision3-parity.md, decision3-quantized.md, decision3-device-memory.md, cuda-b200-parity.md]
     quantized_packages:
       - vllm-sr/d3-FP8
       - vllm-sr/d3-W4A16-AWQ
@@ -92,7 +92,7 @@ models:
       input costs little more than asking one. It also locates things in
       images and videos.
     api_question_types: [box, track]
-    records: [state-once.md]
+    records: [state-once.md, cuda-b200-parity.md]
   vllm-sr/d3-ultra:
     page: d3-ultra
     summary: >-
@@ -100,7 +100,7 @@ models:
       front of its state, so every question sees what else is asked. It is also
       offered as a hosted System One API.
     api_question_types: [box, track]
-    records: [d3-ultra.md, state-once.md]
+    records: [d3-ultra.md, state-once.md, cuda-b200-parity.md]
 
   vllm-sr/Decision-2.0-Kai-0.6B:
     page: kai-0-6b
@@ -186,7 +186,7 @@ models:
       The default decision model. A CPU-friendly encoder with trained adapters
       for every built-in routing question, calibrated thresholds, and spans for
       PII and hallucination checks.
-    records: [vela3-parity.md, cuda-vela3-parity.md, vela3-router-signals.md, rocm-vela3-golden-answers.md]
+    records: [vela3-parity.md, cuda-vela3-parity.md, vela3-router-signals.md, rocm-vela3-golden-answers.md, cuda-b200-parity.md]
   vllm-sr/vela3.1-fast:
     page: vela3-1-fast
     family_label: Vela 3.1
@@ -194,53 +194,53 @@ models:
       The Vela 3.1 release of vela3-fast: the same router questions and spans
       with new weights, and described yes/no questions such as "can wait" or
       "needs immediate action". Opt-in; it has no calibrated thresholds yet.
-    records: [cuda-vela3-parity.md, rocm-vela3-golden-answers.md]
+    records: [cuda-vela3-parity.md, rocm-vela3-golden-answers.md, cuda-b200-parity.md]
   vllm-sr/vela3-fast-vision:
     page: vela3-fast-vision
     summary: >-
       A CPU-friendly encoder that reads images: it answers choice and noul
       questions about a state and up to three images. It answers no span or
       score questions, and needs PyTorch 2.12 or newer.
-    records: [vela3v-parity.md, vela3v-preprocessing.md, rocm-vela3-golden-answers.md]
+    records: [vela3v-parity.md, vela3v-preprocessing.md, rocm-vela3-golden-answers.md, cuda-b200-parity.md]
   vllm-sr/vela3-lite:
     page: vela3-lite
     summary: >-
       Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans,
       and image input, with lower latency on a small GPU.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-b200-parity.md]
   vllm-sr/vela3-mini:
     page: vela3-mini
     summary: >-
       Vela 3.0 on d3-mini: more accuracy than vela3-lite, with the built-in
       questions still on trained adapters and spans.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-b200-parity.md]
   vllm-sr/vela3-flash:
     page: vela3-flash
     summary: >-
       Vela 3.0 on d3-flash: a 9B decision model with trained adapters for the
       built-in questions and spans.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-b200-parity.md]
   vllm-sr/vela3-turbo:
     page: vela3-turbo
     summary: >-
       Vela 3.0 on d3-turbo, the largest Vela: it answers each request on
       d3-turbo's state-once path, then asks the router questions again with
       their adapters on.
-    records: [vela3-d3-parity.md, state-once.md]
+    records: [vela3-d3-parity.md, state-once.md, cuda-b200-parity.md]
   vllm-sr/vela3.1-pico-380m:
     page: vela3-1-pico-380m
     summary: >-
       A small Vela 3.1 model: one 380M encoder answers the built-in routing
       questions and the PII and hallucination spans, a whole call in one pass
       when it fits 8,192 tokens. Opt-in; it has no calibrated thresholds yet.
-    records: [vela31-pico-parity.md, cuda-vela31-pico-parity.md, rocm-vela3-golden-answers.md]
+    records: [vela31-pico-parity.md, cuda-vela31-pico-parity.md, rocm-vela3-golden-answers.md, cuda-b200-parity.md]
   vllm-sr/vela3.1-pico-150m:
     page: vela3-1-pico-150m
     summary: >-
       The smallest Vela 3.1 model, a 150M encoder for small CPU hosts, with
       the same questions and spans as vela3.1-pico-380m. Opt-in; it has no
       calibrated thresholds yet.
-    records: [vela31-pico-parity.md, cuda-vela31-pico-parity.md, rocm-vela3-golden-answers.md]
+    records: [vela31-pico-parity.md, cuda-vela31-pico-parity.md, rocm-vela3-golden-answers.md, cuda-b200-parity.md]
 
   vllm-sr/Vela-2.0-0.3B:
     page: vela-2-0-3b
@@ -277,4 +277,4 @@ models:
       verify answers, extract values, name relations, find spans and locate
       things in images and videos.
     api_question_types: [verify, extract, relation, span, box, track]
-    records: [rocm-mobius-1-parity.md, rocm-mobius-1-throughput.md, rocm-mobius-1-many-questions.md]
+    records: [rocm-mobius-1-parity.md, rocm-mobius-1-throughput.md, rocm-mobius-1-many-questions.md, cuda-b200-parity.md]

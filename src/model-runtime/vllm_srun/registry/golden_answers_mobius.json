@@ -1,41 +1,73 @@
 {
- "vllm-sr/mobius-1": {
-  "answers": {
-   "rocm:gfx942": {
-    "difficulty": {
-     "confidence": 0.6227964535355568,
-     "legend": {
-      "0": "Trivial",
-      "1": "Moderate",
-      "2": "Hard"
-     },
-     "probabilities": {
-      "0": 0.1644260436296463,
-      "1": 0.7485309839248657,
-      "2": 0.08704298734664917
-     },
-     "score": 0.9226169586181641,
-     "type": "score"
+  "vllm-sr/mobius-1": {
+    "answers": {
+      "rocm:gfx942": {
+        "difficulty": {
+          "confidence": 0.6227964535355568,
+          "legend": {
+            "0": "Trivial",
+            "1": "Moderate",
+            "2": "Hard"
+          },
+          "probabilities": {
+            "0": 0.1644260436296463,
+            "1": 0.7485309839248657,
+            "2": 0.08704298734664917
+          },
+          "score": 0.9226169586181641,
+          "type": "score"
+        },
+        "domain": {
+          "choice": "code",
+          "confidence": 0.9903191699151717,
+          "probabilities": {
+            "code": 0.9935461132767811,
+            "math": 0.0037185794141943217,
+            "other": 0.002735307309024579
+          },
+          "type": "choice"
+        },
+        "reasoning": {
+          "noul": 0.5819838279808784,
+          "type": "noul"
+        }
+      },
+      "cuda:sm_100": {
+        "difficulty": {
+          "confidence": 0.6207404173910618,
+          "legend": {
+            "0": "Trivial",
+            "1": "Moderate",
+            "2": "Hard"
+          },
+          "probabilities": {
+            "0": 0.166383296251297,
+            "1": 0.7471602559089661,
+            "2": 0.08645642548799515
+          },
+          "score": 0.9200731068849564,
+          "type": "score"
+        },
+        "domain": {
+          "choice": "code",
+          "confidence": 0.9903559221381822,
+          "probabilities": {
+            "code": 0.9935706147587883,
+            "math": 0.0037039452614733626,
+            "other": 0.0027254399797384346
+          },
+          "type": "choice"
+        },
+        "reasoning": {
+          "noul": 0.583814769899421,
+          "type": "noul"
+        }
+      }
     },
-    "domain": {
-     "choice": "code",
-     "confidence": 0.9903191699151717,
-     "probabilities": {
-      "code": 0.9935461132767811,
-      "math": 0.0037185794141943217,
-      "other": 0.002735307309024579
-     },
-     "type": "choice"
-    },
-    "reasoning": {
-     "noul": 0.5819838279808784,
-     "type": "noul"
+    "revision": "e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
+    "torch": {
+      "rocm:gfx942": "2.13.0+git733fca1",
+      "cuda:sm_100": "2.14.1+cu130"
     }
-   }
-  },
-  "revision": "e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
-  "torch": {
-   "rocm:gfx942": "2.13.0+git733fca1"
   }
- }
 }
