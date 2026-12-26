@@ -5,11 +5,13 @@
 kernels for `cuda:sm_90`, as d3-edge's `cuda:sm_89` reference and pins do for
 NVIDIA L4 ([`d3-edge-cuda-validation.md`](d3-edge-cuda-validation.md)).
 
-- **Date:** 2026-12-12; package parity and the recheck on 2026-12-16.
+- **Date:** 2026-12-12; package parity and the recheck on 2026-12-16, both
+  repeated on 2026-12-26.
 - **Hardware:** NVIDIA H200 (`sm_90`, 143771 MiB), driver 580.196.11.
 - **Head:** `0db1d6162ee8e77e7c94099de6629214e7b1d8e8` for the recording;
   `defe9448db20152711c694dbe56c42730fe087b3` for the package parity and the
-  recheck.
+  recheck; `342b921b41fd34383c0fea7b0d1d37bed0234b4e` for the repeat, with the
+  same results.
 - **Stack:** a venv, not the published image: Python 3.12.16, torch
   2.10.0+cu128 (the version `Dockerfile.extproc` pins for CUDA), Triton 3.6.0,
   fla-core 0.5.2. The package side ran Transformers 5.17.0 and torchvision
@@ -110,4 +112,46 @@ python3 tools/kernel_choices.py vllm-sr/d3.1-nano --autotune-cache REF \
 python3 tools/golden_answers.py vllm-sr/d3.1-nano --device cuda:0 \
   --record vllm_srun/registry/golden_answers_decision3.json
 vllm-srun serve vllm-sr/d3.1-nano --device cuda:0
+```
+
+For the package parity, start both servers:
+
+```bash
+python3 PACKAGE_DIR/d3_server.py --model PACKAGE_DIR --device cuda:0 \
+  --verify full --no-warmup --port 8101
+vllm-srun serve vllm-sr/d3.1-nano --device cuda:0 --port 8102 \
+  --systemone-schema vllm-sr/4.0 --result-cache-entries 0
+```
+
+Then compare the 19 requests and the two golden requests from
+`src/model-runtime`:
+
+```python
+import sys
+
+sys.path.insert(0, "tools")
+from decision3_parity import collect, panel
+from vllm_srun.families.decision3 import family
+
+golden = {
+    "golden-text": {"state": family.GOLDEN_STATE, "questions": family.GOLDEN_QUESTIONS},
+    "golden-image": {
+        "state": "Describe the attached image.",
+        "questions": family.GOLDEN_IMAGE_QUESTIONS,
+        "images": [family.GOLDEN_IMAGE],
+    },
+}
+cases = panel() + [{"id": name, "body": body} for name, body in golden.items()]
+package, native = (collect(f"http://127.0.0.1:{port}", cases) for port in (8101, 8102))
+
+
+def values(answer):
+    return {"yes": answer["noul"], "no": 1 - answer["noul"]} if answer["type"] == "noul" else answer["probabilities"]
+
+
+for left, right in zip(package, native, strict=True):
+    pairs = [(values(a), values(right["response"]["answers"][key])) for key, a in left["response"]["answers"].items()]
+    equal = sum(max(a, key=a.get) == max(b, key=b.get) for a, b in pairs)
+    delta = max(abs(a[key] - b[key]) for a, b in pairs for key in a)
+    print(f"{left['id']}: {equal}/{len(pairs)} decisions equal, max |dp| {delta:.4f}")
 ```
