@@ -1641,3 +1641,50 @@ def test_a_caller_records_its_group_timing_and_a_failed_forward_counts():
         assert timing.done > 0
     finally:
         failing.stop()
+
+
+def test_depth_counts_waiting_jobs_in_a_shared_batch():
+    gate = threading.Event()
+    names = [str(i) for i in range(8)]
+    model = GatedModel(gates=dict.fromkeys(names, gate))
+    args = EngineArgs(max_num_seqs=4, max_num_batched_tokens=512)
+    scheduler = Scheduler(model, batcher(model, args))
+    futures = scheduler.submit_group(
+        [[item(name, 8)] for name in names], deadlines=[None] * len(names)
+    )
+    assert scheduler.depth() == 8
+    scheduler.start()
+    try:
+        assert model.entered.wait(5)
+        assert len(model.calls[0]) == 4
+        assert scheduler.depth() == 4
+        waiting = next(i for i, name in enumerate(names) if name not in model.calls[0])
+        assert futures[waiting].cancel()
+        assert scheduler.depth() == 3
+        gate.set()
+        for future in futures:
+            if not future.cancelled():
+                future.result(timeout=5)
+        assert scheduler.depth() == 0
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+def test_depth_excludes_remaining_batches_of_a_started_job():
+    gate = threading.Event()
+    model = GatedModel(gates={"a": gate, "b": gate, "c": gate})
+    scheduler = Scheduler(model, batcher(model, ALONE))
+    future = scheduler.submit([item(name, 8) for name in "abc"], deadline=None)
+    scheduler.start()
+    try:
+        assert model.entered.wait(5)
+        assert len(model.calls[0]) == 1
+        assert scheduler.depth() == 0
+        gate.set()
+        future.result(timeout=5)
+        assert len(model.calls) == 3
+        assert scheduler.depth() == 0
+    finally:
+        gate.set()
+        scheduler.stop()
