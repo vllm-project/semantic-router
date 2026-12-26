@@ -875,6 +875,13 @@ def cache_observation_report(
         for row in completed
         if isinstance(row["provider_cache_observation"], dict)
     ]
+    reporting_observations = [
+        row["provider_cache_observation"]
+        for row in successes
+        if row["status"] == "completed"
+        and row["output_complete"] is True
+        and isinstance(row["provider_cache_observation"], dict)
+    ]
     receipts = [
         row["provider_cache_observation"]
         for row in repeats
@@ -885,7 +892,9 @@ def cache_observation_report(
         for row in observations
     )
     states = [
-        row["state"] for row in observations if row["state"] in CACHE_REPORTING_STATES
+        row["state"]
+        for row in reporting_observations
+        if row["state"] in CACHE_REPORTING_STATES
     ]
     usage_complete = (
         execution_complete
@@ -906,7 +915,7 @@ def cache_observation_report(
         if tokens is not None
         else None
     )
-    field_count = sum(row["field_present"] is True for row in observations)
+    field_count = sum(row["field_present"] is True for row in reporting_observations)
     latencies = [
         row["latency_s"] * 1000 for row in completed if row["latency_s"] is not None
     ]
@@ -953,7 +962,9 @@ def cache_observation_report(
             max(states, key=CACHE_REPORTING_STATES.index) if states else None
         ),
         "cache_reporting_counts": dict(
-            Counter(row["state"] or row["qualification"] for row in observations)
+            Counter(
+                row["state"] or row["qualification"] for row in reporting_observations
+            )
         ),
         "cached_token_field_present": field_count,
         "cached_token_field_rate": (
@@ -962,7 +973,7 @@ def cache_observation_report(
             else None
         ),
         "cached_token_source_counts": dict(
-            Counter(row["source"] for row in observations if row["source"])
+            Counter(row["source"] for row in reporting_observations if row["source"])
         ),
         "evidence_reason_counts": dict(
             Counter(reason for row in receipts for reason in row["reasons"])

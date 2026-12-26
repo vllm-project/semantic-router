@@ -182,7 +182,10 @@ def _summary(
                 Counter(
                     row["cached_token_source"]
                     for row in turns
-                    if row["success"] and row["cached_token_source"] is not None
+                    if row["success"]
+                    and row["transport_status"] == "completed"
+                    and row["output_complete"] is True
+                    and row["cached_token_source"] is not None
                 ).items()
             )
         ),

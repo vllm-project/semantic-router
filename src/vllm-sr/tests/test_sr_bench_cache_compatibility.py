@@ -556,6 +556,9 @@ def test_failed_calls_and_unstarted_baseline_remain_in_compatibility_output(
             assert export["router"]["turns"][1]["status"] is None
             assert "0" not in export["router"]["status_counts"]
         failed_turn = export["router"]["turns"][1]
+        assert export["router"]["cached_token_source_counts"] == {
+            "usage.prompt_tokens_details.cached_tokens": 1
+        }
         assert failed_turn["response_model"] == (
             "reported-model" if fault in {"truncated", "length"} else None
         )

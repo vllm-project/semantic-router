@@ -129,7 +129,11 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         streamed = body.get("stream") is True and fault != "buffered"
-        self.send_response(HTTPStatus.OK)
+        self.send_response(
+            HTTPStatus.MULTIPLE_CHOICES
+            if fault == "multiple_choices"
+            else HTTPStatus.OK
+        )
         self.send_header(
             "Content-Type", "text/event-stream" if streamed else "application/json"
         )
@@ -736,6 +740,51 @@ def test_native_field_rate_rounding_does_not_fill_a_missing_cache_bucket(
     assert probe["cached_token_field_rate"] == 0.6667
     assert probe["cached_prompt_ratio"] is None
     assert probe["validation"]["status"] == expected
+
+
+@pytest.mark.parametrize("success_hits", [None, 0], ids=["missing", "reported-zero"])
+def test_non_successful_stream_cannot_qualify_cache_reporting(
+    tmp_path: Path, provider: Provider, service: Server, success_hits: int | None
+) -> None:
+    provider.fault = "multiple_choices"
+    provider.usage_by_request = [
+        [usage(cached=success_hits)],
+        [usage(source="deepseek")],
+    ]
+    value = document(root=tmp_path, provider=provider, repeats=2)
+    value["benchmark_options"] = {
+        cache_probe.BENCHMARK_ID: {
+            "thresholds": {
+                "min_success_rate": 0,
+                "min_cached_token_reporting": "positive",
+                "min_cached_token_field_rate": 1,
+            }
+        }
+    }
+    result = run_cli(service=service, value=value)
+    assert result.returncode == 0, result.stderr
+    probe = json.loads(result.stdout)["summary"]["targets"][0]["cache_observation"]
+    assert probe["execution_complete"] and probe["http_status_counts"] == {
+        "200": 1,
+        "300": 1,
+    }
+    assert probe["repeats"][1]["provider_cache_observation"]["cached_tokens"] == 40
+    state = "missing" if success_hits is None else "reported_zero"
+    assert probe["cached_token_reporting"] == state
+    assert probe["cache_reporting_counts"] == {state: 1}
+    assert (
+        probe["cached_token_field_present"]
+        == probe["cached_token_field_rate"]
+        == (0 if success_hits is None else 1)
+    )
+    assert probe["cached_token_source_counts"] == (
+        {} if success_hits is None else {"usage.prompt_tokens_details.cached_tokens": 1}
+    )
+    assert (
+        probe["validation"]["predicates"]["min_cached_token_reporting"]["status"]
+        == "fail"
+    )
+    assert probe["cached_prompt_ratio"] == (None if success_hits is None else 0.2)
 
 
 @pytest.mark.parametrize("later_omission", [False, True])

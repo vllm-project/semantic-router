@@ -64,6 +64,10 @@ the report does not substitute the successful or reported-field subset. Generic
 from this probe's response-facing observations. Final-response cache fields do
 not establish cache reporting for hidden MoM child calls.
 
+The reporting state, field count and source counts use only completed 2xx
+responses. A non-2xx response cannot satisfy a reporting threshold, even if it
+streams a cache count. Its receipt remains visible in the full cohort.
+
 The frozen native thresholds produce pass/fail/incomplete predicates under
 `validation`. Rates use the native four-decimal rounding and the cache ratio uses
 six decimals. Zero-valued numeric thresholds are disabled, with
