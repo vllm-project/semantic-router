@@ -63,7 +63,8 @@ func (c *runSummaryCache) get(id string, revision runSummaryRevision) (json.RawM
 func (c *runSummaryCache) put(id string, revision runSummaryRevision, summary json.RawMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.entries == nil || len(c.entries) >= maxCachedRunSummaries {
+	_, exists := c.entries[id]
+	if c.entries == nil || (!exists && len(c.entries) >= maxCachedRunSummaries) {
 		c.entries = map[string]cachedRunSummary{}
 	}
 	c.entries[id] = cachedRunSummary{revision: revision, summary: summary}

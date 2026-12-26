@@ -201,6 +201,53 @@ func TestSRBenchRunListRefreshesAfterExternalReconciliation(t *testing.T) {
 	}
 }
 
+func TestSRBenchRunListReconcilesAtCacheCapacity(t *testing.T) {
+	upstream := &summaryUpstream{costs: map[string]any{}, reportReads: map[string]int{}}
+	handler := newSummaryHandler(t, upstream)
+	revision := runSummaryRevision{updatedAt: "t1"}
+	for i := range maxCachedRunSummaries {
+		id := fmt.Sprintf("run-%d", i)
+		upstream.runs = append(upstream.runs, listedTestRun(id, "completed", "live", "t1"))
+		summary := fmt.Sprintf(`{"wall_time_s":%d,"targets":[{"cost_usd":0.112}]}`, i)
+		handler.summaries.put(id, revision, json.RawMessage(summary))
+	}
+
+	for i, cost := range []float64{0.1195, 0.125} {
+		upstream.mu.Lock()
+		upstream.runs[0]["accounting_correction_id"] = fmt.Sprintf("accounting-%d", i+1)
+		upstream.costs["run-0"] = cost
+		upstream.mu.Unlock()
+
+		// The first list attaches cache hits before storing the corrected summary.
+		// Read again to catch entries evicted by that write.
+		readRunList(t, handler)
+		runs := readRunList(t, handler)
+		summary := runs["run-0"]["summary"].(map[string]any)
+		target := summary["targets"].([]any)[0].(map[string]any)
+		if got := target["cost_usd"]; got != cost {
+			t.Fatalf("correction %d: cost = %v, want %v", i+1, got, cost)
+		}
+		if len(upstream.reportReads) != 1 || upstream.reportReads["run-0"] != i+1 {
+			t.Fatalf("correction %d: unexpected report reads: %v", i+1, upstream.reportReads)
+		}
+		for j := 1; j < maxCachedRunSummaries; j++ {
+			id := fmt.Sprintf("run-%d", j)
+			summary, _ := runs[id]["summary"].(map[string]any)
+			if summary["wall_time_s"] != float64(j) {
+				t.Fatalf("%s lost its cached summary: %v", id, summary)
+			}
+		}
+	}
+
+	handler.summaries.put("new", revision, json.RawMessage(`{"wall_time_s":1}`))
+	if _, ok := handler.summaries.get("new", revision); !ok {
+		t.Fatal("new run was not cached")
+	}
+	if got := len(handler.summaries.entries); got > maxCachedRunSummaries {
+		t.Fatalf("cache grew to %d entries, want at most %d", got, maxCachedRunSummaries)
+	}
+}
+
 func TestSRBenchRunListKeepsRunsWhenReportsFailAndBoundsReads(t *testing.T) {
 	runs := make([]map[string]any, 0, maxSummaryReadsPerList+5)
 	for index := 0; index < maxSummaryReadsPerList+5; index++ {
