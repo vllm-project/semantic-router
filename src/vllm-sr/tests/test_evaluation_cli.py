@@ -67,6 +67,7 @@ def test_catalog_and_clean_command_surface() -> None:
     assert {
         "tau3",
         "router-flow-gpqa-evalscope",
+        "legacy-gpqa-diamond",
         "draco-routed-answer-v1",
         "agent-task-chat-v1",
         "cache-token-probe-v1",

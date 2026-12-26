@@ -67,6 +67,7 @@ sdist = "build_support.SDist"
 "cli.proposal_assets" = ["**/*.yaml"]
 "cli.rsi" = ["*.md"]
 "cli.rsi.model" = ["reference/*.md", "reference/*.py"]
+"cli.sr_bench" = ["legacy-reasoning-requirements.txt"]
 
 
 [tool.pytest.ini_options]

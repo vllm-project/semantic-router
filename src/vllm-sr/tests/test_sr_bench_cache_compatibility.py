@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 from cli.sr_bench import cache_probe
 from cli.sr_bench.contracts import SESSION_AWARE, plan
-from cli.sr_bench.service import Server
+from cli.sr_bench.service import PREFIX, Server
 from cli.sr_bench.transport import normalize_usage
 from test_sr_bench_cache_probe import (
     ROOT,
@@ -977,6 +978,64 @@ def test_declared_evidence_is_frozen_and_not_runtime_provenance(
             row["config_hash"] == "fixture-config" for row in export["router"]["turns"]
         )
         assert report["provenance"]["runner"].get("evidence_image_tag") is None
+
+
+def test_dashboard_rerun_checks_frozen_options_before_dispatch(
+    tmp_path: Path, provider: Provider, service: Server
+) -> None:
+    value = document(root=tmp_path, provider=provider, repeats=1)
+    config = {
+        "thresholds": {"min_cached_prompt_ratio": 0.75},
+        "evidence_ref": DECLARED_REF,
+        "evidence_image_tag": DECLARED_IMAGE,
+    }
+    key = cache_probe.BENCHMARK_ID
+    saved = service.engine.start({**value, "benchmark_options": {key: config}}, "alice")
+    assert wait_run(service.store, saved["id"])["status"] == "completed"
+    policy = service.store.root / "benchmark-options.json"
+    policy.write_text(json.dumps({key: config}))
+    (service.store.root / "targets.json").write_text(json.dumps(value["targets"]))
+    service.token = "cache-test-token"
+    url = f"http://127.0.0.1:{service.server_port}{PREFIX}/plans"
+    review = {"manifest": value, "match_options_from_run": saved["id"]}
+    with requests.Session() as client:
+        client.headers.update(
+            {
+                "Authorization": "Bearer cache-test-token",
+                "X-SR-Bench-Actor-ID": "alice",
+                "X-SR-Bench-Actor-Role": "write",
+            }
+        )
+        response = client.post(url, json=review, timeout=3)
+        assert response.status_code == HTTPStatus.OK, response.text
+        assert (
+            response.json()["manifest"]["benchmark_options"]
+            == saved["manifest"]["benchmark_options"]
+        )
+        for changed in (
+            {"thresholds": {"min_cached_prompt_ratio": 0}},
+            {"evidence_ref": "other-ref"},
+            {"evidence_image_tag": "other-image"},
+        ):
+            policy.write_text(json.dumps({key: {**config, **changed}}))
+            response = client.post(url, json=review, timeout=3)
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert (
+                "Benchmark options differ from the saved run"
+                in response.json()["error"]
+            )
+        fresh = client.post(url, json={"manifest": value}, timeout=3)
+        assert fresh.status_code == HTTPStatus.OK
+        assert (
+            fresh.json()["manifest"]["benchmark_options"][key]["evidence_image_tag"]
+            == "other-image"
+        )
+        client.headers["X-SR-Bench-Actor-ID"] = "bob"
+        assert (
+            client.post(url, json=review, timeout=3).status_code == HTTPStatus.NOT_FOUND
+        )
+    assert len(provider.requests) == 1
+    assert len(service.store.list()) == 1
 
 
 @pytest.mark.parametrize("field", ["evidence_ref", "evidence_image_tag"])
