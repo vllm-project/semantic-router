@@ -208,33 +208,69 @@ async function remind($: EngineInterface, log: Settings['log'], all: readonly Lo
   if (isDue) $.ui.toast(`vSR: ${since} decisions since the last calibration · run /vsr:calibrate`)
 }
 
-type Change = (all: LogLine[]) => LogLine[]
+// `isAgain`: an earlier write already applied it, and that write may have landed.
+type Change = (all: LogLine[], isAgain: boolean) => LogLine[]
 
-// Changes wait here while a write runs; the next write takes them all, so a burst of decisions is one write.
-const pending: Change[] = []
+// Changes not yet safe in the store. Each write applies all of them to what the store holds, so a burst of decisions
+// is one write. They stay until no write left behind can still land over them: a late one costs a rewrite, not a line.
+const changes: Change[] = []
+const tried = new WeakSet<Change>()
 let writes: Promise<void> = Promise.resolve()
+// A write still running after this long is left behind, so one that never finishes cannot hold back every later
+// line. It keeps running, so each write has a generation and the ones still running are known.
+const WRITE_MS = 10_000
+let generation = 0
+const running = new Set<number>()
 
 async function flush($: EngineInterface, log: Settings['log']) {
-  if (pending.length === 0) return
-  const batch = pending.splice(0)
-  const all = await store($, batch.reduce((now, change) => change(now), linesIn(await $.store.get(LINES))))
-  await remind($, log, all)
-  const file = await fileOf($, log.path)
-  if (file === undefined) return
-  if (!owned.has(file)) owned.set(file, isOwned($, file))
-  if (await owned.get(file)) await $.fs.write(file, all.map(line => `${JSON.stringify(line)}\n`).join(''))
+  if (changes.length === 0) return
+  const mine = ++generation
+  const isSuperseded = () => mine !== generation
+  const batch = changes.slice()
+  running.add(mine)
+  try {
+    const before = linesIn(await $.store.get(LINES))
+    // A newer write already carries this batch, since none is dropped while this one runs.
+    if (isSuperseded()) return
+    const after = batch.reduce((now, change) => change(now, tried.has(change)), before)
+    for (const change of batch) tried.add(change)
+    const all = await store($, after)
+    if (isSuperseded()) return queueWrite($, log)
+    await remind($, log, all)
+    const file = await fileOf($, log.path)
+    if (file !== undefined) {
+      if (!owned.has(file)) owned.set(file, isOwned($, file))
+      if ((await owned.get(file)) && !isSuperseded()) await $.fs.write(file, all.map(line => `${JSON.stringify(line)}\n`).join(''))
+      if (isSuperseded()) return queueWrite($, log)
+    }
+    if ([...running].every(one => one >= mine)) {
+      const done = new Set(batch)
+      changes.splice(0, changes.length, ...changes.filter(change => !done.has(change)))
+    }
+  } finally {
+    running.delete(mine)
+  }
+}
+
+// Queues a write; it also repairs a store or file that a write left behind overwrote when it landed late.
+function queueWrite($: EngineInterface, log: Settings['log']) {
+  writes = writes.then(() => Promise.race([flush($, log), $.clock.sleep(WRITE_MS)])).catch(() => undefined)
 }
 
 function changeLog($: EngineInterface, log: Settings['log'], change: Change) {
-  pending.push(change)
-  writes = writes.then(() => flush($, log)).catch(() => undefined)
+  changes.push(change)
+  // Past this, only a write that never finishes holds them: the oldest go, as the log would trim them anyway.
+  if (changes.length > KEPT_LINES) changes.splice(0, changes.length - KEPT_LINES)
+  queueWrite($, log)
 }
 
 // Writes a new decision's line, the hook that made it not waiting on the write. Never throws.
 export async function logDecision($: EngineInterface, log: Settings['log'], decision: Decision) {
   if (log.path === '') return
   const line = lineOf(decision, await sessionOf($))
-  changeLog($, log, all => [...all, line])
+  // Applied again after a late write, a line that write already added is not added twice.
+  const isIn = (all: LogLine[]) => all.some(one => isSame(one, line) && one.at === line.at && one.subject === line.subject)
+  changeLog($, log, (all, isAgain) => (isAgain && isIn(all) ? all : [...all, line]))
 }
 
 // Rewrites the newest line of a decision that changed (a guard's outcome, a route's effort). Never throws.
