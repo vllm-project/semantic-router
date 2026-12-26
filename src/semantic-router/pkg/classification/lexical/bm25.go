@@ -2,7 +2,7 @@ package lexical
 
 import (
 	"math"
-	"sort"
+	"slices"
 )
 
 // BM25 parameters of the bm25 crate. They are variables so every operation
@@ -18,6 +18,7 @@ var (
 type BM25 struct {
 	rule     Rule
 	postings map[string][]bm25Posting
+	terms    []bm25Term
 }
 
 // bm25Posting is one keyword containing a token, with the token's IDF times
@@ -25,6 +26,11 @@ type BM25 struct {
 type bm25Posting struct {
 	keyword int
 	weight  float32
+}
+
+type bm25Term struct {
+	token    string
+	postings []bm25Posting
 }
 
 // NewBM25 indexes a rule's keywords. The threshold is a BM25 score.
@@ -51,7 +57,8 @@ func NewBM25(rule Rule) (*BM25, error) {
 		}
 	}
 	corpus := float32(len(documents))
-	postings := make(map[string][]bm25Posting, len(frequency))
+	termIndex := make(map[string]int, len(frequency))
+	terms := make([]bm25Term, 0, len(frequency))
 	for keyword, document := range documents {
 		length := float32(len(document))
 		for i, token := range document {
@@ -59,10 +66,23 @@ func NewBM25(rule Rule) (*BM25, error) {
 				continue
 			}
 			weight := float32(idf(corpus, float32(frequency[token])) * termWeight(occurrences(document, token), length, avgdl))
-			postings[token] = append(postings[token], bm25Posting{keyword: keyword, weight: weight})
+			posting := bm25Posting{keyword: keyword, weight: weight}
+			if idx, ok := termIndex[token]; ok {
+				terms[idx].postings = append(terms[idx].postings, posting)
+			} else {
+				termIndex[token] = len(terms)
+				terms = append(terms, bm25Term{
+					token:    token,
+					postings: []bm25Posting{posting},
+				})
+			}
 		}
 	}
-	return &BM25{rule: rule, postings: postings}, nil
+	postings := make(map[string][]bm25Posting, len(terms))
+	for i := range terms {
+		postings[terms[i].token] = terms[i].postings
+	}
+	return &BM25{rule: rule, postings: postings, terms: terms}, nil
 }
 
 func firstOccurrence(tokens []string, i int) bool {
@@ -103,9 +123,69 @@ func logf(x float32) float32 { return float32(math.Log(float64(x))) }
 // least the threshold match, best first; equal scores keep declaration order.
 func (m *BM25) Match(text *Text) (Match, bool) {
 	keywords := m.rule.Keywords
+	q := text.bm25Query(m.rule.CaseSensitive)
+	if len(q.tokens) == 0 || len(m.terms) == 0 {
+		return m.rule.decide(nil, nil)
+	}
+
 	var scores []float32
 	var hit []bool
-	for _, token := range text.bm25Tokens(m.rule.CaseSensitive) {
+
+	if q.counts != nil && len(m.terms) < len(q.tokens) {
+		hitTerms := 0
+		firstIdx := -1
+		firstCount := 0
+		for i := range m.terms {
+			if count := q.counts[m.terms[i].token]; count > 0 {
+				hitTerms++
+				if hitTerms > 1 {
+					break
+				}
+				firstIdx = i
+				firstCount = count
+			}
+		}
+		if hitTerms == 0 {
+			return m.rule.decide(nil, nil)
+		}
+		if hitTerms == 1 {
+			// A single rule term matched, so repeating float32 addition
+			// firstCount times matches the exact rounding of scanning q.tokens.
+			scores, hit = make([]float32, len(keywords)), make([]bool, len(keywords))
+			for _, posting := range m.terms[firstIdx].postings {
+				var sum float32
+				for c := 0; c < firstCount; c++ {
+					sum += posting.weight
+				}
+				scores[posting.keyword] = sum
+				hit[posting.keyword] = true
+			}
+			return m.finalizeMatch(scores, hit)
+		}
+	} else if q.counts == nil && len(m.terms) == 1 {
+		tok := m.terms[0].token
+		count := 0
+		for _, t := range q.tokens {
+			if t == tok {
+				count++
+			}
+		}
+		if count == 0 {
+			return m.rule.decide(nil, nil)
+		}
+		scores, hit = make([]float32, len(keywords)), make([]bool, len(keywords))
+		for _, posting := range m.terms[0].postings {
+			var sum float32
+			for c := 0; c < count; c++ {
+				sum += posting.weight
+			}
+			scores[posting.keyword] = sum
+			hit[posting.keyword] = true
+		}
+		return m.finalizeMatch(scores, hit)
+	}
+
+	for _, token := range q.tokens {
 		postings := m.postings[token]
 		if len(postings) > 0 && scores == nil {
 			scores, hit = make([]float32, len(keywords)), make([]bool, len(keywords))
@@ -118,13 +198,26 @@ func (m *BM25) Match(text *Text) (Match, bool) {
 	if scores == nil {
 		return m.rule.decide(nil, nil)
 	}
+	return m.finalizeMatch(scores, hit)
+}
+
+func (m *BM25) finalizeMatch(scores []float32, hit []bool) (Match, bool) {
+	keywords := m.rule.Keywords
 	order := make([]int, 0, len(keywords))
 	for i := range keywords {
 		if hit[i] {
 			order = append(order, i)
 		}
 	}
-	sort.SliceStable(order, func(a, b int) bool { return scores[order[a]] > scores[order[b]] })
+	slices.SortStableFunc(order, func(a, b int) int {
+		if scores[a] > scores[b] {
+			return -1
+		}
+		if scores[a] < scores[b] {
+			return 1
+		}
+		return 0
+	})
 	var matched []string
 	var matchedScores []float32
 	for _, i := range order {

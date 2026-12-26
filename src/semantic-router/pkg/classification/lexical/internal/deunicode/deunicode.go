@@ -24,12 +24,12 @@ var (
 	mappingGz []byte
 
 	loadOnce sync.Once
-	pointers []byte // 3 bytes per code point: two inline chars or a mapping offset, then a length
+	pointers string // 3 bytes per code point: two inline chars or a mapping offset, then a length
 	mapping  string
 )
 
 func load() {
-	pointers = gunzip(pointersGz)
+	pointers = string(gunzip(pointersGz))
 	mapping = string(gunzip(mappingGz))
 }
 
@@ -51,12 +51,11 @@ func lookup(r rune) (string, bool) {
 	if r < 0 || index+3 > len(pointers) {
 		return "", false
 	}
-	entry := pointers[index : index+3]
-	length := int(entry[2])
+	length := int(pointers[index+2])
 	if length <= 2 {
-		return string(entry[:length]), true
+		return pointers[index : index+length], true
 	}
-	offset := int(entry[0]) | int(entry[1])<<8
+	offset := int(pointers[index]) | int(pointers[index+1])<<8
 	if offset+length > len(mapping) {
 		return "", false
 	}
