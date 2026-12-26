@@ -12,6 +12,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_mixed_1",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -29,6 +30,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_mixed_1",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -56,6 +58,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_mixed_1",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -73,6 +76,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_mixed_1",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -88,6 +92,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_mixed_1",
         "model": "public-model",
         "object": "chat.completion.chunk"

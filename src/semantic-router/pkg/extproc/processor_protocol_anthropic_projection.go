@@ -160,6 +160,17 @@ func clientResponseMutation(ctx *RequestContext, backend llmprotocol.WireFormat)
 	return clientResponseMutationWithIDs(ctx, backend, nil)
 }
 
+// chatClientNeedsCreated reports whether a Chat client's reply is being
+// re-encoded from another backend format. Chat objects require `created`,
+// and a Messages backend reports no creation time, so the mutations below
+// supply the Router's time when the backend reported none, as they already
+// do for Responses clients. Same-format Chat replies keep the backend's
+// bytes and need no mutation.
+func chatClientNeedsCreated(ctx *RequestContext, backend llmprotocol.WireFormat) bool {
+	return ctx != nil && ctx.SourceFormat == llmprotocol.OpenAIChatV1 &&
+		backend != "" && backend != llmprotocol.OpenAIChatV1
+}
+
 // clientResponseMutationWithIDs also gives the reply's tool calls the ids
 // shorten returns (toolCallIDShortener). A reply it leaves as decoded reports
 // ErrResponseUnchanged, so a same-format client keeps the provider's bytes.
@@ -168,7 +179,8 @@ func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.Wire
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
 	customs := requestCustomTools(ctx, backend)
-	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0 || len(customs) > 0
+	needsCreated := chatClientNeedsCreated(ctx, backend)
+	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0 || len(customs) > 0 || needsCreated
 	if !rewrites && shorten == nil {
 		return nil
 	}
@@ -180,6 +192,9 @@ func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.Wire
 			if response.CreatedAt.IsZero() {
 				response.CreatedAt = time.Now().UTC()
 			}
+		}
+		if needsCreated && response.CreatedAt.IsZero() {
+			response.CreatedAt = time.Now().UTC()
 		}
 		customs.RestoreResponse(response)
 		namespaces.RestoreResponse(response)
@@ -205,16 +220,18 @@ func clientStreamMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFo
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
 	customs := requestCustomTools(ctx, backend).Stream()
-	if responseID == "" && !omitReasoning && len(namespaces) == 0 && customs == nil && shorten == nil {
+	needsCreated := chatClientNeedsCreated(ctx, backend)
+	if responseID == "" && !omitReasoning && len(namespaces) == 0 && customs == nil && shorten == nil && !needsCreated {
 		return nil
 	}
 	hiddenItems := make(map[int]struct{})
 	return func(event *llmprotocol.Event) error {
 		if responseID != "" {
 			event.ResponseID = responseID
-			if event.CreatedAt.IsZero() && (event.Type == llmprotocol.EventResponseStarted || event.Type == llmprotocol.EventResponseFailed) {
-				event.CreatedAt = time.Now().UTC()
-			}
+		}
+		if (responseID != "" || needsCreated) && event.CreatedAt.IsZero() &&
+			(event.Type == llmprotocol.EventResponseStarted || event.Type == llmprotocol.EventResponseFailed) {
+			event.CreatedAt = time.Now().UTC()
 		}
 		customs.Restore(event)
 		event.ToolCall = shortenToolCallID(namespaces.RestoreCall(event.ToolCall), shorten)
