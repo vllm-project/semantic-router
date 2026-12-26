@@ -89,9 +89,10 @@ diagnostic's parity claim. The old package, aliases and runners remain available
 
 The local condition compiler uses one native selection for every requested
 condition, including MMLU-Pro. It uses the same pinned `legacy-reasoning`
-environment and local source-bundle format described in
-[Legacy plain reasoning diagnostics](./tasks-and-targets.md#legacy-plain-reasoning-diagnostics).
-It does not download datasets or call a model during export.
+environment and local source-bundle format described in the Legacy plain
+reasoning diagnostics section of
+[Prepare reusable tasks and targets](./tasks-and-targets). It does not download
+datasets or call a model during export.
 
 Create a run template with a target profile for each condition:
 
@@ -224,5 +225,6 @@ explanation. The case never reads that text, so it does not carry it.
 Validation checks the identity against the frozen selection and rebuilds the
 case from it, so an edited prompt or reference answer fails before dispatch.
 `execution_cells` prevents a target from receiving another condition's prompt.
-The [condition report](./results.md#reasoning-condition-measurements) reads the
-same saved request and result evidence.
+The condition report, described under Reasoning-condition measurements in
+[Read the results](./results), reads the same saved request and result
+evidence.
