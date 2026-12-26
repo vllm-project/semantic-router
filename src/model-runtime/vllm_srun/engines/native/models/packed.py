@@ -5,13 +5,15 @@ rows out as one sequence of their real tokens (``Packed``) instead of a padded
 ``[rows, longest row]`` block, so a row costs its own tokens. Every layer keeps
 the rows apart. Full attention runs one variable-length kernel
 (``varlen_attention``) in which each row attends to itself only. A Gated
-DeltaNet layer runs its causal convolution over the rows separated by
-``window - 1`` zero rows (``gapped``), so each row starts from the zero history
-a left-padded row sees, and its chunked delta rule over ``cu_seqlens``, each
-row from a zero state. Rotary positions count from 0 in every row, as a row
-alone has them; relative to a left-padded row only the rounding of the
-rotation tables differs. Packed forwards round differently from padded ones,
-so only merged forwards run them; requests' own forwards stay padded.
+DeltaNet layer runs its causal convolution directly over the packed rows and
+recomputes only the ``(rows - 1) * (window - 1)`` row-start boundary tokens
+from zero history (falling back to ``window - 1`` zero rows via ``gapped`` when
+a subsequent row is shorter than ``window - 1``), and runs its chunked delta
+rule over ``cu_seqlens``, each row from a zero state. Rotary positions count
+from 0 in every row, as a row alone has them; relative to a left-padded row
+only the rounding of the rotation tables differs. Packed forwards round
+differently from padded ones, so only merged forwards run them; requests' own
+forwards stay padded.
 """
 
 from __future__ import annotations
@@ -52,12 +54,50 @@ class Packed:
         self.max_length = max(lengths)
         ends = list(itertools.accumulate(lengths))
         self.cu_seqlens_cpu = torch.tensor([0, *ends], dtype=torch.long)
+        self._cu_end_list: list[int] = ends
         self.cu_seqlens = self.cu_seqlens_cpu.to(device)
-        self.cu_seqlens_int32 = self.cu_seqlens.to(torch.int32)
+        self._cu_seqlens_int32: torch.Tensor | None = None
+        self._last: torch.Tensor | None = None
         self.positions = torch.cat([torch.arange(n) for n in lengths]).to(device)
-        self.last = torch.tensor([end - 1 for end in ends], dtype=torch.long).to(device)
         self.device = device
         self._gaps: dict[int, torch.Tensor] = {}
+        self._boundaries: dict[int, tuple[torch.Tensor, torch.Tensor] | None] = {}
+
+    @property
+    def cu_seqlens_int32(self) -> torch.Tensor:
+        """``cu_seqlens`` cast to int32 on device, created on first access."""
+        if self._cu_seqlens_int32 is None:
+            self._cu_seqlens_int32 = self.cu_seqlens.to(torch.int32)
+        return self._cu_seqlens_int32
+
+    @property
+    def last(self) -> torch.Tensor:
+        """Each row's last token index on device, created on first access."""
+        if self._last is None:
+            self._last = torch.tensor(
+                [end - 1 for end in self._cu_end_list],
+                dtype=torch.long,
+                device=self.device,
+            )
+        return self._last
+
+    def boundary_indices(self, window: int) -> tuple[torch.Tensor, torch.Tensor] | None:
+        """Row-start boundary indices ``([rows - 1, window - 1], [(rows - 1) * (window - 1)])`` for packed conv1d."""
+        if window in self._boundaries:
+            return self._boundaries[window]
+        k = window - 1
+        if self.rows <= 1 or k <= 0 or min(self.lengths[1:]) < k:
+            self._boundaries[window] = None
+            return None
+        starts = self._cu_end_list[:-1]
+        b_2d = torch.tensor(
+            [[s + j for j in range(k)] for s in starts],
+            dtype=torch.long,
+            device=self.device,
+        )
+        pair = (b_2d, b_2d.reshape(-1))
+        self._boundaries[window] = pair
+        return pair
 
     def _real(self, window: int) -> torch.Tensor:
         """Where each token sits in the gapped layout: ``window - 1`` zero rows before every row."""
@@ -153,26 +193,76 @@ def packed_rule(
     return torch.cat(outputs, dim=1)
 
 
+def _convolve_packed(
+    conv_fn: Callable[..., torch.Tensor],
+    mixed_in: torch.Tensor,
+    packed: Packed,
+    weight: torch.Tensor,
+    bias: torch.Tensor | None,
+    activation: str | None,
+    window: int,
+) -> torch.Tensor:
+    """Causal conv1d over packed ``[1, T, C]`` rows without per-layer gap allocation.
+
+    Row 0's zero history comes from the convolution's own left padding. When
+    every subsequent row has at least ``window - 1`` tokens, every interior
+    token reads only its own row and only the ``(rows - 1) * (window - 1)``
+    row-start boundary tokens need to be recomputed from zero history and
+    patched back in place (supporting both NCL and channels-last NLC kernels).
+    """
+    if packed.rows == 1 or window <= 1:
+        convolved = conv_fn(
+            mixed_in.transpose(1, 2), weight, bias, activation=activation
+        )
+        return convolved.transpose(1, 2)
+    b_pair = packed.boundary_indices(window)
+    if b_pair is None:
+        convolved = conv_fn(
+            packed.gapped(mixed_in, window).transpose(1, 2),
+            weight,
+            bias,
+            activation=activation,
+        )
+        return packed.ungapped(convolved.transpose(1, 2), window)
+    b_2d, b_flat = b_pair
+    convolved = conv_fn(mixed_in.transpose(1, 2), weight, bias, activation=activation)
+    edge_in = mixed_in[0, b_2d]  # contiguous [rows - 1, window - 1, C]
+    edge_conv = conv_fn(edge_in.transpose(1, 2), weight, bias, activation=activation)
+    mixed = convolved.transpose(1, 2)
+    if mixed.is_contiguous():
+        mixed[0].index_copy_(
+            0, b_flat, edge_conv.transpose(1, 2).reshape(-1, mixed.shape[-1])
+        )
+    else:
+        convolved.index_copy_(
+            2, b_flat, edge_conv.permute(1, 0, 2).reshape(1, edge_conv.shape[1], -1)
+        )
+    return mixed
+
+
 def packed_gated_delta(
     m: GatedDeltaNet, hidden_states: torch.Tensor, packed: Packed, kernels: KernelSet
 ) -> torch.Tensor:
     """``GatedDeltaNet.forward`` over packed rows ([1, T, hidden]), eager ops.
 
-    The convolution reads the gapped rows; its input projection has no bias,
-    so the gaps stay zero through it.
+    Projects ``in_proj_qkv`` on the real packed tokens first, then applies
+    causal convolution with zero-history row isolation.
     """
     _, length, _ = hidden_states.shape
     window = m.conv_kernel_size
     z = m.in_proj_z(hidden_states).reshape(1, length, -1, m.head_v_dim)
     b = m.in_proj_b(hidden_states)
     a = m.in_proj_a(hidden_states)
-    convolved = kernels("causal_conv1d")(
-        m.in_proj_qkv(packed.gapped(hidden_states, window)).transpose(1, 2),
+    mixed_in = m.in_proj_qkv(hidden_states)
+    mixed = _convolve_packed(
+        kernels("causal_conv1d"),
+        mixed_in,
+        packed,
         m.conv1d.weight.squeeze(1),
         m.conv1d.bias,
-        activation=m.activation,
+        m.activation,
+        window,
     )
-    mixed = packed.ungapped(convolved.transpose(1, 2), window)
     query, key, value = torch.split(mixed, [m.key_dim, m.key_dim, m.value_dim], dim=-1)
     query = query.reshape(1, length, -1, m.head_k_dim)
     key = key.reshape(1, length, -1, m.head_k_dim)

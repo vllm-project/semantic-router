@@ -198,6 +198,78 @@ def test_a_packed_gated_delta_layer_answers_each_row_as_alone():
     torch.testing.assert_close(packed, alone, rtol=1e-4, atol=1e-5)
 
 
+@pytest.mark.parametrize(
+    "lengths",
+    [
+        [9],
+        [5, 8, 12, 4],
+        [1, 6, 4],
+        [5, 1, 70, 12],
+    ],
+)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("channels_last", [False, True])
+def test_zero_gap_packed_conv1d_is_bit_exact_against_gapped(
+    lengths, dtype, channels_last, monkeypatch
+):
+    """Zero-gap boundary-patched packed conv1d matches gapped/ungapped bit for bit in NCL and NLC."""
+    from vllm_srun.accel.kernels import causal_conv1d_ref
+    from vllm_srun.engines.native.models.packed import _convolve_packed
+
+    torch.manual_seed(7)
+    window, channels = 4, 16
+    packed = Packed(lengths, CPU)
+    mixed_in = torch.randn(1, sum(lengths), channels, dtype=dtype)
+    weight = torch.randn(channels, window, dtype=dtype)
+
+    def conv_fn(x, w, bias=None, activation=None):
+        out = causal_conv1d_ref(x, w, bias=bias, activation=activation)
+        if channels_last:
+            # Emulate an NLC kernel whose [B, C, T] output is a view of contiguous [B, T, C].
+            return out.transpose(1, 2).contiguous().transpose(1, 2)
+        return out
+
+    want = packed.ungapped(
+        conv_fn(
+            packed.gapped(mixed_in, window).transpose(1, 2),
+            weight,
+            None,
+            activation="silu",
+        ).transpose(1, 2),
+        window,
+    )
+
+    if len(lengths) == 1 or min(lengths[1:]) >= window - 1:
+        monkeypatch.setattr(
+            packed,
+            "gapped",
+            lambda *_a, **_kw: pytest.fail("fast path should not allocate gapped"),
+        )
+        monkeypatch.setattr(
+            packed,
+            "ungapped",
+            lambda *_a, **_kw: pytest.fail("fast path should not gather ungapped"),
+        )
+
+    got = _convolve_packed(conv_fn, mixed_in, packed, weight, None, "silu", window)
+    assert torch.equal(got, want)
+    if channels_last and (len(lengths) == 1 or min(lengths[1:]) >= window - 1):
+        assert got.is_contiguous()
+
+
+def test_packed_lazy_index_properties_defer_allocation():
+    packed = Packed([4, 6, 3], CPU)
+    assert packed._cu_seqlens_int32 is None
+    assert packed._last is None
+    cu32 = packed.cu_seqlens_int32
+    assert cu32 is packed.cu_seqlens_int32
+    assert cu32.dtype == torch.int32 and cu32.tolist() == [0, 4, 10, 13]
+    last = packed.last
+    assert last is packed.last
+    assert last.tolist() == [3, 9, 12]
+    assert packed.positions.tolist() == [0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 0, 1, 2]
+
+
 def test_the_vision_tower_attends_over_all_images_in_one_packed_call(d3_runtime):
     engine = d3_runtime.lookup(None).model.engine_model
     tower = engine.towers["vision"]
