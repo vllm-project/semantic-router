@@ -328,6 +328,8 @@ type nativeFallbackResponse struct {
 	candidate *fallbackCandidate
 	status    int
 	duration  time.Duration
+	// successCounted is fallback.AttemptOutcome's.
+	successCounted bool
 }
 
 // beginResponse sets up decoding and accounting for the candidate's body.
@@ -365,10 +367,7 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 	ctx.nativeFallbackResponse = nil
 	record := ctx.FallbackRecord
 	candidate := pending.candidate
-	attempt := fallback.AttemptOutcome{
-		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
-		StatusCode: pending.status, Duration: pending.duration, RetrySameModel: retriesRoutedModel(ctx, candidate.model),
-	}
+	attempt := r.nativeFallbackAttempt(ctx, pending)
 	if failure != "" {
 		attempt.ErrorMessage, attempt.Discarded = failure, true
 		record.Attempts = append(record.Attempts, attempt)
@@ -383,6 +382,16 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 		}
 	}
 	r.recordFallbackExecution(ctx)
+}
+
+// nativeFallbackAttempt describes the call of the candidate that answered.
+func (r *OpenAIRouter) nativeFallbackAttempt(ctx *RequestContext, pending *nativeFallbackResponse) fallback.AttemptOutcome {
+	candidate := pending.candidate
+	return fallback.AttemptOutcome{
+		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
+		StatusCode: pending.status, Duration: pending.duration, RetrySameModel: retriesRoutedModel(ctx, candidate.model),
+		SuccessCounted: pending.successCounted,
+	}
 }
 
 func (f *sessionFallback) model() string {

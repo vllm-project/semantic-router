@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -16,8 +17,9 @@ import (
 )
 
 // A provider can refuse to answer: Anthropic ends such a reply with
-// stop_reason refusal, OpenAI with finish_reason content_filter or a refusal
-// in place of the answer, and the codecs read both as StopContentFilter. The
+// stop_reason refusal and OpenAI with finish_reason content_filter, which the
+// codecs read as StopContentFilter, or OpenAI writes a refusal in place of the
+// answer, which they read as ContentRefusal, whatever the finish_reason. The
 // Router records each refusal, and under on_refusal: switch_vendor asks the
 // decision's next candidate from another vendor once in place of a refusal
 // the client has received nothing of: a buffered reply here, a stream that
@@ -149,7 +151,8 @@ func (r *OpenAIRouter) modelVendor(ctx *RequestContext, model string) string {
 
 // otherVendorCandidate is the request's eligible candidate from a vendor
 // other than vendor nearest in rung to the selected candidate, the first of
-// the decision's order among those as near; nil when it has none.
+// the decision's order among those as near; nil when it has none. It passes
+// over the candidates the request's fallback already tried.
 func (r *OpenAIRouter) otherVendorCandidate(ctx *RequestContext, vendor string) *config.ModelRef {
 	refs, rung := ctx.VSREligibleModelRefs, 0
 	if selected := ctx.VSRSelectedCandidate; selected != nil {
@@ -161,6 +164,9 @@ func (r *OpenAIRouter) otherVendorCandidate(ctx *RequestContext, vendor string) 
 	for index := range refs {
 		ref := &refs[index]
 		if refVendor := r.candidateVendor(ctx, *ref); refVendor == "" || refVendor == vendor {
+			continue
+		}
+		if ctx.FallbackRecord != nil && slices.Contains(ctx.FallbackRecord.VisitedModels, candidateModelIdentity(*ref)) {
 			continue
 		}
 		if nearest == nil || abs(ref.Rung-rung) < abs(nearest.Rung-rung) {
@@ -179,30 +185,91 @@ func (r *OpenAIRouter) refusedAttempt(ctx *RequestContext, model string, duratio
 	}
 }
 
-// retryRefusedAnswer asks the decision's next candidate from another vendor
-// once for a buffered answer its provider refused, and answers with that
-// candidate's answer. It returns nil when the answer was not refused, when
-// the decision passes refusals on, when no candidate of another vendor can
-// be asked or when that candidate fails: the client then gets the refusal.
-func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprotocol.Response) *ext_proc.ProcessingResponse {
-	if ctx.providerRefusal != nil || ctx.LooperRequest || ctx.Hop != nil || !responseRefused(response) {
-		return nil
+// refusalToRetry notes that model's buffered answer is its provider's refusal,
+// when it is, and returns the refusal with the decision's candidate from
+// another vendor to ask instead. It returns none when the client gets the
+// answer: it was not refused, the decision passes refusals on, the request
+// asked another vendor already or it has no candidate of one.
+func (r *OpenAIRouter) refusalToRetry(ctx *RequestContext, model string, response *llmprotocol.Response) (*providerRefusal, *config.ModelRef) {
+	if ctx.LooperRequest || ctx.Hop != nil || !responseRefused(response) || r.refusedAgain(ctx, model, false, false) {
+		return nil, nil
 	}
-	model := firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)
 	refusal := r.noteProviderRefusal(ctx, model, false, false)
 	if onRefusal(ctx) != config.OnRefusalSwitchVendor {
 		refusal.settle(ctx, refusalPassed)
-		return nil
+		return nil, nil
 	}
-	orch := r.fallbackOrchestratorForContext(ctx)
 	candidate := r.otherVendorCandidate(ctx, refusal.vendor)
-	if orch == nil || candidate == nil || ctx.SemanticRequest == nil {
+	if candidate == nil || ctx.SemanticRequest == nil || r.fallbackOrchestratorForContext(ctx) == nil {
 		refusal.settle(ctx, refusalNoOtherVendor)
-		return nil
+		return nil, nil
 	}
+	return refusal, candidate
+}
+
+// refusedAgain reports whether the request met a refusal before this one of
+// model's: it asks another vendor once. A refusal by the vendor it asked is
+// one of its own, which the client gets.
+func (r *OpenAIRouter) refusedAgain(ctx *RequestContext, model string, streamed, afterContent bool) bool {
+	first := ctx.providerRefusal
+	if first == nil || first.outcome == "" {
+		return false
+	}
+	if first.outcome == refusalRetried {
+		ctx.providerRefusal = nil
+		r.noteProviderRefusal(ctx, model, streamed, afterContent).settle(ctx, refusalPassed)
+	}
+	return true
+}
+
+// askOtherVendor asks candidate in place of the answer refusal is about, and
+// settles refusal. It returns nil when candidate fails: the client then gets
+// the refusal, whose call takes its spend reservation back.
+func (r *OpenAIRouter) askOtherVendor(
+	callCtx context.Context, ctx *RequestContext, orch *fallback.Orchestrator,
+	refusal *providerRefusal, candidate *config.ModelRef, commit fallback.CommitState,
+) (*ext_proc.ProcessingResponse, fallback.EvaluationResult) {
+	reserved := ctx.spend.reservation()
+	// The answer's headers are written with the retry's: name it retried
+	// until the retry fails.
+	refusal.outcome = refusalRetried
+	answer, evaluation, err := r.executeFallbackCandidate(callCtx, candidate, commit, ctx, orch)
+	if err != nil || answer == nil {
+		refusal.settle(ctx, refusalRetryFailed)
+		r.noteFailedVendor(ctx, ctx.FallbackRecord)
+		ctx.spend.restore(reserved)
+		return nil, evaluation
+	}
+	refusal.settle(ctx, refusalRetried)
+	return answer, evaluation
+}
+
+// retryRefusedAnswer asks the decision's next candidate from another vendor
+// once for a buffered answer its provider refused, and answers with that
+// candidate's answer. It returns nil when there is none to ask
+// (refusalToRetry) or when it fails: the client then gets the refusal.
+func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprotocol.Response) *ext_proc.ProcessingResponse {
 	callCtx := ctx.TraceContext
 	if callCtx == nil {
 		callCtx = context.Background()
+	}
+	orch, commit := r.fallbackOrchestratorForContext(ctx), fallbackCommitState(ctx)
+	if pending := ctx.nativeFallbackResponse; pending != nil {
+		// The gateway asked a fallback candidate, whose answer this is.
+		attempt := r.nativeFallbackAttempt(ctx, pending)
+		answer, _ := r.retryRefusedCandidate(callCtx, ctx, orch, response, &attempt, commit,
+			dispatchState{rateLimit: ctx.RateLimitCtx, diagnostics: ctx.ProtocolDiagnostics})
+		pending.successCounted = attempt.SuccessCounted
+		if answer != nil {
+			ctx.nativeFallbackResponse = nil
+			r.recordFallbackExecution(ctx)
+		}
+		return answer
+	}
+	model := firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)
+	refusal, candidate := r.refusalToRetry(ctx, model, response)
+	if candidate == nil {
+		return nil
 	}
 	var refusedFor time.Duration
 	if !ctx.ProcessingStartTime.IsZero() {
@@ -211,16 +278,43 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 	record := ensureFallbackRecord(orch, ctx, model)
 	record.Attempts = append(record.Attempts, r.refusedAttempt(ctx, model, refusedFor))
 	defer r.recordFallbackExecution(ctx)
-	// The answer's headers are written with the retry's: name it retried
-	// until the retry fails.
-	refusal.outcome = refusalRetried
-	answer, _, err := r.executeFallbackCandidate(callCtx, candidate, fallbackCommitState(ctx), ctx, orch)
-	if err != nil || answer == nil {
-		refusal.settle(ctx, refusalRetryFailed)
-		return nil
-	}
-	refusal.settle(ctx, refusalRetried)
+	answer, _ := r.askOtherVendor(callCtx, ctx, orch, refusal, candidate, commit)
 	return answer
+}
+
+// retryRefusedCandidate is retryRefusedAnswer for the answer of a candidate
+// of the request's fallback. outcome is that call's, and before is the
+// dispatch state the retry starts from, as every candidate of the chain does.
+func (r *OpenAIRouter) retryRefusedCandidate(
+	callCtx context.Context, ctx *RequestContext, orch *fallback.Orchestrator, response *llmprotocol.Response,
+	outcome *fallback.AttemptOutcome, commit fallback.CommitState, before dispatchState,
+) (*ext_proc.ProcessingResponse, fallback.EvaluationResult) {
+	refusal, candidate := r.refusalToRetry(ctx, outcome.Model, response)
+	if candidate == nil {
+		return nil, fallback.EvaluationResult{}
+	}
+	// The candidate's backend answered, which its circuit breaker counts now
+	// and once; the audit keeps the call as refused.
+	record := ctx.FallbackRecord
+	refused := len(record.Attempts)
+	orch.EvaluateAttempt(callCtx, record, *outcome, commit)
+	outcome.SuccessCounted = true
+	record.Attempts[refused].ErrorMessage, record.Attempts[refused].Discarded = refusedAttemptMessage, true
+
+	rateLimit, diagnostics := ctx.RateLimitCtx, slices.Clone(ctx.ProtocolDiagnostics)
+	ctx.RateLimitCtx, ctx.ProtocolDiagnostics = before.rateLimit, before.diagnostics
+	answer, evaluation := r.askOtherVendor(callCtx, ctx, orch, refusal, candidate, commit)
+	if answer != nil {
+		return answer, evaluation
+	}
+	ctx.RateLimitCtx, ctx.ProtocolDiagnostics = rateLimit, diagnostics
+	// The client gets the refusal after all, so the caller records its call
+	// as the one that served, after the failed retry.
+	record.Attempts = slices.Delete(record.Attempts, refused, refused+1)
+	for index := range record.Attempts[refused:] {
+		record.Attempts[refused+index].AttemptID = ""
+	}
+	return nil, fallback.EvaluationResult{}
 }
 
 // noteStreamedRefusal records a streamed answer the provider refused, once
@@ -231,13 +325,14 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 // vendor (handOverAfterRefusal).
 func (r *OpenAIRouter) noteStreamedRefusal(ctx *RequestContext) {
 	state := ctx.SemanticStreamState
-	if state == nil || state.stop != llmprotocol.StopContentFilter || ctx.LooperRequest || ctx.Hop != nil {
+	if state == nil || ctx.LooperRequest || ctx.Hop != nil || !state.refused() {
 		return
 	}
-	if refusal := ctx.providerRefusal; refusal != nil && refusal.outcome != "" {
+	model := firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)
+	if r.refusedAgain(ctx, model, true, state.sawContent) {
 		return
 	}
-	refusal := r.noteProviderRefusal(ctx, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel), true, state.sawContent)
+	refusal := r.noteProviderRefusal(ctx, model, true, state.sawContent)
 	if onRefusal(ctx) != config.OnRefusalSwitchVendor || !r.handOverAfterRefusal(ctx, refusal) {
 		refusal.settle(ctx, refusalPassed)
 		return

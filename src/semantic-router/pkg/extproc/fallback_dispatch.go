@@ -346,6 +346,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	origRateLimitCtx := ctx.RateLimitCtx
 	origDiags := ctx.ProtocolDiagnostics
 	origTargetFormat := ctx.TargetFormat
+	origRefusal := ctx.providerRefusal
 	var candidateSucceeded bool
 	defer func() {
 		ctx.TraceContext = origTraceContext
@@ -355,6 +356,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			ctx.responseGroundingRequest = origGroundingRequest
 			ctx.RateLimitCtx = origRateLimitCtx
 			ctx.ProtocolDiagnostics = origDiags
+			ctx.providerRefusal = origRefusal
 		}
 	}()
 	primaryModel := ctx.FallbackRecord.InitialModel
@@ -491,6 +493,12 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	if ctx.SourceFormat == llmprotocol.AnthropicMessagesV1 {
 		// A streaming client's answer is rendered from this response.
 		candidateResponse = protocolcodec.AnthropicReplyIdentifiers(dispatch.targetFormat, candidateResponse)
+	}
+
+	before := dispatchState{rateLimit: origRateLimitCtx, diagnostics: origDiags}
+	if retried, evalResult := r.retryRefusedCandidate(callCtx, ctx, orch, &candidateResponse, &attemptOutcome, commit, before); retried != nil {
+		candidateSucceeded = true
+		return retried, evalResult, nil
 	}
 
 	var responseBody []byte
