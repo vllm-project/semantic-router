@@ -222,9 +222,15 @@ class SelectionTests(unittest.TestCase):
 
     def test_replay_store_tests_check_inventory_without_storage_approval(self):
         store = "src/semantic-router/pkg/routerreplay/store"
-        names = {path.name for path in (ROOT / store).glob("*_test.go")}
-        # A deletion or the old side of a rename has no source left to inspect.
-        names.add("removed_test.go")
+        # Keep both regressions and the PostgreSQL control in sparse checkouts.
+        names = {
+            "upstream_error_test.go",
+            "upstream_attribution_test.go",
+            "postgres_query_integration_test.go",
+            # A deletion or the old side of a rename has no source left to inspect.
+            "removed_test.go",
+        }
+        names.update(path.name for path in (ROOT / store).glob("*_test.go"))
         for name in sorted(names):
             for profile in ("pr", "main"):
                 with self.subTest(name=name, profile=profile):
