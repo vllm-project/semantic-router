@@ -177,12 +177,37 @@ def post_comment(repo: str, number: int, body: str) -> None:
     )
 
 
+def _write_github_output(path: Path | None, needs_report: bool) -> None:
+    """Record whether the workflow needs full checkout, Go setup and Stale Base."""
+    if path is None:
+        return
+    value = "true" if needs_report else "false"
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f"needs_report={value}\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event", required=True, type=Path)
     parser.add_argument("--repo", required=True)
     parser.add_argument(
         "--post", action="store_true", help="write the comment and status"
+    )
+    parser.add_argument(
+        "--triage",
+        action="store_true",
+        help="only decide whether Stale Base and reporting are needed",
+    )
+    parser.add_argument(
+        "--github-output",
+        type=Path,
+        default=None,
+        help="file to append needs_report=true|false for GitHub Actions",
+    )
+    parser.add_argument(
+        "--skip-duplicate-check",
+        action="store_true",
+        help="skip the existing-comments check already performed by --triage",
     )
     args = parser.parse_args(argv)
 
@@ -202,18 +227,25 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     if decision != "report" or payload is None:
+        _write_github_output(args.github_output, False)
         return 0
     if not args.post:
         print("reporting is off; nothing written")
+        _write_github_output(args.github_output, False)
         return 0
 
     number = event["issue"]["number"]
     left_at = payload["left_at"]
-    existing = stale_base.gh_pages(
-        f"repos/{args.repo}/issues/{number}/comments?per_page=100"
-    )
-    if already_reported(existing, left_at):
-        print("already reported for this left_at; nothing written")
+    if not args.skip_duplicate_check:
+        existing = stale_base.gh_pages(
+            f"repos/{args.repo}/issues/{number}/comments?per_page=100"
+        )
+        if already_reported(existing, left_at):
+            print("already reported for this left_at; nothing written")
+            _write_github_output(args.github_output, False)
+            return 0
+    if args.triage:
+        _write_github_output(args.github_output, True)
         return 0
     verdict = None
     # An error that is not a failed read, raised again once the comment is
