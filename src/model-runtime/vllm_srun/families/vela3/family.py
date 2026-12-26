@@ -47,7 +47,7 @@ from ..vela2.layout import Row, SchemaTooLongError, fail_unscanned, read_parts
 from ..vela2.raw import RawRow
 from ..vela2.request import Plan as PartsPlan
 from ..vela3_answers import Answerer
-from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
+from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item, key_calls
 from ..vela3_shared import (
     PRESETS,
     decision_state,
@@ -340,6 +340,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         items: list[Vela3Item] = []
         self._plan_decisions(request, plan, items)
         self._plan_rows(request, plan, items, scan)
+        key_calls(items)
         plan.items = items
         plan.input_tokens = sum(len(item.ids) for item in items)
         return plan
@@ -536,6 +537,18 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                 answers[question_id] = state.errors[question_id]
                 continue
             asked = by_id[question_id]
+            needed = (
+                [state.decisions[question_id]]
+                if question_id in state.decisions
+                else [i for call in state.rows[question_id].calls for i in call]
+            )
+            # Cached items keep their values when the rest of the plan expires.
+            if any(results[index] is DEADLINE for index in needed):
+                answers[question_id] = {
+                    "type": asked.question.kind,
+                    "error": DEADLINE_EXCEEDED,
+                }
+                continue
             if question_id in state.decisions:
                 logits = results[state.decisions[question_id]][0][0]
                 self.answerer.answer(asked, logits, None, request.state, response)
