@@ -146,6 +146,7 @@ def _initialize():
             agent_task,
             cache_probe,
             draco,
+            legacy_reasoning,
             router_flow_gpqa,
         )
 
@@ -154,6 +155,7 @@ def _initialize():
             draco.adapter(),
             agent_task.adapter(),
             cache_probe.adapter(),
+            *legacy_reasoning.ADAPTERS,
         ):
             _validate(diagnostic)
             found[diagnostic.id] = diagnostic

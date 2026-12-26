@@ -38,6 +38,13 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+        with: &lifecycle-checkout
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |-
+            tools/ci/community_lifecycle.py
+            tools/ci/community_lifecycle_github.py
+            tools/ci/community_lifecycle_policy.py
+            tools/ci/community_reviewers.py
 
       - name: Verify one bracketed title category
         run: python3 tools/ci/community_lifecycle.py validate-title --event "$GITHUB_EVENT_PATH"
@@ -60,6 +67,7 @@ jobs:
     steps:
       - name: Check out the pull request
         uses: actions/checkout@v4
+        with: *lifecycle-checkout
 
       - name: Verify the linked issue is accepted and owned
         env:
@@ -85,6 +93,7 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+        with: *lifecycle-checkout
 
       - name: Synchronize acceptance and delivery labels
         env:
@@ -105,6 +114,7 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+        with: *lifecycle-checkout
 
       - name: Synchronize structural issue kind
         env:
@@ -126,6 +136,7 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+        with: *lifecycle-checkout
 
       - name: Reconcile the commented issue and its linked pull requests
         env:
@@ -185,6 +196,7 @@ jobs:
           && (contains(github.event.comment.body, '/assign')
           || contains(github.event.comment.body, '/unassign'))
         uses: actions/checkout@v4
+        with: *lifecycle-checkout
 
       - name: Reconcile issue delivery state after the command
         if: >-
