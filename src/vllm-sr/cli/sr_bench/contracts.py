@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import yaml
@@ -117,6 +118,24 @@ def compact_manifest(manifest):
     if not isinstance(manifest, dict) or "dataset" not in manifest:
         return manifest
     return {key: value for key, value in manifest.items() if key != "cases"}
+
+
+def runtime_manifest(frozen: dict[str, Any]) -> dict[str, Any]:
+    """Resolve implicit binary kinds for consumers, leaving the reviewed input intact."""
+    declared = frozen.get("result_kinds", {})
+    if not isinstance(declared, dict):
+        raise ValueError("Frozen result kinds must be an object")
+    if not declared:
+        return frozen
+    benchmarks = frozen.get("adapter_versions") or {
+        case["benchmark"] for case in frozen["cases"]
+    }
+    if all(name in declared for name in benchmarks):
+        return frozen
+    return {
+        **frozen,
+        "result_kinds": dict.fromkeys(benchmarks, BINARY_RESULT) | declared,
+    }
 
 
 def run_request_body(manifest: dict, idempotency_key: str | None = None) -> dict:
@@ -665,13 +684,18 @@ def plan(manifest, *, policy=None):
     if m.get("adapter_versions", versions) != versions:
         raise ValueError("Frozen adapter versions differ from installed adapters")
     m["adapter_versions"] = versions
-    result_kinds = {
-        c["benchmark"]: get_adapter(c["benchmark"]).result_kind
-        for c in cases
-        if get_adapter(c["benchmark"]).result_kind != BINARY_RESULT
-    }
+    result_kinds = {name: get_adapter(name).result_kind for name in versions}
+    if all(kind == BINARY_RESULT for kind in result_kinds.values()):
+        result_kinds = {}
     if m.get("result_kinds", result_kinds) != result_kinds:
-        raise ValueError("Frozen result kinds differ from installed adapters")
+        sparse = {
+            name: kind for name, kind in result_kinds.items() if kind != BINARY_RESULT
+        }
+        if m["result_kinds"] != sparse:
+            raise ValueError("Frozen result kinds differ from installed adapters")
+        # Reopening a previously reviewed sparse plan must not change its identity.
+        if "plan_sha256" in m and m["plan_sha256"] == plan_digest(m):
+            result_kinds = sparse
     if result_kinds:
         m["result_kinds"] = result_kinds
     else:

@@ -17,6 +17,7 @@ from typing import Protocol
 
 from .grading import (
     BINARY_RESULT,
+    CACHE_OBSERVATION_RESULT,
     MCQ_GRADER_VERSION,
     TOKEN_COVERAGE_RESULT,
     WEIGHTED_RUBRIC_RESULT,
@@ -87,6 +88,7 @@ def _validate(adapter):
             raise ValueError("Invalid benchmark plugin callback")
     if adapter.result_kind not in {
         BINARY_RESULT,
+        CACHE_OBSERVATION_RESULT,
         WEIGHTED_RUBRIC_RESULT,
         TOKEN_COVERAGE_RESULT,
     }:
@@ -142,6 +144,7 @@ def _initialize():
             )
         from . import (  # noqa: PLC0415 - registry cycle
             agent_task,
+            cache_probe,
             draco,
             legacy_reasoning,
             router_flow_gpqa,
@@ -151,6 +154,7 @@ def _initialize():
             router_flow_gpqa.ADAPTER,
             draco.adapter(),
             agent_task.adapter(),
+            cache_probe.adapter(),
             *legacy_reasoning.ADAPTERS,
         ):
             _validate(diagnostic)

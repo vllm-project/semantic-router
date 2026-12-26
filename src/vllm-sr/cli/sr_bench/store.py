@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .contracts import canonical, planned_cells
+from .contracts import canonical, planned_cells, runtime_manifest
 from .experiments import bind_created_run, run_roles
 from .preparation import summary as preparation_summary
 
@@ -29,7 +29,7 @@ def now():
 
 def run_summary(run):
     """Project collection metadata without copying frozen question/source payloads."""
-    source = run["manifest"]
+    source = runtime_manifest(run["manifest"])
     manifest = {
         key: source[key]
         for key in (

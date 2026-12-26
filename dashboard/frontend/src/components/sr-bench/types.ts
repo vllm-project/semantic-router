@@ -169,6 +169,7 @@ export interface TargetMetrics {
   completed?: number
   failed?: number
   scored?: number
+  observed?: number
   pending?: number
   complete?: boolean
   cost_complete?: boolean

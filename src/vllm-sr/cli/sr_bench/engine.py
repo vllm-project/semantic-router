@@ -18,10 +18,15 @@ from cli.routing_preview import build_preview_request, case_request_fields
 
 from .activity import CallActivity
 from .adapters import get_adapter
-from .contracts import SESSION_AWARE, digest, plan, planned_cells
+from .contracts import SESSION_AWARE, digest, plan, planned_cells, runtime_manifest
 from .failures import failure_reason, failure_summary
 from .fault_contract import fault_matches_schedule
-from .grading import BINARY_RESULT, frozen_result_kind, validate_result
+from .grading import (
+    BINARY_RESULT,
+    CACHE_OBSERVATION_RESULT,
+    frozen_result_kind,
+    validate_result,
+)
 from .native_output import capacity as native_capacity
 from .native_output import validate_recipes as validate_native_recipes
 from .provenance import capture_runner
@@ -385,7 +390,9 @@ class Engine:
             if created:
                 cancel = threading.Event()
                 worker = threading.Thread(
-                    target=self._run, args=(run["id"], frozen, cancel), daemon=True
+                    target=self._run,
+                    args=(run["id"], runtime_manifest(frozen), cancel),
+                    daemon=True,
                 )
                 with self.lock:
                     self.cancels[run["id"]] = cancel
@@ -405,9 +412,12 @@ class Engine:
         self.store.event(run_id, "cancellation_requested", {})
         return self.store.get(run_id)
 
-    def _case(self, run_id, manifest, case, target, cancel, deadline, enqueued_at):
+    def _case(
+        self, run_id, manifest, case, target, cancel, deadline, enqueued_at
+    ) -> str | None:
+        """Return the case ID if its remaining targets must stay undispatched."""
         if cancel.is_set() or time.monotonic() > deadline:
-            return
+            return None
         queue_wait_s = max(0, time.monotonic() - enqueued_at)
         case_started_at = now()
         self.store.result(
@@ -520,7 +530,7 @@ class Engine:
                 == BINARY_RESULT
             ):
                 self._completed_case(ctx, {}, started)
-                return
+                return None
             # Exception strings from subprocesses/HTTP can contain secrets; only controlled errors escape.
             message = (
                 str(exc)
@@ -587,6 +597,14 @@ class Engine:
             )
             if not is_expected_fault:
                 cancel.set()
+            elif (
+                target["kind"] == "mom"
+                and frozen_result_kind(manifest=manifest, benchmark=case["benchmark"])
+                == CACHE_OBSERVATION_RESULT
+            ):
+                # Cache preflight serializes the Router arm and its dependent baseline.
+                return case["id"]
+        return None
 
     def _completed_case(self, ctx, result, started):
         if ctx.quality_failure:
@@ -651,6 +669,7 @@ class Engine:
                 max_workers=manifest["limits"]["concurrency"]
             ) as pool:
                 active = set()
+                stopped_target_sequences: set[str] = set()
 
                 def fill():
                     while (
@@ -661,12 +680,16 @@ class Engine:
                         pair = next(pending, None)
                         if pair is None:
                             break
+                        case, target = pair
+                        if case["id"] in stopped_target_sequences:
+                            continue
                         active.add(
                             pool.submit(
                                 self._case,
                                 run_id,
                                 manifest,
-                                *pair,
+                                case,
+                                target,
                                 cancel,
                                 deadline,
                                 enqueued_at,
@@ -681,7 +704,9 @@ class Engine:
                         return_when=concurrent.futures.FIRST_COMPLETED,
                     )
                     for future in done:
-                        future.result()
+                        stopped_case = future.result()
+                        if stopped_case is not None:
+                            stopped_target_sequences.add(stopped_case)
                     if time.monotonic() >= deadline:
                         cancel.set()
                     fill()

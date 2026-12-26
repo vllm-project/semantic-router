@@ -19,6 +19,17 @@ from cli.vsr_trace import TRACE_HEADER, parse_trace
 
 from . import native_output
 from .activity import CHECKPOINT_SECONDS
+from .cache_usage import (  # noqa: F401 - retain the existing transport imports
+    CACHE_OBSERVATION_VERSION,
+    CACHE_READ_PATHS,
+    CACHE_REPORTING_STATES,
+    CACHE_SNAPSHOT_MISMATCH,
+    CACHE_WRITE_CONFLICT,
+    CacheUsageStream,
+    observe_cache_usage,
+    reported_cache_write_tokens,
+    reported_token_counts,
+)
 from .fault_contract import validate_fault_receipt
 
 MAX_USAGE_RECEIPT_BYTES = 12288
@@ -157,7 +168,7 @@ def normalize_usage(raw):
         if value is not None
     ]
     if any(value != writes[0] for value in writes):
-        raise CallFailure("Conflicting cache-write token usage")
+        raise CallFailure(CACHE_WRITE_CONFLICT)
     written = writes[0] if writes else 0
     if total is None or output is None:
         return None
@@ -392,10 +403,13 @@ def chat(
     cache_read_usage: dict[str, int] | None = None
     cache_read_reported: bool | None = None
     cache_write_reported: bool | None = None
+    cache_stream = CacheUsageStream()
     observed_session_phase = request_phase(messages)
     observed_phase_source = "request"
     done = False
     response = None
+    selection_header: str | None = None
+    config_hash: str | None = None
     stop = threading.Event()
     guard_error = []
     # The finalizer fsyncs partial evidence before closing on every exit path.
@@ -408,14 +422,13 @@ def chat(
         stream_file = open(stream_path, "xb", buffering=8192)  # noqa: SIM115
 
     def partial():
-        resp_model = (
-            (
-                response.headers.get("x-vsr-selected-model")
-                or (model if provider_model_observed else None)
-            )
-            if response is not None
-            else None
-        )
+        selected_model = selection_header
+        if (
+            target["kind"] == "single"
+            and selected_model is None
+            and provider_model_observed
+        ):
+            selected_model = model
         resp_decision = (
             response.headers.get("x-vsr-selected-decision")
             if response is not None
@@ -426,8 +439,15 @@ def chat(
             "final": final_content(content),
             "reasoning": reasoning,
             "model": model,
-            "selected_model": resp_model,
+            "provider_model_observed": provider_model_observed,
+            "selected_model": selected_model,
+            **(
+                {"router_selected_model": selection_header}
+                if target["kind"] == "mom"
+                else {}
+            ),
             "decision": resp_decision,
+            "config_hash": config_hash,
             "response_status": resp_status,
             "fault_injected": injected_fault is not None,
             "injected_fault": injected_fault,
@@ -436,6 +456,7 @@ def chat(
             "ttft_s": ttft,
             "finish_reason": finish,
             "raw_usage": raw_usage,
+            "provider_cache_observation": cache_stream.receipt(),
             "cache_read_usage": cache_read_usage,
             "tool_calls": list(tool_calls.values()),
             "phase": observed_session_phase,
@@ -478,6 +499,8 @@ def chat(
                 min(limits["idle_timeout_s"], limits["total_timeout_s"]),
             ),
         )
+        selection_header = response.headers.get("x-vsr-selected-model") or None
+        config_hash = router_receipts(response.headers).get("config_hash")
         injected_fault = fault_receipt(response.headers)
         if response.status_code >= HTTPStatus.BAD_REQUEST:
             raise CallFailure(f"Target HTTP {response.status_code}")
@@ -530,6 +553,8 @@ def chat(
                 if isinstance(obj["model"], str) and obj["model"]:
                     provider_model_observed = True
             model = obj.get("model") or model
+            if "usage" in obj:
+                cache_stream.observe(obj["usage"])
             if obj.get("usage"):
                 raw_usage = obj["usage"]
                 usage = normalize_usage(raw_usage)
@@ -660,14 +685,6 @@ def chat(
         else:
             result["inference_call_count"] = 1
         result["cost_complete"] = result["cost_usd"] is not None
-        result["config_hash"] = router_receipts(response.headers).get("config_hash")
-        result["provider_model_observed"] = provider_model_observed
-        result["selected_model"] = response.headers.get("x-vsr-selected-model") or (
-            model if provider_model_observed else None
-        )
-        result["decision"] = response.headers.get("x-vsr-selected-decision")
-        result["response_status"] = response.status_code
-        result["fault_injected"] = injected_fault is not None
         if target.get("config_hash") and result["config_hash"] != target["config_hash"]:
             if response.headers.get(TRACE_HEADER) is None:
                 # The Router sends x-vsr-trace only to a caller its

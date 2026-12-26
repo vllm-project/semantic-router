@@ -572,6 +572,7 @@ test('re-run keeps the saved dry-run session context editable', async ({ page })
       ...manifest,
       name: 'Session dry run',
       mode: 'preview',
+      seed: 7,
       targets: [mom],
       sampling: { temperature: 0, seed: 42 },
       dataset: {
@@ -604,7 +605,8 @@ test('re-run keeps the saved dry-run session context editable', async ({ page })
   expect(requests[0]).toMatchObject({
     manifest: {
       mode: 'preview',
-      seed: 42,
+      seed: 7,
+      sampling: { seed: 42 },
       preview_context: {
         session_id: 'session-alpha',
         conversation_id: 'conversation-beta',
@@ -656,6 +658,40 @@ test('re-run of a live run ignores a stale saved preview context', async ({ page
   await expect(page.getByRole('heading', { name: 'Plan ready for review' })).toBeVisible()
   expect(requests[0]).toMatchObject({ manifest: { mode: 'live', seed: 42 } })
   expect((requests[0] as { manifest: object }).manifest).not.toHaveProperty('preview_context')
+  expect(requests[0]).not.toHaveProperty('match_options_from_run')
+})
+
+test('re-run keeps the cache dataset, sampling and saved benchmark options', async ({ page }) => {
+  const requests = await mockBench(page)
+  const subject = { ...target, session_mode: 'session_aware' }
+  const saved = {
+    ...run,
+    id: 'cache-probe',
+    manifest: {
+      ...manifest,
+      seed: 0,
+      sampling: { temperature: 0, max_tokens: 16 },
+      limits: { max_output_tokens: 4096, total_timeout_s: 120 },
+      targets: [subject],
+      cost_policy: 'capability_only',
+      dataset: {
+        path: '/prepared/cache.jsonl',
+        sha256: 'c'.repeat(64),
+        benchmarks: ['cache-token-probe-v1'],
+      },
+    },
+  }
+  await page.route('**/api/sr-bench/v1/targets', (route) =>
+    route.fulfill({ json: { targets: [subject] } }),
+  )
+  await page.route('**/api/sr-bench/v1/runs', (route) => route.fulfill({ json: { runs: [saved] } }))
+  await page.goto('/observe/evaluations?view=new&rerun=cache-probe')
+  await reviewPlan(page)
+  await expect(page.getByRole('heading', { name: 'Plan ready for review' })).toBeVisible()
+  expect(requests[0]).toEqual({
+    match_options_from_run: saved.id,
+    manifest: expect.objectContaining({ seed: 0, sampling: { temperature: 0, max_tokens: 16 } }),
+  })
 })
 
 test('supports keyboard selection, search and escape without reopening custom controls', async ({

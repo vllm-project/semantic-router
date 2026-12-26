@@ -201,6 +201,43 @@ or tuned-on cases by stable ID and input fingerprint. A different seed or a
 `holdout` split label doesn't establish independence. Retests are still
 useful, but report their exposure separately from unseen validation.
 
+## Cache-observation diagnostics
+
+`cache-token-probe-v1` declares `cache-observation-v1`. A completed result means the
+repeat sequence finished through the bounded transport. It has null answer,
+correctness and score fields; it is counted as `observed`, not `scored`.
+Threshold failure is separate from execution failure.
+
+Use [Cache probe results](./cache-probe-results.md) to interpret per-repeat
+receipts, understand why a ratio is missing, and check the frozen thresholds.
+
+For new plans that include a non-binary benchmark, `result_kinds` in the frozen
+manifest and report provenance lists every benchmark, including binary ones.
+Binary-only plans still omit the field. Workers, run summaries and reports expand
+implicit binary kinds when loading older mixed plans. The saved manifest retains
+the exact declarations and digest that were reviewed.
+
+Cache and mixed cohorts have no combined quality, Wilson interval or published
+sr-bench score. Their `fault_summary` counts faulted and unfaulted tasks, but
+leaves each group's `correct` and `accuracy` null. The Dashboard shows
+**Not applicable** for cache-only quality and for the target summary when a
+cache observation is mixed with graded cases. Individual graded benchmarks
+retain their own scores.
+Binary replays retain the saved grades in their fault summaries; routing previews
+have no grades.
+Observed cases do not become scored cases. Binary-only comparison, replay,
+regrade and training export reject
+them. Latency, URL differences and a stable session ID do not prove cache reuse,
+model equivalence or savings. Local HTTP fixtures establish observation behavior;
+real runtime/model qualification, downstream compatibility and owner review still
+gate removal of the retained probe.
+
+### Native cache report compatibility
+
+For the branch-image and GA release readers, use the saved report's
+`cache_probe_compatibility` object. See [Native cache report compatibility](./cache-probe-results.md#native-cache-report-compatibility)
+for the fields, required evidence and validation failures.
+
 ## Scripted agent-task diagnostics
 
 `agent-task-chat-v1` declares `token-coverage-v1`. A task's credit is the native
