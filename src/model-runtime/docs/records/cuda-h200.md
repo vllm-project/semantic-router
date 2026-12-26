@@ -35,9 +35,10 @@ RunPod image, not the published CUDA image.
 | Decision 2.0 parity | [`cuda-decision2-parity.md`](cuda-decision2-parity.md) | 6/6, 400/400 identical including Vega |
 | Vela 2.0 parity | [`cuda-vela2-parity.md`](cuda-vela2-parity.md) | 300 comparison cases passed; 13 oversized 0.3B rows compared after excluding rejected questions |
 | vela3 parity + goldens | [`cuda-vela3-parity.md`](cuda-vela3-parity.md) | vela3-fast and vela3.1-fast: 70/73 identical each, the 3 the CPU record documents, max \|dp\| 0.0128; `cuda:sm_90` goldens for vela3-fast, vela3.1-fast and vela3-fast-vision |
+| d3.1-nano goldens | [`cuda-d3.1-nano.md`](cuda-d3.1-nano.md) | `cuda:sm_90` goldens and FLA pins; 5/5 matched on a second load; fused layers off, branch graphs on |
 | Vela 1.0 legacy path | [`cuda-vela1-parity.md`](cuda-vela1-parity.md) | 11/11 jobs pass, agreement 1.0 |
 | Vela 3.1 pico parity | [`cuda-vela31-pico-parity.md`](cuda-vela31-pico-parity.md) | `cuda:sm_90` goldens 41/41 per model; every decision identical, max \|dp\| 0.0151; 11 span sets keep a separator at one edge on the package side only, by design |
-| Fused slots + FLA pins | [`cuda-fused-kernels.md`](cuda-fused-kernels.md) | slots stay off exact; D1/D2/Vela2 `cuda:sm_90` FLA pins recorded; D3 CUDA pins not merged |
+| Fused slots + FLA pins | [`cuda-fused-kernels.md`](cuda-fused-kernels.md) | slots stay off exact; D1/D2/Vela2 `cuda:sm_90` FLA pins recorded; of Decision 3.0, only d3.1-nano has `cuda:sm_90` pins ([`cuda-d3.1-nano.md`](cuda-d3.1-nano.md)) |
 | Decision 1.0 performance | [`cuda-decision1-performance.md`](cuda-decision1-performance.md) | all end-to-end `call` intervals Level or Better |
 | Decision 2.0 vs released | [`cuda-decision2-performance.md`](cuda-decision2-performance.md) | all six models Better, including Vega |
 | Decision 2.0 on the vllm engine, answers | [`cuda-decision2-vllm-parity.md`](cuda-decision2-vllm-parity.md) | 5/5 reruns identical; 1 to 5 of 400 choices change against native |
