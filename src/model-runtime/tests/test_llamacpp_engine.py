@@ -34,7 +34,13 @@ SPEC = ModelSpec(
 @pytest.fixture
 def lib(monkeypatch):
     backend = Mock()
-    backend.llama_token = ctypes.c_int32
+    backend.llama_batch_init.return_value = SimpleNamespace(
+        token=[0] * 64,
+        pos=[0] * 64,
+        n_seq_id=[0] * 64,
+        seq_id=[[0] for _ in range(64)],
+        logits=[0] * 64,
+    )
     backend.llama_model_default_params.return_value = SimpleNamespace()
     backend.llama_context_default_params.return_value = SimpleNamespace()
     backend.llama_model_n_embd_out.return_value = 2
@@ -75,16 +81,23 @@ def test_missing_llamacpp_extra(monkeypatch):
 
 
 def test_forward_keeps_one_independent_last_token_per_row(lib, batch):
-    row = (ctypes.c_float * 2)()
     seen = []
 
-    def tokens(ids, length):
-        seen.append(list(ids))
-        row[:] = [length, ids[-1]]
-        return ids
+    def decode(ctx, inputs):
+        seen.append(
+            [
+                (inputs.token[i], inputs.pos[i], inputs.seq_id[i][0])
+                for i in range(inputs.n_tokens)
+            ]
+        )
+        return 0
 
-    lib.llama_batch_get_one.side_effect = tokens
-    lib.llama_get_embeddings_seq.return_value = row
+    def output_row(ctx, seq):
+        tokens = [token for token, _, sequence in seen[-1] if sequence == seq]
+        return (ctypes.c_float * 2)(len(tokens), tokens[-1])
+
+    lib.llama_decode.side_effect = decode
+    lib.llama_get_embeddings_seq.side_effect = output_row
     model = engine.LlamaCppEngine().load(
         SPEC, CPUAccelerator(), CPU, EngineOptions(threads=3)
     )
@@ -96,12 +109,24 @@ def test_forward_keeps_one_independent_last_token_per_row(lib, batch):
     assert lib.llama_model_default_params.return_value.n_gpu_layers == 0
     assert model.parameter_count() == 16
     output = model.forward(batch)
-    assert seen == [[9, 4], [5, 6, 7]]
-    assert lib.llama_memory_clear.call_count == 2
+    assert seen == [[(9, 0, 0), (4, 1, 0), (5, 0, 1), (6, 1, 1), (7, 2, 1)]]
+    assert lib.llama_memory_clear.call_count == 1
+    reversed_batch = replace(
+        batch,
+        input_ids=batch.input_ids.flip(0),
+        attention_mask=batch.attention_mask.flip(0),
+        lengths=[3, 2],
+    )
+    assert torch.equal(model.forward(reversed_batch).query, output.query.flip(0))
+    assert torch.equal(model.forward(batch).query, output.query)
+    model.limit = 3
+    assert torch.equal(model.forward(batch).query, output.query)
+    assert lib.llama_decode.call_count == 5
     assert output.query.tolist() == [[2, 4], [3, 7]]
     assert torch.equal(output.gathered, output.query[:, None])
     model.close()
     model.close()
+    lib.llama_batch_free.assert_called_once()
     lib.llama_free.assert_called_once()
     lib.llama_model_free.assert_called_once()
 
