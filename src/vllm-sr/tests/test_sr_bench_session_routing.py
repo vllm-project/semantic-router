@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -243,6 +244,43 @@ def native_requests(
     requests = list(provider.requests)
     provider.requests.clear()
     return requests
+
+
+def test_preparation_without_a_repository_checkout(tmp_path: Path) -> None:
+    package_root = tmp_path / "lib" / "python" / "site-packages"
+    shutil.copytree(
+        ROOT / "src/vllm-sr/cli",
+        package_root / "cli",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-E",
+            "-m",
+            "cli.sr_bench.session_routing",
+            "--store",
+            str(tmp_path / "installed"),
+            "--scenario",
+            "balanced",
+            "--sessions",
+            "1",
+            "--turns",
+            "2",
+        ],
+        cwd=package_root,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    installed = json.loads(result.stdout)
+    checkout = session_routing.prepare(
+        store=tmp_path / "checkout", scenarios=("balanced",), sessions=1, turns=2
+    )
+    assert installed["sha256"] == checkout["sha256"]
+    assert installed["sources"] == checkout["sources"]
 
 
 def test_prepared_turns_match_all_native_schedules_and_messages(

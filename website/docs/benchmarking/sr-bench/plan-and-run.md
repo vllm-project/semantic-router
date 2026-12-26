@@ -88,12 +88,12 @@ vllm-sr benchmark report RUN_ID --output report.json
 
 The six native live session-routing schedules are opt-in custom cases. They do
 not add a published benchmark weight or answer-quality score. Prepare a frozen
-dataset from a repository checkout. Repeat `--scenario` for each schedule you
-want; choices are `balanced`, `tool-heavy`, `frontier-heavy`, `idle-heavy`,
-`stateful-heavy` and `drift-heavy`.
+dataset with the Python environment where `vllm-sr` is installed. Repeat
+`--scenario` for each schedule you want; choices are `balanced`, `tool-heavy`,
+`frontier-heavy`, `idle-heavy`, `stateful-heavy` and `drift-heavy`.
 
 ```bash
-uv run --project src/vllm-sr python -m cli.sr_bench.session_routing \
+python -m cli.sr_bench.session_routing \
   --store ~/.local/share/vllm-sr/sr-bench \
   --scenario balanced --scenario tool-heavy \
   --sessions 1 --turns 6 --max-tokens 64 --timeout 60 \

@@ -28,12 +28,12 @@ BENCHMARK_ID: str = "live-session-routing-v1"
 OBSERVATION_VERSION: str = "native-live-session-routing-v1"
 SELECTION_VERSION: str = "native-session-routing-scenarios-v1"
 SOURCE_REVISION: str = "a6d23eaff862a9d24dc10ccb778ad0618a839ef7"
+SOURCE_SHA256: str = "5a14892b134dff414660575f2a462e8773a442879a238e5ed5a01e92069e736b"
 SOURCE_URL: str = (
     "https://github.com/vllm-project/semantic-router/blob/"
     + SOURCE_REVISION
     + "/bench/agentic_routing_live_benchmark.py"
 )
-SOURCE_PATH: Path = Path(__file__).resolve().parents[4] / "bench"
 SCENARIOS: tuple[str, ...] = (
     "balanced",
     "tool-heavy",
@@ -411,9 +411,7 @@ def prepare(
         "files": [
             {
                 "name": "agentic_routing_live_benchmark.py",
-                "sha256": hashlib.sha256(
-                    (SOURCE_PATH / "agentic_routing_live_benchmark.py").read_bytes()
-                ).hexdigest(),
+                "sha256": SOURCE_SHA256,
             },
             {
                 "name": "session_routing.py",
@@ -421,7 +419,7 @@ def prepare(
             },
         ],
         "normalizer": OBSERVATION_VERSION,
-        "revision_verification": "declared-native-revision-with-bundled-workload-digests",
+        "revision_verification": "declared-native-revision-with-bundled-recipe-digest",
         "selection": {
             "scenarios": list(scenarios),
             "sessions": sessions,
