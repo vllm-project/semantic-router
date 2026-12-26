@@ -372,7 +372,7 @@ func (s *workflowMemoryToolStateStore) Replace(_ context.Context, recipe config.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.states[key]
-	if !ok || entry.claimToken != token {
+	if !ok || !workflowClaimTokenMatches(entry.claimToken, token) {
 		return errWorkflowStateClaimNotHeld(id)
 	}
 	if s.currentBytes+int64(len(data))-entry.size > maxAggregateStateBytes {
@@ -439,7 +439,7 @@ func (s *workflowMemoryToolStateStore) Renew(_ context.Context, recipe config.Re
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.states[key]
-	if !ok || entry.claimToken != token {
+	if !ok || !workflowClaimTokenMatches(entry.claimToken, token) {
 		return errWorkflowStateClaimNotHeld(id)
 	}
 	entry.claimedUntil = s.now().UTC().Add(currentWorkflowStateClaimLease())
@@ -474,7 +474,7 @@ func (s *workflowMemoryToolStateStore) Release(_ context.Context, recipe config.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.states[key]
-	if !ok || entry.claimToken != token {
+	if !ok || !workflowClaimTokenMatches(entry.claimToken, token) {
 		return errWorkflowStateClaimNotHeld(id)
 	}
 	entry.claimToken = ""
@@ -672,7 +672,7 @@ func (s *workflowFileToolStateStore) Replace(_ context.Context, recipe config.Re
 		}
 		return err
 	}
-	if current.ClaimToken != token {
+	if !workflowClaimTokenMatches(current.ClaimToken, token) {
 		return errWorkflowStateClaimNotHeld(id)
 	}
 	return s.writeUnclaimedStateLocked(path, state)
@@ -752,7 +752,7 @@ func (s *workflowFileToolStateStore) Renew(_ context.Context, recipe config.Reci
 	if err != nil {
 		return err
 	}
-	if state.ClaimToken != token {
+	if !workflowClaimTokenMatches(state.ClaimToken, token) {
 		return errWorkflowStateClaimNotHeld(id)
 	}
 	state.ClaimedAt = s.now().UTC()
@@ -797,7 +797,7 @@ func (s *workflowFileToolStateStore) Release(_ context.Context, recipe config.Re
 	if err != nil {
 		return err
 	}
-	if state.ClaimToken != token {
+	if !workflowClaimTokenMatches(state.ClaimToken, token) {
 		return errWorkflowStateClaimNotHeld(id)
 	}
 	state.ClaimToken = ""
@@ -1254,7 +1254,7 @@ func (s *workflowRedisToolStateStore) Release(ctx context.Context, recipe config
 	if parseErr := json.Unmarshal(data, &state); parseErr != nil {
 		return fmt.Errorf("parse workflow state: %w", parseErr)
 	}
-	if state.ClaimToken != token {
+	if !workflowClaimTokenMatches(state.ClaimToken, token) {
 		return errWorkflowStateClaimNotHeld(id)
 	}
 	released, err := marshalWorkflowStateWithClaim(&state, "", time.Time{})
