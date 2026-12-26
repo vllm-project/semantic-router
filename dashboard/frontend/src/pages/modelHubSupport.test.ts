@@ -190,6 +190,19 @@ describe('model hub benchmark evidence', () => {
     expect(visible.map((row) => row.id)).toEqual(august.map((row) => row.id))
   })
 
+  it('keeps the versioned GPT-6.3 Astra GDP.pdf evidence exact', () => {
+    const rows = modelHubRows(catalog, filters({ query: 'gpt-6.3-astra', providers: ['openai'] }))
+    expect(rows.map((row) => row.model.id)).toEqual(['openai/gpt-6.3-astra'])
+    const evidence = catalog.evaluations.filter(
+      (record) =>
+        record.model === rows[0].model.id &&
+        record.benchmark === 'artificial-analysis/gdp-pdf@1.1.0',
+    )
+    expect(evidence.map((record) => [record.reasoning_effort, record.metrics.all_pass])).toEqual([
+      ['xhigh', 0.47],
+    ])
+  })
+
   it.each([
     ['gpt-6.2-astra', 'xhigh', 0.28],
     ['gpt-6.2-sol', 'xhigh', 0.284],
