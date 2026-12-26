@@ -3,6 +3,7 @@ package extproc
 import (
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/authz"
@@ -12,6 +13,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/maskingregistry"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
@@ -269,6 +271,12 @@ func logLoadedRouterConfig(configPath string, cfg *config.RouterConfig) {
 			"name":        decision.Name,
 			"model_refs":  len(decision.ModelRefs),
 			"priority":    decision.Priority,
+		})
+	}
+	if slices.Contains(cfg.AllowRequestExtensionFields, llmprotocol.WatermarkingField) {
+		logging.ComponentWarnEvent("extproc", "watermarking_extension_field_allowlisted", map[string]interface{}{
+			"config_path": configPath,
+			"suggestion":  "declare watermarking: true on providers.models[] for vLLM models that accept it; allow_request_extension_fields: [watermarking] only keeps same-format forwarding to models that do not declare it",
 		})
 	}
 }

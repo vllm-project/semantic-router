@@ -48,7 +48,8 @@
         "reasoning_budget_tokens",
         "reasoning_display",
         "repetition_penalty",
-        "top_k"
+        "top_k",
+        "watermarking"
       ],
       "provider_schema_revision": "6cddad414ee46796f21aaf7b8643a6e7a00c09b5",
       "provider_request_fields": {
@@ -313,7 +314,8 @@
       ],
       "extension_request_fields": [
         "auto_store",
-        "client_metadata"
+        "client_metadata",
+        "watermarking"
       ],
       "provider_schema_revision": "6cddad414ee46796f21aaf7b8643a6e7a00c09b5",
       "provider_request_fields": {
@@ -496,7 +498,7 @@
         "top_k",
         "top_p"
       ],
-      "extension_request_fields": ["safeguards"],
+      "extension_request_fields": ["safeguards", "watermarking"],
       "required_request_fields": [
         "max_tokens",
         "messages",

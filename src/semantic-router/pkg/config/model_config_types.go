@@ -137,6 +137,9 @@ type ModelParams struct {
 	// MaxTools is the most tools the model's backends accept in one request;
 	// zero sets no limit beyond the Router's.
 	MaxTools int `yaml:"max_tools,omitempty"`
+	// Watermarking reports that the model's backends accept the request field
+	// watermarking; only such a model receives it.
+	Watermarking bool `yaml:"watermarking,omitempty"`
 	// Tokenizer counts the model's prompts for the context window check;
 	// empty counts them with the tokenizer of HubRepo, else with the proxy
 	// tokenizer.

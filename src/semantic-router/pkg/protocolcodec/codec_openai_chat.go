@@ -80,6 +80,7 @@ type chatRequestWire struct {
 	MinP                 *float64               `json:"min_p,omitempty"`
 	RepetitionPenalty    *float64               `json:"repetition_penalty,omitempty"`
 	CacheSalt            *string                `json:"cache_salt,omitempty"`
+	Watermarking         *bool                  `json:"watermarking,omitempty"`
 }
 
 type chatStreamOptionsWire struct {
@@ -318,7 +319,7 @@ func decodeChatBaseRequest(wire chatRequestWire) llmprotocol.Request {
 		},
 		Trusted:            llmprotocol.TrustedMetadata{SourceFormat: llmprotocol.OpenAIChatV1},
 		ChatTemplateKwargs: wire.ChatTemplateKwargs, CacheSalt: wire.CacheSalt,
-		PromptCacheKey: wire.PromptCacheKey,
+		PromptCacheKey: wire.PromptCacheKey, Watermarking: wire.Watermarking,
 	}
 	if wire.StreamOptions != nil {
 		request.StreamOptions = llmprotocol.StreamOptions{
