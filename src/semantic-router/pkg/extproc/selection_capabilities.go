@@ -6,6 +6,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
@@ -137,6 +138,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		}
 		considered = append(considered, ref)
 		if err := r.candidateCapabilityMismatch(ctx, ref, request, ctx.VSRSelectedDecision, requirements, ctx.AutomaticCandidateDemands, contextReservesCounted(ctx)); err != nil {
+			logSelectionCandidateExcluded(ctx, input.DecisionName, ref.Model, err)
 			var protocolErr *llmprotocol.ProtocolError
 			if !errors.As(err, &protocolErr) || protocolErr.Category != llmprotocol.ErrorUnsupportedFeature {
 				onlyUnsupported = false
@@ -174,4 +176,39 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 	filtered := *input
 	filtered.CandidateModels = eligible
 	return &filtered, nil
+}
+
+// logSelectionCandidateExcluded records one content-free line for a candidate
+// that selection dropped for a capability mismatch. The reason is a bounded
+// protocol or budget code, never the error text.
+func logSelectionCandidateExcluded(ctx *RequestContext, decision, model string, err error) {
+	if ctx == nil {
+		return
+	}
+	logging.ComponentWarnEvent("extproc", "selection_candidate_excluded", map[string]interface{}{
+		"request_id":      ctx.RequestID,
+		"decision":        decision,
+		"candidate_model": model,
+		"reason":          selectionExclusionReason(err),
+	})
+}
+
+func selectionExclusionReason(err error) string {
+	var protocolErr *llmprotocol.ProtocolError
+	if errors.As(err, &protocolErr) {
+		if protocolErr.Code != "" {
+			return protocolErr.Code
+		}
+		if protocolErr.Category != "" {
+			return string(protocolErr.Category)
+		}
+	}
+	var budgetErr *selection.RequestBudgetError
+	if errors.As(err, &budgetErr) && budgetErr.Code != "" {
+		return budgetErr.Code
+	}
+	if errors.Is(err, selection.ErrNoEligibleCandidates) {
+		return "no_eligible_candidate"
+	}
+	return "candidate_incompatible"
 }
