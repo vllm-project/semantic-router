@@ -127,7 +127,9 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
     ``describe()`` sees no device, so the policy carries the scope and the
     engine applies it: on any other accelerator the CUDA and ROCm approximate
     kernels (``cuda-fused-approximate.md``) keep the base's consent, which is
-    off -- no GPU record covers this family. The scope leaves the CPU consent
+    off -- no GPU record covers this family. The decision3 base consents only
+    on ascend910_93 (``npu-fla-chunk-ascend910_93.md``), so vela3_d3's npu-wide
+    scope widens it to every measured SoC. The scope leaves the CPU consent
     alone: zentorch's FP32 linear, which ``cpu-zentorch-d3.md`` measured on
     these sizes.
     """
@@ -139,7 +141,12 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
     assert policy.consents_on("cuda", False) is False
     assert policy.consents_on("rocm", False) is False
     base = runtimes[1].lookup(None).model.engine_model.spec.dtype
-    assert not base.approximate_kernels and base.approximate_accelerators is None
+    assert base.approximate_kernels
+    assert base.approximate_accelerators == frozenset({"npu:ascend910_93"})
+    assert base.consents_on("npu", False, "ascend910_93") is True
+    assert base.consents_on("npu", False, "ascend950dt") is False
+    assert base.consents_on("cuda", False, "sm_90") is False
+    assert base.consents_on("rocm", False, "gfx942") is False
     # On the CPU the engine applies the base's CPU consent: the linear slot only.
     assert policy.consents_on("cpu", True) == base.approximate_cpu_kernels
     assert base.approximate_cpu_kernels == frozenset({"linear"})

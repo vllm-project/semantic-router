@@ -543,12 +543,12 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.TargetFormat = dispatch.targetFormat
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	ctx.SemanticResponse = &candidateResponse
-	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
 	// The call was buffered, but the client still reads its own stream, which
 	// is rendered with its own stream options.
 	reqCopy.Stream, reqCopy.StreamOptions = origSemanticRequest.Stream, origSemanticRequest.StreamOptions
 	ctx.SemanticRequest = reqCopy
 	ctx.responseGroundingRequest = candidate.projectedRequest
+	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
 	ctx.ResponseEnvelope = translated.Envelope
 	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(translated.Diagnostics)
 
@@ -1065,8 +1065,10 @@ func (r *OpenAIRouter) dispatchProviderHTTP(
 		return nil, 0, err
 	}
 	client, err := connector.New(base, authorize, connector.Options{
-		AttemptTimeout:   timeout,
-		MaxRequestBytes:  16 << 20,
+		AttemptTimeout: timeout,
+		// As much as the Router takes from a client: a conversation with many
+		// pictures, which its first model was sent, has to reach a fallback.
+		MaxRequestBytes:  int64(llmprotocol.DefaultPolicy().Limits.BodyBytes),
 		MaxResponseBytes: 32 << 20,
 		MaxErrorBytes:    8 << 10,
 		TLSConfig:        tlsConfig,

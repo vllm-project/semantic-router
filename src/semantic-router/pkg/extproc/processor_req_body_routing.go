@@ -516,6 +516,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
 	}
+	r.commitHandoff(ctx)
 	if thread := ctx.responseThread; thread != nil {
 		// Default routes can dispatch a model without a selector decision.
 		thread.dispatch(ctx.ResponseObjectState.GeneratedResponseID, dispatch.effectiveBackendModel(), time.Now())

@@ -1973,6 +1973,9 @@
             "switch_vendor"
           ]
         },
+        "handoff": {
+          "$ref": "#/$defs/DecisionHandoff"
+        },
         "plugins": {
           "items": {
             "$ref": "#/$defs/DecisionPlugin"
@@ -2059,6 +2062,26 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "DecisionHandoff": {
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "after_tool_turns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "return_after_failures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "to"
+      ]
     },
     "DecisionLearningAdaptationConfig": {
       "properties": {
