@@ -391,6 +391,36 @@ def test_sdpa_attention_aligns_a_causal_block_at_the_end_of_its_keys():
     assert torch.allclose(got, want, atol=1e-6)
 
 
+def test_sdpa_attention_prefers_the_npu_fused_kernel(monkeypatch):
+    from vllm_srun.accel import npu_attention
+    from vllm_srun.engines.native.models import branch as branched
+
+    torch.manual_seed(3)
+    q = torch.randn(4, 2, 8)
+    k, v = torch.randn(10, 1, 8), torch.randn(10, 1, 8)
+    calls = []
+
+    def fake(query, key, value, *, causal, scale):
+        calls.append((tuple(query.shape), tuple(key.shape), causal, scale))
+        return torch.zeros(query.shape, dtype=query.dtype)
+
+    monkeypatch.setattr(npu_attention, "attention", fake)
+    got = branched._sdpa_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    assert torch.equal(got, torch.zeros(4, 2, 8))
+    assert calls == [((4, 2, 8), (10, 1, 8), True, 0.5)]
+
+    monkeypatch.setattr(npu_attention, "attention", lambda *args, **kwargs: None)
+    fallback = branched._sdpa_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    want = branched.reference_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    assert torch.allclose(fallback, want, atol=1e-6)
+
+
 def test_attend_dispatches_half_precision_npu_segments_to_sdpa(monkeypatch):
     from vllm_srun.engines.native.models import branch as branched
 
