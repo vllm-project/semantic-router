@@ -113,13 +113,13 @@ export function bestScore(
 export const runBestScore = (run: Run): BestScore | null =>
   run.manifest.mode === 'live' ? bestScore(run.summary?.targets ?? [], run.manifest) : null
 
-/** Recorded spend across targets; unknown when any target has no recorded cost. */
+/** Recorded spend across targets; unknown when any target has unknown total spend or no recorded cost. */
 export function runCost(run: Run): number | null {
   const targets = run.summary?.targets ?? []
   if (!targets.length) return null
   let total = 0
   for (const target of targets) {
-    const value = target.total_spend_usd ?? target.cost_usd
+    const value = target.total_spend_usd !== undefined ? target.total_spend_usd : target.cost_usd
     if (typeof value !== 'number' || !Number.isFinite(value)) return null
     total += value
   }
