@@ -623,8 +623,8 @@ function issueAssignees(issue) {
 /**
  * Sweep every open `accepted` issue, advancing each assignee independently.
  * Throws when the run cannot be trusted at all; otherwise returns
- * { stats, records }, where a non-zero stats.errors means the caller should
- * fail the job so the next run retries those assignments.
+ * { stats, records, releasedIssues }. Even if other evaluations failed, the
+ * caller must reconcile the issues where a removal actually succeeded.
  */
 async function run(octokit, context, config = {}) {
   const warnAfterDays = Number(config.warnAfterDays ?? 15);
@@ -685,6 +685,7 @@ async function run(octokit, context, config = {}) {
   console.log(`[unassign-inactive] ${candidates.length} issue(s) in scope`);
 
   const records = [];
+  const releasedIssues = new Set();
   const stats = {
     issues: candidates.length,
     evaluated: 0,
@@ -707,6 +708,10 @@ async function run(octokit, context, config = {}) {
         { warnAfterDays, unassignAfterDays, dryRun, now }
       );
       records.push(record);
+      // Dry runs report planned removals as "unassigned" too.
+      if (!dryRun && record.action === "unassigned") {
+        releasedIssues.add(issue.number);
+      }
       stats.evaluated += 1;
       stats[ACTION_STATS[record.action]] += 1;
       console.log(`  @${record.assignee}: ${record.action} — ${record.reason}`);
@@ -727,7 +732,7 @@ async function run(octokit, context, config = {}) {
   console.log(`\n${summary}`);
   writeStepSummary(summary, summaryPath);
 
-  return { stats, records };
+  return { stats, records, releasedIssues: [...releasedIssues] };
 }
 
 module.exports = {

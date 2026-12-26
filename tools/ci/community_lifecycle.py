@@ -18,6 +18,7 @@ from community_lifecycle_github import (
     sync_issue_queue,
     sync_pull_request_event,
     sync_pull_request_queue,
+    sync_released_issues,
     validate_pull_request_event,
     validate_title_event,
 )
@@ -76,6 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
             "sync-issue",
             "sync-issue-kind",
             "sync-issue-assignment",
+            "sync-released-issues",
             "sync-issues",
             "accept-issue",
             "accept-issues",
@@ -102,6 +104,8 @@ def main() -> int:
         sync_issue_kind_event(client, event)
     elif args.command == "sync-issue-assignment":
         sync_issue_assignment_event(client, event)
+    elif args.command == "sync-released-issues":
+        sync_released_issues(client, event)
     elif args.command == "sync-issues":
         sync_issue_queue(client, event)
     elif args.command == "accept-issue":

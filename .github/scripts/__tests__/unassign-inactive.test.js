@@ -951,6 +951,41 @@ describe("run", () => {
     );
   });
 
+  test("hands off only successful releases, once per issue, even if another removal fails", async () => {
+    const github = makeGitHub({
+      issues: [
+        issueFixture({ assignees: [{ login: "alice" }, { login: "bob" }] }),
+        issueFixture({ number: 43 }),
+        issueFixture({ number: 44, assignees: [] }),
+        issueFixture({ number: 45 }),
+      ],
+      comments: {
+        42: [comment("alice", "warned", daysAgo(16)), comment("bob", "warned", daysAgo(16))],
+        43: [comment("alice", "warned", daysAgo(16))],
+      },
+    });
+    github.rest.issues.removeAssignees.mockImplementation(async ({ issue_number }) => {
+      if (issue_number === 43) throw new Error("remove failed");
+    });
+
+    const { stats, releasedIssues } = await run(github, CONTEXT, options());
+    expect(stats.unassigned).toBe(2);
+    expect(stats.errors).toBe(1);
+    expect(stats.warned).toBe(1);
+    expect(releasedIssues).toEqual([42]);
+  });
+
+  test("a dry-run removal never schedules label writes", async () => {
+    const github = makeGitHub({
+      issues: [issueFixture()],
+      comments: { 42: [comment("alice", "warned", daysAgo(16))] },
+    });
+    const { stats, releasedIssues } = await run(github, CONTEXT, options({ dryRun: true }));
+    expect(stats.unassigned).toBe(1);
+    expect(github.rest.issues.removeAssignees).not.toHaveBeenCalled();
+    expect(releasedIssues).toEqual([]);
+  });
+
   test("one assignee's warning does not suppress another's", async () => {
     const github = makeGitHub({
       issues: [
