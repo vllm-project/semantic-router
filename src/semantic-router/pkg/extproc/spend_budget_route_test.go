@@ -200,7 +200,8 @@ BUDGETS
 // broken-model with a body no codec reads, small-model with low
 // log probabilities to a LOOPER question, so escalation moves on,
 // slow-a and slow-b after a pause, so both reserve before either settles,
-// and a CHEAP question with little usage.
+// a CHEAP question with little usage, a ZERO one with a usage of zeros, and an
+// UNCOUNTED one with no usage.
 func spendBackend(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -249,13 +250,19 @@ func spendBackend(t *testing.T) *httptest.Server {
 			"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100,
 			"prompt_tokens_details": map[string]any{"cached_tokens": 1500, "cache_write_tokens": 300},
 		}
-		if strings.Contains(string(req.Messages), "CHEAP") {
-			usage = map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		answer := map[string]any{
 			"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": req.Model, "choices": []any{choice},
 			"usage": usage,
-		})
+		}
+		switch question := string(req.Messages); {
+		case strings.Contains(question, "CHEAP"):
+			answer["usage"] = map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
+		case strings.Contains(question, "ZERO"):
+			answer["usage"] = map[string]any{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+		case strings.Contains(question, "UNCOUNTED"):
+			delete(answer, "usage")
+		}
+		_ = json.NewEncoder(w).Encode(answer)
 	}))
 	t.Cleanup(server.Close)
 	return server
@@ -271,8 +278,13 @@ type spendRoute struct {
 
 func newSpendRoute(t *testing.T, budgets string) *spendRoute {
 	t.Helper()
+	return newSpendRouteFrom(t, spendRouteConfig, budgets)
+}
+
+func newSpendRouteFrom(t *testing.T, document, budgets string) *spendRoute {
+	t.Helper()
 	backend := spendBackend(t)
-	yaml := strings.NewReplacer("BACKEND", strings.TrimPrefix(backend.URL, "http://"), "BUDGETS", budgets).Replace(spendRouteConfig)
+	yaml := strings.NewReplacer("BACKEND", strings.TrimPrefix(backend.URL, "http://"), "BUDGETS", budgets).Replace(document)
 	cfg, err := config.ParseYAMLBytes([]byte(yaml))
 	require.NoError(t, err)
 	router := newLooperRouter(t, cfg)

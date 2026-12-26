@@ -61,6 +61,9 @@ type RoutingProfile struct {
 	// OnRefusal is what the recipe's decisions do when a provider refuses
 	// to answer (OnRefusalOf).
 	OnRefusal string
+	// SessionTokenBudget caps the tokens each session may use in the recipe;
+	// nil sets no limit.
+	SessionTokenBudget *SessionTokenBudget
 }
 
 // RoutingRecipe gives an isolated routing profile a stable name and optional

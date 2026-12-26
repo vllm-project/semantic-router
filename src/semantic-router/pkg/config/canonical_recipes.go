@@ -63,6 +63,9 @@ type CanonicalRecipe struct {
 	// to answer: pass, the default, or switch_vendor. A decision's own
 	// replaces it.
 	OnRefusal string `yaml:"on_refusal,omitempty" jsonschema:"enum=pass,enum=switch_vendor"`
+	// SessionTokenBudget caps the tokens each session may use in the recipe.
+	// Unset, a session has no token limit.
+	SessionTokenBudget *SessionTokenBudget `yaml:"session_token_budget,omitempty"`
 }
 
 // recipePath is the document path of a recipe.
@@ -130,6 +133,7 @@ func routingRecipeFromCanonical(defaults RoutingDefaults, recipe CanonicalRecipe
 			HostedToolExecutors:   cloneStringListPtr(recipe.HostedToolExecutors),
 			NoReading:             recipe.NoReading.Clone(),
 			OnRefusal:             recipe.OnRefusal,
+			SessionTokenBudget:    recipe.SessionTokenBudget.Clone(),
 		},
 	}
 }
@@ -194,6 +198,9 @@ func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) err
 			return err
 		}
 		if err := validateOnRefusal(path, recipe.OnRefusal); err != nil {
+			return err
+		}
+		if err := validateSessionTokenBudget(path, recipe.SessionTokenBudget); err != nil {
 			return err
 		}
 		if err := validatePluginLayer(path+".plugins", recipe.Plugins); err != nil {
@@ -396,6 +403,7 @@ func CanonicalRecipeFromRouting(recipe RoutingRecipe) CanonicalRecipe {
 		HostedToolExecutors:   cloneStringListPtr(recipe.Profile.HostedToolExecutors),
 		NoReading:             recipe.Profile.NoReading.Clone(),
 		OnRefusal:             recipe.Profile.OnRefusal,
+		SessionTokenBudget:    recipe.Profile.SessionTokenBudget.Clone(),
 	}
 }
 

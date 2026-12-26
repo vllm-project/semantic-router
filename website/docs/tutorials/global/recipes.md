@@ -99,6 +99,50 @@ Shared infrastructure does not make policy global. For example, a shared PII
 model can serve several recipes while each recipe defines its own PII signal,
 threshold, and decision behavior.
 
+## Cap a session's tokens
+
+`session_token_budget` limits the prompt plus completion tokens one session may
+use in the recipe. Without it a session has no limit. It counts tokens, so it
+also limits models that have no price, which a
+[spend budget](./api-and-observability.md#spend-budgets) cannot.
+
+```yaml
+recipes:
+  - name: default
+    session_token_budget:
+      limit: 5000000
+      on_exhausted: refuse
+```
+
+- **Before a turn's first model call**, the Router holds the prompt tokens it
+  counts and the output the turn may write: the request's own limit, else the
+  model's `max_output_tokens`, else `budgets.output_reserve_tokens`. Turns of a
+  session that run at once each keep their hold, so together their holds never
+  pass the limit.
+- **After the answer**, the usage the provider reports replaces the hold. An
+  answer that ends without usage, such as a stream its client cut short, is
+  charged what it held. A turn no provider answered is charged nothing.
+- **A turn that does not fit** is refused with `429` and the code
+  `session_budget_exceeded`. `refuse` is the default and only `on_exhausted`
+  action.
+
+What a limit covers:
+
+- A session is one the client names (`x-vsr-session-id` or a
+  `session_id_headers` header), the one a supported harness sends, or a stored
+  Responses chain, from its first turn. A request without one is not limited.
+- Every turn sends the conversation again, and its cached prompt tokens count
+  too, so set the limit to many times the context window. An answer from the
+  response cache counts as well, but is never refused.
+- A subagent routes in a session of its own and has the whole limit to itself.
+  `global.services.budgets.run` caps an agent run with its subagents.
+- A turn whose decision calls several models holds the tokens of its largest call
+  and is charged for all of them.
+- A turn that uses more than it held can also end past the limit; the next one
+  is refused.
+- Each Router keeps its own holds, so with several replicas send a session's
+  requests to one of them. A session unused for a day starts from zero.
+
 ## Update recipes safely
 
 The management API can validate and change one recipe without replacing the

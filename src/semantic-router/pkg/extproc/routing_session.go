@@ -247,6 +247,7 @@ func (s *routingSession) end(err error) {
 	}
 	releaseInflightAdmission(s.ctx)
 	s.router.finishRequestSpend(s.ctx)
+	finishSessionTokens(s.ctx)
 	releaseStreamedBody(s.ctx)
 	finishRequestWork(s.ctx)
 	// Native HTTP requests end here instead of Process's defer, so the cache
