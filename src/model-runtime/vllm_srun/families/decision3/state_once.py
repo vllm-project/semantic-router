@@ -107,7 +107,8 @@ class StateOnceModel(Decision3Model):
         images = len(media.images) if media else 0
         videos = len(media.videos) if media else 0
         read, errors = self._read(questions)
-        head = prompt.state_block(state, images, videos, self._header(read, media))
+        header = self._header(read, media)
+        head = prompt.state_block(state, images, videos, header)
         rendered = [
             (
                 question_id,
@@ -133,6 +134,7 @@ class StateOnceModel(Decision3Model):
         state_ids: list[int] = []
         opening: list[int] = []
         if state_read is not None:
+            self._cache_state_encoding(state, header, images, videos, state_read)
             split = prompt.state_tokens(state_read.offsets, head)
             state_ids = list(state_read.ids[:split])
             # The blank line after the state (with any token that merged into it) opens each question block.

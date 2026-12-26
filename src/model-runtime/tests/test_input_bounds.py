@@ -754,10 +754,10 @@ def test_decision3_reads_no_more_of_a_long_state_than_a_question_may_hold(
 
     # A prompt certainly over the cap is refused unread.
     assert read_of(certain) == (0, 0)
-    # Any other is read one token past the cap and no further: one prefix of
-    # each question's prompt.
+    # Any other is read one token past the cap and no further, once for the
+    # request's questions.
     longest, reads = read_of(over)
-    assert 0 < longest < len(over) // 2 and reads == len(questions)
+    assert 0 < longest < len(over) // 2 and reads == 1
 
 
 @pytest.fixture(scope="module")
