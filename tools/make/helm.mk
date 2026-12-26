@@ -149,6 +149,7 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 			exit 1; \
 		fi; \
 	done
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_model_download_endpoint.py -v
 	@helm template backend-target-release $(HELM_CHART_PATH) \
 		-f "$(HELM_BACKEND_TARGET_VALUES)" \
 		--namespace $(HELM_NAMESPACE) > "$(HELM_BACKEND_TARGET_OUTPUT)"
