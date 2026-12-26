@@ -31,14 +31,11 @@ func (r *OpenAIRouter) handleContextRecoveryFollowup(
 	if plugin == nil {
 		return responseBody, nil
 	}
-	engine, err := r.protocolEngine(requestCtx)
+	engine, err := r.protocolEngineForBackend(requestCtx)
 	if err != nil {
 		return responseBody, err
 	}
-	format := requestCtx.SourceFormat
-	if format == "" {
-		format = llmprotocol.OpenAIChatV1
-	}
+	format, _ := responseWireFormats(requestCtx)
 	decoded, err := engine.TranslateResponse(format, format, responseBody, nil)
 	if err != nil {
 		return responseBody, fmt.Errorf("decode context recovery response: %w", err)
@@ -184,7 +181,7 @@ func (r *OpenAIRouter) executeContextRecoveryFollowup(
 	if model == "" {
 		model = strings.TrimSpace(requestCtx.RequestModel)
 	}
-	engine, err := r.protocolEngine(requestCtx)
+	engine, err := r.protocolEngineForBackend(requestCtx)
 	if err != nil {
 		return nil, err
 	}
@@ -233,10 +230,8 @@ func (r *OpenAIRouter) executeContextRecoveryFollowup(
 	// recovery does.
 	decoded.Response.Model = firstNonEmpty(decoded.Response.Model, initial.Model, requestCtx.RequestModel)
 	decoded.Response.Generation++
-	format := requestCtx.SourceFormat
-	if format == "" {
-		format = llmprotocol.OpenAIChatV1
-	}
+	// The response pipeline still expects backend bytes and translates them for the client.
+	format, _ := responseWireFormats(requestCtx)
 	encoded, err := engine.EncodeResponse(format, decoded.Response, llmprotocol.Envelope{})
 	if err != nil {
 		return nil, fmt.Errorf("encode context recovery followup: %w", err)
@@ -369,14 +364,11 @@ func (r *OpenAIRouter) redactContextRecoveryToolCalls(responseBody []byte, ctx *
 	if ctx == nil {
 		return responseBody
 	}
-	engine, err := r.protocolEngine(ctx)
+	engine, err := r.protocolEngineForBackend(ctx)
 	if err != nil {
 		return responseBody
 	}
-	format := ctx.SourceFormat
-	if format == "" {
-		format = llmprotocol.OpenAIChatV1
-	}
+	format, _ := responseWireFormats(ctx)
 	decoded, err := engine.TranslateResponse(format, format, responseBody, nil)
 	if err != nil {
 		return responseBody
