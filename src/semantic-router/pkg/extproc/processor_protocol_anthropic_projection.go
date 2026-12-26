@@ -165,7 +165,7 @@ func clientResponseMutation(ctx *RequestContext, backend llmprotocol.WireFormat)
 // ErrResponseUnchanged, so a same-format client keeps the provider's bytes.
 func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string) protocolcodec.ResponseMutation {
 	responseID := responseObjectPublicID(ctx)
-	omitReasoning := omitCrossFormatReasoning(ctx, backend)
+	omitReasoning := ctx != nil && ctx.withholdReasoning || omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
 	customs := requestCustomTools(ctx, backend)
 	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0 || len(customs) > 0

@@ -67,6 +67,17 @@ func Inherit(detached, from context.Context) context.Context {
 	return detached
 }
 
+// Apart gives the calls made with ctx the principal of its request, without
+// their refusals counting as the request's: for a call the request has an
+// answer without.
+func Apart(ctx context.Context) context.Context {
+	value := requestOf(ctx)
+	if value == nil {
+		return ctx
+	}
+	return ForRequestWithHeaders(ctx, value.credential, value.headers)
+}
+
 func requestOf(ctx context.Context) *request {
 	if ctx == nil {
 		return nil

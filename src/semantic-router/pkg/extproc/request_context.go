@@ -509,6 +509,11 @@ type RequestContext struct {
 	// ResponseGuard is what the selected decision's response_guard made of
 	// the answer, nil until it ran.
 	ResponseGuard *responseGuardRun
+	// answerEscalation is what the guard's escalate rules made of the answer
+	// that ended the turn, nil when none read it.
+	answerEscalation *answerEscalation
+	// withholdReasoning keeps the reasoning of the answer from the client.
+	withholdReasoning bool
 	// ResponseGuardHold is the streamed answer the Router holds until the
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
@@ -518,7 +523,7 @@ type RequestContext struct {
 	sentPrompt *sentPrompt
 
 	// contentHold is what a stream sends its client before the model's first
-	// answer; nil until the stream's first part.
+	// answer, or before its end; nil until the stream's first part.
 	contentHold *contentHold
 	// structuredOutputPass is the turn whose output format the primary
 	// dispatch held back while its tools were callable; nil for any other.

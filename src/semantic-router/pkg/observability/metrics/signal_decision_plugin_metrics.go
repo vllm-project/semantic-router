@@ -185,7 +185,7 @@ var (
 	ResponseGuardBufferedTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "llm_response_guard_buffered_total",
-			Help: "Streamed answers held for the decision's response_guard by decision and outcome: passed, annotated, blocked, over_limit or incomplete",
+			Help: "Streamed answers held for the decision's response_guard by decision and outcome: passed, annotated, escalated, blocked, over_limit or incomplete",
 		},
 		[]string{"decision_name", "outcome"},
 	)

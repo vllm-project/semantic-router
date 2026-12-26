@@ -420,6 +420,26 @@ func (s *requestSpend) settle(actual float64, settlement string) {
 	s.updateReport(status)
 }
 
+// reported is what Replay records of the budgets so far, nil without any.
+func (s *requestSpend) reported() *store.BudgetAccounting {
+	if s == nil {
+		return nil
+	}
+	return s.report
+}
+
+// withdraw ends the reservation of a call that gave the request nothing, and
+// has the report say what it said before the call.
+func (s *requestSpend) withdraw(report *store.BudgetAccounting) {
+	if s == nil {
+		return
+	}
+	if s.hold != nil {
+		s.settle(0, store.BudgetSettledReleased)
+	}
+	s.report = report
+}
+
 func (s *requestSpend) setReport(status spendbudget.Status, estimate float64) {
 	s.report = &store.BudgetAccounting{Currency: s.currency, Estimate: spendbudget.Round(estimate)}
 	s.updateReport(status)

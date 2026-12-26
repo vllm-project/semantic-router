@@ -104,7 +104,7 @@
       "sensitivity": "none",
       "owner": "routing",
       "version": "v0.1",
-      "doc": "Model alias the Router selected."
+      "doc": "Model alias the Router selected, or, for a buffered answer a `response_guard` rule escalated, the one that gave the answer in its place."
     },
     {
       "name": "x-vsr-selected-reasoning-effort",
@@ -1367,7 +1367,7 @@
     {
       "key": "response_guard",
       "owner": "response_guard",
-      "doc": "Outcome of the selected decision's `response_guard`, such as `blocked`, with `buffered` when the Router held a streamed answer until the guard read it."
+      "doc": "Outcome of the selected decision's `response_guard`, such as `blocked` or `escalated`, with `buffered` when the Router held a streamed answer until the guard read it."
     },
     {
       "key": "session_phase",
