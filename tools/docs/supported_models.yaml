@@ -277,4 +277,4 @@ models:
       verify answers, extract values, name relations, find spans and locate
       things in images and videos.
     api_question_types: [verify, extract, relation, span, box, track]
-    records: [rocm-mobius-1-parity.md, rocm-mobius-1-throughput.md]
+    records: [rocm-mobius-1-parity.md, rocm-mobius-1-throughput.md, rocm-mobius-1-many-questions.md]

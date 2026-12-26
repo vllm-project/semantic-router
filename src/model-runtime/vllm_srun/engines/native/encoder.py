@@ -93,6 +93,18 @@ def graph_module(device: torch.device | str) -> Any | None:
     return module
 
 
+def is_stream_capturing(device: torch.device | str) -> bool:
+    """Whether ``device``'s current stream is capturing a device graph."""
+    module = graph_module(device)
+    if module is None:
+        return False
+    is_available = getattr(module, "is_available", None)
+    if is_available is not None and not is_available():
+        return False
+    check = getattr(module, "is_current_stream_capturing", None)
+    return bool(check is not None and check())
+
+
 class EncoderGraphs:
     """Bucketed padded forwards of an encoder backbone, captured as graphs."""
 

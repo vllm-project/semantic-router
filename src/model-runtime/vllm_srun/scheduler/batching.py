@@ -16,7 +16,9 @@ requests already queued without waiting and keeps its forwards short
 multi-question request whose common state pays off runs as one packed
 shared-context tree instead (``SharedContext``); on a model whose items each
 name their own context (``LoadedModel.merges_shared_batches``: state-once
-models), whole requests share those forwards (``shared_batches``).
+models), whole requests share those forwards (``shared_batches``), and a
+request over the token budget runs in several where the model keeps its
+context between them (``LoadedModel.context_split``).
 
 The golden check plans its requests as references: each alone, in the
 forwards the model's released runtime runs for one request (``reference``),
@@ -246,15 +248,25 @@ def shared_batches(
     ``max_rows``. Requests of a different key, or whose key is None, keep
     running alone, so a burst of distinct large states waits no longer than
     it would with the runs-alone rule.
+
+    A forward of a split request counts the tokens it holds
+    (``Batch.tokens``), and the batches that hold a request's first items come
+    first: they encode the states the others continue.
     """
-    units = sorted(trees, key=lambda batch: -sum(cost(item) for item in batch.items()))
+
+    def size_of(batch: Batch) -> int:
+        if batch.tokens is not None:
+            return batch.tokens
+        return sum(cost(item) for item in batch.items())
+
+    units = sorted(trees, key=lambda batch: -size_of(batch))
     batches: list[Batch] = []
     current: list[Batch] = []
     tokens = rows = 0
     # the current batch's packing key, when it holds over-budget trees
     over_key: Hashable | None = None
     for unit in units:
-        size = sum(cost(item) for item in unit.items())
+        size = size_of(unit)
         count = len(unit.items())
         unit_key = (
             key(unit.items()[0])
@@ -275,6 +287,7 @@ def shared_batches(
         over_key = over_key or unit_key
     if current:
         batches.append(_shared(current))
+    batches.sort(key=lambda batch: all(indices[0] > 0 for _, indices in batch.parts))
     return batches
 
 
@@ -413,25 +426,35 @@ class Batcher:
     def plan(self, jobs: list[Job], token_budget: int | None) -> list[Batch]:
         trees: list[Batch] = []
         rest: list[Job] = []
+        model = self.model
+        shared_budget = min(
+            token_budget or self.max_num_batched_tokens, self.max_num_batched_tokens
+        )
+        family = model.coalesced_token_budget() if model is not None else None
+        if family:
+            shared_budget = min(shared_budget, family)
         for job in jobs:
             prefix = self.shared.share(job.items, token_budget) if self.shared else 0
-            if prefix:
-                trees.append(
-                    Batch(
-                        parts=[(job, list(range(len(job.items))))], shared_prefix=prefix
-                    )
-                )
-            else:
+            if not prefix:
                 rest.append(job)
-        model = self.model
-        if len(trees) > 1 and model is not None and model.merges_shared_batches:
-            budget = min(
-                token_budget or self.max_num_batched_tokens, self.max_num_batched_tokens
+                continue
+            split = (
+                model.context_split(job.items, shared_budget)
+                if model is not None
+                else None
             )
-            family = model.coalesced_token_budget()
+            if split is None:
+                whole = list(range(len(job.items)))
+                trees.append(Batch(parts=[(job, whole)], shared_prefix=prefix))
+                continue
+            trees += [
+                Batch(parts=[(job, indices)], shared_prefix=prefix, tokens=tokens)
+                for indices, tokens in split
+            ]
+        if len(trees) > 1 and model is not None and model.merges_shared_batches:
             trees = shared_batches(
                 trees,
-                min(budget, family) if family else budget,
+                shared_budget,
                 self.max_num_seqs,
                 model.splits_forwards,
                 model.packing_key,

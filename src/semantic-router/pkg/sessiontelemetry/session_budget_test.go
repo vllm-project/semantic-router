@@ -181,7 +181,8 @@ func TestHydrationKeepsOpenReservations(t *testing.T) {
 	resetSessionBudget(t)
 	mustReserve(t, "s", 600, 1000)
 	// A second cold load of the same session finishes after the reservation.
-	hydrateRouterSessionSnapshot(RouterSessionSnapshot{SessionID: "s", LastSeen: time.Now(), CumulativePromptTokens: 100})
+	now := time.Now()
+	hydrateRouterSessionSnapshot(RouterSessionSnapshot{SessionID: "s", LastSeen: now, CumulativePromptTokens: 100}, now)
 
 	mustExceed(t, "s", 301, 1000)
 	mustReserve(t, "s", 300, 1000)
