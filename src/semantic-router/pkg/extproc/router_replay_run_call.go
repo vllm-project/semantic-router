@@ -1,12 +1,14 @@
 package extproc
 
 import (
+	"encoding/json"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
@@ -92,13 +94,13 @@ func firstReplayToolResults(entry replayRunEntry, seen map[string]bool, reports 
 
 func buildReplayRunCall(record routerreplay.RoutingRecord) routerreplay.RunCall {
 	call := routerreplay.RunCall{
-		RecordID: record.ID, RequestID: record.RequestID, Timestamp: record.Timestamp,
+		RecordID: record.ID, RequestID: record.RequestID, TraceID: record.TraceID, SpanID: record.SpanID, Timestamp: record.Timestamp,
 		DurationMS: record.DurationMS, Recipe: record.Recipe, Entrypoint: record.OriginalModel,
 		Decision: record.Decision, Signals: replayMatchedSignals(record.Signals), Model: replayAnsweringModel(record),
 		Effort: firstNonEmptyString(record.ReasoningEffort, record.ReasoningMode), SelectionMethod: record.SelectionMethod, RequestKind: record.RequestKind,
 		LifecycleState: record.LifecycleState, ResponseStatus: record.ResponseStatus, TerminalReason: record.TerminalReason,
 		PromptTokens: record.PromptTokens, CompletionTokens: record.CompletionTokens,
-		RouterCalls: replayRouterCalls(record), FinalAnswer: replayEndsWithFinalAnswer(record),
+		RouterCalls: replayRouterCalls(record), Attempts: replayRunAttempts(record.Outcomes), FinalAnswer: replayEndsWithFinalAnswer(record),
 		Outcomes: replayReportedOutcomes(record.Outcomes), ImageCount: record.ImageCount,
 	}
 	if record.Agent != nil {
@@ -209,6 +211,41 @@ func replayFellBack(record routerreplay.RoutingRecord) bool {
 		}
 	}
 	return false
+}
+
+func replayRunAttempts(outcomes []store.Outcome) []routerreplay.RunAttempt {
+	for _, outcome := range outcomes {
+		if outcome.Source != fallbackOutcomeSource {
+			continue
+		}
+		raw := outcome.Metadata["execution_record"]
+		if raw == "" {
+			continue
+		}
+		var exec fallback.ExecutionRecord
+		if err := json.Unmarshal([]byte(raw), &exec); err != nil || len(exec.Attempts) == 0 {
+			continue
+		}
+		attempts := make([]routerreplay.RunAttempt, 0, len(exec.Attempts))
+		for _, attempt := range exec.Attempts {
+			attempts = append(attempts, routerreplay.RunAttempt{
+				Ordinal:          attempt.Ordinal,
+				AttemptID:        attempt.AttemptID,
+				SpanID:           attempt.SpanID,
+				Model:            attempt.Model,
+				Backend:          attempt.Backend,
+				StatusCode:       attempt.StatusCode,
+				TriggerClass:     string(attempt.TriggerClass),
+				Discarded:        attempt.Discarded,
+				RetrySameModel:   attempt.RetrySameModel,
+				PromptTokens:     attempt.PromptTokens,
+				CompletionTokens: attempt.CompletionTokens,
+				DurationMS:       attempt.Duration.Milliseconds(),
+			})
+		}
+		return attempts
+	}
+	return nil
 }
 
 func replayLooperReason(looper *routerreplay.LooperDiagnostics) string {

@@ -173,8 +173,12 @@ func (r *OpenAIRouter) otherVendorCandidate(ctx *RequestContext, vendor string) 
 // refusedAttempt is the fallback audit's record of the refused call a retry
 // replaced.
 func (r *OpenAIRouter) refusedAttempt(ctx *RequestContext, model string, duration time.Duration) fallback.AttemptOutcome {
+	var spanID string
+	if ctx != nil {
+		spanID = spanIDString(ctx.UpstreamSpan)
+	}
 	return fallback.AttemptOutcome{
-		Model: model, Backend: r.primaryBackendForAccounting(ctx, model), Publisher: r.primaryPublisher(ctx, model),
+		SpanID: spanID, Model: model, Backend: r.primaryBackendForAccounting(ctx, model), Publisher: r.primaryPublisher(ctx, model),
 		StatusCode: 200, ErrorMessage: refusedAttemptMessage, Duration: duration, Discarded: true,
 	}
 }
@@ -210,6 +214,7 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 	}
 	record := ensureFallbackRecord(orch, ctx, model)
 	record.Attempts = append(record.Attempts, r.refusedAttempt(ctx, model, refusedFor))
+	finishFailedUpstreamSpan(ctx, 200, refusedAttemptMessage)
 	defer r.recordFallbackExecution(ctx)
 	// The answer's headers are written with the retry's: name it retried
 	// until the retry fails.

@@ -162,7 +162,11 @@ func (c *call) begin(ctx context.Context, ep *endpoint, start time.Time, release
 	ep.active.Add(1)
 	metrics.AddUpstreamActiveRequests(name, ep.spec.Name, 1)
 	attemptCtx, cancel := context.WithCancelCause(ctx)
-	spanCtx, span := tracing.StartSpan(attemptCtx, tracing.SpanUpstreamAttempt,
+	parentCtx := attemptCtx
+	if !trace.SpanContextFromContext(parentCtx).IsValid() && len(c.req.Header) > 0 {
+		parentCtx = tracing.ExtractSpanContextFromHeader(parentCtx, c.req.Header)
+	}
+	spanCtx, span := tracing.StartSpan(parentCtx, tracing.SpanUpstreamAttempt,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithTimestamp(start),
 		trace.WithAttributes(

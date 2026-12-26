@@ -17,15 +17,17 @@ func postgresMetadataFixture() Record {
 		CacheEntryAgeSeconds: 12.25, CacheTTLSeconds: 87,
 		PIIEnabled: true, PIIDetected: true, PIIEntities: []string{"email", "phone"}, PIIBlocked: true,
 		ClientProtocol: "anthropic.messages.v1", LadderMove: "hold", TurnKind: "agent_message",
+		TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7",
 	}
 }
 
 func assertPostgresMetadata(t *testing.T, got, want Record) {
 	t.Helper()
 	if got.ConfidenceScore != want.ConfidenceScore || got.ConfidenceScoreAvailable != want.ConfidenceScoreAvailable || got.SelectionMethod != want.SelectionMethod ||
-		got.ClientProtocol != want.ClientProtocol || got.LadderMove != want.LadderMove || got.TurnKind != want.TurnKind {
-		t.Fatalf("routing metadata changed: score=%v available=%v method=%q protocol=%q move=%q turn=%q", got.ConfidenceScore, got.ConfidenceScoreAvailable,
-			got.SelectionMethod, got.ClientProtocol, got.LadderMove, got.TurnKind)
+		got.ClientProtocol != want.ClientProtocol || got.LadderMove != want.LadderMove || got.TurnKind != want.TurnKind ||
+		got.TraceID != want.TraceID || got.SpanID != want.SpanID {
+		t.Fatalf("routing metadata changed: score=%v available=%v method=%q protocol=%q move=%q turn=%q trace=%q span=%q", got.ConfidenceScore, got.ConfidenceScoreAvailable,
+			got.SelectionMethod, got.ClientProtocol, got.LadderMove, got.TurnKind, got.TraceID, got.SpanID)
 	}
 	if got.CacheHitKind != want.CacheHitKind || got.CacheSource != want.CacheSource || got.CacheEntryAgeSeconds != want.CacheEntryAgeSeconds || got.CacheTTLSeconds != want.CacheTTLSeconds {
 		t.Fatalf("cache metadata changed: kind=%q source=%q age=%v ttl=%v", got.CacheHitKind, got.CacheSource, got.CacheEntryAgeSeconds, got.CacheTTLSeconds)

@@ -23829,6 +23829,9 @@
                               }
                             }
                           },
+                          "span_id": {
+                            "type": "string"
+                          },
                           "streaming": {
                             "type": "boolean"
                           },
@@ -23940,6 +23943,9 @@
                           "total_tokens": {
                             "nullable": true,
                             "type": "integer"
+                          },
+                          "trace_id": {
+                            "type": "string"
                           },
                           "turn_id": {
                             "type": "string"
@@ -27194,6 +27200,55 @@
                           "agent_type": {
                             "type": "string"
                           },
+                          "attempts": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "attempt_id": {
+                                  "type": "string"
+                                },
+                                "backend": {
+                                  "type": "string"
+                                },
+                                "completion_tokens": {
+                                  "type": "integer"
+                                },
+                                "discarded": {
+                                  "type": "boolean"
+                                },
+                                "duration_ms": {
+                                  "type": "integer"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "ordinal": {
+                                  "type": "integer"
+                                },
+                                "prompt_tokens": {
+                                  "type": "integer"
+                                },
+                                "retry_same_model": {
+                                  "type": "boolean"
+                                },
+                                "span_id": {
+                                  "type": "string"
+                                },
+                                "status_code": {
+                                  "type": "integer"
+                                },
+                                "trigger_class": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "ordinal",
+                                "model"
+                              ]
+                            }
+                          },
                           "completion_tokens": {
                             "nullable": true,
                             "type": "integer"
@@ -27395,6 +27450,9 @@
                               "type": "string"
                             }
                           },
+                          "span_id": {
+                            "type": "string"
+                          },
                           "terminal_reason": {
                             "type": "string"
                           },
@@ -27470,6 +27528,9 @@
                           },
                           "tool_results": {
                             "type": "integer"
+                          },
+                          "trace_id": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -32609,6 +32670,9 @@
                         }
                       }
                     },
+                    "span_id": {
+                      "type": "string"
+                    },
                     "streaming": {
                       "type": "boolean"
                     },
@@ -32720,6 +32784,9 @@
                     "total_tokens": {
                       "nullable": true,
                       "type": "integer"
+                    },
+                    "trace_id": {
+                      "type": "string"
                     },
                     "turn_id": {
                       "type": "string"
