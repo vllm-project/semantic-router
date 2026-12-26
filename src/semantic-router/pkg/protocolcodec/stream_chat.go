@@ -357,7 +357,7 @@ func (decoder *chatStreamDecoder) opensWithoutOrder(chunk chatChunkWire) bool {
 	choice := chunk.Choices[0]
 	_, textStarted := decoder.contentIndexes[chatContentKey{item: choice.Index, kind: llmprotocol.ContentText}]
 	return choice.Index == 0 && choice.FinishReason == nil && !textStarted &&
-		chatDeltaHasText(choice) && chatDeltaReasoning(choice) != nil
+		chatDeltaHasText(choice) && chatDeltaReasoning(choice) != ""
 }
 
 // The held choice needs an event for its item and each text part, and two
@@ -379,7 +379,7 @@ func (decoder *chatStreamDecoder) releaseHeld(next *chatChunkWire) ([]llmprotoco
 	}
 	decoder.heldChoice = nil
 	decoder.answerFirst = next != nil && len(next.Choices) == 1 &&
-		chatDeltaReasoning(next.Choices[0]) != nil && !chatDeltaHasText(next.Choices[0])
+		chatDeltaReasoning(next.Choices[0]) != "" && !chatDeltaHasText(next.Choices[0])
 	defer func() { decoder.answerFirst = false }()
 	return decoder.decodeChoice(*held)
 }
@@ -784,14 +784,27 @@ func (decoder *chatStreamDecoder) decodeChoiceTextEvents(choice chatChunkChoiceW
 
 func chatChoiceNeedsItem(choice chatChunkChoiceWire) bool {
 	return chatDeltaHasText(choice) || len(choice.Delta.Annotations) > 0 ||
-		chatDeltaReasoning(choice) != nil || len(choice.Delta.ReasoningDetails) > 0 || choice.Delta.Refusal != nil
+		chatDeltaReasoning(choice) != "" || len(choice.Delta.ReasoningDetails) > 0 || chatDeltaRefusal(choice) != ""
 }
 
-func chatDeltaReasoning(choice chatChunkChoiceWire) *string {
-	if choice.Delta.Reasoning != nil {
-		return choice.Delta.Reasoning
+// TensorRT-LLM sends "reasoning_content":"" beside answer text and tool calls.
+// Like empty content, it carries no output, so it must not open or resume a
+// reasoning part, nor hide text in the other reasoning field.
+func chatDeltaReasoning(choice chatChunkChoiceWire) string {
+	if choice.Delta.Reasoning != nil && *choice.Delta.Reasoning != "" {
+		return *choice.Delta.Reasoning
 	}
-	return choice.Delta.AlternateReasoning
+	if choice.Delta.AlternateReasoning != nil {
+		return *choice.Delta.AlternateReasoning
+	}
+	return ""
+}
+
+func chatDeltaRefusal(choice chatChunkChoiceWire) string {
+	if choice.Delta.Refusal == nil {
+		return ""
+	}
+	return *choice.Delta.Refusal
 }
 
 // Ollama sends "content":"" beside reasoning and tool call deltas. An empty
@@ -897,30 +910,31 @@ func (decoder *chatStreamDecoder) decodeReasoningDelta(choice chatChunkChoiceWir
 		return nil, err
 	}
 	reasoning := chatDeltaReasoning(choice)
-	if reasoning == nil {
+	if reasoning == "" {
 		return events, nil
 	}
 	decoder.lastWasReasoning = true
 	content := llmprotocol.Content{
-		Kind: llmprotocol.ContentReasoning, Text: *reasoning, Reasoning: llmprotocol.ReasoningScopeText,
+		Kind: llmprotocol.ContentReasoning, Text: reasoning, Reasoning: llmprotocol.ReasoningScopeText,
 	}
 	event, err := decoder.next(llmprotocol.Event{
 		Type: llmprotocol.EventReasoningDelta, ItemIndex: choice.Index,
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentReasoning),
-		Delta:        *reasoning, Content: &content,
+		Delta:        reasoning, Content: &content,
 	})
 	return append(events, event), err
 }
 
 func (decoder *chatStreamDecoder) decodeRefusalDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
-	if choice.Delta.Refusal == nil {
+	refusal := chatDeltaRefusal(choice)
+	if refusal == "" {
 		return nil, nil
 	}
-	content := llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: *choice.Delta.Refusal}
+	content := llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: refusal}
 	event, err := decoder.next(llmprotocol.Event{
 		Type: llmprotocol.EventOutputTextDelta, ItemIndex: choice.Index,
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentRefusal),
-		Delta:        *choice.Delta.Refusal, Content: &content,
+		Delta:        refusal, Content: &content,
 	})
 	return []llmprotocol.Event{event}, err
 }
