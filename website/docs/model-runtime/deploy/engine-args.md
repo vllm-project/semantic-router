@@ -34,6 +34,7 @@ global:
 | `--max-model-len` | `max_model_len` | the package's limit | Most input tokens one question of a Decision model may have; lowers the package's limit ([below](#input-limit)). |
 | `--layer-yield-tokens` | not yet | `0` (off) | Lets a long forward pause between its layers so waiting short requests run first ([below](#layer-yields)). |
 | `--batch-invariant`, `--no-batch-invariant` | none yet (`vllm-srun` only) | off | Answer every row the same alone or in any batch: the kernels' invariant variants where the device has them, else each row alone. Needs `--dtype auto` and no shared context. |
+| `--merge-lora ADAPTER[,ADAPTER...]` | none yet (`vllm-srun` only) | none | Fold the named adapter networks' LoRA into their weights at load, so their forwards run no adapter matmuls. Each keeps its own copy of the weights; answers move by rounding; CPU and FP32 only. |
 
 ## Batching
 

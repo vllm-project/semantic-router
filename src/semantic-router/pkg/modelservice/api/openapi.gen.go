@@ -864,6 +864,11 @@ type EngineArgs struct {
 	// one the runtime chose for the device (its memory class; the CPU's default never binds at its token
 	// budget, since a row costs at least 8 padded tokens).
 	MaxNumSeqs int `json:"max_num_seqs"`
+
+	// MergeLora The adapter networks whose LoRA is folded into their weights at load, so their forwards run no adapter
+	// matmuls; each keeps its own copy of the weights, answers move by rounding, and it runs on a CPU in FP32
+	// only.
+	MergeLora *[]string `json:"merge_lora,omitempty"`
 }
 
 // EngineArgsDtype The configured precision; auto is the precision the model was published in.

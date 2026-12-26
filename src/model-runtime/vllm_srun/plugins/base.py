@@ -449,13 +449,14 @@ class EngineOptions:
     can tell): threads an engine leaves spinning after a run slow another
     engine's next forward on those cores. ``batch_invariant`` runs each kernel
     slot's ``invariant`` variant where the device registers one
-    (``KernelSet.use_invariant``).
+    (``KernelSet.use_invariant``). ``merge_lora`` names the adapter networks
+    whose LoRA is folded into their weights at load (CPU, FP32).
     """
 
     graphs: bool = True
     fused_kernels: bool = True
     exact_kernels_only: bool = True
-    merge_lora: bool = False
+    merge_lora: tuple[str, ...] = ()
     reduced_precision: bool = False
     threads: int | None = None
     cpu_neighbors: frozenset[str] = frozenset()

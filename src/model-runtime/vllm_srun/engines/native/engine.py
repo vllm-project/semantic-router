@@ -59,7 +59,7 @@ from .models.branch_lora import Route, attach_branch
 from .models.common import RMS_NORMS
 from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
-from .models.lora import attach, fold_scaling
+from .models.lora import attach, fold_scaling, merge_into_weights
 from .models.packed import Packed, packed_unavailable
 from .models.qwen3_5 import MODEL_TYPE, Qwen3_5Backbone, noncausal_masks, rope_index
 from .models.qwen3_5_decode import greedy, pad_batch
@@ -1820,12 +1820,15 @@ class NativeEngine(Engine):
             dtype=dtype,
             private=private,
         )
+        unknown = sorted(set(options.merge_lora) - set(backbone_spec.adapters))
+        if unknown:
+            raise ValueError(
+                f"merge_lora names no adapter network of the model: {unknown}"
+            )
+        if options.merge_lora and (target.type != "cpu" or dtype != torch.float32):
+            raise ValueError("merge_lora merges adapter networks on a CPU in FP32 only")
         lora = backbone_spec.lora
         if lora is not None:
-            if options.merge_lora:
-                raise ValueError(
-                    "merged LoRA changes answers; the runtime runs adapters unmerged"
-                )
             with torch.device("meta"):
                 attach(
                     backbone,
@@ -1845,6 +1848,8 @@ class NativeEngine(Engine):
             name: load_adapter_network(backbone, backbone_spec, name, dtype, private)
             for name in backbone_spec.adapters
         }
+        for name in options.merge_lora:
+            merge_into_weights(branches[name])
         towers = {
             name: load_tower(tower, dtype, private)
             for name, tower in spec.towers.items()

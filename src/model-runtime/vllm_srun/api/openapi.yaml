@@ -1890,6 +1890,14 @@ components:
           description: |
             Whether every row answers the same alone or in any batch: the kernels' invariant variants where the
             device has them, else each row alone (`max_num_seqs` 1).
+        merge_lora:
+          type: array
+          items:
+            type: string
+          description: |
+            The adapter networks whose LoRA is folded into their weights at load, so their forwards run no adapter
+            matmuls; each keeps its own copy of the weights, answers move by rounding, and it runs on a CPU in FP32
+            only.
     GoldenStatus:
       type: object
       required: [status]

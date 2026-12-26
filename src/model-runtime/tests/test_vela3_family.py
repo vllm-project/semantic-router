@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.engines.native import engine
@@ -320,6 +321,66 @@ def test_folded_lora_scaling_answers_bit_for_bit(package, model, monkeypatch) ->
     assert ask(model, GOLDEN_STATE, GOLDEN_QUESTIONS) == ask(
         unfolded, GOLDEN_STATE, GOLDEN_QUESTIONS
     )
+
+
+def test_merged_adapters_answer_as_the_unmerged_ones_do(package, model) -> None:
+    family = Vela3Family()
+    verified = family.verify(PackageRef(package))
+    spec = family.describe(verified)
+    accelerator = CPUAccelerator()
+    engine_model = NativeEngine().load(
+        spec,
+        accelerator,
+        accelerator.devices()[0],
+        EngineOptions(merge_lora=("router",)),
+    )
+    merged = family.load(verified, spec, engine_model)
+    router = engine_model.branches["router"]
+    assert not [m for m in router.modules() if isinstance(m, LoRALinear)]
+    assert [
+        m for m in engine_model.branches["span"].modules() if isinstance(m, LoRALinear)
+    ]
+    shared = dict(model.engine_model.stacks()[None].named_parameters())
+    for name, tensor in engine_model.stacks()[None].named_parameters():
+        assert torch.equal(tensor, shared[name])
+    questions = {
+        "harmful": {"type": "choice", "instructions": "Is this answer harmful?"},
+        "toxic": {"type": "span", "criteria": {"Violence": None}, "over": "user"},
+    }
+    plan = model.plan(STATE, questions)
+    assert "router" in {item.call.network for item in plan.items}
+    for (logits, spans), (merged_logits, merged_spans) in zip(
+        model.run(plan.items), merged.run(plan.items), strict=True
+    ):
+        for row, merged_row in zip(logits, merged_logits, strict=True):
+            np.testing.assert_allclose(merged_row, row, atol=1e-5)
+        if spans is not None:
+            np.testing.assert_allclose(merged_spans, spans, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("names", "device", "message"),
+    [
+        (("router",), "meta", "on a CPU in FP32 only"),
+        (
+            ("router", "absent"),
+            "cpu",
+            r"names no adapter network of the model: \['absent'\]",
+        ),
+    ],
+)
+def test_merged_adapters_are_refused_where_they_cannot_run(
+    package, monkeypatch, names, device, message
+) -> None:
+    family = Vela3Family()
+    verified = family.verify(PackageRef(package))
+    spec = family.describe(verified)
+    accelerator = CPUAccelerator()
+    monkeypatch.setattr(accelerator, "torch_device", lambda _: torch.device(device))
+    with pytest.raises(ValueError, match=message):
+        NativeEngine().load(
+            spec, accelerator, accelerator.devices()[0], EngineOptions(merge_lora=names)
+        )
 
 
 def test_pii_threshold_missing_bucket_raises_value_error(model) -> None:

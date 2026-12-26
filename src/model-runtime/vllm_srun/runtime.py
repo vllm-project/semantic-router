@@ -584,6 +584,7 @@ class ServedModel:
             threads=process.threads,
             cpu_neighbors=neighbors,
             batch_invariant=invariant,
+            merge_lora=self.args.merge_lora,
         )
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
         free = device.free_memory
