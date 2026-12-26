@@ -388,9 +388,22 @@ class Decision3Family(ModelFamily):
             if held == "bfloat16"
             else "float32"
         )
-        readout = load_file(str(root / "readout.safetensors"))["weight"].to(
-            engine_model.device, getattr(torch, readout_dtype)
+        embedded = (
+            details.manifest.get("gguf_readout")
+            and spec.backbone.model_type == "qwen3_5_text_gguf"
         )
+        if embedded:
+            text = spec.backbone.config
+            readout = gguf.readout(
+                spec.backbone.weight_files[0],
+                decision["token_ids"],
+                text["vocab_size"],
+                text["hidden_size"],
+            )
+        else:
+            readout = load_file(str(root / "readout.safetensors"))["weight"].to(
+                engine_model.device, getattr(torch, readout_dtype)
+            )
         parameters = engine_model.parameter_count() + readout.numel()
         expected = package.manifest["parameters"]["loaded"]
         reads_images = VISION_TOWER in spec.towers
@@ -490,7 +503,7 @@ class Decision3Family(ModelFamily):
             licence=package.licence,
             parameters=parameters,
             dtype=(
-                f"{package.model_name.removeprefix('d3-nano-')}/fp32-readout"
+                f"{package.model_name.removeprefix('d3-nano-')}/{'gguf' if embedded else 'fp32'}-readout"
                 if spec.backbone.model_type == "qwen3_5_text_gguf"
                 else (
                     "fp32"

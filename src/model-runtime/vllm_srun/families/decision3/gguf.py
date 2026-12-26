@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from importlib import import_module
 from pathlib import Path
+
+import torch
 
 from ...errors import PackageError
 from ...plugins.base import PackageRef, RegistryOptions
@@ -24,7 +27,6 @@ SOURCE_FILES = [
     "tokenizer.json",
     "tokenizer_config.json",
     "chat_template.jinja",
-    "readout.safetensors",
 ]
 
 
@@ -69,13 +71,17 @@ def verify(
     source = builtin.lookup("vllm-sr/d3-nano")
     if source is None:
         raise PackageError("missing d3-nano source revision")
+    embedded = options.model_options.get("gguf_readout", False)
+    if not isinstance(embedded, bool):
+        raise PackageError("gguf_readout must be a boolean")
+    names = SOURCE_FILES if embedded else [*SOURCE_FILES, "readout.safetensors"]
     root = (
         Path(options.base_path)
         if options.base_path
         else download_base(
             source.repo_id,
             source.revision,
-            [pkg.MANIFEST_NAME, *SOURCE_FILES],
+            [pkg.MANIFEST_NAME, *names],
             cache_dir=options.cache_dir,
             offline=options.offline,
         )
@@ -86,15 +92,19 @@ def verify(
     ):
         raise PackageError("the GGUF needs the pinned d3-nano source manifest")
     manifest, _ = pkg.read_manifest(root)
-    files = pkg.verify_files(root, manifest, SOURCE_FILES)
+    files = pkg.verify_files(root, manifest, names)
     config = pkg.check_config(read_json(root / "config.json"))
     decision = pkg.check_decision_config(read_json(root / "decision_config.json"))
     text = config["text_config"]
     hidden = text["hidden_size"]
-    if decision["attention_mode"] != pkg.NONCAUSAL or pkg.readout_shape(root) != [
-        pkg.MAX_OPTIONS,
-        hidden,
-    ]:
+    if decision["attention_mode"] != pkg.NONCAUSAL or (
+        not embedded
+        and pkg.readout_shape(root)
+        != [
+            pkg.MAX_OPTIONS,
+            hidden,
+        ]
+    ):
         raise PackageError(
             "d3-nano GGUF needs a matching noncausal backbone and readout"
         )
@@ -110,6 +120,7 @@ def verify(
             root=root,
             manifest={
                 "model_name": Path(name).stem,
+                "gguf_readout": embedded,
                 "licence": manifest["licence"],
                 "parameters": {"loaded": loaded},
                 "files_sha256": files,
@@ -126,3 +137,35 @@ def verify(
         ),
         identity,
     )
+
+
+def readout(path: Path, ids: list[int], vocab: int, hidden: int) -> torch.Tensor:
+    if (
+        len(ids) != pkg.MAX_OPTIONS
+        or len(set(ids)) != pkg.MAX_OPTIONS
+        or min(ids) < 0
+        or max(ids) >= vocab
+    ):
+        raise PackageError("invalid GGUF answer token IDs")
+    try:
+        gguf = import_module("gguf")
+    except ImportError as exc:
+        raise PackageError("install the runtime's gguf extra for gguf_readout") from exc
+    head = next(
+        (
+            tensor
+            for tensor in gguf.GGUFReader(str(path)).tensors
+            if tensor.name == "output.weight"
+        ),
+        None,
+    )
+    if (
+        head is None
+        or list(head.shape[:2]) != [hidden, vocab]
+        or any(dim != 1 for dim in head.shape[2:])
+    ):
+        raise PackageError("GGUF output.weight does not match the backbone")
+    rows = gguf.dequantize(head.data.reshape(vocab, -1)[ids], head.tensor_type)
+    if rows.shape != (pkg.MAX_OPTIONS, hidden):
+        raise PackageError("GGUF output.weight has incompatible answer rows")
+    return torch.from_numpy(rows).float()
