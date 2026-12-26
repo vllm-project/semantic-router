@@ -26,6 +26,7 @@ const (
 	decisionObservationDeadline = 15 * time.Second
 	systemOneErrorPrefix        = "systemone_"
 	systemOneCallKind           = "systemone"
+	decisionModelCallKind       = "decision_model"
 	routerReplayListPath        = "/api/v1/observability/replays"
 	runtimeRequestsMetric       = "vsr_model_runtime_requests_total"
 	runtimeDurationBucketMetric = "vsr_model_runtime_request_duration_seconds_bucket"
@@ -90,10 +91,29 @@ type decisionLatency struct {
 type observedReplayRecord struct {
 	Timestamp time.Time `json:"timestamp"`
 	Signals   struct {
+		Domain       []string `json:"domain"`
+		FactCheck    []string `json:"fact_check"`
 		UserFeedback []string `json:"user_feedback"`
 		TurnRelation []string `json:"turn_relation"`
+		Complexity   []string `json:"complexity"`
+		Modality     []string `json:"modality"`
+		Jailbreak    []string `json:"jailbreak"`
+		Safety       []string `json:"safety"`
+		PII          []string `json:"pii"`
+		Decision     []string `json:"decision"`
 	} `json:"signals"`
-	SignalErrors   map[string]string `json:"signal_errors"`
+	SignalErrors       map[string]string  `json:"signal_errors"`
+	SignalErrorMatches map[string]bool    `json:"signal_error_matches"`
+	ScanCoverage       map[string]string  `json:"scan_coverage"`
+	SignalConfidences  map[string]float64 `json:"signal_confidences"`
+	SignalValues       map[string]float64 `json:"signal_values"`
+	JailbreakType      string             `json:"jailbreak_type"`
+	RouteDiagnostics   *struct {
+		SignalErrors       map[string]string `json:"signal_errors"`
+		SignalErrorMatches map[string]bool   `json:"signal_error_matches"`
+		SignalDeployments  map[string]string `json:"signal_deployments"`
+		SkippedQuestions   map[string]string `json:"skipped_questions"`
+	} `json:"route_diagnostics"`
 	CostAccounting *struct {
 		RouterCalls []struct {
 			Model         string `json:"model"`
@@ -102,6 +122,121 @@ type observedReplayRecord struct {
 			UnpricedCalls int    `json:"unpriced_calls"`
 		} `json:"router_calls"`
 	} `json:"cost_accounting"`
+}
+
+func isDecisionCallKind(kind string) bool {
+	return kind == systemOneCallKind || kind == decisionModelCallKind
+}
+
+func (r observedReplayRecord) hasSignalEvidence(keys ...string) bool {
+	for _, key := range keys {
+		if _, ok := r.SignalConfidences[key]; ok {
+			return true
+		}
+		if _, ok := r.SignalValues[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (r observedReplayRecord) isSkippedNoInput(signalKey string) bool {
+	if r.RouteDiagnostics == nil || len(r.RouteDiagnostics.SkippedQuestions) == 0 {
+		return false
+	}
+	if r.RouteDiagnostics.SkippedQuestions[signalKey] == "no_input" {
+		return true
+	}
+	if _, rest, ok := strings.Cut(signalKey, ":"); ok && rest != "" {
+		if r.RouteDiagnostics.SkippedQuestions[rest] == "no_input" {
+			return true
+		}
+		if base, _, ok := strings.Cut(rest, ":"); ok && base != "" {
+			if r.RouteDiagnostics.SkippedQuestions[base] == "no_input" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r observedReplayRecord) isPolicyOnlyMatch(question, label string, policyMatches map[string]bool) bool {
+	ruleName := label
+	if base, _, ok := strings.Cut(label, ":"); ok && base != "" {
+		ruleName = base
+	}
+	fullKey := question + ":" + label
+	ruleKey := question + ":" + ruleName
+	if policyMatches[fullKey] || policyMatches[ruleKey] {
+		return true
+	}
+	if question == "decision" && (policyMatches[label] || policyMatches[ruleName]) {
+		return true
+	}
+	// Single-window unread jailbreak guards resolve via on_unscanned: match
+	// without populating ScanCoverage or calling applyRuleAnswer; summarizeJailbreak
+	// marks the record as "unscanned" (or "unavailable") with no model score.
+	if question == "jailbreak" && (r.JailbreakType == "unscanned" || r.JailbreakType == "unavailable") {
+		if !r.hasSignalEvidence(fullKey, ruleKey, label, ruleName) {
+			return true
+		}
+	}
+	// applyUnscanned resolves an incomplete/unread scan via on_unscanned: match
+	// without calling applyRuleAnswer (so no model confidence/value is recorded)
+	// and without setting SignalErrorMatches.
+	for _, key := range []string{fullKey, ruleKey, label, ruleName} {
+		cov := strings.TrimSpace(r.ScanCoverage[key])
+		if cov == "" || cov == "full" {
+			continue
+		}
+		if !r.hasSignalEvidence(key) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPreInvocationSignalError(reason string) bool {
+	switch reason {
+	case "scan_budget_exceeded", "input_coverage_unknown", "max_length_exceeded", "partial_scan",
+		"unreadable_tool_result", "unreadable_user_content", "unreadable_image", "unreadable_video":
+		return true
+	}
+	return false
+}
+
+func (r observedReplayRecord) effectiveSignalErrorMatches() map[string]bool {
+	if r.RouteDiagnostics != nil && len(r.RouteDiagnostics.SignalErrorMatches) > 0 {
+		if len(r.SignalErrorMatches) == 0 {
+			return r.RouteDiagnostics.SignalErrorMatches
+		}
+		merged := make(map[string]bool, len(r.SignalErrorMatches)+len(r.RouteDiagnostics.SignalErrorMatches))
+		for k, v := range r.SignalErrorMatches {
+			merged[k] = v
+		}
+		for k, v := range r.RouteDiagnostics.SignalErrorMatches {
+			merged[k] = v
+		}
+		return merged
+	}
+	return r.SignalErrorMatches
+}
+
+func (r observedReplayRecord) effectiveSignalErrors() map[string]string {
+	if r.RouteDiagnostics != nil && len(r.RouteDiagnostics.SignalErrors) > 0 {
+		if len(r.SignalErrors) == 0 {
+			return r.RouteDiagnostics.SignalErrors
+		}
+		merged := make(map[string]string, len(r.SignalErrors)+len(r.RouteDiagnostics.SignalErrors))
+		for k, v := range r.SignalErrors {
+			merged[k] = v
+		}
+		for k, v := range r.RouteDiagnostics.SignalErrors {
+			merged[k] = v
+		}
+		return merged
+	}
+	return r.SignalErrors
 }
 
 type decisionObservationSource struct {
@@ -221,7 +356,7 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 		counted := map[string]bool{}
 		if record.CostAccounting != nil {
 			for _, call := range record.CostAccounting.RouterCalls {
-				if call.Kind != systemOneCallKind {
+				if !isDecisionCallKind(call.Kind) {
 					continue
 				}
 				asked = true
@@ -230,20 +365,49 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 					entry = &decisionModelCalls{Model: call.Model}
 					models[call.Model] = entry
 				}
-				entry.Calls += call.Calls + call.UnpricedCalls
+				calls := call.Calls
+				if calls == 0 {
+					calls = call.UnpricedCalls
+				}
+				entry.Calls += calls
 				if !counted[call.Model] {
 					entry.Requests++
 					counted[call.Model] = true
 				}
 			}
 		}
+		if len(counted) == 0 && record.RouteDiagnostics != nil && len(record.RouteDiagnostics.SignalDeployments) > 0 {
+			for _, deployment := range record.RouteDiagnostics.SignalDeployments {
+				deployment = strings.TrimSpace(deployment)
+				if deployment == "" {
+					continue
+				}
+				asked = true
+				entry := models[deployment]
+				if entry == nil {
+					entry = &decisionModelCalls{Model: deployment}
+					models[deployment] = entry
+				}
+				if !counted[deployment] {
+					entry.Requests++
+					counted[deployment] = true
+				}
+			}
+		}
+		hasCallEvidence := asked
 		failed, timedOut := false, false
-		for key, value := range record.SignalErrors {
+		for key, value := range record.effectiveSignalErrors() {
 			if !strings.HasPrefix(value, systemOneErrorPrefix) {
 				continue
 			}
-			asked, failed = true, true
+			if record.isSkippedNoInput(key) {
+				continue
+			}
 			reason := strings.TrimPrefix(value, systemOneErrorPrefix)
+			if isPreInvocationSignalError(reason) && !hasCallEvidence {
+				continue
+			}
+			asked, failed = true, true
 			entry := questions[key]
 			if entry == nil {
 				entry = &decisionQuestionErrors{Question: key, Reasons: map[string]int{}}
@@ -256,11 +420,39 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 				timedOut = true
 			}
 		}
-		for _, label := range record.Signals.UserFeedback {
-			answers[[2]string{"user_feedback", label}]++
-		}
-		for _, label := range record.Signals.TurnRelation {
-			answers[[2]string{"turn_relation", label}]++
+		if asked {
+			policyMatches := record.effectiveSignalErrorMatches()
+			for _, group := range []struct {
+				question string
+				labels   []string
+			}{
+				{"domain", record.Signals.Domain},
+				{"fact_check", record.Signals.FactCheck},
+				{"user_feedback", record.Signals.UserFeedback},
+				{"turn_relation", record.Signals.TurnRelation},
+				{"complexity", record.Signals.Complexity},
+				{"modality", record.Signals.Modality},
+				{"jailbreak", record.Signals.Jailbreak},
+				{"safety", record.Signals.Safety},
+				{"pii", record.Signals.PII},
+			} {
+				for _, label := range group.labels {
+					if record.isPolicyOnlyMatch(group.question, label, policyMatches) {
+						continue
+					}
+					answers[[2]string{group.question, label}]++
+				}
+			}
+			for _, label := range record.Signals.Decision {
+				if record.isPolicyOnlyMatch("decision", label, policyMatches) {
+					continue
+				}
+				if q, a, ok := strings.Cut(label, ":"); ok && q != "" && a != "" {
+					answers[[2]string{q, a}]++
+				} else {
+					answers[[2]string{"decision", label}]++
+				}
+			}
 		}
 		if asked {
 			observed.Requests++
@@ -283,7 +475,15 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 	for _, entry := range models {
 		observed.Models = append(observed.Models, *entry)
 	}
-	sort.Slice(observed.Models, func(i, j int) bool { return observed.Models[i].Calls > observed.Models[j].Calls })
+	sort.Slice(observed.Models, func(i, j int) bool {
+		if observed.Models[i].Calls != observed.Models[j].Calls {
+			return observed.Models[i].Calls > observed.Models[j].Calls
+		}
+		if observed.Models[i].Requests != observed.Models[j].Requests {
+			return observed.Models[i].Requests > observed.Models[j].Requests
+		}
+		return observed.Models[i].Model < observed.Models[j].Model
+	})
 	for _, entry := range questions {
 		observed.Questions = append(observed.Questions, *entry)
 	}

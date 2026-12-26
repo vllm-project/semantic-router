@@ -24,13 +24,15 @@ const heldFailoverID = "held_failover"
 // heldFailover is the note of one instruction's failover: the user and the
 // decision that own it, the model the instruction was held on, and the model
 // the fallback handed the session to. Refusal marks a handover after the
-// provider refused the instruction's answer (handOverAfterRefusal).
+// provider refused the instruction's answer (handOverAfterRefusal), and Handoff
+// one its decision planned (planHandoff).
 type heldFailover struct {
 	User         string          `json:"user"`
 	DecisionTurn int             `json:"decision_turn"`
 	Held         config.ModelRef `json:"held"`
 	Served       string          `json:"served"`
 	Refusal      bool            `json:"refusal,omitempty"`
+	Handoff      plannedHandoff  `json:"handoff,omitempty"`
 }
 
 func resetHeldFailoversForTesting() {
@@ -70,20 +72,28 @@ func (r *OpenAIRouter) rememberHeldFailover(owner *sessiontelemetry.SessionDecis
 // noteHeldFailover notes a handover as rememberHeldFailover does, marked as
 // one after a provider's refusal when refusal is set.
 func (r *OpenAIRouter) noteHeldFailover(owner *sessiontelemetry.SessionDecisionParams, held config.ModelRef, served string, refusal bool) *config.ModelRef {
+	return r.noteHeldTurn(owner, heldFailover{Held: held, Served: served, Refusal: refusal})
+}
+
+// noteHeldTurn writes the note of the owner's instruction, which keeps the
+// model an earlier note of the same instruction says it was held on, and
+// returns that model.
+func (r *OpenAIRouter) noteHeldTurn(owner *sessiontelemetry.SessionDecisionParams, note heldFailover) *config.ModelRef {
 	if owner.SessionID == "" {
 		return nil
 	}
 	key := heldFailoverKey(owner.SessionID)
 	ttl, now := r.sessionMemoTTL(), time.Now()
 	if noted, ok := readHeldFailover(key, ttl, now); ok && noted.User == owner.UserID && noted.DecisionTurn == owner.DecisionTurn {
-		held = noted.Held
+		note.Held = noted.Held
 	}
-	value, err := json.Marshal(heldFailover{User: owner.UserID, DecisionTurn: owner.DecisionTurn, Held: held, Served: served, Refusal: refusal})
+	note.User, note.DecisionTurn = owner.UserID, owner.DecisionTurn
+	value, err := json.Marshal(note)
 	if err != nil {
 		return nil
 	}
-	routerHeldFailovers.put(key, string(value), held.Model, ttl, now)
-	return &held
+	routerHeldFailovers.put(key, string(value), note.Held.Model, ttl, now)
+	return &note.Held
 }
 
 // restoreHeldModel gives the session the model its last instruction was held

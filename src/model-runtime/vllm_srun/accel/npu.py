@@ -110,6 +110,20 @@ class NPUAccelerator(Accelerator):
                     device.label,
                     problem,
                 )
+        # The fused attention is approximate (a different accumulation order than
+        # the eager reference) and only the mask-free non-causal shape is taken.
+        # Registration needs the measured soc_version on top; ``select`` then
+        # still needs the family's approximate consent, and the deployment opts
+        # in with ``VLLM_SRUN_FUSED_ATTN``. Without all of them the slot keeps
+        # the reference -- and, with it, the O(n^2) score matrix that answers
+        # 413 at long inputs.
+        if (
+            soc is not None
+            and soc in npu_fused.MEASURED_APPROXIMATE
+            and npu_fused.opted_in()
+        ):
+            for name, fn in npu_fused.approximate_wrappers().items():
+                kernels.register(Kernel(name, fn, "torch-npu-fused", exact=False))
         # The fla-npu Ascend C chunk: approximate (a bounded rounding path of
         # the reference; per-call divergence at the BF16 GDN floor). It
         # registers only on the explicit FLA_NPU_APPROXIMATE opt-in (off by
