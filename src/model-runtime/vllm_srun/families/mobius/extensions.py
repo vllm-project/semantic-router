@@ -369,8 +369,7 @@ class Branch:
     kind: str
     label: str | None
     question: dict[str, Any]
-    ids: list[int]
-    state: int
+    block: list[int]
     count: int
     pointer: bool
 
@@ -418,36 +417,21 @@ def encode(
     tokens' positions and character ranges when a branch points (``mobius_spans.state_token_offsets``).
     """
     body = describe(state) if state not in (None, "") else "(empty)"
+    planned = plan_of(state, items)
+    if not planned:
+        raise ValueError("a request needs at least one question")
+    rows = encoder.rows(body, [asked for *_, asked in planned], [])
+    head = rows.state
+    first_text = encoder.text(body, planned[0][3], [])
     branches: list[Branch] = []
-    head: tuple[int, ...] | None = None
-    first_text: str | None = None
-    for index, kind, label, asked in plan_of(state, items):
+    for (index, kind, label, asked), block in zip(planned, rows.blocks, strict=True):
         qtype = items[index]["type"]
-        row = encoder.row(body, asked, [])
-        if head is None:
-            head = tuple(row.ids[: row.state])
-            first_text = encoder.text(body, asked, [])
-        elif tuple(row.ids[: row.state]) != head:
-            raise ValueError(
-                "the branches of one request do not share their state segment"
-            )
         pointer = qtype in ("extract", "span") or (
             qtype == "verify" and kind == "unsupported"
         )
         branches.append(
-            Branch(
-                index,
-                kind,
-                label,
-                asked,
-                row.ids,
-                row.state,
-                len(option_keys(asked)),
-                pointer,
-            )
+            Branch(index, kind, label, asked, block, len(option_keys(asked)), pointer)
         )
-    if head is None or first_text is None:
-        raise ValueError("a request needs at least one question")
     text = StateText(body)
     if any(b.pointer for b in branches):
         end = (

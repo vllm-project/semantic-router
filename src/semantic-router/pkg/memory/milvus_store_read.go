@@ -126,10 +126,10 @@ func (m *MilvusStore) parseListResults(queryResult []entity.Column, projectIDFil
 		return []*Memory{}
 	}
 
-	rowCount, cols := indexListResultColumns(queryResult)
+	rowCount, cols := indexMilvusReadColumns(queryResult)
 	memories := make([]*Memory, 0, rowCount)
 	for i := 0; i < rowCount; i++ {
-		mem := memoryFromListRow(cols, i)
+		mem := cols.memoryAt(i, "")
 		if mem.ID == "" {
 			continue
 		}

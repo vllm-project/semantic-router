@@ -37,6 +37,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	signalInput.requestFacts.Context = selectionRequestContext(ctx)
 	signalInput.requestFacts.Agent = agentFacts(ctx, r.Config.RouterLearning.Protection)
 	r.openRoutingMemory(ctx, history, &signalInput.requestFacts)
+	signalInput.conversationFacts.SessionIdleSeconds = sessionIdleSeconds(ctx.routingMemory, time.Now())
 	ctx.VSRConversationFacts = signalInput.conversationFacts
 	ctx.VSRContextHasNonText = ctx.VSRContextHasNonText ||
 		signalInput.requestFacts.ContextHasNonText
@@ -324,12 +325,18 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	if activeToolLoop {
 		phase = selection.AgenticPhaseToolLoop
 	}
+	previousCandidate := snapshot.CurrentCandidate
+	if hold := reqCtx.toolTurnHold; hold != nil && hold.handoff != "" {
+		// The decision's handoff gave the loop to this model, which protection
+		// locks it to from here on.
+		previousModel, previousCandidate = hold.candidate.Model, &hold.candidate
+	}
 	return &selection.AgenticSessionContext{
 		ID:                          sessionID,
 		UserID:                      userID,
 		TurnIndex:                   reqCtx.TurnIndex,
 		PreviousModel:               previousModel,
-		PreviousCandidate:           snapshot.CurrentCandidate,
+		PreviousCandidate:           previousCandidate,
 		PreviousResponseID:          reqCtx.PreviousResponseID,
 		MemoryPresent:               hasMemory,
 		MemoryTurnCount:             snapshot.TurnCount,

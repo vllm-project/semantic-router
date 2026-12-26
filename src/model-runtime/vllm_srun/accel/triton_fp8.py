@@ -21,6 +21,7 @@ from __future__ import annotations
 import torch
 import triton
 import triton.language as tl
+from triton.language.extra import libdevice
 
 BLOCK = 4096
 # compiled kernel per argument shape, or None where only the JIT path launches it
@@ -87,6 +88,92 @@ def quantize_rows(
     compiled = _quantize_rows[(rows,)](*args, BLOCK=block, num_warps=8)
     if key not in _launches and not torch.cuda.is_current_stream_capturing():
         _launches[key] = compiled if _direct_matches(compiled, args, block) else None
+    return q, scale
+
+
+@triton.jit
+def _silu_mul_codes(
+    G, U, Q, S, n_cols, stride_g, stride_u, fmax, inverse_fmax, BLOCK: tl.constexpr
+):  # fmt: skip
+    row = tl.program_id(0).to(tl.int64)
+    cols = tl.arange(0, BLOCK)
+    mask = cols < n_cols
+    g = tl.load(G + row * stride_g + cols, mask=mask, other=0.0).to(tl.float32)
+    u = tl.load(U + row * stride_u + cols, mask=mask, other=0.0).to(tl.float32)
+    s = (g / (1.0 + libdevice.exp(-g))).to(tl.bfloat16).to(tl.float32)
+    x = (s * u).to(tl.bfloat16).to(tl.float32)
+    scale = tl.maximum(tl.max(tl.abs(x), axis=0), 1e-12) * inverse_fmax
+    tl.store(S + row, scale)
+    q = tl.minimum(tl.maximum(x * tl.math.div_rn(1.0, scale), -fmax), fmax)
+    tl.store(Q + row * n_cols + cols, q.to(Q.dtype.element_ty), mask=mask)
+
+
+def silu_mul_codes(
+    gate: torch.Tensor, up: torch.Tensor, dtype: torch.dtype
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``quantize_rows(silu_mul(gate, up), dtype)``, the same bits, without writing the product.
+
+    One program holds a whole row in registers, so a row is read once.
+    """
+    rows, cols = gate.shape
+    q = torch.empty((rows, cols), device=gate.device, dtype=dtype)
+    scale = torch.empty((rows, 1), device=gate.device, dtype=torch.float32)
+    fmax = torch.finfo(dtype).max
+    _silu_mul_codes[(rows,)](
+        gate,
+        up,
+        q,
+        scale,
+        cols,
+        gate.stride(0),
+        up.stride(0),
+        fmax,
+        (torch.tensor(1.0) / torch.tensor(fmax)).item(),
+        BLOCK=triton.next_power_of_2(cols),
+        num_warps=8,
+        enable_fp_fusion=False,
+    )
+    return q, scale
+
+
+@triton.jit
+def _sigmoid_gate_codes(
+    A, G, Q, S, n_cols, fmax, inverse_fmax, BLOCK: tl.constexpr
+):  # fmt: skip
+    row = tl.program_id(0).to(tl.int64)
+    cols = tl.arange(0, BLOCK)
+    mask = cols < n_cols
+    a = tl.load(A + row * n_cols + cols, mask=mask, other=0.0).to(tl.float32)
+    g = tl.load(G + row * n_cols + cols, mask=mask, other=0.0).to(tl.float32)
+    s = (1.0 / (1.0 + libdevice.exp(-g))).to(tl.bfloat16).to(tl.float32)
+    x = (a * s).to(tl.bfloat16).to(tl.float32)
+    scale = tl.maximum(tl.max(tl.abs(x), axis=0), 1e-12) * inverse_fmax
+    tl.store(S + row, scale)
+    q = tl.minimum(tl.maximum(x * tl.math.div_rn(1.0, scale), -fmax), fmax)
+    tl.store(Q + row * n_cols + cols, q.to(Q.dtype.element_ty), mask=mask)
+
+
+def sigmoid_gate_codes(
+    attended: torch.Tensor, gate: torch.Tensor, dtype: torch.dtype
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``quantize_rows(attended * sigmoid(gate), dtype)`` on contiguous BF16 rows, the bits of ``sigmoid_gate`` and
+    ``quantize_rows``, without writing the product."""
+    rows, cols = gate.shape
+    q = torch.empty((rows, cols), device=gate.device, dtype=dtype)
+    scale = torch.empty((rows, 1), device=gate.device, dtype=torch.float32)
+    fmax = torch.finfo(dtype).max
+    _sigmoid_gate_codes[(rows,)](
+        attended,
+        gate,
+        q,
+        scale,
+        cols,
+        fmax,
+        (torch.tensor(1.0) / torch.tensor(fmax)).item(),
+        BLOCK=triton.next_power_of_2(cols),
+        num_warps=4,
+        enable_fp_fusion=False,
+    )
     return q, scale
 
 

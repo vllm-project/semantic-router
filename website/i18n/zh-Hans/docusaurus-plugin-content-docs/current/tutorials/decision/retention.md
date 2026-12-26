@@ -142,7 +142,7 @@ ROUTE escalate {
 - 如果目标梯级上没有能服务该请求的模型（上下文窗口、能力或候选要求），该移动不适用。
 - 没有阶梯的决策上设置 `keep_current_model: true` 时，同样保持被保持的推理强度：决策中被保持模型的条目代表被保持的那一级。
 
-移动是防护的动作：在 Replay 和 `x-vsr-trace` 的 `learning` 成员中记录为 `move_up` 或 `move_down`，级不变时记录为 `hold_current`，原因均为 `retention_move`。防护的会话范围保持不会阻止移动离开它的那一级。`retention` 成员报告 `move=up|down|keep|next_model`。防护下的每个响应都在 `x-vsr-ladder-move` 中说明请求在阶梯上做了什么：`effort_up`、`effort_down`、`model_up`、`model_down`、`keep`、`end`（无法再继续的移动）、`hold`（被保持的工具轮次）或 `fresh`；`x-vsr-selected-reasoning-effort` 说明请求发送时所用的推理强度，Router Replay 把两者记录为 `ladder_move` 和 `reasoning_effort`。
+移动是防护的动作：在 Replay 和 `x-vsr-trace` 的 `learning` 成员中记录为 `move_up` 或 `move_down`，级不变时记录为 `hold_current`，原因均为 `retention_move`。防护的会话范围保持不会阻止移动离开它的那一级。`retention` 成员报告 `move=up|down|keep|next_model`。防护下的每个响应都在 `x-vsr-ladder-move` 中说明请求在阶梯上做了什么：`effort_up`、`effort_down`、`model_up`、`model_down`、`keep`、`end`（无法再继续的移动）、`hold`（被保持的工具轮次）、`handoff` 与 `return`（[计划交接](../learning/protection.md#hand-the-rest-of-a-tool-loop-over)及其返回）或 `fresh`；`x-vsr-selected-reasoning-effort` 说明请求发送时所用的推理强度，Router Replay 把两者记录为 `ladder_move` 和 `reasoning_effort`。
 
 执行移动的决策须为其模型标注梯级，且不能有 `algorithm`、路由动作或快速响应；`up` 和 `down` 需要至少两个梯级，并且一个模型在阶梯上的每个推理设置只能出现一次。没有 `move` 的决策上设置 `rung` 会加载失败。只有一个模型的阶梯上设置 `next_model` 时，配置会加载并给出警告，但永远不会移动。
 

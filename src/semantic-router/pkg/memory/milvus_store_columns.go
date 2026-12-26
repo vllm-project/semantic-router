@@ -8,6 +8,9 @@ import (
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 )
 
+// The indexed created_at column stays in Unix seconds for existing collections.
+const milvusCreatedAtFraction = "created_at_subsecond_ns"
+
 func memoryMetadataJSON(memory *Memory) ([]byte, error) {
 	metadata := map[string]interface{}{
 		"user_id":       memory.UserID,
@@ -16,6 +19,9 @@ func memoryMetadataJSON(memory *Memory) ([]byte, error) {
 		"importance":    memory.Importance,
 		"access_count":  memory.AccessCount,
 		"last_accessed": memory.LastAccessed.Unix(),
+	}
+	if !memory.CreatedAt.IsZero() && !memory.CreatedAtSecondsOnly {
+		metadata[milvusCreatedAtFraction] = memory.CreatedAt.Nanosecond()
 	}
 	putProvenanceMetadata(metadata, memory)
 	return json.Marshal(metadata)

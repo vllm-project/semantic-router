@@ -69,7 +69,7 @@ func NewVectorStoreRuntime(cfg *config.RouterConfig, runtimes *modelservice.Mana
 
 func newVectorStoreRuntime(
 	cfg *config.RouterConfig, runtimes *modelservice.Manager, pool *binding.Pool,
-	openRegistries func(*config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, io.Closer, error),
+	openRegistries func(*config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, vectorstore.VectorStoreFileRegistry, io.Closer, error),
 	openBackend func(string, vectorstore.BackendConfigs) (vectorstore.VectorStoreBackend, error),
 ) (*VectorStoreRuntime, error) {
 	if cfg == nil {
@@ -117,7 +117,7 @@ func newVectorStoreRuntime(
 		return nil, err
 	}
 
-	storeReg, fileReg, regCloser, err := openRegistries(cfg)
+	storeReg, fileReg, vsfReg, regCloser, err := openRegistries(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create metadata registry: %w", err)
 	}
@@ -155,9 +155,13 @@ func newVectorStoreRuntime(
 	}
 
 	pipeline := vectorstore.NewIngestionPipeline(backend, fileStore, manager, embedder, vectorstore.PipelineConfig{
+		Registry:  vsfReg,
 		Workers:   cfg.VectorStore.IngestionWorkers,
 		QueueSize: 100,
 	})
+	if err := pipeline.LoadFromRegistry(loadCtx); err != nil {
+		return nil, fmt.Errorf("initialize vector store attachments: %w", err)
+	}
 	pipeline.Start()
 	success = true
 
@@ -202,18 +206,18 @@ func resolveVectorStoreEmbeddingIdentity(embedder embedding.Provider, deployment
 	return identity, nil
 }
 
-func buildMetadataRegistries(cfg *config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, io.Closer, error) {
+func buildMetadataRegistries(cfg *config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, vectorstore.VectorStoreFileRegistry, io.Closer, error) {
 	switch cfg.VectorStore.MetadataStore {
 	case "postgres":
 		pgCfg := buildVectorStorePostgresConfig(cfg.VectorStore.MetadataPostgres)
 		reg, err := vectorstore.NewPostgresMetadataRegistry(pgCfg)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
-		return reg, reg, reg, nil
+		return reg, reg, reg, reg, nil
 	default:
 		reg := vectorstore.NewMemoryMetadataRegistry()
-		return reg, reg, nil, nil
+		return reg, reg, reg, nil, nil
 	}
 }
 
