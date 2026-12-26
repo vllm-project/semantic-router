@@ -235,8 +235,9 @@ func pageVectorStores(all []*VectorStore, params ListStoresParams) []*VectorStor
 		}
 	}
 
+	// An empty page is still a JSON array: clients read "data" as a list.
 	if startIdx >= endIdx {
-		return nil
+		return []*VectorStore{}
 	}
 
 	end := startIdx + params.Limit
