@@ -37,12 +37,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Cache Node.js dependencies
+      - name: Cache npm downloads
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.npm
-            dashboard/frontend/node_modules
+          path: ~/.npm
           key: ${{ runner.os }}-node-dashboard-${{ hashFiles('dashboard/frontend/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-node-dashboard-

@@ -247,6 +247,21 @@ class DashboardGateTest(unittest.TestCase):
                             "frontend\n",
                         )
 
+    def test_dashboard_cache_only_stores_npm_downloads(self) -> None:
+        workflow = yaml.safe_load(DASHBOARD_WORKFLOW.read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["dashboard-test"]["steps"]
+        npm_caches = [
+            step["with"]
+            for step in steps
+            if step.get("uses", "").startswith("actions/cache@")
+            and "~/.npm" in step["with"]["path"]
+        ]
+        self.assertEqual(len(npm_caches), 1)
+        self.assertEqual(npm_caches[0]["path"].strip(), "~/.npm")
+        self.assertIn(
+            "hashFiles('dashboard/frontend/package-lock.json')", npm_caches[0]["key"]
+        )
+
     def test_dashboard_workflow_reuses_the_browser_make_target(self) -> None:
         workflow = DASHBOARD_WORKFLOW.read_text(encoding="utf-8")
         jobs = yaml.safe_load(workflow)["jobs"]
