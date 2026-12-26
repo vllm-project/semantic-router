@@ -291,6 +291,9 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 }
 
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
+	if err := validateMetricsPort(sr, gatewayMode); err != nil {
+		return err
+	}
 	deployment := r.generateDeployment(sr, gatewayMode)
 	hpaEnabled := sr.Spec.Autoscaling.Enabled != nil && *sr.Spec.Autoscaling.Enabled
 	if err := r.annotateDeploymentConfig(ctx, sr, deployment); err != nil {
