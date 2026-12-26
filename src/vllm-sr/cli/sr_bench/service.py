@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from cli.runtime_env_names import runtime_env_name_is_allowed
 
-from . import VERSION, workload_routes
+from . import VERSION, cache_probe, workload_routes
 from .accounting import reconcile_usage
 from .candidate_plans import candidate_manifest, validate_candidate_protocol
 from .contracts import (
@@ -246,7 +246,16 @@ class Handler(BaseHTTPRequestHandler):
         options_file = self.server.store.root / "benchmark-options.json"
         options = json.loads(options_file.read_text()) if options_file.exists() else {}
         for key, value in manifest.get("benchmark_options", {}).items():
-            if options.get(key) != value:
+            if (
+                key == cache_probe.BENCHMARK_ID
+                and key in selected
+                and manifest["mode"] == "live"
+            ):
+                configured = cache_probe.normalize_options(options.get(key, {}))
+                matches = cache_probe.normalize_options(value) == configured
+            else:
+                matches = value == options.get(key)
+            if not matches:
                 raise PermissionError(
                     "Benchmark harness options are configured by the server operator"
                 )

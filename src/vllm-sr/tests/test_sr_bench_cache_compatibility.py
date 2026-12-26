@@ -980,23 +980,29 @@ def test_declared_evidence_is_frozen_and_not_runtime_provenance(
         assert report["provenance"]["runner"].get("evidence_image_tag") is None
 
 
+@pytest.mark.parametrize("configured", [False, True], ids=["absent", "partial"])
 def test_dashboard_rerun_checks_frozen_options_before_dispatch(
-    tmp_path: Path, provider: Provider, service: Server
+    tmp_path: Path, provider: Provider, service: Server, configured: bool
 ) -> None:
     value = document(root=tmp_path, provider=provider, repeats=1)
-    config = {
-        "thresholds": {"min_cached_prompt_ratio": 0.75},
-        "evidence_ref": DECLARED_REF,
-        "evidence_image_tag": DECLARED_IMAGE,
-    }
+    config = (
+        {
+            "thresholds": {"min_cached_prompt_ratio": 0.75},
+            "evidence_ref": DECLARED_REF,
+            "evidence_image_tag": DECLARED_IMAGE,
+        }
+        if configured
+        else {}
+    )
     key = cache_probe.BENCHMARK_ID
     saved = service.engine.start({**value, "benchmark_options": {key: config}}, "alice")
     assert wait_run(service.store, saved["id"])["status"] == "completed"
     policy = service.store.root / "benchmark-options.json"
-    policy.write_text(json.dumps({key: config}))
+    if configured:
+        policy.write_text(json.dumps({key: config}))
     (service.store.root / "targets.json").write_text(json.dumps(value["targets"]))
     service.token = "cache-test-token"
-    url = f"http://127.0.0.1:{service.server_port}{PREFIX}/plans"
+    url = f"http://127.0.0.1:{service.server_port}{PREFIX}"
     review = {"manifest": value, "match_options_from_run": saved["id"]}
     with requests.Session() as client:
         client.headers.update(
@@ -1006,25 +1012,38 @@ def test_dashboard_rerun_checks_frozen_options_before_dispatch(
                 "X-SR-Bench-Actor-Role": "write",
             }
         )
-        response = client.post(url, json=review, timeout=3)
+        response = client.post(url + "/plans", json=review, timeout=3)
         assert response.status_code == HTTPStatus.OK, response.text
-        assert (
-            response.json()["manifest"]["benchmark_options"]
-            == saved["manifest"]["benchmark_options"]
+        frozen = response.json()["manifest"]
+        assert frozen["benchmark_options"] == saved["manifest"]["benchmark_options"]
+        submitted = client.post(url + "/runs", json={"manifest": frozen}, timeout=3)
+        assert submitted.status_code == HTTPStatus.CREATED, submitted.text
+        rerun = wait_run(service.store, submitted.json()["id"])
+        assert rerun["status"] == "completed"
+        assert rerun["manifest"]["plan_sha256"] == frozen["plan_sha256"]
+        equivalent = {key: {**config, "probe_version": cache_probe.PROBE_VERSION}}
+        same = client.post(
+            url + "/plans",
+            json={"manifest": {**value, "benchmark_options": equivalent}},
+            timeout=3,
         )
+        assert same.status_code == HTTPStatus.OK, same.text
+        assert same.json()["plan_sha256"] == frozen["plan_sha256"]
         for changed in (
-            {"thresholds": {"min_cached_prompt_ratio": 0}},
+            {"thresholds": {"min_cached_prompt_ratio": 1}},
             {"evidence_ref": "other-ref"},
             {"evidence_image_tag": "other-image"},
         ):
             policy.write_text(json.dumps({key: {**config, **changed}}))
-            response = client.post(url, json=review, timeout=3)
+            response = client.post(url + "/plans", json=review, timeout=3)
             assert response.status_code == HTTPStatus.BAD_REQUEST
             assert (
                 "Benchmark options differ from the saved run"
                 in response.json()["error"]
             )
-        fresh = client.post(url, json={"manifest": value}, timeout=3)
+            stale = client.post(url + "/runs", json={"manifest": frozen}, timeout=3)
+            assert stale.status_code == HTTPStatus.FORBIDDEN
+        fresh = client.post(url + "/plans", json={"manifest": value}, timeout=3)
         assert fresh.status_code == HTTPStatus.OK
         assert (
             fresh.json()["manifest"]["benchmark_options"][key]["evidence_image_tag"]
@@ -1032,10 +1051,11 @@ def test_dashboard_rerun_checks_frozen_options_before_dispatch(
         )
         client.headers["X-SR-Bench-Actor-ID"] = "bob"
         assert (
-            client.post(url, json=review, timeout=3).status_code == HTTPStatus.NOT_FOUND
+            client.post(url + "/plans", json=review, timeout=3).status_code
+            == HTTPStatus.NOT_FOUND
         )
-    assert len(provider.requests) == 1
-    assert len(service.store.list()) == 1
+    assert len(provider.requests) == 2
+    assert len(service.store.list()) == 2
 
 
 @pytest.mark.parametrize("field", ["evidence_ref", "evidence_image_tag"])

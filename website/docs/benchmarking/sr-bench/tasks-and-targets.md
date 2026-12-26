@@ -528,7 +528,9 @@ The manifest's effective generation settings and request timeout must match that
 frozen source. A Dashboard re-run reuses the dataset seed and saved sampling
 settings; the run's output ceiling does not replace a smaller request token cap.
 When reusing the same questions, the worker also checks the benchmark options
-against the saved run. If the operator changed a threshold, evidence ref or
+against the saved run. Omitted cache options use the same defaults at review
+and submission; operators need only specify values that differ from those defaults.
+If the operator changed a threshold, evidence ref or
 image tag, review stops before dispatch. Start a new evaluation to use the
 changed settings.
 Preflight rejects extra generation fields, stateless targets,

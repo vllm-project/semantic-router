@@ -167,7 +167,11 @@ def preflight(
     options = manifest.setdefault("benchmark_options", {})
     if not isinstance(options, dict):
         raise ValueError("benchmark_options must be an object")
-    config = options.setdefault(BENCHMARK_ID, {})
+    options[BENCHMARK_ID] = normalize_options(options.get(BENCHMARK_ID, {}))
+
+
+def normalize_options(config: object) -> dict[str, Any]:
+    """Validate cache options and return their effective values without changing the input."""
     if not isinstance(config, dict) or set(config) - {
         "probe_version",
         "thresholds",
@@ -184,7 +188,7 @@ def preflight(
             or config[key].strip() != config[key]
         ):
             raise ValueError(f"Cache probe {key} must be a nonempty bounded identifier")
-    if config.setdefault("probe_version", PROBE_VERSION) != PROBE_VERSION:
+    if config.get("probe_version", PROBE_VERSION) != PROBE_VERSION:
         raise ValueError("Cache probe version differs from the installed adapter")
     thresholds = config.get("thresholds", {})
     if not isinstance(thresholds, dict) or set(thresholds) - DEFAULT_THRESHOLDS.keys():
@@ -197,13 +201,12 @@ def preflight(
         elif (
             isinstance(value, bool)
             or not isinstance(value, (int, float))
-            or not math.isfinite(value)
             or not 0 <= value <= 1
         ):
             raise ValueError(
                 "Cache probe numeric thresholds must be between zero and one"
             )
-    config["thresholds"] = thresholds
+    return {**config, "probe_version": PROBE_VERSION, "thresholds": thresholds}
 
 
 def execute(case: dict[str, Any], context: AdapterContext) -> dict[str, Any]:
