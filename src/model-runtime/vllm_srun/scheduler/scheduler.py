@@ -190,7 +190,7 @@ class Scheduler:
         self.on_failure = on_failure or (lambda error: None)
         self._queue: deque[_Pending] = deque()
         # Admitted jobs not yet answered, queued or planned, and their tokens.
-        self._futures: set[Future[Results[Any]]] = set()
+        self._futures: dict[Future[Results[Any]], _Pending] = {}
         self._pending_jobs = 0
         self._pending_tokens = 0
         self._lock = threading.Condition()
@@ -237,9 +237,13 @@ class Scheduler:
         return self._forward
 
     def depth(self) -> int:
-        """Queued jobs plus planned batches still waiting for the device."""
+        """Admitted jobs still waiting for their first forward."""
         with self._lock:
-            return len(self._queue) + len(self._ready)
+            # Planning can split one job or pack several into the same batch.
+            return sum(
+                not entry.started and not future.done()
+                for future, entry in self._futures.items()
+            )
 
     # -- submission ----------------------------------------------------------
 
@@ -373,7 +377,7 @@ class Scheduler:
     def _admit(self, pending: list[_Pending]) -> None:
         """Count jobs as pending until they are answered (the caller holds the lock)."""
         for entry in pending:
-            self._futures.add(entry.future)
+            self._futures[entry.future] = entry
             self._pending_jobs += 1
             self._pending_tokens += entry.tokens
             entry.future.add_done_callback(partial(self._settle, entry))
@@ -381,7 +385,7 @@ class Scheduler:
     def _settle(self, entry: _Pending, future: Future[Results[Any]]) -> None:
         """Release an answered job's admission; a cancelled one also leaves the queue."""
         with self._lock:
-            self._futures.discard(future)
+            self._futures.pop(future, None)
             self._pending_jobs -= 1
             self._pending_tokens -= entry.tokens
             if future.cancelled():
