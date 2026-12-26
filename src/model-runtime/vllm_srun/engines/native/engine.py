@@ -299,12 +299,9 @@ class NativeEngineModel(EngineModel):
             else packed_unavailable(backbone, self.kernels)
         )
         if self.gated:
-            # Fused layers bypass the wrapped Linears and graphs replay with every adapter off.
             self.fast["gated_adapters"] = self.gated
-            if self.device.type == "cuda":
-                self.fast["fast_path_skipped"] = "gated adapters run eager"
-        elif self.branch_adapters:
-            # So do branched forwards: they run the dynamic layout with their routes.
+        if self.branch_adapters:
+            # Branched forwards run the dynamic layout with their routes.
             self.fast["branch_adapters"] = self.branch_adapters
             if self.device.type == "cuda":
                 self.fast["fast_path_skipped"] = "branch adapters run eager"
@@ -344,7 +341,10 @@ class NativeEngineModel(EngineModel):
         forwards replay their own graphs (``branch_graphs``).
         """
         options, backbone = self.options, self.backbone
-        if options.fused_kernels:
+        if options.fused_kernels and self.gated:
+            # Fused layers bypass the wrapped Linears.
+            self.fast["fused_skipped"] = "gated adapters run eager"
+        elif options.fused_kernels:
             reason = fast.fused_unavailable(backbone, self.kernels)
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
@@ -381,7 +381,9 @@ class NativeEngineModel(EngineModel):
             )
         elif options.graphs:
             assert self.masks is not None
-            self.graphs = fast.Graphs(backbone, self.masks)
+            self.graphs = fast.Graphs(
+                backbone, self.masks, gate=self.gate if self.gated else None
+            )
 
     def _install_split(self) -> None:
         """A split backbone's fused layers and, when causal, its graphs, each stage's on its own device (``fast.StageGraphs``)."""
