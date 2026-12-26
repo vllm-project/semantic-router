@@ -22,6 +22,9 @@ HTTP_ERRORS = tuple(
 )
 API_ERROR = re.compile(
     r"\b(?:unexpected status|http(?: status)? [45]\d\d|api error|reconnecting|"
+    r"exceeded retry limit, last status: [45]\d\d|error while reading the server response|"
+    r"selected model is at capacity|policy-restricted capacity is unavailable|"
+    r"flex capacity unavailable|"
     r"failed to (?:parse|decode) response|incomplete response returned|"
     r"stream (?:disconnected|error)|error sending request|rate limit|quota exceeded|"
     r"invalid_request_error|server_error|unsupported_capability|lossy_translation)\b",

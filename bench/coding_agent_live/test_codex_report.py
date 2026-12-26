@@ -125,12 +125,22 @@ def test_uncertain_session_never_queries_replay(tmp_path, ids, roots):
     "message",
     [
         "429 Too Many Requests",
+        "exceeded retry limit, last status: 429 Too Many Requests",
+        "exceeded retry limit, last status: 502 Bad Gateway, request id: req-1",
+        "Selected model is at capacity. Please try a different model.",
+        "Policy-restricted capacity is unavailable. Please try again later.",
+        "Flex capacity unavailable.",
+        "Error while reading the server response: connection reset",
         "failed to parse response",
         "Incomplete response returned, reason: max_output_tokens",
     ],
 )
-def test_plain_api_errors(message):
-    assert codex_report.is_api_error(message)
+def test_failed_turn_reports_api_error(tmp_path, message):
+    event = {"type": "turn.failed", "error": {"message": message}}
+    row = codex_report.trial_row(trial(tmp_path, "a", [event], 0), None)
+    assert row["api_errors"] == [message]
+    assert row["ended_on_api_error"]
+    assert codex_report.summarize_job([row])["with_api_errors"] == 1
 
 
 def test_empty_replay_and_terminal_failure_are_distinct_from_unsolved(tmp_path):
