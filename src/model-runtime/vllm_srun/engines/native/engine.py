@@ -6,7 +6,7 @@ import itertools
 import threading
 import time
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, ClassVar, TypeVar, cast
@@ -168,6 +168,9 @@ class NativeEngineModel(EngineModel):
         self.accelerator = accelerator
         self.device_info = device_info
         self.device = accelerator.torch_device(device_info)
+        self.tower_device = self.device
+        if options.split is not None:
+            self.tower_device = options.split.devices[options.split.towers]
         self.spec = spec
         self.options = options
         # Gated adapters wrap the placed backbone's Linears before any view or layout copies them.
@@ -700,7 +703,7 @@ class NativeEngineModel(EngineModel):
         if images.features is not None:
             image_features = images.features.to(self.device)
         elif images.pixel_values is not None:
-            image_features = tower(images.pixel_values.to(self.device), images.grids)
+            image_features = self._tower(tower, images.pixel_values, images.grids)
         else:
             raise ValueError("image inputs need pixel values or features")
         video_inputs = (
@@ -1444,12 +1447,27 @@ class NativeEngineModel(EngineModel):
             raise ValueError(f"the {self.spec.name} model has no {name} tower")
         with torch.inference_mode(), self.autocast():
             if packed and self.packed_reason is None:
-                features: torch.Tensor = tower(
-                    pixel_values.to(self.device), grids, packed=True
-                )
-            else:
-                features = tower(pixel_values.to(self.device), grids)
-        return features
+                return self._tower(tower, pixel_values, grids, packed=True)
+            return self._tower(tower, pixel_values, grids)
+
+    def _tower(
+        self,
+        tower: nn.Module,
+        pixel_values: torch.Tensor,
+        grids: list[tuple[int, int, int]],
+        **options: Any,
+    ) -> torch.Tensor:
+        """The tower's features on the text model's device; the tower runs on its own (``EngineOptions.split``).
+
+        Triton kernels launch on the current device, so a tower on another GPU
+        runs with that GPU current.
+        """
+        apart = self.tower_device != self.device and self.tower_device.type == "cuda"
+        with torch.cuda.device(self.tower_device) if apart else nullcontext():
+            features: torch.Tensor = tower(
+                pixel_values.to(self.tower_device), grids, **options
+            )
+        return features.to(self.device)
 
     def encode(self, batch: EncoderBatch) -> EncoderOutput:
         """Hidden states at the batch's exits, through its branch if it names one.
@@ -1878,16 +1896,24 @@ class NativeEngine(Engine):
     ) -> NativeEngineModel:
         target = accelerator.torch_device(device)
         split = options.split
+        towers = target
         if split is not None:
-            split_backbone(stacks, spec, split, target)
-        for module in (
-            stacks.backbone,
-            *stacks.branches.values(),
-            *stacks.towers.values(),
-        ):
+            towers = split.devices[split.towers]
+            if stacks.towers and towers != target:
+                if any(split.devices[i] != target for i in split.layers):
+                    raise ValueError(
+                        "a separate tower needs all decoder layers on the model device"
+                    )
+                split = None
+            else:
+                split_backbone(stacks, spec, split, target)
+        for module in (stacks.backbone, *stacks.branches.values()):
             if split is None or module is not stacks.backbone:
                 module.to(target)
             module.eval()
+            quantized.prepare(module)
+        for module in stacks.towers.values():
+            module.to(towers).eval()
             quantized.prepare(module)
         kind = (
             spec.dtype.reduced_cpu if target.type == "cpu" else spec.dtype.reduced_gpu
