@@ -372,6 +372,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	var resBody []byte
 	var statusCode int
 	var callErr error
+	candidate.trackInflight(ctx)
 	attemptStart := time.Now()
 
 	if r.fallbackCaller != nil {
@@ -535,11 +536,6 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		responseBody = translated.Body
 	}
 
-	if ctx.InflightToken != 0 {
-		inflight.End(ctx.InflightModel, ctx.InflightToken)
-		ctx.InflightToken = 0
-	}
-
 	ctx.RequestModel = candidateModel
 	ctx.VSRSelectedModel = candidateModel
 	ctx.ResponsePath = headers.ResponsePathFallback
@@ -669,6 +665,8 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	metrics.RecordModelRouting(primaryModel, candidateModel)
 	r.updateRouterReplayStatus(ctx, statusCode, isStreaming)
 	r.recordServedFallback(ctx, candidate)
+	ctx.replayUpstream = dispatchUpstream(dispatch)
+	r.recordReplayUpstream(ctx, &candidateResponse)
 
 	// Write the finalized public response to cache only after response policy and wire validation succeed.
 	// Blocked responses (jailbreak/hallucination) or rejected frames are never cached.
@@ -730,6 +728,16 @@ type fallbackCandidate struct {
 	projectedRequest *llmprotocol.Request
 	body             []byte
 	engine           *protocolcodec.Engine
+}
+
+// trackInflight moves the load as soon as the candidate is ready to send.
+// Response accounting still waits for the candidate's answer.
+func (c *fallbackCandidate) trackInflight(ctx *RequestContext) {
+	if ctx.InflightToken == 0 || ctx.InflightModel == c.model {
+		return
+	}
+	ctx.InflightToken = inflight.Move(ctx.InflightModel, c.model, ctx.InflightToken)
+	ctx.InflightModel = c.model
 }
 
 // prepareFallbackCandidate resolves a candidate's provider dispatch and
@@ -846,6 +854,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		ctx.observeProjection(record)
 	}
 
+	r.noteSentPrompt(ctx, dispatch, requestBody)
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
 		engine: engine, projectedRequest: projected,
@@ -1056,8 +1065,10 @@ func (r *OpenAIRouter) dispatchProviderHTTP(
 		return nil, 0, err
 	}
 	client, err := connector.New(base, authorize, connector.Options{
-		AttemptTimeout:   timeout,
-		MaxRequestBytes:  16 << 20,
+		AttemptTimeout: timeout,
+		// As much as the Router takes from a client: a conversation with many
+		// pictures, which its first model was sent, has to reach a fallback.
+		MaxRequestBytes:  int64(llmprotocol.DefaultPolicy().Limits.BodyBytes),
 		MaxResponseBytes: 32 << 20,
 		MaxErrorBytes:    8 << 10,
 		TLSConfig:        tlsConfig,

@@ -53,11 +53,10 @@ test('model hub source avoids iterable spreads unsupported by the website build 
   }
 })
 
-test('model hub lives in the website More menu instead of consuming a primary nav slot', () => {
+test('model hub does not take a navbar slot', () => {
   const config = readFileSync(resolve(repositoryRoot, 'website/docusaurus.config.ts'), 'utf8')
-  const moreMenu = config.slice(config.indexOf('label: \'More\''), config.indexOf('label: \'Dashboard\''))
 
-  assert.match(moreMenu, /label: 'Model Hub'[\s\S]*?to: '\/models'/)
+  assert.doesNotMatch(config, /label: 'Model Hub'/)
   assert.doesNotMatch(config, /label: 'Models'[\s\S]*?className: 'nav-primary'/)
 })
 

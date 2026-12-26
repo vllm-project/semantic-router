@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,8 @@ import pytest
 import torch
 from PIL import Image
 from vllm_srun.config import ModelConfig, ServeConfig
+from vllm_srun.errors import PackageError
+from vllm_srun.families.mobius import family
 from vllm_srun.families.mobius.images import lanczos_available
 from vllm_srun.families.mobius.prompt import BOS, IMAGE, IMAGE_END, IMAGE_START
 from vllm_srun.plugins.base import SurfaceRequest
@@ -254,3 +257,39 @@ def test_front_images_and_videos_read_as_the_router_places_them(
 def test_the_card_lists_images(runtime: Runtime) -> None:
     info = runtime.lookup(None).model.info
     assert "image" in info.modalities and info.image_placements == ("state",)
+
+
+@pytest.mark.parametrize("missing", [0, 1])
+def test_without_lanczos_the_model_loads_its_text_and_still_counts_its_weights(
+    runtime: Runtime,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    missing: int,
+) -> None:
+    package = runtime.lookup(None).config.model
+    pinned = runtime.lookup(None).model.info.parameters + missing
+    verify = family.MobiusFamily.verify
+    monkeypatch.setattr(
+        family.MobiusFamily,
+        "verify",
+        lambda *args, **kwargs: replace(
+            verify(*args, **kwargs), loaded_parameters=pinned
+        ),
+    )
+    monkeypatch.setattr(family, "lanczos_available", lambda: False)
+    text = Runtime(ServeConfig(models=(ModelConfig(model=package, device="cpu"),)))
+    if missing:
+        with pytest.raises(PackageError, match="without its vision tower"):
+            text.start(background=False)
+        return
+    text.start(background=False)
+    try:
+        body = {"state": "The cat sat.", "questions": QUESTIONS}
+        status, answered = call(text, body)
+        assert status == 200
+        assert answered["answers"] == call(runtime, body)[1]["answers"]
+        assert call(text, dict(body, assets=assets(1)))[0] == 400
+        assert text.lookup(None).model.info.modalities == ("text",)
+        assert "reads no images" in caplog.text
+    finally:
+        text.stop()
