@@ -22,9 +22,8 @@
   {
     "algorithm": "systemone",
     "tier": "supported",
-    "status": "partial",
-    "profile": "model-runtime",
-    "testcase": "decision-runtime-routing",
-    "prerequisite": "System One selector failure and fallback diagnostics"
+    "status": "covered",
+    "profile": "selector-algorithms",
+    "testcase": "selector-systemone"
   }
 ]

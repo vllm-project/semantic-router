@@ -43,7 +43,29 @@ configOverride:
             provider: vllm
             endpoint: provider-mocker.default.svc.cluster.local:8000
             weight: 1
+      - name: so-general
+        backend_refs:
+          - name: provider-mocker
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+      - name: so-math
+        backend_refs:
+          - name: provider-mocker
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
   global:
+    model_catalog:
+      deployments:
+        selector-runtime:
+          provider: systemone
+          endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1/systemone
+          model: e2e/fake-systemone
+          schema: vllm-sr/4.0
+          timeout_ms: 10000
+          capabilities:
+            question_types: [choice]
     router:
       strategy: priority
       headers:
@@ -92,6 +114,25 @@ configOverride:
             - model: random-tiny
             - model: random-medium
             - model: random-large
+        # Match without calling System One so a 503 only affects selection.
+        - name: selector_systemone
+          priority: 80
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: selector_systemone_marker
+          modelRefs:
+            - model: so-general
+            - model: so-math
+          algorithm:
+            type: systemone
+            systemone:
+              deployment: selector-runtime
+              instructions: Which model should answer this request?
+              candidates:
+                so-general: General assistant for everyday requests
+                so-math: Specialist for quantitative reasoning
         - name: default_decision
           description: Catch-all route outside selector contract requests
           priority: 1
@@ -107,6 +148,11 @@ configOverride:
             operator: OR
             keywords:
               - selector-static-contract
+            case_sensitive: true
+          - name: selector_systemone_marker
+            operator: OR
+            keywords:
+              - selector-systemone-contract
             case_sensitive: true
           - name: selector_random_marker
             operator: OR
