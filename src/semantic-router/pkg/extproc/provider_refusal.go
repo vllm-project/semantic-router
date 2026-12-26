@@ -12,7 +12,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // A provider can refuse to answer: Anthropic ends such a reply with
@@ -246,30 +245,16 @@ func (r *OpenAIRouter) noteStreamedRefusal(ctx *RequestContext) {
 }
 
 // handOverAfterRefusal hands the session of the refused request's
-// instruction to the request's candidate from another vendor, as a fallback
-// that answered would (recordServedFallback): the instruction's later turns,
-// such as the continuation Claude Code sends once and its tool turns, are
-// held on that model, and the next instruction starts again from the model
-// the instruction was held on (restoreHeldModel). It reports false when the
-// request was neither held nor decided under protection's key, when it has
-// no candidate from another vendor, or when a newer decision of the session
-// owns it now.
+// instruction to the request's candidate from another vendor (handOver): the
+// continuation Claude Code sends once, and its tool turns, are held on that
+// model. It reports false when the request has no such candidate, or no
+// session to hand over.
 func (r *OpenAIRouter) handOverAfterRefusal(ctx *RequestContext, refusal *providerRefusal) bool {
-	owner := ctx.committedSessionDecision
-	if owner == nil || owner.SessionID == "" || refusal.vendor == "" {
+	if refusal.vendor == "" {
 		return false
 	}
 	other := r.otherVendorCandidate(ctx, refusal.vendor)
-	if other == nil || !sessiontelemetry.RecordSessionServedModelForDecision(owner.SessionID, owner.DecisionTurn, refusal.model, other.Model, other) {
-		return false
-	}
-	switch {
-	case ctx.toolTurnHold != nil:
-		r.noteHeldFailover(owner, ctx.toolTurnHold.candidate, other.Model, true)
-	case owner.SelectedCandidate != nil:
-		r.noteHeldFailover(owner, *owner.SelectedCandidate, other.Model, true)
-	}
-	return true
+	return other != nil && r.handOver(ctx, refusal.model, other, heldFailover{Refusal: true})
 }
 
 // heldAfterRefusal reports whether owner's session holds candidate because

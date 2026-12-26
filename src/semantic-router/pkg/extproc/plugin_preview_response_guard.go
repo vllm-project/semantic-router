@@ -42,8 +42,9 @@ func (r *OpenAIRouter) pluginPreviewContext(ctx context.Context, binding pluginr
 
 // PreviewResponseGuard reads an active binding's response_guard over one
 // answer, as the response path would: the guard's request-stage conditions on
-// the question, then its rules in order over the answer and the context.
-// Only mode=probe asks the configured models.
+// the question, then its rules in order over the answer and the context. It
+// takes the answer for one that ends a turn, and asks no other model to go on
+// from it. Only mode=probe asks the configured models.
 func (r *OpenAIRouter) PreviewResponseGuard(ctx context.Context, input pluginruntime.ResponseGuardPreviewRequest) (pluginruntime.ResponseGuardPreviewResponse, error) {
 	mode, err := pluginruntime.NormalizeMode(input.Mode)
 	if err != nil {
@@ -76,11 +77,16 @@ func (r *OpenAIRouter) PreviewResponseGuard(ctx context.Context, input pluginrun
 	}
 	request.ResponseStage = classification.ResponseInput{Request: input.Question}
 	request.RAGRetrievedContext = input.Context
+	escalates := r.readEscalateRules(request, input.Response) != ""
 	run := r.runResponseGuard(request, input.Response)
 	if blocking := run.blocking(); blocking != nil {
 		result.Action = config.ResponseGuardBlock
 	} else if result.Warnings = run.warnings(); len(result.Warnings) > 0 {
 		result.Action = config.ResponseGuardAnnotate
+	}
+	if escalates {
+		// The other rules read the answer that goes out, not this one.
+		result.Action, result.Warnings = config.ResponseGuardEscalate, nil
 	}
 	for _, rule := range run.rules {
 		outcome := pluginruntime.ResponseGuardRuleOutcome{State: ruleOutcomeName(rule.state), Action: rule.action, MatchedRules: rule.matchedRules}

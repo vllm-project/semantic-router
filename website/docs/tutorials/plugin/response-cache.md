@@ -127,8 +127,9 @@ On a decision that also has a [`response_guard`](./response-guard.md), the
 cache keeps only the answers the guard released. It never stores a blocked
 answer, or one the guard flagged only in `x-vsr-warnings`, because a cache hit
 carries no guard headers; an answer with the guard's note is stored with its
-note. A hit is answered without calling the model, so the guard does not run on
-it:
+note. Nor does it store an answer an `escalate` rule found in doubt, when the
+stronger model gave none in its place. A hit is answered without calling the
+model, so the guard does not run on it:
 
 - An exact hit is the same request, so the guard's verdict on it still holds.
 - A semantic hit serves the answer the guard released for a similar earlier

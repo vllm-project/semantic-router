@@ -536,6 +536,11 @@ read the same on every replica:
   and the protection reason `planned_handoff`; one that gives it back has
   `return` and `handoff_return`. The turns between are held turns (`hold`).
 
+The other way, from a cheaper model to a stronger one, goes by the answer rather
+than the loop: a [`response_guard`](../plugin/response-guard.md#go-on-with-a-stronger-model)
+rule with `action: escalate` has the stronger model go on from a final answer it
+finds in doubt, and the rest of the instruction stays there.
+
 ### Agent-session routing
 
 For an agent harness, three options make one routing decision per user

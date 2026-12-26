@@ -174,6 +174,11 @@ sources, memory, compression), `tools`, `response_guard`, `masking`,
   has read the whole answer, then sends it, or sends the protocol's stream
   error instead (HTTP 200, no answer bytes). A guard that only records keeps
   live streaming.
+- **A stronger model for answers in doubt** is a `response_guard` rule with
+  `action: escalate` and `to`, one of the decision's `modelRefs`. It reads only
+  answers that end a turn and acts once an instruction, which needs
+  `global.router.learning.protection.hold_decision_on_tool_turns`. A guard
+  outside a decision cannot escalate.
 - **The response cache on a guarded decision** stores only what the guard
   released, and serves a semantic hit as is, without the guard; see
   [Optimization](https://vllm-sr.ai/install/agent/vllm-sr/references/optimization.md#caches-and-judge-caps).

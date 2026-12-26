@@ -24,8 +24,9 @@ const heldFailoverID = "held_failover"
 // heldFailover is the note of one instruction's failover: the user and the
 // decision that own it, the model the instruction was held on, and the model
 // the fallback handed the session to. Refusal marks a handover after the
-// provider refused the instruction's answer (handOverAfterRefusal), and Handoff
-// one its decision planned (planHandoff).
+// provider refused the instruction's answer (handOverAfterRefusal), Handoff one
+// its decision planned (planHandoff), and Escalated an instruction whose answer
+// another model went on from (escalateAnswer).
 type heldFailover struct {
 	User         string          `json:"user"`
 	DecisionTurn int             `json:"decision_turn"`
@@ -33,6 +34,7 @@ type heldFailover struct {
 	Served       string          `json:"served"`
 	Refusal      bool            `json:"refusal,omitempty"`
 	Handoff      plannedHandoff  `json:"handoff,omitempty"`
+	Escalated    bool            `json:"escalated,omitempty"`
 }
 
 func resetHeldFailoversForTesting() {
@@ -66,18 +68,12 @@ func readHeldFailover(key sessionMemoKey, ttl time.Duration, now time.Time) (hel
 // and returns the model it noted. A later failover of the same instruction
 // keeps the first held model and notes the model it handed the session to.
 func (r *OpenAIRouter) rememberHeldFailover(owner *sessiontelemetry.SessionDecisionParams, held config.ModelRef, served string) *config.ModelRef {
-	return r.noteHeldFailover(owner, held, served, false)
+	return r.noteHeldTurn(owner, heldFailover{Held: held, Served: served})
 }
 
-// noteHeldFailover notes a handover as rememberHeldFailover does, marked as
-// one after a provider's refusal when refusal is set.
-func (r *OpenAIRouter) noteHeldFailover(owner *sessiontelemetry.SessionDecisionParams, held config.ModelRef, served string, refusal bool) *config.ModelRef {
-	return r.noteHeldTurn(owner, heldFailover{Held: held, Served: served, Refusal: refusal})
-}
-
-// noteHeldTurn writes the note of the owner's instruction, which keeps the
-// model an earlier note of the same instruction says it was held on, and
-// returns that model.
+// noteHeldTurn writes the note of the owner's instruction, which keeps what an
+// earlier note of the same instruction says of the model it was held on and of
+// its escalation, and returns that model.
 func (r *OpenAIRouter) noteHeldTurn(owner *sessiontelemetry.SessionDecisionParams, note heldFailover) *config.ModelRef {
 	if owner.SessionID == "" {
 		return nil
@@ -85,7 +81,7 @@ func (r *OpenAIRouter) noteHeldTurn(owner *sessiontelemetry.SessionDecisionParam
 	key := heldFailoverKey(owner.SessionID)
 	ttl, now := r.sessionMemoTTL(), time.Now()
 	if noted, ok := readHeldFailover(key, ttl, now); ok && noted.User == owner.UserID && noted.DecisionTurn == owner.DecisionTurn {
-		note.Held = noted.Held
+		note.Held, note.Escalated = noted.Held, note.Escalated || noted.Escalated
 	}
 	note.User, note.DecisionTurn = owner.UserID, owner.DecisionTurn
 	value, err := json.Marshal(note)
@@ -94,6 +90,31 @@ func (r *OpenAIRouter) noteHeldTurn(owner *sessiontelemetry.SessionDecisionParam
 	}
 	routerHeldFailovers.put(key, string(value), note.Held.Model, ttl, now)
 	return &note.Held
+}
+
+// handOver gives the session of the request's instruction to the model to,
+// which goes on in place of from, as a fallback that answered would
+// (recordServedFallback): the instruction's later turns are held on to, and the
+// next instruction starts again from the model this one was held on
+// (restoreHeldModel). note marks why. It reports false when the request was
+// neither held nor decided under protection's key, or when a newer decision of
+// the session owns it now.
+func (r *OpenAIRouter) handOver(ctx *RequestContext, from string, to *config.ModelRef, note heldFailover) bool {
+	owner := ctx.committedSessionDecision
+	if owner == nil || owner.SessionID == "" ||
+		!sessiontelemetry.RecordSessionServedModelForDecision(owner.SessionID, owner.DecisionTurn, from, to.Model, to) {
+		return false
+	}
+	note.Served = to.Model
+	switch {
+	case ctx.toolTurnHold != nil:
+		note.Held = ctx.toolTurnHold.candidate
+		r.noteHeldTurn(owner, note)
+	case owner.SelectedCandidate != nil:
+		note.Held = *owner.SelectedCandidate
+		r.noteHeldTurn(owner, note)
+	}
+	return true
 }
 
 // restoreHeldModel gives the session the model its last instruction was held

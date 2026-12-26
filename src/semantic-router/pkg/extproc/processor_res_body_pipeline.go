@@ -68,6 +68,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 		)
 	}
 	r.settleNonStreamingUsage(ctx, semanticResponse, completionLatency)
+	if goneOn, body := r.escalateAnswer(ctx, semanticResponse, diagnosticsBeforeBody); goneOn != nil {
+		semanticResponse, clientBody, rewriteClientBody = goneOn, body, true
+	}
 
 	r.updateKVAddressRegistry(ctx)
 	cacheable := r.cacheableClientResponse(clientBody, rewriteClientBody, *semanticResponse, ctx)
@@ -259,6 +262,11 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 	response := buildResponseBodyContinueResponse(nil, nil)
 	changed, noteCodes := ctx.ResponseGuard.prependNotes(semanticResponse)
 	addResponseStageTrace(ctx, response)
+	if escalation := ctx.answerEscalation; escalation != nil && escalation.answered {
+		// The headers phase named the model that gave the first answer.
+		setResponseBodyHeaderOverwrite(response, headers.VSRSelectedModel, ctx.VSRSelectedModel)
+		setResponseBodyHeaderOverwrite(response, headers.VSRSelectedReasoningEffort, ctx.dispatchReasoningEffort)
+	}
 	if !changed {
 		return response, originalBody
 	}

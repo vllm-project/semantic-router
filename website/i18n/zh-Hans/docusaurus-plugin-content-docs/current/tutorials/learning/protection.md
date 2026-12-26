@@ -218,6 +218,8 @@ global:
 - **选择便宜得多的模型。** 更换的代价是把提示写入新模型的缓存一次。只比原模型便宜一点的模型很少能赚回这笔开销；便宜许多倍的模型几个轮次就能赚回。
 - **可追踪。** 交出循环的那一轮，阶梯移动为 `handoff`，防护原因为 `planned_handoff`；退回的那一轮分别为 `return` 和 `handoff_return`。两者之间的轮次是被保持的轮次（`hold`）。
 
+反方向，即从更便宜的模型到更强的模型，依据的是回答而不是循环：[`response_guard`](../plugin/response-guard.md#go-on-with-a-stronger-model) 中 `action: escalate` 的规则让更强的模型从一个存疑的最终回答继续，该指令的剩余部分也留在那里。
+
 ### 智能体会话路由 {#agent-session-routing}
 
 对于智能体 harness，以下三个选项让每条用户指令只做一次路由决策：

@@ -81,7 +81,7 @@ func (r *OpenAIRouter) handleSemanticStreamingResponseBody(
 		return r.handleHeldStreamBody(responseBody, endOfStream, ctx)
 	}
 	r.initializeSemanticResponseStream(ctx)
-	startContentHold(ctx)
+	r.startContentHold(ctx)
 	buffers := semanticStreamBuffers{}
 	responseBody, endOfStream = r.bridgeBufferedBody(&buffers, responseBody, endOfStream, ctx)
 	buffers.push(responseBody, ctx)
@@ -96,10 +96,9 @@ func (r *OpenAIRouter) handleSemanticStreamingResponseBody(
 	recordStreamingTTFT(ctx)
 	if endOfStream {
 		buffers.finalize(ctx)
-		if replayed := r.replayFilteredEmptyStream(ctx, buffers.streamErr); replayed != nil {
-			return heldStreamPart(replayed)
+		if !r.replayFilteredEmptyStream(ctx, buffers.streamErr) {
+			r.finalizeSemanticStreamingResponse(ctx, buffers.streamErr)
 		}
-		r.finalizeSemanticStreamingResponse(ctx, buffers.streamErr)
 	}
 	return ctx.contentHold.pass(ctx, buffers.processingResponse(ctx), responseBody, endOfStream)
 }
@@ -648,6 +647,18 @@ func (state *semanticResponseStreamState) item(index int) *semanticStreamItem {
 	return item
 }
 
+// mayEndTurn reports whether the answer so far can be the one that ends its
+// turn (llmprotocol.FinalAnswer): it has called no tool, refused nothing and
+// made no image.
+func (state *semanticResponseStreamState) mayEndTurn() bool {
+	for _, item := range state.items {
+		if item.toolCall != nil || item.refusal != "" || item.image != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // delivered reports whether the stream reached its terminal event without a
 // failure, which makes it a whole answer for its client.
 func (state *semanticResponseStreamState) delivered() bool {
@@ -776,6 +787,11 @@ func (r *OpenAIRouter) finalizeSemanticStreamingResponseWith(
 	if semanticResponse := r.completeSemanticStreamWith(ctx, streamErr, replace); semanticResponse != nil {
 		if !ctx.StreamingAborted {
 			r.finishNativeFallbackResponse(ctx, "")
+			if ctx.guardHoldsStream() {
+				if goneOn, frames := r.escalateAnswer(ctx, semanticResponse, len(ctx.ProtocolDiagnostics)); goneOn != nil {
+					semanticResponse, ctx.contentHold.answer = goneOn, frames
+				}
+			}
 		}
 		r.commitStreamedAnswer(ctx, semanticResponse)
 	}
@@ -921,18 +937,20 @@ func addStreamFailureReason(fields map[string]interface{}, key string, err error
 	fields[key] = err.Error()
 }
 
-// commitStreamedAnswer keeps an answer the client received as it streamed:
-// the selected decision's response_guard, which neither blocks nor writes
-// notes, reads it and records what it found, and the answer reaches the
-// cache, memory, the Responses object and Router Replay. An answer the guard
-// could not read for want of the request's delegated credential reaches
-// Router Replay only.
+// commitStreamedAnswer keeps an answer the client received as it streamed, or
+// gets once the guard's escalate rules have read it: the selected decision's
+// response_guard, which neither blocks nor writes notes, reads it and records
+// what it found, and the answer reaches the cache, memory, the Responses
+// object and Router Replay. An answer the guard could not read for want of the
+// request's delegated credential reaches Router Replay only.
 func (r *OpenAIRouter) commitStreamedAnswer(ctx *RequestContext, semanticResponse *llmprotocol.Response) {
 	recordPrimaryOutputDigest(ctx, semanticResponse)
 	observeApprovalReviewVerdict(ctx, semanticResponse)
 	observeSessionTitle(ctx, semanticResponse)
 	ctx.ResponseGuard = r.runResponseGuard(ctx, semanticAssistantContent(semanticResponse))
-	if ctx.ResponseGuard != nil {
+	if ctx.guardHoldsStream() {
+		metrics.RecordResponseGuardBuffered(requestDecisionStateKey(ctx), ctx.ResponseGuard.outcome())
+	} else if ctx.ResponseGuard != nil {
 		ctx.ResponseGuard.live = true
 	}
 	r.recordRouterReplayResponseGuard(ctx)

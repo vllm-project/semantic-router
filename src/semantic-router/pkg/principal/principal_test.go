@@ -37,6 +37,23 @@ func TestDelegatedFollowsTheCallsPrincipal(t *testing.T) {
 	}
 }
 
+func TestACallApartLeavesItsRefusalOutOfTheRequest(t *testing.T) {
+	missing := ForRequestWithHeaders(context.Background(), "", map[string]string{"x-user-id": "alice"})
+	apart := Apart(missing)
+	if _, err := Delegated(apart); !errors.Is(err, ErrCredentialMissing) {
+		t.Fatalf("the call is refused as the request's own would be: got %v", err)
+	}
+	if !Refused(apart) || Refused(missing) {
+		t.Fatal("the refusal is the call's, not the request's")
+	}
+	if value, _ := RequestHeader(apart, "x-user-id"); value != "alice" {
+		t.Fatalf("the call keeps the request's headers: got %q", value)
+	}
+	if ForUser(Apart(context.Background())) {
+		t.Fatal("a call without a principal still acts as the Router")
+	}
+}
+
 func TestRequestHeaderFollowsTheCallsPrincipal(t *testing.T) {
 	background := context.Background()
 	user := ForRequestWithHeaders(background, "", map[string]string{"x-user-id": "alice"})
