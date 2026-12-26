@@ -111,7 +111,7 @@ def _external_preflight(case, manifest, cache):
     preflight_case(case, manifest, cache)
 
 
-def _initialize():
+def _initialize() -> None:
     with _lock:
         if _loaded.is_set():
             return
@@ -143,6 +143,7 @@ def _initialize():
         from . import (  # noqa: PLC0415 - registry cycle
             agent_task,
             draco,
+            legacy_mmlu,
             router_flow_gpqa,
         )
 
@@ -150,6 +151,7 @@ def _initialize():
             router_flow_gpqa.ADAPTER,
             draco.adapter(),
             agent_task.adapter(),
+            legacy_mmlu.ADAPTER,
         ):
             _validate(diagnostic)
             found[diagnostic.id] = diagnostic

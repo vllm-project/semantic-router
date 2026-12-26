@@ -107,7 +107,7 @@ def benchmark(ctx, url, store, no_autostart):
 
 
 @benchmark.command("catalog")
-def catalog_command():
+def catalog_command() -> None:
     """Show benchmark adapters, diagnostics, and evaluation profiles."""
     output(catalog())
 
