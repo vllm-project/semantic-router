@@ -96,10 +96,21 @@ router 在模型读取之前用两种方式读长请求（参见[长输入](../.
 
 ## 重排 {#rerank}
 
+启动 worker，并为重排模型指定请求中使用的名称：
+
+```bash
+vllm-srun serve vllm-sr/Vela-1.0-Encoder-307M-Reranker \
+  --device cpu --served-model-name vela-reranker
+```
+
+向 worker 的 `http://127.0.0.1:8100` 发送以下请求。
+
 ```json title="POST /v1/rerank"
 {"model": "vela-reranker", "query": "How do I reset my password?",
  "documents": ["Open Settings, then Security.", "Our offices are closed on Sunday."], "top_n": 1}
 ```
+
+查询与文档组合超过 `options.max_tokens`（默认为模型的 `max_input_tokens`，参见[长输入](#long-inputs)）时不打分，请求照常成功：该组合以 `{"index": <i>, "error": "max_length_exceeded"}` 列在排序结果之后，因此 `results` 可能多于 `top_n` 条。`options.overflow` 只接受默认值 `reject`。
 
 ## 打包 {#bundle}
 

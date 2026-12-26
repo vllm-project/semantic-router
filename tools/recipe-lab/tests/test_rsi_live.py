@@ -38,19 +38,40 @@ def _write_replay(path, n=1500, explore=0.4, seed=0):
                 seen.append(int(rng.choice([j for j in range(3) if j != served])))
             for j in seen:
                 ok = bool(uni.correct[i, j] >= 0.5)
-                outs.append(
-                    {
-                        "target": "model",
-                        "target_ref": MODELS[j],
-                        "verdict": "good_fit" if ok else "underpowered",
-                        "metadata": {"estimated_cost": PRICE[MODELS[j]]},
-                    }
-                )
+                if j == served:
+                    outs.append(
+                        {
+                            "target": "model",
+                            "target_ref": MODELS[j],
+                            "verdict": "good_fit" if ok else "underpowered",
+                        }
+                    )
+                else:
+                    outs.append(
+                        {
+                            "source": "shadow_dispatch",
+                            "target": "model",
+                            "target_ref": MODELS[j],
+                            "verdict": "completed",
+                            "metadata": {
+                                "estimated_cost": f"{PRICE[MODELS[j]]:g}",
+                                "cost_currency": "USD",
+                            },
+                        }
+                    )
+                    outs.append(
+                        {
+                            "target": "model",
+                            "target_ref": MODELS[j],
+                            "verdict": "good_fit" if ok else "underpowered",
+                        }
+                    )
             rec = {
                 "id": f"r{i}",
                 "decision": "default",
                 "selected_model": MODELS[served],
                 "actual_cost": PRICE[MODELS[served]],
+                "currency": "USD",
                 "signals": {"domain": [dom]},
                 "outcomes": outs,
             }
@@ -259,6 +280,7 @@ def test_archive_keeps_records_the_router_store_rolled_out(tmp_path):
         {
             "id": "a",
             "selected_model": "m",
+            "currency": "USD",
             "signals": {"domain": ["x"]},
             "junk": "y" * 100,
         }
@@ -270,6 +292,7 @@ def test_archive_keeps_records_the_router_store_rolled_out(tmp_path):
     again = ReplayArchive(lambda: [], tmp_path / "arc.jsonl")  # survives restart
     assert [r["id"] for r in again.records()] == ["a", "b"]
     assert "junk" not in again.records()[0]
+    assert again.records()[0]["currency"] == "USD"
 
 
 def test_policy_roundtrip_and_clip(tmp_path):

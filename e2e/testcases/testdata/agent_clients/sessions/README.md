@@ -22,6 +22,7 @@ fails when the two copies differ.
 | `antigravity-1.6.1-session.json` | `agy -p` and `agy -p --continue` in gateway mode (`gateway.wireProtocol: openai`); the subagent through `invoke_subagent`; first, the title call of an interactive `agy -i` run, which only the TUI makes |
 | `deepseek-harness-0.3.0-rc.4-session.json` | `dsh --profile headless --json` and `--session-id`, a `llm-pi-ai` provider with `compat.promptCacheKeyMode: enabled`, as `vllm-sr connect deepseek-harness` writes it |
 | `pi-1.10.0-session.json` | `pi --mode rpc` (prompts, a steer, a `!` command, a compaction), the provider `vllm-sr connect pi` writes |
+| `copilot-cli-1.0.129-session.json` | `copilot -p` and `copilot --resume -p` on its bring-your-own-key provider (`COPILOT_PROVIDER_TYPE=openai`, `COPILOT_PROVIDER_WIRE_API=completions`); subagents through its `task` tool, one waited on and one in the background, whose notification Copilot CLI follows with a `read_agent` call of its own; `/compact`, then two compactions in the middle of an instruction, forced by tool output larger than `COPILOT_PROVIDER_MAX_PROMPT_TOKENS` leaves room for |
 
 Each harness ran from an empty home with outbound connections closed, a
 placeholder key and no login, against a loopback recorder that answered with

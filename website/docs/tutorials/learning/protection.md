@@ -124,7 +124,11 @@ conversation's next turn, from the step the conversation holds. Any other new
 start is a new conversation. Antigravity names its conversation, which a
 compaction keeps: its first request after a compaction starts from the
 `<CONTEXT_SUMMARY>` of the earlier turns alone and keeps the step, and a new
-request beside the summary is the conversation's next turn.
+request beside the summary is the conversation's next turn. Copilot CLI starts
+a compacted conversation from a summary that lists the user's earlier
+messages, then its `<system_reminder>`: when it compacted in the middle of an
+instruction it goes on from them with the tool loop in flight, which keeps the
+step, and after `/compact` the next instruction follows them and is decided.
 The summary and title calls these
 clients make in between, and the memory flush OpenClaw runs before it compacts,
 are side calls (see
@@ -155,8 +159,8 @@ later message the main agent sends it are the subagent's instructions, decided
 as a person's are (see
 [A turn the agent's harness wrote is held too](#hold-the-decision-on-tool-turns)),
 while its tool turns hold its own decision. Claude Code, Codex CLI,
-OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi need no identity
-headers configured for this:
+OpenCode, OpenClaw, Antigravity, DeepSeek Harness, Pi and Copilot CLI need no
+identity headers configured for this:
 
 ```yaml
 protection:
@@ -188,7 +192,9 @@ protection:
   agent's. Each class keeps the model its first request got, and a side
   request never sets or moves its agent's model or replaces its cache
   receipt, even when the title request is the session's first call. Route
-  them with the `agent` signal's `request_classes`.
+  them with the `agent` signal's `request_classes`; a
+  [`move: keep`](../decision/retention#move-along-a-ladder) decision serves an
+  auxiliary request on its agent's conversation on the agent's model.
 - **OpenCode** sends its session in `x-session-id` on every request. A
   subagent runs in a child session of its own and also sends the session that
   spawned it in `x-parent-session-id`; OpenCode 2.x sends the child's id in
@@ -209,6 +215,12 @@ protection:
   [Session identification](../../api/session-identification#choose-the-identity-you-need)).
 - **Pi** sends its session in `x-session-id` with the provider `vllm-sr
   connect pi` writes, and runs no subagents.
+- **Copilot CLI** sends its session in `x-client-session-id` on every call.
+  Its subagents name no id of their own, so every call with
+  `x-interaction-type: conversation-subagent` is keyed as the one agent they
+  share, beside the main agent. Its compactions
+  (`x-interaction-type: conversation-compaction`) are held under a key of
+  their own class.
 - **Side calls of the harnesses that mark no class**: OpenCode's session title
   and summaries; OpenClaw's context checkpoint, and its memory flush, the turn
   in which it writes the session's memory files before it compacts, whose
@@ -371,8 +383,9 @@ the last user message item.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
 - **A compaction's continuation is held too.** The first request of an
-  OpenCode, OpenClaw, Pi or DeepSeek Harness conversation that a compaction
-  rewrote, when it carries the instruction in flight again or goes on with it,
+  OpenCode, OpenClaw, Pi, DeepSeek Harness or Copilot CLI conversation that a
+  compaction rewrote, when it carries the instruction in flight again or goes
+  on with it,
   and the first request of an Antigravity conversation after its summary,
   keeps the decision and step the conversation was held on, whatever its
   turn, with no routing question, so an escalated instruction keeps its
@@ -410,7 +423,12 @@ the last user message item.
     rounds, action-card and timeline status, schedule notices and the
     checkpoint a compacted conversation starts with;
   - Pi: the summary a compaction or a left branch leaves, and the echo of a
-    shell command the user ran (`` Ran `<command>` `` and its output).
+    shell command the user ran (`` Ran `<command>` `` and its output);
+  - Copilot CLI: its `<system_reminder>`, a `<system_notification>` such as
+    a background agent gone idle, which it follows with a `read_agent` call
+    of its own, so the tool loop that answers it is held as well, and the
+    summary a compacted conversation starts from (`Some of the conversation
+    history has been summarized to free up context.`).
 
   Such a turn keeps the decision and step the conversation was held on,
   whatever its turn, with no routing question, so a subagent's report is
@@ -449,6 +467,66 @@ Replay's signal fields show what that pass read: the guards' answers, and
 every keyword rule's match when a keyword guard runs. They stay empty on a
 recipe without guards. Its answer is not written to the response cache, whose
 PII check did not run. The recipe's `authz` bindings still run.
+
+### Hand the rest of a tool loop over
+
+Most of an agent's spend is in its tool loops: every turn sends the whole
+conversation again. The part that needs a strong model comes early, when the
+agent reads, settles on an approach and tries it. A decision's `handoff` lets
+its model do that part and gives the rest of the loop to a cheaper one:
+
+```yaml
+recipes:
+  - name: default
+    decisions:
+      - name: implement
+        rules: {type: systemone, name: role, label: implement}
+        modelRefs:
+          - {model: strong-model, reasoning_effort: high}
+          - {model: small-model}
+        handoff:
+          to: small-model            # one of the decision's modelRefs
+          after_tool_turns: 10       # default 10
+          return_after_failures: 3   # default 3; 0 never returns
+
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true
+```
+
+A held tool turn goes to the handoff's model once all of these hold. They are
+read from the conversation the client sends, so they need no decision call and
+read the same on every replica:
+
+| Condition | Read from |
+| --- | --- |
+| The decided model has answered `after_tool_turns` tool turns of the instruction | the tool calls since the user's last instruction |
+| Something was made | a call to an edit tool, or a shell command that writes a file |
+| Something ran after that | a shell command that starts a program, a build or a test; one that only looks (`ls`, `git diff`) or installs a package does not count |
+| Nothing is failing | the last tool result did not fail, and no test run has failed since the last one that passed |
+
+- **One change each way.** The loop stays on the handoff's model until the
+  instruction ends. When `return_after_failures` tool results or test runs in a
+  row fail there, the loop goes back to the model the instruction was decided
+  on, and stays with it. A loop never goes back and forth, because each change has
+  the next provider read the whole prompt anew.
+- **The next instruction starts from the decided model**, so a `keep`, an `up`
+  or a fresh decision moves from there, as after a failover.
+- **The turn stays put** when the handoff's model cannot serve the request, when
+  the conversation holds provider state only its model reads
+  (`previous_response_id` of a provider), or when a fallback or a refusal has
+  already moved the loop. On a ladder (`retention.move`) it also stays when the
+  loop is on the handoff's rung already, or below it.
+- **Pick a much cheaper model.** The price of the change is the prompt written
+  once to the new model's cache. A model a little cheaper than the decided one
+  rarely earns that back; one many times cheaper does within a few turns.
+- **Traced.** The turn that hands the loop over has the ladder move `handoff`
+  and the protection reason `planned_handoff`; one that gives it back has
+  `return` and `handoff_return`. The turns between are held turns (`hold`).
 
 ### Agent-session routing
 
@@ -548,8 +626,8 @@ global:
 
 Every response names the effort its model was sent with in
 `x-vsr-selected-reasoning-effort` and the step it took in `x-vsr-ladder-move`
-(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`
-or `fresh`); a buffered response names its reasoning tokens in
+(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`,
+`handoff`, `return` or `fresh`); a buffered response names its reasoning tokens in
 `x-vsr-reasoning-tokens`. Router Replay records `ladder_move`,
 `reasoning_effort`, `reasoning_effort_source` and the usage's
 `cost_accounting.reasoning_tokens`.
