@@ -480,6 +480,8 @@ which have no such field, the Router restores it from the session. The object
 goes to `gemini` and `vertex-ai` providers and to the model that made the call.
 Other models receive the call without it, and the Router reports the dropped
 field in `x-vsr-warnings` when the client sent one.
+A Responses or Messages reply with such a tool call is not stored in the response
+cache, since a hit would give another session the call without its signature.
 The Router keeps the session's record, which also says which model made a call,
 for at least a day after its last use. After that, only these two provider types
 receive an object the client sends back.

@@ -405,6 +405,38 @@ func TestToolCallExtraContentComesWithACacheHit(t *testing.T) {
 	})
 }
 
+// A Responses or Messages reply has no field for the signature, so a cached
+// one would give another session a call that Gemini refuses.
+func TestSignedToolCallIsCachedForChatOnly(t *testing.T) {
+	unsigned := func(body []byte) []byte {
+		return []byte(strings.ReplaceAll(string(body), `"extra_content":`+geminiExtraContent+`,`, ""))
+	}
+	for _, client := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1} {
+		for _, signed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s signed=%v", client, signed), func(t *testing.T) {
+				forBufferedAndStreamed(t, func(t *testing.T, streamed bool) {
+					mockCache, router, decision := statusCacheRouter()
+					ctx := withSelectedDecision(extraContentContext(t, client, "gemini"), decision)
+					ctx.RequestID, ctx.RequestQuery, ctx.UpstreamStatusCode = "req-signed", "weather", http.StatusOK
+					ctx.SemanticRequest, ctx.TargetFormat = testNeutralRequest("gemini", "weather"), llmprotocol.OpenAIChatV1
+					body := geminiToolReply(geminiSignedCallID, streamed)
+					if !signed {
+						body = unsigned(body)
+					}
+					if streamed {
+						ctx.ExpectStreamingResponse = true
+						require.NoError(t, router.ensureSemanticResponseStream(ctx))
+						router.handleSemanticStreamingResponseBody(body, true, ctx)
+					} else {
+						router.handleNonStreamingResponseBody(body, ctx, 0, false)
+					}
+					require.Equal(t, !signed || client == llmprotocol.OpenAIChatV1, mockCache.addEntryCalled)
+				})
+			})
+		}
+	}
+}
+
 // Each shadow gets the history its own provider accepts.
 func TestToolCallExtraContentFollowsTheShadowsProvider(t *testing.T) {
 	router := extraContentRouter()

@@ -58,6 +58,23 @@ func (r *OpenAIRouter) recordToolCallExtraContent(ctx *RequestContext, response 
 	}
 }
 
+// losesToolCallExtraContent reports whether the reply has a tool call with
+// extra_content that the client's API cannot carry.
+func losesToolCallExtraContent(ctx *RequestContext) bool {
+	if ctx.SemanticResponse == nil || (ctx.SourceFormat != llmprotocol.OpenAIResponsesV1 && ctx.SourceFormat != llmprotocol.AnthropicMessagesV1) {
+		return false
+	}
+	signed := func(content llmprotocol.Content) bool {
+		return content.ToolCall != nil && len(content.ToolCall.ExtraContent) != 0
+	}
+	for _, items := range append([][]llmprotocol.OutputItem{ctx.SemanticResponse.Output}, ctx.SemanticResponse.Alternatives...) {
+		if slices.ContainsFunc(items, func(item llmprotocol.OutputItem) bool { return slices.ContainsFunc(item.Content, signed) }) {
+			return true
+		}
+	}
+	return false
+}
+
 // projectToolCallExtraContent gives model the extra_content of each tool call
 // in the history if it is a Gemini model or made that call, from the client
 // or else from the session's record, and leaves it out otherwise. It runs
