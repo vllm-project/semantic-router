@@ -59,6 +59,7 @@ answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
 - NVIDIA Ada (sm_89) (`cuda:sm_89`)
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - AMD GPU (ROCm) (`rocm`)
 
 Served with `--dtype bfloat16`, it compares them with the BF16
@@ -169,4 +170,5 @@ Then set `endpoint: http://<host>:8100` and
 - [decision3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-parity.md) record
 - [decision3-batching](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-batching.md) record
 - [d3-edge-cuda-validation](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3-edge-cuda-validation.md) record
+- [cuda-h200-decision-models-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-h200-decision-models-parity.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ

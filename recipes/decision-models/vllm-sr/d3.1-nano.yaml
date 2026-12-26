@@ -1,6 +1,3 @@
-# The d3.1-nano decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
-# parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
-# build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
 provider:
   id: vllm-sr
   name: vLLM Semantic Router
@@ -13,13 +10,13 @@ meta:
   description: A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads
     a request's input once and answers every question from that reading.
   date_added: '2026-11-12'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
     cpu: unverified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/d3.1-nano
   family: decision-3
@@ -47,6 +44,8 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - h200
 variants:
   default:
     precision: bf16
@@ -56,3 +55,8 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/cuda-h200-decision-models-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h200
