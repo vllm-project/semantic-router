@@ -76,6 +76,11 @@ func staticChunkConfig(strategy *ChunkingStrategy) (int, int) {
 // lines are collapsed. Markdown headings (lines starting with #) also act
 // as paragraph boundaries.
 func chunkAuto(text string) []TextChunk {
+	// Normalize CRLF and lone CR line endings to LF so that blank-line and
+	// heading boundaries are recognized regardless of the line ending style.
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+
 	// Split on double newlines.
 	paragraphs := strings.Split(text, "\n\n")
 
