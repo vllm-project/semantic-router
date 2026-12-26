@@ -7,6 +7,8 @@ dependencies = [
     # Lower bounds are the ones in requirements.txt; upper bounds stop at the next major.
     "accelerate>=0.34.0,<2",
     # Pinned: download_data.py uses the datasets 2.x audio API (trust_remote_code and Audio).
+    # datasets 4 and later decode audio with torchcodec. Without it,
+    # tests/test_audio_records.py fails on datasets 5.0.1.
     "datasets==2.21.0",
     "librosa>=0.10.0,<1",
     "numpy>=1.26.0,<3",

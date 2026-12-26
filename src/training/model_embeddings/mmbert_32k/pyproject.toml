@@ -15,10 +15,10 @@ dependencies = [
     # datasets==4.5.0 requires pyarrow>=21. The cap is the next major after 26.
     "pyarrow>=21.0.0,<27",
     "safetensors>=0.5.2,<1",
-    # requirements.txt pins 5.3.0, so the range stays on that minor. 5.4 is a
-    # migration release. 5.7 also changes AdaptiveLayerLoss and Matryoshka2dLoss
-    # defaults, which this trainer uses.
-    "sentence-transformers>=5.3.0,<5.4",
+    # requirements.txt pins 5.6.0. The pooling validator also accepts the 5.3
+    # Pooling config, so the floor stays there. 5.7 changes AdaptiveLayerLoss
+    # and Matryoshka2dLoss defaults, which this trainer uses.
+    "sentence-transformers>=5.3.0,<5.7",
     # runtime.json pins the release image at PyTorch 2.10.0. The default wheel
     # is PyPI, so the lock can resolve a newer torch than that image.
     "torch>=2.10.0,<3",

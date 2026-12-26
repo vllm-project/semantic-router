@@ -25,6 +25,28 @@ def _fp32_pooling_inputs(_module, inputs):
     return (features, *inputs[1:])
 
 
+# sentence-transformers 5.4 replaced the pooling_mode_* flags with one
+# pooling_mode key that holds a mode name or a tuple of names.
+_MEAN_ONLY = {("mean",), ("pooling_mode_mean_tokens",)}
+
+
+def _active_pooling_modes(config):
+    """Return every pooling mode a Pooling config enables, in either shape."""
+    mode = config.get("pooling_mode")
+    if mode is None:
+        current = ()
+    elif isinstance(mode, str):
+        current = (mode,)
+    else:
+        current = tuple(mode)
+    legacy = tuple(
+        key
+        for key, value in config.items()
+        if key.startswith("pooling_mode_") and value
+    )
+    return current + legacy
+
+
 def configure_sentence_transformer_representation(model):
     """Validate and install FP32 mean pooling for an explicitly declared model."""
     contract = read_representation_contract(model[0].auto_model.config, "embedding")
@@ -37,11 +59,7 @@ def configure_sentence_transformer_representation(model):
         raise ValueError("Explicit representation requires exactly one mean pool")
     pooling = pools[0]
     modes = pooling.get_config_dict()
-    if not modes.get("pooling_mode_mean_tokens") or any(
-        value
-        for key, value in modes.items()
-        if key.startswith("pooling_mode_") and key != "pooling_mode_mean_tokens"
-    ):
+    if _active_pooling_modes(modes) not in _MEAN_ONLY:
         raise ValueError("Explicit representation supports attention-mask mean only")
     if not modes.get("include_prompt", True):
         raise ValueError(

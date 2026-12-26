@@ -32,7 +32,14 @@ class OfficialLossParityTest(unittest.TestCase):
                     {"indices": torch.tensor([int(right) for _, right in pairs])}
                 )
 
-            def forward(self, indices):
+            # sentence-transformers 5.4 and later call preprocess and read
+            # "scores". 5.3 calls tokenizer and reads the first output.
+            def preprocess(self, pairs, **_):
+                return dict(self.tokenizer(pairs))
+
+            def forward(self, features=None, indices=None):
+                if features is not None:
+                    return {"scores": self.scores[features["indices"], None]}
                 return (self.scores[indices, None],)
 
         reference = Scores()
