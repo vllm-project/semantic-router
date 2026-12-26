@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -299,6 +300,75 @@ func TestReplicaEjectionHoldsAtMaxEjectionPercent(t *testing.T) {
 				t.Fatalf("%d of 4 replicas ejected, want %d", ejected, test.ejected)
 			}
 		})
+	}
+}
+
+func TestReplicaEjectionConcurrentTimeouts(t *testing.T) {
+	first, pool, replicas := ejectionPool(t, &config.DeploymentOutlierDetection{
+		ConsecutiveTimeouts: intPtr(2),
+		MaxEjectionPercent:  25,
+	}, "healthy", "a", "b", "c")
+	slow := []string{"a", "b", "c"}
+	// Overlapping generations share physical replica state, but each pool
+	// has its own classification lock.
+	pools := []*replicaPool{pool}
+	for range len(slow) - 1 {
+		lease, err := first.manager.AcquireDeployments(map[string]config.ModelDeployment{"primary": pool.declaration})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.Close()
+		pools = append(pools, lease.members["primary"].pool)
+	}
+
+	// Repeat contention with the same pool and across generations. Successful
+	// answers reset the preceding round's timeout streaks and ejections.
+	for round := 1; round <= 200; round++ {
+		for _, name := range slow {
+			replicas[name].answer(pool)
+		}
+		dispatched := time.Now()
+		start := make(chan struct{})
+		var ready, wg sync.WaitGroup
+		ready.Add(len(slow))
+		wg.Add(len(slow))
+		for i, name := range slow {
+			view := pool
+			if round%2 == 0 {
+				view = pools[i]
+			}
+			go func() {
+				defer wg.Done()
+				ready.Done()
+				<-start
+				view.recordTimeouts(replicas[name].worker, replicaTimeout, dispatched)
+			}()
+		}
+		ready.Wait()
+
+		// Only the healthy replica answered after this round's dispatch.
+		replicas["healthy"].answer(pool)
+		for _, name := range slow {
+			pool.recordTimeouts(replicas[name].worker, replicaTimeout, dispatched)
+			if replicas[name].ejected() {
+				t.Errorf("round %d: replica %s ejected below the timeout threshold", round, name)
+			}
+		}
+		close(start)
+		wg.Wait()
+
+		ejected := 0
+		for _, name := range slow {
+			if replicas[name].ejected() {
+				ejected++
+			}
+		}
+		if ejected != 1 {
+			t.Fatalf("round %d: %d of 3 timing-out replicas ejected, want 1", round, ejected)
+		}
+		if replica := replicas["healthy"].state(pool); !replica.Ready {
+			t.Fatalf("round %d: healthy replica unavailable: %+v", round, replica)
+		}
 	}
 }
 
