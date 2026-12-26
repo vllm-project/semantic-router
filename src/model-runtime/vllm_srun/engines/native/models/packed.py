@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 import torch.nn.functional as F
 
+from ....accel.kernels import gated_delta_heads
 from .tree import varlen
 
 if TYPE_CHECKING:
@@ -179,12 +180,9 @@ def packed_gated_delta(
     value = value.reshape(1, length, -1, m.head_v_dim)
     beta = b.sigmoid()
     g = -m.A_log.float().exp() * F.softplus(a.float() + m.dt_bias)
-    if m.num_v_heads // m.num_k_heads > 1:
-        query = query.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
-        key = key.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
-    core = packed_rule(
-        kernels("chunk_gated_delta_rule"), packed, query, key, value, g, beta
-    )
+    rule = kernels("chunk_gated_delta_rule")
+    query, key = gated_delta_heads(rule, query, key, value)
+    core = packed_rule(rule, packed, query, key, value, g, beta)
     core = m.norm(core.reshape(-1, m.head_v_dim), z.reshape(-1, m.head_v_dim))
     out: torch.Tensor = m.out_proj(core.reshape(1, length, -1))
     return out

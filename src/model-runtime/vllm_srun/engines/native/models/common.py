@@ -39,8 +39,24 @@ class RMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
         self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize_weighted: (
+            Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
+        ) = None
+        self.add_normalize: (
+            Callable[
+                [torch.Tensor, torch.Tensor, torch.Tensor, float],
+                tuple[torch.Tensor, torch.Tensor] | None,
+            ]
+            | None
+        ) = None
+        self.gate_swiglu: Callable[[torch.Tensor], torch.Tensor | None] | None = None
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        if self.normalize_weighted is not None:
+            gamma = self.weight.to(hidden_states.dtype)
+            out = self.normalize_weighted(hidden_states, gamma, self.variance_epsilon)
+            if out is not None:
+                return out
         input_dtype = hidden_states.dtype
         hidden_states = self.normalize(hidden_states, self.variance_epsilon)
         return self.weight * hidden_states.to(input_dtype)
@@ -54,11 +70,40 @@ class ZeroCenteredRMSNorm(nn.Module):
         self.eps = eps
         self.weight = nn.Parameter(torch.zeros(dim))
         self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize_weighted: (
+            Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
+        ) = None
+        self.add_normalize: (
+            Callable[
+                [torch.Tensor, torch.Tensor, torch.Tensor, float],
+                tuple[torch.Tensor, torch.Tensor] | None,
+            ]
+            | None
+        ) = None
+        self.gate_swiglu: Callable[[torch.Tensor], torch.Tensor | None] | None = None
+
+    def _gamma(self, dtype: torch.dtype) -> torch.Tensor:
+        return (1.0 + self.weight.float()).to(dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.normalize_weighted is not None:
+            out = self.normalize_weighted(x, self._gamma(x.dtype), self.eps)
+            if out is not None:
+                return out
         output = self.normalize(x, self.eps)
         output = output * (1.0 + self.weight.float())
         return output.type_as(x)
+
+    def add(
+        self, x: torch.Tensor, residual: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``residual + x`` and its norm: fused when the accelerator binds ``add_normalize``."""
+        if self.add_normalize is not None:
+            fused = self.add_normalize(residual, x, self._gamma(x.dtype), self.eps)
+            if fused is not None:
+                return fused
+        summed = residual + x
+        return summed, self.forward(summed)
 
 
 class GatedRMSNorm(nn.Module):
@@ -69,11 +114,39 @@ class GatedRMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
         self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize_weighted: (
+            Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
+        ) = None
+        self.add_normalize: (
+            Callable[
+                [torch.Tensor, torch.Tensor, torch.Tensor, float],
+                tuple[torch.Tensor, torch.Tensor] | None,
+            ]
+            | None
+        ) = None
+        self.gate_swiglu: Callable[[torch.Tensor], torch.Tensor | None] | None = None
 
     def forward(self, hidden_states: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
         input_dtype = hidden_states.dtype
-        hidden_states = self.normalize(hidden_states, self.variance_epsilon)
-        hidden_states = self.weight * hidden_states.to(input_dtype)
+        weighted = None
+        if self.normalize_weighted is not None:
+            gamma = self.weight.to(hidden_states.dtype)
+            weighted = self.normalize_weighted(
+                hidden_states, gamma, self.variance_epsilon
+            )
+        if weighted is not None:
+            if (
+                self.gate_swiglu is not None
+                and gate.dtype == weighted.dtype
+                and gate.shape == weighted.shape
+            ):
+                fused = self.gate_swiglu(torch.cat([gate, weighted], dim=-1))
+                if fused is not None:
+                    return fused
+            hidden_states = weighted
+        else:
+            hidden_states = self.normalize(hidden_states, self.variance_epsilon)
+            hidden_states = self.weight * hidden_states.to(input_dtype)
         hidden_states = hidden_states * F.silu(gate.to(torch.float32))
         return hidden_states.to(input_dtype)
 
@@ -87,11 +160,64 @@ class GatedMLP(nn.Module):
         self.gate_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
         self.up_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
         self.down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
+        self.gate_up_proj: nn.Linear | None = None
+        self.swiglu: Callable[[torch.Tensor], torch.Tensor | None] | None = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        gate, up = project(x, self.gate_proj, self.up_proj)
-        out: torch.Tensor = self.down_proj(F.silu(gate) * up)
+        if self.gate_up_proj is not None and self.swiglu is not None:
+            packed = self.gate_up_proj(x)
+            activated = self.swiglu(packed)
+            if activated is None:
+                gate, up = packed.split(packed.shape[-1] // 2, dim=-1)
+                activated = F.silu(gate) * up
+        else:
+            gate, up = project(x, self.gate_proj, self.up_proj)
+            activated = F.silu(gate) * up
+        out: torch.Tensor = self.down_proj(activated)
         return out
+
+
+def fuse_swiglu(
+    mlp: GatedMLP, swiglu: Callable[[torch.Tensor], torch.Tensor | None]
+) -> bool:
+    """Pack ``gate_proj`` and ``up_proj`` into one linear and bind the fused SwiGLU op.
+
+    Only plain BF16/FP16 ``nn.Linear`` pairs are merged: a quantized layer or a
+    LoRA-wrapped ``GatedLinear`` keeps its own path. The original projections stay
+    in place (state_dict and adapters keep their names); the merged weight is a
+    load-time copy. Returns whether the module was fused.
+    """
+    if mlp.gate_up_proj is not None:
+        return False
+    gate, up = mlp.gate_proj, mlp.up_proj
+    if type(gate) is not nn.Linear or type(up) is not nn.Linear:
+        return False
+    if gate.bias is not None or up.bias is not None:
+        return False
+    if gate.weight.dtype not in (torch.bfloat16, torch.float16):
+        return False
+    if (
+        gate.weight.dtype != up.weight.dtype
+        or gate.weight.device != up.weight.device
+        or gate.in_features != up.in_features
+    ):
+        return False
+    merged = nn.Linear(
+        gate.in_features,
+        gate.out_features + up.out_features,
+        bias=False,
+        device=gate.weight.device,
+        dtype=gate.weight.dtype,
+    )
+    with torch.no_grad():
+        merged.weight.copy_(torch.cat([gate.weight, up.weight], dim=0))
+    mlp.gate_up_proj = merged
+    mlp.swiglu = swiglu
+    # The merged weight holds the same parameters as the two originals; drop them
+    # so the loaded parameter count (and memory) stays the base package's.
+    del mlp.gate_proj
+    del mlp.up_proj
+    return True
 
 
 def rotate_half(x: torch.Tensor) -> torch.Tensor:

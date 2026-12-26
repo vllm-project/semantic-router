@@ -287,6 +287,25 @@ def gdn_prep_ref(
     return query, key, value, gate, beta
 
 
+def gated_delta_heads(
+    rule: Callable[..., Any],
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Expand query and key to the value-head count unless ``rule`` takes grouped key heads itself.
+
+    The released callers repeat q/k to the value heads before the chunked gated
+    delta rule. A kernel that accepts fewer key heads (fla-npu's grouped value
+    heads) marks itself ``grouped_heads`` and receives them unexpanded.
+    """
+    repeat = value.shape[2] // query.shape[2]
+    if repeat > 1 and not getattr(rule, "grouped_heads", False):
+        query = query.repeat_interleave(repeat, dim=2)
+        key = key.repeat_interleave(repeat, dim=2)
+    return query, key
+
+
 def chunk_gated_delta_rule_ref(
     query: torch.Tensor,
     key: torch.Tensor,

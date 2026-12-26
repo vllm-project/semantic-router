@@ -134,9 +134,9 @@ class StateOnceModel(Decision3Model):
         opening: list[int] = []
         if state_read is not None:
             split = prompt.state_tokens(state_read.offsets, head)
-            state_ids = list(state_read.ids[:split])
+            state_ids = state_read.ids[:split]
             # The blank line after the state (with any token that merged into it) opens each question block.
-            opening = list(state_read.ids[split:])
+            opening = state_read.ids[split:]
             if media:
                 state_ids = self._expand(state_ids, media)
         shared = RequestState(tuple(state_ids), media)
@@ -147,7 +147,7 @@ class StateOnceModel(Decision3Model):
             if state_read is None or encoding is None:
                 errors[question_id] = question_error(kind, self.over_cap())
                 continue
-            block = opening + list(encoding.ids)
+            block = opening + encoding.ids
             refused = self.length_error(len(state_ids) + len(block))
             if refused is not None:
                 errors[question_id] = question_error(kind, refused)

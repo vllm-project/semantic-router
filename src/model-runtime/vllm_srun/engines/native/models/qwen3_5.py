@@ -25,6 +25,7 @@ from torch import nn
 from ....accel.kernels import (
     KernelSet,
     causal_conv1d_update_ref,
+    gated_delta_heads,
     recurrent_gated_delta_rule_ref,
 )
 from ....scheduler import yielding
@@ -129,10 +130,9 @@ class GatedDeltaNet(nn.Module):
         value = value.reshape(batch_size, seq_len, -1, self.head_v_dim)
         beta = b.sigmoid()
         g = -self.A_log.float().exp() * F.softplus(a.float() + self.dt_bias)
-        if self.num_v_heads // self.num_k_heads > 1:
-            query = query.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
-            key = key.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
-        core, _ = kernels("chunk_gated_delta_rule")(
+        rule = kernels("chunk_gated_delta_rule")
+        query, key = gated_delta_heads(rule, query, key, value)
+        core, _ = rule(
             query,
             key,
             value,
@@ -197,11 +197,10 @@ class GatedDeltaNet(nn.Module):
         value = value.reshape(batch_size, seq_len, -1, self.head_v_dim)
         beta = b.sigmoid()
         g = -self.A_log.float().exp() * F.softplus(a.float() + self.dt_bias)
-        if self.num_v_heads // self.num_k_heads > 1:
-            query = query.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
-            key = key.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
         if past is None:
-            core, recurrent = kernels("chunk_gated_delta_rule")(
+            rule = kernels("chunk_gated_delta_rule")
+            query, key = gated_delta_heads(rule, query, key, value)
+            core, recurrent = rule(
                 query,
                 key,
                 value,
@@ -212,6 +211,9 @@ class GatedDeltaNet(nn.Module):
                 use_qk_l2norm_in_kernel=True,
             )
         else:
+            query, key = gated_delta_heads(
+                recurrent_gated_delta_rule_ref, query, key, value
+            )
             core, recurrent = recurrent_gated_delta_rule_ref(
                 query,
                 key,
@@ -369,9 +371,9 @@ class Qwen3_5Layer(nn.Module):
         if rows is not None:
             # Only these rows of a last layer are read (``StaticBranches.reading``).
             residual, hidden_states = residual[:, rows], hidden_states[:, rows]
-        hidden_states = residual + hidden_states
-        residual = hidden_states
-        hidden_states = self.post_attention_layernorm(hidden_states)
+        residual, hidden_states = self.post_attention_layernorm.add(
+            hidden_states, residual
+        )
         out: torch.Tensor = residual + self.mlp(hidden_states)
         return out
 
@@ -395,9 +397,9 @@ class Qwen3_5Layer(nn.Module):
             hidden_states, state = self.self_attn.forward_cached(
                 hidden_states, rotary, full_mask, kernels, past
             )
-        hidden_states = residual + hidden_states
-        residual = hidden_states
-        hidden_states = self.post_attention_layernorm(hidden_states)
+        residual, hidden_states = self.post_attention_layernorm.add(
+            hidden_states, residual
+        )
         hidden_states = self.mlp(hidden_states)
         return residual + hidden_states, state
 

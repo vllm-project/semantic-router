@@ -175,7 +175,7 @@ def state_tokens(offsets: Sequence[tuple[int, int]], block: Prompt) -> int:
     The state ends where the closing blank line starts, so the count depends
     on the state alone: the text after it is always ``\\n\\nQuestion:``.
     """
-    end = len("".join(block)) - 2
+    end = sum(len(part) for part in block) - 2
     count = 0
     for _, stop in offsets:
         if stop > end:
@@ -205,6 +205,64 @@ class Encoding:
 
     ids: list[int]
     offsets: list[tuple[int, int]]
+
+
+# A long text run (a state block) is tokenized in parallel chunks: the
+# tokenizers batch releases the GIL and runs the chunks on its thread pool.
+# Splitting at a space whose previous character is not whitespace is a Qwen2
+# pre-tokenizer boundary -- the space starts the next pretoken (the optional
+# leading space of `` ?[^\\s\\p{L}\\p{N}]+`` / ``[^\\r\\n\\p{L}\\p{N}]?\\p{L}+``
+# or a whitespace run) -- so the token IDs and offsets are unchanged.
+_PARALLEL_CHARS = 8192
+_PARALLEL_MIN_CHARS = _PARALLEL_CHARS * 2
+_PARALLEL_MIN_CHUNKS = 2
+_PARALLEL_MAX_CHUNKS = 64
+
+
+def _parallel_chunks(text: str) -> list[str]:
+    """Split a long text run at Qwen2 pre-tokenizer boundaries (space before a non-whitespace)."""
+    length = len(text)
+    if length <= _PARALLEL_MIN_CHARS:
+        return [text]
+    parts = min(_PARALLEL_MAX_CHUNKS, length // _PARALLEL_CHARS)
+    if parts < _PARALLEL_MIN_CHUNKS:
+        return [text]
+    cuts: list[int] = []
+    previous = 0
+    for part in range(1, parts):
+        target = length * part // parts
+        window = max(16, length // (parts * 4))
+        low = max(previous + 1, target - window)
+        high = min(length - 1, target + window)
+        if high <= low:
+            continue
+        found = -1
+        position = text.rfind(" ", low, high)
+        while position > 0 and text[position - 1].isspace():
+            position -= 1
+        if (
+            position > previous
+            and text[position] == " "
+            and not text[position - 1].isspace()
+        ):
+            found = position
+        else:
+            search = low
+            while search < high:
+                position = text.find(" ", search, high)
+                if position < 0:
+                    break
+                if position > previous and not text[position - 1].isspace():
+                    found = position
+                    break
+                search = position + 1
+        if found > previous:
+            cuts.append(found)
+            previous = found
+    if not cuts:
+        return [text]
+    edges = [0, *cuts, length]
+    return [text[edges[index] : edges[index + 1]] for index in range(len(edges) - 1)]
 
 
 class PromptEncoder:
@@ -251,7 +309,9 @@ class PromptEncoder:
         """Each prompt's encoding as ``encode_batch`` gives it, or None for a prompt of more than ``limit`` tokens.
 
         ``limit + 1`` tokens decide a prompt, so its text is read only that far,
-        and not at all when a run of it certainly holds more (``bounds``).
+        and not at all when a run of it certainly holds more (``bounds``). A
+        long run that is read whole is split at Qwen2 pre-tokenizer boundaries
+        and encoded in one parallel batch.
         """
         split = [self._split(parts) for parts in prompts]
         undecided = [
@@ -259,13 +319,9 @@ class PromptEncoder:
             for index, (_, runs) in enumerate(split)
             if not any(bounds.surely_over(self.text, run, limit) for run in runs)
         ]
-        # The runs short enough to read whole go through one call: the
-        # tokenizer releases the GIL for a batch, not for a single text.
         reads = iter(
-            bounds.read_batch(
-                self.text,
-                [run for index in undecided for run in split[index][1]],
-                limit + 1,
+            self._read_runs(
+                [run for index in undecided for run in split[index][1]], limit
             )
         )
         out: list[Encoding | None] = [None] * len(prompts)
@@ -278,6 +334,57 @@ class PromptEncoder:
             if len(encoding.ids) <= limit:
                 out[index] = encoding
         return out
+
+    def _read_runs(self, runs: Sequence[str], limit: int) -> list[bounds.Read]:
+        """``bounds.read_batch`` with long whole runs tokenized in parallel chunks."""
+        if not runs:
+            return []
+        reach = bounds.reach(limit + 1)
+        short_indices: list[int] = []
+        short_runs: list[str] = []
+        jobs: list[tuple[int, int, str]] = []
+        for index, run in enumerate(runs):
+            if _PARALLEL_MIN_CHARS < len(run) <= reach:
+                chunks = _parallel_chunks(run)
+                if len(chunks) > 1:
+                    base = 0
+                    for chunk in chunks:
+                        jobs.append((index, base, chunk))
+                        base += len(chunk)
+                    continue
+            short_indices.append(index)
+            short_runs.append(run)
+        out: list[bounds.Read | None] = [None] * len(runs)
+        if short_runs:
+            short_reads = bounds.read_batch(self.text, short_runs, limit + 1)
+            for index, read in zip(short_indices, short_reads, strict=True):
+                out[index] = read
+        if jobs:
+            encodings = self.text.encode_batch(
+                [chunk for _, _, chunk in jobs], add_special_tokens=False
+            )
+            ids: dict[int, list[int]] = {}
+            offsets: dict[int, list[tuple[int, int]]] = {}
+            for (index, base, _), chunk_encoding in zip(jobs, encodings, strict=True):
+                run_ids = ids.get(index)
+                if run_ids is None:
+                    run_ids = []
+                    ids[index] = run_ids
+                    offsets[index] = []
+                run_ids.extend(chunk_encoding.ids)
+                offsets[index].extend(
+                    [
+                        (base + start, base + stop)
+                        for start, stop in chunk_encoding.offsets
+                    ]
+                )
+            for index, run in enumerate(runs):
+                if index in ids:
+                    encoding = Encoding(ids[index], offsets[index])
+                    out[index] = bounds.Read(
+                        encoding, len(encoding.ids), True, len(run)
+                    )
+        return [read for read in out if read is not None]
 
     def _split(
         self, parts: Prompt
