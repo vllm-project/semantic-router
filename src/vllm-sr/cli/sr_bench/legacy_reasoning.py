@@ -14,7 +14,7 @@ from .dataset_io import read_small
 
 PROTOCOL: str = "bench-reasoning-plain-v1"
 ENVIRONMENT: str = "legacy-reasoning"
-SOURCE_REVISION: str = "8485be9dadbaba727ad0ee897dad150f103a8e6b"
+SOURCE_REVISION: str = "fc21655e22cf90da96a4f0b9334580f7e2452036"
 SOURCE_URL: str = (
     "https://github.com/vllm-project/semantic-router/blob/"
     + SOURCE_REVISION

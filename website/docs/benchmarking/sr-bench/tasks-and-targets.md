@@ -223,6 +223,9 @@ environment. It does not download datasets or call models. Default `setup` does
 not install this environment. The base CLI and Dashboard environment do not
 import or install the native reasoning dependencies. Override its location with
 `SR_BENCH_LEGACY_REASONING_ROOT` and `SR_BENCH_LEGACY_REASONING_PYTHON` when needed.
+If upgrading from an older pin, install into a fresh `SR_BENCH_HOME` and
+re-export the cases. Previously exported manifests retain their original
+source revision.
 
 Supply authorized local JSONL records in the native source schema. A bundle
 maps the native dataset, configuration and split to each file. Use regular JSONL
@@ -274,7 +277,8 @@ vllm-sr benchmark plan --manifest legacy-run.json
 ```
 
 The exporter preserves native order and sampling, including GPQA's seeded choice
-shuffle and SciQ's fixed choice order. Repeat `--category` to pass native category
+shuffle. SciQ shuffles choices across questions and reproduces the same order
+for the same source and seed. Repeat `--category` to pass native category
 filters. Omitting `--samples-per-category` keeps every native-selected question,
 within the native export bounds of 64 MiB of source/output data and 50,000
 cases. The service accepts at most 8 MiB per request. Before writing the file,
@@ -305,8 +309,10 @@ vllm-sr benchmark run --manifest legacy-run.json
 
 Model requests use the same streaming transport, journal, limits and accounting
 as other sr-bench tasks. Native grading sees only the completed visible final
-string. It does not recover hidden reasoning, send judge requests or retry model
-calls. An output-limit response remains a failed quality outcome, and reports
+string. GSM8K grading keeps fractions distinct from integers: `ANSWER: 1/2`
+does not match a reference of `12`. The grader does not recover hidden
+reasoning, send judge requests or retry model calls. An output-limit response
+remains a failed quality outcome, and reports
 retain every planned case after transport or native-grader failures.
 
 Use only `smoke` or `quick`. Neither the seed nor the native source split
