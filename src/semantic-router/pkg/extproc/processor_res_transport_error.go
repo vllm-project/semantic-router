@@ -18,6 +18,10 @@ func isUpstreamTransportError(ctx *RequestContext) bool {
 		(ctx.UpstreamStatusCode < 200 || ctx.UpstreamStatusCode >= 300)
 }
 
+func isConnectTimeoutError(body []byte) bool {
+	return bytes.Contains(bytes.ToLower(body), []byte("connection timeout"))
+}
+
 // handleUpstreamTransportError is the response-body boundary for HTTP failures.
 // A non-2xx body is never decoded as a model response: it is translated through
 // the neutral transport-error contract while Envoy preserves the upstream HTTP
@@ -28,7 +32,9 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 ) *ext_proc.ProcessingResponse {
 	r.noteUpstreamError(ctx, redactCallerCredential(ctx, body))
 	if r.shouldAttemptFallback(ctx) {
+		primaryModel, primaryStatus := getModelFromCtx(ctx), ctx.UpstreamStatusCode
 		if fallbackResp := r.maybeExecuteFallback(body, true, ctx); fallbackResp != nil {
+			recordReplacedUpstreamError(ctx, primaryModel, primaryStatus, body)
 			return fallbackResp
 		}
 	}
@@ -39,18 +45,31 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	if err != nil {
 		return r.answerInPlaceOfUpstream(ctx, http.StatusServiceUnavailable, "protocol runtime unavailable", "request_processing_failed")
 	}
+	isConnectTimeout := ctx != nil && ctx.UpstreamStatusCode == http.StatusServiceUnavailable && isConnectTimeoutError(body)
+	if ctx != nil && !ctx.UpstreamErrorMetricRecorded {
+		if isConnectTimeout {
+			metrics.RecordRequestError(ctx.RequestModel, "timeout")
+		} else if ctx.UpstreamStatusCode >= 500 {
+			metrics.RecordRequestError(ctx.RequestModel, "upstream_5xx")
+		} else if ctx.UpstreamStatusCode >= 400 {
+			metrics.RecordRequestError(ctx.RequestModel, "upstream_4xx")
+		}
+		ctx.UpstreamErrorMetricRecorded = true
+	}
 	source, target := responseWireFormats(ctx)
 	// An upstream may echo the caller's login in its error.
 	body = redactCallerCredential(ctx, body)
 	translated, err := engine.TranslateTransportError(source, target, body, normalizeUpstreamClientError(ctx, ctx.UpstreamStatusCode))
 	if err != nil {
-		metrics.RecordRequestError(ctx.RequestModel, "invalid_upstream_error")
-		logging.ComponentErrorEvent("extproc", "neutral_transport_error_decode_failed", map[string]interface{}{
-			"request_id": ctx.RequestID,
-			"format":     source,
-			"status":     ctx.UpstreamStatusCode,
-			"error":      err.Error(),
-		})
+		if !isConnectTimeout {
+			metrics.RecordRequestError(ctx.RequestModel, "invalid_upstream_error")
+			logging.ComponentErrorEvent("extproc", "neutral_transport_error_decode_failed", map[string]interface{}{
+				"request_id": ctx.RequestID,
+				"format":     source,
+				"status":     ctx.UpstreamStatusCode,
+				"error":      err.Error(),
+			})
+		}
 		protocolError := upstreamTransportFallback(ctx.UpstreamStatusCode, body, ctx.UpstreamContentType, err)
 		encoded, encodeErr := engine.EncodeError(target, protocolError)
 		if encodeErr != nil {
@@ -104,6 +123,10 @@ func upstreamTransportFallback(status int, body []byte, contentType string, caus
 		category, code = llmprotocol.ErrorRateLimited, "rate_limited"
 	case 408, 504:
 		category, code = llmprotocol.ErrorUpstreamTimeout, "upstream_timeout"
+	case 503:
+		if isConnectTimeoutError(body) {
+			category, code = llmprotocol.ErrorUpstreamTimeout, "upstream_timeout"
+		}
 	}
 	message := fmt.Sprintf("the model service answered HTTP %d with an empty body", status)
 	if len(bytes.TrimSpace(body)) > 0 {

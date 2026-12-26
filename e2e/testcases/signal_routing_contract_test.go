@@ -28,6 +28,7 @@ var signalRoutingContracts = []struct {
 	{profile: "authz-rbac", testCase: "authz-routing"},
 	{profile: "authz-rbac", testCase: "authz-header-spoofing"},
 	{profile: "envoy-ai-gateway", testCase: "context-safety-overlap"},
+	{profile: "envoy-ai-gateway", testCase: "reliability-timeouts"},
 }
 
 func TestProfilesSelectSignalRoutingContracts(t *testing.T) {

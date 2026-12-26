@@ -60,19 +60,54 @@ func evaluateResponseHeaderOutcome(
 		ctx.UpstreamBodyStreamed = outcome.bodyStreamed
 		ctx.IsStreamingResponse = outcome.isSuccessful &&
 			(isStreamingContentType(v.ResponseHeaders.Headers) || isResponseAPIStreamRequest(ctx))
+		if ctx.IsStreamingResponse {
+			ctx.LastStreamChunkTime = time.Now()
+		}
 	}
 	recordResponseHeaderErrorMetrics(ctx, outcome.statusCode)
 	return outcome
 }
 
 func recordResponseHeaderErrorMetrics(ctx *RequestContext, statusCode int) {
+	if statusCode == 408 || statusCode == 504 {
+		metrics.RecordRequestError(getModelFromCtx(ctx), "timeout")
+		if ctx != nil {
+			ctx.UpstreamErrorMetricRecorded = true
+		}
+		return
+	}
+	if statusCode == 503 {
+		// Defer 503 metric recording until response body is inspected,
+		// allowing connect timeouts to be classified as "timeout" instead of "upstream_5xx".
+		return
+	}
 	if statusCode >= 500 {
 		metrics.RecordRequestError(getModelFromCtx(ctx), "upstream_5xx")
+		if ctx != nil {
+			ctx.UpstreamErrorMetricRecorded = true
+		}
 		return
 	}
 	if statusCode >= 400 {
 		metrics.RecordRequestError(getModelFromCtx(ctx), "upstream_4xx")
+		if ctx != nil {
+			ctx.UpstreamErrorMetricRecorded = true
+		}
 	}
+}
+
+func recordReplacedUpstreamError(ctx *RequestContext, model string, statusCode int, body []byte) {
+	if ctx == nil || ctx.UpstreamErrorMetricRecorded || statusCode < 400 {
+		return
+	}
+	if statusCode == 503 && isConnectTimeoutError(body) {
+		metrics.RecordRequestError(model, "timeout")
+	} else if statusCode >= 500 {
+		metrics.RecordRequestError(model, "upstream_5xx")
+	} else {
+		metrics.RecordRequestError(model, "upstream_4xx")
+	}
+	ctx.UpstreamErrorMetricRecorded = true
 }
 
 func annotateUpstreamResponseSpan(ctx *RequestContext, outcome responseHeaderOutcome) {

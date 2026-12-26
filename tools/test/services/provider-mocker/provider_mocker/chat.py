@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import Any
 
@@ -78,6 +79,24 @@ def mock_chat_control_response(
     )
 
 
+def extract_mock_header_delay(req: ChatRequest) -> float:
+    for message in req.messages:
+        if isinstance(message.content, str):
+            m = re.search(r"__mock_header_delay_(\d+(?:\.\d+)?)s?__", message.content)
+            if m:
+                return float(m.group(1))
+    return 0.0
+
+
+def extract_mock_frame_stall(req: ChatRequest) -> float:
+    for message in req.messages:
+        if isinstance(message.content, str):
+            m = re.search(r"__mock_frame_stall_(\d+(?:\.\d+)?)s?__", message.content)
+            if m:
+                return float(m.group(1))
+    return 0.0
+
+
 @router.post("/v1/chat/completions", response_model=None)
 async def chat_completions(request: Request) -> Response | dict[str, Any]:
     raw_body = await request.body()
@@ -136,6 +155,9 @@ async def _chat_reply(
 
     await apply_fixture_delay()
     created_ts = int(time.time())
+    delay = extract_mock_header_delay(req)
+    if delay > 0:
+        await asyncio.sleep(delay)
     scenario_response = await respond_to_scenario(request, req, created_ts)
     if scenario_response is not None:
         return scenario_response
@@ -267,6 +289,7 @@ async def _chat_reply(
             },
         )
 
+    stall_sec = extract_mock_frame_stall(req)
     chunks = generate_chat_stream(
         req,
         response,
@@ -274,6 +297,7 @@ async def _chat_reply(
         usage,
         created_ts,
         complete=is_complete,
+        stall_seconds=stall_sec,
     )
     if chat_contains(req, held_stream.MARKER):
         chunks = held_stream.hold(request.headers.get(SESSION_HEADER, ""), chunks)

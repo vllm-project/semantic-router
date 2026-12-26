@@ -405,6 +405,7 @@ func (r *OpenAIRouter) buildProviderDispatchResponse(
 			"content-type", "multipart/form-data; boundary="+protocolcodec.ImageEditsMultipartBoundary,
 		))
 	}
+	r.appendReliabilityHeaders(&state.setHeaders, dispatch.logicalModel, dispatch.effectiveBackendModel())
 	r.applyDecisionHeaderMutations(state, ctx)
 	// Removals apply before every set, so an operator deletion wins only once
 	// the negotiated value yields to it.

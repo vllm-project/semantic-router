@@ -42,7 +42,9 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 		r.recordPrimarySuccess(ctx)
 	} else if r.shouldAttemptFallback(ctx) {
 		// Headers that end the stream carry the whole reply: an empty body.
+		primaryModel, primaryStatus := getModelFromCtx(ctx), outcome.statusCode
 		if fallbackResp := r.maybeExecuteFallback(nil, v != nil && v.ResponseHeaders.GetEndOfStream(), ctx); fallbackResp != nil {
+			recordReplacedUpstreamError(ctx, primaryModel, primaryStatus, nil)
 			return fallbackResp, nil
 		}
 	}
