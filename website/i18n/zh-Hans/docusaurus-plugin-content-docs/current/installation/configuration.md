@@ -296,6 +296,7 @@ entrypoints:
 | `entrypoints[].review_model` | 同一 API 命名空间内另一个入口的模型名，用于 agent 审批审查。目标入口不能有自己的 `review_model` 或 `memory_model`。见[代我审批](agent-harness-features#approve-for-me-reviews)。 |
 | `entrypoints[].memory_model` | 同一 API 命名空间内另一个入口的模型名，用于 agent 记忆的提取与整合。目标入口不能有自己的 `review_model` 或 `memory_model`。见[Codex 记忆](agent-harness-features#codex-memories)。 |
 | `entrypoints[].allow_lossy_translation` | 允许此 chat 入口的请求接受的有损转换，替代 `global.router.allow_lossy_translation`；`[]` 表示不接受任何损失。见[一个网关服务 Claude Code 和 Codex](agent-harness-router#one-gateway-for-claude-code-and-codex)。 |
+| `entrypoints[].protection.identity` | 可选。此 chat 入口请求的防护身份请求头，整体替代 `global.router.learning.protection.identity.headers`；`{}` 读取各 harness 自己发送的请求头。`identity.body` 和 `identity.synthesize` 保持全局设置。见[一个网关服务 Claude Code 和 Codex](agent-harness-router#one-gateway-for-claude-code-and-codex)。 |
 | `recipes[]` | 一个配方的策略：信号、投影、决策、算法、插件、缓存、学习和路由状态。 |
 
 Provider、存储和模型目录中的部署可以共享，而不会让策略状态跨越配方边界。具体的 provider 模型名会跳过配方：它绕过信号、决策、插件、缓存、学习和会话路由。

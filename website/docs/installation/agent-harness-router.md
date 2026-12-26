@@ -178,6 +178,56 @@ vllm-sr connect claude-code --model vllm-sr/claude-code
 vllm-sr connect codex --model vllm-sr/codex
 ```
 
+Protection needs no identity headers here: it reads Claude Code's session
+and subagent ids and Codex's `session-id` and `thread-id` by default, so each
+session and subagent keeps its own model on either entrypoint.
+
+Once `global.router.learning.protection.identity.headers` names a session or
+agent header, protection reads only that header for it, and a harness that
+sends another keeps no model.
+Give that harness's entrypoint its own identity. `identity: {}` names no
+headers, so protection reads the ones the harnesses send:
+
+```yaml
+entrypoints:
+  - model_names: [vllm-sr/claude-code]
+    recipe: agents
+    default: true
+  - model_names: [vllm-sr/codex]
+    recipe: agents
+    protection:
+      identity: {}
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        scope: session
+        identity:
+          headers:
+            session: x-claude-code-session-id
+            agent: x-claude-code-agent-id
+```
+
+- **Unset**, an entrypoint takes the global identity.
+- **An entrypoint's `identity`** names headers only, and they replace the
+  global identity headers as a whole: a key it leaves out does not fall back
+  to the global key. Name headers under `identity.headers` for a harness the
+  defaults do not cover.
+- **Everything else under protection** stays global, including scope,
+  tuning, release, `identity.body` and `identity.synthesize`. The Router
+  refuses `body` or `synthesize` under an entrypoint's `identity`.
+- **A request that names a concrete model** takes the global identity, and a
+  call the Router makes for a request, a Looper hop or a context-recovery
+  follow-up, takes the request's.
+- **A review or memory call** reaches its `review_model` or `memory_model`
+  entrypoint, and takes that entrypoint's identity, the global one when it
+  sets none. Set the identity on that entrypoint too.
+- **The trace a request joins** is chosen from its headers before the Router
+  reads which entrypoint it names, so it follows the global identity. Replay
+  and run budgets follow the entrypoint's.
+
 ## Model names the harness picks itself
 
 A harness can ask for models other than the one you configured: Claude Code

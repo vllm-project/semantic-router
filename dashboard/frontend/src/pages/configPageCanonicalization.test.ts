@@ -134,6 +134,17 @@ describe('manager load and save', () => {
     expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
   })
 
+  it.each([[{ identity: {} }], [{ identity: { headers: { session: 'x-gw-session' } } }]])(
+    'retains the default entrypoint when it sets protection %j',
+    (protection) => {
+      const original = v05Config()
+      original.entrypoints![0].protection = protection
+      const view = projectCanonicalConfigForManager(original)
+      expect(view.entrypoints?.[0].protection).toEqual(protection)
+      expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+    },
+  )
+
   it('keeps a protected default alias and its key references when editing entrypoints', () => {
     const original = v05Config()
     const [protectedEntry, privateEntry] = original.entrypoints!

@@ -60,7 +60,7 @@ func harnessDeclaredSession(ctx *RequestContext) string {
 // request pins a session.
 func protectionAgentID(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string) {
 	agentID, header := protectionIdentityHeader(ctx, cfg, "agent", ctx.AgentTurn.ThreadID)
-	if header == headers.CodexThreadID || header == headers.XCodexTurnMetadata {
+	if strings.EqualFold(header, headers.CodexThreadID) || header == headers.XCodexTurnMetadata {
 		codexSessionID := strings.TrimSpace(headerValueCI(ctx, headers.CodexSessionID))
 		if agentID == codexSessionID || agentID == ctx.AgentTurn.SessionID {
 			return "", header
@@ -94,7 +94,7 @@ func (r *OpenAIRouter) resolveResponseThreadObservationKey(ctx *RequestContext) 
 	if r.Config == nil || !ctx.ResponseObjectState.CarriesWholeConversation() || requestBypassesRouting(ctx) {
 		return ""
 	}
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if cfg.HeaderName("agent") == "" {
 		return ""
 	}

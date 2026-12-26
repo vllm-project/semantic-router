@@ -75,6 +75,12 @@ Router accepts for its requests. It replaces
 none, so two agent harnesses can share one gateway with different losses. See
 [One gateway for Claude Code and Codex](../../installation/agent-harness-router#one-gateway-for-claude-code-and-codex).
 
+`protection.identity` does the same for the headers protection reads a session
+and its subagents from: it replaces
+`global.router.learning.protection.identity.headers` for that entrypoint, and
+`identity: {}` reads the headers the harnesses send. `identity.body` and
+`identity.synthesize` stay global.
+
 ## Request resolution
 
 | Requested model | Router behavior |

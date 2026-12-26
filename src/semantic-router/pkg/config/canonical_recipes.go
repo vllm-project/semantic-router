@@ -33,6 +33,9 @@ type CanonicalEntrypoint struct {
 	// clients keep their own effort, or never for one that leaves every
 	// request's reasoning as its client sent it.
 	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset,enum=never"`
+	// Protection overrides global.router.learning.protection for requests
+	// to this entrypoint. Unset, the global settings apply.
+	Protection *EntrypointProtection `yaml:"protection,omitempty"`
 }
 
 // CanonicalRecipe is a named routing profile: its signals, projections and
@@ -296,6 +299,7 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 
 			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
 			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
+			Protection:            entrypoint.Protection.Clone(),
 		})
 	}
 	view := *cfg
@@ -417,6 +421,7 @@ func canonicalEntrypointsFromRouterConfig(cfg *RouterConfig) []CanonicalEntrypoi
 
 			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
 			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
+			Protection:            entrypoint.Protection.Clone(),
 		})
 	}
 	return entrypoints

@@ -251,8 +251,9 @@ type RequestContext struct {
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
-	// protection is global.router.learning.protection, which names the
-	// headers the request's session and agent are read from.
+	// protection is global.router.learning.protection with the identity of
+	// the request's entrypoint (requestProtection), which names the headers
+	// the request's session and agent are read from.
 	protection config.RouterLearningProtectionConfig
 	// AuthenticatedPrincipal is the trusted gateway-authenticated user ID
 	// (from the configured authz header, via authHeaderUserID) — never a

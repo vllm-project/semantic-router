@@ -72,6 +72,7 @@ func (p *Profile) GetTestCases() []string {
 		"agent-session-holds-decision-on-tool-turns",
 		"agent-session-codex-side-calls",
 		"agent-session-moves-along-a-ladder",
+		"agent-session-entrypoint-identity",
 	}
 }
 

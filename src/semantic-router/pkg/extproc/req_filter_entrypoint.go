@@ -49,6 +49,7 @@ func (r *OpenAIRouter) resolveIngressEntrypoint(body []byte, ctx *RequestContext
 	name := r.unservedRouteTarget(strings.TrimSpace(model.String()), ctx)
 	if entrypoint, ok := r.Config.ResolveEntrypoint(config.ChatAPI, name); ok {
 		ctx.entrypoint = &entrypoint
+		ctx.protection = r.requestProtection(ctx)
 	}
 }
 
@@ -84,6 +85,19 @@ func (r *OpenAIRouter) acceptedLosses(ctx *RequestContext) []string {
 		entrypoint = ctx.entrypoint
 	}
 	return r.Config.AcceptedLosses(entrypoint)
+}
+
+// requestProtection is the protection configuration for the request: the
+// global one, with the identity its entrypoint sets.
+func (r *OpenAIRouter) requestProtection(ctx *RequestContext) config.RouterLearningProtectionConfig {
+	if r == nil || r.Config == nil {
+		return config.RouterLearningProtectionConfig{}
+	}
+	var entrypoint *config.EntrypointMapping
+	if ctx != nil {
+		entrypoint = ctx.entrypoint
+	}
+	return r.Config.ProtectionFor(entrypoint)
 }
 
 func (r *OpenAIRouter) classifierForRequest(ctx *RequestContext) *classification.Classifier {

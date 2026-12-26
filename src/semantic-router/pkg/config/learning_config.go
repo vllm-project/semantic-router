@@ -138,6 +138,47 @@ func (c RouterLearningIdentityConfig) IgnoresBody() bool {
 	return c.Body == RouterLearningIdentityBodyIgnore
 }
 
+// EntrypointProtection overrides protection settings for the requests to one
+// entrypoint.
+type EntrypointProtection struct {
+	// Identity, when set, replaces the global identity headers as a whole. An
+	// empty identity names no headers, so protection reads the headers the
+	// supported harnesses send. Body and synthesize stay global.
+	Identity *EntrypointIdentityConfig `yaml:"identity,omitempty"`
+}
+
+// EntrypointIdentityConfig names the headers protection reads an
+// entrypoint's identity from.
+type EntrypointIdentityConfig struct {
+	Headers RouterLearningIdentityHeadersConfig `yaml:"headers,omitempty"`
+}
+
+// Clone copies an optional override, keeping an empty identity apart from an
+// unset one.
+func (p *EntrypointProtection) Clone() *EntrypointProtection {
+	if p == nil {
+		return nil
+	}
+	clone := EntrypointProtection{}
+	if p.Identity != nil {
+		identity := EntrypointIdentityConfig{Headers: RouterLearningIdentityHeadersConfig{
+			Session:      cloneOptionalString(p.Identity.Headers.Session),
+			Conversation: cloneOptionalString(p.Identity.Headers.Conversation),
+			Agent:        cloneOptionalString(p.Identity.Headers.Agent),
+		}}
+		clone.Identity = &identity
+	}
+	return &clone
+}
+
+func cloneOptionalString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
 // RouterLearningIdentityHeadersConfig is intentionally typed. The public
 // protection identity shape supports only the headers used by the protection
 // runtime; future identity needs should add typed fields instead of accepting

@@ -301,6 +301,12 @@ export interface RoutingConfig {
   strategy?: RoutingStrategy
 }
 
+export interface EntrypointProtectionConfig {
+  identity?: {
+    headers?: { session?: string; conversation?: string; agent?: string }
+  }
+}
+
 export interface EntrypointConfig {
   client_auth?: EntrypointClientAuth
   /** Another entrypoint model used for agent approval reviews. */
@@ -311,6 +317,8 @@ export interface EntrypointConfig {
   allow_lossy_translation?: string[]
   /** Replaces providers.defaults.reasoning_effort_policy for this entrypoint. */
   reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
+  /** Replaces global protection identity headers for this entrypoint; identity: {} reads the harnesses' own headers. */
+  protection?: EntrypointProtectionConfig
   model_names: string[]
   recipe: string
   api?: 'chat' | 'systemone'

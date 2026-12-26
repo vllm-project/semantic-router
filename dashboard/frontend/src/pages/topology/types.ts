@@ -497,6 +497,9 @@ export interface ConfigData {
     memory_model?: string
     allow_lossy_translation?: string[]
     reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
+    protection?: {
+      identity?: { headers?: { session?: string; conversation?: string; agent?: string } }
+    }
     model_names: string[]
     recipe: string
   }>

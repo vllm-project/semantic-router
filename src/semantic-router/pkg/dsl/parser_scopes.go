@@ -2,6 +2,8 @@ package dsl
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -61,6 +63,14 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 	if policy, ok := getStringField(fields, "reasoning_effort_policy"); ok {
 		decl.ReasoningEffortPolicy = strings.TrimSpace(policy)
 	}
+	var errs []error
+	if value, exists := fields["protection"]; exists {
+		protection, err := parseEntrypointProtection(value)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: ENTRYPOINT protection: %w", decl.Pos, err))
+		}
+		decl.Protection = protection
+	}
 	if marked, ok := fields["default"].(BoolValue); ok {
 		decl.Default = marked.V
 	}
@@ -71,11 +81,10 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 			}
 		}
 	}
-	var errs []error
 	var authSeen bool
 	for _, field := range raw.Fields {
 		switch field.Key {
-		case "api", "model_names", "recipe", "default", "review_model", "memory_model", "allow_lossy_translation", "reasoning_effort_policy":
+		case "api", "model_names", "recipe", "default", "review_model", "memory_model", "allow_lossy_translation", "reasoning_effort_policy", "protection":
 		case "client_auth":
 			if authSeen {
 				errs = append(errs, fmt.Errorf("%s: ENTRYPOINT client_auth is declared more than once", decl.Pos))
@@ -196,4 +205,65 @@ func appendRawProjection(prog *Program, raw *rawProjectionDecl) {
 	case "mapping":
 		prog.ProjectionMappings = append(prog.ProjectionMappings, rawToProjectionMapping(raw))
 	}
+}
+
+func parseEntrypointProtection(value Value) (*config.EntrypointProtection, error) {
+	protection, err := entrypointProtectionObject(value, "identity")
+	if err != nil {
+		return nil, err
+	}
+	result := &config.EntrypointProtection{}
+	value, exists := protection["identity"]
+	if !exists {
+		return result, nil
+	}
+	identity, err := entrypointProtectionObject(value, "headers")
+	if err != nil {
+		return nil, fmt.Errorf("identity: %w", err)
+	}
+	result.Identity = &config.EntrypointIdentityConfig{}
+	value, exists = identity["headers"]
+	if !exists {
+		return result, nil
+	}
+	headers, err := entrypointProtectionObject(value, "session", "conversation", "agent")
+	if err != nil {
+		return nil, fmt.Errorf("identity.headers: %w", err)
+	}
+	for _, field := range []struct {
+		key    string
+		target **string
+	}{
+		{"session", &result.Identity.Headers.Session},
+		{"conversation", &result.Identity.Headers.Conversation},
+		{"agent", &result.Identity.Headers.Agent},
+	} {
+		if _, exists := headers[field.key]; !exists {
+			continue
+		}
+		header, ok := getStringField(headers, field.key)
+		if !ok {
+			return nil, fmt.Errorf("identity.headers.%s must be a string", field.key)
+		}
+		if strings.TrimSpace(header) == "" {
+			return nil, fmt.Errorf("identity.headers.%s cannot be empty", field.key)
+		}
+		*field.target = &header
+	}
+	return result, nil
+}
+
+// entrypointProtectionObject is value as an object whose fields are all known.
+func entrypointProtectionObject(value Value, known ...string) (map[string]Value, error) {
+	object, ok := value.(ObjectValue)
+	if !ok {
+		return nil, fmt.Errorf("must be an object")
+	}
+	names := slices.Sorted(maps.Keys(object.Fields))
+	for _, name := range names {
+		if !slices.Contains(known, name) {
+			return nil, fmt.Errorf("unknown field %q", name)
+		}
+	}
+	return object.Fields, nil
 }

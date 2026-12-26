@@ -47,6 +47,7 @@ func (c *RouterConfig) EffectiveEntrypoints(api InferenceAPI) []EntrypointMappin
 		entrypoint.ModelNames = append([]string(nil), entrypoint.ModelNames...)
 		entrypoint.ClientAuth = entrypoint.ClientAuth.Clone()
 		entrypoint.AllowLossyTranslation = cloneStringListPtr(entrypoint.AllowLossyTranslation)
+		entrypoint.Protection = entrypoint.Protection.Clone()
 		result = append(result, entrypoint)
 		hasDefault = hasDefault || c.IsDefaultRecipe(entrypoint.Recipe)
 	}
@@ -96,6 +97,21 @@ func (c *RouterConfig) ReasoningEffortPolicyFor(entrypoint *EntrypointMapping) s
 		return entrypoint.ReasoningEffortPolicy
 	}
 	return c.ReasoningEffortPolicy
+}
+
+// ProtectionFor is the protection configuration for a request to entrypoint:
+// global.router.learning.protection, with its identity headers replaced by
+// the entrypoint's when it sets an identity. A request that names no
+// entrypoint passes nil.
+func (c *RouterConfig) ProtectionFor(entrypoint *EntrypointMapping) RouterLearningProtectionConfig {
+	if c == nil {
+		return RouterLearningProtectionConfig{}
+	}
+	cfg := c.RouterLearning.Protection
+	if entrypoint != nil && entrypoint.Protection != nil && entrypoint.Protection.Identity != nil {
+		cfg.Identity.Headers = entrypoint.Protection.Identity.Headers
+	}
+	return cfg
 }
 
 // cloneStringListPtr copies an optional list, keeping an empty list apart

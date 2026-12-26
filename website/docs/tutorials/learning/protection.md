@@ -243,6 +243,12 @@ Configure each harness as the
 requires, or with the settings `vllm-sr connect` writes. CI replays a recorded
 session of each supported harness to keep these headers current.
 
+One gateway can name each harness's headers on its own entrypoint:
+`entrypoints[].protection.identity` replaces `identity.headers` for the
+requests that name the entrypoint, while `identity.body` and
+`identity.synthesize` stay global. See
+[One gateway for Claude Code and Codex](../../installation/agent-harness-router#one-gateway-for-claude-code-and-codex).
+
 To choose a subagent's model and effort by its kind, for example exploration
 subagents on a small model at low effort and reviews on a strong model at high
 effort, route on the [`agent`](../signal/heuristic/agent) signal. It reads the

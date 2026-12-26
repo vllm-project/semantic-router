@@ -110,7 +110,7 @@ func (r *OpenAIRouter) heldToolTurn(
 	ctx *RequestContext,
 	candidates []config.Decision,
 ) (toolTurnHold, bool) {
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() || !cfg.HoldDecisionOnToolTurns ||
 		ctx.LooperRequest || ctx.Hop != nil || !r.requestModelActsAsAuto(originalModel) {
 		return toolTurnHold{}, false
@@ -326,7 +326,7 @@ func (r *OpenAIRouter) selectPinnedCandidate(
 	if ctx.VSRProgressGateError != nil {
 		return nil, ctx.VSRProgressGateError
 	}
-	recordProtectionAction(ctx, r.Config.RouterLearning.Protection, action, reason)
+	recordProtectionAction(ctx, r.requestProtection(ctx), action, reason)
 	ctx.VSRSelectionReasoning = boundedSelectionReasoning(result.Reasoning)
 	ctx.dispatchSelection = result
 	ctx.VSRSelectedCandidate = (&selection.SelectionResult{}).WithCandidate(*selected).SelectedCandidate

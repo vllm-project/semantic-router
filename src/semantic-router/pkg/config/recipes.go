@@ -94,6 +94,9 @@ type EntrypointMapping struct {
 	// ReasoningEffortPolicy, when set, replaces the global one for requests to
 	// this entrypoint. RouterConfig.ReasoningEffortPolicyFor reads it.
 	ReasoningEffortPolicy string
+	// Protection, when set, overrides global protection settings for requests
+	// to this entrypoint. RouterConfig.ProtectionFor reads it.
+	Protection *EntrypointProtection
 }
 
 // RoutingDecisionRef identifies a decision inside its owning recipe. The

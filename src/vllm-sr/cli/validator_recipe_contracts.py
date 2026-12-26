@@ -228,6 +228,13 @@ def _validate_entrypoints(
                     field=f"entrypoints[{index}].allow_lossy_translation",
                 )
             )
+        if entrypoint.api == "systemone" and entrypoint.protection is not None:
+            errors.append(
+                ValidationError(
+                    "a systemone entrypoint keeps no protection state",
+                    field=f"entrypoints[{index}].protection",
+                )
+            )
         for key in ("review_model", "memory_model"):
             delegate = getattr(entrypoint, key)
             if not delegate:

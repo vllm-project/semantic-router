@@ -35,7 +35,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	compressSignalEvaluationInput(&signalInput, ctx.Routing.SelectedRecipe().SignalsCompression())
 	observePromptCompression(ctx, signalInput.compression.outcome, signalInput.compression.elapsed)
 	signalInput.requestFacts.Context = selectionRequestContext(ctx)
-	signalInput.requestFacts.Agent = agentFacts(ctx, r.Config.RouterLearning.Protection)
+	signalInput.requestFacts.Agent = agentFacts(ctx, r.requestProtection(ctx))
 	r.openRoutingMemory(ctx, history, &signalInput.requestFacts)
 	signalInput.conversationFacts.SessionIdleSeconds = sessionIdleSeconds(ctx.routingMemory, time.Now())
 	ctx.VSRConversationFacts = signalInput.conversationFacts
