@@ -543,6 +543,14 @@ class Decision3Family(ModelFamily):
             {"state": GOLDEN_STATE, "questions": GOLDEN_QUESTIONS},
         )
         details: pkg.Decision3Package = package.details["package"]
+        if (
+            details.weights
+            and details.weights[0] in gguf.DIGESTS
+            and not details.manifest.get("gguf_readout")
+        ):
+            requests[0]["expected"] = gguf.golden(
+                package.model_sha256, details.weights[0]
+            )
         if details.vision_prefix is not None and details.processor_config is not None:
             requests += builtin.golden(
                 package.model_sha256,
