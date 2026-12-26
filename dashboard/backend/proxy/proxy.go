@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -96,26 +95,9 @@ func NewReverseProxy(targetBase, stripPrefix string, forwardAuth bool) (*httputi
 		}
 		r.Header.Set("X-Forwarded-Proto", proto)
 
-		// Extract client IP from RemoteAddr (strip port if present)
-		var clientIP string
-		if r.RemoteAddr != "" {
-			ip, _, err := net.SplitHostPort(r.RemoteAddr)
-			if err != nil {
-				// If SplitHostPort fails, RemoteAddr might not have a port
-				clientIP = r.RemoteAddr
-			} else {
-				clientIP = ip
-			}
-		}
-
-		// Append to existing X-Forwarded-For if present (we might be behind another proxy)
-		if clientIP != "" {
-			if existing := r.Header.Get("X-Forwarded-For"); existing != "" {
-				r.Header.Set("X-Forwarded-For", existing+", "+clientIP)
-			} else {
-				r.Header.Set("X-Forwarded-For", clientIP)
-			}
-		}
+		// httputil.ReverseProxy appends the client address to
+		// X-Forwarded-For after the Director returns, so setting it here too
+		// would list the client twice.
 
 		// Set Host header to match target (some services check this)
 		r.Host = targetURL.Host
