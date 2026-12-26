@@ -971,7 +971,9 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             {"score": 0},
         )
 
-    def test_step_5_public_catalog_preserves_video_and_gdp_v11_methodology(self) -> None:
+    def test_step_5_public_catalog_preserves_video_and_gdp_v11_methodology(
+        self,
+    ) -> None:
         _, resources, _ = catalog.load_and_validate()
         public = json.loads(catalog.WEBSITE_OUTPUT.read_text(encoding="utf-8"))
         for snapshot in (resources, public):
