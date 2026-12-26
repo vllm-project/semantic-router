@@ -289,3 +289,67 @@ func TestOutlierSuccessRateEjectsTheFirstEndpointBelowThePercentageCap(t *testin
 		t.Fatalf("the first success-rate ejection must be allowed below the cap; rotation = %s", inRotation(c))
 	}
 }
+
+func TestDoCountsOneOutlierSamplePerFailedAttempt(t *testing.T) {
+	for _, tc := range []struct {
+		name, length string
+	}{
+		{"complete 503", "3"},
+		{"truncated 503", "10"},
+		{"reset before headers", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failing := backend(t, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.length == "" {
+					hijackAndClose(w)
+					return
+				}
+				w.Header().Set("Content-Length", tc.length)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, "bad")
+			})
+			healthy := backend(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+			spec := clusterOf("samples", endpointOf(t, "a", failing), endpointOf(t, "b", healthy))
+			spec.Outlier = &OutlierSpec{Consecutive5xx: 2, MaxEjectionPercent: 50}
+			set := newSet(t, Options{Clock: newManualClock()}, spec)
+			c := set.clusters[spec.Name]
+
+			// Round robin reaches the failing endpoint twice in four calls.
+			failures := 0
+			for range 4 {
+				resp, err := set.Do(t.Context(), withTimeouts(post(spec.Name), Timeouts{}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, readErr := readAll(t, resp)
+				if resp.StatusCode == http.StatusOK {
+					continue
+				}
+				failures++
+				switch tc.length {
+				case "":
+					if resp.Local == nil || resp.Local.Kind != KindReset {
+						t.Fatalf("local reply = %v, want reset", resp.Local)
+					}
+				case "10":
+					if body != "bad" || KindOf(readErr) != KindReset {
+						t.Fatalf("truncated body = %q, err = %v", body, readErr)
+					}
+				default:
+					if body != "bad" || readErr != nil {
+						t.Fatalf("complete body = %q, err = %v", body, readErr)
+					}
+				}
+				if got := c.endpoints[0].outlier.current.total; got != failures {
+					t.Fatalf("%d failure(s) produced %d samples", failures, got)
+				}
+				if failures == 1 && inRotation(c) != "ab" {
+					t.Fatal("first failure ejected the endpoint")
+				}
+			}
+			if failures != 2 || inRotation(c) != "b" {
+				t.Fatalf("failures = %d, rotation = %q, want two failures and only b", failures, inRotation(c))
+			}
+		})
+	}
+}

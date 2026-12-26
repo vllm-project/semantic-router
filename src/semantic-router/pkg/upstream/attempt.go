@@ -247,8 +247,9 @@ func (r *run) located(e *Error) *Error {
 // context, and ends its span. A served attempt finishes when its body ends.
 func (r *run) finish(outcome string, failure *Error) {
 	r.once.Do(func() {
-		// The response status already counted before fallback inspected its body.
-		if code, charged := outlierCode(failure); charged && (!r.served || !errors.Is(failure, errResponseStartDeadline)) {
+		// A served attempt already contributed its HTTP status in try.
+		// A later body error still ends the stream, but is not another attempt.
+		if code, charged := outlierCode(failure); charged && !r.served {
 			r.owner.observe(r.ep, code)
 		}
 		r.release()
