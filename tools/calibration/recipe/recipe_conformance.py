@@ -11,6 +11,14 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from recipe_conformance_compare import (
+    PROVENANCE_CAPTURE_ERRORS,
+    build_report_provenance,
+    compare_evaluation_reports,
+    load_saved_reports,
+    merge_shard_provenance,
+    render_comparison_markdown,
+)
 from recipe_conformance_coverage import (
     collect_coverage,
     configured_signal_names,
@@ -859,6 +867,22 @@ def command_eval(args: argparse.Namespace) -> int:
     executed = [
         probe for probe in probes if selected is None or probe.probe_id in set(selected)
     ]
+    inventory_dict = asdict(inventory)
+    try:
+        provenance: dict[str, Any] | None = build_report_provenance(
+            inventory_dict,
+            config,
+            executed,
+            decision_model=getattr(args, "decision_model", None),
+            decision_model_revision=getattr(args, "decision_model_revision", None),
+            style=getattr(args, "style", None),
+        )
+    except PROVENANCE_CAPTURE_ERRORS as exc:
+        print(
+            f"warning: failed to capture evaluation provenance for {args.recipe}: {exc}",
+            file=sys.stderr,
+        )
+        provenance = None
     tag_acceptance = finalize_evaluation(
         evaluation,
         manifest,
@@ -867,7 +891,12 @@ def command_eval(args: argparse.Namespace) -> int:
         partial=selected is not None,
     )
     write_recipe_report(
-        output_dir, asdict(inventory), manifest, evaluation, tag_acceptance
+        output_dir,
+        inventory_dict,
+        manifest,
+        evaluation,
+        tag_acceptance,
+        provenance=provenance,
     )
     print(
         json.dumps(
@@ -957,12 +986,14 @@ def write_recipe_report(
     manifest: dict[str, Any],
     evaluation: dict[str, Any],
     tag_acceptance: dict[str, Any],
+    *,
+    provenance: dict[str, Any] | None = None,
 ) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
-    write_json(
-        output_dir / "eval-report.json",
-        {"inventory": inventory, "evaluation": evaluation},
-    )
+    report_payload: dict[str, Any] = {"inventory": inventory, "evaluation": evaluation}
+    if provenance is not None:
+        report_payload["provenance"] = provenance
+    write_json(output_dir / "eval-report.json", report_payload)
     summary = render_markdown_summary(manifest, evaluation, evaluation, None, None)
     summary = summary.rstrip() + "\n\n" + render_tag_acceptance_markdown(tag_acceptance)
     (output_dir / "summary.md").write_text(summary, encoding="utf-8")
@@ -975,16 +1006,21 @@ def merge_probe_shards(report_root: Path) -> list[str]:
         paths = {
             path.parent.name: path for path in shards_dir.glob("*/eval-report.json")
         }
-        reports = [
-            json.loads(path.read_text(encoding="utf-8")) for path in paths.values()
-        ]
-        if not reports:
+        if not paths:
             continue
-        inventory = reports[0]["inventory"]
+        first_report = json.loads(
+            next(iter(paths.values())).read_text(encoding="utf-8")
+        )
+        inventory = first_report["inventory"]
         count = len(inventory.get("probe_shard_sizes") or ())
-        if sorted(paths) != sorted(str(index) for index in range(count)):
+        expected_shards = [str(index) for index in range(count)]
+        if sorted(paths) != sorted(expected_shards):
             # A missing shard leaves the recipe unreported, so the report fails.
             continue
+        reports = [
+            json.loads(paths[index].read_text(encoding="utf-8"))
+            for index in expected_shards
+        ]
         manifest, probes = load_probe_manifest(REPO_ROOT / inventory["probes"])
         order = {probe.probe_id: index for index, probe in enumerate(probes)}
         results = sorted(
@@ -1014,11 +1050,27 @@ def merge_probe_shards(report_root: Path) -> list[str]:
                 for model in report["evaluation"]["execution"]["expected_entrypoints"]
             }
         )
+        try:
+            provenance = merge_shard_provenance(reports)
+        except ValueError as exc:
+            print(
+                f"warning: shard provenance conflict for {shards_dir.parent.name}: {exc}",
+                file=sys.stderr,
+            )
+            provenance = {
+                "schema_version": "v1",
+                "shard_merge_error": str(exc),
+            }
         tag_acceptance = finalize_evaluation(
             evaluation, manifest, list(order), entrypoints, partial=False
         )
         write_recipe_report(
-            shards_dir.parent, inventory, manifest, evaluation, tag_acceptance
+            shards_dir.parent,
+            inventory,
+            manifest,
+            evaluation,
+            tag_acceptance,
+            provenance=provenance,
         )
         merged.append(shards_dir.parent.name)
     return merged
@@ -1042,6 +1094,26 @@ def command_report_all(args: argparse.Namespace) -> int:
         source_args.output_dir = args.output_dir / source.report_subdir
         result = max(result, command_report(source_args))
     return result
+
+
+def command_compare(args: argparse.Namespace) -> int:
+    baseline = load_saved_reports(args.baseline.resolve())
+    candidate = load_saved_reports(args.candidate.resolve())
+    payload = compare_evaluation_reports(baseline, candidate)
+    markdown = render_comparison_markdown(payload)
+    if args.json_output is not None:
+        write_json(args.json_output.resolve(), payload)
+    if args.markdown_output is not None:
+        md_path = args.markdown_output.resolve()
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text(markdown, encoding="utf-8")
+    if args.format == "json":
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(markdown, end="")
+    if payload["compatible"] or getattr(args, "allow_incompatible", False):
+        return 0
+    return 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1102,7 +1174,11 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate = subparsers.add_parser("eval")
     evaluate.add_argument("--recipe", required=True)
     evaluate.add_argument("--router-url", required=True)
-    evaluate.add_argument("--runtime-config", type=Path)
+    evaluate.add_argument(
+        "--runtime-config",
+        type=Path,
+        help="active Router config matching the target --router-url for entrypoint binding and provenance (does not reconfigure the running router)",
+    )
     evaluate.add_argument(
         "--probe-shard",
         help="evaluate only shard INDEX/COUNT of a manifest that sets evaluation.shards",
@@ -1113,11 +1189,62 @@ def build_parser() -> argparse.ArgumentParser:
         default="deployment",
         help="Policy checks real routing evidence; deployment also requires the expected live model selection.",
     )
+    evaluate.add_argument(
+        "--decision-model",
+        help="override the decision model identifier recorded in eval-report.json provenance (does not reconfigure the running router)",
+    )
+    evaluate.add_argument(
+        "--decision-model-revision",
+        help="override the decision model revision recorded in eval-report.json provenance (does not reconfigure the running router)",
+    )
+    evaluate.add_argument(
+        "--style",
+        help="override the recipe style recorded in eval-report.json provenance",
+    )
     evaluate.set_defaults(func=command_eval)
 
     report = subparsers.add_parser("report")
     report.set_defaults(func=command_report)
     subparsers.add_parser("report-all").set_defaults(func=command_report_all)
+
+    compare = subparsers.add_parser(
+        "compare",
+        help="compare two saved evaluation reports offline across decision models",
+    )
+    compare.add_argument(
+        "--baseline",
+        type=Path,
+        required=True,
+        help="saved baseline eval-report.json or report directory",
+    )
+    compare.add_argument(
+        "--candidate",
+        type=Path,
+        required=True,
+        help="saved candidate eval-report.json or report directory",
+    )
+    compare.add_argument(
+        "--format",
+        choices=("json", "markdown"),
+        default="markdown",
+        help="stdout summary format",
+    )
+    compare.add_argument(
+        "--json-output",
+        type=Path,
+        help="write the structured JSON comparison report to this path",
+    )
+    compare.add_argument(
+        "--markdown-output",
+        type=Path,
+        help="write the Markdown comparison summary to this path",
+    )
+    compare.add_argument(
+        "--allow-incompatible",
+        action="store_true",
+        help="return exit status 0 even when provenance is missing or inputs conflict",
+    )
+    compare.set_defaults(func=command_compare)
     return parser
 
 
