@@ -1,6 +1,10 @@
+import json
+from copy import deepcopy
 from pathlib import Path
 
+import pytest
 import yaml
+from cli.commands.optimize import optimize
 from cli.commands.recipe_learning import build_recipe_learning_artifact
 from cli.commands.recipe_learning_findings import build_run_findings
 from cli.commands.recipe_learning_runs import (
@@ -8,6 +12,7 @@ from cli.commands.recipe_learning_runs import (
     group_runs,
     wilson_interval,
 )
+from click.testing import CliRunner
 
 
 def _record(conversation, turn, model, cost, decision="code", outcome=None, stamp="t"):
@@ -318,3 +323,370 @@ def test_unpriced_second_turn_keeps_the_outcome_but_not_cost_confidence():
     result = build_run_model_choice(a + b, [1.0])["per_decision"]["code"]
     assert result["models"]["A"]["labeled_runs"] == 20
     assert not result["recommendations"][0]["confident"]
+
+
+def _shadow_outcome(
+    verdict="failed",
+    stamp="2026-10-20T02:00:00Z",
+    target_ref="shadow-candidate",
+    source="shadow_dispatch",
+    redacted=False,
+):
+    outcome = {
+        "timestamp": stamp,
+        "source": source,
+        "target": "model",
+        "verdict": verdict,
+    }
+    if redacted:
+        outcome["content_redacted"] = True
+    else:
+        outcome["target_ref"] = target_ref
+        outcome["reason"] = "timeout" if verdict == "failed" else "completed"
+    return outcome
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    [
+        _shadow_outcome(verdict="failed", target_ref="shadow-candidate"),
+        _shadow_outcome(verdict="failed", redacted=True),
+        _shadow_outcome(verdict="failed", source=" SHADOW_DISPATCH ", redacted=True),
+    ],
+    ids=["with-target-ref", "redacted-without-target-ref", "trimmed-case-source"],
+)
+def test_failed_shadow_outcome_alone_leaves_run_unlabeled(shadow):
+    record = _record("run-1", 0, "primary-a", 0.01)
+    record["outcomes"].append(shadow)
+
+    payload = build_run_model_choice([record])
+    stats = payload["per_decision"]["code"]["models"]["primary-a"]
+    assert payload["runs"] == 1
+    assert payload["labeled_runs"] == 0
+    assert stats["runs"] == 1
+    assert stats["labeled_runs"] == 0
+    assert stats["success_rate"] is None
+    assert stats["success_interval"] is None
+    assert stats["cost_per_run"] is None
+
+
+@pytest.mark.parametrize(
+    "shadow_first", [False, True], ids=["primary-first", "shadow-first"]
+)
+@pytest.mark.parametrize("redacted", [False, True], ids=["full", "redacted"])
+def test_later_shadow_failure_does_not_override_primary_good_fit(
+    shadow_first, redacted
+):
+    primary = {
+        "timestamp": "2026-10-20T01:00:00Z",
+        "source": "agent",
+        "target": "model",
+        "target_ref": "primary-a",
+        "verdict": "good_fit",
+    }
+    shadow = _shadow_outcome(
+        verdict="failed",
+        stamp="2026-10-20T02:00:00Z",
+        target_ref="shadow-b",
+        redacted=redacted,
+    )
+    record = _record("run-1", 0, "primary-a", 0.01)
+    record["outcomes"] = [shadow, primary] if shadow_first else [primary, shadow]
+
+    payload = build_run_model_choice([record])
+    stats = payload["per_decision"]["code"]["models"]["primary-a"]
+    assert payload["labeled_runs"] == 1
+    assert stats["labeled_runs"] == 1
+    assert stats["success_rate"] == 1.0
+
+
+@pytest.mark.parametrize("reverse_turns", [False, True], ids=["in-order", "reversed"])
+def test_later_turn_shadow_failure_does_not_override_earlier_primary_outcome(
+    reverse_turns,
+):
+    turn0 = _record(
+        "run-1", 0, "primary-a", 0.01, outcome="good_fit", stamp="2026-10-20T01:00:00Z"
+    )
+    turn1 = _record("run-1", 1, "primary-a", 0.02)
+    turn1["outcomes"].append(
+        _shadow_outcome(verdict="failed", stamp="2026-10-20T02:00:00Z")
+    )
+    records = [turn1, turn0] if reverse_turns else [turn0, turn1]
+
+    payload = build_run_model_choice(records)
+    stats = payload["per_decision"]["code"]["models"]["primary-a"]
+    assert payload["labeled_runs"] == 1
+    assert stats["labeled_runs"] == 1
+    assert stats["success_rate"] == 1.0
+    assert stats["cost_per_run"] == pytest.approx(0.03)
+
+
+@pytest.mark.parametrize(
+    ("source", "verdict"),
+    [("agent", "failed"), ("eval", "underpowered")],
+)
+def test_non_shadow_primary_failures_still_count(source, verdict):
+    record = _record("run-1", 0, "primary-a", 0.01)
+    record["outcomes"].append(
+        {
+            "timestamp": "2026-10-20T01:00:00Z",
+            "source": source,
+            "target": "model",
+            "target_ref": "primary-a",
+            "verdict": verdict,
+        }
+    )
+
+    payload = build_run_model_choice([record])
+    stats = payload["per_decision"]["code"]["models"]["primary-a"]
+    assert payload["labeled_runs"] == 1
+    assert stats["labeled_runs"] == 1
+    assert stats["success_rate"] == 0.0
+
+
+def test_latest_valid_primary_outcome_wins_when_shadow_outcomes_are_present():
+    turn0 = _record("run-1", 0, "primary-a", 0.01)
+    turn0["outcomes"] = [
+        {
+            "timestamp": "2026-10-20T01:00:00Z",
+            "source": "agent",
+            "target": "model",
+            "target_ref": "primary-a",
+            "verdict": "failed",
+        },
+        _shadow_outcome(verdict="failed", stamp="2026-10-20T03:00:00Z"),
+    ]
+    turn1 = _record("run-1", 1, "primary-a", 0.01)
+    turn1["outcomes"] = [
+        {
+            "timestamp": "2026-10-20T02:00:00Z",
+            "source": "agent",
+            "target": "model",
+            "target_ref": "primary-a",
+            "verdict": "good_fit",
+        },
+        _shadow_outcome(verdict="failed", stamp="2026-10-20T04:00:00Z"),
+    ]
+    runs, _ = group_runs([turn1, turn0])
+    assert runs["run-1"].outcome is not None
+    assert runs["run-1"].outcome[1] is True
+
+
+def test_switched_runs_handling_unchanged_with_shadow_outcomes():
+    turn0 = _record(
+        "run-1", 0, "cheap", 0.01, outcome="good_fit", stamp="2026-10-20T01:00:00Z"
+    )
+    turn0["outcomes"].append(
+        _shadow_outcome(verdict="failed", stamp="2026-10-20T02:00:00Z")
+    )
+    turn1 = _record("run-1", 1, "strong", 0.5)
+    payload = build_run_model_choice([turn1, turn0])
+    models = payload["per_decision"]["code"]["models"]
+    assert list(models) == ["cheap"]
+    assert models["cheap"]["runs"] == 1
+    assert models["cheap"]["switched_runs"] == 1
+    assert models["cheap"]["labeled_runs"] == 0
+    assert models["cheap"]["success_rate"] is None
+
+
+def test_shadow_failures_do_not_change_recommendation_and_keep_shadow_evidence(
+    tmp_path,
+):
+    a_records = _runs("A", 20, 20, 0.01, turns=1)
+    b_records = _runs("B", 20, 10, 0.01, turns=1)
+    for row in a_records + b_records:
+        row["outcomes"][0]["source"] = "agent"
+        row["outcomes"][0]["timestamp"] = "2026-10-20T01:00:00Z"
+
+    baseline = build_run_model_choice(a_records + b_records, [1.0])
+    baseline_code = baseline["per_decision"]["code"]
+    assert baseline_code["models"]["A"]["success_rate"] == 1.0
+    assert baseline_code["recommendations"][0]["model"] == "A"
+    assert baseline_code["recommendations"][0]["confident"] is True
+
+    with_shadows = deepcopy(a_records) + deepcopy(b_records)
+    for row in with_shadows[:20]:
+        row["outcomes"].append(
+            _shadow_outcome(
+                verdict="failed",
+                stamp="2026-10-20T02:00:00Z",
+                target_ref="shadow-c",
+            )
+        )
+
+    recipe = {
+        "decisions": [{"name": "code", "modelRefs": [{"model": "B"}, {"model": "A"}]}]
+    }
+    artifact = build_recipe_learning_artifact(
+        with_shadows, {}, recipe, values_per_success=[1.0]
+    )
+    runs_code = artifact["metrics"]["runs"]["per_decision"]["code"]
+    assert runs_code["models"]["A"] == baseline_code["models"]["A"]
+    assert runs_code["models"]["B"] == baseline_code["models"]["B"]
+    assert runs_code["recommendations"] == baseline_code["recommendations"]
+
+    default_findings = [f for f in artifact["findings"] if f["type"] == "default_model"]
+    assert len(default_findings) == 1
+    assert default_findings[0]["evidence"]["recommended_model"] == "A"
+
+    # Shadow outcomes stay intact for decision metrics and per-model experience seeds.
+    assert (
+        artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"]["failed"] == 20
+    )
+    seeds = {
+        item["model"]: item for item in artifact["experience_seed_pack"]["records"]
+    }
+    assert seeds["A"]["good_fit_count"] == 20
+    assert seeds["A"]["failed_count"] == 0
+    assert seeds["shadow-c"]["failed_count"] == 20
+
+    replay_path = tmp_path / "replay.json"
+    replay_path.write_text(
+        json.dumps({"object": "router_replay.list", "data": with_shadows}),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        optimize,
+        [
+            "recipe-learning",
+            "--replay-file",
+            str(replay_path),
+            "--value-per-success",
+            "1",
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    cli_artifact = json.loads(result.stdout)
+    cli_code = cli_artifact["metrics"]["runs"]["per_decision"]["code"]
+    assert cli_code["models"]["A"]["success_rate"] == 1.0
+    assert cli_code["recommendations"][0]["model"] == "A"
+    assert cli_code["recommendations"][0]["confident"] is True
+    assert (
+        cli_artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"]["failed"]
+        == 20
+    )
+
+
+def _keep_warm_outcome(
+    verdict="failed",
+    stamp="2026-10-20T02:00:00Z",
+    target_ref="primary-a",
+    source="prompt_cache_keep_warm",
+    redacted=False,
+):
+    outcome = {
+        "timestamp": stamp,
+        "source": source,
+        "target": "model",
+        "verdict": verdict,
+    }
+    if redacted:
+        outcome["content_redacted"] = True
+    else:
+        outcome["target_ref"] = target_ref
+        outcome["reason"] = "call_failed" if verdict == "failed" else "kept_warm"
+    return outcome
+
+
+@pytest.mark.parametrize(
+    "warm_read",
+    [
+        _keep_warm_outcome(verdict="failed", target_ref="primary-a"),
+        _keep_warm_outcome(verdict="failed", redacted=True),
+        _keep_warm_outcome(
+            verdict="failed", source=" PROMPT_CACHE_KEEP_WARM ", redacted=True
+        ),
+    ],
+    ids=["with-target-ref", "redacted-without-target-ref", "trimmed-case-source"],
+)
+def test_failed_prompt_cache_keep_warm_outcome_alone_leaves_run_unlabeled(warm_read):
+    record = _record("run-1", 0, "primary-a", 0.01)
+    record["outcomes"].append(warm_read)
+
+    payload = build_run_model_choice([record])
+    stats = payload["per_decision"]["code"]["models"]["primary-a"]
+    assert payload["runs"] == 1
+    assert payload["labeled_runs"] == 0
+    assert stats["runs"] == 1
+    assert stats["labeled_runs"] == 0
+    assert stats["success_rate"] is None
+
+
+@pytest.mark.parametrize(
+    "warm_first", [False, True], ids=["primary-first", "warm-first"]
+)
+@pytest.mark.parametrize("redacted", [False, True], ids=["full", "redacted"])
+def test_later_prompt_cache_keep_warm_failure_does_not_override_primary_good_fit(
+    warm_first, redacted
+):
+    primary = {
+        "timestamp": "2026-10-20T01:00:00Z",
+        "source": "agent",
+        "target": "model",
+        "target_ref": "primary-a",
+        "verdict": "good_fit",
+    }
+    warm_read = _keep_warm_outcome(
+        verdict="failed",
+        stamp="2026-10-20T02:00:00Z",
+        target_ref="primary-a",
+        redacted=redacted,
+    )
+    record = _record("run-1", 0, "primary-a", 0.01)
+    record["outcomes"] = [warm_read, primary] if warm_first else [primary, warm_read]
+
+    payload = build_run_model_choice([record])
+    stats = payload["per_decision"]["code"]["models"]["primary-a"]
+    assert payload["labeled_runs"] == 1
+    assert stats["labeled_runs"] == 1
+    assert stats["success_rate"] == 1.0
+
+
+def test_redacted_shadow_failure_skips_experience_attribution_and_preserves_evidence():
+    unlabeled_record = _record("run-unlabeled", 0, "A", 0.01)
+    unlabeled_record["outcomes"].append(
+        _shadow_outcome(verdict="failed", stamp="2026-10-20T02:00:00Z", redacted=True)
+    )
+    unlabeled_artifact = build_recipe_learning_artifact([unlabeled_record], {})
+    assert unlabeled_artifact["metrics"]["runs"]["labeled_runs"] == 0
+    assert (
+        unlabeled_artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"][
+            "failed"
+        ]
+        == 1
+    )
+    assert unlabeled_artifact["experience_seed_pack"]["records"] == []
+
+    labeled_record = _record(
+        "run-labeled",
+        0,
+        "A",
+        0.01,
+        outcome="good_fit",
+        stamp="2026-10-20T01:00:00Z",
+    )
+    labeled_record["outcomes"][0]["source"] = "agent"
+    labeled_record["outcomes"].append(
+        _shadow_outcome(verdict="failed", stamp="2026-10-20T02:00:00Z", redacted=True)
+    )
+    labeled_artifact = build_recipe_learning_artifact([labeled_record], {})
+    assert (
+        labeled_artifact["metrics"]["runs"]["per_decision"]["code"]["models"]["A"][
+            "success_rate"
+        ]
+        == 1.0
+    )
+    assert (
+        labeled_artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"][
+            "failed"
+        ]
+        == 1
+    )
+    seeds = {
+        item["model"]: item
+        for item in labeled_artifact["experience_seed_pack"]["records"]
+    }
+    assert list(seeds) == ["A"]
+    assert seeds["A"]["good_fit_count"] == 1
+    assert seeds["A"]["failed_count"] == 0
