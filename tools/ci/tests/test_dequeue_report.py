@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,8 @@ import unittest
 from io import StringIO
 from pathlib import Path
 from unittest import mock
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/ci"))
@@ -456,6 +459,365 @@ class MainTests(unittest.TestCase):
         forged["comment"]["user"] = {"id": 1, "login": "someone"}
         _, posted = self.run_main(forged, "--post")
         self.assertEqual(posted, [])
+
+
+def escaped_body(state="dequeued", code=CODE, left_at=LEFT_AT) -> str:
+    """A Mergify comment whose JSON payload uses \\u00XX escapes."""
+    raw = body(state=state, code=code, left_at=left_at)
+    # Escape the opening letters of keys/values so the literal string
+    # '"dequeue_reason"' is absent while valid JSON still decodes identically.
+    return (
+        raw.replace('"dequeue_reason"', r'"\u0064equeue_reason"')
+        .replace("INCOMPATIBILITY_", r"\u0049NCOMPATIBILITY_")
+        .replace("PULL_REQUEST_", r"\u0050ULL_REQUEST_")
+    )
+
+
+class TriageTests(unittest.TestCase):
+    def run_triage(
+        self,
+        payload_event: dict,
+        *flags: str,
+        existing=(),
+    ) -> tuple[str, dict[str, str], mock.Mock, dict[str, mock.Mock]]:
+        gh_pages = mock.Mock(return_value=list(existing))
+        mocks = {
+            "read_pull": mock.Mock(return_value=("h" * 40, {"base": {"ref": "main"}})),
+            "check": mock.Mock(
+                return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))
+            ),
+            "publish_status": mock.Mock(),
+            "publish_checking": mock.Mock(),
+            "publish_stopped": mock.Mock(),
+            "post_comment": mock.Mock(),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            event_path = Path(tmp) / "event.json"
+            output_path = Path(tmp) / "github_output.txt"
+            event_path.write_text(json.dumps(payload_event), encoding="utf-8")
+            out = StringIO()
+            with (
+                mock.patch.object(stale_base, "gh_pages", gh_pages),
+                mock.patch.object(stale_base, "read_pull", mocks["read_pull"]),
+                mock.patch.object(stale_base, "check", mocks["check"]),
+                mock.patch.object(
+                    stale_base, "publish_status", mocks["publish_status"]
+                ),
+                mock.patch.object(
+                    stale_base, "publish_checking", mocks["publish_checking"]
+                ),
+                mock.patch.object(
+                    stale_base, "publish_stopped", mocks["publish_stopped"]
+                ),
+                mock.patch.object(
+                    dequeue_report, "post_comment", mocks["post_comment"]
+                ),
+                mock.patch("sys.stdout", out),
+                mock.patch("sys.stderr", StringIO()),
+            ):
+                rc = dequeue_report.main(
+                    [
+                        "--event",
+                        str(event_path),
+                        "--repo",
+                        "o/r",
+                        "--triage",
+                        "--github-output",
+                        str(output_path),
+                        *flags,
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            outputs: dict[str, str] = {}
+            if output_path.exists():
+                for line in output_path.read_text(encoding="utf-8").splitlines():
+                    key, _, value = line.partition("=")
+                    outputs[key] = value
+        return out.getvalue(), outputs, gh_pages, mocks
+
+    def _assert_no_report_side_effects(self, mocks: dict[str, mock.Mock]) -> None:
+        for m in mocks.values():
+            m.assert_not_called()
+
+    def test_genuine_enabled_dequeue_needs_report_without_running_stale_base(
+        self,
+    ) -> None:
+        out, outputs, gh_pages, mocks = self.run_triage(event(), "--post")
+        self.assertIn("decision=report", out)
+        self.assertEqual(outputs, {"needs_report": "true"})
+        gh_pages.assert_called_once()
+        self._assert_no_report_side_effects(mocks)
+
+    def test_disabled_reporting_skips_api_and_stale_base(self) -> None:
+        out, outputs, gh_pages, mocks = self.run_triage(event())
+        self.assertIn("decision=report", out)
+        self.assertIn("reporting is off", out)
+        self.assertEqual(outputs, {"needs_report": "false"})
+        gh_pages.assert_not_called()
+        self._assert_no_report_side_effects(mocks)
+
+    def test_routine_and_unsupported_events_skip_api_and_stale_base(self) -> None:
+        cases = [
+            ("checking", body(state="checking", code=None)),
+            ("merged", body(state="merged", code=None)),
+            ("pushed", body(code="PULL_REQUEST_UPDATED")),
+            ("missing_left_at", body(left_at="")),
+        ]
+        for label, comment_body in cases:
+            with self.subTest(case=label):
+                ev = copy.deepcopy(event())
+                ev["comment"]["body"] = comment_body
+                _, outputs, gh_pages, mocks = self.run_triage(ev, "--post")
+                self.assertEqual(outputs, {"needs_report": "false"})
+                gh_pages.assert_not_called()
+                self._assert_no_report_side_effects(mocks)
+
+    def test_escaped_payloads_respect_reportability_and_feature_flag(self) -> None:
+        # Escaped reportable dequeue with --post -> needs_report=true
+        ev = copy.deepcopy(event())
+        ev["comment"]["body"] = escaped_body()
+        self.assertNotIn('"dequeue_reason"', ev["comment"]["body"])
+        self.assertIn(r"\u00", ev["comment"]["body"])
+        _, outputs, gh_pages, mocks = self.run_triage(ev, "--post")
+        self.assertEqual(outputs, {"needs_report": "true"})
+        gh_pages.assert_called_once()
+        self._assert_no_report_side_effects(mocks)
+
+        # Escaped reportable dequeue with reporting disabled -> needs_report=false, 0 API reads
+        _, outputs_off, gh_pages_off, _ = self.run_triage(ev)
+        self.assertEqual(outputs_off, {"needs_report": "false"})
+        gh_pages_off.assert_not_called()
+
+        # Escaped unsupported dequeue reason -> needs_report=false, 0 API reads
+        ev_unsupported = copy.deepcopy(event())
+        ev_unsupported["comment"]["body"] = escaped_body(code="PULL_REQUEST_UPDATED")
+        _, outputs_u, gh_pages_u, _ = self.run_triage(ev_unsupported, "--post")
+        self.assertEqual(outputs_u, {"needs_report": "false"})
+        gh_pages_u.assert_not_called()
+
+    def test_duplicate_edit_skips_stale_base_but_spoofed_marker_does_not(self) -> None:
+        marker = dequeue_report.MARKER.format(left_at=LEFT_AT)
+        out, outputs, gh_pages, mocks = self.run_triage(
+            event(), "--post", existing=[actions_comment(marker)]
+        )
+        self.assertIn("already reported", out)
+        self.assertEqual(outputs, {"needs_report": "false"})
+        gh_pages.assert_called_once()
+        self._assert_no_report_side_effects(mocks)
+
+        spoof = {"user": {"id": 5, "login": "github-actions[bot]"}, "body": marker}
+        _, outputs_spoof, _, _ = self.run_triage(event(), "--post", existing=[spoof])
+        self.assertEqual(outputs_spoof, {"needs_report": "true"})
+
+    def test_forged_events_never_trigger_api_or_stale_base(self) -> None:
+        forged_user = copy.deepcopy(event())
+        forged_user["comment"]["user"] = {"id": 1, "login": "someone"}
+        spoofed_login = copy.deepcopy(event())
+        spoofed_login["comment"]["user"] = {"id": 1, "login": "mergify[bot]"}
+        non_pr = event(issue={"number": 1})
+        created = event(action="created")
+        broken = copy.deepcopy(event())
+        broken["comment"][
+            "body"
+        ] = "-*- Mergify Payload -*-\n{bad}\n-*- Mergify Payload End -*-"
+
+        for label, ev in (
+            ("user", forged_user),
+            ("spoofed_login", spoofed_login),
+            ("non_pr", non_pr),
+            ("created", created),
+            ("broken", broken),
+        ):
+            with self.subTest(case=label):
+                _, outputs, gh_pages, mocks = self.run_triage(ev, "--post")
+                self.assertEqual(outputs, {"needs_report": "false"})
+                gh_pages.assert_not_called()
+                self._assert_no_report_side_effects(mocks)
+
+    def test_two_phase_run_avoids_redundant_comment_reads_and_preserves_report(
+        self,
+    ) -> None:
+        gh_pages = mock.Mock(return_value=[])
+        read_pull = mock.Mock(return_value=("h" * 40, {"base": {"ref": "main"}}))
+        verdict = stale_base.Verdict(
+            stale_base.STALE, (stale_base.Overlap("a" * 40, "s", ("p/",)),)
+        )
+        check = mock.Mock(return_value=("h" * 40, verdict))
+        publish_checking = mock.Mock()
+        publish_status = mock.Mock()
+        posted: list = []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            event_path = Path(tmp) / "event.json"
+            output_path = Path(tmp) / "github_output.txt"
+            event_path.write_text(json.dumps(event()), encoding="utf-8")
+            with (
+                mock.patch.object(stale_base, "gh_pages", gh_pages),
+                mock.patch.object(stale_base, "read_pull", read_pull),
+                mock.patch.object(stale_base, "check", check),
+                mock.patch.object(stale_base, "publish_checking", publish_checking),
+                mock.patch.object(stale_base, "publish_status", publish_status),
+                mock.patch.object(
+                    dequeue_report,
+                    "post_comment",
+                    side_effect=lambda *a: posted.append(a),
+                ),
+                mock.patch("sys.stdout", StringIO()),
+                mock.patch("sys.stderr", StringIO()),
+            ):
+                # Phase 1: triage
+                dequeue_report.main(
+                    [
+                        "--event",
+                        str(event_path),
+                        "--repo",
+                        "o/r",
+                        "--triage",
+                        "--github-output",
+                        str(output_path),
+                        "--post",
+                    ]
+                )
+                self.assertEqual(
+                    output_path.read_text(encoding="utf-8").strip(),
+                    "needs_report=true",
+                )
+                # Phase 2: report with --skip-duplicate-check
+                dequeue_report.main(
+                    [
+                        "--event",
+                        str(event_path),
+                        "--repo",
+                        "o/r",
+                        "--post",
+                        "--skip-duplicate-check",
+                    ]
+                )
+
+        # Comments API was read exactly once across both phases.
+        gh_pages.assert_called_once()
+        read_pull.assert_called_once()
+        publish_checking.assert_called_once()
+        check.assert_called_once()
+        publish_status.assert_called_once()
+        self.assertEqual(len(posted), 1)
+        self.assertIn("**STALE**", posted[0][2])
+
+    def test_sparse_checkout_files_run_triage_independently(self) -> None:
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows/dequeue-report.yml").read_text(encoding="utf-8")
+        )
+        steps = workflow["jobs"]["report"]["steps"]
+        sparse = [
+            line.strip()
+            for line in steps[0]["with"]["sparse-checkout"].splitlines()
+            if line.strip()
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in sparse:
+                dst = root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, dst)
+            ev_path = root / "event.json"
+            out_path = root / "out.txt"
+            ev_path.write_text(json.dumps(event()), encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(root / "tools/ci/dequeue_report.py"),
+                    "--event",
+                    str(ev_path),
+                    "--repo",
+                    "o/r",
+                    "--triage",
+                    "--github-output",
+                    str(out_path),
+                ],
+                cwd=root,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertIn("reporting is off", proc.stdout)
+            self.assertEqual(
+                out_path.read_text(encoding="utf-8").strip(),
+                "needs_report=false",
+            )
+
+
+class WorkflowTests(unittest.TestCase):
+    def load_workflow(self) -> dict:
+        return yaml.safe_load(
+            (ROOT / ".github/workflows/dequeue-report.yml").read_text(encoding="utf-8")
+        )
+
+    def test_go_setup_and_full_checkout_are_deferred_behind_triage(self) -> None:
+        workflow = self.load_workflow()
+        job = workflow["jobs"]["report"]
+        steps = job["steps"]
+
+        # Job-level authentication, concurrency, permissions and timeout remain intact.
+        self.assertEqual(job["timeout-minutes"], 10)
+        self.assertEqual(
+            job["concurrency"],
+            {
+                "group": "dequeue-report-${{ github.event.issue.number }}",
+                "cancel-in-progress": False,
+            },
+        )
+        self.assertEqual(
+            job["permissions"],
+            {
+                "contents": "read",
+                "actions": "read",
+                "pull-requests": "write",
+                "issues": "write",
+                "statuses": "write",
+            },
+        )
+        self.assertIn("37929162", job["if"])
+        self.assertIn(r"\u00", job["if"])
+
+        # Locate steps by role and verify ordering and gating.
+        triage_idx = next(i for i, s in enumerate(steps) if s.get("id") == "triage")
+        go_idx = next(
+            i
+            for i, s in enumerate(steps)
+            if (s.get("uses") or "").startswith("actions/setup-go@")
+        )
+        self.assertLess(triage_idx, go_idx)
+
+        # Initial checkout is sparse and trusts main (github.sha).
+        initial_checkout = steps[0]
+        self.assertTrue(initial_checkout["uses"].startswith("actions/checkout@"))
+        self.assertEqual(initial_checkout["with"]["ref"], "${{ github.sha }}")
+        self.assertFalse(initial_checkout["with"]["persist-credentials"])
+        self.assertIn(
+            "tools/ci/dequeue_report.py", initial_checkout["with"]["sparse-checkout"]
+        )
+
+        # Full checkout, Go setup, and report step are all gated on triage output.
+        gate = "steps.triage.outputs.needs_report == 'true'"
+        for step in steps[triage_idx + 1 :]:
+            self.assertEqual(step.get("if"), gate, step.get("name"))
+
+        full_checkout = next(
+            s
+            for s in steps[triage_idx + 1 :]
+            if (s.get("uses") or "").startswith("actions/checkout@")
+        )
+        self.assertEqual(full_checkout["with"]["ref"], "${{ github.sha }}")
+        self.assertFalse(full_checkout["with"]["persist-credentials"])
+        self.assertNotIn("sparse-checkout", full_checkout["with"])
+
+        go_step = steps[go_idx]
+        self.assertEqual(go_step["with"]["go-version"], "1.25")
+        self.assertEqual(go_step["with"]["cache-dependency-path"], "**/go.sum")
+
+        report_step = steps[-1]
+        self.assertIn("--post", report_step["run"])
+        self.assertIn("--skip-duplicate-check", report_step["run"])
 
 
 if __name__ == "__main__":
