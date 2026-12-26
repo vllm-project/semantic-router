@@ -374,6 +374,25 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("e2e.streaming", classify([path]).selected_jobs)
 
+    def test_what_a_client_receives_from_the_router_selects_the_client_matrix(self):
+        for path in (
+            "tools/test/clients/client_matrix.py",
+            "tools/make/client-matrix.mk",
+            "src/semantic-router/pkg/protocolcodec/stream_chat.go",
+            "src/semantic-router/pkg/llmprotocol/assistant_text.go",
+            "src/semantic-router/pkg/gateway/apis.go",
+            "src/semantic-router/pkg/upstream/attempt.go",
+            "src/semantic-router/cmd/native_gateway.go",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("client-matrix", classify([path]).selected_jobs)
+        self.assertNotIn(
+            "client-matrix",
+            classify(
+                ["src/semantic-router/pkg/classification/keyword_classifier.go"]
+            ).selected_jobs,
+        )
+
     def test_authoring_contracts_remain_affected_and_manual_without_full_obligation(
         self,
     ):
@@ -386,8 +405,8 @@ class SelectionTests(unittest.TestCase):
         }
         baseline = make_plan([], source_sha=SHA, full=True)
         self.assertTrue(set(cases).isdisjoint(baseline["expected_verification_ids"]))
-        self.assertEqual(len(baseline["verifications"]), 29)
-        self.assertEqual(len(baseline["component_batches"]), 6)
+        self.assertEqual(len(baseline["verifications"]), 30)
+        self.assertEqual(len(baseline["component_batches"]), 7)
         for identity, path in cases.items():
             with self.subTest(identity=identity):
                 self.assertIn(identity, classify([path]).selected_jobs)
