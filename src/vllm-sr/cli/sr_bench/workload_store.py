@@ -10,11 +10,15 @@ import uuid
 from contextlib import contextmanager
 from threading import Lock
 
+from . import workload_contracts as contract
 from .workload_schema import MIGRATIONS
 
-MAX_PROJECT_NAME_LENGTH = 120
 MAX_RETENTION_DAYS = 365
 WORKLOAD_RETRY_SECONDS = 5
+MAX_PROJECT_NAME_LENGTH = 120
+MAX_INGEST_TOKEN_LENGTH = 128
+MAX_TRACE_PAGE_SIZE = 100
+MAX_TRACE_SEARCH_LENGTH = 128
 
 
 def _project_name(value):
@@ -24,6 +28,10 @@ def _project_name(value):
     ):
         raise ValueError(f"name must have 1 to {MAX_PROJECT_NAME_LENGTH} characters")
     return value.strip()
+
+
+class EventConflictError(ValueError):
+    """An event ID is already bound to different captured content."""
 
 
 class WorkloadSetupError(Exception):
@@ -173,6 +181,63 @@ class WorkloadStore:
             raise KeyError(project_id)
         return row
 
+    def ingest(self, token, body):
+        if (
+            not isinstance(token, str)
+            or not token.startswith("srw_")
+            or len(token) > MAX_INGEST_TOKEN_LENGTH
+        ):
+            raise PermissionError("A project ingest token is required")
+        with self.connection() as db:
+            project = db.execute(
+                "SELECT id FROM workload_projects WHERE token_hash=%s FOR SHARE",
+                (hashlib.sha256(token.encode()).hexdigest(),),
+            ).fetchone()
+            if not project:
+                raise PermissionError("Invalid project ingest token")
+            events = contract.validate_batch(body)
+            added = 0
+            for item in events:
+                event = item["event"]
+                row = db.execute(
+                    """INSERT INTO workload_traces(project_id,event_id,payload,sha256,replayable,reasons)
+                    VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(project_id,event_id) DO NOTHING RETURNING seq""",
+                    (
+                        project["id"],
+                        event["event_id"],
+                        self._json(event),
+                        item["sha256"],
+                        item["replayable"],
+                        self._json(item["reasons"]),
+                    ),
+                ).fetchone()
+                if row:
+                    added += 1
+                else:
+                    existing = db.execute(
+                        "SELECT sha256 FROM workload_traces WHERE project_id=%s AND event_id=%s",
+                        (project["id"], event["event_id"]),
+                    ).fetchone()
+                    if existing["sha256"] != item["sha256"]:
+                        raise EventConflictError(
+                            "event_id already exists with different content; batch rolled back"
+                        )
+        return {
+            "accepted": len(events),
+            "inserted": added,
+            "duplicates": len(events) - added,
+        }
+
+    def rotate_token(self, owner, project_id):
+        token = "srw_" + secrets.token_urlsafe(32)
+        with self.connection() as db:
+            self._project(db, project_id, owner, lock=True)
+            row = db.execute(
+                "UPDATE workload_projects SET token_hash=%s WHERE id=%s RETURNING *",
+                (hashlib.sha256(token.encode()).hexdigest(), project_id),
+            ).fetchone()
+        return {**self._public(row), "ingest_token": token}
+
     def retention(self, owner, project_id, days):
         if days is not None and (
             type(days) is not int or not 1 <= days <= MAX_RETENTION_DAYS
@@ -188,6 +253,18 @@ class WorkloadStore:
             ).fetchone()
         return self._public(row)
 
+    def prune_traces(self):
+        with self.connection() as db:
+            db.execute(
+                """WITH expired AS (
+                SELECT t.seq FROM workload_projects p JOIN workload_traces t ON t.project_id=p.id
+                WHERE p.retention_days IS NOT NULL
+                AND t.received_at < now() - p.retention_days * interval '1 day'
+                ORDER BY t.received_at LIMIT 1000 FOR UPDATE OF t SKIP LOCKED
+            )
+            DELETE FROM workload_traces t USING expired WHERE t.seq=expired.seq"""
+            )
+
     def delete_project(self, owner, project_id, confirmed_name):
         with self.connection() as db:
             project = self._project(db, project_id, owner, lock=True)
@@ -195,3 +272,36 @@ class WorkloadStore:
                 raise ValueError("Enter the exact project name to delete it")
             db.execute("DELETE FROM workload_projects WHERE id=%s", (project_id,))
         return {"deleted": True}
+
+    def traces(
+        self, owner, project_id, before=None, limit=50, replayable=False, search=""
+    ):
+        if not 1 <= limit <= MAX_TRACE_PAGE_SIZE or (
+            before is not None and before <= 0
+        ):
+            raise ValueError("limit must be 1-100; before must be a positive cursor")
+        if len(search) > MAX_TRACE_SEARCH_LENGTH:
+            raise ValueError("Trace search must be at most 128 characters")
+        with self.connection() as db:
+            self._project(db, project_id, owner)
+            rows = db.execute(
+                """SELECT * FROM workload_traces WHERE project_id=%s
+                AND (%s::bigint IS NULL OR seq<%s) AND (NOT %s OR replayable)
+                AND (%s = '' OR strpos(lower(event_id), lower(%s)) > 0
+                     OR strpos(lower(payload->>'model'), lower(%s)) > 0)
+                ORDER BY seq DESC LIMIT %s""",
+                (
+                    project_id,
+                    before,
+                    before,
+                    replayable,
+                    search,
+                    search,
+                    search,
+                    limit + 1,
+                ),
+            ).fetchall()
+        return {
+            "traces": [self._public(row) for row in rows[:limit]],
+            "next_cursor": rows[limit - 1]["seq"] if len(rows) > limit else None,
+        }

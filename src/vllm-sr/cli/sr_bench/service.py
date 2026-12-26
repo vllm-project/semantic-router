@@ -285,6 +285,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self, method):
         try:
+            if self.path == workload_routes.CAPTURE_PATH:
+                return workload_routes.capture(self, method)
             actor, role = self._actor()
             owner = None if role == "admin" else actor
             parsed = urlparse(self.path)
@@ -308,7 +310,9 @@ class Handler(BaseHTTPRequestHandler):
             if route[0] == "workloads":
                 # Workload projects can contain private application data, so even
                 # Dashboard admins operate on their own projects here.
-                return workload_routes.workloads(self, method, route, actor)
+                return workload_routes.workloads(
+                    self, method, route, actor, parsed.query
+                )
             if (
                 route in (["replay-options"], ["comparison-options"])
                 and method == "GET"
