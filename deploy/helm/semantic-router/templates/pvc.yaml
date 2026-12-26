@@ -1,5 +1,24 @@
 {{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
 {{- $accessMode := default "ReadWriteOnce" .Values.persistence.accessMode }}
+{{- $lookupCurrent := and .Release.IsUpgrade (not .Values.persistence.storageClassName) }}
+{{- $current := dict }}
+{{- if $lookupCurrent }}
+{{- $current = lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) (include "semantic-router.pvcName" .) | default (dict) }}
+{{- end }}
+{{- $sourceKey := "semantic-router.vllm.ai/storage-class-source" }}
+{{- $annotations := deepCopy (.Values.persistence.annotations | default (dict)) }}
+{{- $clusterDefaultSource := false }}
+{{- if not .Values.persistence.storageClassName }}
+{{- $clusterDefaultSource = or (not $current) (eq (get $annotations $sourceKey) "cluster-default") (eq (dig "metadata" "annotations" $sourceKey "" $current) "cluster-default") }}
+{{- if not $clusterDefaultSource }}
+{{- $clusterDefaultSource = eq (include "semantic-router.legacyModelClassSource" (dict "claim" $current "release" .Release)) "cluster-default" }}
+{{- end }}
+{{- end }}
+{{- if $clusterDefaultSource }}
+{{- $_ := set $annotations $sourceKey "cluster-default" }}
+{{- else }}
+{{- $_ := unset $annotations $sourceKey }}
+{{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -7,7 +26,7 @@ metadata:
   namespace: {{ include "semantic-router.namespace" . }}
   labels:
     {{- include "semantic-router.labels" . | nindent 4 }}
-  {{- with .Values.persistence.annotations }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -20,6 +39,9 @@ spec:
   {{- else }}
   storageClassName: {{ .Values.persistence.storageClassName }}
   {{- end }}
+  {{- else if and $lookupCurrent (not $clusterDefaultSource) (hasKey $current "spec") (hasKey $current.spec "storageClassName") }}
+  {{- /* Preserve an explicit storage class from a pre-existing PVC; it is immutable. */}}
+  storageClassName: {{ $current.spec.storageClassName | quote }}
   {{- end }}
   resources:
     requests:
