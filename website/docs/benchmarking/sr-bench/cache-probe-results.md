@@ -16,7 +16,8 @@ target identity and every planned repeat. Each repeat links its call ID, session
 HTTP `response_status`, transport status, output completion, observed model and
 config acknowledgement. Undispatched repeats have no invented response or token
 values. Requested models and session IDs sent are distinct from Router response
-evidence.
+evidence. A failed call retains the configuration hash acknowledged in
+`x-vsr-trace` if response headers arrived. The expected hash is not a receipt.
 
 Call receipts retain a `provider-cache-observation-v1` observation with the
 selected source, present fields, qualification and usage-event index. Full call

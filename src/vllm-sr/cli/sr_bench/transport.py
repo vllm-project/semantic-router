@@ -409,6 +409,7 @@ def chat(
     done = False
     response = None
     selection_header: str | None = None
+    config_hash: str | None = None
     stop = threading.Event()
     guard_error = []
     # The finalizer fsyncs partial evidence before closing on every exit path.
@@ -446,6 +447,7 @@ def chat(
                 else {}
             ),
             "decision": resp_decision,
+            "config_hash": config_hash,
             "response_status": resp_status,
             "fault_injected": injected_fault is not None,
             "injected_fault": injected_fault,
@@ -498,6 +500,7 @@ def chat(
             ),
         )
         selection_header = response.headers.get("x-vsr-selected-model") or None
+        config_hash = router_receipts(response.headers).get("config_hash")
         injected_fault = fault_receipt(response.headers)
         if response.status_code >= HTTPStatus.BAD_REQUEST:
             raise CallFailure(f"Target HTTP {response.status_code}")
@@ -682,7 +685,6 @@ def chat(
         else:
             result["inference_call_count"] = 1
         result["cost_complete"] = result["cost_usd"] is not None
-        result["config_hash"] = router_receipts(response.headers).get("config_hash")
         if target.get("config_hash") and result["config_hash"] != target["config_hash"]:
             if response.headers.get(TRACE_HEADER) is None:
                 # The Router sends x-vsr-trace only to a caller its

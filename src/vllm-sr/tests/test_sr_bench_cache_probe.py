@@ -124,6 +124,10 @@ class Handler(BaseHTTPRequestHandler):
             if fault == "routed_error":
                 self.send_response(HTTPStatus.TOO_MANY_REQUESTS)
                 self.send_header("x-vsr-selected-model", "reported-model")
+                if provider.config_hash is not None:
+                    self.send_header(
+                        TRACE_HEADER, f"config_hash={json.dumps(provider.config_hash)}"
+                    )
             else:
                 self.send_response(HTTPStatus.NOT_FOUND)
             self.end_headers()

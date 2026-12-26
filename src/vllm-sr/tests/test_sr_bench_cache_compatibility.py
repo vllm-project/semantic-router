@@ -509,6 +509,9 @@ def test_failed_repeat_keeps_only_the_reported_router_selection(
         _, error, undispatched = export["router"]["turns"]
         assert error["status"] == status and error["success"] is False
         assert error["selected_model"] == selected
+        assert error["config_hash"] == (
+            provider.config_hash if selected is not None else None
+        )
         assert error["response_model"] is None and error["cached_tokens"] is None
         assert undispatched["status"] is None and undispatched["selected_model"] is None
         assert (
@@ -556,6 +559,13 @@ def test_failed_calls_and_unstarted_baseline_remain_in_compatibility_output(
             assert export["router"]["turns"][1]["status"] is None
             assert "0" not in export["router"]["status_counts"]
         failed_turn = export["router"]["turns"][1]
+        expected_hash = (
+            provider.config_hash if fault in {"truncated", "length"} else None
+        )
+        assert failed_turn["config_hash"] == expected_hash
+        assert (
+            service.store.calls(report["run_id"])[1].get("config_hash") == expected_hash
+        )
         assert export["router"]["cached_token_source_counts"] == {
             "usage.prompt_tokens_details.cached_tokens": 1
         }
