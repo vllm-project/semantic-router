@@ -28,6 +28,7 @@ func prepareNativeLooperStream(
 	}
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
 	filter := engine.NewChatPublicStreamFilter(streamUsageRequestedByClient(ctx))
+	filter.SetPublicModel(response.Model)
 	body, err = filter.Push(body)
 	if err != nil {
 		return nil, nil, err

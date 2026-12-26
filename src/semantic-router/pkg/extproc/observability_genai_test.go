@@ -51,6 +51,15 @@ func TestUpstreamSpanCarriesGenAIAttributes(t *testing.T) {
 	}
 }
 
+func TestLooperStreamSeparatesLogicalAndProviderModelIdentities(t *testing.T) {
+	attrs, logicalModel, ctx := exportedUpstreamSpanEvidence(
+		t, llmprotocol.OpenAIChatV1, "vllm", true, true,
+	)
+	require.NotNil(t, ctx.SemanticResponse)
+	require.Equal(t, logicalModel, ctx.SemanticResponse.Model)
+	require.Equal(t, "source-model", attrs["gen_ai.response.model"].AsString())
+}
+
 // TestCompleteSemanticStreamSettlesAStreamThatNeverStarted pins the settle path
 // for a response body whose stream state was never created: an unsupported
 // source format never builds one, and settling must not read through it.
@@ -74,6 +83,17 @@ func exportedUpstreamSpanAttributes(
 	providerType string,
 	streaming bool,
 ) (map[string]attribute.Value, string) {
+	attrs, logicalModel, _ := exportedUpstreamSpanEvidence(t, backend, providerType, streaming, false)
+	return attrs, logicalModel
+}
+
+func exportedUpstreamSpanEvidence(
+	t *testing.T,
+	backend llmprotocol.WireFormat,
+	providerType string,
+	streaming bool,
+	looperStreaming bool,
+) (map[string]attribute.Value, string, *RequestContext) {
 	t.Helper()
 	exporter := tracetest.NewInMemoryExporter()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
@@ -98,6 +118,11 @@ func exportedUpstreamSpanAttributes(
 	require.Nil(t, immediate)
 	_, err := router.handleSpecifiedModelRouting(request, logicalModel, "", ctx)
 	require.NoError(t, err)
+	if looperStreaming {
+		ctx.LooperStreamingActive = true
+		ctx.LooperTargetModel = logicalModel
+		ctx.RequestModel = logicalModel
+	}
 
 	contentType, providerBody := "application/json", extProcResponseFixture(backend)
 	if streaming {
@@ -117,8 +142,8 @@ func exportedUpstreamSpanAttributes(
 		for _, attr := range span.Attributes {
 			attrs[string(attr.Key)] = attr.Value
 		}
-		return attrs, logicalModel
+		return attrs, logicalModel, ctx
 	}
 	t.Fatalf("upstream span was not exported; got %d spans", len(exporter.GetSpans()))
-	return nil, ""
+	return nil, "", ctx
 }

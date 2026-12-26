@@ -54,6 +54,15 @@ type streamState struct {
 	closedToolArguments map[int]string
 }
 
+// observedProviderModel returns the model identity decoded from the provider's
+// wire stream before any public-model projection is applied.
+func (state *streamState) observedProviderModel() string {
+	if state == nil {
+		return ""
+	}
+	return state.providerModel
+}
+
 // appendStreamUnknownFields reports each unknown upstream member once per
 // stream. A gateway field that rides every frame would otherwise add one
 // diagnostic per frame and crowd later losses out of the bounded list.
