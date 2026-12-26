@@ -14,6 +14,7 @@ from cli.sr_bench.replay_validation import (
     ReplayEligibilityError,
     ReplayValidator,
 )
+from cli.sr_bench.report import make_report
 from cli.sr_bench.service import PREFIX, Server
 from cli.sr_bench.store import Store
 from click.testing import CliRunner
@@ -121,6 +122,28 @@ def evidence(store, run_id):
             store.events(run_id),
         )
     )
+
+
+def test_binary_fault_summaries_restore_replay_grades_but_not_preview_grades(tmp_path):
+    store = Store(tmp_path)
+    baseline = record(store)
+    document = manifest(True)
+    document["targets"].append({**document["targets"][0], "id": "other"})
+    preview = record(store, document, preview=True)
+    for row in store.results(preview["id"]):
+        store.result(preview["id"], row["case_id"], "other", "completed", row)
+    replayed = replay(store, baseline["id"], preview["id"])
+    for run, graded in ((preview, False), (replayed, True)):
+        report = make_report(store, run["id"])
+        for scope in [report, *report["summary"]["targets"]]:
+            summary = scope["fault_summary"]["unfaulted_tasks"]
+            assert (
+                summary["completed"]
+                == summary["total"]
+                == (4 if scope is report else 2)
+            )
+            assert summary["correct"] == (summary["total"] if graded else None)
+            assert summary["accuracy"] == (1.0 if graded else None)
 
 
 def test_order_only_replay_preserves_sources_and_idempotency(tmp_path, monkeypatch):

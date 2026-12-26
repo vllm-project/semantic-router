@@ -528,7 +528,7 @@ def metric(
             subject,
             total,
             planned_case_ids=planned_case_ids,
-            binary_grades=mode == "live" and not non_binary,
+            binary_grades=mode != "preview" and not non_binary,
         ),
         "queue_wait_p50_s": percentile(
             [r["queue_wait_s"] for r in results if r.get("queue_wait_s") is not None],
@@ -1311,7 +1311,7 @@ def make_report(store, run_id):
             results,
             [c for c in calls if c["role"] == "subject"],
             len(cells),
-            binary_grades=manifest["mode"] == "live"
+            binary_grades=manifest["mode"] != "preview"
             and all(
                 m.get("result_kind", BINARY_RESULT) == BINARY_RESULT for m in metrics
             ),
