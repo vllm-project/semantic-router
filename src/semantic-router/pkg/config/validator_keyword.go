@@ -134,19 +134,20 @@ func validateKeywordInputContract(rule KeywordRule, method string) error {
 	return nil
 }
 
-// validateKeywordThresholds refuses a negative threshold, which the DSL
-// validator refuses too: no word is within a negative edit distance, so a
-// fuzzy rule would never match, and every BM25 or n-gram score is at least a
-// negative threshold, so the threshold would filter nothing. Zero keeps
-// meaning the default.
+// validateKeywordThresholds applies the ranges the DSL validator enforces, so
+// a threshold the DSL refuses is refused in YAML too. A negative
+// fuzzy_threshold makes a fuzzy rule never match (no word is within a negative
+// edit distance), and a negative BM25 or n-gram threshold filters nothing.
+// N-gram similarity is at most 1, so an ngram_threshold above 1 never matches;
+// bm25_threshold takes the same [0, 1] range. Zero keeps meaning the default.
 func validateKeywordThresholds(rule KeywordRule) error {
 	switch {
 	case rule.FuzzyThreshold < 0:
 		return fmt.Errorf("fuzzy_threshold must be >= 0, got %d", rule.FuzzyThreshold)
-	case rule.BM25Threshold < 0:
-		return fmt.Errorf("bm25_threshold must be >= 0, got %v", rule.BM25Threshold)
-	case rule.NgramThreshold < 0:
-		return fmt.Errorf("ngram_threshold must be >= 0, got %v", rule.NgramThreshold)
+	case rule.BM25Threshold < 0 || rule.BM25Threshold > 1:
+		return fmt.Errorf("bm25_threshold must be between 0 and 1, got %v", rule.BM25Threshold)
+	case rule.NgramThreshold < 0 || rule.NgramThreshold > 1:
+		return fmt.Errorf("ngram_threshold must be between 0 and 1, got %v", rule.NgramThreshold)
 	}
 	return nil
 }
