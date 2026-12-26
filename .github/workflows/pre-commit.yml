@@ -44,8 +44,6 @@ jobs:
           cache-dependency-path: |
             tools/agent/requirements.txt
             tools/docs/requirements.txt
-      - uses: ./.github/actions/setup-go-ci
-        if: ${{ !inputs.docs_only }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -70,6 +68,11 @@ jobs:
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-go-ci
+        if: ${{ !inputs.docs_only }}
+        with:
+          cache-scope: source-checks
+          cache: ${{ steps.go_linter_scope.outputs.needed == 'true' }}
       - name: Resolve Go Linter Version
         if: ${{ steps.go_linter_scope.outputs.needed == 'true' }}
         id: golangci_lint

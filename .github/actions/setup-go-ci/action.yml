@@ -2,6 +2,14 @@ name: Set up Go CI
 description: Install the shared Go 1.25 toolchain and cache module downloads.
 
 inputs:
+  cache:
+    description: Restore and save the Go cache for this run.
+    required: false
+    default: "true"
+  cache-scope:
+    description: Stable workload ID for jobs sharing the same dependency paths.
+    required: false
+    default: ""
   cache-dependency-path:
     description: Newline-separated go.sum paths used for the setup-go cache key.
     required: false
@@ -15,9 +23,31 @@ inputs:
 runs:
   using: composite
   steps:
+    # setup-go hashes file contents. Include the workload in that hash so a
+    # smaller job cannot claim another job's immutable cache entry.
+    - name: Scope the Go cache to this workload
+      id: scope
+      if: inputs.cache == 'true' && inputs.cache-scope != ''
+      shell: bash
+      env:
+        CACHE_SCOPE: ${{ inputs.cache-scope }}
+      run: |
+        marker=$(mktemp "$GITHUB_WORKSPACE/.setup-go-ci.XXXXXXXX")
+        echo "path=$marker" >> "$GITHUB_OUTPUT"
+        printf '%s\n' "$CACHE_SCOPE" > "$marker"
+
     - name: Set up Go 1.25
       uses: actions/setup-go@v5
       with:
         go-version: "1.25"
-        cache: true
-        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: |
+          ${{ inputs.cache-dependency-path }}
+          ${{ steps.scope.outputs.path }}
+
+    - name: Remove the Go cache marker
+      if: always() && steps.scope.outputs.path != ''
+      shell: bash
+      env:
+        MARKER: ${{ steps.scope.outputs.path }}
+      run: rm -f -- "$MARKER"
