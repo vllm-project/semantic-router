@@ -29,13 +29,22 @@ type ProgramJSON struct {
 	TestBlocks            []*TestBlockDeclJSON           `json:"testBlocks,omitempty"`
 }
 
+// EntrypointTargetDeclJSON is the JSON form of one weighted entrypoint target.
+type EntrypointTargetDeclJSON struct {
+	Recipe string `json:"recipe"`
+	Weight int    `json:"weight"`
+}
+
 // EntrypointDeclJSON is the JSON form of a request-facing recipe binding.
 type EntrypointDeclJSON struct {
+	API         string                       `json:"api,omitempty"`
 	ClientAuth  *config.EntrypointClientAuth `json:"clientAuth,omitempty"`
 	ReviewModel string                       `json:"reviewModel,omitempty"`
 	MemoryModel string                       `json:"memoryModel,omitempty"`
 	ModelNames  []string                     `json:"modelNames"`
-	Recipe      string                       `json:"recipe"`
+	Recipe      string                       `json:"recipe,omitempty"`
+	Targets     []EntrypointTargetDeclJSON   `json:"targets,omitempty"`
+	Default     bool                         `json:"default,omitempty"`
 	Pos         Position                     `json:"pos"`
 
 	// AllowLossyTranslation is absent when the entrypoint takes the global
@@ -268,9 +277,19 @@ func ProgramToJSON(prog *Program) *ProgramJSON {
 		Plugins:               make([]*PluginDeclJSON, 0, len(prog.Plugins)),
 	}
 	for _, entrypoint := range prog.Entrypoints {
+		var targets []EntrypointTargetDeclJSON
+		if len(entrypoint.Targets) > 0 {
+			targets = make([]EntrypointTargetDeclJSON, 0, len(entrypoint.Targets))
+			for _, target := range entrypoint.Targets {
+				targets = append(targets, EntrypointTargetDeclJSON(target))
+			}
+		}
 		result.Entrypoints = append(result.Entrypoints, &EntrypointDeclJSON{
+			API:         entrypoint.API,
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
 			Recipe:      entrypoint.Recipe,
+			Targets:     targets,
+			Default:     entrypoint.Default,
 			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,

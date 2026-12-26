@@ -283,14 +283,22 @@ func (c *compiler) routes() {
 			api = config.ChatAPI
 		}
 		secret := c.entrypointSecret(path, api, entrypoint)
+		targetRecipes := entrypoint.TargetRecipes()
+		primary := string(entrypoint.PrimaryRecipe())
+		refs := make([]Ref, 0, len(targetRecipes)+1)
+		for _, targetRecipe := range targetRecipes {
+			refs = append(refs, Ref{Kind: KindProgram, Name: string(targetRecipe)})
+		}
+		if len(refs) == 0 {
+			refs = append(refs, Ref{Kind: KindProgram, Name: primary})
+		}
 		for _, model := range entrypoint.ModelNames {
-			program := Ref{Kind: KindProgram, Name: string(entrypoint.Recipe)}
 			route := &Resource{
 				Ref:  Ref{Kind: KindRoute, Name: string(api) + "/" + model},
 				Path: path,
-				Hash: fingerprint(api, model, program.Name, entrypoint.ClientAuth),
-				Refs: []Ref{program},
-				Spec: RouteSpec{API: api, Model: model, Program: program.Name},
+				Hash: fingerprint(api, model, primary, entrypoint.Targets, entrypoint.ClientAuth),
+				Refs: append([]Ref(nil), refs...),
+				Spec: RouteSpec{API: api, Model: model, Program: primary},
 			}
 			if secret != nil {
 				route.Refs = append(route.Refs, secret.Ref)

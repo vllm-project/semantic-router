@@ -61,12 +61,14 @@ class RouterManagementClient:
         *,
         timeout: float = 15,
         token_env: str = "VSR_MGMT_TOKEN",
+        token: str | None = None,
     ) -> None:
         self.base_url = _normalize_management_base_url(
             base_url or default_management_base_url()
         )
         self.timeout = timeout
         self.token_env = token_env
+        self._token = token.strip() if token else ""
 
     def request(
         self,
@@ -83,7 +85,7 @@ class RouterManagementClient:
         headers: dict[str, str] = {"Accept": "application/json"}
         if payload is not None:
             headers["Content-Type"] = "application/json"
-        if token := os.getenv(self.token_env, "").strip():
+        if token := (self._token or os.getenv(self.token_env, "").strip()):
             headers["Authorization"] = f"Bearer {token}"
         if etag:
             headers["If-Match"] = etag

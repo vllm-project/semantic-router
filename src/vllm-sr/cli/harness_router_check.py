@@ -360,31 +360,52 @@ def _own_losses(doc: dict, router: dict, model: str | None) -> dict:
     return router
 
 
-def _entrypoint_recipe(doc: dict, model: str) -> dict | None:
-    """The recipe an entrypoint maps model to, empty when the document does not
-    write it out, None when no entrypoint maps model."""
+def _entrypoint_target_recipes(entry: dict) -> list[str]:
+    targets = entry.get("targets")
+    if isinstance(targets, list) and targets:
+        return [
+            t["recipe"]
+            for t in targets
+            if isinstance(t, dict) and isinstance(t.get("recipe"), str) and t["recipe"]
+        ]
+    recipe = entry.get("recipe")
+    return [recipe] if isinstance(recipe, str) and recipe else []
+
+
+def _entrypoint_recipes(doc: dict, model: str) -> list[dict] | None:
+    """The recipes an entrypoint maps model to, or None when no entrypoint maps model."""
     recipes = [r for r in doc.get("recipes") or [] if isinstance(r, dict)]
     chat = [
         e
         for e in doc.get("entrypoints") or []
         if isinstance(e, dict) and e.get("api") in (None, "", "chat")
     ]
-    recipe = next(
-        (e.get("recipe") for e in chat if model in (e.get("model_names") or [])), None
+    matched_names = next(
+        (
+            _entrypoint_target_recipes(e)
+            for e in chat
+            if model in (e.get("model_names") or [])
+        ),
+        None,
     )
-    if recipe is None and model == "vllm-sr/auto":
+    if matched_names is None and model == "vllm-sr/auto":
         # the Router serves vllm-sr/auto itself when no chat entrypoint maps the default recipe
-        marked = [e.get("recipe") for e in chat if e.get("default")]
+        marked = [
+            _entrypoint_target_recipes(e)[0]
+            for e in chat
+            if e.get("default") and _entrypoint_target_recipes(e)
+        ]
         default = (
             marked[0]
             if marked
             else recipes[0].get("name") if len(recipes) == 1 else "default"
         )
-        if all(e.get("recipe") != default for e in chat):
-            recipe = default
-    if recipe is None:
+        if all(default not in _entrypoint_target_recipes(e) for e in chat):
+            matched_names = [default]
+    if matched_names is None:
         return None
-    return next((r for r in recipes if r.get("name") == recipe), {})
+    by_name = {r.get("name"): r for r in recipes}
+    return [by_name.get(name, {}) for name in matched_names]
 
 
 # The Router's selector algorithms answer with one eligible candidate, so a
@@ -407,15 +428,16 @@ def entrypoint_candidates(doc: dict, model: str) -> list[tuple[list[str], int]] 
     formats = _model_formats(doc)
     if model in formats:
         return [([model], 1)]
-    recipe = _entrypoint_recipe(doc, model)
-    if recipe is None:
+    matched_recipes = _entrypoint_recipes(doc, model)
+    if matched_recipes is None:
         return None
     groups = []
-    for decision in recipe.get("decisions") or []:
-        if not isinstance(decision, dict):
-            continue
-        names = _decision_models(decision)
-        groups.append((names, _candidates_needed(decision, names)))
+    for recipe in matched_recipes:
+        for decision in recipe.get("decisions") or []:
+            if not isinstance(decision, dict):
+                continue
+            names = _decision_models(decision)
+            groups.append((names, _candidates_needed(decision, names)))
     fallback = _get(doc, "providers", "defaults", "model")
     if fallback:
         groups.append(([fallback], 1))
@@ -458,15 +480,17 @@ def entrypoint_executors(doc: dict, model: str) -> list[str]:
     hosted_tool_executors, else its recipe's, else global.router's. One answers
     a call made for a hosted tool, such as WebSearch, that no candidate of its
     decision runs."""
-    recipe = _entrypoint_recipe(doc, model) or {}
-    inherited = recipe.get("hosted_tool_executors")
-    if inherited is None:
-        inherited = _get(doc, "global", "router", "hosted_tool_executors") or []
+    recipes = _entrypoint_recipes(doc, model) or []
+    global_executors = _get(doc, "global", "router", "hosted_tool_executors") or []
     names = []
-    for decision in recipe.get("decisions") or []:
-        if isinstance(decision, dict):
-            own = decision.get("hosted_tool_executors")
-            names.extend(inherited if own is None else own)
+    for recipe in recipes:
+        inherited = recipe.get("hosted_tool_executors")
+        if inherited is None:
+            inherited = global_executors
+        for decision in recipe.get("decisions") or []:
+            if isinstance(decision, dict):
+                own = decision.get("hosted_tool_executors")
+                names.extend(inherited if own is None else own)
     return list(dict.fromkeys(n for n in names if isinstance(n, str)))
 
 
@@ -503,11 +527,16 @@ def web_search_served(doc: dict | None, entrypoint: str) -> bool | None:
 
 
 def recipe_known_limits(doc: dict, model: str) -> bool:
-    """Whether the recipe model maps to drops the candidates a request no longer
+    """Whether every recipe model maps to drops the candidates a request no longer
     fits (candidate_requirements.context: known_limits), so a decision falls
     over to its larger models instead of refusing the request."""
-    recipe = _entrypoint_recipe(doc, model) or {}
-    return _get(recipe, "candidate_requirements", "context") == "known_limits"
+    recipes = _entrypoint_recipes(doc, model)
+    if not recipes:
+        return False
+    return all(
+        _get(recipe, "candidate_requirements", "context") == "known_limits"
+        for recipe in recipes
+    )
 
 
 def caller_provider(doc: dict | None, entrypoint: str | None = None) -> str | None:
@@ -596,14 +625,14 @@ def _agent_fallback(enable: bool) -> str:
 
 def _reachable_decisions(doc: dict, model: str | None) -> list[tuple[dict, dict]]:
     """The recipe and decision of each decision a request for model can take: the
-    entrypoint's recipe, every recipe when model is None or maps nowhere, and none
-    for a provider model asked by name."""
+    entrypoint's target recipes, every recipe when model is None or maps nowhere,
+    and none for a provider model asked by name."""
     if model in _model_formats(doc):
         return []
-    recipe = _entrypoint_recipe(doc, model) if model else None
+    matched = _entrypoint_recipes(doc, model) if model else None
     recipes = (
-        [recipe]
-        if recipe is not None
+        matched
+        if matched is not None
         else [r for r in doc.get("recipes") or [] if isinstance(r, dict)]
     )
     return [

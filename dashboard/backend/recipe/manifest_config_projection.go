@@ -15,7 +15,11 @@ type configDocument struct {
 	Entrypoints []struct {
 		ModelNames []string `yaml:"model_names"`
 		Recipe     string   `yaml:"recipe"`
-		Default    bool     `yaml:"default"`
+		Targets    []struct {
+			Recipe string `yaml:"recipe"`
+			Weight int    `yaml:"weight"`
+		} `yaml:"targets"`
+		Default bool `yaml:"default"`
 	} `yaml:"entrypoints"`
 	Recipes []struct {
 		Name      string `yaml:"name"`
@@ -32,7 +36,12 @@ func (config configDocument) defaultRecipe() routerconfig.RecipeName {
 	}
 	for _, entrypoint := range config.Entrypoints {
 		if entrypoint.Default {
-			return routerconfig.RecipeName(entrypoint.Recipe)
+			if entrypoint.Recipe != "" {
+				return routerconfig.RecipeName(entrypoint.Recipe)
+			}
+			if len(entrypoint.Targets) > 0 {
+				return routerconfig.RecipeName(entrypoint.Targets[0].Recipe)
+			}
 		}
 	}
 	return routerconfig.DefaultRecipeName
@@ -59,16 +68,37 @@ func projectConfig(data []byte) (configProjection, error) {
 	resolved := &routerconfig.RouterConfig{}
 	resolved.UseDefaultRecipe(config.defaultRecipe())
 	for _, entrypoint := range config.Entrypoints {
-		resolved.Entrypoints = append(resolved.Entrypoints, routerconfig.EntrypointMapping{ModelNames: entrypoint.ModelNames, Recipe: routerconfig.RecipeName(entrypoint.Recipe), Default: entrypoint.Default})
+		var targets []routerconfig.EntrypointTarget
+		if len(entrypoint.Targets) > 0 {
+			targets = make([]routerconfig.EntrypointTarget, 0, len(entrypoint.Targets))
+			for _, target := range entrypoint.Targets {
+				targets = append(targets, routerconfig.EntrypointTarget{
+					Recipe: routerconfig.RecipeName(target.Recipe),
+					Weight: target.Weight,
+				})
+			}
+		}
+		resolved.Entrypoints = append(resolved.Entrypoints, routerconfig.EntrypointMapping{
+			ModelNames: entrypoint.ModelNames,
+			Recipe:     routerconfig.RecipeName(entrypoint.Recipe),
+			Targets:    targets,
+			Default:    entrypoint.Default,
+		})
 	}
 	models := map[string]struct{}{}
 	for _, entrypoint := range resolved.EffectiveEntrypoints(routerconfig.ChatAPI) {
-		recipeName := string(entrypoint.Recipe)
+		recipeNames := entrypoint.TargetRecipes()
 		for _, model := range entrypoint.ModelNames {
 			models[model] = struct{}{}
-			projection.modelsByRecipe[recipeName] = append(projection.modelsByRecipe[recipeName], model)
+			for _, recipeName := range recipeNames {
+				name := string(recipeName)
+				projection.modelsByRecipe[name] = append(projection.modelsByRecipe[name], model)
+			}
 		}
-		projection.modelsByRecipe[recipeName] = stableUnique(projection.modelsByRecipe[recipeName])
+		for _, recipeName := range recipeNames {
+			name := string(recipeName)
+			projection.modelsByRecipe[name] = stableUnique(projection.modelsByRecipe[name])
+		}
 	}
 	projection.defaultModels = projection.modelsByRecipe[string(config.defaultRecipe())]
 	counts := Counts{UnifiedModels: len(models), Recipes: len(config.Recipes)}

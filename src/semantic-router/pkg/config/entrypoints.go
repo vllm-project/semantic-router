@@ -45,10 +45,15 @@ func (c *RouterConfig) EffectiveEntrypoints(api InferenceAPI) []EntrypointMappin
 		}
 		entrypoint.Source = EntrypointExplicit
 		entrypoint.ModelNames = append([]string(nil), entrypoint.ModelNames...)
+		if len(entrypoint.Targets) > 0 {
+			targets := make([]EntrypointTarget, len(entrypoint.Targets))
+			copy(targets, entrypoint.Targets)
+			entrypoint.Targets = targets
+		}
 		entrypoint.ClientAuth = entrypoint.ClientAuth.Clone()
 		entrypoint.AllowLossyTranslation = cloneStringListPtr(entrypoint.AllowLossyTranslation)
 		result = append(result, entrypoint)
-		hasDefault = hasDefault || c.IsDefaultRecipe(entrypoint.Recipe)
+		hasDefault = hasDefault || slices.Contains(entrypoint.TargetRecipes(), c.defaultRecipeName())
 	}
 	if api == ChatAPI && !hasDefault {
 		result = append([]EntrypointMapping{{
@@ -117,7 +122,7 @@ func (c *RouterConfig) DefaultEntrypointNames() []string {
 		switch {
 		case entrypoint.Default:
 			marked = append(marked, entrypoint.ModelNames...)
-		case c.IsDefaultRecipe(entrypoint.Recipe):
+		case c.IsDefaultRecipe(entrypoint.PrimaryRecipe()) || slices.Contains(entrypoint.TargetRecipes(), c.defaultRecipeName()):
 			others = append(others, entrypoint.ModelNames...)
 		}
 	}

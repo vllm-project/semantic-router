@@ -399,6 +399,12 @@ entrypoints:
     recipe: privacy-first
     # Clients of this entrypoint keep the reasoning effort they set.
     reasoning_effort_policy: when_client_unset
+  - model_names: ["vllm-sr/exhaustive-canary"]
+    targets:
+      - recipe: default
+        weight: 90
+      - recipe: privacy-first
+        weight: 10
   - api: systemone
     model_names: ["vllm-sr/auto"]
     recipe: native-handwritten

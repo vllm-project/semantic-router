@@ -253,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
             runtime_bindings={
                 "evidence": "replay_api",
                 "router_mgmt_url": "http://127.0.0.1:8080",
+                "actuator": "management",
                 "prune": True,
                 "internal_llm": True,
                 "agent_plugins": 1,

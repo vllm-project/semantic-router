@@ -758,6 +758,7 @@ func (h *RSIHandler) writeIntentYAML(intent RSIIntentDTO) error {
 	}
 	if h.opts.RouterAPIURL != "" {
 		bindings["router_mgmt_url"] = h.opts.RouterAPIURL
+		bindings["actuator"] = "management"
 	}
 	if h.opts.RoutingURL != "" {
 		bindings["router_url"] = h.opts.RoutingURL

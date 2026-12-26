@@ -80,6 +80,13 @@ func TestRSIHandler_StatusSaveAndRun(t *testing.T) {
 	if st.Intent.MinQuality == nil || *st.Intent.MinQuality != 0.80 || st.Intent.MaxP95Ms == nil || *st.Intent.MaxP95Ms != 1200.0 {
 		t.Fatalf("saved constraints mismatch: %+v", st.Intent)
 	}
+	intentBytes, err := os.ReadFile(filepath.Join(h.opts.Workdir, "intent.yaml"))
+	if err != nil {
+		t.Fatalf("read intent.yaml: %v", err)
+	}
+	if !strings.Contains(string(intentBytes), "actuator: management") {
+		t.Fatalf("expected intent.yaml with RouterAPIURL to bind actuator: management, got:\n%s", string(intentBytes))
+	}
 
 	// 3. Seed ledger.jsonl and verify newest-first parsing.
 	ledgerPath := filepath.Join(h.opts.Workdir, "ledger.jsonl")

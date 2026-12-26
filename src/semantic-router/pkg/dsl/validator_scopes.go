@@ -50,11 +50,31 @@ func (v *Validator) checkRecipeScope(recipe *RecipeDecl) {
 func (v *Validator) checkEntrypointScopes(recipeNames map[string]Position) {
 	seenModels := make(map[config.InferenceAPI]map[string]Position)
 	for _, entrypoint := range v.prog.Entrypoints {
-		if _, exists := recipeNames[entrypoint.Recipe]; !exists {
+		api := entrypointAPI(entrypoint)
+		if len(entrypoint.Targets) > 0 {
+			if api == config.SystemOneAPI {
+				v.addDiag(DiagError, entrypoint.Pos, "ENTRYPOINT targets are only supported on chat entrypoints", nil)
+			}
+			seenTargets := make(map[string]struct{}, len(entrypoint.Targets))
+			for idx, target := range entrypoint.Targets {
+				if _, exists := recipeNames[target.Recipe]; !exists {
+					v.addDiag(DiagWarning, entrypoint.Pos,
+						fmt.Sprintf("Entrypoint target %d references unknown recipe %q", idx, target.Recipe), nil)
+				}
+				if _, dup := seenTargets[target.Recipe]; dup {
+					v.addDiag(DiagError, entrypoint.Pos,
+						fmt.Sprintf("Entrypoint targets duplicate recipe %q", target.Recipe), nil)
+				}
+				seenTargets[target.Recipe] = struct{}{}
+				if target.Weight <= 0 {
+					v.addDiag(DiagError, entrypoint.Pos,
+						fmt.Sprintf("Entrypoint target %q weight must be positive", target.Recipe), nil)
+				}
+			}
+		} else if _, exists := recipeNames[entrypoint.Recipe]; !exists {
 			v.addDiag(DiagWarning, entrypoint.Pos,
 				fmt.Sprintf("Entrypoint references unknown recipe %q", entrypoint.Recipe), nil)
 		}
-		api := entrypointAPI(entrypoint)
 		if seenModels[api] == nil {
 			seenModels[api] = make(map[string]Position)
 		}

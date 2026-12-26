@@ -216,7 +216,11 @@ class ScopedCanary:
     def __init__(
         self,
         *,
-        apply: Callable[[dict[str, Any]], None],
+        apply: Callable[[dict[str, Any]], Any] | None = None,
+        apply_canary: Callable[..., Any] | None = None,
+        restore: Callable[[dict[str, Any]], Any] | None = None,
+        base_recipe: str = "rsi",
+        canary_recipe: str = "rsi~canary",
         records: Callable[[], list[dict[str, Any]]],
         tick: Callable[[], None] = lambda: None,
         min_n: int = 60,
@@ -226,7 +230,12 @@ class ScopedCanary:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.apply, self.records, self.tick = apply, records, tick
+        self.apply = apply
+        self.apply_canary = apply_canary
+        self.restore = restore
+        self.base_recipe = base_recipe
+        self.canary_recipe = canary_recipe
+        self.records, self.tick = records, tick
         self.min_n, self.timeout_s, self.poll_s, self.looks = (
             min_n,
             timeout_s,
@@ -240,6 +249,8 @@ class ScopedCanary:
         self, candidate: Candidate, baseline: Version, goal: ResolvedGoal
     ) -> tuple[VerdictResult, dict[str, float], str]:
         base_doc, cand_doc = baseline.document, candidate.document
+        if self.apply_canary is not None:
+            return self._run_recipe_split(base_doc, cand_doc, goal)
         if not scopable(base_doc, cand_doc):
             return (
                 VerdictResult.INCONCLUSIVE,
@@ -317,6 +328,134 @@ class ScopedCanary:
                 if installed_sigterm:
                     signal.signal(signal.SIGTERM, prev_sigterm)
         return verdict  # type: ignore[return-value]
+
+    def _run_recipe_split(
+        self,
+        base_doc: dict[str, Any],
+        cand_doc: dict[str, Any],
+        goal: ResolvedGoal,
+    ) -> tuple[VerdictResult, dict[str, float], str]:
+        if base_doc == cand_doc:
+            return VerdictResult.PASS, {}, "no config change; nothing to canary"
+        top = lambda d: {k: v for k, v in d.items() if k != "recipes"}
+        if top(base_doc) != top(cand_doc):
+            return (
+                VerdictResult.INCONCLUSIVE,
+                {},
+                "global config diff cannot be isolated per recipe",
+            )
+        pct = max(1.0, min(99.0, float(goal.canary_traffic_percent)))
+        before = self.records()
+        seen = {str(r.get("id")) for r in before}
+        restore_fn = self.restore or self.apply
+        prev_sigterm = None
+        installed_sigterm = False
+        if threading.current_thread() is threading.main_thread():
+
+            def _on_sigterm(_signum: int, _frame: Any) -> None:
+                raise SystemExit("canary interrupted by SIGTERM")
+
+            prev_sigterm = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, _on_sigterm)
+            installed_sigterm = True
+        t0, new = self.clock(), []
+        verdict: tuple[VerdictResult, dict[str, float], str] | None = None
+        try:
+            assert self.apply_canary is not None
+            self.apply_canary(cand_doc, pct, base_document=base_doc)
+            for look in range(1, self.looks + 1):
+                target = self.min_n * look
+                while True:
+                    self.tick()
+                    new = [r for r in self.records() if str(r.get("id")) not in seen]
+                    if (
+                        Arm.of(
+                            r for r in new if r.get("recipe") == self.canary_recipe
+                        ).n
+                        >= target
+                    ):
+                        break
+                    if self.clock() - t0 > self.timeout_s:
+                        if verdict is not None:
+                            return verdict
+                        return (
+                            VerdictResult.INCONCLUSIVE,
+                            {},
+                            "canary soak timed out before enough outcomes",
+                        )
+                    self.sleep(self.poll_s)
+                verdict = self._judge_recipe_split(before, new, goal)
+                if verdict[0] != VerdictResult.INCONCLUSIVE:
+                    break
+        finally:
+            try:
+                if restore_fn is not None:
+                    restore_fn(base_doc)
+            finally:
+                if installed_sigterm:
+                    signal.signal(signal.SIGTERM, prev_sigterm)
+        return verdict  # type: ignore[return-value]
+
+    def _judge_recipe_split(
+        self,
+        before: list[dict[str, Any]],
+        new: list[dict[str, Any]],
+        goal: ResolvedGoal,
+    ) -> tuple[VerdictResult, dict[str, float], str]:
+        can = Arm.of(r for r in new if r.get("recipe") == self.canary_recipe)
+        ctrl = Arm.of(r for r in new if r.get("recipe") == self.base_recipe)
+        pre = Arm.of(
+            r for r in before if r.get("recipe") in (None, "", self.base_recipe)
+        )
+        if ctrl.n >= 20:
+            ref = ctrl
+        elif pre.n >= 20:
+            ref = pre
+        else:
+            return (
+                VerdictResult.INCONCLUSIVE,
+                {},
+                f"only {ctrl.n} concurrent and {pre.n} prior control outcomes",
+            )
+        dq = can.mean(can.q) - ref.mean(ref.q)
+        var = can.var(can.q) / can.n + ref.var(ref.q) / ref.n
+        lo = dq - self.z * math.sqrt(var)
+        dc = ref.mean(ref.cost) - can.mean(can.cost)
+        metrics = {
+            "canary_n": float(can.n),
+            "control_n": float(ref.n),
+            "dq": dq,
+            "dq_lo": lo,
+            "cost_gain": dc,
+            "base_quality": ref.mean(ref.q),
+            "base_cost": ref.mean(ref.cost),
+            "quality": can.mean(can.q),
+            "cost": can.mean(can.cost),
+        }
+        detail = (
+            f"recipe-canary {self.canary_recipe} n={can.n} ctrl_n={ref.n} "
+            f"dq={dq:+.4f} lo={lo:+.4f} cost_gain={dc:+.6f}"
+        )
+        if lo <= -goal.non_inferior_delta:
+            return (
+                (
+                    VerdictResult.FAIL
+                    if dq + self.z * math.sqrt(var) < -goal.non_inferior_delta
+                    else VerdictResult.INCONCLUSIVE
+                ),
+                metrics,
+                detail,
+            )
+        from recipe_lab.rsi.evolve.objective import in_recovery
+
+        recovering = in_recovery(goal, float(metrics.get("base_quality") or 0.0))
+        if (
+            dc < 0
+            and goal.profile not in {"quality_first", "agent_stable"}
+            and not recovering
+        ):
+            return VerdictResult.FAIL, metrics, detail + " costlier"
+        return VerdictResult.PASS, metrics, detail
 
     def _judge(
         self, before, new, pool, control, goal

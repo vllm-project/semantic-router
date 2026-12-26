@@ -3,6 +3,7 @@ package dsl
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
@@ -104,6 +105,11 @@ func (c *Compiler) entrypointMaps(recipe config.RecipeName) bool {
 		if config.RecipeName(entrypoint.Recipe) == recipe {
 			return true
 		}
+		for _, target := range entrypoint.Targets {
+			if config.RecipeName(target.Recipe) == recipe {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -131,11 +137,6 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 	seenModels := make(map[config.InferenceAPI]map[string]struct{})
 	var marked *EntrypointDecl
 	for _, entrypoint := range c.prog.Entrypoints {
-		recipeName := config.RecipeName(entrypoint.Recipe)
-		if _, exists := recipeNames[recipeName]; !exists {
-			c.addError(entrypoint.Pos, "ENTRYPOINT references unknown recipe %q", entrypoint.Recipe)
-			continue
-		}
 		if err := entrypoint.ClientAuth.Validate("client_auth"); err != nil {
 			c.addError(entrypoint.Pos, "ENTRYPOINT %v", err)
 			continue
@@ -144,6 +145,58 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 		if api != config.ChatAPI && api != config.SystemOneAPI {
 			c.addError(entrypoint.Pos, "ENTRYPOINT api must be chat or systemone, got %q", entrypoint.API)
 			continue
+		}
+		var recipeName config.RecipeName
+		var targets []config.EntrypointTarget
+		if len(entrypoint.Targets) > 0 {
+			if entrypoint.Recipe != "" {
+				c.addError(entrypoint.Pos, "ENTRYPOINT cannot specify both recipe and targets")
+				continue
+			}
+			if api == config.SystemOneAPI {
+				c.addError(entrypoint.Pos, "ENTRYPOINT targets are only supported on chat entrypoints")
+				continue
+			}
+			seenTargets := make(map[config.RecipeName]struct{}, len(entrypoint.Targets))
+			targets = make([]config.EntrypointTarget, 0, len(entrypoint.Targets))
+			valid := true
+			for idx, target := range entrypoint.Targets {
+				targetRecipe := config.RecipeName(target.Recipe)
+				if targetRecipe == "" {
+					c.addError(entrypoint.Pos, "ENTRYPOINT targets[%d].recipe cannot be empty", idx)
+					valid = false
+					continue
+				}
+				if _, exists := recipeNames[targetRecipe]; !exists {
+					c.addError(entrypoint.Pos, "ENTRYPOINT targets[%d] references unknown recipe %q", idx, target.Recipe)
+					valid = false
+					continue
+				}
+				if _, dup := seenTargets[targetRecipe]; dup {
+					c.addError(entrypoint.Pos, "ENTRYPOINT targets[%d] duplicates recipe %q", idx, target.Recipe)
+					valid = false
+					continue
+				}
+				seenTargets[targetRecipe] = struct{}{}
+				if target.Weight <= 0 {
+					c.addError(entrypoint.Pos, "ENTRYPOINT targets[%d].weight must be positive", idx)
+					valid = false
+					continue
+				}
+				targets = append(targets, config.EntrypointTarget{
+					Recipe: targetRecipe,
+					Weight: target.Weight,
+				})
+			}
+			if !valid {
+				continue
+			}
+		} else {
+			recipeName = config.RecipeName(entrypoint.Recipe)
+			if _, exists := recipeNames[recipeName]; !exists {
+				c.addError(entrypoint.Pos, "ENTRYPOINT references unknown recipe %q", entrypoint.Recipe)
+				continue
+			}
 		}
 		switch entrypoint.ReasoningEffortPolicy {
 		case "", config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever:
@@ -179,6 +232,7 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			API:         config.InferenceAPI(entrypoint.API),
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
 			Recipe:      recipeName,
+			Targets:     targets,
 			Default:     entrypoint.Default,
 			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
@@ -190,7 +244,11 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 	}
 	switch {
 	case marked != nil:
-		c.config.UseDefaultRecipe(config.RecipeName(marked.Recipe))
+		defaultRecipe := config.RecipeName(marked.Recipe)
+		if len(marked.Targets) > 0 {
+			defaultRecipe = config.RecipeName(marked.Targets[0].Recipe)
+		}
+		c.config.UseDefaultRecipe(defaultRecipe)
 	case len(c.config.Recipes) == 0:
 	case len(c.config.Recipes) == 1:
 		c.config.UseDefaultRecipe(c.config.Recipes[0].Name)
@@ -210,7 +268,7 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 func (c *Compiler) markTopLevelDefault() {
 	for i := range c.config.Entrypoints {
 		entrypoint := &c.config.Entrypoints[i]
-		if entrypoint.Recipe == config.DefaultRecipeName && (entrypoint.API == "" || entrypoint.API == config.ChatAPI) {
+		if slices.Contains(entrypoint.TargetRecipes(), config.DefaultRecipeName) && (entrypoint.API == "" || entrypoint.API == config.ChatAPI) {
 			entrypoint.Default = true
 			return
 		}

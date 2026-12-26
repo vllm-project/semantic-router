@@ -46,7 +46,32 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 		decl.API = api
 	}
 	if recipe, ok := getStringField(fields, "recipe"); ok {
-		decl.Recipe = recipe
+		decl.Recipe = strings.TrimSpace(recipe)
+	}
+	var errs []error
+	if rawTargets, ok := fields["targets"]; ok {
+		arr, ok := rawTargets.(ArrayValue)
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s: ENTRYPOINT targets must be an array", decl.Pos))
+		} else {
+			for idx, item := range arr.Items {
+				obj, ok := item.(ObjectValue)
+				if !ok {
+					errs = append(errs, fmt.Errorf("%s: ENTRYPOINT targets[%d] must be an object", decl.Pos, idx))
+					continue
+				}
+				recipe, _ := getStringField(obj.Fields, "recipe")
+				weightVal, hasWeight := obj.Fields["weight"].(IntValue)
+				if !hasWeight {
+					errs = append(errs, fmt.Errorf("%s: ENTRYPOINT targets[%d].weight must be an integer", decl.Pos, idx))
+					continue
+				}
+				decl.Targets = append(decl.Targets, EntrypointTargetDecl{
+					Recipe: strings.TrimSpace(recipe),
+					Weight: weightVal.V,
+				})
+			}
+		}
 	}
 	if review, ok := getStringField(fields, "review_model"); ok {
 		decl.ReviewModel = strings.TrimSpace(review)
@@ -71,11 +96,10 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 			}
 		}
 	}
-	var errs []error
 	var authSeen bool
 	for _, field := range raw.Fields {
 		switch field.Key {
-		case "api", "model_names", "recipe", "default", "review_model", "memory_model", "allow_lossy_translation", "reasoning_effort_policy":
+		case "api", "model_names", "recipe", "targets", "default", "review_model", "memory_model", "allow_lossy_translation", "reasoning_effort_policy":
 		case "client_auth":
 			if authSeen {
 				errs = append(errs, fmt.Errorf("%s: ENTRYPOINT client_auth is declared more than once", decl.Pos))
@@ -94,7 +118,11 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 	if len(decl.ModelNames) == 0 {
 		errs = append(errs, fmt.Errorf("%s: ENTRYPOINT requires a non-empty model_names array", decl.Pos))
 	}
-	if decl.Recipe == "" {
+	hasRecipe := decl.Recipe != ""
+	hasTargets := len(decl.Targets) > 0
+	if hasRecipe && hasTargets {
+		errs = append(errs, fmt.Errorf("%s: ENTRYPOINT cannot specify both recipe and targets", decl.Pos))
+	} else if !hasRecipe && !hasTargets {
 		errs = append(errs, fmt.Errorf("%s: ENTRYPOINT requires recipe", decl.Pos))
 	}
 	return decl, errs

@@ -274,3 +274,104 @@ func TestDefaultRecipeEntrypointsOverrideAndReset(t *testing.T) {
 		t.Fatal("reset persisted the builtin mapping as user configuration")
 	}
 }
+
+func TestWeightedEntrypointRecipeListingAndDeleteProtection(t *testing.T) {
+	configPath := writeDeployTestBaseConfig(t)
+	// Replace single-recipe config with two recipes served via a weighted default entrypoint.
+	weightedYAML := `version: v0.5
+providers:
+  defaults:
+    model: qwen-test
+  models:
+    - name: qwen-test
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+          provider: vllm
+recipes:
+  - name: rsi
+    strategy: priority
+    decisions:
+      - name: base_route
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen-test
+        algorithm:
+          type: static
+  - name: rsi~canary
+    strategy: priority
+    decisions:
+      - name: canary_route
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen-test
+        algorithm:
+          type: static
+entrypoints:
+  - model_names: ["vllm-sr/auto"]
+    default: true
+    targets:
+      - recipe: rsi
+        weight: 90
+      - recipe: rsi~canary
+        weight: 10
+`
+	if err := os.WriteFile(configPath, []byte(weightedYAML), 0o600); err != nil {
+		t.Fatalf("write weighted config: %v", err)
+	}
+	server := &ClassificationAPIServer{configPath: configPath}
+
+	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/config/recipes", nil)
+	listRR := httptest.NewRecorder()
+	server.handleListRecipes(listRR, listReq)
+	requireRecipeResponseCode(t, listRR, http.StatusOK, "list weighted recipes")
+
+	etag := listRR.Header().Get("ETag")
+	var collection recipeCollectionResponse
+	if err := json.Unmarshal(listRR.Body.Bytes(), &collection); err != nil {
+		t.Fatalf("decode collection: %v", err)
+	}
+	byName := map[string]managedRecipeRecord{}
+	for _, r := range collection.Recipes {
+		byName[r.Name] = r
+	}
+	if !byName["rsi"].Default || byName["rsi"].Deletable {
+		t.Fatalf("expected rsi to be default and non-deletable, got %+v", byName["rsi"])
+	}
+	if len(byName["rsi"].Entrypoints) != 1 || byName["rsi"].Entrypoints[0] != "vllm-sr/auto" {
+		t.Fatalf("rsi entrypoints = %v, want [vllm-sr/auto]", byName["rsi"].Entrypoints)
+	}
+	if byName["rsi~canary"].Default || len(byName["rsi~canary"].Entrypoints) != 1 || byName["rsi~canary"].Entrypoints[0] != "vllm-sr/auto" {
+		t.Fatalf("unexpected rsi~canary record: %+v", byName["rsi~canary"])
+	}
+
+	// Deleting primary default recipe must fail with DEFAULT_RECIPE_REQUIRED.
+	delDefault := executeRecipeDelete(t, server, "rsi", etag)
+	requireRecipeResponseCode(t, delDefault, http.StatusConflict, "delete weighted default recipe")
+	if !strings.Contains(delDefault.Body.String(), "DEFAULT_RECIPE_REQUIRED") {
+		t.Fatalf("expected DEFAULT_RECIPE_REQUIRED, got %s", delDefault.Body.String())
+	}
+
+	// Deleting canary target while referenced must fail with RECIPE_IN_USE.
+	delCanary := executeRecipeDelete(t, server, "rsi~canary", etag)
+	requireRecipeResponseCode(t, delCanary, http.StatusConflict, "delete weighted canary recipe")
+	if !strings.Contains(delCanary.Body.String(), "RECIPE_IN_USE") {
+		t.Fatalf("expected RECIPE_IN_USE, got %s", delCanary.Body.String())
+	}
+
+	// Detaching canary target collapses weighted entrypoint back to rsi and lets canary delete succeed.
+	detach := executeRecipePut(t, server, "rsi~canary", recipeMutationRequest{
+		Profile:     managedTestProfile("canary_route"),
+		Entrypoints: stringSlicePointer([]string{}),
+	}, etag)
+	requireRecipeResponseCode(t, detach, http.StatusOK, "detach canary recipe")
+
+	deleted := executeRecipeDelete(t, server, "rsi~canary", detach.Header().Get("ETag"))
+	requireRecipeResponseCode(t, deleted, http.StatusOK, "delete detached canary recipe")
+	requireRecipeAbsent(t, configPath, "rsi~canary")
+}

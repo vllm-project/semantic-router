@@ -354,12 +354,19 @@ type Program struct {
 	TestBlocks           []*TestBlockDecl
 }
 
+// EntrypointTargetDecl is one weighted recipe target inside EntrypointDecl.
+type EntrypointTargetDecl struct {
+	Recipe string
+	Weight int
+}
+
 // EntrypointDecl is the DSL form of one request-facing recipe binding.
 // Default marks the entrypoint of the default recipe.
 type EntrypointDecl struct {
 	API         string
 	ModelNames  []string
 	Recipe      string
+	Targets     []EntrypointTargetDecl
 	Default     bool
 	ClientAuth  *config.EntrypointClientAuth
 	ReviewModel string
