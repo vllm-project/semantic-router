@@ -174,9 +174,6 @@ func (r *OpenAIRouter) executeLooperStreamingGraph(
 		if program.Limits.MaxHops > 0 {
 			usedCalls := max(outcome.PhysicalCalls, outcome.Hops+1)
 			remaining := max(0, program.Limits.MaxHops-usedCalls)
-			if ledger, ok := budget.Current(ctx); ok {
-				remaining = min(remaining, max(0, ledger.Remaining()))
-			}
 			reqCtx.looperRemainingRetries = &remaining
 		}
 	}

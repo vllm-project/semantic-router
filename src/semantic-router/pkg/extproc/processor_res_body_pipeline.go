@@ -115,6 +115,9 @@ func (r *OpenAIRouter) settleNonStreamingUsage(ctx *RequestContext, response *ll
 	observeUpstreamResponse(ctx, response.Model, usage)
 	r.recordReplayUpstream(ctx, response)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
+	if ctx != nil && ctx.LooperStreamingActive {
+		ctx.LooperUsageSettled = true
+	}
 	r.calibrateTokenEstimator(ctx, usage.promptTokens)
 }
 

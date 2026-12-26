@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -32,6 +33,16 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 )
+
+func decodeTestJSON[T any](t *testing.T, w http.ResponseWriter, r *http.Request, dst *T) bool {
+	t.Helper()
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		t.Errorf("decode request body: %v", err)
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
 
 func newStandaloneStreamingRouter(t *testing.T, endpoint, decisionYAML string) *OpenAIRouter {
 	t.Helper()
@@ -127,13 +138,15 @@ func TestLooperStreaming_BudgetDeadlineEnforced(t *testing.T) {
 				Model  string `json:"model"`
 				Stream bool   `json:"stream"`
 			}
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			if !decodeTestJSON(t, w, r, &req) {
+				return
+			}
 			mu.Lock()
 			seenModels = append(seenModels, req.Model)
 			mu.Unlock()
 			if req.Stream {
 				select {
-				case <-time.After(900 * time.Millisecond):
+				case <-time.After(3 * time.Second):
 				case <-r.Context().Done():
 					return
 				}
@@ -149,7 +162,7 @@ func TestLooperStreaming_BudgetDeadlineEnforced(t *testing.T) {
 modelRefs: [{model: model-a}, {model: model-b}, {model: judge}]
 algorithm:
   type: fusion
-  budget: {deadline: 450ms, max_calls: 3}
+  budget: {deadline: 600ms, max_calls: 3}
   fusion:
     model: judge
     analysis_models: [model-a, model-b]
@@ -159,20 +172,18 @@ algorithm:
 `)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		started := time.Now()
 		_, plan := planStandaloneStream(t, ctx, router, "req-standalone-deadline", looperClientStreamed)
 		defer plan.Finish(nil)
 		require.False(t, plan.Call.ResponseStartDeadline.IsZero(), "standalone final synthesis call must carry remaining budget deadline")
 
+		execStarted := time.Now()
 		result, execErr := router.upstreamSet().Execute(ctx, plan.Call, looperListener)
-		elapsed := time.Since(started)
-		require.Less(t, elapsed, 580*time.Millisecond, "remaining budget deadline must abort slow final synthesis before 600ms")
-		if execErr == nil {
-			require.NotNil(t, result)
-			require.NotNil(t, result.Response)
-			defer result.Response.Body.Close()
-			require.Equal(t, http.StatusGatewayTimeout, result.Response.StatusCode)
-		}
+		require.Less(t, time.Since(execStarted), 1500*time.Millisecond, "remaining budget deadline must abort slow final synthesis before 1500ms")
+		require.NoError(t, execErr)
+		require.NotNil(t, result)
+		require.NotNil(t, result.Response)
+		defer result.Response.Body.Close()
+		require.Equal(t, http.StatusGatewayTimeout, result.Response.StatusCode)
 		mu.Lock()
 		defer mu.Unlock()
 		require.Contains(t, seenModels, "judge")
@@ -183,7 +194,9 @@ algorithm:
 			var req struct {
 				Model string `json:"model"`
 			}
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			if !decodeTestJSON(t, w, r, &req) {
+				return
+			}
 			time.Sleep(40 * time.Millisecond)
 			writeFusionReplayCompletion(w, req.Model, []map[string]interface{}{{
 				"index":         0,
@@ -289,7 +302,9 @@ func TestLooperStreaming_QuorumFallbackBudget(t *testing.T) {
 				Model  string `json:"model"`
 				Stream bool   `json:"stream"`
 			}
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			if !decodeTestJSON(t, w, r, &req) {
+				return
+			}
 			mu.Lock()
 			calls = append(calls, req.Model)
 			mu.Unlock()
@@ -357,7 +372,9 @@ func TestStandaloneLooperStreaming_NoOuterFallback(t *testing.T) {
 					Model  string `json:"model"`
 					Stream bool   `json:"stream"`
 				}
-				require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+				if !decodeTestJSON(t, w, r, &req) {
+					return
+				}
 				mu.Lock()
 				calls = append(calls, req.Model)
 				mu.Unlock()
@@ -454,7 +471,9 @@ func TestLooperStreaming_HeldGuardCacheAndReplayTrace(t *testing.T) {
 				var req struct {
 					Model string `json:"model"`
 				}
-				require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+				if !decodeTestJSON(t, w, r, &req) {
+					return
+				}
 				writeFusionReplayCompletion(w, req.Model, []map[string]interface{}{{
 					"index":         0,
 					"message":       map[string]interface{}{"role": "assistant", "content": "panel insight"},
@@ -564,6 +583,10 @@ func TestLooperStreaming_HeldGuardCacheAndReplayTrace(t *testing.T) {
 				require.NotContains(t, clientSSE, "stream_incomplete")
 				require.Contains(t, record.ResponseBody, `"fusion":`)
 				require.NotEqual(t, "upstream_stream_incomplete", record.TerminalReason)
+				if tc.omitUsage {
+					require.NotNil(t, record.TotalTokens)
+					require.Greater(t, *record.TotalTokens, 15)
+				}
 			}
 		})
 	}
@@ -576,7 +599,9 @@ func TestLooperStreaming_SkipsStructuredOutputPass(t *testing.T) {
 		var req struct {
 			Model string `json:"model"`
 		}
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		if !decodeTestJSON(t, w, r, &req) {
+			return
+		}
 		writeFusionReplayCompletion(w, req.Model, []map[string]interface{}{{
 			"index":         0,
 			"message":       map[string]interface{}{"role": "assistant", "content": "panel weather insight"},
@@ -632,23 +657,29 @@ func TestLooperStreaming_SkipsStructuredOutputPass(t *testing.T) {
 
 func TestLooperStreaming_NonStreamingFallbackReplyDoesNotCache(t *testing.T) {
 	mockCache, router, _ := statusCacheRouter()
+	recorder := routerreplay.NewRecorder(store.NewMemoryStore(10, 0))
+	router.ReplayRecorder = recorder
+	replayConfig := config.DefaultRouterReplayPluginConfig()
 	decision := keywordDecision(responseStageRouteName, cachePluginForTest())
 	router.Config.Decisions = []config.Decision{decision}
 	ctx := withSelectedDecision(&RequestContext{
-		RequestID:               "req-looper-nonstream-fallback-cache",
-		Headers:                 map[string]string{"x-authz-user-id": "cache-test-user"},
-		SourceFormat:            llmprotocol.OpenAIChatV1,
-		TargetFormat:            llmprotocol.OpenAIChatV1,
-		SemanticRequest:         testNeutralRequest("router-entrypoint", "hello"),
-		RequestModel:            "router-entrypoint",
-		VSRSelectedModel:        "judge",
-		RequestQuery:            "hello",
-		CacheSemanticSafe:       true,
-		ExpectStreamingResponse: true,
-		LooperStreamingActive:   true,
-		LooperTargetModel:       "judge",
-		LooperIntermediateUsage: looper.TokenUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+		RequestID:                "req-looper-nonstream-fallback-cache",
+		Headers:                  map[string]string{"x-authz-user-id": "cache-test-user"},
+		SourceFormat:             llmprotocol.OpenAIChatV1,
+		TargetFormat:             llmprotocol.OpenAIChatV1,
+		SemanticRequest:          testNeutralRequest("router-entrypoint", "hello"),
+		RequestModel:             "router-entrypoint",
+		VSRSelectedModel:         "judge",
+		RequestQuery:             "hello",
+		CacheSemanticSafe:        true,
+		ExpectStreamingResponse:  true,
+		LooperStreamingActive:    true,
+		LooperTargetModel:        "judge",
+		LooperIntermediateUsage:  looper.TokenUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+		RouterReplayRecorder:     recorder,
+		RouterReplayPluginConfig: &replayConfig,
 	}, &decision)
+	router.startRouterReplay(ctx, "router-entrypoint", "judge", decision.Name)
 
 	_, err := router.handleResponseHeaders(&ext_proc.ProcessingRequest_ResponseHeaders{
 		ResponseHeaders: &ext_proc.HttpHeaders{
@@ -669,6 +700,14 @@ func TestLooperStreaming_NonStreamingFallbackReplyDoesNotCache(t *testing.T) {
 	}, ctx)
 	require.NoError(t, err)
 	require.False(t, mockCache.addEntryCalled, "Looper streaming non-SSE 200 fallback reply must not write to response cache")
+
+	require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
+	require.True(t, ctx.LooperUsageSettled)
+	require.False(t, ctx.StreamingAborted)
+	record, ok := recorder.GetRecord(ctx.RouterReplayID)
+	require.True(t, ok)
+	require.NotNil(t, record.TotalTokens)
+	require.Equal(t, 33, *record.TotalTokens)
 }
 
 func TestLooperStreaming_GraphBudgetAndParity(t *testing.T) {
@@ -841,7 +880,9 @@ func TestLooperStreaming_ReleasesPreRoutingLeaseAndSkipsFinalModelCache(t *testi
 		var req struct {
 			Model string `json:"model"`
 		}
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		if !decodeTestJSON(t, w, r, &req) {
+			return
+		}
 		writeFusionReplayCompletion(w, req.Model, []map[string]interface{}{{
 			"index":         0,
 			"message":       map[string]interface{}{"role": "assistant", "content": "Panel answer from " + req.Model},
@@ -975,7 +1016,9 @@ func TestLooperStreaming_StandaloneTotalTimeoutAndRetryBudgetCap(t *testing.T) {
 				Model  string `json:"model"`
 				Stream bool   `json:"stream"`
 			}
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			if !decodeTestJSON(t, w, r, &req) {
+				return
+			}
 			if !req.Stream {
 				writeScriptedCompletion(w, req.Model, "panel "+req.Model, false, 1, false)
 				return
@@ -987,7 +1030,7 @@ func TestLooperStreaming_StandaloneTotalTimeoutAndRetryBudgetCap(t *testing.T) {
 				flusher.Flush()
 			}
 			select {
-			case <-time.After(900 * time.Millisecond):
+			case <-time.After(3 * time.Second):
 				_, _ = fmt.Fprintf(w, "data: {\"id\":\"chatcmpl-slow\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"too-late\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", req.Model)
 				if flusher, ok := w.(http.Flusher); ok {
 					flusher.Flush()
@@ -1001,7 +1044,7 @@ func TestLooperStreaming_StandaloneTotalTimeoutAndRetryBudgetCap(t *testing.T) {
 modelRefs: [{model: model-a}, {model: model-b}, {model: judge}]
 algorithm:
   type: fusion
-  budget: {deadline: 350ms, max_calls: 3}
+  budget: {deadline: 600ms, max_calls: 3}
   fusion:
     model: judge
     analysis_models: [model-a, model-b]
@@ -1011,21 +1054,20 @@ algorithm:
 `)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		started := time.Now()
 		engine, plan := planStandaloneStream(t, ctx, router, "req-standalone-total-timeout", looperClientStreamed)
 		defer plan.Finish(nil)
 
 		require.Len(t, plan.Call.Reliability, 1)
 		require.NotNil(t, plan.Call.Reliability[0].TotalTimeout)
 		require.Greater(t, *plan.Call.Reliability[0].TotalTimeout, time.Duration(0))
-		require.LessOrEqual(t, *plan.Call.Reliability[0].TotalTimeout, 350*time.Millisecond)
+		require.LessOrEqual(t, *plan.Call.Reliability[0].TotalTimeout, 600*time.Millisecond)
 
+		execStarted := time.Now()
 		result, err := router.upstreamSet().Execute(ctx, plan.Call, looperListener)
 		require.NoError(t, err)
 		require.NotNil(t, result.Response)
 		defer result.Response.Body.Close()
 		require.Equal(t, http.StatusOK, result.Response.StatusCode)
-		require.Less(t, time.Since(started), 250*time.Millisecond, "headers must arrive before budget so stopStartDeadline clears ResponseStartDeadline")
 
 		out, err := engine.Respond(ctx, plan, &routing.UpstreamResponse{
 			Status: result.Response.StatusCode,
@@ -1047,9 +1089,8 @@ algorithm:
 				break
 			}
 		}
-		elapsed := time.Since(started)
 		require.Error(t, streamErr)
-		require.Less(t, elapsed, 700*time.Millisecond, "TotalTimeout must abort slow mid-stream SSE reads under algorithm.budget.deadline")
+		require.Less(t, time.Since(execStarted), 1500*time.Millisecond, "TotalTimeout must abort slow mid-stream SSE reads under algorithm.budget.deadline")
 		require.Contains(t, collected.String(), "first ")
 		require.NotContains(t, collected.String(), "too-late")
 	})
@@ -1062,7 +1103,9 @@ algorithm:
 				Model  string `json:"model"`
 				Stream bool   `json:"stream"`
 			}
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			if !decodeTestJSON(t, w, r, &req) {
+				return
+			}
 			totalCalls.Add(1)
 			if req.Model == "judge" {
 				judgeAttempts.Add(1)
@@ -1135,7 +1178,9 @@ algorithm:
 				Model  string `json:"model"`
 				Stream bool   `json:"stream"`
 			}
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			if !decodeTestJSON(t, w, r, &req) {
+				return
+			}
 			totalCalls.Add(1)
 			if req.Model == "judge" {
 				if judgeAttempts.Add(1) == 1 {

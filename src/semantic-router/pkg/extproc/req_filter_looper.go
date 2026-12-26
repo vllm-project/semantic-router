@@ -328,6 +328,10 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 			statusCode = 400
 			reason = "looper_stream_dispatch_bad_request"
 			msg = "Looper streaming dispatch rejected: " + err.Error()
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			statusCode = 504
+			reason = "looper_streaming_deadline_exceeded"
+			msg = "Looper intermediate execution failed"
 		} else if errors.Is(err, context.Canceled) {
 			statusCode = 499
 			lifecycleState = routerreplay.LifecycleAborted
@@ -348,17 +352,6 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 			planEvidence,
 		)
 		return dispatchResponse, nil
-	}
-
-	if !reqCtx.looperBudgetDeadline.IsZero() && time.Until(reqCtx.looperBudgetDeadline) <= 0 {
-		reqCtx.LooperStreamingActive = false
-		r.releaseFailedSpend(reqCtx)
-		finalizeLooperQuorumOutcome(reqCtx, plan.QuorumOutcome, decision, false)
-		return r.recordLooperFailureWithLifecycle(
-			reqCtx, originalModel, decision, 504,
-			"Looper intermediate execution failed", routerreplay.LifecycleFailed, "looper_streaming_deadline_exceeded",
-			planEvidence,
-		), nil
 	}
 
 	dispatchedModelsUsed := appendUniqueModel(plan.ModelsUsed, targetModel)
@@ -430,12 +423,23 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 ) (resp *ext_proc.ProcessingResponse, synthesisTextBytes int, err error) {
 	if reqCtx != nil {
 		wasStreamingActive := reqCtx.LooperStreamingActive
+		wasRequestModel, wasSelectedModel := reqCtx.RequestModel, reqCtx.VSRSelectedModel
 		clientSemanticReq := reqCtx.SemanticRequest
 		clientEnvelope := reqCtx.ProtocolEnvelope
+		origTraceCtx := reqCtx.TraceContext
+		var cancelDeadline context.CancelFunc
+		if !reqCtx.looperBudgetDeadline.IsZero() {
+			reqCtx.TraceContext, cancelDeadline = context.WithDeadline(selectionRequestContext(reqCtx), reqCtx.looperBudgetDeadline)
+		}
 		reqCtx.LooperStreamingActive = true
 		defer func() {
+			if cancelDeadline != nil {
+				cancelDeadline()
+			}
+			reqCtx.TraceContext = origTraceCtx
 			if err != nil || resp.GetImmediateResponse() != nil {
 				reqCtx.LooperStreamingActive = wasStreamingActive
+				reqCtx.RequestModel, reqCtx.VSRSelectedModel = wasRequestModel, wasSelectedModel
 			}
 			reqCtx.SemanticRequest = clientSemanticReq
 			reqCtx.ProtocolEnvelope = clientEnvelope

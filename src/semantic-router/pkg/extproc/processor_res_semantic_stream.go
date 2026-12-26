@@ -841,18 +841,19 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		r.recordReplayUpstream(ctx, semanticResponse)
 	}
 	r.reportSemanticStreamingUsage(ctx, completionLatency, usage)
-	heldCleanNoUsage := ctx.ResponseGuardHold != nil && responseErr == nil && ctx.SemanticStreamState.delivered()
+	heldCleanNoUsage := ctx.ResponseGuardHold != nil && !ctx.StreamingAborted && responseErr == nil && ctx.SemanticStreamState.delivered()
 	if ctx.LooperStreamingActive {
 		if !usage.invalid || heldCleanNoUsage {
 			ctx.LooperUsageSettled = true
 			if usage.invalid {
-				prompt := int(ctx.LooperIntermediateUsage.PromptTokens)
-				completion := int(ctx.LooperIntermediateUsage.CompletionTokens) + estimateAbortedLooperOutputTokens(ctx.SemanticStreamState)
-				r.updateRouterReplayUsageCost(ctx, routerreplay.UsageCost{
-					PromptTokens:     replayIntPtr(prompt),
-					CompletionTokens: replayIntPtr(completion),
-					TotalTokens:      replayIntPtr(prompt + completion),
-				})
+				usage = responseUsageMetrics{
+					promptTokens:     int(ctx.LooperIntermediateUsage.PromptTokens),
+					completionTokens: int(ctx.LooperIntermediateUsage.CompletionTokens) + estimateAbortedLooperOutputTokens(ctx.SemanticStreamState),
+				}
+				r.updateRouterReplayUsageCost(ctx, r.buildReplayUsageCost(ctx, usage))
+				if responseUsageTotal(usage) > 0 {
+					recordSessionTurn(ctx, usage, sessiontelemetry.TurnPricing{})
+				}
 			}
 			logging.ComponentEvent("extproc", "looper_streaming_completed", map[string]interface{}{
 				"request_id":        ctx.RequestID,
