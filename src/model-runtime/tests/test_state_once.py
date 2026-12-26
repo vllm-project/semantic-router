@@ -294,6 +294,47 @@ def test_the_branched_convolution_matches_the_gapped_layout():
         assert int(source.max()) < total and int(real.max()) < len(source)
 
 
+def test_a_long_state_run_convolves_in_chunks_with_the_whole_run_result(monkeypatch):
+    """A state run that splits in two chunks keeps the whole run's values, leads included."""
+    from vllm_srun.engines.native.models import branch as branch_module
+
+    monkeypatch.setattr(branch_module, "CONV_CHUNK_ROWS", 4)
+    torch.manual_seed(4)
+    states, blocks, owners = [7], [3], [0]
+    total = sum(states) + sum(blocks)
+    channels, window = 5, 4
+    x = torch.randn(1, total, channels)
+    weight, bias = torch.randn(channels, window), torch.randn(channels)
+
+    def conv(value):
+        return causal_conv1d_ref(value, weight, bias)
+
+    for layout in LAYOUTS:
+        branches = Branches(states, blocks, owners, layout, torch.device("cpu"))
+        gapped = branches.gapped(x, window)
+        want = branches.ungapped(conv(gapped.transpose(1, 2)).transpose(1, 2), window)
+        got = branches.convolved(x, window, conv)
+        assert got.shape == want.shape == (1, total, channels)
+        assert torch.allclose(got, want, atol=1e-6)
+
+
+def test_a_run_longer_than_two_chunks_convolves_whole(monkeypatch):
+    """Runs past two chunks keep the whole-run call (the vendor tiling is fast there)."""
+    from vllm_srun.engines.native.models import branch as branch_module
+
+    monkeypatch.setattr(branch_module, "CONV_CHUNK_ROWS", 4)
+    calls = []
+
+    def counting_conv(value):
+        calls.append(value.shape[-1])
+        return value
+
+    run = torch.randn(1, 11, 3)
+    out = branch_module._convolve_run(counting_conv, run, 4)
+    assert out.shape == run.shape
+    assert calls == [11]
+
+
 def test_a_state_shorter_than_the_window_keeps_its_zero_leads():
     torch.manual_seed(3)
     states, blocks, owners = [2, 5], [1, 3], [0, 1]
@@ -389,6 +430,36 @@ def test_sdpa_attention_aligns_a_causal_block_at_the_end_of_its_keys():
         q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
     )
     assert torch.allclose(got, want, atol=1e-6)
+
+
+def test_sdpa_attention_prefers_the_npu_fused_kernel(monkeypatch):
+    from vllm_srun.accel import npu_attention
+    from vllm_srun.engines.native.models import branch as branched
+
+    torch.manual_seed(3)
+    q = torch.randn(4, 2, 8)
+    k, v = torch.randn(10, 1, 8), torch.randn(10, 1, 8)
+    calls = []
+
+    def fake(query, key, value, *, causal, scale):
+        calls.append((tuple(query.shape), tuple(key.shape), causal, scale))
+        return torch.zeros(query.shape, dtype=query.dtype)
+
+    monkeypatch.setattr(npu_attention, "attention", fake)
+    got = branched._sdpa_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    assert torch.equal(got, torch.zeros(4, 2, 8))
+    assert calls == [((4, 2, 8), (10, 1, 8), True, 0.5)]
+
+    monkeypatch.setattr(npu_attention, "attention", lambda *args, **kwargs: None)
+    fallback = branched._sdpa_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    want = branched.reference_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    assert torch.allclose(fallback, want, atol=1e-6)
 
 
 def test_attend_dispatches_half_precision_npu_segments_to_sdpa(monkeypatch):

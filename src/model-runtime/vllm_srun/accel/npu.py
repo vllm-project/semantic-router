@@ -124,6 +124,14 @@ class NPUAccelerator(Accelerator):
         ):
             for name, fn in npu_fused.approximate_wrappers().items():
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=False))
+        # The slots measured approximate on this SoC: the fused RMSNorm rounds
+        # its output once where the reference normalizes in FP32 and casts
+        # after. Off by default (a family's consent alone cannot tell which
+        # approximation it agreed to), and the family's
+        # ``DtypePolicy.approximate_kernels`` has to allow the slot too
+        # (``KernelSet.select``).
+        for name, fn in npu_fused.approximate(soc).items():
+            kernels.register(Kernel(name, fn, "torch-npu-fused", exact=False))
         # The fla-npu Ascend C chunk: approximate (a bounded rounding path of
         # the reference; per-call divergence at the BF16 GDN floor). It
         # registers only on the explicit FLA_NPU_APPROXIMATE opt-in (off by

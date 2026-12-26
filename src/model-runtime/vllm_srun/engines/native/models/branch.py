@@ -38,6 +38,7 @@ import numpy.typing as npt
 import torch
 import torch.nn.functional as F
 
+from ....accel import npu_attention
 from ..quantized import project
 from .tree import varlen
 
@@ -109,6 +110,39 @@ class Context:
     def nbytes(self) -> int:
         held = [self.keys, self.values, self.reads]
         return sum(t.numel() * t.element_size() for t in held if t is not None)
+
+
+# A state run longer than this many rows convolves in chunks. The vendor conv1d
+# picks a slow tiling for a run of ~32k rows: measured on Ascend 910_9362, one
+# 8,192-channel run takes 0.49 ms at 16k rows, 6.33 ms at 32k and 1.86 ms at
+# 64k, so a run that splits in two 16k chunks keeps the fast tiling. Longer runs
+# stay whole: the vendor tiling is fast there (1.86 ms at 64k) and the chunk
+# joins cost more than they save.
+CONV_CHUNK_ROWS = 16384
+
+
+def _convolve_run(
+    conv: Callable[[torch.Tensor], torch.Tensor], run: torch.Tensor, window: int
+) -> torch.Tensor:
+    """``conv`` (causal, left padding ``window - 1``) over one ``[1, T, C]`` run, in chunks.
+
+    A run up to two chunks splits once; the first chunk is the run's head (the
+    convolution's own left padding gives it the zeros before row 0), and the
+    second carries the ``window - 1`` rows in front of it, so its rows read the
+    same inputs they read in a whole-run call; its own first ``window - 1``
+    outputs only serve that lead and are dropped.
+    """
+    length = run.shape[1]
+    if length <= CONV_CHUNK_ROWS or length > 2 * CONV_CHUNK_ROWS:
+        return conv(run.transpose(1, 2)).transpose(1, 2)
+    lead = window - 1
+    # The chunks stay in the convolution's ``[1, C, T]`` layout and join along
+    # their last dim: a transposed join copies strided, which costs more than
+    # the convolution it splits.
+    first = conv(run[:, :CONV_CHUNK_ROWS].transpose(1, 2))
+    piece = run[:, CONV_CHUNK_ROWS - lead :].transpose(1, 2)
+    second = conv(piece)[:, :, lead:]
+    return torch.cat([first, second], dim=2).transpose(1, 2)
 
 
 class Branches:
@@ -269,7 +303,7 @@ class Branches:
         for index in range(len(self.states)):
             begin = self.cu_states_host[index]
             end = self.cu_states_host[index + 1]
-            parts.append(conv(x[:, begin:end].transpose(1, 2)).transpose(1, 2))
+            parts.append(_convolve_run(conv, x[:, begin:end], window))
         parts.append(conv(x[:, source].transpose(1, 2)).transpose(1, 2)[:, real])
         return parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
 
@@ -775,18 +809,25 @@ def _sdpa_attention(
     scale: float,
     groups: int,
 ) -> torch.Tensor:
-    """Each segment alone through ``F.scaled_dot_product_attention``; ``[Tq, H, D]`` outputs.
+    """Each segment alone through the NPU's device attention; ``[Tq, H, D]`` outputs.
 
-    The NPU's SDPA is its fused attention kernel (the one the dense rows run), so a
-    branched forward on the NPU keeps it instead of ``reference_attention``'s
-    materialized FP32 scores. Same contract as ``reference_attention``: segment ``i``
-    of the queries attends to segment ``i`` of the keys (``[Tk, H / groups, D]``), a
-    ``causal`` mask is aligned at the end of the key segment, and the output keeps the
-    query dtype. A square segment runs mask-free (``is_causal``, GQA in-kernel); a
-    block segment (fewer queries than keys) builds its small aligned mask.
+    On the NPU the segment runs ``torch_npu.npu_fused_infer_attention_score`` in
+    its packed ``[T, H, D]`` (TND) layout when the op is available -- the vendor
+    kernel vLLM-Ascend's prefill runs, 1.5-1.6x the SDPA path at 16k-64k and
+    without the transposes around the call -- else
+    ``F.scaled_dot_product_attention``. Same contract as ``reference_attention``:
+    segment ``i`` of the queries attends to segment ``i`` of the keys
+    (``[Tk, H / groups, D]``), a ``causal`` mask is aligned at the end of the key
+    segment, and the output keeps the query dtype.
     """
     outputs = []
     for (qs, qe), (ks, ke) in zip(_segments(cu_q), _segments(cu_k), strict=True):
+        fused = npu_attention.attention(
+            query[qs:qe], key[ks:ke], value[ks:ke], causal=causal, scale=scale
+        )
+        if fused is not None:
+            outputs.append(fused)
+            continue
         q = query[qs:qe].transpose(0, 1)[None]
         k = key[ks:ke].transpose(0, 1)[None]
         v = value[ks:ke].transpose(0, 1)[None]
