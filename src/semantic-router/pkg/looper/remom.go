@@ -631,10 +631,12 @@ func (l *ReMoMLooper) executeParallelCalls(
 	numCalls := len(modelCalls)
 	maxConcurrent := remomParallelMaxConcurrent(numCalls, cfg.MaxConcurrent)
 	minSuccessful := remomParallelMinSuccessful(numCalls, cfg.MinSuccessfulResponses)
-	roundCtx := ctx
-	cancel := func() {}
+	var roundCtx context.Context
+	var cancel context.CancelFunc
 	if cfg.RoundTimeoutSeconds > 0 {
 		roundCtx, cancel = context.WithTimeout(ctx, time.Duration(cfg.RoundTimeoutSeconds)*time.Second)
+	} else {
+		roundCtx, cancel = context.WithCancel(ctx)
 	}
 	defer cancel()
 
