@@ -5,7 +5,9 @@ package cache
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestInMemoryExactCacheIsPartitionedAndHonorsTTL(t *testing.T) {
@@ -70,5 +72,52 @@ func TestInMemoryExactCacheHonorsCancellation(t *testing.T) {
 	}
 	if res.Found {
 		t.Fatalf("cancelled FindExact served a hit: %#v", res)
+	}
+}
+
+func TestInMemoryExactCacheFindExactDoesNotDeleteFreshEntry(t *testing.T) {
+	cache := NewInMemoryCache(InMemoryCacheOptions{
+		EmbeddingProvider: cacheTestEmbeddingProvider(),
+		Enabled:           true,
+		TTLSeconds:        60,
+		MaxEntries:        10,
+	})
+	defer func() { _ = cache.Close() }()
+
+	key := exactCacheStorageKey("tenant-a", "request")
+	freshBody := []byte(`{"answer":"fresh"}`)
+
+	for iter := range 20_000 {
+		cache.mu.Lock()
+		cache.storeExactLocked(key, exactMemoryEntry{
+			responseBody: []byte(`{"answer":"stale"}`),
+			storedAt:     time.Now().Add(-2 * time.Second),
+			expiresAt:    time.Now().Add(-time.Second),
+		})
+		cache.mu.Unlock()
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _ = cache.FindExact(context.Background(), "tenant-a", "request")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_ = cache.AddExact(context.Background(), "tenant-a", "request", freshBody, 60)
+		}()
+		close(start)
+		wg.Wait()
+
+		hit, err := cache.FindExact(context.Background(), "tenant-a", "request")
+		if err != nil {
+			t.Fatalf("iter %d: FindExact: %v", iter, err)
+		}
+		if !hit.Found || string(hit.ResponseBody) != string(freshBody) {
+			t.Fatalf("iter %d: freshly written exact entry was lost: %#v", iter, hit)
+		}
 	}
 }
