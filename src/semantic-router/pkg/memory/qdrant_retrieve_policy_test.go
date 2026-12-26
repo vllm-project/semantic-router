@@ -84,3 +84,37 @@ func TestFinalizePolicyRetrieveHybridPromotesLexicalMatch(t *testing.T) {
 		t.Fatalf("hybrid ranking = %#v, want budget first", got)
 	}
 }
+
+func TestRetrieveRRFAppliesCosineFloorBeforeRanking(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		scores   []float32
+		adaptive bool
+		want     string
+	}{
+		{"single", []float32{1}, false, "a"},
+		{"weak neighbor", []float32{1, 0.1}, false, "a"},
+		{"at floor", []float32{1, 0.7}, false, "ab"},
+		{"all weak", []float32{0.6, 0.1}, false, ""},
+		{"adaptive", []float32{1, 0.71}, true, "a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := RetrieveOptions{Query: "project budget", HybridSearch: true, HybridMode: "rrf", AdaptiveThreshold: tc.adaptive}
+			candidates := []*RetrieveResult{
+				{Memory: &Memory{ID: "a", Content: "project budget"}},
+				{Memory: &Memory{ID: "b", Content: "rain tomorrow"}},
+			}
+			for i, score := range tc.scores {
+				candidates[i].Score = score
+			}
+			results := finalizePolicyRetrieve(candidates[:len(tc.scores)], opts, 0.7, 2)
+			var got string
+			for _, result := range results {
+				got += result.Memory.ID
+			}
+			if got != tc.want {
+				t.Fatalf("kept %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

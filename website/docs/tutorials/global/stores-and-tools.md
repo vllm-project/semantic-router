@@ -202,6 +202,11 @@ equal scores from one retriever share a rank. For example, if two memories
 tie for first, the next ranks third. The router breaks ties in the combined
 score by memory ID before applying the result limit.
 
+With `rrf`, the similarity threshold applies to cosine scores before
+ranking. Adaptive thresholding also uses the original cosine scores.
+For example, at a floor of 0.7, a memory scoring 0.9 remains eligible
+even if its reciprocal rank score is only 0.04.
+
 Older configs that use `hybrid_mode: rerank` or `algorithm: recency_semantic`
 fail at startup.
 Replace them with `weighted` and `heuristic`, which is how those values
