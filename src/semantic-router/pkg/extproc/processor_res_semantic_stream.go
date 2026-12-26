@@ -66,9 +66,10 @@ type semanticStreamItem struct {
 	image            *llmprotocol.GeneratedImage
 	completed        bool
 	reasoningDetails map[int]llmprotocol.ReasoningDetail
-	// serverTool and citations are what an Anthropic server tool left: its
-	// call or result as written, and the citations on this item's text.
-	serverTool json.RawMessage
+	// serverTool is the call or result of a tool the provider ran, as written
+	// and in the wire format it names. citations are those an Anthropic server
+	// tool left on this item's text.
+	serverTool *llmprotocol.Content
 	citations  json.RawMessage
 }
 
@@ -515,7 +516,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 					item.reasoningSig = event.Content.Signature
 					item.reasoningScope = event.Content.Reasoning
 				case llmprotocol.ContentServerTool:
-					item.serverTool = event.Content.Raw
+					item.keepServerTool(*event.Content)
 				}
 			}
 		case llmprotocol.EventOutputTextDelta:
@@ -586,6 +587,9 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 				image := *event.Content.GeneratedImage
 				item.image = &image
 			}
+			if event.Content != nil && event.Content.Kind == llmprotocol.ContentServerTool {
+				item.keepServerTool(*event.Content)
+			}
 		case llmprotocol.EventResponseCompleted:
 			state.terminal = true
 			state.sourceStop = event.SourceStopReason
@@ -594,6 +598,16 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 			state.terminal = true
 			state.failed = event.Error
 		}
+	}
+}
+
+// keepServerTool keeps a copy of a provider tool's call or result. A Responses
+// item starts without its action and completes with it, so the last one
+// stands; an Anthropic block is whole when it starts, and completes without one.
+func (item *semanticStreamItem) keepServerTool(content llmprotocol.Content) {
+	if len(content.Raw) > 0 {
+		content.Raw = append(json.RawMessage(nil), content.Raw...)
+		item.serverTool = &content
 	}
 }
 
@@ -725,7 +739,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentText, Text: item.text, Raw: item.citations})
 		}
 		if item.serverTool != nil {
-			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentServerTool, Raw: item.serverTool})
+			contents = append(contents, *item.serverTool)
 		}
 		if item.toolCall != nil {
 			call := *item.toolCall
