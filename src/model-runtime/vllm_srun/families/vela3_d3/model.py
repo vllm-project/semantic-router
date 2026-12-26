@@ -181,6 +181,7 @@ class Vela3D3Model(Decision3Model):
 
     gates: Gates
     spans: Spans
+    _plan_cache_tls: threading.local
     replay_gated: ClassVar[bool] = False
 
     def attach(self, gates: Gates, spans: Spans) -> None:
@@ -197,17 +198,14 @@ class Vela3D3Model(Decision3Model):
             return super().plan(state, questions, scan)
         asked, rest = split_spans(questions)
         cache: dict[Any, Any] = {}
-        tls = getattr(self, "_plan_cache_tls", None)
-        if tls is not None:
-            tls.cache = cache
+        self._plan_cache_tls.cache = cache
         try:
             plan = self._decisions(state, rest, scan) if rest else None
             return with_spans(
                 plan, asked, list(questions), self._span_planner(state, cache)
             )
         finally:
-            if tls is not None:
-                tls.cache = None
+            self._plan_cache_tls.cache = None
 
     def _span_planner(
         self, state: Any, cache: dict[Any, Any] | None = None
