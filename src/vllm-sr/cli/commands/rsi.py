@@ -96,7 +96,7 @@ def rsi_init(
 ) -> None:
     """Write an IntentSpec for this project."""
     _emit(
-        RsiSession(output.parent).init(
+        RsiSession.init(
             output,
             name=name,
             layer=layer,

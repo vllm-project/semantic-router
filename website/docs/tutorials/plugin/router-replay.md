@@ -868,13 +868,32 @@ Each record's `route_diagnostics` explains the route:
 | `prepared_dispatch` | Detail responses only: a versioned receipt for the exact provider-bound body of the primary dispatch, with its wire format, SHA-256 digest and byte length, but no copy of the body. Executor calls and fallback attempts are not part of it. |
 | `final_admission` | The backend model, context window, count or bound when available, output reserve, and verdict from final admission. Request-demand snapshots continue to show estimates at each request stage. |
 | `looper` | Executor requests that keep an execution trace, such as `escalate`: bounded attempts, token and cost accounting, timings, disposition reasons and the final attempt. |
-| `signal_deployments` | For each answered request-stage custom System One signal with [deployment failover](../../system-one/reference/configuration#decision-deployment-fallbacks), maps `systemone:<rule>` to the deployment that answered. |
+| `signal_deployments` | For each answered request-stage signal with [deployment failover](../../system-one/reference/configuration#decision-deployment-fallbacks), a custom System One signal or a `turn_relation`, `user_feedback` or `complexity` one, maps `<signal type>:<rule>` to the deployment that answered. |
 | `stage_timings` | The stages the request went through, each with its `start_ms`, in milliseconds from the record's `timestamp`, and its `duration_ms`: `memory_load`, `signals`, `decision`, `session_policy`, `selection`, `upstream` and `memory_update`. A stage the request did not go through is absent. |
 | `skipped_questions` | The recipe's request-stage System One questions (`systemone` rules) the request did not ask, by rule, with why: `not_needed` when no decision and not the session policy reads the rule, `tool_turn` when a tool turn held its decision and asked none, or `no_input` when the rule had nothing to read. |
 | `upstream_error` | The upstream error reply the request got, the routed model's when a fallback followed, without its text: `status`, `content_type`, `bytes`, the backend's `wire_format`, the `model`, whether the Router `decoded` it as that format's error, the error's `type`, `code` and `param` where the reply names them, and its `message` cut to 160 characters with what it quotes replaced by `…`. A reply the Router could not decode keeps its top-level JSON `keys` instead of its text. |
+| `upstream` | The backend whose reply answered the request, the fallback candidate's after a fallback: its `backend` name, the `provider` it is configured as and the `model` the Router asked it for, and in `reported` the `model` and `provider` the reply itself names. A model with several `backend_refs` has no `backend`, since Envoy picks the one that answers; they share the provider and model. |
 
 - `prepared_dispatch` is derived from content, so responses without
   `replay.detail` omit it.
+- `upstream` keeps apart what the client asked for, the record's
+  `original_model` (and `requested_model`), what the Router selected, its
+  `selected_model`, the backend it called, and what that backend says
+  answered. A direct Ollama call reports the model Ollama served. OpenRouter
+  also reports the provider it chose, such as `"reported": {"model":
+  "openai/gpt-4.1-nano", "provider": "OpenAI"}`. A gateway that names no
+  provider leaves it out of `reported`, which reads as not reported, as does
+  a reply that names no model. A reported provider is the gateway's claim, not
+  proof of where the call ran.
+  - It is written when the backend's answer is read whole, buffered or
+    streamed. A reply that carries an error records none, nor does a stream
+    that fails or ends before its answer completes; an error status reply is
+    in `upstream_error`. A cache hit and a reply the Router wrote itself have
+    none. A Looper answer spans several calls and names none of them, while
+    each hop's own record names the backend that answered that hop. Each
+    failed fallback attempt keeps its `model` and `backend` in the `fallback`
+    outcome.
+  - Recording it changes no client's reply.
 - `upstream_error` never holds the reply's body, which may repeat the prompt.
   It reads the error from a provider's own shape, a gateway's envelope around
   the provider's reply, or a provider's error a gateway quotes in its message.
