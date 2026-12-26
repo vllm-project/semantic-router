@@ -14,6 +14,7 @@ type summaryUpstream struct {
 	mu          sync.Mutex
 	runs        []map[string]any
 	reportReads map[string]int
+	costs       map[string]any
 	failReports bool
 }
 
@@ -34,12 +35,16 @@ func (u *summaryUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"report unavailable"}`, http.StatusServiceUnavailable)
 		return
 	}
+	cost, spend := any(0.25), any(0.3)
+	if value, ok := u.costs[id]; ok {
+		cost, spend = value, value
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"summary": map[string]any{
 			"wall_time_s": 12,
 			"targets": []any{map[string]any{
 				"id": "single", "total": 2, "completed": 2, "scored": 2, "failed": 0, "pending": 0,
-				"accuracy": 0.5, "macro_accuracy": 0.5, "cost_usd": 0.25, "total_spend_usd": 0.3,
+				"accuracy": 0.5, "macro_accuracy": 0.5, "cost_usd": cost, "total_spend_usd": spend,
 				"tokens": map[string]int{"input_tokens": 9}, "selected_models": map[string]int{"m": 2},
 			}},
 		},
@@ -148,6 +153,58 @@ func TestSRBenchRunListCachesSummariesUntilTheRunChanges(t *testing.T) {
 	readRunList(t, handler)
 	if upstream.reportReads["done"] != 2 {
 		t.Fatalf("a changed run reused its old summary: reads=%v", upstream.reportReads)
+	}
+}
+
+func TestSRBenchRunListFollowsAccountingCorrections(t *testing.T) {
+	run := listedTestRun("done", "completed", "live", "t1")
+	upstream := &summaryUpstream{
+		runs:        []map[string]any{run, listedTestRun("other", "completed", "live", "t1")},
+		reportReads: map[string]int{},
+		costs:       map[string]any{},
+	}
+	handler := newSummaryHandler(t, upstream)
+	// Leave just enough space for both runs. Refreshing one must not evict the other.
+	handler.summaries.entries = make(map[string]cachedRunSummary)
+	for i := range maxCachedRunSummaries - len(upstream.runs) {
+		handler.summaries.entries[fmt.Sprintf("cached-%d", i)] = cachedRunSummary{}
+	}
+
+	for _, step := range []struct {
+		correctionID any
+		cost         any
+		reads        int
+	}{
+		{nil, 0.112, 1},
+		{"accounting-verified", 0.1195, 2},
+		{"accounting-unverifiable", nil, 3},
+	} {
+		// Another client reconciles usage without changing updated_at.
+		upstream.mu.Lock()
+		run["accounting_correction_id"] = step.correctionID
+		upstream.costs["done"] = step.cost
+		upstream.mu.Unlock()
+
+		// Repeating the same correction must reuse the refreshed summary.
+		for range 2 {
+			listed := readRunList(t, handler)
+			summary, ok := listed["done"]["summary"].(map[string]any)
+			if !ok {
+				t.Fatalf("correction %v: missing summary", step.correctionID)
+			}
+			target := summary["targets"].([]any)[0].(map[string]any)
+			cost, hasCost := target["cost_usd"]
+			spend, hasSpend := target["total_spend_usd"]
+			if !hasCost || !hasSpend || cost != step.cost || spend != step.cost {
+				t.Errorf("correction %v: cost=%v spend=%v, want both %v", step.correctionID, cost, spend, step.cost)
+			}
+			if summary["wall_time_s"] != float64(12) || listed["done"]["updated_at"] != "t1" {
+				t.Fatalf("reconciliation changed run timing: %v", listed["done"])
+			}
+		}
+		if upstream.reportReads["done"] != step.reads || upstream.reportReads["other"] != 1 {
+			t.Errorf("correction %v: reads=%v, want done=%d other=1", step.correctionID, upstream.reportReads, step.reads)
+		}
 	}
 }
 

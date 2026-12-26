@@ -273,15 +273,27 @@ class Store:
 
     def list(self, owner=None, summary=False):
         with self.lock:
+            query = "SELECT id FROM runs"
+            if summary:
+                # Match accounting_correction() without loading the per-call evidence.
+                query = (
+                    "SELECT id, (SELECT id FROM accounting_corrections "
+                    "WHERE run_id=runs.id ORDER BY rowid DESC LIMIT 1) FROM runs"
+                )
             rows = self.db.execute(
-                "SELECT id FROM runs"
+                query
                 + (" WHERE owner=?" if owner is not None else "")
                 + " ORDER BY created_at DESC",
                 (() if owner is None else (owner,)),
             ).fetchall()
+            if not summary:
+                return [self.get(row[0]) for row in rows]
             return [
-                run_summary(self.get(row[0])) if summary else self.get(row[0])
-                for row in rows
+                {
+                    **run_summary(self.get(run_id)),
+                    "accounting_correction_id": correction_id,
+                }
+                for run_id, correction_id in rows
             ]
 
     def request(self, owner, request_key):

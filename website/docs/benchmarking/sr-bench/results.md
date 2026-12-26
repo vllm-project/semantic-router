@@ -38,8 +38,9 @@ retained SSE usage and appends an idempotent, versioned accounting correction,
 without model requests:
 
 - **What changes.** Reports, comparisons and later exports use this derived
-  accounting. The original call and result detail receipts, and the frozen
-  manifest, stay unchanged.
+  accounting. The Dashboard refreshes the cost in **Runs** on the next list
+  read, including when the cost becomes unknown. The original call and result
+  receipts, frozen manifest and elapsed time stay unchanged.
 - **What the report shows:** the correction hash, its time, the verified and
   changed counts, and the old and new known spend. Missing or conflicting
   evidence stays unknown.

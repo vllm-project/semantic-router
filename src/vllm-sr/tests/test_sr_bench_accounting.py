@@ -211,6 +211,29 @@ def test_reconcile_is_idempotent_durable_and_preserves_all_original_receipts(
     assert reopened.call(run, call) == original
 
 
+def test_run_list_tracks_latest_accounting_correction(tmp_path):
+    store = Store(tmp_path)
+    run, _, stream = _saved(store)
+    [initial] = store.list("alice", summary=True)
+    assert initial.get("accounting_correction_id") is None
+    original = store.get(run)
+    elapsed = make_report(store, run)["summary"]["wall_time_s"]
+
+    for qualified in (True, False):
+        if not qualified:
+            stream.write_text(stream.read_text().replace("data: [DONE]", ""))
+        receipt = reconcile_usage(store, run)
+        assert receipt["qualified"] is qualified
+        assert reconcile_usage(store, run) == receipt
+        [listed] = store.list("alice", summary=True)
+        assert listed["accounting_correction_id"] == receipt["id"]
+        assert listed == {**initial, "accounting_correction_id": receipt["id"]}
+        assert store.list() == [original]
+        report = make_report(store, run)
+        assert report["summary"]["wall_time_s"] == elapsed
+        assert report["provenance"]["accounting_correction"]["id"] == receipt["id"]
+
+
 @pytest.mark.parametrize("kind", ["single", "mom"])
 def test_report_and_comparison_use_correction_and_cache_neutral_cost(tmp_path, kind):
     store = Store(tmp_path)
@@ -365,7 +388,8 @@ def test_reconcile_api_owner_and_write_scope(tmp_path):
     service = Server(("127.0.0.1", 0), store, "test-token")
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    url = f"http://127.0.0.1:{service.server_port}{PREFIX}/runs/{run}/reconcile-usage"
+    runs_url = f"http://127.0.0.1:{service.server_port}{PREFIX}/runs"
+    url = f"{runs_url}/{run}/reconcile-usage"
     headers = {
         "Authorization": "Bearer test-token",
         "X-SR-Bench-Actor-ID": "alice",
@@ -393,6 +417,8 @@ def test_reconcile_api_owner_and_write_scope(tmp_path):
         response = requests.post(url, json={}, headers=headers, timeout=2)
         assert response.status_code == HTTPStatus.OK
         assert response.json()["qualified"]
+        [listed] = requests.get(runs_url, headers=headers, timeout=2).json()["runs"]
+        assert listed["accounting_correction_id"] == response.json()["id"]
     finally:
         service.shutdown()
         service.server_close()
