@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
+import { configFile, decisionModelFor, eligibleDecisionModels, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
 import { requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { engineSelection, routerSelection } from "../../src/lib/selection.js";
@@ -24,7 +24,7 @@ const data = {
   },
   decisionModels: {
     "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", platforms: { amd: "verified" }, serving: { amd: { validatedOn: ["mi300x"] } } },
-    "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", platforms: { cpu: "verified" }, serving: {} },
+    "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", platforms: { cpu: "verified" }, serving: { cpu: {} } },
   },
   hardware: { cpu: { id: "cpu", platform: "cpu" }, mi300x: { id: "mi300x", platform: "amd", perGpuGb: 192 } },
   harnesses: {
@@ -91,9 +91,9 @@ test("new hardware moves the selection to a decision model that fits it", () => 
   const sized = {
     ...data,
     decisionModels: {
-      "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", memoryGib: 72, platforms: { cpu: "verified", amd: "verified" } },
-      "vllm-sr/d3-mini": { id: "vllm-sr/d3-mini", slug: "d3-mini", memoryGib: 16, platforms: { cpu: "verified" } },
-      "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", memoryGib: 12, platforms: { cpu: "verified" } },
+      "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", memoryGib: 72, platforms: { cpu: "verified", amd: "verified" }, serving: { cpu: {}, amd: {} } },
+      "vllm-sr/d3-mini": { id: "vllm-sr/d3-mini", slug: "d3-mini", memoryGib: 16, platforms: { cpu: "verified" }, serving: { cpu: {} } },
+      "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", memoryGib: 12, platforms: { cpu: "verified" }, serving: { cpu: {} } },
     },
   };
   assert.equal(decisionModelFor(sized, "mi300x"), "vllm-sr/d3-turbo");
@@ -101,6 +101,46 @@ test("new hardware moves the selection to a decision model that fits it", () => 
   const withDefaults = { ...sized, recipe: { ...sized.recipe, decisionModelDefaults: { cpu: "vllm-sr/vela3-fast", gpu: "vllm-sr/d3-turbo" } } };
   assert.equal(decisionModelFor(withDefaults, "cpu"), "vllm-sr/vela3-fast");
   assert.equal(routerSelection(sized, { decision_model: "d3-turbo" }).hw, "mi300x");
+});
+
+test("links, hardware changes and commands use only models the picker offers", () => {
+  const amd = {
+    id: "test/amd", slug: "amd", title: "AMD only", memoryGib: 32, platforms: { amd: "verified" },
+    serving: { amd: { validatedOn: ["mi300x"] } }, testedOn: ["mi300x"],
+  };
+  const gpu = { id: "test/gpu", slug: "gpu", memoryGib: 16, serving: { nvidia: {}, amd: {} } };
+  const fixture = {
+    ...data,
+    recipe: { ...data.recipe, defaultDecisionModel: amd.id, decisionModelDefaults: { gpu: amd.id } },
+    hardware: {
+      ...data.hardware,
+      h100: { id: "h100", platform: "nvidia", perGpuGb: 80 },
+      mi350x: { id: "mi350x", platform: "amd", perGpuGb: 288 },
+    },
+    decisionModels: { [amd.id]: amd, [gpu.id]: gpu },
+  };
+  assert.equal(memoryFit(amd, fixture.hardware.h100).ok, true);
+  assert.deepEqual(eligibleDecisionModels(fixture, "h100"), [gpu]);
+  const opened = routerSelection(fixture, { decision_model: amd.slug, hardware: "h100" });
+  assert.equal(opened.switchedFrom, amd.id);
+  assert.equal(opened.dm, gpu.id);
+  assert.equal(decisionModelFor(fixture, "h100", amd.id), opened.dm);
+  const steps = routerSteps(fixture, opened);
+  for (const text of [steps.link, steps.docker.find((s) => s.id === "serve").code, steps.kubernetes.find((s) => s.id === "export").code]) {
+    assert.match(text, /decision_model=gpu&hardware=h100/);
+  }
+
+  // Preserve explicit choices on both verified and unverified hardware, even over a default.
+  assert.equal(hardwareState(amd, fixture.hardware.mi350x).state, "unverified");
+  for (const hardware of ["mi300x", "mi350x"]) {
+    assert.equal(routerSelection(fixture, { decision_model: amd.slug, hardware }).dm, amd.id);
+    assert.equal(decisionModelFor(fixture, hardware, gpu.id), gpu.id);
+  }
+
+  const empty = routerSelection(fixture, { decision_model: amd.slug, hardware: "cpu" });
+  assert.equal(empty.dm, null);
+  assert.equal(routerSteps(fixture, empty), null);
+  assert.equal(decisionModelFor(fixture, "mi300x", empty.dm), amd.id);
 });
 
 test("a page opens on the link's keys, else the recipe's defaults on verified hardware", () => {
@@ -411,7 +451,7 @@ test("a page opens on the CPU default, and GPU hardware takes the GPU default", 
     ...data,
     recipe: { ...data.recipe, defaultDecisionModel: "vllm-sr/vela3.1-fast", decisionModelDefaults: { cpu: "vllm-sr/vela3.1-fast", gpu: "vllm-sr/d3-flash" } },
     decisionModels: {
-      "vllm-sr/vela3.1-fast": { id: "vllm-sr/vela3.1-fast", slug: "vela3.1-fast", memoryGib: 15, platforms: { cpu: "verified", amd: "verified" } },
+      "vllm-sr/vela3.1-fast": { id: "vllm-sr/vela3.1-fast", slug: "vela3.1-fast", memoryGib: 15, platforms: { cpu: "verified", amd: "verified" }, serving: { cpu: {}, amd: {} } },
       "vllm-sr/d3-flash": { id: "vllm-sr/d3-flash", slug: "d3-flash", memoryGib: 32, platforms: { cpu: "verified", amd: "verified" }, serving: { amd: { validatedOn: ["mi300x"] } } },
     },
   };
