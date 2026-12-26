@@ -106,7 +106,7 @@ type RuntimeMetricsConfig struct {
 	SchedulingEndpoints map[string]string `yaml:"scheduling_endpoints,omitempty"`
 	// ModelIDs maps configured aliases to exact IDs served by this source.
 	ModelIDs       map[string]string `yaml:"model_ids,omitempty"`
-	Type           string            `yaml:"type" jsonschema:"enum=vllm_router"`
+	Type           string            `yaml:"type" jsonschema:"enum=vllm_router,enum=dynamo"`
 	Endpoint       string            `yaml:"endpoint"`
 	BearerTokenEnv string            `yaml:"bearer_token_env,omitempty"`
 	TimeoutMillis  int               `yaml:"timeout_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`

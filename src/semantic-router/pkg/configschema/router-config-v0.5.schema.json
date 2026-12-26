@@ -7112,7 +7112,8 @@
         "type": {
           "type": "string",
           "enum": [
-            "vllm_router"
+            "vllm_router",
+            "dynamo"
           ]
         },
         "endpoint": {
