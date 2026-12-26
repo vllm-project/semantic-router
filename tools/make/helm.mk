@@ -82,6 +82,9 @@ helm-install-version: _check-k8s _assert-chart-version
 helm-upgrade-version: ## Upgrade to a specific chart version from OCI — requires CHART_VERSION=x.y.z
 helm-upgrade-version: _check-k8s _assert-chart-version
 	@$(LOG_TARGET)
+	@echo "$(BLUE)[INFO]$(NC) Applying the CRDs of $(HELM_OCI_CHART):$(CHART_VERSION)"
+	@helm show crds "oci://$(HELM_OCI_CHART)" --version "$(CHART_VERSION)" \
+		| kubectl apply --server-side --force-conflicts -f -
 	@echo "$(BLUE)[INFO]$(NC) Upgrading $(HELM_RELEASE_NAME) → $(HELM_OCI_CHART):$(CHART_VERSION)"
 	@helm upgrade $(HELM_RELEASE_NAME) "oci://$(HELM_OCI_CHART)" \
 		--version "$(CHART_VERSION)" \
@@ -192,6 +195,7 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_fetch_dependencies.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_production_images.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_cluster_rbac.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_crds.py -v
 	@echo "$(GREEN)[SUCCESS]$(NC) Helm CI validation completed successfully"
 
 helm-safety-validate: ## Validate Helm schema and local-state safety guards

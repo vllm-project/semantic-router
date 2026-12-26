@@ -23,6 +23,13 @@ helm upgrade --install semantic-router ./deploy/helm/semantic-router \
   --create-namespace
 ```
 
+Helm installs the chart's CRDs only on the first install. Before every later
+upgrade, apply them yourself:
+
+```bash
+kubectl apply --server-side --force-conflicts -f deploy/helm/semantic-router/crds/
+```
+
 Every image the chart deploys defaults to the chart's `appVersion`. A checkout
 of `main` deploys the development images (`latest`), the same images as the
 published `0.0.0-latest` chart; a release tag's chart deploys that release's
