@@ -17,6 +17,7 @@ limitations under the License.
 package extproc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
@@ -39,12 +41,12 @@ type looperFailureEvidence struct {
 	fusionQuorum   *looper.FusionQuorumOutcome
 }
 
-func (r *OpenAIRouter) looperExecutionErrorResponse(
+func (r *OpenAIRouter) prepareLooperFailure(
 	err error,
-	originalModel string,
+	logEvent string,
 	decision *config.Decision,
 	reqCtx *RequestContext,
-) *ext_proc.ProcessingResponse {
+) ([]looperFailureEvidence, *ext_proc.ProcessingResponse) {
 	failureFields := map[string]interface{}{
 		"request_id": reqCtx.RequestID,
 		"decision":   decision.Name,
@@ -64,11 +66,24 @@ func (r *OpenAIRouter) looperExecutionErrorResponse(
 	// disposition is already terminal on this path, so nothing is promoted.
 	finalizeLooperQuorumOutcome(reqCtx, evidence.fusionQuorum, decision, false)
 
-	logging.ComponentErrorEvent("extproc", "looper_execution_failed", failureFields)
+	logging.ComponentErrorEvent("extproc", logEvent, failureFields)
 	// A run a spend budget stopped answers as the refused call would alone,
 	// read again now that its other calls have settled.
 	if refusal := reqCtx.spend.hopRefusal(); refusal != nil {
-		return r.respondLooperBudgetRefused(reqCtx, reqCtx.spend.recheck(refusal), evidenceArgs...)
+		return nil, r.respondLooperBudgetRefused(reqCtx, reqCtx.spend.recheck(refusal), evidenceArgs...)
+	}
+	return evidenceArgs, nil
+}
+
+func (r *OpenAIRouter) looperExecutionErrorResponse(
+	err error,
+	originalModel string,
+	decision *config.Decision,
+	reqCtx *RequestContext,
+) *ext_proc.ProcessingResponse {
+	evidenceArgs, budgetResp := r.prepareLooperFailure(err, "looper_execution_failed", decision, reqCtx)
+	if budgetResp != nil {
+		return budgetResp
 	}
 	status, message, reason := 500, "Looper execution failed: "+err.Error(), "looper_execution_failed"
 	// A model's rate limit or failure that ended the run reaches the client
@@ -89,6 +104,62 @@ func (r *OpenAIRouter) looperExecutionErrorResponse(
 		status, message, reason = 401, delegatedCredentialMessage, delegatedCredentialCode
 	}
 	return r.recordLooperFailure(reqCtx, originalModel, decision, status, message, reason, evidenceArgs...)
+}
+
+func (r *OpenAIRouter) looperStreamingPrepareErrorResponse(
+	runErr error,
+	stepErr error,
+	originalModel string,
+	decision *config.Decision,
+	reqCtx *RequestContext,
+) *ext_proc.ProcessingResponse {
+	evidenceArgs, budgetResp := r.prepareLooperFailure(stepErr, "looper_streaming_prepare_failed", decision, reqCtx)
+	if budgetResp != nil {
+		return budgetResp
+	}
+	var quorumOutcome *looper.FusionQuorumOutcome
+	if len(evidenceArgs) > 0 {
+		quorumOutcome = evidenceArgs[0].fusionQuorum
+	}
+
+	statusCode := 502
+	message := "Looper intermediate execution failed"
+	lifecycleState := routerreplay.LifecycleFailed
+	reason := "looper_streaming_prepare_failed"
+
+	var refused *looperHopsRefusedError
+	switch {
+	case r.delegatedCredentialRefusal(reqCtx) != nil:
+		statusCode = 401
+		message = delegatedCredentialMessage
+		reason = delegatedCredentialCode
+	case errors.As(stepErr, &refused):
+		reqCtx.ImmediateProtocolError = refused.refusal
+		statusCode = 400
+		message = refused.refusal.Message
+		reason = refused.refusal.Code
+	case errors.Is(runErr, graph.ErrDeadline) || errors.Is(runErr, context.DeadlineExceeded) || errors.Is(stepErr, context.DeadlineExceeded):
+		statusCode = 504
+		reason = "looper_streaming_deadline_exceeded"
+	case errors.Is(runErr, graph.ErrHopLimit) || errors.Is(runErr, graph.ErrTokenLimit) ||
+		errors.Is(runErr, graph.ErrCostLimit) || errors.Is(runErr, graph.ErrCostUnknown):
+		// Graph budget limit reached during prepare; keep 502 looper_streaming_prepare_failed.
+	case errors.Is(runErr, context.Canceled) || errors.Is(stepErr, context.Canceled) ||
+		(quorumOutcome != nil && quorumOutcome.Disposition == looper.FusionQuorumCancelled):
+		statusCode = 499
+		lifecycleState = routerreplay.LifecycleAborted
+		reason = "client_cancelled_during_looper_prepare"
+	default:
+		if upstream := looper.UpstreamStatus(stepErr); upstream == 429 || upstream >= 502 {
+			statusCode = upstream
+		}
+	}
+
+	return r.recordLooperFailureWithLifecycle(
+		reqCtx, originalModel, decision, statusCode,
+		message, lifecycleState, reason,
+		evidenceArgs...,
+	)
 }
 
 // respondLooperBudgetRefused answers a Looper run whose call a spend budget

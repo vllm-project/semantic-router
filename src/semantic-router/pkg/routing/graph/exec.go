@@ -94,6 +94,7 @@ type Exec struct {
 	fail    context.CancelCauseFunc
 
 	hops     atomic.Int64
+	reserved atomic.Int64
 	mu       sync.Mutex
 	usage    Usage
 	cost     float64

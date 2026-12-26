@@ -17,9 +17,71 @@ import (
 var _ routing.ReliabilitySession = (*routingSession)(nil)
 
 // Reliability is the planned call's override: the matched decision's
-// reliability block.
+// reliability block, tightened by any active Looper streaming budget.
 func (s *routingSession) Reliability() *routing.Reliability {
-	return callReliability(s.ctx.VSRSelectedDecision)
+	return s.router.effectiveCallReliability(s.ctx)
+}
+
+func (r *OpenAIRouter) effectiveCallReliability(ctx *RequestContext) *routing.Reliability {
+	if ctx == nil {
+		return nil
+	}
+	override := callReliability(ctx.VSRSelectedDecision)
+	if !ctx.LooperStreamingActive {
+		return override
+	}
+	if !ctx.looperBudgetDeadline.IsZero() {
+		remaining := max(time.Millisecond, time.Until(ctx.looperBudgetDeadline))
+		effectiveTotal := r.providerTotalTimeoutForCall(ctx)
+		if override != nil && override.TotalTimeout != nil {
+			effectiveTotal = *override.TotalTimeout
+		}
+		if effectiveTotal == 0 || remaining < effectiveTotal {
+			if override == nil {
+				override = &routing.Reliability{}
+			}
+			override.TotalTimeout = &remaining
+		}
+	}
+	if ctx.looperRemainingRetries != nil {
+		capRetries := max(0, *ctx.looperRemainingRetries)
+		if capRetries < r.baseRetryCountForCall(ctx, override) {
+			if override == nil {
+				override = &routing.Reliability{}
+			}
+			override.RetryCount = &capRetries
+		}
+	}
+	return override
+}
+
+func (r *OpenAIRouter) providerTotalTimeoutForCall(ctx *RequestContext) time.Duration {
+	if r == nil || r.Config == nil || ctx == nil {
+		return 0
+	}
+	model := ctx.backendModelForCandidate(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel))
+	d := reliabilityDuration(r.Config.ModelConfig[model].Reliability.TotalTimeout)
+	if d == nil || *d <= 0 {
+		return 0
+	}
+	return *d
+}
+
+func (r *OpenAIRouter) baseRetryCountForCall(ctx *RequestContext, override *routing.Reliability) int {
+	if override != nil && override.RetryCount != nil {
+		return *override.RetryCount
+	}
+	providerRetries := config.DefaultProviderRetryCount
+	if r != nil && r.Config != nil && ctx != nil {
+		model := ctx.backendModelForCandidate(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel))
+		providerRetries = r.Config.ModelConfig[model].Reliability.Retries()
+	}
+	if override != nil && providerRetries == 0 &&
+		(len(override.RetryOn) > 0 || len(override.RetriableStatusCodes) > 0 ||
+			override.RetryBackOffBase != nil || override.RetryBackOffMax != nil || override.RetryAfterMax != nil) {
+		return 1
+	}
+	return providerRetries
 }
 
 // callReliability converts a decision's reliability block to the routing
@@ -66,8 +128,11 @@ func reliabilityDuration(value string) *time.Duration {
 // Envoy over gRPC: the native gateway takes the same override from
 // routing.Call.Reliability, so its requests never carry these headers.
 func (r *OpenAIRouter) addEnvoyReliabilityHeaders(response *ext_proc.ProcessingResponse, ctx *RequestContext) {
-	override := callReliability(ctx.VSRSelectedDecision)
-	if override == nil || response == nil || response.GetImmediateResponse() != nil {
+	if ctx == nil || response == nil || response.GetImmediateResponse() != nil {
+		return
+	}
+	override := r.effectiveCallReliability(ctx)
+	if override == nil {
 		return
 	}
 	// The route mutation travels with the held header reply in full-duplex

@@ -227,6 +227,12 @@ func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 		if refusalSession, ok := session.(ResponseRefusalSession); ok {
 			plan.Call.Refusal = refusalSession.ResponseRefusal()
 		}
+		if deadlineSession, ok := session.(ResponseStartDeadlineSession); ok {
+			if deadline := deadlineSession.ResponseStartDeadline(); !deadline.IsZero() &&
+				(plan.Call.ResponseStartDeadline.IsZero() || deadline.Before(plan.Call.ResponseStartDeadline)) {
+				plan.Call.ResponseStartDeadline = deadline
+			}
+		}
 		if hintsSession, ok := session.(EarlyHintsSession); ok {
 			plan.EarlyHints = hintsSession.EarlyHints()
 		}

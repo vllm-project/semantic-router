@@ -162,7 +162,7 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 			ctx.ResponseGuard.bodyNoteCodes = nil
 		}
 	}
-	if delivered != nil {
+	if delivered != nil && !ctx.LooperStreamingActive {
 		r.updateResponseCache(ctx, delivered)
 	}
 	r.finishNativeFallbackResponse(ctx, "")
