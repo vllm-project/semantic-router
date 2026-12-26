@@ -20846,6 +20846,9 @@
                                     "currency": {
                                       "type": "string"
                                     },
+                                    "deployment": {
+                                      "type": "string"
+                                    },
                                     "kind": {
                                       "type": "string"
                                     },
@@ -23404,6 +23407,13 @@
                                 "type": "string"
                               },
                               "signal_deployments": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "signal_error_deployments": {
                                 "nullable": true,
                                 "type": "object",
                                 "additionalProperties": {
@@ -27356,6 +27366,9 @@
                                 "currency": {
                                   "type": "string"
                                 },
+                                "deployment": {
+                                  "type": "string"
+                                },
                                 "kind": {
                                   "type": "string"
                                 },
@@ -29624,6 +29637,9 @@
                                 "type": "number"
                               },
                               "currency": {
+                                "type": "string"
+                              },
+                              "deployment": {
                                 "type": "string"
                               },
                               "kind": {
@@ -32184,6 +32200,13 @@
                           "type": "string"
                         },
                         "signal_deployments": {
+                          "nullable": true,
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "signal_error_deployments": {
                           "nullable": true,
                           "type": "object",
                           "additionalProperties": {

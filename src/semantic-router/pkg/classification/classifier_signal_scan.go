@@ -877,6 +877,7 @@ func (c *Classifier) applyScan(results *SignalResults, mu *sync.Mutex, scan *gua
 		switch {
 		case len(read) == 0:
 			results.SignalErrors[key] = systemOneSignalErrorPrefix + reason
+			recordSignalErrorDeployment(results, key, scan.deployment)
 			modelservice.RecordUnknown(scan.deployment, reason, 1)
 			c.applyFailClosed(results, asked, scan.deployment, reason)
 			continue
@@ -897,6 +898,7 @@ func (c *Classifier) applyScan(results *SignalResults, mu *sync.Mutex, scan *gua
 				continue
 			case config.SystemOneUnscannedUnknown:
 				results.SignalErrors[key] = systemOneSignalErrorPrefix + "partial_scan"
+				recordSignalErrorDeployment(results, key, scan.deployment)
 				c.applyFailClosed(results, asked, scan.deployment, "partial_scan")
 				continue
 			}

@@ -26,6 +26,7 @@ const (
 	decisionObservationDeadline = 15 * time.Second
 	systemOneErrorPrefix        = "systemone_"
 	systemOneCallKind           = "systemone"
+	decisionModelCallKind       = "decision_model"
 	routerReplayListPath        = "/api/v1/observability/replays"
 	runtimeRequestsMetric       = "vsr_model_runtime_requests_total"
 	runtimeDurationBucketMetric = "vsr_model_runtime_request_duration_seconds_bucket"
@@ -90,12 +91,26 @@ type decisionLatency struct {
 type observedReplayRecord struct {
 	Timestamp time.Time `json:"timestamp"`
 	Signals   struct {
+		Domain       []string `json:"domain"`
+		FactCheck    []string `json:"fact_check"`
 		UserFeedback []string `json:"user_feedback"`
 		TurnRelation []string `json:"turn_relation"`
+		Complexity   []string `json:"complexity"`
+		Modality     []string `json:"modality"`
+		Jailbreak    []string `json:"jailbreak"`
+		Safety       []string `json:"safety"`
+		PII          []string `json:"pii"`
+		Decision     []string `json:"decision"`
 	} `json:"signals"`
-	SignalErrors   map[string]string `json:"signal_errors"`
+	SignalErrors     map[string]string `json:"signal_errors"`
+	RouteDiagnostics *struct {
+		SignalErrors           map[string]string `json:"signal_errors"`
+		SignalDeployments      map[string]string `json:"signal_deployments"`
+		SignalErrorDeployments map[string]string `json:"signal_error_deployments"`
+	} `json:"route_diagnostics"`
 	CostAccounting *struct {
 		RouterCalls []struct {
+			Deployment    string `json:"deployment"`
 			Model         string `json:"model"`
 			Kind          string `json:"kind"`
 			Calls         int    `json:"calls"`
@@ -107,6 +122,7 @@ type observedReplayRecord struct {
 type decisionObservationSource struct {
 	transport  decisionModelTransport
 	metricsURL string
+	configPath string
 	now        func() time.Time
 
 	mu      sync.Mutex
@@ -117,11 +133,17 @@ type decisionObservationSource struct {
 // DecisionModelObservationsHandler serves the decision calls of the Router's
 // recent replay records, which Monitoring shows without Prometheus.
 func DecisionModelObservationsHandler(upstream, metricsURL string, providers ...routerauth.CredentialProvider) http.HandlerFunc {
+	return DecisionModelObservationsHandlerWithConfig(upstream, metricsURL, "", providers...)
+}
+
+// DecisionModelObservationsHandlerWithConfig serves decision call observations
+// while resolving configured System One deployment aliases to served models.
+func DecisionModelObservationsHandlerWithConfig(upstream, metricsURL, configPath string, providers ...routerauth.CredentialProvider) http.HandlerFunc {
 	source := &decisionObservationSource{
 		transport: decisionModelTransport{upstream: strings.TrimRight(upstream, "/"), client: &http.Client{
 			Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}},
-		metricsURL: strings.TrimSpace(metricsURL), now: time.Now,
+		metricsURL: strings.TrimSpace(metricsURL), configPath: strings.TrimSpace(configPath), now: time.Now,
 	}
 	if len(providers) > 0 {
 		source.transport.provider = providers[0]
@@ -160,7 +182,7 @@ func (s *decisionObservationSource) observations() []byte {
 
 func (s *decisionObservationSource) build(ctx context.Context) decisionObservations {
 	records, err := s.recentRecords(ctx)
-	observed := summarizeDecisionCalls(records)
+	observed := summarizeDecisionCallsWithModels(records, catalogSystemOneModels(s.configPath))
 	if err != nil && len(records) == 0 {
 		observed.ReplayUnavailable = "Router Replay did not answer: " + err.Error()
 	}
@@ -169,6 +191,20 @@ func (s *decisionObservationSource) build(ctx context.Context) decisionObservati
 		observed.LatencyUnavailable = err.Error()
 	}
 	return observed
+}
+
+func catalogSystemOneModels(configPath string) map[string]string {
+	deployments, _, _ := catalogSystemOnes.load(configPath)
+	if len(deployments) == 0 {
+		return nil
+	}
+	byDeployment := make(map[string]string, len(deployments))
+	for _, deployment := range deployments {
+		if deployment.ID != "" && deployment.Model != "" {
+			byDeployment[deployment.ID] = deployment.Model
+		}
+	}
+	return byDeployment
 }
 
 func (s *decisionObservationSource) recentRecords(ctx context.Context) ([]observedReplayRecord, error) {
@@ -199,6 +235,10 @@ func (s *decisionObservationSource) recentRecords(ctx context.Context) ([]observ
 }
 
 func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations {
+	return summarizeDecisionCallsWithModels(records, nil)
+}
+
+func summarizeDecisionCallsWithModels(records []observedReplayRecord, configuredModels map[string]string) decisionObservations {
 	observed := decisionObservations{
 		Records: len(records), Models: []decisionModelCalls{}, Questions: []decisionQuestionErrors{},
 		Answers: []decisionAnswerCount{}, Latency: []decisionLatency{},
@@ -217,28 +257,15 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 				observed.Until = &until
 			}
 		}
-		asked := false
-		counted := map[string]bool{}
-		if record.CostAccounting != nil {
-			for _, call := range record.CostAccounting.RouterCalls {
-				if call.Kind != systemOneCallKind {
-					continue
-				}
-				asked = true
-				entry := models[call.Model]
-				if entry == nil {
-					entry = &decisionModelCalls{Model: call.Model}
-					models[call.Model] = entry
-				}
-				entry.Calls += call.Calls + call.UnpricedCalls
-				if !counted[call.Model] {
-					entry.Requests++
-					counted[call.Model] = true
-				}
-			}
-		}
+		counted, byDeployment := recordObservedModels(record, models, configuredModels)
+		asked := len(counted) > 0
 		failed, timedOut := false, false
-		for key, value := range record.SignalErrors {
+		failedModels, timedOutModels := map[string]bool{}, map[string]bool{}
+		var errorDeployments map[string]string
+		if record.RouteDiagnostics != nil {
+			errorDeployments = record.RouteDiagnostics.SignalErrorDeployments
+		}
+		for key, value := range observedSignalErrors(record) {
 			if !strings.HasPrefix(value, systemOneErrorPrefix) {
 				continue
 			}
@@ -251,18 +278,19 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 			}
 			entry.Errors++
 			entry.Reasons[reason]++
+			if deployment := errorDeployments[key]; deployment != "" {
+				failedModels[observedModelKey(deployment, byDeployment)] = true
+			}
 			if reason == "timeout" {
 				entry.Timeouts++
 				timedOut = true
+				if deployment := errorDeployments[key]; deployment != "" {
+					timedOutModels[observedModelKey(deployment, byDeployment)] = true
+				}
 			}
 		}
-		for _, label := range record.Signals.UserFeedback {
-			answers[[2]string{"user_feedback", label}]++
-		}
-		for _, label := range record.Signals.TurnRelation {
-			answers[[2]string{"turn_relation", label}]++
-		}
 		if asked {
+			recordObservedAnswers(record, answers)
 			observed.Requests++
 		}
 		if failed {
@@ -271,12 +299,25 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 		if timedOut {
 			observed.TimedOut++
 		}
-		for model := range counted {
-			if failed {
-				models[model].Failed++
+		if len(failedModels) > 0 {
+			for model := range failedModels {
+				if entry := models[model]; entry != nil {
+					entry.Failed++
+				}
 			}
-			if timedOut {
-				models[model].TimedOut++
+			for model := range timedOutModels {
+				if entry := models[model]; entry != nil {
+					entry.TimedOut++
+				}
+			}
+		} else {
+			for model := range counted {
+				if failed {
+					models[model].Failed++
+				}
+				if timedOut {
+					models[model].TimedOut++
+				}
 			}
 		}
 	}
@@ -307,6 +348,125 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 		return a.Answer < b.Answer
 	})
 	return observed
+}
+
+func recordObservedModels(record observedReplayRecord, models map[string]*decisionModelCalls, configuredModels map[string]string) (map[string]bool, map[string]string) {
+	counted := map[string]bool{}
+	byDeployment := make(map[string]string, len(configuredModels))
+	for deployment, model := range configuredModels {
+		if deployment != "" && model != "" {
+			byDeployment[deployment] = model
+		}
+	}
+	if record.CostAccounting != nil {
+		for _, call := range record.CostAccounting.RouterCalls {
+			if call.Kind != systemOneCallKind && call.Kind != decisionModelCallKind {
+				continue
+			}
+			name := call.Model
+			if name == "" {
+				name = call.Deployment
+			}
+			if name == "" {
+				continue
+			}
+			if call.Deployment != "" {
+				byDeployment[call.Deployment] = name
+			}
+			entry := models[name]
+			if entry == nil {
+				entry = &decisionModelCalls{Model: name}
+				models[name] = entry
+			}
+			calls := call.Calls
+			if calls == 0 {
+				calls = call.UnpricedCalls
+			}
+			entry.Calls += calls
+			if !counted[name] {
+				entry.Requests++
+				counted[name] = true
+			}
+		}
+	}
+	if record.RouteDiagnostics != nil {
+		deploymentsList := []map[string]string{record.RouteDiagnostics.SignalErrorDeployments}
+		if len(counted) == 0 {
+			deploymentsList = append(deploymentsList, record.RouteDiagnostics.SignalDeployments)
+		}
+		for _, deployments := range deploymentsList {
+			for _, deployment := range deployments {
+				if deployment == "" {
+					continue
+				}
+				name := observedModelKey(deployment, byDeployment)
+				if counted[name] {
+					continue
+				}
+				entry := models[name]
+				if entry == nil {
+					entry = &decisionModelCalls{Model: name}
+					models[name] = entry
+				}
+				entry.Calls++
+				entry.Requests++
+				counted[name] = true
+			}
+		}
+	}
+	return counted, byDeployment
+}
+
+func observedModelKey(deployment string, byDeployment map[string]string) string {
+	if model := byDeployment[deployment]; model != "" {
+		return model
+	}
+	return deployment
+}
+
+func observedSignalErrors(record observedReplayRecord) map[string]string {
+	if record.RouteDiagnostics == nil || len(record.RouteDiagnostics.SignalErrors) == 0 {
+		return record.SignalErrors
+	}
+	if len(record.SignalErrors) == 0 {
+		return record.RouteDiagnostics.SignalErrors
+	}
+	merged := make(map[string]string, len(record.SignalErrors)+len(record.RouteDiagnostics.SignalErrors))
+	for key, value := range record.SignalErrors {
+		merged[key] = value
+	}
+	for key, value := range record.RouteDiagnostics.SignalErrors {
+		merged[key] = value
+	}
+	return merged
+}
+
+func recordObservedAnswers(record observedReplayRecord, answers map[[2]string]int) {
+	for _, group := range []struct {
+		question string
+		labels   []string
+	}{
+		{"domain", record.Signals.Domain},
+		{"fact_check", record.Signals.FactCheck},
+		{"user_feedback", record.Signals.UserFeedback},
+		{"turn_relation", record.Signals.TurnRelation},
+		{"complexity", record.Signals.Complexity},
+		{"modality", record.Signals.Modality},
+		{"jailbreak", record.Signals.Jailbreak},
+		{"safety", record.Signals.Safety},
+		{"pii", record.Signals.PII},
+	} {
+		for _, label := range group.labels {
+			answers[[2]string{group.question, label}]++
+		}
+	}
+	for _, label := range record.Signals.Decision {
+		if question, answer, ok := strings.Cut(label, ":"); ok && question != "" && answer != "" {
+			answers[[2]string{question, answer}]++
+			continue
+		}
+		answers[[2]string{"decision", label}]++
+	}
 }
 
 // latency reads the decision calls' latency from the Router's metrics.

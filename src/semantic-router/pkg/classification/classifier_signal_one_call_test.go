@@ -244,4 +244,10 @@ func TestADecisionTimeoutDoesNotDropAnAnswerOfTheSharedCall(t *testing.T) {
 	if code := results.SignalErrors["systemone:tone"]; code != systemOneSignalErrorPrefix+"timeout" {
 		t.Fatalf("alone, the tone question times out at 100 ms: %q", code)
 	}
+	if got := results.SignalErrorDeployments["systemone:tone"]; got == "" {
+		t.Fatalf("timed-out signal did not record attempted deployment: %v", results.SignalErrorDeployments)
+	}
+	if got := results.SignalDeployments["systemone:tone"]; got != "" {
+		t.Fatalf("timed-out signal must not populate usable SignalDeployments: %q", got)
+	}
 }

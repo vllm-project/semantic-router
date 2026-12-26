@@ -30,7 +30,7 @@ func TestReplayModelCallsPricingAndCoverage(t *testing.T) {
 	}
 	accounting := r.replaceReplayModelCalls(ctx, nil)
 	calls := accounting.RouterCalls
-	if len(calls) != 4 || calls[0].Model != "decision" {
+	if len(calls) != 4 || calls[0].Deployment != "priced" || calls[0].Model != "decision" {
 		t.Fatalf("calls = %+v", calls)
 	}
 	assertApproxFloat64(t, calls[0].Cost, 0.004)

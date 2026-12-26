@@ -68,6 +68,7 @@ func buildReplayRouteDiagnostics(
 		FinalAdmission:                 ctx.finalAdmission.Clone(),
 		SignalErrors:                   cloneReplayStringMap(ctx.VSRSignalErrors),
 		SignalDeployments:              cloneReplayStringMap(ctx.VSRSignalDeployments),
+		SignalErrorDeployments:         cloneReplayStringMap(ctx.VSRSignalErrorDeployments),
 		AppliedUnknownPolicies:         ctx.VSRDecisionDiagnostics.AppliedUnknownPolicies,
 		DecisionRanking:                replayDecisionRanking(ctx.VSRDecisionDiagnostics.Ranking),
 		Retention:                      ctx.RetentionOutcome.Clone(),

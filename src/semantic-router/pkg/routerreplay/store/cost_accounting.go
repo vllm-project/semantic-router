@@ -148,6 +148,7 @@ type BudgetAccounting struct {
 // RouterCallCost describes model calls the Router made itself. Cost sums
 // the priced calls in Currency; the others are UnpricedCalls, by reason.
 type RouterCallCost struct {
+	Deployment       string         `json:"deployment,omitempty"`
 	Model            string         `json:"model,omitempty"`
 	Kind             string         `json:"kind"`
 	Calls            int            `json:"calls"`
