@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -54,7 +55,8 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIChatV1, "time_info",
 			"provider serving timing metadata is not model output; a same-format replay forwards it unchanged")
 	}
-	if err := decodeChatChoices(wire, &response, policy); err != nil {
+	emptyAnswers, err := decodeChatChoices(wire, &response, policy)
+	if err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
 	if err := decodeChatResponseUsage(wire.Usage, &response, &diagnostics, policy); err != nil {
@@ -74,6 +76,11 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 	if !needsReencode {
 		if replay, public, err = publicChatResponseBody(body); err != nil {
 			return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, invalidProviderResponse("invalid_upstream_json", "upstream response JSON is invalid")
+		}
+		if len(emptyAnswers) > 0 {
+			// A reply that can't be edited is rendered again, which writes "" too.
+			replay, public = writeEmptyChatContent(replay, emptyAnswers)
+			needsReencode = !public
 		}
 	}
 	envelope := responseEnvelope(llmprotocol.OpenAIChatV1, replay, response.Generation, response.SourceStopReason, policy)
@@ -231,15 +238,21 @@ func decodeChatResponseEnvelope(wire chatResponseWire) llmprotocol.Response {
 	return response
 }
 
-func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, policy llmprotocol.Policy) error {
+// decodeChatChoices also returns the indexes of the choices whose null content
+// it read as an empty answer.
+func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, policy llmprotocol.Policy) ([]int, error) {
 	choices, err := normalizedChatChoices(wire.Choices)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var emptyAnswers []int
 	for choiceIndex, choice := range choices {
 		item, err := decodeChatChoiceItem(choice, wire.ID, policy)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		if chatNullReadAsEmptyAnswer(choice, item) {
+			emptyAnswers = append(emptyAnswers, choice.Index)
 		}
 		if choiceIndex == 0 {
 			response.Output = append(response.Output, item)
@@ -260,7 +273,32 @@ func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, po
 		response.AlternativeStopReasons = append(response.AlternativeStopReasons, stop)
 		response.AlternativeSourceStopReasons = append(response.AlternativeSourceStopReasons, sourceStop)
 	}
-	return nil
+	return emptyAnswers, nil
+}
+
+// chatNullReadAsEmptyAnswer reports a choice whose null content became empty
+// text.
+func chatNullReadAsEmptyAnswer(choice chatChoiceWire, item llmprotocol.OutputItem) bool {
+	return !jsonFieldPresent(choice.Message.Content) && len(item.Content) == 1 &&
+		item.Content[0].Kind == llmprotocol.ContentText && item.Content[0].Text == ""
+}
+
+// writeEmptyChatContent writes "" for the null content of the choices with these
+// indexes and keeps the rest of the reply. A client sends the message back with
+// its next request, and there the Router refuses null content without a tool
+// call.
+func writeEmptyChatContent(reply []byte, indexes []int) ([]byte, bool) {
+	return editChatReplyMessages(reply, func(choice, message map[string]json.RawMessage) bool {
+		index := 0
+		if raw, found := choice["index"]; found && json.Unmarshal(raw, &index) != nil {
+			return false
+		}
+		if !slices.Contains(indexes, index) {
+			return false
+		}
+		message["content"] = json.RawMessage(`""`)
+		return true
+	})
 }
 
 func decodeChatChoiceItem(choice chatChoiceWire, responseID string, policy llmprotocol.Policy) (llmprotocol.OutputItem, error) {
@@ -272,17 +310,25 @@ func decodeChatChoiceItem(choice chatChoiceWire, responseID string, policy llmpr
 		return llmprotocol.OutputItem{}, err
 	}
 	item := llmprotocol.OutputItem{ID: message.ID, Role: message.Role, Content: message.Content}
-	if len(item.Content) == 0 && choice.FinishReason != nil && isProviderChatFinishReason(*choice.FinishReason) {
-		// Provider stops such as abort, error, model_length, repetition, or
-		// insufficient_system_resource can terminate before any token is emitted
-		// with message.content set to null. Represent the empty assistant reply
-		// as an empty text block so buffered validation accepts it.
+	if len(item.Content) == 0 && choice.FinishReason != nil && chatStopExplainsEmptyReply(*choice.FinishReason) {
+		// Represent the empty assistant reply as an empty text block, what
+		// message.content "" decodes to, so buffered validation accepts it.
 		item.Content = []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: ""}}
 	}
 	if item.ID == "" && policy.MissingStableIDs == llmprotocol.MissingIDGenerateStable {
 		item.ID = llmprotocol.StableID("chat-response", responseID, fmt.Sprint(choice.Index))
 	}
 	return item, nil
+}
+
+// chatStopExplainsEmptyReply reports a finish_reason that a reply with
+// message.content null and nothing else can end with. vLLM can send one when the
+// model ends its turn with nothing to say, or when the output limit cuts it
+// right after <tool_call>. Provider stops such as abort or error can also come
+// before the first token. A tool-call stop that names no call remains an invalid
+// reply.
+func chatStopExplainsEmptyReply(reason string) bool {
+	return isProviderChatFinishReason(reason) || llmprotocol.StopAllowsEmptyOutput(decodeChatStop(reason))
 }
 
 func decodeChatTokenLogprobs(wire *chatLogprobsWire) []llmprotocol.TokenLogprob {

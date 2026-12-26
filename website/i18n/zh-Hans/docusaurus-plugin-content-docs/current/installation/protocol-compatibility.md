@@ -199,6 +199,8 @@ Messages 没有图像详细程度，也没有文档文件名。发往 `anthropic
 
 模型可以在无话可说时结束轮次，Anthropic 对此回复 `end_turn` 且没有内容块。Router 会把它作为空补全传递，无论非流式还是流式：Messages 客户端收到带 `end_turn` 的 `content: []`，Chat Completions 客户端收到 `content: ""` 且 `finish_reason: stop` 的助手消息，Responses 客户端收到一个没有输出的 `completed` 响应。Router Replay 把它记录为 `completed`，包含其用量和成本。在其他任何停止原因下没有输出的回复（例如没有指明任何调用的工具调用），以及缺少停止原因或 `message_stop` 的流，仍然是无效的上游回答。
 
+Chat Completions 后端可以用 `content: null` 给出同样的回答：vLLM 启用推理解析器或工具解析器、而模型没有写出文本时就可能这样。`finish_reason` 为 `stop`、`length` 或 `content_filter` 时，Router 把它当作 `content: ""`，因此 Chat Completions 客户端收到 `content: ""`，Messages 客户端收到一个空文本块，Responses 客户端收到一条文本为空的消息。`finish_reason` 为 `tool_calls` 却没有任何调用时，它仍然是无效的上游回答。
+
 Chat Completions 后端也可能在任何回答之前就以 `finish_reason: content_filter` 结束流，而同一请求不走流式时却能完整回答，某个网关目前对整个模型系列都是这样，其中一些模型会先流式输出推理内容。Router 会先扣住这种流要发给客户端的内容（包括推理内容），直到模型给出第一段回答：文本、工具调用或图像。扣住期间，客户端每 15 秒收到一条 SSE 注释（`: keep-alive`），这样会放弃无响应连接的客户端或代理在模型推理时也会保持连接。在任何回答之前就被过滤结束的流，会以非流式方式再次发给同一模型，客户端（无论使用哪种 API）把这个回答作为自己的流收到，用量包含两次调用，且不含被扣住的推理内容。回答已经到达客户端的流永远不会再次发送，因此会像后端那样以 `content_filter` 结束。
 
 ### Router 拒绝的 Chat 请求字段 {#chat-request-fields-the-router-refuses}
