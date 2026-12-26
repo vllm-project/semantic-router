@@ -1,5 +1,6 @@
 """Configuration parser for vLLM Semantic Router."""
 
+import re
 import yaml
 from pathlib import Path
 from typing import Dict, Any
@@ -26,7 +27,7 @@ from cli.config_recipe_scopes import recipe_scopes
 from cli.config_structure_forms import removed_structure_forms
 from cli.config_tools_forms import removed_tools_forms
 from cli.config_schema.validation import validate_config_structure
-from cli.config_yaml import safe_load_router_config
+from cli.config_yaml import RetypedStringScalar, safe_load_router_config
 from cli.context_bands import references_environment
 from cli.models import REMOVED_BACKEND_REF_FIELDS, UserConfig
 from cli.utils import get_logger
@@ -235,9 +236,10 @@ def parse_user_config(config_path: str, *, log_summary: bool = True) -> UserConf
 
     # Load YAML. Context band token counts keep their source spelling so the
     # checks below see the text the Router parses from the forwarded file.
+    retyped_strings: list[RetypedStringScalar] = []
     try:
         with open(config_file, "r", encoding="utf-8") as f:
-            data = safe_load_router_config(f)
+            data = safe_load_router_config(f, retyped_strings)
     except yaml.YAMLError as e:
         raise ConfigParseError(f"Invalid YAML syntax: {e}")
     except Exception as e:
@@ -245,7 +247,44 @@ def parse_user_config(config_path: str, *, log_summary: bool = True) -> UserConf
     if not data:
         raise ConfigParseError("Configuration file is empty")
 
-    return parse_user_config_data(data, log_summary=log_summary)
+    config = parse_user_config_data(data, log_summary=log_summary)
+    _warn_retyped_string_scalars(retyped_strings)
+    return config
+
+
+# Credential field names, shared with cli.config_proposal. Callers lowercase
+# first. A value under one of these is left out of the retyped scalar warning
+# so it is never written to the log. Header values can carry a key under any
+# header name, so every value in a headers map counts too.
+CREDENTIAL_KEY_PATTERN = re.compile(
+    r"(?:api_?key|access_?key|access_?token|authorization|proxy_?authorization|"
+    r"cookie|client_?secret|password|secret|token|private_?key|x_?api_?key)$"
+)
+_CREDENTIAL_COLLECTION_KEYS = frozenset({"api_keys", "headers"})
+
+
+def _is_credential_path(path: str) -> bool:
+    for segment in path.split("."):
+        name = segment.lower().replace("-", "_")
+        if name.endswith("_env"):
+            continue
+        if name in _CREDENTIAL_COLLECTION_KEYS or CREDENTIAL_KEY_PATTERN.search(name):
+            return True
+    return False
+
+
+def _warn_retyped_string_scalars(retyped: list[RetypedStringScalar]) -> None:
+    for scalar in retyped:
+        if _is_credential_path(scalar.path):
+            log.warning(
+                f"{scalar.path}: the Router reads this plain value as a different "
+                "text; quote it to keep the text"
+            )
+            continue
+        log.warning(
+            f"{scalar.path}: the Router reads plain {scalar.written} as "
+            f'"{scalar.router_text}"; quote it ("{scalar.written}") to keep the text'
+        )
 
 
 def parse_user_config_data(
