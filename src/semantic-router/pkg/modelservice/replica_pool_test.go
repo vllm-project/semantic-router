@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -337,12 +338,22 @@ func TestReplicaPoolBackoffAndNilBodyAreExplicit(t *testing.T) {
 }
 
 func TestReplicaPoolSinglePlacementShorthandKeepsCacheAndInventory(t *testing.T) {
+	t.Run("endpoint to replicas", func(t *testing.T) { testSinglePlacementReload(t, false) })
+	t.Run("replicas to endpoint", func(t *testing.T) { testSinglePlacementReload(t, true) })
+}
+
+func testSinglePlacementReload(t *testing.T, reverse bool) {
+	t.Helper()
 	runtime := runtimetest.New(runtimetest.Model{ID: "primary"})
 	server := httptest.NewServer(runtime.Handler())
 	defer server.Close()
 	manager := NewManager()
 	defer func() { _ = manager.Shutdown(context.Background()) }()
 	implicit := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Endpoint: server.URL}
+	explicit := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Replicas: []config.ModelReplica{{Endpoint: server.URL}}}
+	if reverse {
+		implicit, explicit = explicit, implicit
+	}
 	first, err := manager.AcquireDeployments(map[string]config.ModelDeployment{"primary": implicit})
 	if err != nil {
 		t.Fatal(err)
@@ -352,7 +363,6 @@ func TestReplicaPoolSinglePlacementShorthandKeepsCacheAndInventory(t *testing.T)
 	if _, err = first.Card(ctx, "primary"); err != nil {
 		t.Fatal(err)
 	}
-	explicit := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Replicas: []config.ModelReplica{{Endpoint: server.URL}}}
 	second, err := manager.AcquireDeployments(map[string]config.ModelDeployment{"primary": explicit})
 	if err != nil {
 		t.Fatal(err)
@@ -361,6 +371,9 @@ func TestReplicaPoolSinglePlacementShorthandKeepsCacheAndInventory(t *testing.T)
 		t.Fatal("equivalent placement shorthand restarted worker")
 	}
 	for _, lease := range []*Lease{first, second} {
+		if got := lease.Deployments(); !slices.Equal(got, []string{"primary"}) {
+			t.Fatalf("deployments = %q, want only primary", got)
+		}
 		if _, err = lease.Decide(ctx, "primary", sampleRequest("identical cacheable request")); err != nil {
 			t.Fatal(err)
 		}
@@ -374,6 +387,9 @@ func TestReplicaPoolSinglePlacementShorthandKeepsCacheAndInventory(t *testing.T)
 	}
 	if err = first.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if got := second.Deployments(); !slices.Equal(got, []string{"primary"}) {
+		t.Fatalf("deployments after closing old lease = %q, want only primary", got)
 	}
 	if !second.Statuses()[0].Ready {
 		t.Fatal("closing old lease disabled retained worker")

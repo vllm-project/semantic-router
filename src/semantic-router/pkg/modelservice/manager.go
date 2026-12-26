@@ -97,9 +97,6 @@ func (m *Manager) AcquireDeployments(deployments map[string]config.ModelDeployme
 		}
 		g.refs++
 		lease.groups = append(lease.groups, g)
-		for deployment, model := range plan.members {
-			lease.members[deployment] = member{group: g, served: g.models[model]}
-		}
 	}
 	lease.assemblePools(deployments)
 	return lease, nil

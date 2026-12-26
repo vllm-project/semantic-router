@@ -466,9 +466,8 @@ func (l *Lease) assemblePools(declarations map[string]config.ModelDeployment) {
 			if g.plan.logical != name {
 				continue
 			}
-			for internal, served := range g.plan.members {
+			for _, served := range g.plan.members {
 				workers = append(workers, replicaWorker{id: g.plan.replica, member: member{group: g, served: g.models[served]}})
-				delete(l.members, internal)
 			}
 		}
 		l.members[name] = newReplicaPool(l.manager, name, declaration, workers).poolMember()
