@@ -23,6 +23,7 @@ var (
 		validateReasoningFamilyContracts,
 		validateGlobalMemoryContracts,
 		validateEmbeddingStores,
+		validateVectorStoreConfig,
 		validateModelSelectionConfig,
 		validateGlobalRouterLearningConfig,
 		validateLossyTranslationContracts,
