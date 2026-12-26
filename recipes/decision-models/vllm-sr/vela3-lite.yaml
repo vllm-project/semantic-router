@@ -13,13 +13,13 @@ meta:
   description: 'Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans, and image input, with lower latency
     on a small GPU.'
   date_added: '2026-10-17'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
     cpu: unverified
     amd: unverified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/vela3-lite
   family: vela-3
@@ -45,10 +45,17 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - dgx_spark_gb10
 variants:
   default:
     precision: bf16
 records:
+- source: src/model-runtime/docs/records/vela3-d3-gb10.md
+  platforms:
+  - nvidia
+  hardware:
+  - dgx_spark_gb10
 - source: src/model-runtime/docs/records/vela3-d3-parity.md
   platforms:
   - cpu
