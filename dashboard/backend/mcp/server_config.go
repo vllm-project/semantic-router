@@ -1,6 +1,9 @@
 package mcp
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // ErrInvalidServerConfig marks a configuration the Dashboard cannot store or
 // dial. The message stays caller-facing; callers match the fault with
@@ -53,6 +56,17 @@ func validateServerStructure(config *ServerConfig) error {
 	}
 	if config.Transport == TransportStreamableHTTP && config.Connection.URL == "" {
 		return invalidServerConfig{message: "URL is required for streamable-http transport"}
+	}
+	if config.Options != nil {
+		timeout := int64(config.Options.Timeout)
+		if timeout <= 0 {
+			return invalidServerConfig{message: "Timeout must be a positive whole number of milliseconds"}
+		}
+		if timeout > maxOperationTimeoutMilliseconds {
+			return invalidServerConfig{
+				message: fmt.Sprintf("Timeout must be at most %d milliseconds", maxOperationTimeoutMilliseconds),
+			}
+		}
 	}
 	return nil
 }

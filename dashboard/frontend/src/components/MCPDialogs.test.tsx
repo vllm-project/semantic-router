@@ -66,6 +66,16 @@ describe('MCP server editor', () => {
     expect(markup).not.toContain('<textarea')
   })
 
+  it('marks an invalid timeout without presenting a rewritten value', () => {
+    const markup = form(null, values({ timeout: '1.5' }))
+
+    expect(markup).toContain('value="1.5"')
+    expect(markup).toContain('aria-invalid="true"')
+    expect(markup).toContain('Timeout must be a positive whole number of milliseconds.')
+    expect(markup).toContain('min="1"')
+    expect(markup).toContain('step="1"')
+  })
+
   it('shows hidden stdio arguments as an explicit preserve-or-replace state', () => {
     const server: MCPServerConfig = {
       id: 'filesystem',
