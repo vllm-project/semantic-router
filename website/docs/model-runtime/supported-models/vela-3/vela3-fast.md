@@ -138,4 +138,5 @@ Then set `endpoint: http://<host>:8100` and
 - [vela3-router-signals](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3-router-signals.md) record
 - [rocm-vela3-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-vela3-golden-answers.md) record
 - [cuda-vela3-performance](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-performance.md) record
+- [rocm-vela3-performance](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-vela3-performance.md) record
 - [Vela 3.0](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ
