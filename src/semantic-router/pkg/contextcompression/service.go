@@ -570,7 +570,7 @@ func allocateGlobalBudget(
 			continue
 		}
 		potential := max(0, candidates[index].plan.OriginalTokens-candidates[index].plan.TargetTokens)
-		if potential > needed {
+		if potential > needed && candidates[index].plan.Kind == TargetCurrentUser {
 			candidates[index].plan.TargetTokens = max(
 				candidates[index].plan.TargetTokens,
 				candidates[index].plan.OriginalTokens-needed,
