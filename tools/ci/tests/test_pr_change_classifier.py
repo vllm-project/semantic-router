@@ -220,6 +220,37 @@ class SelectionTests(unittest.TestCase):
             self.assertTrue(classify([path]).test_only)
             self.assertTrue(expected <= set(classify([path]).selected_jobs), path)
 
+    def test_replay_store_tests_check_inventory_without_storage_approval(self):
+        store = "src/semantic-router/pkg/routerreplay/store"
+        names = {path.name for path in (ROOT / store).glob("*_test.go")}
+        # A deletion or the old side of a rename has no source left to inspect.
+        names.add("removed_test.go")
+        for name in sorted(names):
+            for profile in ("pr", "main"):
+                with self.subTest(name=name, profile=profile):
+                    plan = make_plan(
+                        [f"{store}/{name}"],
+                        source_sha=SHA,
+                        profile=profile,
+                        require_approval=profile == "pr",
+                    )
+                    self.assertIn("harness-tools", plan["expected_verification_ids"])
+                    self.assertNotIn("storage", plan["expected_verification_ids"])
+                    self.assertEqual(
+                        plan["deferred_verifications"],
+                        ["storage"] if profile == "pr" else [],
+                    )
+
+    def test_unrelated_replay_changes_do_not_select_storage_checks(self):
+        for path in (
+            "src/semantic-router/pkg/routerreplay/query_test.go",
+            "src/semantic-router/pkg/routerreplay/store/upstream_error.go",
+        ):
+            with self.subTest(path=path):
+                plan = make_plan([path], source_sha=SHA, require_approval=True)
+                self.assertNotIn("harness-tools", plan["required_verification_ids"])
+                self.assertNotIn("storage", plan["required_verification_ids"])
+
     def test_cli_lifecycle_and_envoy_sources_select_live_container_contracts(self):
         paths = [
             str(path.relative_to(ROOT))
