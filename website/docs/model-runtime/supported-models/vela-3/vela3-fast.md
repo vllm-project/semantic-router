@@ -61,6 +61,7 @@ answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
 - x86-64 CPU with AVX2 (BF16 emulated) (`cpu:x86_64:avx2:bf16_emulated`)
+- NVIDIA Blackwell Ultra (sm_103) (`cuda:sm_103`)
 - NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
 
@@ -137,4 +138,5 @@ Then set `endpoint: http://<host>:8100` and
 - [cuda-vela3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-parity.md) record
 - [vela3-router-signals](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3-router-signals.md) record
 - [rocm-vela3-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-vela3-golden-answers.md) record
+- [cuda-b300-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-b300-parity.md) record
 - [Vela 3.0](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ
