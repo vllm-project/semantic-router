@@ -147,6 +147,7 @@ func routeAgentRequest(
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		t.Fatal(err)
 	}
+	router.commitHandoff(ctx)
 	return agentTurn{decision: decision, model: model, ctx: ctx}
 }
 

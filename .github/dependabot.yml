@@ -76,3 +76,41 @@ updates:
       provider-mocker-python-security:
         applies-to: security-updates
         patterns: ["*"]
+
+  # Both pip and uv have bundled Omni's requirements.txt with other projects.
+  # Match runtime pins first. Groups do not deduplicate PRs across ecosystems.
+  - package-ecosystem: pip
+    directory: /tools/models/vela_omni
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      vela-omni-pip-runtime-security:
+        applies-to: security-updates
+        patterns:
+          - torch
+          - torchaudio
+          - transformers
+          - huggingface-hub
+          - safetensors
+      vela-omni-pip-other-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /tools/models/vela_omni
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      vela-omni-uv-runtime-security:
+        applies-to: security-updates
+        patterns:
+          - torch
+          - torchaudio
+          - transformers
+          - huggingface-hub
+          - safetensors
+      vela-omni-uv-other-security:
+        applies-to: security-updates
+        patterns: ["*"]

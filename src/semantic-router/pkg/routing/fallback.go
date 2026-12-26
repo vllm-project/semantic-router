@@ -37,6 +37,10 @@ type Outcome struct {
 	// Header and Body are the response's, bounded by the executor.
 	Header Header
 	Body   []byte
+	// BodySkipped reports that the executor skipped reading a response body
+	// that was not already proven empty by its headers, so an empty Body must
+	// not be treated as an empty reply.
+	BodySkipped bool
 	// Duration is how long the attempt took.
 	Duration time.Duration
 }
