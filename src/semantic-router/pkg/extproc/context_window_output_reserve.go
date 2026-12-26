@@ -74,6 +74,9 @@ func (r *OpenAIRouter) outputReserveVerdict(
 // no_eligible_model, a 503 an agent retries as sent, where final admission
 // answers context_length_exceeded or takes a turn it may move to the next
 // candidate.
+//
+// So does a decision whose executor writes its own calls (executorWritesCalls):
+// the request judged here is not the one its models get.
 func (r *OpenAIRouter) keepOutputReserveModelRefs(
 	ctx *RequestContext, eligible []config.ModelRef, contextTokens, minimum int, decisionName string,
 ) []config.ModelRef {
@@ -81,7 +84,7 @@ func (r *OpenAIRouter) keepOutputReserveModelRefs(
 	if reserve <= 0 || len(eligible) == 0 {
 		return eligible
 	}
-	if _, moving := ctx.retentionMoves[decisionName]; moving || ctx.toolTurnHold != nil {
+	if _, moving := ctx.retentionMoves[decisionName]; moving || ctx.toolTurnHold != nil || r.executorWritesCalls(contextDecision(ctx)) {
 		return eligible
 	}
 	kept := make([]config.ModelRef, 0, len(eligible))
@@ -110,4 +113,14 @@ func (r *OpenAIRouter) keepOutputReserveModelRefs(
 		return eligible
 	}
 	return kept
+}
+
+// executorWritesCalls reports whether decision runs an executor that writes its
+// models' calls itself, without the client's tools or under its own output
+// limit. It also counts on its pool: a workflow names its workers and resumes
+// only with the ones it was stored with, and a Fusion quorum larger than the
+// panel is a configuration error. Final admission judges each of its calls. An
+// escalation sends its models the client's request.
+func (r *OpenAIRouter) executorWritesCalls(decision *config.Decision) bool {
+	return r.shouldUseLooper(decision) && decision.Algorithm.Type != config.DecisionAlgorithmEscalate
 }

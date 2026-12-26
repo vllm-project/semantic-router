@@ -198,3 +198,29 @@ func TestKeepOutputReserveModelRefsLeavesANamedModel(t *testing.T) {
 	refs := []config.ModelRef{{Model: "kimi"}, {Model: "deepseek"}}
 	require.Equal(t, refs, outputReserveRouter().keepOutputReserveModelRefs(nil, refs, reportedInputTokens, 1, decisionName), "no request")
 }
+
+// The filter judges the client's request. A decision without an executor and
+// an escalation send that request to a candidate; the other executors write
+// their own calls and keep their pool.
+func TestKeepOutputReserveModelRefsJudgesOnlyTheClientsRequest(t *testing.T) {
+	refs := []config.ModelRef{{Model: "kimi"}, {Model: "deepseek"}}
+	for algorithm, want := range map[string][]string{
+		config.DecisionAlgorithmStatic:    {"deepseek"},
+		config.DecisionAlgorithmEscalate:  {"deepseek"},
+		config.DecisionAlgorithmRatings:   {"kimi", "deepseek"},
+		config.DecisionAlgorithmReMoM:     {"kimi", "deepseek"},
+		config.DecisionAlgorithmFusion:    {"kimi", "deepseek"},
+		config.DecisionAlgorithmWorkflows: {"kimi", "deepseek"},
+	} {
+		t.Run(algorithm, func(t *testing.T) {
+			router := outputReserveRouter()
+			ctx := &RequestContext{
+				VSRSelectedDecision: &config.Decision{Name: "system2", ModelRefs: refs, Algorithm: &config.AlgorithmConfig{Type: algorithm}},
+				SemanticRequest:     testNeutralRequest("vllm-sr/auto", strings.Repeat(englishSentence, 5_000)),
+			}
+			ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(reportedOutputTokens)
+			withCounts(router, ctx, map[string]int{"kimi": reportedInputTokens})
+			assertModelRefs(t, router.keepOutputReserveModelRefs(ctx, refs, reportedInputTokens, 1, "system2"), want)
+		})
+	}
+}

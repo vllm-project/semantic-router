@@ -471,9 +471,11 @@ global:
   candidate with a wider window, as above. They also stay when Router Learning
   has already named the turn's model: a tool loop that protection holds on its
   model is refused for that limit with `400` and `context_length_exceeded`,
-  and a retention move goes on as above. On a request it sends on, a limit
-  the window cannot hold beside the counted input is lowered to what it
-  holds: the window, less `margin` of it, less the count. Each backend gets
+  and a retention move goes on as above. A decision that runs `workflows`,
+  `fusion`, `remom` or `ratings` keeps its candidates too: those algorithms
+  write their own calls, and each call is checked. On a request it sends on,
+  a limit the window cannot hold beside the counted input is lowered to what
+  it holds: the window, less `margin` of it, less the count. Each backend gets
   its own: the decision's choice, each fallback candidate, the second call
   for a filtered stream and a shadow. A limit is never raised, and stays as
   sent when fewer than 1,024 tokens would remain. Toward Messages, an enabled
