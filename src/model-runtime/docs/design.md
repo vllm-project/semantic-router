@@ -1187,8 +1187,11 @@ identity. Over the base's text model sit gated LoRA adapters
 on per forward, on the rows `ForwardBatch.adapter` names. A gated Linear
 returns `base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(dtype)` on its
 rows and `base(x)` itself on the others, so a forward with every adapter off
-is the base's. Fused layers and graphs would bypass the gate, so a model with
-gated adapters runs eager on GPUs.
+is the base's. Fused layers would bypass the gate, so a model with gated
+adapters runs without them on GPUs. Its graphs are captured per adapter and
+number of its rows (every adapter off included) and read the gated rows from
+device buffers each replay rewrites; d3-turbo's branched forwards, which run with
+every adapter off, replay their own.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |
@@ -1329,10 +1332,12 @@ travel with jobs; a job whose deadline passes before its next batch runs, or
 during its last one, is answered `deadline_exceeded` and its remaining batches
 are skipped. A client that disconnects before its answer cancels its jobs the
 same way: they leave the queue at once and stop counting against admission,
-and the request is counted with status 499 in the metrics. A forward stops at
-its next layer (`EngineModel.stop_points`) once every job in it is cancelled or
-past its deadline, so the next request does not wait for it; a batch run inside
-a pause stops on its own jobs, not the paused forward's. Admission
+and the request is counted with status 499 in the metrics. A client that leaves
+while still sending its body never queues any jobs and is counted as 499 too.
+A forward stops at its next layer (`EngineModel.stop_points`) once every job
+in it is cancelled or past its deadline, so the next request does not wait
+for it; a batch run inside a pause stops on its own jobs, not the paused
+forward's. Admission
 bounds, per model, the jobs not yet answered (queued, planned or running) and
 their tokens, and answers 429 at once, for a whole group or none of it. On
 CPU, workers of different models share the process's intra-op thread pool
