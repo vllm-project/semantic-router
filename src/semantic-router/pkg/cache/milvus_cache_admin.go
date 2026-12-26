@@ -20,17 +20,17 @@ func (c *MilvusCache) Close() error {
 	return nil
 }
 
-func milvusExtractDocumentRowContent(fields []entity.Column, rowIdx int) (string, bool) {
+func milvusExtractDocumentRowContent(fields []entity.Column, contentField string, rowIdx int) (string, bool) {
 	for _, field := range fields {
+		if field.Name() != contentField {
+			continue
+		}
 		contentCol, ok := field.(*entity.ColumnVarChar)
 		if !ok || contentCol.Len() <= rowIdx {
 			continue
 		}
 		fieldValue, err := contentCol.ValueByIdx(rowIdx)
 		if err != nil || fieldValue == "" {
-			continue
-		}
-		if len(fieldValue) == 32 && isHexString(fieldValue) {
 			continue
 		}
 		return fieldValue, true
@@ -136,7 +136,7 @@ func (c *MilvusCache) SearchDocuments(ctx context.Context, collectionName string
 			continue
 		}
 
-		content, found := milvusExtractDocumentRowContent(searchResult[0].Fields, i)
+		content, found := milvusExtractDocumentRowContent(searchResult[0].Fields, contentField, i)
 		if found && content != "" {
 			contents = append(contents, content)
 			scores = append(scores, similarity)
