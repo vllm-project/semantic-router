@@ -65,8 +65,19 @@
       "type": "object",
       "description": "Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod claim, or a ReadWriteOnce one on a single replica, uses Recreate and anything else the default rolling update.",
       "properties": {
-        "type": {"type": "string", "enum": ["Recreate", "RollingUpdate"]},
-        "rollingUpdate": {"type": ["object", "null"]}
+        "type": {
+          "type": "string",
+          "enum": [
+            "Recreate",
+            "RollingUpdate"
+          ]
+        },
+        "rollingUpdate": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
       }
     },
     "gateway": {
@@ -290,7 +301,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "deployment": {"type": "string", "minLength": 1, "pattern": "^\\S+$"}
+        "deployment": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S+$"
+        }
       },
       "description": "Optional exact default judgment deployment reference; empty preserves the config's own. The deployment declares its artifact, device and revision."
     },
@@ -389,6 +404,17 @@
         },
         "envFrom": {
           "type": "array"
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^$|^sha256:[a-f0-9]{64}$",
+          "description": "Full sha256 image digest; empty uses the effective image tag."
         }
       }
     }
