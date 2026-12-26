@@ -1168,6 +1168,8 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             "meituan/longcat-2.5": "longcat-2.5",
             "meituan/longcat-2.0": "longcat-2.0",
             "meta/muse-glimmer-30b": "muse-glimmer",
+            "mistral/mistral-5-nano": "mistral-5",
+            "mistral/mistral-5-flash": "mistral-5",
             "mistral/mistral-large-4": "mistral-large-4",
             "mistral/mistral-medium-3.5": "mistral-none-high",
             "mistral/mistral-small-4": "mistral-none-high",

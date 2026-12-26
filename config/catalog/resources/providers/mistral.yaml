@@ -22,6 +22,38 @@ presentation:
 conformance:
   status: unverified
 models:
+- catalog: mistral/mistral-5-flash
+  relationship: first_party
+  id: mistral-5-0-flash
+  protocols:
+  - openai/chat-completions@1
+  reasoning_transport: top_level_effort
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.21
+    cached_input_per_1m: 0.025
+    completion_per_1m: 0.60
+  lifecycle: experimental
+  verification:
+    status: claimed
+    verified_at: 2026-12-23
+    source: https://docs.mistral.ai/resources/release-notes/2026-12-17-mistral-5-nano-and-flash-public-preview
+- catalog: mistral/mistral-5-nano
+  relationship: first_party
+  id: mistral-5-0-nano
+  protocols:
+  - openai/chat-completions@1
+  reasoning_transport: top_level_effort
+  pricing:
+    currency: USD
+    prompt_per_1m: 0.105
+    cached_input_per_1m: 0.0125
+    completion_per_1m: 0.30
+  lifecycle: experimental
+  verification:
+    status: claimed
+    verified_at: 2026-12-23
+    source: https://docs.mistral.ai/resources/release-notes/2026-12-17-mistral-5-nano-and-flash-public-preview
 - catalog: mistral/mistral-large-4
   relationship: first_party
   id: mistral-large-4-0
