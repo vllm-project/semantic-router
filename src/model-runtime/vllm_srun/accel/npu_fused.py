@@ -12,11 +12,12 @@ measured inexact against their eager references and stay unregistered.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import torch
 
-from .kernels import rotary_half_ref
+from .kernels import rotary_half_ref, sdpa_ref
 
 # The wrappers below, and the torch_npu op each one needs.
 WRAPPERS: dict[str, tuple[str, ...]] = {
@@ -36,6 +37,28 @@ MAX_ROTARY_ROWS_HEADS = 1000
 MAX_ROTARY_HEAD_DIM = 896
 
 
+# The fused attention candidate: measured inexact against the eager reference (a
+# different accumulation order than ``F.scaled_dot_product_attention``'s math
+# path), so it is an approximate kernel and never registers as exact. It is also
+# the only way past the O(n^2) materialization that the eager path hits at long
+# inputs, so a deployment that needs those lengths opts in explicitly.
+APPROXIMATE_WRAPPERS: dict[str, tuple[str, ...]] = {
+    # wrapper name -> torch_npu ops it requires
+    "sdpa": ("npu_fusion_attention",),
+}
+
+# SoCs the approximate attention was measured on, keyed by the CANN soc_version
+# like ``MEASURED_EXACT``. Empty until the package's ``npu`` golden answers are
+# re-recorded on the fused path: the record lists the measured SoCs
+# (``docs/records/npu-fused-attention-910b1.md``), and until then no SoC
+# registers the slot, so ``FUSED_ATTN_ENV`` alone changes nothing.
+MEASURED_APPROXIMATE: frozenset[str] = frozenset()
+
+# The opt-in beside the measured SoC (the ``npu_fla`` precedent): a record
+# change alone does not turn it on for existing deployments.
+FUSED_ATTN_ENV = "VLLM_SRUN_FUSED_ATTN"
+
+
 def soc_name(name: str | None) -> str | None:
     """The family part of a device name, for labels and recorded keys ("Ascend950DT_9572" -> "Ascend950DT").
 
@@ -45,6 +68,90 @@ def soc_name(name: str | None) -> str | None:
     if not name:
         return None
     return name.split("_", 1)[0]
+
+
+def opted_in() -> bool:
+    """Whether the deployment asked for the approximate attention (``FUSED_ATTN_ENV``)."""
+    return os.environ.get(FUSED_ATTN_ENV, "").strip().lower() not in ("", "0", "false")
+
+
+def approximate_wrappers() -> dict[str, Any]:
+    """The approximate wrappers whose torch_npu ops this install ships, by name."""
+    module = _torch_npu()
+    if module is None:
+        return {}
+    return {
+        name: sdpa
+        for name, ops in APPROXIMATE_WRAPPERS.items()
+        if all(hasattr(module, op) for op in ops)
+    }
+
+
+def sdpa(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None,
+    *,
+    scale: float,
+    is_causal: bool,
+    enable_gqa: bool,
+) -> torch.Tensor:
+    """``npu_fusion_attention`` for the mask-free, non-causal shape the readout runs.
+
+    The eager reference materializes ``[heads, queries, keys]``: at 32K that is an
+    80 GiB ask and an out-of-memory answer, while this op keeps the scores on chip
+    (1.12 GiB, ``docs/records/npu-fused-attention-910b1.md``). Only the shape the
+    op was measured on is taken: a causal call or any real mask keeps the
+    reference, and so does a missing op.
+    """
+    if attn_mask is not None and attn_mask.shape[-2] == 1 and bool(attn_mask.all()):
+        # A key-broadcast mask that hides nothing is equivalent to no mask, and
+        # passing it is exactly what takes the eager op off its fused path.
+        attn_mask = None
+    if is_causal or attn_mask is not None:
+        return sdpa_ref(
+            query,
+            key,
+            value,
+            attn_mask,
+            scale=scale,
+            is_causal=is_causal,
+            enable_gqa=enable_gqa,
+        )
+    module = _torch_npu()
+    if module is None:
+        return sdpa_ref(
+            query,
+            key,
+            value,
+            attn_mask,
+            scale=scale,
+            is_causal=is_causal,
+            enable_gqa=enable_gqa,
+        )
+    keys, values = key, value
+    if enable_gqa and key.shape[1] != query.shape[1]:
+        groups = query.shape[1] // key.shape[1]
+        keys = key.repeat_interleave(groups, dim=1)
+        values = value.repeat_interleave(groups, dim=1)
+    out = module.npu_fusion_attention(
+        query.contiguous(),
+        keys.contiguous(),
+        values.contiguous(),
+        query.shape[1],
+        "BNSD",
+        pse=None,
+        padding_mask=None,
+        atten_mask=None,
+        scale=scale,
+        keep_prob=1.0,
+        pre_tockens=2147483647,
+        next_tockens=2147483647,
+        inner_precise=1,
+        sparse_mode=0,
+    )
+    return out[0] if isinstance(out, (tuple, list)) else out
 
 
 def _torch_npu() -> Any:
