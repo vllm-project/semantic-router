@@ -50,7 +50,9 @@ func representativeSignalText(text string, maxUnits int) string {
 	tailStart := signalUnitsBackward(prefix, len(runes), part)
 	center := len(runes) / 2
 	middleStart := max(signalUnitsBackward(prefix, center, part/2), headEnd)
-	middleEnd := min(signalUnitsForward(prefix, center, part-part/2), tailStart)
+	// A head that reaches past the middle window must empty it, not slice it
+	// backwards: the head budget and the middle budget differ.
+	middleEnd := max(min(signalUnitsForward(prefix, center, part-part/2), tailStart), middleStart)
 	return string(runes[:headEnd]) +
 		signalWindowOmissionMarker +
 		string(runes[middleStart:middleEnd]) +
