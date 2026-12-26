@@ -108,8 +108,8 @@ func (b *breaker) record(probe, failed bool) {
 	}
 }
 
-// abandonProbe gives back a probe that was never sent, leaving the breaker as
-// it was.
+// abandonProbe gives back a probe that was never sent or that the deployment
+// never answered, leaving the breaker as it was.
 func (b *breaker) abandonProbe(probe bool) {
 	if b == nil || !probe {
 		return
@@ -120,9 +120,7 @@ func (b *breaker) abandonProbe(probe bool) {
 }
 
 // countsAgainstBreaker reports a failure that says the deployment is not
-// answering: a transport failure or timeout, or a 5xx or 429 status. A request
-// the deployment refused (4xx), a call the connector refused itself, and a
-// caller's cancellation say nothing about it.
+// answering: a transport failure or timeout, or a 5xx or 429 status.
 func countsAgainstBreaker(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
@@ -136,6 +134,24 @@ func countsAgainstBreaker(err error) bool {
 		return true
 	case KindStatus:
 		return connectorErr.StatusCode >= http.StatusInternalServerError || connectorErr.StatusCode == http.StatusTooManyRequests
+	default:
+		return false
+	}
+}
+
+// answered reports a call the deployment answered, if only to refuse it. A
+// call the connector refused itself or its caller cancelled has no answer.
+func answered(err error) bool {
+	if err == nil {
+		return true
+	}
+	var connectorErr *Error
+	if errors.Is(err, context.Canceled) || !errors.As(err, &connectorErr) {
+		return false
+	}
+	switch connectorErr.Kind {
+	case KindStatus, KindRedirect, KindResponse:
+		return true
 	default:
 		return false
 	}
@@ -236,7 +252,9 @@ func (c *Client) release(key string) {
 // hedgedAttempt sends one attempt and, when it hasn't answered after
 // Options.HedgeAfter and a slot is free, a second one; the first success wins
 // and the other is cancelled. An attempt that fails before the hedge is sent
-// returns its error, so the retry loop decides what comes next.
+// returns its error, so the retry loop decides what comes next. When both
+// fail, a request the deployment refused outright stays refused, whatever the
+// other attempt met after that.
 func (c *Client) hedgedAttempt(ctx context.Context, operation Operation, request Request, attempt int) (Result, *Error) {
 	if c.options.HedgeAfter <= 0 || !operation.RetrySafe {
 		return c.doAttempt(ctx, operation, request, attempt)
@@ -274,7 +292,9 @@ func (c *Client) hedgedAttempt(ctx context.Context, operation Operation, request
 			if o.err == nil {
 				return o.result, nil
 			}
-			last = o.err
+			if last == nil || last.Kind != KindStatus || last.Retryable {
+				last = o.err
+			}
 			if pending == 0 {
 				return Result{}, last
 			}
