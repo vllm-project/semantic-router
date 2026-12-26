@@ -14,6 +14,7 @@ func (v *Validator) checkRoutingScopes() {
 	}
 	v.checkStrategy(v.prog.Strategy, Position{})
 	v.checkCandidateRequirements(v.prog.CandidateRequirements, Position{})
+	v.checkDuplicateLocalNames()
 
 	recipeNames := map[string]Position{"default": {}}
 	for _, recipe := range v.prog.Recipes {
@@ -39,6 +40,7 @@ func (v *Validator) checkRecipeScope(recipe *RecipeDecl) {
 	child.checkReferences()
 	child.checkConstraints()
 	child.checkConflicts()
+	child.checkDuplicateLocalNames()
 	child.checkStrategy(scoped.Strategy, recipe.Pos)
 	child.checkCandidateRequirements(scoped.CandidateRequirements, recipe.Pos)
 	for _, diag := range child.diagnostics {
@@ -97,5 +99,30 @@ func (v *Validator) checkStrategy(strategy string, pos Position) {
 func (v *Validator) checkCandidateRequirements(requirements *config.CandidateRequirements, pos Position) {
 	if err := requirements.Validate(); err != nil {
 		v.addDiag(DiagConstraint, pos, err.Error(), nil)
+	}
+}
+
+// checkDuplicateLocalNames reports a signal type/name or decision name declared
+// twice in one recipe: the loader refuses the compiled document, so the DSL
+// surface must not call it valid.
+func (v *Validator) checkDuplicateLocalNames() {
+	seenSignal := make(map[string]Position)
+	for _, signal := range v.prog.Signals {
+		key := signal.SignalType + "/" + signal.Name
+		if first, exists := seenSignal[key]; exists {
+			v.addDiag(DiagError, signal.Pos,
+				fmt.Sprintf("%s signal %q is declared more than once (first declaration at %s)", signal.SignalType, signal.Name, first), nil)
+			continue
+		}
+		seenSignal[key] = signal.Pos
+	}
+	seenRoute := make(map[string]Position)
+	for _, route := range v.prog.Routes {
+		if first, exists := seenRoute[route.Name]; exists {
+			v.addDiag(DiagError, route.Pos,
+				fmt.Sprintf("decision %q is declared more than once (first declaration at %s)", route.Name, first), nil)
+			continue
+		}
+		seenRoute[route.Name] = route.Pos
 	}
 }
