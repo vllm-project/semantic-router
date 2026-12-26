@@ -4,6 +4,16 @@ This profile hosts deterministic deployed-path contracts for algorithms whose
 runtime catalog kind is `selector`. Looper coverage remains in the
 `looper` profile.
 
+The `multi_factor` decisions use fixed operator ratings and token prices.
+Quality favors `mf-premium`, while cost favors `mf-economy`. At $1 per million tokens,
+only `mf-economy` meets the ceiling. Quality-only ranking must select it
+and return HTTP 200 even with `on_no_candidates: fail`.
+
+At $0.50 per million tokens, both models exceed the ceiling.
+The default fallback must pick `mf-economy` despite its lower rating and
+second position. With `on_no_candidates: fail`, the router must return
+HTTP 503 with `no_eligible_model`.
+
 The `static` decision lists two candidates in order. Repeated requests must
 match that decision, report `static` in the trace, and select the first model.
 
