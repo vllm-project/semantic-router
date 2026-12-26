@@ -18,6 +18,7 @@ package vectorstore
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 // Default chunking parameters (character-based approximation of tokens).
@@ -29,16 +30,24 @@ const (
 // ChunkText splits text into chunks according to the given strategy.
 // If strategy is nil, "auto" strategy is used.
 func ChunkText(text string, strategy *ChunkingStrategy) []TextChunk {
+	var chunks []TextChunk
+	_ = forEachChunk(text, strategy, func(chunk TextChunk) error {
+		chunks = append(chunks, chunk)
+		return nil
+	})
+	return chunks
+}
+
+func forEachChunk(text string, strategy *ChunkingStrategy, yield func(TextChunk) error) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-
+	idx := 0
 	if chunkingStrategyType(strategy) == "static" {
 		maxSize, overlap := staticChunkConfig(strategy)
-		return chunkStatic(text, maxSize, overlap)
+		return forEachStaticChunk(text, maxSize, overlap, &idx, yield)
 	}
-
-	return chunkAuto(text)
+	return forEachAutoChunk(text, &idx, yield)
 }
 
 func chunkingStrategyType(strategy *ChunkingStrategy) string {
@@ -61,10 +70,6 @@ func staticChunkConfig(strategy *ChunkingStrategy) (int, int) {
 	if strategy.Static.MaxChunkSizeTokens > 0 {
 		maxSize = strategy.Static.MaxChunkSizeTokens
 	}
-	// A decoded explicit zero is distinct from an omitted field, which
-	// UnmarshalJSON has already resolved to the default. Honor that zero and
-	// any positive value; a negative value and a zero-value Go struct keep the
-	// default, matching the former behavior.
 	requestedOverlap := strategy.Static.ChunkOverlapTokens
 	if requestedOverlap > 0 || (requestedOverlap == 0 && strategy.Static.overlapExplicit) {
 		overlap = requestedOverlap
@@ -72,73 +77,64 @@ func staticChunkConfig(strategy *ChunkingStrategy) (int, int) {
 	return maxSize, overlap
 }
 
-// chunkAuto splits text by paragraphs (double newlines). Consecutive blank
-// lines are collapsed. Markdown headings (lines starting with #) also act
-// as paragraph boundaries.
-func chunkAuto(text string) []TextChunk {
-	// Split on double newlines.
-	paragraphs := strings.Split(text, "\n\n")
-
-	var chunks []TextChunk
-	idx := 0
-	for _, p := range paragraphs {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
+func forEachAutoChunk(text string, idx *int, yield func(TextChunk) error) error {
+	for remaining := text; ; {
+		paragraph := remaining
+		next := ""
+		hasNext := false
+		if pos := strings.Index(remaining, "\n\n"); pos >= 0 {
+			paragraph = remaining[:pos]
+			next = remaining[pos+2:]
+			hasNext = true
 		}
-
-		// Further split on markdown headings within a paragraph block.
-		subParts := splitOnHeadings(p)
-		for _, part := range subParts {
-			part = strings.TrimSpace(part)
-			if part == "" {
-				continue
+		paragraph = strings.TrimSpace(paragraph)
+		if paragraph != "" {
+			if err := forEachHeadingPart(paragraph, func(part string) error {
+				part = strings.TrimSpace(part)
+				if part == "" {
+					return nil
+				}
+				return forEachStaticChunk(part, DefaultMaxChunkSize, DefaultChunkOverlap, idx, yield)
+			}); err != nil {
+				return err
 			}
-			chunks = appendAutoChunks(chunks, part, &idx)
 		}
-	}
-
-	return chunks
-}
-
-func appendAutoChunks(chunks []TextChunk, text string, idx *int) []TextChunk {
-	for _, chunk := range chunkStatic(text, DefaultMaxChunkSize, DefaultChunkOverlap) {
-		chunks = append(chunks, TextChunk{
-			Content:    chunk.Content,
-			ChunkIndex: *idx,
-		})
-		(*idx)++
-	}
-	return chunks
-}
-
-// splitOnHeadings splits a block of text whenever a line starts with one
-// or more '#' characters (markdown heading). The heading line is kept as
-// part of the following chunk.
-func splitOnHeadings(block string) []string {
-	lines := strings.Split(block, "\n")
-	var parts []string
-	var current []string
-
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") && len(current) > 0 {
-			parts = append(parts, strings.Join(current, "\n"))
-			current = nil
+		if !hasNext {
+			return nil
 		}
-		current = append(current, line)
+		remaining = next
 	}
-	if len(current) > 0 {
-		parts = append(parts, strings.Join(current, "\n"))
-	}
-
-	return parts
 }
 
-// chunkStatic splits text into fixed-size chunks with overlap.
-// maxSize is the maximum number of characters per chunk.
-// overlap is the number of characters that overlap between consecutive chunks.
-func chunkStatic(text string, maxSize, overlap int) []TextChunk {
+func forEachHeadingPart(block string, yield func(string) error) error {
+	partStart := 0
+	lineStart := 0
+	hasLine := false
+	for lineStart <= len(block) {
+		lineEnd := len(block)
+		if rel := strings.IndexByte(block[lineStart:], '\n'); rel >= 0 {
+			lineEnd = lineStart + rel
+		}
+		line := block[lineStart:lineEnd]
+		if strings.HasPrefix(strings.TrimSpace(line), "#") && hasLine {
+			if err := yield(block[partStart : lineStart-1]); err != nil {
+				return err
+			}
+			partStart = lineStart
+		}
+		hasLine = true
+		if lineEnd == len(block) {
+			break
+		}
+		lineStart = lineEnd + 1
+	}
+	if hasLine {
+		return yield(block[partStart:])
+	}
+	return nil
+}
+
+func forEachStaticChunk(text string, maxSize, overlap int, idx *int, yield func(TextChunk) error) error {
 	if maxSize <= 0 {
 		maxSize = DefaultMaxChunkSize
 	}
@@ -148,43 +144,45 @@ func chunkStatic(text string, maxSize, overlap int) []TextChunk {
 	if overlap >= maxSize {
 		overlap = maxSize / 2
 	}
-
-	runes := []rune(text)
-	total := len(runes)
-	if total == 0 {
+	if len(text) == 0 {
 		return nil
 	}
 
-	var chunks []TextChunk
-	idx := 0
-	start := 0
-
-	for start < total {
-		end := start + maxSize
-		if end > total {
-			end = total
-		}
-
-		chunk := strings.TrimSpace(string(runes[start:end]))
-		if chunk != "" {
-			chunks = append(chunks, TextChunk{
-				Content:    chunk,
-				ChunkIndex: idx,
-			})
-			idx++
-		}
-
-		if end == total {
-			break
-		}
-
-		// Advance by (maxSize - overlap) to create the overlap region.
-		step := maxSize - overlap
-		if step <= 0 {
-			step = 1
-		}
-		start += step
+	step := maxSize - overlap
+	if step <= 0 {
+		step = 1
 	}
 
-	return chunks
+	start := 0
+	end := advanceRunes(text, 0, maxSize)
+	for start < len(text) {
+		chunk := strings.TrimSpace(text[start:end])
+		if chunk != "" {
+			if err := yield(TextChunk{
+				Content:    chunk,
+				ChunkIndex: *idx,
+			}); err != nil {
+				return err
+			}
+			(*idx)++
+		}
+		if end == len(text) {
+			break
+		}
+		start = advanceRunes(text, start, step)
+		end = advanceRunes(text, end, step)
+	}
+	return nil
+}
+
+func advanceRunes(text string, pos, count int) int {
+	for i := 0; i < count && pos < len(text); i++ {
+		if text[pos] < utf8.RuneSelf {
+			pos++
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(text[pos:])
+		pos += size
+	}
+	return pos
 }
