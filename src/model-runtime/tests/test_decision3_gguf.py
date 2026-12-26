@@ -178,3 +178,24 @@ def test_gguf_golden_by_identity_and_device(package, device, key):
     assert not gguf.golden("unknown", gguf.WEIGHT)
     values["reasoning"]["noul"] = 0.9
     assert check(key) == "failed"
+
+
+def test_gguf_vision_requires_pinned_projector(package):
+    family, ref = package
+    selected = Decision3Family(
+        replace(family.options, model_options={"gguf_vision": True})
+    )
+    with pytest.raises(PackageError, match=gguf.PROJECTOR):
+        selected.verify(ref)
+    (ref.root / gguf.PROJECTOR).write_bytes(b"invalid")
+    with pytest.raises(PackageError, match="projector"):
+        selected.verify(ref)
+    assert not family.describe(family.verify(ref)).towers
+
+
+def test_image_record_requires_projector_identity():
+    plain = "69f7253982db0eeb59b142b115254f0cc9ead57c3e57b5edbd4555365c1ada3f"
+    vision = "37da4d94c102f3bb6cb23fd294120e72f0208a341a39db34620684e443f81b39"
+    assert not gguf.golden(plain, gguf.WEIGHT, images=True)
+    answers = gguf.golden(vision, gguf.WEIGHT, images=True)
+    assert answers["mps:arm64"]["image_colour"]["choice"] == "other"
