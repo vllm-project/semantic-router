@@ -169,4 +169,5 @@ Then set `endpoint: http://<host>:8100` and
 - [decision3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-parity.md) record
 - [decision3-batching](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-batching.md) record
 - [d3-edge-cuda-validation](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3-edge-cuda-validation.md) record
+- [cuda-rtx4090-decision3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-rtx4090-decision3-parity.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ

@@ -1156,6 +1156,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.5390485399394358,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.7191915344710073,
+      "1": 0.25431595768427595,
+      "2": 0.026492507844716778
+     },
+     "score": 0.3073009733737095,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9819816523548388,
+     "probabilities": {
+      "code": 0.9879877682365592,
+      "math": 0.000563980096597618,
+      "other": 0.011448251666843195
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "green",
+     "confidence": 0.5737627026286759,
+     "probabilities": {
+      "blue": 0.012734395932492757,
+      "green": 0.6803220269715069,
+      "other": 0.24564609552309696,
+      "red": 0.06129748157290341
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.02037468126929265,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.04591830361786664,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.3760726907836498,
@@ -1214,7 +1260,8 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_89": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-mini": {
@@ -1449,6 +1496,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.6725286140700687,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.20934171361883833,
+      "1": 0.7816857427133791,
+      "2": 0.008972543667782532
+     },
+     "score": 0.7996308300489442,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9948144286682251,
+     "probabilities": {
+      "code": 0.9965429524454834,
+      "math": 0.00290554215366091,
+      "other": 0.0005515054008556754
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.4978987035271311,
+     "probabilities": {
+      "blue": 0.07190413478409692,
+      "green": 0.28153999486215436,
+      "other": 0.6234240276453483,
+      "red": 0.023131842708400376
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.07283205050611158,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.39271317102650316,
+     "type": "noul"
+    }
+   },
    "npu": {
     "difficulty": {
      "confidence": 0.6818449684338312,
@@ -1599,7 +1692,8 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_89": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-nano": {
@@ -1834,6 +1928,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.34112762343848757,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.4334228137683672,
+      "1": 0.5607517489589917,
+      "2": 0.005825437272641075
+     },
+     "score": 0.5724026235042738,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9938971069590415,
+     "probabilities": {
+      "code": 0.9959314046393611,
+      "math": 0.0008334847165615385,
+      "other": 0.0032351106440773585
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.5646928506898193,
+     "probabilities": {
+      "blue": 0.009608767375697021,
+      "green": 0.31099350491280103,
+      "other": 0.6735196380173645,
+      "red": 0.00587808969413751
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.002048781160719517,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06334506389934236,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.3483450639850084,
@@ -1892,7 +2032,8 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_89": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-turbo": {
@@ -2575,6 +2716,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_89": {
+    "difficulty": {
+     "confidence": 0.486868517228747,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6676079159156962,
+      "1": 0.32269651298777224,
+      "2": 0.009695571096531509
+     },
+     "score": 0.3420876551808353,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9815116116291909,
+     "probabilities": {
+      "code": 0.9876744077527939,
+      "math": 0.006874428545129086,
+      "other": 0.005451163702076944
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6417352921524285,
+     "probabilities": {
+      "blue": 0.01866895999524325,
+      "green": 0.21328331271518525,
+      "other": 0.7313014691143214,
+      "red": 0.03674625817525015
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0069049762758253115,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14582946058345408,
+     "type": "noul"
+    }
+   },
    "rocm:gfx942": {
     "difficulty": {
      "confidence": 0.4748461132298185,
@@ -2625,6 +2812,7 @@
   "revision": "2235850e24a41221d669e87578e87f845dd3388b",
   "torch": {
    "cpu": "2.14.1+cpu",
+   "cuda:sm_89": "2.10.0+cu128",
    "rocm:gfx942": "2.14.0+rocm10.1.0"
   }
  }
