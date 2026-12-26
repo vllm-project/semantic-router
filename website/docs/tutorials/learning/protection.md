@@ -468,6 +468,66 @@ every keyword rule's match when a keyword guard runs. They stay empty on a
 recipe without guards. Its answer is not written to the response cache, whose
 PII check did not run. The recipe's `authz` bindings still run.
 
+### Hand the rest of a tool loop over
+
+Most of an agent's spend is in its tool loops: every turn sends the whole
+conversation again. The part that needs a strong model comes early, when the
+agent reads, settles on an approach and tries it. A decision's `handoff` lets
+its model do that part and gives the rest of the loop to a cheaper one:
+
+```yaml
+recipes:
+  - name: default
+    decisions:
+      - name: implement
+        rules: {type: systemone, name: role, label: implement}
+        modelRefs:
+          - {model: strong-model, reasoning_effort: high}
+          - {model: small-model}
+        handoff:
+          to: small-model            # one of the decision's modelRefs
+          after_tool_turns: 10       # default 10
+          return_after_failures: 3   # default 3; 0 never returns
+
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true
+```
+
+A held tool turn goes to the handoff's model once all of these hold. They are
+read from the conversation the client sends, so they need no decision call and
+read the same on every replica:
+
+| Condition | Read from |
+| --- | --- |
+| The decided model has answered `after_tool_turns` tool turns of the instruction | the tool calls since the user's last instruction |
+| Something was made | a call to an edit tool, or a shell command that writes a file |
+| Something ran after that | a shell command that starts a program, a build or a test; one that only looks (`ls`, `git diff`) or installs a package does not count |
+| Nothing is failing | the last tool result did not fail, and no test run has failed since the last one that passed |
+
+- **One change each way.** The loop stays on the handoff's model until the
+  instruction ends. When `return_after_failures` tool results or test runs in a
+  row fail there, the loop goes back to the model the instruction was decided
+  on, and stays with it. A loop never goes back and forth, because each change has
+  the next provider read the whole prompt anew.
+- **The next instruction starts from the decided model**, so a `keep`, an `up`
+  or a fresh decision moves from there, as after a failover.
+- **The turn stays put** when the handoff's model cannot serve the request, when
+  the conversation holds provider state only its model reads
+  (`previous_response_id` of a provider), or when a fallback or a refusal has
+  already moved the loop. On a ladder (`retention.move`) it also stays when the
+  loop is on the handoff's rung already, or below it.
+- **Pick a much cheaper model.** The price of the change is the prompt written
+  once to the new model's cache. A model a little cheaper than the decided one
+  rarely earns that back; one many times cheaper does within a few turns.
+- **Traced.** The turn that hands the loop over has the ladder move `handoff`
+  and the protection reason `planned_handoff`; one that gives it back has
+  `return` and `handoff_return`. The turns between are held turns (`hold`).
+
 ### Agent-session routing
 
 For an agent harness, three options make one routing decision per user
@@ -566,8 +626,8 @@ global:
 
 Every response names the effort its model was sent with in
 `x-vsr-selected-reasoning-effort` and the step it took in `x-vsr-ladder-move`
-(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`
-or `fresh`); a buffered response names its reasoning tokens in
+(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`,
+`handoff`, `return` or `fresh`); a buffered response names its reasoning tokens in
 `x-vsr-reasoning-tokens`. Router Replay records `ladder_move`,
 `reasoning_effort`, `reasoning_effort_source` and the usage's
 `cost_accounting.reasoning_tokens`.
