@@ -20,14 +20,14 @@ func (c *Classifier) recordImageFeatureEvidence(ctx context.Context, images []st
 }
 
 func writeImageFeatureEvidence(ctx context.Context, images []string, results *SignalResults, mu *sync.Mutex) {
-	maxima, available := aggregateImageFeatures(ctx, images)
+	features := aggregateImageFeatures(ctx, images)
 	mu.Lock()
 	defer mu.Unlock()
-	available = available && ctx.Err() == nil
-	for name, value := range map[string]float64{"blur": maxima.blur, "edge_density": maxima.edgeDensity} {
+	canceled := ctx.Err() != nil
+	for feature, name := range config.ImageFeatureNames() {
 		key := signalConfidenceKey(config.ProjectionInputImageFeatures, name)
-		if available {
-			results.SignalValues[key] = value
+		if features.known[feature] && !canceled {
+			results.SignalValues[key] = features.value[feature]
 		} else {
 			results.SignalErrors[key] = "image_features_unavailable"
 		}
