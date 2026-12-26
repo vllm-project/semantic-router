@@ -137,7 +137,7 @@ func (s *ClassificationService) populateEvalModelSelection(
 		Recipe:            response.Recipe,
 		Decision:          decisionResult.Decision,
 		Query:             input.currentUserText,
-		Category:          evalDecisionCategory(decisionResult.MatchedRules),
+		Category:          decision.MatchedDomainName(decisionResult.MatchedRules),
 		ContextTokenCount: contextTokens,
 		// A refusal does not count the estimate's reserves.
 		ContextReserveTokens: reserveTokens,
@@ -173,15 +173,6 @@ func (s *ClassificationService) evalDefaultModelSnapshot() string {
 		return ""
 	}
 	return s.config.DefaultModel
-}
-
-func evalDecisionCategory(matchedRules []string) string {
-	for _, rule := range matchedRules {
-		if strings.HasPrefix(rule, "domain:") {
-			return strings.TrimPrefix(rule, "domain:")
-		}
-	}
-	return ""
 }
 
 func evaluateIntentDecision(
