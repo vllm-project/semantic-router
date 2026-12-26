@@ -189,11 +189,28 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 // still occupied by a foreign object. The Owns() watch does not enqueue on a
 // foreign delete, so a timed retry is needed; it is deliberately not an error
 // so the rest of the reconciliation (Ingress, Route, status) still runs.
-const foreignHPARetryDelay = 10 * time.Second
+const (
+	foreignHPARetryDelay                   = 10 * time.Second
+	retiredServiceAccountCleanupRetryDelay = 10 * time.Second
+)
+
+// earlierRetryAfter returns the earliest requested positive retry delay.
+// A zero duration means no retry has been requested yet.
+func earlierRetryAfter(current, requested time.Duration) time.Duration {
+	if requested <= 0 {
+		return current
+	}
+
+	if current <= 0 || requested < current {
+		return requested
+	}
+
+	return current
+}
 
 // reconcileOwnedResources reconciles the resources the Router owns and
 // returns a delay when a retry should be scheduled without failing the
-// reconcile. A foreign HPA is the only such case today.
+// reconcile. Deferred ServiceAccount cleanup and foreign HPAs use timed retries.
 func (r *SemanticRouterReconciler) reconcileOwnedResources(
 	ctx context.Context,
 	semanticrouter *vllmv1alpha1.SemanticRouter,
@@ -228,6 +245,25 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 		return 0, err
 	}
 
+	cleanupPending, err := r.cleanupRetiredServiceAccounts(ctx, semanticrouter)
+	if err != nil {
+		logger.Error(err, "Failed to clean up retired ServiceAccounts")
+		return 0, err
+	}
+
+	if cleanupPending {
+		logger.Info(
+			"Retired ServiceAccount cleanup is deferred; scheduling retry",
+			"namespace", semanticrouter.Namespace,
+			"name", semanticrouter.Name,
+		)
+
+		retryAfter = earlierRetryAfter(
+			retryAfter,
+			retiredServiceAccountCleanupRetryDelay,
+		)
+	}
+
 	if err := r.deleteRetiredEnvoyConfig(ctx, semanticrouter); err != nil {
 		logger.Error(err, "Failed to delete the retired Envoy ConfigMap")
 		return 0, err
@@ -244,7 +280,7 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 			// retry (the Owns() watch does not enqueue on a foreign delete),
 			// but keep reconciling Ingress, Route and status below.
 			logger.Info("HPA name is externally managed; will retry", "name", semanticrouter.Name)
-			retryAfter = foreignHPARetryDelay
+			retryAfter = earlierRetryAfter(retryAfter, foreignHPARetryDelay)
 		} else {
 			logger.Error(err, "Failed to reconcile HorizontalPodAutoscaler")
 			return 0, err
