@@ -16,8 +16,8 @@ import (
 // The run list carries identity and progress, not always scores. For finished
 // live runs without a summary the proxy reads each report once and attaches a
 // compact summary, so the run table can show a best score and recorded cost
-// without the browser reading every report. A finished run's report is fixed
-// for a given updated_at, which keys the cache.
+// without the browser reading every report. Usage reconciliation can change
+// costs without changing the run's updated_at, even through another client.
 const (
 	maxSummaryReadsPerList  = 20
 	summaryReadConcurrency  = 4
@@ -35,9 +35,14 @@ var finishedRunStatuses = map[string]bool{
 	"completed": true, "failed": true, "cancelled": true, "interrupted": true,
 }
 
+type runSummaryRevision struct {
+	updatedAt    string
+	correctionID string
+}
+
 type cachedRunSummary struct {
-	updatedAt string
-	summary   json.RawMessage
+	revision runSummaryRevision
+	summary  json.RawMessage
 }
 
 type runSummaryCache struct {
@@ -45,29 +50,29 @@ type runSummaryCache struct {
 	entries map[string]cachedRunSummary
 }
 
-func (c *runSummaryCache) get(id, updatedAt string) (json.RawMessage, bool) {
+func (c *runSummaryCache) get(id string, revision runSummaryRevision) (json.RawMessage, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[id]
-	if !ok || entry.updatedAt != updatedAt {
+	if !ok || entry.revision != revision {
 		return nil, false
 	}
 	return entry.summary, true
 }
 
-func (c *runSummaryCache) put(id, updatedAt string, summary json.RawMessage) {
+func (c *runSummaryCache) put(id string, revision runSummaryRevision, summary json.RawMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil || len(c.entries) >= maxCachedRunSummaries {
 		c.entries = map[string]cachedRunSummary{}
 	}
-	c.entries[id] = cachedRunSummary{updatedAt: updatedAt, summary: summary}
+	c.entries[id] = cachedRunSummary{revision: revision, summary: summary}
 }
 
 type listedRun struct {
-	fields    map[string]json.RawMessage
-	id        string
-	updatedAt string
+	fields   map[string]json.RawMessage
+	id       string
+	revision runSummaryRevision
 }
 
 // enrichRunList returns data unchanged unless at least one summary was attached.
@@ -88,7 +93,7 @@ func (h *SRBenchHandler) enrichRunList(ctx context.Context, actor dashboardauth.
 		if !ok {
 			continue
 		}
-		if summary, cached := h.summaries.get(run.id, run.updatedAt); cached {
+		if summary, cached := h.summaries.get(run.id, run.revision); cached {
 			fields["summary"] = summary
 			changed = true
 			continue
@@ -119,17 +124,21 @@ func summaryCandidate(fields map[string]json.RawMessage) (listedRun, bool) {
 	if summary, present := fields["summary"]; present && !bytes.Equal(bytes.TrimSpace(summary), []byte("null")) {
 		return listedRun{}, false
 	}
-	var id, status, updatedAt string
+	var id, status string
+	var revision runSummaryRevision
 	var manifest struct {
 		Mode string `json:"mode"`
 	}
 	if json.Unmarshal(fields["id"], &id) != nil || !validSRBenchRunID(id) ||
 		json.Unmarshal(fields["status"], &status) != nil || !finishedRunStatuses[status] ||
-		json.Unmarshal(fields["updated_at"], &updatedAt) != nil ||
+		json.Unmarshal(fields["updated_at"], &revision.updatedAt) != nil ||
 		json.Unmarshal(fields["manifest"], &manifest) != nil || manifest.Mode != "live" {
 		return listedRun{}, false
 	}
-	return listedRun{fields: fields, id: id, updatedAt: updatedAt}, true
+	if raw, ok := fields["accounting_correction_id"]; ok && json.Unmarshal(raw, &revision.correctionID) != nil {
+		return listedRun{}, false
+	}
+	return listedRun{fields: fields, id: id, revision: revision}, true
 }
 
 func (h *SRBenchHandler) readSummaries(ctx context.Context, actor dashboardauth.AuthContext, runs []listedRun) int {
@@ -156,7 +165,7 @@ func (h *SRBenchHandler) readSummaries(ctx context.Context, actor dashboardauth.
 		if summary == nil {
 			continue
 		}
-		h.summaries.put(runs[index].id, runs[index].updatedAt, summary)
+		h.summaries.put(runs[index].id, runs[index].revision, summary)
 		runs[index].fields["summary"] = summary
 		attached++
 	}
