@@ -78,15 +78,15 @@ rejected source, config, or adapter files.
 ## 4. Model layer
 
 ```bash
-vllm-sr benchmark export RUN_ID --output official-dev-export.json
-vllm-sr rsi data export --source bench --input official-dev-export.json --out snapshot/
+vllm-sr benchmark export RUN_ID --output .rsi/official-dev-export.json
+vllm-sr rsi data export --source bench --input .rsi/official-dev-export.json --out .rsi/snapshot/
 ```
 
 Train on GPU with the reference in `cli/rsi/model/reference/TRAINING.md`, then:
 
 ```bash
-vllm-sr rsi adapter load --artifact adapter/ --model-root <signal-model-dir>
-vllm-sr rsi adapter qualify --artifact adapter/ --snapshot snapshot/
+vllm-sr rsi adapter load --artifact .rsi/adapter/ --model-root <signal-model-dir>
+vllm-sr rsi adapter qualify --artifact .rsi/adapter/ --snapshot .rsi/snapshot/
 vllm-sr rsi round --workdir .rsi
 ```
 

@@ -5,15 +5,19 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import subprocess
 import threading
 import time
 from pathlib import Path
 
+import pytest
 import yaml
 from cli.commands.rsi import rsi
 from cli.main import main
 from cli.rsi.agent_entry import RSI_AGENT_MODEL
+from cli.rsi.digest import optional_digest
 from cli.rsi.engine import EvaluationSession
+from cli.rsi.identity import collect_identity
 from cli.rsi.model.overlay import bind_runtime_config
 from cli.rsi.session import RsiSession
 from click.testing import CliRunner
@@ -64,6 +68,23 @@ def _evaluation(
     }
     options.update(kwargs)
     return EvaluationSession(**options)
+
+
+def _commit_all(root: Path) -> None:
+    for args in (
+        ("init", "-q"),
+        ("add", "-A"),
+        (
+            "-c",
+            "user.email=rsi@example.com",
+            "-c",
+            "user.name=rsi",
+            "commit",
+            "-qm",
+            "x",
+        ),
+    ):
+        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
 
 
 def _write_agent_package(artifact: Path, rows: list[dict[str, str]]) -> None:
@@ -165,19 +186,110 @@ def test_fixture_baseline_round_and_final(tmp_path):
     assert events[:3] == ["start", "baseline", "round"]
 
 
-def test_recipe_layer_restores_rejected_config(tmp_path):
+@pytest.mark.parametrize("tracked", [False, True])
+def test_recipe_layer_measures_then_restores_rejected_config(tmp_path, tracked):
     config, intent, workdir = _project(tmp_path)
     payload = yaml.safe_load(intent.read_text(encoding="utf-8"))
     payload["layer"] = "recipe"
     intent.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    if tracked:
+        _commit_all(tmp_path)
     session = RsiSession(workdir)
     assert session.start(intent)["status"] == "completed"
     assert session.baseline()["status"] == "completed"
     original = config.read_text(encoding="utf-8")
     config.write_text(original + "\n# candidate\n", encoding="utf-8")
     result = session.round()
+    assert result["status"] == "completed"
+    assert result["reason"] == "accuracy did not improve"
     assert result["accepted"] is False
     assert config.read_text(encoding="utf-8") == original
+
+
+def test_model_layer_measures_an_adapter_loaded_from_the_project(tmp_path):
+    _config, intent, workdir = _project(tmp_path)
+    payload = yaml.safe_load(intent.read_text(encoding="utf-8"))
+    payload["layer"] = "model"
+    intent.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    session = RsiSession(workdir)
+    assert session.start(intent)["status"] == "completed"
+    assert session.baseline()["status"] == "completed"
+    artifact = tmp_path / "adapter"
+    _write_agent_package(artifact, [{"text": "route easy weather", "label": "fast"}])
+    assert session.load_adapter(artifact)["status"] == "completed"
+    result = session.round()
+    assert result["status"] == "completed"
+    assert result["reason"] == "accuracy did not improve"
+
+
+def test_source_digest_follows_file_contents(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("version: v0.3\n", encoding="utf-8")
+    source = tmp_path / "router.go"
+    source.write_text("package router\n", encoding="utf-8")
+    _commit_all(tmp_path)
+    seen = {collect_identity(tmp_path, config).source_digest}
+    for text in ("package router\n// one\n", "package router\n// two\n"):
+        source.write_text(text, encoding="utf-8")
+        seen.add(collect_identity(tmp_path, config).source_digest)
+    plugin = tmp_path / "plugins" / "plugin.go"
+    plugin.parent.mkdir()
+    for text in ("package plugin\n", "package plugin\n// changed\n"):
+        plugin.write_text(text, encoding="utf-8")
+        seen.add(collect_identity(tmp_path, config).source_digest)
+    assert len(seen) == 5
+
+
+def test_source_digest_survives_committing_a_dirty_file(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("version: v0.3\n", encoding="utf-8")
+    source = tmp_path / "router.go"
+    source.write_text("package router\n", encoding="utf-8")
+    _commit_all(tmp_path)
+    source.write_text("package router\n// edited before start\n", encoding="utf-8")
+    plugin = tmp_path / "plugins" / "plugin.go"
+    plugin.parent.mkdir()
+    plugin.write_text("package plugin\n", encoding="utf-8")
+    frozen = collect_identity(tmp_path, config).source_digest
+    _commit_all(tmp_path)
+    assert collect_identity(tmp_path, config).source_digest == frozen
+    plugin.unlink()
+    removed = collect_identity(tmp_path, config).source_digest
+    assert removed != frozen
+    _commit_all(tmp_path)
+    assert collect_identity(tmp_path, config).source_digest == removed
+    source.write_text("package router\n", encoding="utf-8")
+    assert collect_identity(tmp_path, config).source_digest not in (frozen, removed)
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_source_digest_leaves_the_campaign_files_out(tmp_path, tracked):
+    config = tmp_path / "config.yaml"
+    config.write_text("version: v0.3\n", encoding="utf-8")
+    (tmp_path / "router.go").write_text("package router\n", encoding="utf-8")
+    if tracked:
+        _commit_all(tmp_path)
+    workdir = tmp_path / "campaign"
+    before = collect_identity(tmp_path, config, workdir=workdir)
+    config.write_text("version: v0.3\n# candidate\n", encoding="utf-8")
+    workdir.mkdir()
+    (workdir / "state.json").write_text("{}\n", encoding="utf-8")
+    after = collect_identity(tmp_path, config, workdir=workdir)
+    assert after.source_digest == before.source_digest
+    assert after.config_digest != before.config_digest
+    if tracked:
+        _commit_all(tmp_path)
+        committed = collect_identity(tmp_path, config, workdir=workdir)
+        assert committed.source_digest == before.source_digest
+
+
+def test_artifacts_under_the_workdir_keep_their_own_digest(tmp_path):
+    artifact = tmp_path / ".rsi" / "adapter"
+    artifact.mkdir(parents=True)
+    (artifact / "weights").write_bytes(b"one")
+    first = optional_digest(artifact)
+    (artifact / "weights").write_bytes(b"two")
+    assert optional_digest(artifact) != first
 
 
 def test_system_round_rejects_frozen_config_and_restores_source(tmp_path):

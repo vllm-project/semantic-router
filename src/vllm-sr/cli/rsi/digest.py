@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from pathlib import Path
 
 SKIP_NAMES = {
@@ -24,22 +25,29 @@ def file_digest(path: Path) -> str:
     return checksum.hexdigest()
 
 
-def directory_digest(root: Path) -> str:
+def directory_digest(root: Path, own: Iterable[Path] = ()) -> str:
+    """Digest the files under root, leaving out the campaign's own paths."""
+
     checksum = hashlib.sha256()
     if not root.is_dir():
         checksum.update(b"missing")
         return checksum.hexdigest()
+    own = tuple(own)
     for path in sorted(root.rglob("*")):
-        if any(part in SKIP_NAMES for part in path.parts):
+        relative = path.relative_to(root)
+        if any(part in SKIP_NAMES for part in relative.parts):
             continue
-        if not path.is_file():
+        if not path.is_file() or is_own(path, own):
             continue
-        relative = path.relative_to(root).as_posix()
-        checksum.update(relative.encode())
+        checksum.update(relative.as_posix().encode())
         checksum.update(b"\0")
         checksum.update(file_digest(path).encode())
         checksum.update(b"\0")
     return checksum.hexdigest()
+
+
+def is_own(path: Path, own: Iterable[Path]) -> bool:
+    return any(path == other or other in path.parents for other in own)
 
 
 def optional_digest(path: Path | None) -> str:
