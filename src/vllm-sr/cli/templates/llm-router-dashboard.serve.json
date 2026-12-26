@@ -1651,13 +1651,22 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "expr": "sum(rate(llm_provider_cache_read_tokens_total{job=\"semantic-router\",instance=~\"${router_instance:regex}\"}[$__rate_interval])) by (model)",
-          "legendFormat": "{{model}}",
+          "legendFormat": "{{model}} reads",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(rate(llm_provider_cache_write_tokens_total{job=\"semantic-router\",instance=~\"${router_instance:regex}\"}[$__rate_interval])) by (model, retention)",
+          "legendFormat": "{{model}} writes / {{retention}}",
+          "refId": "B"
         }
       ],
-      "title": "Provider prompt-cache reads by model",
+      "title": "Provider prompt-cache reads and writes",
       "type": "timeseries",
-      "description": "Prompt tokens the provider served from its own prompt cache, from settled usage that reports them. Router response-cache hits are not provider reads. Responses without read usage add nothing, so read a gap with the usage states."
+      "description": "Prompt tokens the provider served from its own prompt cache, and tokens it wrote there by retention tier, unknown when it names none. From settled usage that reports them. Router response-cache hits are not provider reads. Responses without this usage add nothing, so read a gap with the usage states."
     },
     {
       "datasource": {
