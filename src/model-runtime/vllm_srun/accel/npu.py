@@ -10,7 +10,7 @@ import torch
 
 from ..engines.native.encoder import graph_module
 from ..plugins.base import Accelerator, DeviceInfo
-from . import npu_fla, npu_fused, npu_soc
+from . import npu_aclnn, npu_fla, npu_fused, npu_soc
 from .kernels import Kernel, KernelSet, reference_kernels
 
 log = logging.getLogger(__name__)
@@ -71,6 +71,10 @@ class NPUAccelerator(Accelerator):
     def torch_device(self, device: DeviceInfo) -> torch.device:
         return torch.device("npu", device.index or 0)
 
+    def kernel_target(self, device: DeviceInfo) -> str | None:
+        """The CANN soc_version the kernel gates key on (``accel/npu_soc.py``)."""
+        return npu_soc.of(device.name)
+
     def kernels(self, device: DeviceInfo) -> KernelSet:
         kernels = reference_kernels(device.label)
         # The gates below key on the CANN soc_version: that, not the device
@@ -81,13 +85,53 @@ class NPUAccelerator(Accelerator):
         if soc is not None and soc in npu_fused.MEASURED_EXACT:
             for name, fn in npu_fused.available_wrappers().items():
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=True))
+        # Native CANN ACLNN GDN slot: approximate (BF16 kernel with FP32 Q/K
+        # L2 norm; quantized decision3 is unmeasured on 910B2), so it stays
+        # off by default and registers ``exact=False`` only behind the explicit
+        # ``NPU_ACLNN_APPROXIMATE`` opt-in (matching ``FLA_NPU_APPROXIMATE``).
+        if soc is not None and npu_aclnn.measured(soc) and npu_aclnn.opted_in():
+            problem = (
+                "no torch_npu.npu_chunk_gated_delta_rule"
+                if not npu_aclnn.available()
+                else npu_aclnn.self_test(device.index)
+            )
+            if problem is None:
+                kernels.register(
+                    Kernel(
+                        "chunk_gated_delta_rule",
+                        npu_aclnn.chunk_gated_delta_rule,
+                        "torch-npu-aclnn",
+                        exact=False,
+                    )
+                )
+            else:
+                log.info(
+                    "torch-npu-aclnn: the chunk slot stays on the reference on %s: %s",
+                    device.label,
+                    problem,
+                )
+        # The fused attention is approximate (a different accumulation order than
+        # the eager reference) and only the mask-free non-causal shape is taken.
+        # Registration needs the measured soc_version on top; ``select`` then
+        # still needs the family's approximate consent, and the deployment opts
+        # in with ``VLLM_SRUN_FUSED_ATTN``. Without all of them the slot keeps
+        # the reference -- and, with it, the O(n^2) score matrix that answers
+        # 413 at long inputs.
+        if (
+            soc is not None
+            and soc in npu_fused.MEASURED_APPROXIMATE
+            and npu_fused.opted_in()
+        ):
+            for name, fn in npu_fused.approximate_wrappers().items():
+                kernels.register(Kernel(name, fn, "torch-npu-fused", exact=False))
         # The fla-npu Ascend C chunk: approximate (a bounded rounding path of
-        # the reference; per-call divergence at the BF16 GDN floor). Off by
-        # default everywhere: the released BF16 decision packages keep exact
-        # kernels, and the quantized d3 accuracy record for this combination is
-        # pending -- registration needs the FLA_NPU_APPROXIMATE opt-in on top
-        # of the measured SoC and the family's approximate consent scoped to
-        # the npu (the record's consent verdict).
+        # the reference; per-call divergence at the BF16 GDN floor). It
+        # registers only on the explicit FLA_NPU_APPROXIMATE opt-in (off by
+        # default everywhere); whether the slot is selected is the family's
+        # approximate consent -- the BF16 decision3 packages consent on
+        # ascend910_93 alone (docs/records/npu-fla-chunk-ascend910_93.md), the
+        # 950DT verdict keeps them exact there, and vela3_d3 consents on every
+        # measured npu SoC.
         if soc is not None and npu_fla.measured(soc) and npu_fla.opted_in():
             problem = (
                 "no fla-npu wrapper"

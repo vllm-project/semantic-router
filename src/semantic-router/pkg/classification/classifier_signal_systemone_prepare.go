@@ -52,7 +52,7 @@ func (c *Classifier) prepareSystemOneSignals() error {
 	for _, asked := range c.preparedSystemOneRules() {
 		primary := c.Config.SystemOneRuleDeployment(asked.rule)
 		deployments := []string{primary}
-		if asked.signalType == config.SignalTypeSystemOne {
+		if asked.failsOver() {
 			deployments = c.Config.DecisionDeploymentChain(primary)
 		}
 		for _, deployment := range deployments {

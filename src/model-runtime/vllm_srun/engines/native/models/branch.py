@@ -30,6 +30,7 @@ import copy
 import itertools
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -85,13 +86,42 @@ def _cumulative(lengths: Sequence[int]) -> list[int]:
     return [0, *itertools.accumulate(lengths)]
 
 
+@dataclass
+class Context:
+    """A state an earlier forward encoded: its keys and values in every layer, ``[layers, tokens, kv heads, d]``.
+
+    Blocks branch from it as from a state of their own forward, so the
+    questions of one request may run over several forwards that read its
+    state once. ``start`` is the position its blocks begin at, and ``reads``
+    the final hidden states of the positions its batch asked for
+    (``BranchBatch.state_reads``).
+    """
+
+    keys: torch.Tensor
+    values: torch.Tensor
+    start: int
+    reads: torch.Tensor | None = None
+
+    @property
+    def tokens(self) -> int:
+        return int(self.keys.shape[1])
+
+    @property
+    def nbytes(self) -> int:
+        held = [self.keys, self.values, self.reads]
+        return sum(t.numel() * t.element_size() for t in held if t is not None)
+
+
 class Branches:
     """A batch of state-once requests packed in one row: every state, then every block grouped by its state.
 
     ``states`` and ``blocks`` hold token counts and ``owners`` each block's
     state, in state order (state 0's blocks first), and every state owns a
-    block. The host lists describe the layout; the device tensors that index
-    it are built once per batch, so no layer reads the device back.
+    block. ``contexts`` holds the token counts of states an earlier forward
+    encoded (``Context``): they are numbered before ``states``, take no rows,
+    and their keys come before the rows' own. The host lists describe the
+    layout; the device tensors that index it are built once per batch, so no
+    layer reads the device back.
     """
 
     is_branches = True
@@ -103,15 +133,19 @@ class Branches:
         owners: Sequence[int],
         layout: str,
         device: torch.device,
+        contexts: Sequence[int] = (),
     ):
         if layout not in LAYOUTS:
             raise ValueError(f"no state-once layout {layout!r}")
-        if not states or not blocks or min(states) < 1 or min(blocks) < 1:
+        sizes = [*contexts, *states]
+        if not sizes or not blocks or min(sizes) < 1 or min(blocks) < 1:
             raise ValueError("branches need states and blocks of at least one token")
         if len(owners) != len(blocks) or list(owners) != sorted(owners):
             raise ValueError("every block needs its state, blocks in state order")
-        if set(owners) != set(range(len(states))):
+        if set(owners) != set(range(len(sizes))):
             raise ValueError("every state needs at least one block")
+        self.contexts = list(contexts)
+        self.kept = sum(self.contexts)
         self.states = list(states)
         self.blocks = list(blocks)
         self.owners = list(owners)
@@ -122,15 +156,14 @@ class Branches:
         self.attention_split = self.state_tokens
         self.continues = True
         self.total = self.state_tokens + sum(self.blocks)
-        self.max_state = max(self.states)
+        self.max_state = max(self.states, default=0)
         self.max_block = max(self.blocks)
         # Host boundaries: of the states, of the blocks (from the first block) and of
         # each block's keys (its state's, then its own; ``block_keys``).
         self.cu_states_host = _cumulative(self.states)
         self.cu_blocks_host = _cumulative(self.blocks)
-        keys = [
-            self.states[o] + n for o, n in zip(self.owners, self.blocks, strict=True)
-        ]
+        self._cu_sizes = _cumulative(sizes)
+        keys = [sizes[o] + n for o, n in zip(self.owners, self.blocks, strict=True)]
         self.cu_keys_host = _cumulative(keys)
         self.max_keys = max(keys)
         self.device = device
@@ -138,15 +171,6 @@ class Branches:
         self.cu_states = torch.tensor(self.cu_states_host, dtype=torch.int32).to(device)
         self.cu_blocks = torch.tensor(self.cu_blocks_host, dtype=torch.int32).to(device)
         self.cu_keys = torch.tensor(self.cu_keys_host, dtype=torch.int32).to(device)
-        index: list[int] = []
-        for owner, start, length in zip(
-            self.owners, self.cu_blocks_host[:-1], self.blocks, strict=True
-        ):
-            index += range(self.cu_states_host[owner], self.cu_states_host[owner + 1])
-            index += range(
-                self.state_tokens + start, self.state_tokens + start + length
-            )
-        self.block_keys = torch.tensor(index, dtype=torch.long).to(device)
         self.rule_states = (
             self.cu_states.long(),
             torch.tensor(self.cu_states_host, dtype=torch.long),
@@ -171,6 +195,23 @@ class Branches:
     def capture_segments(self) -> Iterator[tuple[int, int]]:
         for i in self.capture_indices:
             yield self.cu_states_host[i], self.cu_states_host[i + 1]
+
+    def state_keys(self, owner: int) -> range:
+        """The keys of a state: kept ones first, then the rows' (``owner`` as ``owners`` numbers it)."""
+        return range(self._cu_sizes[owner], self._cu_sizes[owner + 1])
+
+    @cached_property
+    def block_keys(self) -> torch.Tensor:
+        """Every block's keys, its state's then its own, for a kernel that reads one run of keys per segment."""
+        first = self.kept + self.state_tokens
+        runs = []
+        for owner, start, length in zip(
+            self.owners, self.cu_blocks_host[:-1], self.blocks, strict=True
+        ):
+            state = self.state_keys(owner)
+            runs.append(np.arange(state.start, state.stop))
+            runs.append(np.arange(first + start, first + start + length))
+        return torch.from_numpy(np.concatenate(runs)).to(self.device)
 
     def _gap_index(self, window: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Indices into ``[zero row, packed rows]`` laying out every segment after ``window - 1`` lead rows.

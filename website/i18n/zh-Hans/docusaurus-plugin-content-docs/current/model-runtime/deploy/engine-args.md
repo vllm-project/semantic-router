@@ -36,6 +36,8 @@ is_mtpe: true
 - ROCm 上的 Decision 2.0：合并的行改变的决策数，和把同样的问题拆开单独问而不是一起问时一样多（例如 Kai-0.6B 在 2,000 个里是 16 对 18），Decision Index 差值的 95% 区间包含 0，不过 Eos-0.8B 的估计偏负（[记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mi325x-batching.md)）。
 - Decision 3.0：d3-edge 的决策有 99.69% 与每次前向只跑一个请求时一致，金标准准确率从 75.17% 变为 75.18%；把一个请求的问题逐个发送而不是一起发送，改变的决策一样多（[记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-batching.md)）。
 
+在加速器上，Vela 3.0 lite、mini、flash 和 turbo 会将不同问题和请求的片段窗口合批。负载变化时，同批的窗口组合也可能变化。当分数接近阈值或两个标签得分相近时，舍入误差可能影响片段的有无、边界或标签。若要稳定复现片段抽取结果，可在 `vllm-srun serve` 中启用 `--batch-invariant`，让每个窗口单独运行。
+
 请求了 `meta`（`"options": {"return_meta": true}`）的响应带有 `numerics`：答案从不受批处理影响的模型为 `exact`，否则为 `approximate`。`GET /v1/models` 报告每个模型的 `engine_args` 和 `numerics`。
 
 ## 精度 {#precision}
@@ -96,7 +98,7 @@ vllm-srun serve vllm-sr/Vela-2.0-0.3B --device cpu --batch-window-ms 0
 
 ## 复现已发布的结果 {#reproduce-published-results}
 
-runtime 为吞吐而设计。复现模型发布的数字是模型自己仓库的事，那里附带了测出这些数字的参考代码。`--max-num-seqs 1` 能消除其他请求的影响，但它让每行单独跑，这并不是已发布 runtime 批量处理一个请求所有问题的方式。一个可选的确定性模式（让每行在任意批次里都得到相同答案）是未来可能的工作。
+runtime 为吞吐而设计。复现模型发布的数字是模型自己仓库的事，那里附带了测出这些数字的参考代码。`--max-num-seqs 1` 能消除其他请求的影响，但它让每行单独跑，这并不是已发布 runtime 批量处理一个请求所有问题的方式。要让不同批次中的答案保持一致，可启用 `--batch-invariant`，同时使用 `--dtype auto` 并关闭共享上下文。
 
 ## 不改变答案的性能手段 {#performance-without-changing-answers}
 

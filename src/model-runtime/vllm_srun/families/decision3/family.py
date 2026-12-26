@@ -334,9 +334,17 @@ class Decision3Family(ModelFamily):
                 ),
                 # docs/records/decision3-quantized.md: the fused int4 kernel and,
                 # in the FP8 d3-mini table, the fused element-wise kernels change
-                # few of a quantized package's answers; BF16 packages keep exact
-                # kernels.
-                approximate_kernels=quantized is not None,
+                # few of a quantized package's answers.
+                # docs/records/npu-fla-chunk-ascend910_93.md: on ascend910_93 the
+                # fla-npu chunk changed no decision of the BF16 d3-mini label-diff
+                # (600 leaves, 100% agreement per answer type), while the 950DT
+                # round flipped 4 of 60 requests (npu-fla-chunk-ascend950dt.md) and
+                # the BF16 packages have no 910B1 record, so the BF16 consent is
+                # scoped to that one SoC; quantized packages keep every accelerator.
+                approximate_kernels=True,
+                approximate_accelerators=(
+                    None if quantized is not None else frozenset({"npu:ascend910_93"})
+                ),
                 # docs/records/cpu-zentorch-d3.md: zentorch's FP32 linear changed
                 # no decision of the FP32 CPU answers. Its SDPA changed none either
                 # but added at most 2% over the linear, so the sdpa slot stays exact

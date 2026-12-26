@@ -240,6 +240,9 @@ func (accumulator *responseAccumulator) applyEventMetadata(event llmprotocol.Eve
 	if event.Model != "" {
 		accumulator.result.Model = event.Model
 	}
+	if event.Reported != (llmprotocol.ReportedIdentity{}) {
+		accumulator.result.Reported = event.Reported
+	}
 	if !event.CreatedAt.IsZero() {
 		accumulator.result.CreatedAt = event.CreatedAt
 	}
