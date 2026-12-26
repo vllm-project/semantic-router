@@ -19,6 +19,7 @@ from ...plugins.base import (
     ForwardOutput,
     ModelSpec,
 )
+from . import vision
 
 
 @lru_cache(maxsize=1)
@@ -67,13 +68,23 @@ class LlamaCppModel(EngineModel):
                 raise ValueError("the llama.cpp engine needs noncausal attention")
             self.batch = lib.llama_batch_init(self.limit, 0, 1)
             cleanup.callback(lib.llama_batch_free, self.batch)
+            self.projector = None
+            if spec.towers:
+                self.parameters += int(spec.towers["vision"].config["parameters"])
+                self.projector = vision.Projector(
+                    spec.towers["vision"].weight_files[0],
+                    model,
+                    device.accelerator == "mps",
+                    options.threads,
+                )
+                cleanup.callback(self.projector.close)
             self.cleanup = cleanup.pop_all()
 
     def forward(self, batch: ForwardBatch) -> ForwardOutput:
         if (
             batch.packed
             or batch.shared_prefix
-            or batch.images is not None
+            or (batch.images is not None and self.projector is None)
             or batch.states is not None
             or batch.adapter is not None
             or not torch.equal(batch.gather, batch.query[:, None])
@@ -91,6 +102,9 @@ class LlamaCppModel(EngineModel):
             raise ValueError("the llama.cpp engine needs left padding")
         out = torch.empty((len(batch.lengths), self.width), dtype=torch.float32)
         lib = self.lib
+        if batch.images is not None:
+            vision.decode(lib, self.ctx, batch, out)
+            return ForwardOutput(gathered=out[:, None, :], query=out)
         pos = 0
         while pos < len(batch.lengths):
             end = pos
@@ -123,6 +137,25 @@ class LlamaCppModel(EngineModel):
             pos = end
         return ForwardOutput(gathered=out[:, None, :], query=out)
 
+    def tower_features(
+        self,
+        name: str,
+        pixel_values: torch.Tensor,
+        grids: list[tuple[int, int, int]],
+        packed: bool = False,
+    ) -> torch.Tensor:
+        if name != "vision" or not self.projector or any(t != 1 for t, _, _ in grids):
+            raise ValueError(
+                "llama.cpp needs the d3-nano vision projector for image inputs"
+            )
+        patches = torch.split(pixel_values, [h * w for _, h, w in grids])
+        return torch.cat(
+            [
+                self.projector.encode(rows, h, w, self.width)
+                for rows, (_, h, w) in zip(patches, grids)
+            ]
+        )
+
     def parameter_count(self) -> int:
         return self.parameters
 
@@ -150,7 +183,13 @@ class LlamaCppEngine(Engine):
         if (
             spec.encoder
             or spec.graphs
-            or spec.towers
+            or (
+                spec.towers
+                and (
+                    set(spec.towers) != {"vision"}
+                    or spec.towers["vision"].model_type != "qwen3_5_vision_gguf"
+                )
+            )
             or backbone.model_type != "qwen3_5_text_gguf"
             or backbone.config.get("attention_mode") != "noncausal_full_attention"
             or len(backbone.weight_files) != 1
