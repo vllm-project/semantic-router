@@ -505,10 +505,18 @@ read the same on every replica:
 | Condition | Read from |
 | --- | --- |
 | The decided model has answered `after_tool_turns` tool turns of the instruction | the tool calls since the user's last instruction |
-| Something was made | a call to an edit tool, or a shell command that writes a file |
+| Files of the work were edited, in two tool turns or more | calls to an edit tool, and shell commands that write a file (`cat > a.go`, `tee`), change one in place (`sed -i`) or apply a patch |
 | Something ran after that | a shell command that starts a program, a build or a test; one that only looks (`ls`, `git diff`) or installs a package does not count |
 | Nothing is failing | the last tool result did not fail, and no test run has failed since the last one that passed |
 
+- **Only edits of the work count.** A new branch, a folder, a copy, a move or a
+  commit is none. Neither is a test, a log, a scratch file (in `/tmp` or
+  `$TMPDIR`, or with `tmp`, `scratch`, `probe`, `repro` or `debug` in its name),
+  or a script that the same command writes and runs: a model often tries the code
+  out like that before it changes any of it. So a loop that only writes tests, or
+  whose project lies in `/tmp`, stays where it is. A Python or Node script on the
+  command line counts when it names the file it writes
+  (`python3 - <<EOF ... open('a.py', 'w') ... EOF`).
 - **One change each way.** The loop stays on the handoff's model until the
   instruction ends. When `return_after_failures` tool results or test runs in a
   row fail there, the loop goes back to the model the instruction was decided

@@ -13,15 +13,15 @@ import (
 // A decision's handoff (config.DecisionHandoff) moves a held tool loop to a
 // cheaper model of the decision at the point where the work is under way. The
 // loop is where the evidence is: before it, the Router has only the
-// instruction's words to go by; in it, the conversation shows whether something
-// was made, whether it ran and whether anything fails. The direction is what
-// makes one change worth its price: the cheaper model reads the prompt anew at
-// its own low price and works on with the stronger one's findings in front of
-// it, while a change the other way has the dear model write the whole prompt to
-// its cache and read a weaker one's attempts first. So a loop is handed over
-// once, comes back once if the model that took it is stuck, and then stays; the
-// next instruction starts from the model this one was decided on, as after a
-// failover (restoreHeldModel).
+// instruction's words to go by; in it, the conversation shows whether the work
+// was edited, whether something ran since and whether anything fails. The
+// direction is what makes one change worth its price: the cheaper model reads
+// the prompt anew at its own low price and works on with the stronger one's
+// findings in front of it, while a change the other way has the dear model
+// write the whole prompt to its cache and read a weaker one's attempts first.
+// So a loop is handed over once, comes back once if the model that took it is
+// stuck, and then stays; the next instruction starts from the model this one
+// was decided on, as after a failover (restoreHeldModel).
 
 // plannedHandoff is what a held tool turn does under its decision's handoff.
 type plannedHandoff string
@@ -40,21 +40,27 @@ const (
 	handoffReturnReason  = "handoff_return"
 )
 
+// handoffEdits is how many tool turns edit the work before it is under way. A
+// single edit can still be a question to the code: a script the model runs, or
+// a line that prints what it wants to know.
+const handoffEdits = 2
+
 // turnWork is what an instruction's tool loop shows of its work so far.
 type turnWork struct {
 	// toolTurns is how many times the model called tools and was answered.
 	toolTurns int
-	// made is whether a call changed something, and checked whether something
-	// ran after that.
-	made, checked bool
+	// edits is how many tool turns edited the work, editing whether the turn
+	// under way did, and checked whether something ran after handoffEdits.
+	edits            int
+	editing, checked bool
 	// failures is how many tool results in a row failed up to now.
 	failures int
 }
 
-// underWay reports a loop past its open questions: something was made and ran
+// underWay reports a loop past its open questions: the work was edited, ran
 // since, and nothing is failing.
 func (w turnWork) underWay(facts classification.ConversationFacts) bool {
-	return w.made && w.checked && w.failures == 0 && facts.FailedTestRuns == 0
+	return w.checked && w.failures == 0 && facts.FailedTestRuns == 0
 }
 
 // turnWorkOf reads the tool loop of the request's instruction from the
@@ -95,12 +101,16 @@ func turnWorkOf(ctx *RequestContext) turnWork {
 }
 
 func (w *turnWork) called(call *llmprotocol.ToolCall) {
-	work := classification.ToolWorkOf(call)
-	w.checked = w.checked || work.Runs && w.made || work.RunsMade
-	w.made = w.made || work.Makes
+	work, before := classification.ToolWorkOf(call), w.edits
+	if work.Makes && !w.editing {
+		w.edits++
+		w.editing = true
+	}
+	w.checked = w.checked || work.Runs && before >= handoffEdits || work.RunsMade && w.edits >= handoffEdits
 }
 
 func (w *turnWork) answered(status classification.ToolResultStatus) {
+	w.editing = false
 	if status == classification.ToolResultFailed {
 		w.failures++
 		return
