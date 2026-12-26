@@ -13,14 +13,14 @@ import torch
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.errors import PackageError
 from vllm_srun.families.mobius import mobius_media
-from vllm_srun.families.mobius.family import MobiusFamily
-from vllm_srun.families.mobius.prompt import header
+from vllm_srun.families.mobius.family import MAX_QUESTIONS, MobiusFamily
+from vllm_srun.families.mobius.prompt import LISTED_QUESTIONS, header
 from vllm_srun.plugins.base import PackageRef
 from vllm_srun.runtime import Runtime
 from vllm_srun.testing.mobius import write_fixture
 
 # The shared preprocessing is one file with the same bytes in the remote code, the runtime and the API.
-MOBIUS_MEDIA_SHA256 = "d8a3f954bff3beb28fa38e26a56e469a4a5b33858a0e8937427bbb6260518126"
+MOBIUS_MEDIA_SHA256 = "a593693fc35b6e2684643954713ffd4308e973805acc18c6a0ddb4202fe559c5"
 QUESTIONS = {
     "team": {
         "type": "choice",
@@ -142,6 +142,72 @@ def test_the_header_lists_core_questions_only() -> None:
         "2. Does this need an answer today?",
         "",
     ]
+
+
+def _asked(count: int) -> dict[str, dict]:
+    return {
+        f"q{i}": {"type": "noul", "instructions": f"Is item {i} late?"}
+        for i in range(count)
+    }
+
+
+def test_a_long_request_lists_no_question(runtime: Runtime) -> None:
+    """Up to ``LISTED_QUESTIONS`` questions the state lists them; past that each question is read on its own, so its
+    row is the one a request with no list gives it."""
+    model = runtime.lookup(None).model
+    decode = model.encoder.tokenizer.decode
+    listed = model.plan("A parcel.", _asked(LISTED_QUESTIONS)).items
+    assert "Questions in this request:" in decode(list(listed[0].state.ids))
+    longer = model.plan("A parcel.", _asked(LISTED_QUESTIONS + 1)).items
+    text = decode(list(longer[0].state.ids))
+    assert "Questions in this request:" not in text and text.endswith("A parcel.")
+    more = model.plan("A parcel.", _asked(LISTED_QUESTIONS + 200)).items
+    assert more[0].state.ids == longer[0].state.ids
+    assert [item.block for item in more[: len(longer)]] == [i.block for i in longer]
+
+
+def test_the_question_limit(runtime: Runtime) -> None:
+    model = runtime.lookup(None).model
+    assert model.info.limits["max_questions"] == MAX_QUESTIONS
+    status, body = call(runtime, {"state": "x", "questions": _asked(MAX_QUESTIONS + 1)})
+    assert status == 400 and f"1 to {MAX_QUESTIONS:,} named" in json.dumps(body)
+    with pytest.raises(mobius_media.MediaError):
+        mobius_media.prepare("x", _asked(mobius_media.MAX_QUESTIONS + 1))
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "A parcel.",
+        "",
+        "ends in blanks  \n\n",
+        "数字 \uff11\uff12\uff13\n",
+        "tab\t",
+        "e\u0301",
+        "\n",
+        "q:",
+    ],
+)
+def test_rows_tokenize_as_each_row_whole(runtime: Runtime, state: str) -> None:
+    """The state tokenized once and every question's text alone give the token IDs of each row tokenized whole."""
+    encoder = runtime.lookup(None).model.encoder
+    questions = [
+        *QUESTIONS.values(),
+        {"type": "noul", "instructions": "\n leading blanks"},
+        {
+            "type": "choice",
+            "instructions": "数\uff1f",
+            "criteria": {"é": None, "\n": "x"},
+        },
+        {"type": "noul"},
+    ]
+    for lines in ([], header(questions)):
+        for images in ((), (3, 1)):
+            rows = encoder.rows(state, questions, lines, images)
+            for question, block in zip(questions, rows.blocks, strict=True):
+                whole = encoder.row(state, question, lines, images)
+                assert [*rows.state, *block] == whole.ids
+                assert len(rows.state) == whole.state
 
 
 def test_branched_answers_equal_each_question_alone(

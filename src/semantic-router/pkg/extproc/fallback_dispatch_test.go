@@ -3121,6 +3121,8 @@ func TestFallbackPreservesInflightModelOwnershipDuringSettlement(t *testing.T) {
 
 	router.fallbackCaller = func(callCtx context.Context, model string, body []byte, headers map[string]string) ([]byte, int, error) {
 		if model == candidateModel {
+			require.Zero(t, inflight.Get(primaryModel))
+			require.Equal(t, 2, inflight.Get(candidateModel))
 			return candidateRespJSON, http.StatusOK, nil
 		}
 		return nil, http.StatusInternalServerError, errors.New("unexpected model")

@@ -175,6 +175,14 @@ with:
 - When protection holds no model, or the held model is not on the ladder, the
   decision does not apply: the next decision the same signals match routes
   the request, with no further decision-model call.
+- **An agent's calls on its own conversation.** Claude Code asks for a line on
+  what a subagent is doing, or what the user may say next, on a copy of the
+  agent's own request. Such an `auxiliary` request, with the agent's tools on
+  the agent's conversation, moves from the step protection holds for the
+  agent: with `move: keep` it reads the prompt the provider has cached for the
+  agent, which another model or effort would write again. It sets nothing for
+  the agent. An auxiliary request without tools, such as a session title, moves
+  from what its own class holds.
 - `up`, `down` and `next_model` do not apply inside an active tool loop, nor
   one that changes the model to a request that continues provider state
   (`previous_response_id`) only the held model can read; `keep` does.
@@ -190,7 +198,9 @@ not keep a move from its step. The `retention` member reports
 `move=up|down|keep|next_model`. Every response under protection names what the
 request did in `x-vsr-ladder-move`: `effort_up`, `effort_down`, `model_up`,
 `model_down`, `keep`, `end` (a move that could go no further), `hold` (a held
-tool turn, or a held turn the agent's harness wrote) or `fresh`;
+tool turn, or a held turn the agent's harness wrote), `handoff` and `return` (a
+[planned handoff](../learning/protection.md#hand-the-rest-of-a-tool-loop-over) and its way back)
+or `fresh`;
 `x-vsr-selected-reasoning-effort` names the effort it was sent with, and Router
 Replay records both as `ladder_move` and `reasoning_effort`.
 

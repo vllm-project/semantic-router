@@ -3,6 +3,7 @@ package dsl
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v2"
@@ -92,6 +93,25 @@ type SymbolTable struct {
 	Routes  []string     `json:"routes"`
 }
 
+// parseErrorPosition reads the line and column participle puts at the front of
+// its message ("4:13: ..."), so a diagnostic carries the position it names.
+func parseErrorPosition(message string) Position {
+	prefix, _, found := strings.Cut(message, ": ")
+	if !found {
+		return Position{}
+	}
+	line, column, found := strings.Cut(prefix, ":")
+	if !found {
+		return Position{}
+	}
+	l, lineErr := strconv.Atoi(line)
+	c, columnErr := strconv.Atoi(column)
+	if lineErr != nil || columnErr != nil {
+		return Position{}
+	}
+	return Position{Line: l, Column: c}
+}
+
 // Validate performs 3-level validation on a DSL source string.
 // It first parses the input; Level 1 errors come from the parser.
 // Then it runs Level 2 (reference checks) and Level 3 (constraint checks) on the AST.
@@ -106,19 +126,16 @@ func Validate(input string) ([]Diagnostic, []error) {
 // successfully parsed declarations still appear in the AST.
 func ValidateWithSymbols(input string) ([]Diagnostic, *SymbolTable, []error) {
 	prog, parseErrors := Parse(input)
-	if len(parseErrors) > 0 {
+	if len(parseErrors) > 0 && prog == nil {
 		var diags []Diagnostic
 		for _, e := range parseErrors {
 			diags = append(diags, Diagnostic{
 				Level:   DiagError,
 				Message: e.Error(),
-				Pos:     Position{},
+				Pos:     parseErrorPosition(e.Error()),
 			})
 		}
-		// Still try to build symbol table from partial AST if available
-		if prog == nil {
-			return diags, &SymbolTable{}, parseErrors
-		}
+		return diags, &SymbolTable{}, parseErrors
 	}
 
 	v := newValidator(prog)
@@ -128,7 +145,7 @@ func ValidateWithSymbols(input string) ([]Diagnostic, *SymbolTable, []error) {
 		v.diagnostics = append(v.diagnostics, Diagnostic{
 			Level:   DiagError,
 			Message: e.Error(),
-			Pos:     Position{},
+			Pos:     parseErrorPosition(e.Error()),
 		})
 	}
 

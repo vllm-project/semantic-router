@@ -95,7 +95,10 @@ class BranchLinear(nn.Module):
         self.factors[name] = (a.float(), b.float(), float(scaling))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y: torch.Tensor = self.base(x)
+        return self.adapt(x, self.base(x))
+
+    def adapt(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """The base's product ``y`` of ``x``, plus each routed adapter's at its rows."""
         route = self.route
         if not route.rows and not route.forks:
             return y

@@ -17,7 +17,12 @@ from cli.rsi.model.data import export_snapshot
 from cli.rsi.model.load import bind_adapter, load_binding
 from cli.rsi.model.qualify import qualify_adapter
 from cli.rsi.model.train import train_adapter
-from cli.rsi.paths import STATE_NAME, freeze_intent_paths, resolve_session_workdir
+from cli.rsi.paths import (
+    DEFAULT_WORKDIR,
+    STATE_NAME,
+    freeze_intent_paths,
+    resolve_session_workdir,
+)
 from cli.rsi.scope import declare_scope
 from cli.rsi.snapshot import restore_incumbent, snapshot_incumbent
 
@@ -28,8 +33,8 @@ class RsiSession:
         self.state_path = self.workdir / STATE_NAME
         self.ledger = Ledger(self.workdir)
 
+    @staticmethod
     def init(
-        self,
         output: Path,
         *,
         name: str = "default",
@@ -83,20 +88,25 @@ class RsiSession:
             intent = write_intent(output, overrides)
         except (OSError, ValueError) as exc:
             return candidate_failure("init", str(exc))
+        workdir = Path(str(intent["paths"]["source_root"])) / DEFAULT_WORKDIR
         return receipt(
             "init",
             intent=intent,
             path=str(output.resolve()),
-            workdir=str(self.workdir),
+            workdir=str(workdir),
             next_command=(
-                "vllm-sr rsi start "
-                f"--intent {output.resolve()} --workdir {self.workdir}"
+                f"vllm-sr rsi start --intent {output.resolve()} --workdir {workdir}"
             ),
         )
 
     def start(self, intent_path: Path) -> dict[str, Any]:
         try:
             intent = freeze_intent_paths(load_intent(intent_path))
+            source = Path(str(intent["paths"]["source_root"]))
+            if self.workdir == source or self.workdir in source.parents:
+                raise ValueError(
+                    f"workdir {self.workdir} must not contain source_root {source}"
+                )
             self.workdir.mkdir(parents=True, exist_ok=True)
             measure = freeze_measure_plan(intent, self.workdir)
             identity = self._identity(intent, Path(measure["path"]))
