@@ -147,4 +147,5 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/d3.1-nano) on Hugging Face
 - [rocm-d3.1-nano](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-d3.1-nano.md) record
+- [cpu-d3.1-nano](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-d3.1-nano.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ
