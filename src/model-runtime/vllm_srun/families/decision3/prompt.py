@@ -365,15 +365,18 @@ class PromptEncoder:
             )
             ids: dict[int, list[int]] = {}
             offsets: dict[int, list[tuple[int, int]]] = {}
-            for (index, base, _), encoding in zip(jobs, encodings, strict=True):
+            for (index, base, _), chunk_encoding in zip(jobs, encodings, strict=True):
                 run_ids = ids.get(index)
                 if run_ids is None:
                     run_ids = []
                     ids[index] = run_ids
                     offsets[index] = []
-                run_ids.extend(encoding.ids)
+                run_ids.extend(chunk_encoding.ids)
                 offsets[index].extend(
-                    [(base + start, base + stop) for start, stop in encoding.offsets]
+                    [
+                        (base + start, base + stop)
+                        for start, stop in chunk_encoding.offsets
+                    ]
                 )
             for index, run in enumerate(runs):
                 if index in ids:
