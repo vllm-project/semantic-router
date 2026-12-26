@@ -2,18 +2,17 @@ package config
 
 import (
 	"fmt"
-	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 func ValidateRequestParamsPluginConfig(cfg *RequestParamsPluginConfig) error {
 	if cfg == nil {
 		return nil
 	}
-	// The Router streams the answer exactly when the client asks for a stream,
-	// so stripping stream would answer a stream reader with one JSON body.
 	for _, field := range cfg.BlockedParams {
-		if strings.TrimSpace(field) == "stream" {
-			return fmt.Errorf("blocked_params cannot include stream: the Router streams the answer when the client asks for a stream")
+		if err := llmprotocol.ValidateBlockableRequestField(field); err != nil {
+			return err
 		}
 	}
 	if cfg.DefaultMaxTokens != nil {
