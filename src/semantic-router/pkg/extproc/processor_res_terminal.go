@@ -16,7 +16,7 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 		usage.totalTokens += int(ctx.LooperIntermediateUsage.TotalTokens)
 		// The usage now spans the Looper's calls; the last call's charge is
 		// not their cost, nor its reasoning theirs.
-		usage.billedCost, usage.reasoningTokens = nil, 0
+		usage.billedCost, usage.reportedCharge, usage.reasoningTokens = nil, nil, 0
 	}
 	return usage
 }
@@ -54,8 +54,18 @@ func responseUsageFromSemanticUsage(usage llmprotocol.Usage) responseUsageMetric
 		cacheWrite5mTokens: cacheWrite5m, cacheWrite5mTokensReported: cacheWrite5mReported,
 		cacheWrite1hTokens: cacheWrite1h, cacheWrite1hTokensReported: cacheWrite1hReported,
 		billedCost:      llmprotocol.ProviderBilledCost(usage.BilledCost),
+		reportedCharge:  reportedChargeOf(usage),
 		reasoningTokens: reasoning,
 	})
+}
+
+// reportedChargeOf reads the gateway's charge in its own unit from usage, as
+// ProviderBilledCost reads the billed cost.
+func reportedChargeOf(usage llmprotocol.Usage) *llmprotocol.Charge {
+	if usage.ReportedCharge == nil {
+		return nil
+	}
+	return llmprotocol.GatewayCharge(&usage.ReportedCharge.Amount, usage.ReportedCharge.Unit)
 }
 
 func authoritativeTerminalTokenCount(count llmprotocol.TokenCount) (int, bool, bool) {

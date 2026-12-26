@@ -468,15 +468,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return nil, evalResult, translateErr
 	}
 
-	if translated.Response.Usage.InputTotal.Value != nil {
-		attemptOutcome.PromptTokens = int(*translated.Response.Usage.InputTotal.Value)
-	}
-	if translated.Response.Usage.OutputTotal.Value != nil {
-		attemptOutcome.CompletionTokens = int(*translated.Response.Usage.OutputTotal.Value)
-	}
-	if translated.Response.Usage.Total.Value != nil {
-		attemptOutcome.TotalTokens = int(*translated.Response.Usage.Total.Value)
-	}
+	noteAttemptUsage(&attemptOutcome, translated.Response.Usage)
 
 	candidateResponse := translated.Response
 	attemptOutcome.ProviderRequestID = candidateResponse.ProviderRequestID
@@ -931,9 +923,8 @@ func (r *OpenAIRouter) settleFallbackCandidateUsage(ctx *RequestContext, attempt
 		return
 	}
 	servedAttempt := &ctx.FallbackRecord.Attempts[len(ctx.FallbackRecord.Attempts)-1]
-	if ctx.RequestCostPriced {
-		servedAttempt.Cost = ctx.RequestCost
-		servedAttempt.Currency = ctx.RequestCostCurrency
+	if ctx.SemanticResponse != nil {
+		r.noteAttemptCost(servedAttempt, ctx.SemanticResponse.Usage)
 	}
 	fallback.CorrelateExecution(ctx.FallbackRecord)
 }

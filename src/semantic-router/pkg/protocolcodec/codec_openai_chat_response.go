@@ -165,7 +165,7 @@ func decodeChatResponseUsage(
 	if wire == nil {
 		return nil
 	}
-	usage, err := decodeChatUsage(*wire)
+	usage, err := decodeChatUsage(*wire, policy.ResponseVendor)
 	if err != nil {
 		return err
 	}
@@ -302,7 +302,7 @@ func decodeChatTokenLogprobs(wire *chatLogprobsWire) []llmprotocol.TokenLogprob 
 	return tokens
 }
 
-func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
+func decodeChatUsage(wire chatUsageWire, vendor llmprotocol.ResponseVendor) (llmprotocol.Usage, error) {
 	usage := llmprotocol.Usage{
 		State:           llmprotocol.UsageAvailable,
 		InputUncached:   unknownCount(),
@@ -342,6 +342,13 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 			wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, llmprotocol.UsageDerived)
 	}
 	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
+	if vendor == llmprotocol.ResponseVendorOpenRouter {
+		// OpenRouter's cost is its charge for the call, in credits. Its
+		// cost_details say what upstream providers charged OpenRouter, which
+		// is not the customer's charge, so nothing stands in for a missing
+		// cost. Another backend's cost has no unit the Router knows.
+		usage.ReportedCharge = llmprotocol.GatewayCharge(wire.Cost, llmprotocol.ChargeUnitCredits)
+	}
 	return usage, nil
 }
 

@@ -360,6 +360,11 @@ type RequestContext struct {
 	fallbackExecutedByCaller bool
 	// nativeFallbackResponse awaits validation after a candidate's 2xx headers.
 	nativeFallbackResponse *nativeFallbackResponse
+	// nativeFallbackAnswer is how many attempts the native fallback chain had
+	// recorded when the candidate whose answer the response phases settle
+	// sent its headers. It outlives the pending response: that candidate's
+	// own attempt, recorded once its answer closes, may be a failure.
+	nativeFallbackAnswer int
 	// fallbackLastFailure is the last fallback candidate's failed upstream
 	// answer; a chain that ends without a success answers the client with it.
 	fallbackLastFailure *failedAttempt

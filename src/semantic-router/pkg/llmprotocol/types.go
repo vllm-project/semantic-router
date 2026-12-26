@@ -501,7 +501,21 @@ type Usage struct {
 	// bills in. It is never derived from the token counts; nil when none was
 	// reported.
 	BilledCost *float64
+	// ReportedCharge is what a gateway charged for the call in a unit of its
+	// own, as an OpenRouter backend reports usage.cost in credits
+	// (ResponseVendorOpenRouter). It is kept apart from BilledCost: no price,
+	// budget or client reply reads it. Nil when none was reported.
+	ReportedCharge *Charge
 }
+
+// Charge is an amount a gateway charged, in the unit it charged in.
+type Charge struct {
+	Amount float64
+	Unit   string
+}
+
+// ChargeUnitCredits is the unit of OpenRouter's usage.cost.
+const ChargeUnitCredits = "credits"
 
 // ProviderBilledCost reads a provider's reported charge for a call. A
 // negative or non-finite amount is no charge the Router can use.
@@ -511,6 +525,16 @@ func ProviderBilledCost(amount *float64) *float64 {
 	}
 	value := *amount
 	return &value
+}
+
+// GatewayCharge reads a gateway's charge for a call in unit, under the same
+// rule as ProviderBilledCost. A reported zero is a charge of zero.
+func GatewayCharge(amount *float64, unit string) *Charge {
+	value := ProviderBilledCost(amount)
+	if value == nil {
+		return nil
+	}
+	return &Charge{Amount: *value, Unit: unit}
 }
 
 type UsageState string

@@ -66,6 +66,9 @@ const (
 	// UnpricedCountedInParent is the record of a Looper hop, whose call the
 	// record of the request that made it counts.
 	UnpricedCountedInParent = "counted_in_parent"
+	// UnpricedFallbackAttempt is a fallback chain's failed call, before the
+	// one that answered, whose cost is unknown (CostAccounting.UnpricedAttempts).
+	UnpricedFallbackAttempt = "fallback_attempt_unpriced"
 )
 
 // RouterCallKindLooper is a Looper attempt: a model call the Router made
@@ -83,6 +86,19 @@ type CostAccounting struct {
 	// CostSource is where ActualCost came from, billed or priced; empty when
 	// the call has no cost of its own, as a response cache hit.
 	CostSource string `json:"cost_source,omitempty"`
+	// ReportedCharge is what the call's gateway reported it charged in a
+	// unit of its own, ReportedChargeUnit, such as OpenRouter's credits. It
+	// is not ActualCost, nor summed with it: a charge in the model's currency
+	// is ActualCost itself, with CostSource billed. A reported zero is kept;
+	// absent when the gateway reported none.
+	ReportedCharge     *float64 `json:"reported_charge,omitempty"`
+	ReportedChargeUnit string   `json:"reported_charge_unit,omitempty"`
+	// UnpricedAttempts counts the calls a fallback chain made before the one
+	// that answered which reached a provider, whose cost is unknown:
+	// ActualCost is the answering call's alone. A record with any is not
+	// fully priced and is compared with no baseline. A call that got no
+	// reply charged nothing and is not counted.
+	UnpricedAttempts int `json:"unpriced_attempts,omitempty"`
 	// CallerLogin marks a model served on the client's own provider login
 	// (auth.credential: caller): its cost is what the same tokens cost at API
 	// prices, not what the client's plan charges.
@@ -97,7 +113,8 @@ type CostAccounting struct {
 	// went to reasoning; absent when it reports none.
 	ReasoningTokens *int `json:"reasoning_tokens,omitempty"`
 	// BaselineSource is how the baseline was chosen. BaselineUnavailable says
-	// why a priced record has no baseline.
+	// why a priced record has no baseline, such as a cost that leaves out an
+	// unpriced fallback attempt, which no saving may be claimed on.
 	BaselineSource      string `json:"baseline_source,omitempty"`
 	BaselineUnavailable string `json:"baseline_unavailable,omitempty"`
 	// RouterCalls are the model calls the Router made itself to serve the
@@ -165,6 +182,7 @@ func cloneCostAccounting(value *CostAccounting) *CostAccounting {
 	}
 	result := *value
 	result.ReasoningTokens = cloneIntPtr(value.ReasoningTokens)
+	result.ReportedCharge = cloneFloat64Ptr(value.ReportedCharge)
 	if value.RouterCalls != nil {
 		result.RouterCalls = make([]RouterCallCost, len(value.RouterCalls))
 		for i, call := range value.RouterCalls {

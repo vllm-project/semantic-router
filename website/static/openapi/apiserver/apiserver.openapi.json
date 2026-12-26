@@ -20827,6 +20827,13 @@
                                 "nullable": true,
                                 "type": "integer"
                               },
+                              "reported_charge": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "reported_charge_unit": {
+                                "type": "string"
+                              },
                               "router_calls": {
                                 "nullable": true,
                                 "type": "array",
@@ -20871,6 +20878,9 @@
                                     "calls"
                                   ]
                                 }
+                              },
+                              "unpriced_attempts": {
+                                "type": "integer"
                               },
                               "unpriced_reason": {
                                 "type": "string"
@@ -29607,6 +29617,13 @@
                           "nullable": true,
                           "type": "integer"
                         },
+                        "reported_charge": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "reported_charge_unit": {
+                          "type": "string"
+                        },
                         "router_calls": {
                           "nullable": true,
                           "type": "array",
@@ -29651,6 +29668,9 @@
                               "calls"
                             ]
                           }
+                        },
+                        "unpriced_attempts": {
+                          "type": "integer"
                         },
                         "unpriced_reason": {
                           "type": "string"

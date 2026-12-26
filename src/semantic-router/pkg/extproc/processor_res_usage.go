@@ -7,6 +7,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
@@ -31,6 +32,10 @@ type responseUsageMetrics struct {
 	// billedCost is the provider's own charge for the call, nil when its
 	// usage reported none.
 	billedCost *float64
+	// reportedCharge is the gateway's charge for the call in a unit of its
+	// own, which Replay records apart from the cost; nil when it reported
+	// none.
+	reportedCharge *llmprotocol.Charge
 	// reasoningTokens are the output tokens the usage says went to
 	// reasoning, 0 when it reports none.
 	reasoningTokens int

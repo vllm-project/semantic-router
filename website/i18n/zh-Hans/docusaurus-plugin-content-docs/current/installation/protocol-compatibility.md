@@ -111,6 +111,14 @@ providers:
 - 任何格式的客户端都会在其自己的用量对象中以 `total_cost` 收到它，因此读取流用量的客户端会在 token 旁边找到这笔收费。
 - 负的收费会被忽略。用量涵盖多次调用的 Looper 回答不采用计费成本。响应缓存命中没有发出调用，因此 Router 不为它计入成本，尽管存储的回复用量中仍显示原始调用的 token 和收费。
 
+OpenRouter 在 Chat Completions 上以 `cost` 报告其收费，单位为 credits，位于非流式回复的用量中以及流的最终用量块中。对于 `provider` 为 `openrouter` 的后端，Router Replay 把这笔收费记录在调用成本旁边，即 `cost_accounting.reported_charge`，并带有 `reported_charge_unit: credits`。credits 不是模型的币种，因此该调用的成本仍是其用量按模型定价计算的结果：
+
+- `cost` 为零时记录为零收费。没有 `cost` 的回复没有收费：`cost_details.upstream_inference_cost`（OpenRouter 向上游支付的费用）永远不会代替它。在用量块之前结束的流既没有收费也没有用量，无论它发送了什么结束原因。
+- 其他后端的 `cost` 没有 Router 已知的单位，因此不会被读取。
+- 这笔收费不用于任何计价。支出预算、会话遥测和 `x-vsr-cost` 从不读取它，客户端收到的 OpenRouter 回复照旧不带它。Router 由两次调用重建的上下文恢复回答不记录收费。
+
+回退会把每次尝试的成本分开。回退结果的 `execution_record` 中，每次尝试都有自己的 `cost`（带有其 `currency` 和 `cost_source`），以及自己的 `reported_charge` 和 `reported_charge_unit`；零仍为零。Router 结算了其回答的那次尝试带有与其记录相同的数字，即使响应守卫随后拒绝了该回答或其流被截断。在它之前失败的尝试保留其回复报告的用量和收费（例如被拒绝的回答），但没有成本。当它到达了提供方（例如 `429`）时，其成本是未知的，而不是零：记录在 `cost_accounting.unpriced_attempts` 中计入它，在 Replay 的覆盖率和运行视图中永远不会完全计价，并且不声明任何节省（`baseline_unavailable: fallback_attempt_unpriced`）。没有收到回复的失败尝试（因为连接失败、被重置或超时）没有产生费用，也不会被计入，与没有提供方作答的请求一样。
+
 backend ref 设置 `compat_gateway`（也写作 `openai_compat_gateway`）已不再存在。仍设置它的配置：
 
 ```yaml

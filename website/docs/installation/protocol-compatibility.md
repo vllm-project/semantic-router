@@ -182,6 +182,37 @@ billed cost:
   Router counts no cost for it, although the stored reply's usage still shows
   the original call's tokens and charge.
 
+OpenRouter reports its charge on Chat Completions as `cost`, in credits, in a
+buffered reply's usage and in a stream's final usage chunk. For a backend whose
+`provider` is `openrouter`, Router Replay records that charge beside the call's
+cost as `cost_accounting.reported_charge`, with `reported_charge_unit:
+credits`. Credits are not the model's currency, so the call's cost stays its
+usage at the model's pricing:
+
+- A `cost` of zero is recorded as a charge of zero. A reply without `cost`
+  has no charge: `cost_details.upstream_inference_cost`, what OpenRouter paid
+  upstream, never stands in for it. A stream that ends before its usage chunk
+  has neither a charge nor usage, whatever finish reason it sent.
+- Another backend's `cost` has no unit the Router knows, so it is not read.
+- The charge prices nothing. Spend budgets, session telemetry and
+  `x-vsr-cost` never read it, and clients receive OpenRouter's replies without
+  it, as before. A context recovery answer, which the Router rebuilds from two
+  calls, records no charge.
+
+A fallback keeps each attempt's cost apart. Each attempt in a fallback
+outcome's `execution_record` has its own `cost`, with its `currency` and
+`cost_source`, and its own `reported_charge` with `reported_charge_unit`; a
+zero stays zero. The attempt whose answer the Router settled has the figures
+its record has, even when a response guard then refused that answer or its
+stream was cut short. A failed attempt before it keeps the usage and charge
+its reply reported, as a refused answer does, but no cost. When it reached a provider,
+as a `429` does, its cost is unknown, not zero: the record counts it in
+`cost_accounting.unpriced_attempts`, is never fully priced in Replay's coverage
+or in the run view, and claims no saving (`baseline_unavailable:
+fallback_attempt_unpriced`). A failed attempt that got no reply, because its
+connection failed, was reset or timed out, charged nothing and is not counted,
+as a request no provider answered is not.
+
 The backend-ref setting `compat_gateway`, also spelled
 `openai_compat_gateway`, no longer exists. A configuration that still sets
 it:

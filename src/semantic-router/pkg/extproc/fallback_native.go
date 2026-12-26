@@ -352,6 +352,9 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)
 	ctx.ResponsePath = headers.ResponsePathFallback
 	ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: candidate, status: status, duration: time.Since(f.sent)}
+	if ctx.FallbackRecord != nil {
+		ctx.nativeFallbackAnswer = len(ctx.FallbackRecord.Attempts)
+	}
 }
 
 // finishNativeFallbackResponse closes the pending attempt once. A failure
@@ -369,6 +372,12 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
 		StatusCode: pending.status, Duration: pending.duration, RetrySameModel: retriesRoutedModel(ctx, candidate.model),
 	}
+	// The response phases settled the candidate's usage before its attempt
+	// closes, as far as its call reported any, so the request's cost is its
+	// call's even when the attempt fails here.
+	usage := settledAttemptUsage(ctx)
+	noteAttemptUsage(&attempt, usage)
+	r.noteAttemptCost(&attempt, usage)
 	if failure != "" {
 		attempt.ErrorMessage, attempt.Discarded = failure, true
 		record.Attempts = append(record.Attempts, attempt)

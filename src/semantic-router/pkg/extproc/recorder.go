@@ -624,7 +624,10 @@ func (r *OpenAIRouter) attachRouterReplayResponse(ctx *RequestContext, responseB
 }
 
 func (r *OpenAIRouter) updateRouterReplayUsageCost(ctx *RequestContext, usage routerreplay.UsageCost) {
-	if usage.TotalTokens == nil && usage.ProviderCache == nil {
+	// A record without usage keeps nothing, unless failed fallback attempts
+	// left calls of unknown cost it must still say it misses.
+	unpricedAttempts := usage.CostAccounting != nil && usage.CostAccounting.UnpricedAttempts > 0
+	if usage.TotalTokens == nil && usage.ProviderCache == nil && !unpricedAttempts {
 		return
 	}
 	r.writeRouterReplayUsageCost(ctx, usage)
