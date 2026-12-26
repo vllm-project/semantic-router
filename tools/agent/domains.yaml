@@ -890,6 +890,8 @@ domains:
       - src/semantic-router/pkg/classification/classifier_signal_scan_verdicts*
       - src/semantic-router/pkg/responsestore/*redis*
       - src/semantic-router/pkg/routerreplay/store/*postgres*
+      # Any Replay store test can change the annotated PostgreSQL inventory.
+      - src/semantic-router/pkg/routerreplay/store/*_test.go
       - src/semantic-router/pkg/postgres/**
     checks: []
     # harness-tools pins each package's storage tests (tools/ci/tests/test_storage_inventory.py)
