@@ -323,3 +323,96 @@ def test_adapter_gate_rejects_both_name_and_per_row(runtimes) -> None:
                 adapter=AdapterGate(name="decision", per_row=("decision",)),
             )
         )
+
+
+def test_packed_unified_decision_and_span_forward_matches_separate_passes(
+    runtimes, monkeypatch
+) -> None:
+    model = runtimes[0].lookup(None).model
+    state = {
+        "user": "Hi, I'm Tom Baker (tom.baker@example.com). What is the dose?",
+        "answer": "Adults can take up to 4 grams of paracetamol in 24 hours.",
+    }
+    questions = {
+        "reasoning": NOUL,
+        "attack": NOUL,
+        "domain": CHOICE,
+        "pii": {"type": "span", "criteria": ["EMAIL", "PERSON"], "over": "user"},
+        "drug": {"type": "span", "criteria": {"drug": "a medicine"}},
+    }
+    items = list(model.plan(state, questions).items)
+    exact = model.run(items)
+
+    # Enable packed forwards on CPU reference kernels to verify end-to-end token_spans parity.
+    monkeypatch.setattr(model.engine_model, "packed_reason", None)
+    monkeypatch.setattr(model.spans.reader, "_allows_batching", lambda: True)
+    assert model.coalesced_token_budget("text") == model.forward_token_budget()
+
+    seen: list[ForwardBatch] = []
+    forward = model.engine_model.forward
+
+    def spy(batch: ForwardBatch):
+        seen.append(batch)
+        return forward(batch)
+
+    monkeypatch.setattr(model.engine_model, "forward", spy)
+    packed_out = model.run_approximate(items)
+    assert len(seen) == 1
+    assert seen[0].packed is True
+    assert seen[0].adapter is not None
+    assert seen[0].adapter.token_spans is not None
+    assert [name for name, _, _ in seen[0].adapter.token_spans] == [
+        "decision",
+        "decision_df",
+        "ner",
+        "span",
+    ]
+    for item, want, got in zip(items, exact, packed_out, strict=True):
+        if item.task_type == "span":
+            assert got["threshold"] == want["threshold"]
+            assert got["noul"] == pytest.approx(want["noul"], abs=1e-4)
+            assert [(s["label"], s["start"], s["end"]) for s in got["spans"]] == [
+                (s["label"], s["start"], s["end"]) for s in want["spans"]
+            ]
+        else:
+            assert torch.allclose(torch.tensor(got), torch.tensor(want), atol=1e-4)
+
+    # Reject invalid token_spans combinations, out-of-bounds spans, and unpacked calls.
+    with pytest.raises(ValueError, match="cannot be combined"):
+        forward(
+            ForwardBatch(
+                input_ids=seen[0].input_ids,
+                attention_mask=seen[0].attention_mask,
+                gather=seen[0].gather,
+                query=seen[0].query,
+                lengths=seen[0].lengths,
+                packed=True,
+                adapter=AdapterGate(name="decision", token_spans=(("decision", 0, 1),)),
+            )
+        )
+    with pytest.raises(ValueError, match="out of bounds"):
+        forward(
+            ForwardBatch(
+                input_ids=seen[0].input_ids,
+                attention_mask=seen[0].attention_mask,
+                gather=seen[0].gather,
+                query=seen[0].query,
+                lengths=seen[0].lengths,
+                packed=True,
+                adapter=AdapterGate(
+                    token_spans=(("decision", 0, seen[0].input_ids.shape[-1] + 1),)
+                ),
+            )
+        )
+    with pytest.raises(ValueError, match="packed text rows only"):
+        forward(
+            ForwardBatch(
+                input_ids=seen[0].input_ids,
+                attention_mask=torch.ones_like(seen[0].input_ids),
+                gather=seen[0].gather,
+                query=seen[0].query,
+                lengths=[seen[0].input_ids.shape[-1]],
+                packed=False,
+                adapter=AdapterGate(token_spans=(("decision", 0, 1),)),
+            )
+        )

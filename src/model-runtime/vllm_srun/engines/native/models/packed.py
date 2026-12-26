@@ -158,16 +158,19 @@ def packed_gated_delta(
 ) -> torch.Tensor:
     """``GatedDeltaNet.forward`` over packed rows ([1, T, hidden]), eager ops.
 
-    The convolution reads the gapped rows; its input projection has no bias,
-    so the gaps stay zero through it.
+    Projects ``in_proj_qkv`` on the real packed tokens before inserting
+    ``window - 1`` zero gap rows (identical since ``in_proj_qkv`` has no bias,
+    avoiding gap-token GEMM work and keeping token indices aligned with
+    ``AdapterGate.token_spans``).
     """
     _, length, _ = hidden_states.shape
     window = m.conv_kernel_size
     z = m.in_proj_z(hidden_states).reshape(1, length, -1, m.head_v_dim)
     b = m.in_proj_b(hidden_states)
     a = m.in_proj_a(hidden_states)
+    mixed_in = m.in_proj_qkv(hidden_states)
     convolved = kernels("causal_conv1d")(
-        m.in_proj_qkv(packed.gapped(hidden_states, window)).transpose(1, 2),
+        packed.gapped(mixed_in, window).transpose(1, 2),
         m.conv1d.weight.squeeze(1),
         m.conv1d.bias,
         activation=m.activation,
