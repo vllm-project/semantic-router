@@ -805,7 +805,9 @@ domains:
       - src/vllm-sr/tests/test_sr_bench_legacy_reasoning*.py
       - src/vllm-sr/tests/sr_bench_legacy_reasoning_native_checks.py
       - src/vllm-sr/tests/sr_bench_legacy_reasoning_modes_checks.py
+      - bench/pyproject.toml
       - bench/requirements.txt
+      - bench/setup.py
       - tools/make/tooling.mk
     checks: [make test-reasoning-bench]
     verify: [make test-sr-bench-legacy-reasoning]
@@ -824,7 +826,9 @@ domains:
     owner: evaluation-quality
     paths:
       - bench/agent_crew/**
+      - bench/pyproject.toml
       - bench/requirements.txt
+      - bench/setup.py
       - tools/make/tooling.mk
     checks: [make test-agent-crew]
     verifications: [bench-tools]
