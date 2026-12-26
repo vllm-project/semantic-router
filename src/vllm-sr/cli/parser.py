@@ -252,10 +252,11 @@ def parse_user_config(config_path: str, *, log_summary: bool = True) -> UserConf
     return config
 
 
-# Credential field names, as in cli.config_proposal. A value under one of
-# these is left out of the warning so it is never written to the log. Header values can carry a key under any header name, so every
-# value in a headers map counts.
-_CREDENTIAL_KEY_PATTERN = re.compile(
+# Credential field names, shared with cli.config_proposal. Callers lowercase
+# first. A value under one of these is left out of the retyped scalar warning
+# so it is never written to the log. Header values can carry a key under any
+# header name, so every value in a headers map counts too.
+CREDENTIAL_KEY_PATTERN = re.compile(
     r"(?:api_?key|access_?key|access_?token|authorization|proxy_?authorization|"
     r"cookie|client_?secret|password|secret|token|private_?key|x_?api_?key)$"
 )
@@ -267,7 +268,7 @@ def _is_credential_path(path: str) -> bool:
         name = segment.lower().replace("-", "_")
         if name.endswith("_env"):
             continue
-        if name in _CREDENTIAL_COLLECTION_KEYS or _CREDENTIAL_KEY_PATTERN.search(name):
+        if name in _CREDENTIAL_COLLECTION_KEYS or CREDENTIAL_KEY_PATTERN.search(name):
             return True
     return False
 
