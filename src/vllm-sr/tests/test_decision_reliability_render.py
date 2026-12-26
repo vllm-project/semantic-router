@@ -29,7 +29,7 @@ recipes:
 
 _RELIABILITY_HEADERS = (
     "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|"
-    "max-retries|retry-on|retriable-status-codes)$"
+    "max-retries|retry-on|retry-grpc-on|retriable-status-codes)$"
 )
 
 
