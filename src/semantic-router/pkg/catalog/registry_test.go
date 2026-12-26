@@ -77,6 +77,38 @@ func TestBuiltInGemma4ITVLLMBindings(t *testing.T) {
 	}
 }
 
+func TestBuiltInERNIE55FlashPreviewVLLMBinding(t *testing.T) {
+	registry, err := BuiltIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := CompileInput{
+		Providers: []ProviderInstance{{Name: "local", Catalog: "vllm", BaseURL: "http://127.0.0.1:8000/v1"}},
+		Models: []ModelAlias{{
+			Name: "preview", Catalog: "baidu/ernie-5.5-flash-preview",
+			Providers: []ModelProviderBinding{{Name: "local"}},
+		}},
+	}
+	effective, err := registry.Compile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, ok := effective.Model("preview")
+	if !ok || len(model.Providers) != 1 {
+		t.Fatal("missing ERNIE Flash Preview binding")
+	}
+	binding := model.Providers[0].Binding
+	if binding.ModelID != "baidu/ERNIE-5.5-Flash-Preview" || binding.Protocol != "openai/chat-completions@1" {
+		t.Fatalf("unexpected vLLM binding: %+v", binding)
+	}
+
+	// vLLM supports Responses, but this checkpoint only declares Chat Completions.
+	input.Models[0].Providers[0].Protocol = "openai/responses@1"
+	if _, err := registry.Compile(input); err == nil || !strings.Contains(err.Error(), "no catalog binding") {
+		t.Fatalf("expected a missing Responses binding, got %v", err)
+	}
+}
+
 // A model reached with a Claude or ChatGPT login has no operator pricing, so
 // its cost and savings come only from its first-party binding's list price.
 func TestBuiltInAnthropicAndOpenAIBindingsCarryListPrices(t *testing.T) {

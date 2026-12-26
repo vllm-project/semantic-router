@@ -431,16 +431,17 @@ class ModelCatalogCompilerTests(unittest.TestCase):
 
     def test_baidu_creator_has_exact_evidence_buckets_and_real_bindings(self) -> None:
         manifest, resources, _ = catalog.load_and_validate()
-        baidu_models = {
+        representatives = {
+            "baidu/ernie-5.5-flash-preview",
             "baidu/ernie-5.1",
             "baidu/ernie-5.0",
-            "baidu/ernie-4.5-300b-a47b",
         }
+        baidu_models = representatives | {"baidu/ernie-4.5-300b-a47b"}
         creators = {
             creator["publisher"]: creator["representative_models"]
             for creator in manifest["inventory"]["physical"]["creators"]
         }
-        self.assertEqual(set(creators["Baidu"]), baidu_models)
+        self.assertEqual(set(creators["Baidu"]), representatives)
 
         models = {model["id"]: model for model in resources["models"]}
         self.assertEqual(
@@ -518,6 +519,92 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             evaluations["independent/ernie-4.5-300b-a47b-critpt@1.0.0"]["metrics"],
             {"score": 0},
         )
+
+    def test_ernie_55_flash_preview_pins_the_released_weights(self) -> None:
+        snapshot = json.loads(catalog.render_outputs()[catalog.WEBSITE_OUTPUT])
+        model_id = "baidu/ernie-5.5-flash-preview"
+        revision = "32b76b6af10728554292bfc0f53e5dbb827109b4"
+        model = {item["id"]: item for item in snapshot["models"]}[model_id]
+        self.assertEqual(model["revision"], revision)
+        self.assertEqual(
+            model["distribution"],
+            {
+                "type": "open_weights",
+                "license": "Apache-2.0",
+                "source": (
+                    "https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview"
+                    f"/tree/{revision}"
+                ),
+            },
+        )
+        self.assertEqual(model["verification"]["status"], "claimed")
+        self.assertIn("tools", model["capabilities"])
+        self.assertEqual(model["limits"]["context_window_size"], 1_048_576)
+        self.assertEqual(model["modalities"], {"input": ["text"], "output": ["text"]})
+
+        vllm = next(p for p in snapshot["providers"] if p["id"] == "vllm")
+        bindings = [b for b in vllm["models"] if b["catalog"] == model_id]
+        self.assertEqual(len(bindings), 1)
+        self.assertEqual(bindings[0]["verification"]["status"], "claimed")
+        self.assertEqual(bindings[0]["relationship"], "self_hosted")
+        self.assertEqual(bindings[0]["protocols"], ["openai/chat-completions@1"])
+        restrictions = bindings[0]["restrictions"]
+        self.assertIs(restrictions["trust_remote_code"], True)
+        self.assertEqual(restrictions["required_vllm_version"], "0.32.0")
+        self.assertEqual(
+            restrictions["required_plugin"],
+            "https://github.com/baidu/vLLM-ERNIE/tree/"
+            "ba322a5634f91d3e6f96ae711df72ddaf3c38b6e",
+        )
+
+    def test_ernie_55_flash_preview_imports_artificial_analysis_results(self) -> None:
+        snapshot = json.loads(catalog.render_outputs()[catalog.WEBSITE_OUTPUT])
+        records = [
+            row
+            for row in snapshot["evaluations"]
+            if row["model"] == "baidu/ernie-5.5-flash-preview"
+        ]
+        expected = {
+            "artificial-analysis/briefcase@1.1.0": (
+                "independent-agent",
+                {"elo": 1473.7, "elo_lower": 1463.13, "elo_upper": 1483.9},
+            ),
+            "artificial-analysis/omniscience@1.1.0": (
+                "independent-standard",
+                {
+                    "accuracy": 0.3403333333333333,
+                    "net_score": 5.8,
+                    "hallucination_rate": 0.42799393633148053,
+                },
+            ),
+            "artificial-analysis/gdp-pdf@1.0.0": (
+                "published-standard",
+                {"all_pass": 0.092},
+            ),
+            "cais/hle-diamond@1.0.0": (
+                "independent-full-1000-no-tools",
+                {"accuracy": 0.225},
+            ),
+            "harbor/terminal-bench@4.1.0": (
+                "independent-agent",
+                {"resolved": 0.303030303030303},
+            ),
+        }
+        self.assertEqual(len(records), len(expected))
+        self.assertEqual(
+            {r["benchmark"]: (r["benchmark_profile"], r["metrics"]) for r in records},
+            expected,
+        )
+        for record in records:
+            self.assertEqual(record["status"], "available")
+            self.assertEqual(record["reasoning_effort"], "unspecified")
+            evidence = record["evidence"]
+            self.assertEqual(evidence["provenance"], "third_party")
+            self.assertEqual(evidence["verification"], "imported")
+            self.assertEqual(
+                evidence["source"],
+                "https://artificialanalysis.ai/models/ernie-5-5-flash",
+            )
 
     def test_tencent_hy4_cards_keep_published_harness_evidence(self) -> None:
         _, resources, _ = catalog.load_and_validate()

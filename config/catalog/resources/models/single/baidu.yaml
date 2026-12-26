@@ -1,3 +1,43 @@
+- id: baidu/ernie-5.5-flash-preview
+  display_name: ERNIE 5.5 Flash Preview
+  description: Baidu's open-weight text reasoning model with 14B active parameters per token.
+  kind: physical
+  publisher: Baidu
+  presentation:
+    logo: package:baidu
+    monogram: E
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview/tree/32b76b6af10728554292bfc0f53e5dbb827109b4
+    license: Apache-2.0
+  family: ernie-5
+  parameter_size: 280B (14B active)
+  revision: 32b76b6af10728554292bfc0f53e5dbb827109b4
+  lifecycle: experimental
+  limits:
+    context_window_size: 1048576
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - long_context
+  modalities:
+    input:
+    - text
+    output:
+    - text
+  verification:
+    authority: Baidu
+    status: claimed
+    verified_at: 2026-12-16
+    source: https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview/blob/32b76b6af10728554292bfc0f53e5dbb827109b4/README.md
+  tags:
+  - open_weights
+  - moe
+  - reasoning
+  - preview
+  released_at: '2026-11-23'
 - id: baidu/ernie-5.1
   display_name: ERNIE 5.1
   description: Baidu's current flagship ERNIE model for reasoning and agentic workloads.
