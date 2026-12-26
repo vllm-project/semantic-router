@@ -22,6 +22,7 @@ const (
 
 	typeAvailableSemanticRouter   = "Available"
 	typeProgressingSemanticRouter = "Progressing"
+	typeDegradedSemanticRouter    = "Degraded"
 	typeModelStorageConflict      = "ModelStorageConflict"
 )
 

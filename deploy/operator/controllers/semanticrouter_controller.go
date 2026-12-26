@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"sync"
 
@@ -91,6 +92,12 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	retryAfter, err := r.reconcileOwnedResources(ctx, semanticrouter, logger)
 	if err != nil {
+		var discoveryErr *backendDiscoveryError
+		if stderrors.As(err, &discoveryErr) {
+			if statusErr := r.updateBackendDiscoveryStatus(ctx, semanticrouter, discoveryErr); statusErr != nil {
+				logger.Error(statusErr, "Failed to update backend discovery status")
+			}
+		}
 		return ctrl.Result{}, err
 	}
 

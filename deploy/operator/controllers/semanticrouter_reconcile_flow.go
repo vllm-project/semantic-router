@@ -20,6 +20,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -262,4 +263,43 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 	}
 
 	return retryAfter, nil
+}
+
+func (r *SemanticRouterReconciler) updateBackendDiscoveryStatus(
+	ctx context.Context,
+	sr *vllmv1alpha1.SemanticRouter,
+	discoveryErr *backendDiscoveryError,
+) error {
+	names := discoveryErr.DependencyNames()
+	message := fmt.Sprintf("Backend discovery failed for: %s", strings.Join(names, ", "))
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current := &vllmv1alpha1.SemanticRouter{}
+		if err := r.Get(ctx, client.ObjectKeyFromObject(sr), current); err != nil {
+			return err
+		}
+		if current.Generation != sr.Generation {
+			return nil
+		}
+
+		condition := meta.FindStatusCondition(current.Status.Conditions, typeDegradedSemanticRouter)
+		if condition != nil &&
+			condition.ObservedGeneration == current.Generation &&
+			condition.Status == metav1.ConditionTrue &&
+			condition.Reason == "BackendDiscoveryFailed" &&
+			condition.Message == message &&
+			current.Status.Phase == "Degraded" {
+			return nil
+		}
+
+		current.Status.ObservedGeneration = sr.Generation
+		current.Status.Phase = "Degraded"
+		meta.SetStatusCondition(&current.Status.Conditions, metav1.Condition{
+			ObservedGeneration: sr.Generation,
+			Type:               typeDegradedSemanticRouter,
+			Status:             metav1.ConditionTrue,
+			Reason:             "BackendDiscoveryFailed",
+			Message:            message,
+		})
+		return r.Status().Update(ctx, current)
+	})
 }
