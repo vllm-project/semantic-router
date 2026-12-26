@@ -42,3 +42,14 @@ models:
     status: claimed
     verified_at: 2026-09-07
     source: https://docs.deepinfra.com/chat/reasoning
+- catalog: thinking-machines/inkling-2-mini
+  relationship: gateway
+  id: thinkingmachines/Inkling-2-Mini
+  protocols:
+  - openai/chat-completions@1
+  reasoning_transport: top_level_effort
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-15
+    source: https://deepinfra.com/thinkingmachines/Inkling-2-Mini
