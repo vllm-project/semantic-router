@@ -18,7 +18,8 @@ import (
 var defaultBlockPatterns = []string{}
 
 // ReflectionGate filters retrieved memories before injection using heuristic
-// rules: recency decay, redundancy dedup, and token budget enforcement.
+// rules: recency decay, redundancy dedup, token budget enforcement, and
+// hiding turns that a newer retrieved turn corrects.
 // No LLM calls -- sub-millisecond overhead.
 //
 // Adversarial content blocking is handled upstream: SR's jailbreak classifier
@@ -77,37 +78,62 @@ func NewReflectionGate(global config.MemoryReflectionConfig, perDecision *config
 
 // Filter applies all heuristic checks and returns the memories that pass.
 // The returned slice is a subset of the input, re-scored and trimmed to
-// the token budget.
+// the token budget. A session chunk that loses superseded turns is returned
+// as a trimmed copy.
 func (g *ReflectionGate) Filter(memories []*RetrieveResult) []*RetrieveResult {
+	candidates := g.prepare(memories)
+	return candidates.ForInjection(candidates.Results)
+}
+
+// MatchCandidates holds the candidates the matcher can read and the correction
+// relationships established at recall. Only selected results may hide a turn.
+type MatchCandidates struct {
+	Results     []*RetrieveResult
+	gate        *ReflectionGate
+	corrections *supersession
+}
+
+// PrepareForMatch keeps one-pass filters' behavior. The heuristic filter
+// defers correction-dependent filtering until the matcher returns its subset.
+func PrepareForMatch(filter MemoryFilter, memories []*RetrieveResult) MatchCandidates {
+	if g, ok := filter.(*ReflectionGate); ok {
+		return g.prepare(memories)
+	}
+	return MatchCandidates{Results: filter.Filter(memories)}
+}
+
+func (g *ReflectionGate) prepare(memories []*RetrieveResult) MatchCandidates {
 	if g == nil || len(memories) == 0 {
-		return memories
+		return MatchCandidates{Results: memories}
 	}
 
-	now := time.Now()
-	original := len(memories)
-
-	// Step 1: Block adversarial content
 	memories = g.filterBlocked(memories)
-
-	// Step 2: Apply recency decay to scores
-	g.applyRecencyDecay(memories, now)
-
-	// Step 3: Re-sort by adjusted score (descending)
-	sort.Slice(memories, func(i, j int) bool {
+	g.applyRecencyDecay(memories, time.Now())
+	sort.SliceStable(memories, func(i, j int) bool {
 		return memories[i].Score > memories[j].Score
 	})
-
-	// Step 4: Deduplicate near-identical memories
-	memories = g.dedup(memories)
-
-	// Step 5: Enforce token budget
-	memories = g.enforceTokenBudget(memories)
-
-	if len(memories) < original {
-		logging.Debugf("ReflectionGate: %d→%d memories (blocked=%d, dedup+budget trimmed)",
-			original, len(memories), original-len(memories))
+	corrections := newSupersession(memories)
+	if corrections == nil {
+		memories = g.enforceTokenBudget(g.dedup(memories, corrections.corrects))
+		return MatchCandidates{Results: memories}
 	}
+	return MatchCandidates{Results: memories, gate: g, corrections: corrections}
+}
 
+// ForInjection applies the budget and hides stale turns in the matcher's final
+// order. A correction rejected by the similarity bound or judge has no effect.
+func (c MatchCandidates) ForInjection(memories []*RetrieveResult) []*RetrieveResult {
+	if c.corrections == nil {
+		return memories
+	}
+	memories = c.gate.enforceTokenBudget(c.gate.dedup(memories, c.corrections.corrects))
+
+	// A trimmed session chunk can now repeat a standalone turn.
+	if kept, protected := c.corrections.hideCorrected(memories); protected != nil {
+		return c.gate.dedup(kept, func(candidate, existing *RetrieveResult) bool {
+			return protected[candidate] && candidate.Memory.Content != existing.Memory.Content
+		})
+	}
 	return memories
 }
 
@@ -159,8 +185,12 @@ func (g *ReflectionGate) applyRecencyDecay(memories []*RetrieveResult, now time.
 // need embeddings. Latin words stay one unit; each CJK character is its own.
 // The Jaccard bag ignores order, so the same numerals swapped across entities
 // score 1. A memory is dropped only when the overlap is high and those
-// numeric values stay bound to the same preceding text.
-func (g *ReflectionGate) dedup(memories []*RetrieveResult) []*RetrieveResult {
+// numeric values stay bound to the same preceding text. A correction is never
+// dropped as a duplicate of the memory it corrects.
+func (g *ReflectionGate) dedup(
+	memories []*RetrieveResult,
+	keepDistinct func(candidate, existing *RetrieveResult) bool,
+) []*RetrieveResult {
 	if len(memories) <= 1 {
 		return memories
 	}
@@ -169,6 +199,9 @@ func (g *ReflectionGate) dedup(memories []*RetrieveResult) []*RetrieveResult {
 	for i, candidate := range memories {
 		isDup := false
 		for _, existing := range kept {
+			if !sameFactScope(candidate.Memory, existing.Memory) || keepDistinct(candidate, existing) {
+				continue
+			}
 			if wordJaccard(candidate.Memory.Content, existing.Memory.Content) < g.dedupThreshold {
 				continue
 			}

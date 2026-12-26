@@ -166,3 +166,110 @@ func TestAChangingMemoReadsItsLatestCopy(t *testing.T) {
 	_, ok = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes).getLatest(key, time.Minute, at, later)
 	require.False(t, ok)
 }
+
+// A session served by one Router for longer than a memo's ttl keeps the shared
+// store's copy as well as that Router's own, so the Router that serves it next
+// still knows what the first remembered. Reasoning another model signed would
+// otherwise be left out of a request by one Router and sent by the next, and
+// each change of Router would have the provider write the conversation again.
+func TestARouterThatReadsItsOwnMemoKeepsTheSharedCopy(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	key, now := sessionMemoKey{scope: "session-a", id: "signature"}, time.Now()
+	a := newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "", "model-a", ttl, now)
+	require.Len(t, server.Keys(), 1)
+	shared := server.Keys()[0]
+
+	for range 12 { // two hours on Router A, a request every ten minutes
+		server.FastForward(10 * time.Minute)
+		now = now.Add(10 * time.Minute)
+		_, ok := a.get(key, ttl, now)
+		require.True(t, ok)
+		require.Eventually(t, func() bool { return server.TTL(shared) > 10*time.Minute }, time.Second, time.Millisecond,
+			"the store's copy outlives the time to the session's next request")
+	}
+
+	entry, ok := newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes).get(key, ttl, now)
+	require.True(t, ok, "Router B knows the entry")
+	require.Equal(t, "model-a", entry.model)
+}
+
+// Keeping the shared copy alive writes it back when the store lost it, and
+// never puts a Router's earlier value over the one another Router stored.
+func TestKeepingTheSharedCopyLeavesALaterValue(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	key, now := sessionMemoKey{scope: "session-a", id: "start"}, time.Now()
+	a := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	a.put(key, "earlier", "", ttl, now)
+	b.put(key, "later", "", ttl, now)
+	shared := server.Keys()[0]
+
+	server.FastForward(20 * time.Minute)
+	now = now.Add(20 * time.Minute)
+	_, ok := a.get(key, ttl, now)
+	require.True(t, ok)
+	require.Eventually(t, func() bool { return server.TTL(shared) == ttl }, time.Second, time.Millisecond)
+	entry, ok := newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes).get(key, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "later", entry.value)
+
+	server.FlushAll()
+	_, ok = a.get(key, ttl, now.Add(20*time.Minute))
+	require.True(t, ok)
+	require.Eventually(t, func() bool { return server.Exists(shared) }, time.Second, time.Millisecond)
+}
+
+// A client's history holds keys the shared store knows nothing of, and each
+// is asked for once: what the Router remembers of a reply it remembered before
+// the client had it. The newest reply is the exception, since the Router that
+// served it may still be writing.
+func TestAMissInAClientsHistoryIsAskedForOnce(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	old, newest, now := sessionMemoKey{scope: "s", id: "old"}, sessionMemoKey{scope: "s", id: "newest"}, time.Now()
+	a := newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
+	b := newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
+
+	_, ok := b.getHeld(old, false, ttl, now)
+	require.False(t, ok)
+	asked := server.CommandCount()
+	for range 20 { // the session goes on for hours
+		now = now.Add(20 * time.Minute)
+		_, ok = b.getHeld(old, false, ttl, now)
+		require.False(t, ok)
+	}
+	require.Equal(t, asked, server.CommandCount(), "the store is not asked again")
+
+	_, ok = b.getHeld(newest, true, ttl, now)
+	require.False(t, ok)
+	a.put(newest, "provider id", "model-a", ttl, now)
+	entry, ok := b.getHeld(newest, true, ttl, now)
+	require.True(t, ok, "the other Router's entry arrived since")
+	require.Equal(t, "provider id", entry.value)
+
+	b.put(old, "known after all", "model-b", ttl, now)
+	entry, ok = b.getHeld(old, false, ttl, now)
+	require.True(t, ok, "an entry replaces the miss")
+	require.Equal(t, "known after all", entry.value)
+}
+
+// A store that fails to answer says nothing about a key, so the key is asked
+// for again.
+func TestAStoreThatDoesNotAnswerIsAskedAgain(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	const ttl = 30 * time.Minute
+	key, now := sessionMemoKey{scope: "s", id: "held"}, time.Now()
+	newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes).put(key, "provider id", "model-a", ttl, now)
+
+	other := newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
+	server.SetError("LOADING")
+	_, ok := other.getHeld(key, false, ttl, now)
+	require.False(t, ok)
+	server.SetError("")
+	entry, ok := other.getHeld(key, false, ttl, now)
+	require.True(t, ok)
+	require.Equal(t, "provider id", entry.value)
+}

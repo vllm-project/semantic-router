@@ -349,3 +349,205 @@ def test_cli_diagnose_missing_records_exits_2(tmp_path):
         ]
     )
     assert code == 2
+
+
+def test_systemone_difficulty_reachability_and_phase_distributions():
+    rows = [
+        {
+            "matched_decision": "domain_code",
+            "phase": "user_turn",
+            "signal_values": {
+                "systemone:difficulty": 3.0,
+                "systemone:domain:code": 0.9,
+            },
+        },
+        {
+            "matched_decision": "medium_general",
+            "phase": "tool_loop",
+            "signal_values": {
+                "systemone:difficulty": 0.5,
+                "systemone:domain:code": 0.8,
+            },
+        },
+        {
+            "matched_decision": "simple_general",
+            "phase": "tool_loop",
+            "signal_values": {
+                "decision:difficulty": 0.4,
+            },
+        },
+    ]
+    reachability = diagnose.threshold_reachability(rows, _config())
+    assert len(reachability["sites"]) == 4
+    assert all(
+        s["satisfied"] == 1 and s["evaluated"] == 3 and s["status"] == "reachable"
+        for s in reachability["sites"]
+    )
+    phases = {
+        entry["phase"]: entry for entry in diagnose.phase_distributions(rows)["phases"]
+    }
+    assert list(phases["user_turn"]["signals"]) == ["systemone:difficulty"]
+    assert phases["user_turn"]["signals"]["systemone:difficulty"]["p50"] == 3.0
+    # per-choice keys stay out; both systemone: and legacy decision: score keys surface
+    assert set(phases["tool_loop"]["signals"]) == {
+        "systemone:difficulty",
+        "decision:difficulty",
+    }
+    assert phases["tool_loop"]["signals"]["systemone:difficulty"]["p50"] == 0.5
+    assert phases["tool_loop"]["signals"]["decision:difficulty"]["p50"] == 0.4
+
+
+def test_labeled_systemone_predicate_matches_exact_label_only():
+    config = {
+        "recipes": [
+            {
+                "name": "default",
+                "signals": {
+                    "systemone": [{"name": "needs", "question": {"type": "set"}}]
+                },
+                "decisions": [
+                    {
+                        "name": "tools_lane",
+                        "rules": {
+                            "operator": "AND",
+                            "conditions": [
+                                {
+                                    "type": "systemone",
+                                    "name": "needs",
+                                    "label": "tools",
+                                    "predicate": {"gte": 0.7},
+                                }
+                            ],
+                        },
+                        "fallback_model": "m",
+                    }
+                ],
+            }
+        ]
+    }
+    rows = [
+        # high unrelated choice must NOT satisfy label=tools
+        {
+            "matched_decision": "tools_lane",
+            "signal_values": {
+                "systemone:needs:code": 0.95,
+                "systemone:needs:tools": 0.2,
+            },
+        },
+        # exact systemone:needs:tools satisfies predicate (and beats legacy decision:)
+        {
+            "matched_decision": "tools_lane",
+            "signal_values": {
+                "systemone:needs:code": 0.1,
+                "systemone:needs:tools": 0.85,
+                "decision:needs:tools": 0.1,
+            },
+        },
+        # missing tools label must NOT fall back to max across other labels
+        {
+            "matched_decision": "tools_lane",
+            "signal_values": {
+                "systemone:needs:code": 0.99,
+            },
+        },
+        # legacy decision:needs:tools still works when systemone: is absent
+        {
+            "matched_decision": "tools_lane",
+            "signal_values": {
+                "decision:needs:tools": 0.75,
+            },
+        },
+    ]
+    reachability = diagnose.threshold_reachability(rows, config)
+    site = reachability["sites"][0]
+    assert site["evaluated"] == 3
+    assert site["satisfied"] == 2
+    assert site["status"] == "reachable"
+    assert site["label"] == "tools"
+
+
+def test_labeled_sites_sharing_signal_op_value_stay_separate_groups():
+    def _cond(label: str) -> dict:
+        return {
+            "type": "systemone",
+            "name": "accuracy_mode",
+            "label": label,
+            "predicate": {"gte": 0.6},
+        }
+
+    config = {
+        "recipes": [
+            {
+                "name": "default",
+                "signals": {
+                    "systemone": [
+                        {"name": "accuracy_mode", "question": {"type": "choice"}}
+                    ]
+                },
+                "decisions": [
+                    {
+                        "name": "accuracy_workflow",
+                        "rules": {
+                            "operator": "AND",
+                            "conditions": [_cond("workstreams")],
+                        },
+                    },
+                    {
+                        "name": "accuracy_deliberation",
+                        "rules": {
+                            "operator": "AND",
+                            "conditions": [
+                                _cond("independent_review"),
+                                {
+                                    "operator": "NOT",
+                                    "conditions": [_cond("workstreams")],
+                                },
+                            ],
+                        },
+                    },
+                ],
+            }
+        ]
+    }
+    rows = [
+        {
+            "matched_decision": "accuracy_workflow",
+            "signal_values": {
+                "systemone:accuracy_mode:workstreams": 0.85,
+                "systemone:accuracy_mode:independent_review": 0.15,
+            },
+        }
+    ]
+    diagnosis = diagnose.build_diagnosis(rows, config)
+    by_label = {g["label"]: g for g in diagnosis["threshold_reachability"]["groups"]}
+    assert (
+        by_label["workstreams"]["status"] == "reachable"
+        and len(by_label["workstreams"]["sites"]) == 2
+    )
+    assert by_label["independent_review"]["status"] == "unreachable"
+    assert diagnosis["unreachable_sites"] == [
+        {
+            "decision": "accuracy_deliberation",
+            "signal": "accuracy_mode",
+            "label": "independent_review",
+            "op": "gte",
+            "threshold": 0.6,
+        }
+    ]
+    alerts = [a for a in diagnosis["alerts"] if a["type"] == "unreachable_threshold"]
+    assert alerts == [
+        {
+            "type": "unreachable_threshold",
+            "signal": "accuracy_mode",
+            "label": "independent_review",
+            "op": "gte",
+            "value": 0.6,
+            "sites": 1,
+        }
+    ]
+    markdown = diagnose.render_markdown(diagnosis)
+    assert "`accuracy_mode:independent_review gte 0.6`" in markdown
+    assert (
+        "- `accuracy_mode:independent_review` `gte` `0.6`: unreachable (1 site(s))"
+        in markdown
+    )

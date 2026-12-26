@@ -242,6 +242,36 @@ func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 	}
 }
 
+// Under the failover, a 5xx whose headers do not prove an empty body keeps the
+// status-only fast path with BodySkipped set, skips the same-model retry so a
+// two-attempt budget reaches the fallback, and still keeps the session off the
+// failed vendor.
+func TestAFailoverSkipsSameModelRetryOnNonEmpty5xx(t *testing.T) {
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	h := newServedModelHarness(t, func(cfg string) string {
+		return strings.Replace(cfg, "protection: {enabled: true, scope: session}",
+			"protection: {enabled: true, scope: session, session_policy: {enabled: true, failover: {enabled: true}}}", 1)
+	})
+	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: t.Name()}
+	body, err := json.Marshal(map[string]any{
+		"model":      "vllm-sr/auto",
+		"max_tokens": 50,
+		"messages":   []map[string]any{agentUserText("FAILOVER plan the cache")},
+	})
+	require.NoError(t, err)
+
+	served := h.send(t, "/v1/chat/completions", string(body), session)
+	require.Equal(t, http.StatusOK, served.status)
+	require.Equal(t, []string{"fail-model", "cheap-model"}, served.called, "a non-empty 503 goes straight to the fallback without spending max_attempts on a same-model retry")
+	require.Equal(t, "cheap-model", served.record.SelectedModel)
+	outcome := fallbackOutcome(t, served.record)
+	require.Equal(t, "fail-model", outcome["anchor_model"])
+	require.Equal(t, "cheap-model", outcome["served_by_fallback"])
+	require.NotContains(t, outcome, "retry_same_model")
+	require.Equal(t, sessionpolicy.ShortCooldown, avoidedCooldown(t, outcome))
+}
+
 // avoidedCooldown is how long the failover kept the session off the vendor
 // its fallback outcome names.
 func avoidedCooldown(t *testing.T, outcome map[string]string) time.Duration {

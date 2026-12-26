@@ -64,8 +64,9 @@ type routerLearningIdentity struct {
 	agentID            string
 	agentHeader        string
 	// sideClass is the request class of a side request, held apart from
-	// the agent it belongs to.
+	// the agent it belongs to, and agentKey is that agent's memory key.
 	sideClass string
+	agentKey  string
 }
 
 // declaredConversationID is the conversation id the client sent, if any. A
