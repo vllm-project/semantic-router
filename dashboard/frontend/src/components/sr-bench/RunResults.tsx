@@ -21,6 +21,29 @@ import DatasetExposure from './DatasetExposure'
 import { BenchLoading, Disclosure, Notice, TableFrame } from './benchUi'
 import { benchTable, benchText } from './benchStyles'
 
+const observationOnly = (target: TargetMetrics) =>
+  target.result_kind === 'cache-observation-v1' || target.result_kind === 'session-observation-v1'
+
+const hasMixedObservations = (
+  target: TargetMetrics,
+): target is TargetMetrics & { observed: number } =>
+  target.result_kind === 'mixed' && typeof target.observed === 'number'
+
+function outcomeHeading(targets: TargetMetrics[]): string {
+  if (targets.some(hasMixedObservations)) return 'Scored + observed'
+  if (targets.length && targets.every(observationOnly)) return 'Observed'
+  return targets.some(observationOnly) ? 'Scored or observed' : 'Scored'
+}
+
+function outcomeCounts(target: TargetMetrics): string {
+  const planned = number(target.total)
+  if (hasMixedObservations(target)) {
+    const count = target.scored === undefined ? undefined : target.scored + target.observed
+    return `${number(count)} / ${planned} (${number(target.scored)} scored, ${number(target.observed)} observed)`
+  }
+  return `${number(observationOnly(target) ? target.observed : target.scored)} / ${planned}`
+}
+
 interface GradedQuality {
   label: string
   score: number | null
@@ -99,7 +122,7 @@ export function MetricsTable({
                   : 'Accuracy'}
             </th>
             <th>Correct / denominator</th>
-            <th>Scored / planned</th>
+            <th>{outcomeHeading(targets)} / planned</th>
             <th>Failures</th>
             <th>Observed model cost</th>
             <th>Tokens</th>
@@ -143,7 +166,7 @@ export function MetricsTable({
                   ? '—'
                   : `${number(target.correct)} / ${number(target.total)}`}
               </td>
-              <td>{preview ? '—' : `${number(target.scored)} / ${number(target.total)}`}</td>
+              <td>{preview ? '—' : outcomeCounts(target)}</td>
               <td>{number(target.failed)}</td>
               <td>{money(target.cost_usd)}</td>
               <td>{number(tokenTotal(target.tokens))}</td>
@@ -158,6 +181,124 @@ export function MetricsTable({
   )
 }
 
+function sessionLatency(
+  { p50, p95 }: { p50: number | null; p95: number | null },
+  p95Assessable: boolean,
+): string {
+  const label = !p95Assessable && typeof p95 === 'number' ? ' (partial sample)' : ''
+  return `${number(p50, 2)} / ${number(p95, 2)} ms${label}`
+}
+
+function SessionObservationDetails({ targets }: { targets: TargetMetrics[] }) {
+  const observations = targets.flatMap((target) =>
+    target.session_observation ? [{ id: target.id, metrics: target.session_observation }] : [],
+  )
+  if (!observations.length) return null
+
+  return (
+    <section className="mt-4 min-w-0">
+      <h3 className={benchText.h3}>Session-routing observations</h3>
+      {observations.map(({ id, metrics }) => (
+        <div key={id} className="mt-3 flex min-w-0 flex-col gap-2">
+          <h4 className={`${benchText.h4} font-mono text-xs`}>{id}</h4>
+          <TableFrame>
+            <table className={benchTable}>
+              <thead>
+                <tr>
+                  <th>Sessions complete / planned</th>
+                  <th>Turns attempted / planned</th>
+                  <th>Turns completed</th>
+                  <th>HTTP success rate</th>
+                  <th>Latency p50 / p95</th>
+                  <th>Model continuity</th>
+                  <th>Tool-loop switch violations</th>
+                  <th>Threshold validation</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>{`${number(metrics.completed_sessions)} / ${number(metrics.planned_sessions)}`}</td>
+                  <td>{`${number(metrics.attempted_turns)} / ${number(metrics.planned_turns)}`}</td>
+                  <td>{number(metrics.completed_turns)}</td>
+                  <td>{percent(metrics.success_rate)}</td>
+                  <td>{sessionLatency(metrics.latency_ms, metrics.latency_ms.p95_assessable)}</td>
+                  <td>
+                    {`${percent(metrics.selected_model_continuity_rate)} (${number(metrics.selected_model_transitions)} assessed transitions)`}
+                  </td>
+                  <td>
+                    {`${number(metrics.tool_loop_switch_violations)} / ${number(metrics.assessed_tool_loop_transitions)} assessed`}
+                  </td>
+                  <td>{metrics.validation.status}</td>
+                </tr>
+              </tbody>
+            </table>
+          </TableFrame>
+          <p className={benchText.muted}>
+            Session recovery after a failed request was not measured. Idle resumption:{' '}
+            {number(metrics.session_recovery.idle_resumption.successful)} HTTP successes of{' '}
+            {number(metrics.session_recovery.idle_resumption.planned)} planned; the request reused
+            the same session ID{' '}
+            {number(metrics.session_recovery.idle_resumption.request_session_id_reused)} times.
+            {metrics.unknown_turns > 0
+              ? ` Outcome unknown for ${number(metrics.unknown_turns)} attempted turns.`
+              : ''}
+            {metrics.unknown_selected_model_turns > 0
+              ? ` Selected model was unknown for ${number(metrics.unknown_selected_model_turns)} attempted turns.`
+              : ''}
+            {!metrics.usage_complete ? ' Usage is incomplete or unknown.' : ' Usage is complete.'}
+            {` Cache evidence qualifications: ${
+              Object.entries(metrics.cache_evidence_qualification_counts)
+                .map(([qualification, count]) => `${qualification}: ${number(count)}`)
+                .join(', ') || 'Unknown'
+            }.`}
+            {` Cache evidence unknown for ${number(metrics.cache_evidence_unknown_turns)} planned turns.`}
+          </p>
+          <Disclosure summary="Workload and Router response phases">
+            <TableFrame>
+              <table className={benchTable}>
+                <thead>
+                  <tr>
+                    <th>Benchmark workload phase</th>
+                    <th>Turns attempted / planned</th>
+                    <th>HTTP successes</th>
+                    <th>Latency p50 / p95</th>
+                    <th>Sent-request phases</th>
+                    <th>Observed Router response phases</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(metrics.phase_metrics).map(([phase, phaseMetrics]) => (
+                    <tr key={phase}>
+                      <th scope="row">{phase}</th>
+                      <td>
+                        {`${number(phaseMetrics.attempted_turns)} / ${number(phaseMetrics.planned_turns)}`}
+                      </td>
+                      <td>{number(phaseMetrics.http_successes)}</td>
+                      <td>
+                        {sessionLatency(phaseMetrics.latency_ms, metrics.latency_ms.p95_assessable)}
+                      </td>
+                      <td>
+                        {Object.entries(phaseMetrics.request_phase_counts)
+                          .map(([requestPhase, count]) => `${requestPhase}: ${number(count)}`)
+                          .join(', ') || 'Unknown'}
+                      </td>
+                      <td>
+                        {Object.entries(phaseMetrics.router_phase_counts)
+                          .map(([routerPhase, count]) => `${routerPhase}: ${number(count)}`)
+                          .join(', ') || 'Unknown'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableFrame>
+          </Disclosure>
+        </div>
+      ))}
+    </section>
+  )
+}
+
 /** Targets as rows and benchmarks as columns; the best scored value per column is emphasized. */
 function BenchmarkMatrix({
   run,
@@ -169,10 +310,10 @@ function BenchmarkMatrix({
   benchmarks: string[]
 }) {
   const running = active(run.status)
-  const rows = report.benchmarks as Array<TargetMetrics & { benchmark: string }>
+  const rows = report.benchmarks
   const targetIDs = [...new Set(rows.map((row) => row.id))]
   const cell = (target: string, benchmark: string) =>
-    rows.find((row) => row.id === target && String(row.benchmark) === benchmark)
+    rows.find((row) => row.id === target && row.benchmark === benchmark)
   const best = Object.fromEntries(
     benchmarks.map((benchmark) => [
       benchmark,
@@ -249,6 +390,9 @@ export default function RunResults({
   onRetry?: () => void
 }) {
   const metrics = report?.summary.targets ?? run.summary?.targets ?? []
+  const sessionTargets = report?.benchmarks.some((row) => row.session_observation)
+    ? report.benchmarks
+    : metrics
   const chartPoints =
     run.status === 'completed' && run.manifest.mode === 'live'
       ? metrics.flatMap((target) =>
@@ -268,7 +412,7 @@ export default function RunResults({
             : [],
         )
       : []
-  const benchmarkIDs = [...new Set(report?.benchmarks.map((row) => String(row.benchmark)) ?? [])]
+  const benchmarkIDs = [...new Set(report?.benchmarks.map((row) => row.benchmark) ?? [])]
   const hasWeighted =
     metrics.some((row) => row.weighted_rubric) ||
     report?.benchmarks.some((row) => row.weighted_rubric)
@@ -348,6 +492,7 @@ export default function RunResults({
           Summary metrics will appear as results are persisted.
         </p>
       )}
+      <SessionObservationDetails targets={sessionTargets} />
       <p className={benchText.muted}>
         {hasWeighted
           ? 'Weighted rubric scores require every planned grade; a missing grade is not zero.'
@@ -371,11 +516,7 @@ export default function RunResults({
                   <h4 className={`${benchText.h4} font-mono text-xs`}>{benchmark}</h4>
                   <MetricsTable
                     manifest={run.manifest}
-                    targets={
-                      report.benchmarks.filter(
-                        (row) => row.benchmark === benchmark,
-                      ) as TargetMetrics[]
-                    }
+                    targets={report.benchmarks.filter((row) => row.benchmark === benchmark)}
                     preview={false}
                     running={active(run.status)}
                   />

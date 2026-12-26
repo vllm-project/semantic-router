@@ -79,7 +79,15 @@ class Context:
     def cancelled(self):
         return self._cancel.is_set() or time.monotonic() > self.deadline
 
-    def call(self, messages, role="subject", target=None, extra_body=None):
+    def call(
+        self,
+        messages,
+        role="subject",
+        target=None,
+        extra_body=None,
+        *,
+        preserve_final_whitespace: bool = False,
+    ):
         if self.cancelled():
             raise CallFailure("Run cancelled or wall-time budget exhausted")
         if self.quality_failure:
@@ -230,6 +238,7 @@ class Context:
                 fault_schedule_id=fault_schedule_id,
                 fault_session_id=fault_session_id,
                 fault_call_index=call_index if fault_schedule_id is not None else None,
+                preserve_final_whitespace=preserve_final_whitespace,
                 **(
                     {"output_policy": "native"}
                     if self.manifest["output_policy"] == "native"

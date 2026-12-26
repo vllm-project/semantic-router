@@ -238,6 +238,47 @@ For the branch-image and GA release readers, use the saved report's
 `cache_probe_compatibility` object. See [Native cache report compatibility](./cache-probe-results.md#native-cache-report-compatibility)
 for the fields, required evidence and validation failures.
 
+## Session-routing observations
+
+`live-session-routing-v1` declares `session-observation-v1`. These custom cases
+measure request and routing behavior, not answer correctness. Accuracy and score
+are null, and the Dashboard labels quality **Not applicable**. They do not change
+the published benchmark IDs or weights.
+
+The `session_observation` report keeps planned, attempted, completed, failed,
+unknown and undispatched turn counts separate. Completed, failed, unknown and
+undispatched turns add up to the planned turns. An unknown turn was sent but has
+no recorded outcome, such as one still in flight or a call left `sent_unknown`
+by a service restart; the Dashboard notes these turns. The HTTP success rate
+uses every frozen turn
+as its denominator, so a partial run is a lower bound. A length-truncated HTTP
+success still counts as a failed turn, not an undispatched turn. Latency uses
+successful responses; p95 is assessable only for a complete session run. The
+Dashboard labels numeric p95 values from incomplete runs as partial samples,
+both overall and by phase. Selected-model continuity and tool-loop switch
+violations use only transitions with known models. Missing model, usage and
+cache evidence remains unknown. Each turn's cache qualification is checked
+against the saved call's final usage without changing the original provider receipt.
+
+For mixed targets, the Dashboard shows scored and observed case counts separately
+alongside their combined count over planned cases. Session details come from the
+per-benchmark report even when the target also ran other benchmarks.
+
+Each turn records three distinct phase values: `benchmark_phase` comes from the
+frozen schedule, `request_phase` is derived from the messages actually sent, and
+`router_phase` is present only when the Router response supplies its phase
+header. The `previous_response_id_sent` field reflects the actual outgoing
+request body, not the presence of a response ID in a native report. Phase
+metrics keep those sources separate.
+
+Threshold validation is a routing and transport check, not a quality grade.
+`session_recovery.error_recovery_status` remains `not_measured`: a failed call
+ends that frozen session case. Idle-resumption counts show whether a later
+request was attempted and reused the same client session ID; they do not prove
+Router recovery or session retirement. The `stateful-heavy` schedule labels
+prompt phases and does not send Responses API state. Retry and provider-state
+controls that require unsupported behavior are rejected.
+
 ## Scripted agent-task diagnostics
 
 `agent-task-chat-v1` declares `token-coverage-v1`. A task's credit is the native
@@ -275,6 +316,70 @@ visible-final-only grading, strict output limits and stopping after unexpected
 transport failures can change incomplete legacy results. Controlled HTTP fixtures
 establish transport and reporting behavior, not model quality or permission to
 retire the retained runner.
+
+## Router Flow MRCR diagnostic
+
+`router-flow-mrcr` preserves EvalScope 1.8.1's `mrcr_score` sequence ratio and
+token-count bins as an opt-in diagnostic. Preparation needs an operator-supplied
+JSON, JSONL or Parquet source file and a declared `--revision`; it does not fetch
+the corpus. The prepared manifest records the file digest, declared revision,
+native EvalScope revision and selection parameters.
+
+From the repository root, install the extra with
+`pip install -e 'src/vllm-sr[mrcr]'`, then prepare the local source:
+
+```bash
+vllm-sr benchmark dataset prepare --benchmark router-flow-mrcr --local \
+  --source-path /path/to/mrcr.jsonl --revision SOURCE_REVISION --profile smoke
+```
+
+Use the prepared dataset's `path`, `sha256`, `profile` and `seed` in the
+[run manifest](./plan-and-run.md#write-a-manifest). Before running
+`vllm-sr benchmark plan`, add this required top-level option to that manifest:
+
+```yaml
+benchmark_options:
+  router-flow-mrcr:
+    protocol: evalscope-mrcr-sequence-ratio-v1
+```
+
+The smoke profile scans at most the first five source rows before filtering to
+two needles and context sizes greater than 65,536 and at most 262,144 tokens.
+The quick profile matches the formal eight-needle selection capped at 131,072
+context tokens, without a row cap. JSONL and Parquet preparation stops decoding
+at a raw-row limit, while a JSON array is parsed whole; the recorded digest
+always covers the entire file. Context sizes use the native `o200k_base`
+content-token count; bin assignment adds reference-answer tokens and uses the
+native inclusive edge rules.
+
+As in EvalScope, the context size counts the content of every message object,
+but `context.call` receives only system, user and assistant messages that have
+content. A developer message therefore counts toward the context size without
+being sent. A row with the selected needle count fails preparation if any
+message content is null or not text. The adapter
+grades its final visible text. The registered EvalScope adapter sets
+`prefix_filter` to `None`, so its `lstrip(None)` removes leading whitespace
+before the prefix check, prefix removal and `SequenceMatcher` ratio. Trailing
+whitespace stays in the prediction and can change the score. This uses
+sr-bench's streaming calls, frozen plans and failure accounting, not EvalScope's
+native runner or report pipeline. Incomplete output has no grade. The transport
+does not reproduce hidden tool calls or other configured EvalScope filters and
+extractors.
+
+Reports expose `mrcr.overall` and nonempty `mrcr.by_token_bin` cohorts. Scores
+are available only when every planned case in that cohort is graded; failures,
+cancellation and pending cases stay missing rather than zero. A case marked
+`sent_unknown` after a service restart counts as `unknown` in its token bin and
+overall; it contributes no grade. MRCR has no binary accuracy and is excluded
+from fixed published weights. Mixed runs keep
+per-benchmark results but have no combined quality score. Binary-only compare,
+replay, regrade and training export reject MRCR runs.
+The Dashboard marks binary accuracy as not applicable; the sequence-ratio
+cohorts remain in the report JSON.
+
+Local HTTP fixtures validate this transport and report contract. They do not
+establish corpus or model parity, and do not qualify the retained native runner
+for retirement; that still needs real-corpus validation and native-owner review.
 
 ## Weighted rubric diagnostics
 

@@ -19,6 +19,8 @@ from .grading import (
     BINARY_RESULT,
     CACHE_OBSERVATION_RESULT,
     MCQ_GRADER_VERSION,
+    MRCR_SEQUENCE_RESULT,
+    SESSION_OBSERVATION_RESULT,
     TOKEN_COVERAGE_RESULT,
     WEIGHTED_RUBRIC_RESULT,
     ResultKind,
@@ -31,7 +33,15 @@ class AdapterContext(Protocol):
     config: dict
     limits: dict
 
-    def call(self, messages, role="subject", target=None, extra_body=None) -> dict: ...
+    def call(
+        self,
+        messages,
+        role="subject",
+        target=None,
+        extra_body=None,
+        *,
+        preserve_final_whitespace: bool = False,
+    ) -> dict: ...
     def cancelled(self) -> bool: ...
 
 
@@ -89,6 +99,8 @@ def _validate(adapter):
     if adapter.result_kind not in {
         BINARY_RESULT,
         CACHE_OBSERVATION_RESULT,
+        MRCR_SEQUENCE_RESULT,
+        SESSION_OBSERVATION_RESULT,
         WEIGHTED_RUBRIC_RESULT,
         TOKEN_COVERAGE_RESULT,
     }:
@@ -147,7 +159,9 @@ def _initialize():
             cache_probe,
             draco,
             legacy_reasoning,
+            mrcr,
             router_flow_gpqa,
+            session_routing,
         )
 
         for diagnostic in (
@@ -156,6 +170,8 @@ def _initialize():
             agent_task.adapter(),
             cache_probe.adapter(),
             *legacy_reasoning.ADAPTERS,
+            mrcr.adapter(),
+            session_routing.adapter(),
         ):
             _validate(diagnostic)
             found[diagnostic.id] = diagnostic
