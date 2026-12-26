@@ -445,3 +445,64 @@ class ConfigMapRolloutTest(unittest.TestCase):
                     pod_template["metadata"]["annotations"]["checksum/config"],
                     installed_annotations["checksum/config"],
                 )
+
+
+class DataClaimRolloutTest(unittest.TestCase):
+    DATA_CLAIM = f"{RELEASE}-semantic-router-data"
+
+    @staticmethod
+    def data_values(access_mode: str, **model: object) -> dict:
+        return {
+            "replicaCount": 1,
+            "persistence": model or {"enabled": False},
+            "data": {"persistence": {"enabled": True, "accessMode": access_mode}},
+        }
+
+    def mounted_data_claim(self, spec: dict) -> str | None:
+        volume = next(
+            volume
+            for volume in spec["template"]["spec"]["volumes"]
+            if volume["name"] == "router-data"
+        )
+        return (volume.get("persistentVolumeClaim") or {}).get("claimName")
+
+    def test_exclusive_data_claim_recreates_the_pod(self) -> None:
+        # The old Pod keeps the claim, so a rolling update's new Pod can never mount
+        # it, whether the model claim is off or shared.
+        for model in ({}, {"enabled": True, "accessMode": "ReadWriteMany"}):
+            with self.subTest(model=model):
+                values = self.data_values(EXCLUSIVE, **model)
+                claim = render_spec(values, template="data-pvc.yaml")
+                self.assertEqual(claim["accessModes"], [EXCLUSIVE])
+                spec = render_spec(values)
+                self.assertEqual(self.mounted_data_claim(spec), self.DATA_CLAIM)
+                self.assertEqual(spec.get("strategy"), RECREATE)
+
+    def test_existing_exclusive_data_claim_recreates_the_pod(self) -> None:
+        values = self.data_values(EXCLUSIVE)
+        values["data"]["persistence"]["existingClaim"] = EXTERNAL_CLAIM
+        spec = render_spec(values)
+        self.assertEqual(self.mounted_data_claim(spec), EXTERNAL_CLAIM)
+        self.assertEqual(spec.get("strategy"), RECREATE)
+
+    def test_other_data_storage_keeps_default_rollout(self) -> None:
+        custom_mount = {
+            "extraVolumes": [{"name": "other-data", "emptyDir": {}}],
+            "extraVolumeMounts": [{"name": "other-data", "mountPath": "/var/lib/vsr"}],
+        }
+        for values in (
+            self.data_values("ReadWriteMany"),
+            self.data_values("ReadWriteMany", enabled=True, accessMode="ReadWriteMany"),
+            # an extra mount replaces the chart's data volume and its claim
+            {**self.data_values(EXCLUSIVE), **custom_mount},
+        ):
+            with self.subTest(values=values):
+                self.assertNotIn("strategy", render_spec(values))
+
+    def test_strategy_value_wins_over_the_data_claim(self) -> None:
+        rolling = {
+            "type": "RollingUpdate",
+            "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
+        }
+        values = {**self.data_values(EXCLUSIVE), "strategy": rolling}
+        self.assertEqual(render_spec(values).get("strategy"), rolling)
