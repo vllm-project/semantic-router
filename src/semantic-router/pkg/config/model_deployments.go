@@ -14,12 +14,13 @@ import (
 // recipe bindings select the adapter and head separately from execution.
 type ModelDeployment struct {
 	// Pricing describes the cost of calls made by the Router, per million tokens.
-	Pricing  *ModelPricing    `yaml:"pricing,omitempty" json:"pricing,omitempty"`
-	Artifact string           `yaml:"artifact,omitempty" json:"artifact,omitempty"`
-	Revision string           `yaml:"revision,omitempty" json:"revision,omitempty"`
-	Provider string           `yaml:"provider" json:"provider"`
-	Device   string           `yaml:"device,omitempty" json:"device,omitempty"`
-	Input    ModelInputBudget `yaml:"input,omitempty" json:"input,omitempty"`
+	Pricing     *ModelPricing    `yaml:"pricing,omitempty" json:"pricing,omitempty"`
+	Artifact    string           `yaml:"artifact,omitempty" json:"artifact,omitempty"`
+	Revision    string           `yaml:"revision,omitempty" json:"revision,omitempty"`
+	Provider    string           `yaml:"provider" json:"provider"`
+	ModelEngine string           `yaml:"model_engine,omitempty" json:"model_engine,omitempty"`
+	Device      string           `yaml:"device,omitempty" json:"device,omitempty"`
+	Input       ModelInputBudget `yaml:"input,omitempty" json:"input,omitempty"`
 	// MaxNumSeqs bounds the rows (one per question or input) one forward of a
 	// model_runtime deployment holds; 1 runs every row alone. Unset leaves it
 	// to the runtime, which picks it by the device's memory class.

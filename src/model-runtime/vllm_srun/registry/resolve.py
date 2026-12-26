@@ -142,8 +142,9 @@ def snapshot(
     """The local snapshot of ``patterns`` at the 40-hex ``revision``, retrying transient Hub failures."""
     from huggingface_hub import constants, snapshot_download
 
+    offline = offline or constants.HF_HUB_OFFLINE
     cache = None
-    if not (offline or constants.HF_HUB_OFFLINE):
+    if not offline:
         cache = Path(cache_dir or constants.HF_HUB_CACHE).expanduser()
         reclaim_abandoned_downloads(cache, repo_id)
 

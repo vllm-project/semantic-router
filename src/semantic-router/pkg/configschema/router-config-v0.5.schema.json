@@ -4534,6 +4534,9 @@
         "provider": {
           "type": "string"
         },
+        "model_engine": {
+          "type": "string"
+        },
         "device": {
           "type": "string"
         },

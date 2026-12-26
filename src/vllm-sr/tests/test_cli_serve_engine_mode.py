@@ -334,6 +334,8 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
             "16384",
             "--batch-window-ms",
             "0",
+            "--model-engine",
+            "native",
             "--dtype",
             "bfloat16",
             "--no-enable-shared-context",
@@ -345,6 +347,7 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
         "max_num_seqs": 256,
         "max_num_batched_tokens": 16384,
         "batch_window_ms": 0.0,
+        "model_engine": "native",
         "dtype": "bfloat16",
         "enable_shared_context": False,
     }
@@ -355,6 +358,7 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
         "max_num_seqs": 256,
         "max_num_batched_tokens": 16384,
         "batch_window_ms": 0.0,
+        "model_engine": "native",
         "dtype": "bfloat16",
         "enable_shared_context": False,
     }
@@ -522,3 +526,33 @@ def test_resource_without_authored_placement_uses_available_gpus():
         {"device": "cuda:1"},
         {"device": "cuda:3"},
     ]
+
+
+def test_explicit_gguf_engine_and_revision(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        runtime, "_execute_serve", lambda *args, **kwargs: calls.append(kwargs)
+    )
+    artifact = "vllm-sr/d3-nano-GGUF"
+    revision = "56a4b83f62b792430b36cfb3a02d47fe328068de"
+    args = [
+        "serve",
+        artifact,
+        "--revision",
+        revision,
+        "--engine",
+        "--model-engine",
+        "llamacpp",
+    ]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert calls[0]["engine"]
+    document = {"version": "v0.5"}
+    apply_instance_options(
+        document, engine=True, model_options=calls[0]["model_options"]
+    )
+    deployment = document["global"]["model_catalog"]["deployments"]["primary"]
+    assert deployment["artifact"] == artifact
+    assert deployment["revision"] == revision
+    assert deployment["model_engine"] == "llamacpp"
+    assert CliRunner().invoke(main, [*args[:-1], "llamacpp:0"]).exit_code == 2

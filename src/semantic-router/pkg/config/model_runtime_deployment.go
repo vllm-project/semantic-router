@@ -300,10 +300,13 @@ func validateModelRuntimeEndpoint(endpoint string) error {
 
 // HasEngineArgs reports whether the deployment sets any engine argument.
 func (d ModelDeployment) HasEngineArgs() bool {
-	return d.MaxNumSeqs != nil || d.MaxNumBatchedTokens != nil || d.BatchWindowMS != nil || d.Dtype != "" || d.EnableSharedContext != nil || d.MaxModelLen != nil
+	return d.ModelEngine != "" || d.MaxNumSeqs != nil || d.MaxNumBatchedTokens != nil || d.BatchWindowMS != nil || d.Dtype != "" || d.EnableSharedContext != nil || d.MaxModelLen != nil
 }
 
 func (d ModelDeployment) validateEngineArgs() error {
+	if d.ModelEngine != "" && (!modelRuntimeDevice.MatchString(d.ModelEngine) || strings.Contains(d.ModelEngine, ":")) {
+		return fmt.Errorf("model_engine must be an engine plugin name")
+	}
 	if d.MaxNumSeqs != nil && *d.MaxNumSeqs < 1 {
 		return fmt.Errorf("max_num_seqs must be at least 1")
 	}

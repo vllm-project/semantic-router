@@ -54,6 +54,11 @@ def engine_args_error(deployment: dict) -> str | None:
         or not 0 <= window <= MAX_BATCH_WINDOW_MS
     ):
         return "batch_window_ms must be a number between 0 and 1000"
+    engine = deployment.get("model_engine")
+    if engine is not None and (
+        not isinstance(engine, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", engine)
+    ):
+        return "model_engine must be an engine plugin name"
     dtype = deployment.get("dtype")
     if dtype is not None and dtype not in MODEL_RUNTIME_DTYPES:
         return "dtype must be one of auto, float32, bfloat16 or float16"
