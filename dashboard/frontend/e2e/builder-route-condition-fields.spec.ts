@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, routeActiveConfig, test } from './support/compiler'
 
 // Uses the production Go compiler through its HTTP handler; only server data is a fixture.
 const config = `version: v0.5
@@ -50,7 +50,7 @@ const condition =
 
 const openBuilder = async (page: Page) => {
   await mockAuthenticatedAppShell(page)
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await routeActiveConfig(page, config)
   await page.goto('/builder')
   await page.getByRole('button', { name: /^unsafe_prompts_route\b/ }).click()
 }
@@ -61,7 +61,9 @@ const saveAndViewYaml = async (page: Page) => {
   return page.locator('pre').filter({ hasText: 'name: unsafe_prompts_route' })
 }
 
-test('keeps condition qualifiers and a small bound when a Builder route is saved', async ({ page }) => {
+test('keeps condition qualifiers and a small bound when a Builder route is saved', async ({
+  page,
+}) => {
   await openBuilder(page)
   await expect(page.getByTestId('editor-when-expression')).toHaveText(condition)
 

@@ -61,7 +61,7 @@ jobs:
 
 
       - name: Check, test, and build Dashboard with one dependency installation
-        run: make dashboard-check dashboard-test-wasm dashboard-test-e2e-evaluation dashboard-build
+        run: make dashboard-check dashboard-test-wasm dashboard-test-e2e-fixture dashboard-build
 
       - name: Record actual Dashboard framework evidence
         if: inputs.verification != ''
@@ -108,12 +108,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Upload Evaluation browser diagnostics
+      - name: Upload Dashboard browser diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           overwrite: true
-          name: evaluation-browser-diagnostics
+          name: dashboard-browser-diagnostics
           path: |
             dashboard/frontend/playwright-report
             dashboard/frontend/test-results
@@ -128,8 +128,8 @@ jobs:
           echo "To run checks locally:"
           echo "  make dashboard-check"
           echo ""
-          echo "To run Evaluation browser acceptance:"
-          echo "  make dashboard-test-e2e-evaluation"
+          echo "To run fixture browser acceptance:"
+          echo "  make dashboard-test-e2e-fixture"
           echo ""
           echo "To run only the backend Go tests:"
           echo "  make dashboard-test-backend"

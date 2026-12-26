@@ -370,6 +370,11 @@ class DomainRegistryTests(unittest.TestCase):
                     command, commands_for_domains(matching_domains((path,)), "checks")
                 )
 
+    def test_bundled_model_catalog_change_triggers_dashboard_gate(self) -> None:
+        domains = matching_domains(("website/static/model-catalog/catalog.json",))
+        self.assertIn("make dashboard-check", commands_for_domains(domains, "checks"))
+        self.assertIn("dashboard", commands_for_domains(domains, "verifications"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,17 @@ const bundledCatalog: BuiltInModelCatalog = JSON.parse(
 
 const CATALOG_MODEL = 'anthropic/claude-opus-5.5'
 
+const hasProviderReasoningControls = (modelId: string) =>
+  bundledCatalog.providers.some((provider) =>
+    provider.models?.some((binding) => {
+      if (binding.catalog !== modelId) return false
+      if (binding.reasoning_modes?.length || binding.reasoning_efforts?.length) return true
+      return Object.values(binding.reasoning_efforts_by_protocol ?? {}).some(
+        (efforts) => efforts.length > 0,
+      )
+    }),
+  )
+
 const config = {
   version: 'v0.5',
   providers: {
@@ -62,11 +73,13 @@ const config = {
   },
 }
 
-async function mockBackendModels(page: Page) {
+async function mockBackendModels(page: Page, activeConfig: typeof config = config) {
   await mockAuthenticatedAppShell(page)
   const writes: Array<typeof config> = []
-  await page.route('**/api/router/config/all', (route) => route.fulfill({ json: config }))
-  await page.route('**/api/router/config/global', (route) => route.fulfill({ json: config.global }))
+  await page.route('**/api/router/config/all', (route) => route.fulfill({ json: activeConfig }))
+  await page.route('**/api/router/config/global', (route) =>
+    route.fulfill({ json: activeConfig.global }),
+  )
   await page.route('**/api/models/catalog', (route) => route.fulfill({ json: bundledCatalog }))
   await page.route('**/api/router/config/update', async (route) => {
     writes.push(route.request().postDataJSON() as typeof config)
@@ -86,7 +99,39 @@ async function gotoBackends(page: Page, path: string) {
 test('a model sheet shows its shared deployment and published catalog evidence', async ({
   page,
 }) => {
-  await mockBackendModels(page)
+  const noReasoningCatalogModel = bundledCatalog.models.find(
+    (model) =>
+      model.kind === 'physical' &&
+      !model.reasoning_family &&
+      !hasProviderReasoningControls(model.id),
+  )
+  if (!noReasoningCatalogModel) {
+    throw new Error('Expected the bundled catalog to include a model without reasoning controls')
+  }
+  const noReasoningProvider = bundledCatalog.providers.find((provider) =>
+    provider.models?.some((binding) => binding.catalog === noReasoningCatalogModel.id),
+  )
+
+  await mockBackendModels(page, {
+    ...config,
+    providers: {
+      ...config.providers,
+      models: [
+        ...config.providers.models,
+        {
+          name: 'catalog-no-reasoning',
+          catalog: noReasoningCatalogModel.id,
+          backend_refs: [
+            {
+              name: noReasoningProvider?.id ?? 'primary',
+              endpoint: noReasoningProvider?.default_base_url || 'https://api.example.com',
+              provider: noReasoningProvider?.id ?? 'openai',
+            },
+          ],
+        },
+      ],
+    },
+  })
   await gotoBackends(page, '/models/backends?m=native-kai&view=deployments')
 
   const deploymentSheet = page.getByRole('dialog', { name: 'native-kai' })
@@ -107,10 +152,25 @@ test('a model sheet shows its shared deployment and published catalog evidence',
   await expect(sheet.getByRole('article')).toHaveCount(evaluations.length)
   await expect(page.getByText(/leaderboard|intelligence index|rank/i)).toHaveCount(0)
 
+  const catalogModel = bundledCatalog.models.find((model) => model.id === CATALOG_MODEL)
+  expect(catalogModel?.reasoning_family).toBeTruthy()
   await sheet.getByRole('tab', { name: 'Reasoning' }).click()
-  await expect(sheet).toContainText('The catalog lists no reasoning controls for Claude Opus 5.5.')
-  await expect(sheet.getByRole('button', { name: 'Set reasoning' })).toHaveCount(0)
+  await expect(sheet).toContainText('Inherited from the catalog model Claude Opus 5.5')
+  await expect(sheet).toContainText(catalogModel!.reasoning_family!)
+  await expect(sheet).toContainText('reasoning effort')
+  await expect(sheet.getByRole('button', { name: 'Edit reasoning' })).toBeVisible()
   await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
+
+  await page.getByRole('row').filter({ hasText: 'catalog-no-reasoning' }).click()
+  const noReasoningSheet = page.getByRole('dialog', { name: 'catalog-no-reasoning' })
+  await noReasoningSheet.getByRole('tab', { name: 'Reasoning' }).click()
+  await expect(noReasoningSheet).toContainText(
+    `The catalog lists no reasoning controls for ${noReasoningCatalogModel.display_name}.`,
+  )
+  await expect(noReasoningSheet.getByRole('button', { name: 'Set reasoning' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(noReasoningSheet).toBeHidden()
 
   await page.getByRole('row').filter({ hasText: 'local-qwen' }).click()
   const qwen = page.getByRole('dialog', { name: 'local-qwen' })

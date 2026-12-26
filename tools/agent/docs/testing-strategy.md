@@ -265,7 +265,7 @@ traces core assertions, replacement coverage, and remaining weak test oracles.
 | --- | --- | --- |
 | Core | `make test-and-build-local` | Router logic, registered Go tools, selector parity, and local core checks. |
 | Go tools | `make go-tools-test` | CLI, classifier operating-point, fusion evaluation, and model-selection tests. |
-| Dashboard | `make dashboard-check`; `make dashboard-test-wasm`; `make dashboard-test-e2e-evaluation` | Frontend and backend tests, compiled WASM behavior, and browser acceptance. |
+| Dashboard | `make dashboard-check`; `make dashboard-test-wasm`; `make dashboard-test-e2e-fixture` | Frontend and backend tests, compiled WASM behavior, and full fixture browser acceptance. |
 | Model runtime | `make model-runtime-test` | Families, engines, scheduling, the HTTP contract, and golden answers on CPU. |
 | Published models | `make test-models` | Cache and Omni real-model tests serving the pinned Vela 1.0 packages through a managed model runtime, and the pinned Vela 2.0 0.3B and 0.8B served on CPU answering the Router's questions in one decisions call per stage, within tolerance of their recorded answers, without a skip. |
 | Local Stack serving contracts | `make vllm-sr-test-integration` | Live `serve`/`stop`, mounts, environment, pull policy, request behavior, and service isolation. |

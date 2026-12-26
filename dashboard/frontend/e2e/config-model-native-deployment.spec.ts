@@ -27,7 +27,11 @@ test('saves a deployment-bound native alias unchanged', async ({ page }) => {
   })
 
   await page.goto('/config/models')
-  await page.getByRole('button', { name: 'Edit native-kai', exact: true }).click()
+  await page.getByRole('button', { name: 'Actions for native-kai', exact: true }).click()
+  await page
+    .locator('[role="menu"][data-state="open"]')
+    .getByRole('menuitem', { name: 'Edit', exact: true })
+    .click()
   const dialog = page.getByRole('dialog', { name: 'Edit Model: native-kai' })
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
 

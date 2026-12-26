@@ -16,8 +16,10 @@ async function refreshNote(page: Page) {
   const tooltip = page.getByRole('tooltip')
   await expect(async () => {
     await page.getByRole('button', { name: 'Open playground' }).focus()
+    await expect(tooltip).toHaveCount(0, { timeout: 1_000 })
     await page.getByRole('radio', { name: '24h' }).focus()
-    await expect(tooltip).toBeAttached({ timeout: 1_000 })
+    await expect(tooltip).toBeVisible({ timeout: 1_000 })
+    await expect(tooltip).toHaveAttribute('data-state', /open/, { timeout: 1_000 })
   }).toPass()
   return tooltip
 }

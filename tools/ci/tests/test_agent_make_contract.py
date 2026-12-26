@@ -421,6 +421,7 @@ class HarnessMakeContractTests(unittest.TestCase):
             "dashboard-lint-fix",
             "dashboard-type-check",
             "dashboard-test-frontend",
+            "dashboard-test-e2e-fixture",
             "dashboard-test-e2e-evaluation",
         ):
             with self.subTest(target=target):
@@ -440,7 +441,7 @@ class HarnessMakeContractTests(unittest.TestCase):
                 "make",
                 "-n",
                 "dashboard-check",
-                "dashboard-test-e2e-evaluation",
+                "dashboard-test-e2e-fixture",
                 "dashboard-build",
             ],
             cwd=REPO_ROOT,

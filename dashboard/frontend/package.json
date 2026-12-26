@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "type-check": "tsc --noEmit",
     "test:unit": "vitest run src",
+    "test:e2e:fixture": "playwright test",
     "test:e2e:evaluation": "playwright test e2e/evaluation e2e/layout-nav.spec.ts"
   },
   "dependencies": {
