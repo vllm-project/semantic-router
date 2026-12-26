@@ -8,6 +8,7 @@ from . import VERSION
 from .accounting import effective_calls
 from .contracts import canonical, digest, protocol_canonical
 from .grading import BINARY_RESULT, frozen_result_kind
+from .legacy_reasoning_modes import FIELD as REASONING_CONDITIONS
 
 REPLAYABLE = {"mmlu-pro", "gpqa-diamond", "arc-agi-2", "hle", "simpleqa-verified"}
 
@@ -63,6 +64,11 @@ class ReplayValidator:
             reject(
                 "unsupported_result_kind",
                 "Replay supports binary results only; weighted rubric diagnostics require a separate protocol.",
+            )
+        if any(REASONING_CONDITIONS in value for value in (bm, pm)):
+            reject(
+                "reasoning_conditions_not_replayable",
+                "Replay does not support reasoning condition matrices; use their saved condition report.",
             )
         if any(m.get("output_policy", "bounded") == "native" for m in (bm, pm)):
             reject(

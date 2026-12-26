@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .contracts import canonical, planned_cells
 from .experiments import bind_created_run, run_roles
+from .legacy_reasoning_modes import FIELD as REASONING_CONDITIONS
 from .preparation import summary as preparation_summary
 
 MAX_PAGE_SIZE = 500
@@ -25,6 +26,14 @@ class RecoveryClaimError(ValueError):
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def condition_summary(conditions):
+    """Keep the condition bindings and selection identity; count members, don't list them."""
+    summary = {key: value for key, value in conditions.items() if key != "members"}
+    if "members" in conditions:
+        summary["member_count"] = len(conditions["members"])
+    return summary
 
 
 def run_summary(run):
@@ -52,6 +61,8 @@ def run_summary(run):
         )
         if key in source
     }
+    if REASONING_CONDITIONS in source:
+        manifest[REASONING_CONDITIONS] = condition_summary(source[REASONING_CONDITIONS])
     if dataset := source.get("dataset"):
         manifest["dataset"] = {
             key: dataset[key]
@@ -467,6 +478,18 @@ class Store:
             if row is None:
                 raise KeyError("call not found")
             return self._call_record(row)
+
+    def raw_usage(self, run_id):
+        """Map call IDs to provider usage objects without decoding requests or answers."""
+        with self.lock:
+            return {
+                row[0]: json.loads(row[1])
+                for row in self.db.execute(
+                    "SELECT id,json_extract(data,'$.raw_usage') FROM calls "
+                    "WHERE run_id=? AND json_type(data,'$.raw_usage')='object'",
+                    (run_id,),
+                )
+            }
 
     def page(self, run_id, kind, after=0, limit=100, *, active=False):
         if (

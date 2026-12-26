@@ -31,6 +31,8 @@ from .dataset_io import (
 from .experiments import validate_membership, validate_role
 from .fault_contract import validate_fault_schedule_entry
 from .grading import BINARY_RESULT
+from .legacy_reasoning_modes import FIELD as REASONING_CONDITIONS
+from .legacy_reasoning_modes import validate_conditions
 from .native_output import configure as configure_output_policy
 
 MAX_PARAMETER_BYTES = 65536
@@ -676,8 +678,10 @@ def plan(manifest, *, policy=None):
         m["result_kinds"] = result_kinds
     else:
         m.pop("result_kinds", None)
+    cache = {}
+    if REASONING_CONDITIONS in m:
+        validate_conditions(m, cache)
     if m["mode"] == "live":
-        cache = {}
         for case in cases:
             adapter = get_adapter(case["benchmark"])
             if adapter.preflight is not None:
