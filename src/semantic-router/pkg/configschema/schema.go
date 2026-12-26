@@ -331,6 +331,7 @@ func setCoreEnums(root *jsonschema.Schema) {
 	setDefinitionPropertyEnum(root, "RouterLearningAdaptationConfig", "strategy", []string{
 		"",
 		routerconfig.RouterLearningStrategyRoutingSampling,
+		routerconfig.RouterLearningStrategySuccessConstrained,
 	})
 	setDefinitionPropertyEnum(root, "RouterLearningProtectionConfig", "scope", []string{
 		"",
