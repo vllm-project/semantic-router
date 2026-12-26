@@ -428,9 +428,13 @@ function Composer({
         ...(experimentContext ? { experiment: experimentContext } : {}),
       }
     const manifest = makeManifest(name, mode, profile, undefined, targets, limits)
-    manifest.seed = (frozenDataset ? rerun?.sampling.seed : undefined) ?? scope.seed ?? 20260918
+    manifest.seed = (frozenDataset ? rerun?.seed : undefined) ?? scope.seed ?? 20260918
     manifest.sampling.seed = manifest.seed
-    const defaults = { ...manifest.sampling, ...sampling }
+    const initialSampling = rerun?.sampling ?? manifest.sampling
+    const defaults = { ...initialSampling, ...sampling }
+    if (rerun && defaults.max_tokens === rerun.limits.max_output_tokens) {
+      defaults.max_tokens = limits.max_output_tokens
+    }
     if (outputPolicy === 'native') {
       delete defaults.max_tokens
       delete manifest.limits.max_output_tokens
@@ -442,7 +446,7 @@ function Composer({
         targets.length &&
         targets.every((target) => typeof target.request_params?.[key] === 'number')
       ) {
-        Object.assign(defaults, { [key]: manifest.sampling[key] })
+        Object.assign(defaults, { [key]: initialSampling[key] })
       }
     }
     const context = {

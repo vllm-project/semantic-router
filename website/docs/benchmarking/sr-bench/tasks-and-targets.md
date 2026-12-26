@@ -386,7 +386,9 @@ default. Router phase, config-hash and inference-count evidence comes from
 
 Native overrides use preparation's `--max-tokens`, `--temperature` and `--timeout`.
 The manifest's effective generation settings and request timeout must match that
-frozen source. Preflight rejects extra generation fields, stateless targets,
+frozen source. A Dashboard re-run reuses the dataset seed and saved sampling
+settings; the run's output ceiling does not replace a smaller request token cap.
+Preflight rejects extra generation fields, stateless targets,
 concurrent execution and insufficient call budgets. The existing output, idle,
 case and run limits still apply.
 
