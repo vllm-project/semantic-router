@@ -1,3 +1,49 @@
+- id: inclusionai/ling-3.2-flash
+  display_name: InclusionAI Ling 3.2 Flash
+  description: Open-weight InclusionAI native multimodal hybrid-linear MoE reasoning model for agents, software engineering, and long-context document work.
+  kind: physical
+  publisher: InclusionAI
+  presentation:
+    logo: monogram
+    monogram: L
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/inclusionAI/Ling-3.2-flash/tree/e3042e5f03c61d012b1574a0956bb03b16f464fc
+    license: MIT
+  family: ling-3.2
+  reasoning_family: ling
+  parameter_size: 560B (25B active)
+  revision: e3042e5f03c61d012b1574a0956bb03b16f464fc
+  released_at: '2026-12-07'
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - vision
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    output:
+    - text
+  verification:
+    authority: InclusionAI
+    status: claimed
+    verified_at: 2026-12-13
+    source: https://huggingface.co/inclusionAI/Ling-3.2-flash/blob/e3042e5f03c61d012b1574a0956bb03b16f464fc/README.md
+  tags:
+  - open_weights
+  - multimodal
+  - moe
+  - reasoning
+  - agentic
 - id: inclusionai/ling-3.1-flash
   display_name: InclusionAI Ling 3.1 Flash
   description: Open-weight InclusionAI hybrid-linear MoE reasoning model for agents, office work and long-horizon software engineering.
