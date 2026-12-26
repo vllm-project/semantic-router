@@ -380,6 +380,22 @@ domains:
     checks: [make test-provider-mocker]
     verifications: [mock-provider, operator, local.cli, local.memory]
 
+  # Pinned OpenAI clients reach the standalone Router built from source, which
+  # replays the codec's Ollama and OpenRouter captures, so a change to what a
+  # client receives reports each client, backend and operation.
+  client-matrix:
+    owner: e2e
+    paths:
+      - tools/test/clients/**
+      - tools/make/client-matrix.mk
+      - src/semantic-router/pkg/llmprotocol/**
+      - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/gateway/**
+      - src/semantic-router/pkg/upstream/**
+      - src/semantic-router/cmd/native_gateway*.go
+    checks: [make test-client-matrix]
+    verifications: [client-matrix]
+
   tiny-model:
     owner: evaluation-quality
     paths:
@@ -927,7 +943,7 @@ domains:
     paths:
       - tools/ci/python_test_evidence.py
     checks: [make harness-check]
-    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, learning-tools, harness-tools, mock-provider, onnx-artifacts, recipes-site]
+    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, learning-tools, harness-tools, mock-provider, client-matrix, onnx-artifacts, recipes-site]
 
   component-execution:
     owner: maintainers
@@ -954,7 +970,7 @@ domains:
       - tools/ci/verification_catalog.yaml
       - tools/ci/worker_process.py
     checks: [make harness-check]
-    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, onnx-artifacts, mock-provider, learning-tools, harness-tools, e2e-unit, soak-tools, recipes-site]
+    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, onnx-artifacts, mock-provider, client-matrix, learning-tools, harness-tools, e2e-unit, soak-tools, recipes-site]
 
   runtime-evidence:
     owner: maintainers
