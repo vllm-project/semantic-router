@@ -41,6 +41,52 @@
   - frontier
   - agentic
   released_at: '2026-11-16'
+- id: qwen/qwen4-35b-a3b
+  display_name: Qwen4 35B A3B
+  description: Efficient open-weight Qwen4 multimodal MoE model for reasoning, coding, and agentic work.
+  kind: physical
+  publisher: Alibaba / Qwen
+  presentation:
+    logo: package:qwen
+    monogram: Q
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/Qwen/Qwen4-35B-A3B
+    license: Apache-2.0
+  family: qwen4
+  parameter_size: 35B (3B active)
+  lifecycle: active
+  limits:
+    context_window_size: 1000000
+    max_output_tokens: 262144
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    output:
+    - text
+  reasoning_family: qwen4
+  verification:
+    authority: Qwen Team
+    status: claimed
+    verified_at: 2026-12-13
+    source: https://huggingface.co/Qwen/Qwen4-35B-A3B
+  tags:
+  - open_weights
+  - multimodal
+  - moe
+  - agentic
+  released_at: '2026-12-04'
 - id: qwen/qwen3.8-max
   display_name: Qwen3.8 Max
   description: Alibaba Cloud current frontier Qwen model for multimodal reasoning and agents.
