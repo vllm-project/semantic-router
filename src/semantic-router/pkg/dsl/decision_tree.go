@@ -42,6 +42,9 @@ func rawDecisionTreeToRoutes(tree *rawDecisionTreeDecl, treeIndex int) ([]*Route
 	errs := make([]error, 0)
 
 	for i, branch := range branches {
+		for _, item := range branch.body {
+			errs = append(errs, modelOptionErrors(item.Model)...)
+		}
 		route, err := decisionTreeBranchToRoute(tree, branch, i, basePriority-i, priorConditions)
 		if err != nil {
 			errs = append(errs, err)

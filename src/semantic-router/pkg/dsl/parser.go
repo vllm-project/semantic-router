@@ -202,6 +202,72 @@ func splitTopLevelBlocks(input string) []string {
 
 // ---------- Raw → Resolved Conversion ----------
 
+// optionShape says whether a modifier's value has the shape its key is read
+// in: the compiler reads a model's reasoning as true/false, its text options
+// as quoted strings, and its numbers as numbers. A value of any other shape is
+// a typo, and silently dropping it would let Format delete it.
+func optionShape(v *Val, key string) bool {
+	if v == nil {
+		return false
+	}
+	switch key {
+	case "reasoning":
+		return v.Bool != nil
+	case "effort", "mode", "reasoning_description", "lora", "param_size":
+		return v.Str != nil
+	case "weight":
+		return v.Int != nil || v.Float != nil
+	case "rung":
+		return v.Int != nil
+	}
+	return false
+}
+
+var routeOptionKeys = map[string]bool{"description": true, "on_unknown": true}
+
+var modelOptionKeys = map[string]bool{
+	"reasoning": true, "effort": true, "mode": true, "reasoning_description": true,
+	"lora": true, "param_size": true, "weight": true, "rung": true,
+}
+
+// optionErrors reports a modifier whose key is not read or whose value cannot
+// be read, instead of letting rawToRoute and rawToModelRef drop it silently.
+func optionErrors(route *rawRouteDecl) []error {
+	var errs []error
+	for _, opt := range route.Opts {
+		switch {
+		case !routeOptionKeys[opt.Key]:
+			errs = append(errs, fmt.Errorf("%s: unknown route option %q", opt.Pos, opt.Key))
+		case opt.Value == nil || opt.Value.Str == nil:
+			errs = append(errs, fmt.Errorf("%s: route option %q expects a quoted string", opt.Pos, opt.Key))
+		}
+	}
+	for _, item := range route.Body {
+		errs = append(errs, modelOptionErrors(item.Model)...)
+	}
+	return errs
+}
+
+// modelOptionErrors applies the same MODEL option contract to routes and tree branches.
+func modelOptionErrors(models *rawModelList) []error {
+	if models == nil {
+		return nil
+	}
+	var errs []error
+	for _, ref := range models.Models {
+		name := unquote(ref.Model)
+		for _, opt := range ref.Options {
+			switch {
+			case !modelOptionKeys[opt.Key]:
+				errs = append(errs, fmt.Errorf("%s: unknown model option %q for %q", opt.Pos, opt.Key, name))
+			case !optionShape(opt.Value, opt.Key):
+				errs = append(errs, fmt.Errorf("%s: model option %q for %q cannot be read from this value", opt.Pos, opt.Key, name))
+			}
+		}
+	}
+	return errs
+}
+
 func rawToProgram(raw *rawProgram) (*Program, []error) {
 	prog := &Program{}
 	var errs []error
@@ -232,6 +298,7 @@ func rawToProgram(raw *rawProgram) (*Program, []error) {
 			}
 		case entry.Route != nil:
 			hasDirectRoutes = true
+			errs = append(errs, optionErrors(entry.Route)...)
 			prog.Routes = append(prog.Routes, rawToRoute(entry.Route))
 		case entry.DecisionTree != nil:
 			treeCount++
