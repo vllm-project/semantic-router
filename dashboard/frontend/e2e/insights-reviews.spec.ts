@@ -112,9 +112,14 @@ const aggregate = {
   reviews: reviewSummary,
 }
 
-async function setup(page: Page) {
+async function setup(
+  page: Page,
+  reviewRecords: Array<typeof allowed | typeof denied> = [allowed, denied],
+  failFirstOffset?: number,
+) {
   await mockAuthenticatedAppShell(page)
   const queries: URLSearchParams[] = []
+  let failedFirstOffset = false
   await page.route(/\/api\/router\/api\/v1\/observability\/replays\/aggregate/, (route) =>
     route.fulfill({ json: aggregate }),
   )
@@ -122,11 +127,23 @@ async function setup(page: Page) {
     const query = new URL(route.request().url()).searchParams
     queries.push(query)
     const outcome = query.get('review_outcome')
-    const data = [allowed, denied].filter(
+    const matches = reviewRecords.filter(
       (record) => !outcome || record.review.assessment.outcome === outcome,
     )
+    const limit = Number(query.get('limit') ?? 25)
+    const offset = Number(query.get('offset') ?? 0)
+    if (!failedFirstOffset && offset === failFirstOffset) {
+      failedFirstOffset = true
+      return route.fulfill({ status: 500, json: { message: 'temporary list failure' } })
+    }
+    const data = matches.slice(offset, offset + limit)
     return route.fulfill({
-      json: { object: 'router_replay.list', count: data.length, total: data.length, data },
+      json: {
+        object: 'router_replay.list',
+        count: data.length,
+        total: matches.length,
+        data,
+      },
     })
   })
   await page.route(/\/api\/router\/api\/v1\/observability\/replays\/review-deny$/, (route) =>
@@ -146,6 +163,56 @@ async function setup(page: Page) {
   )
   return queries
 }
+
+function reviewCopies(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    ...allowed,
+    id: `review-${index}`,
+    review: {
+      ...allowed.review,
+      action: { ...allowed.review.action, summary: `Review ${index}` },
+    },
+  }))
+}
+
+test('returns to a valid page when live reviews shrink past the current page', async ({ page }) => {
+  const reviews = reviewCopies(26)
+  const queries = await setup(page, reviews)
+  await page.goto('/observe/requests?tab=reviews')
+
+  const table = page.getByRole('region', { name: 'Approval reviews' })
+  await expect(table.locator('tbody tr')).toHaveCount(25)
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(table.locator('tbody tr')).toHaveCount(1)
+  await expect.poll(() => queries.at(-1)?.get('offset')).toBe('25')
+
+  reviews.splice(20)
+  await expect.poll(() => queries.at(-1)?.get('offset'), { timeout: 10_000 }).toBe('0')
+  await expect(table.locator('tbody tr')).toHaveCount(20)
+  await expect(page.getByText('1–20 of 20 reviews')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next page' })).toHaveCount(0)
+})
+
+test('retries a failed review page without first returning to page 1', async ({ page }) => {
+  const queries = await setup(page, reviewCopies(26), 25)
+  await page.goto('/observe/requests?tab=reviews')
+
+  const table = page.getByRole('region', { name: 'Approval reviews' })
+  await expect(table.locator('tbody tr')).toHaveCount(25)
+  const live = page.getByRole('button', { name: 'Live' })
+  await live.click()
+  await expect(live).toHaveAttribute('aria-pressed', 'false')
+
+  const requestStart = queries.length
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(page.getByText('Reviews could not load')).toBeVisible()
+  expect(queries.slice(requestStart).map((query) => query.get('offset'))).toEqual(['25'])
+
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(table.locator('tbody tr')).toHaveCount(1)
+  expect(queries.slice(requestStart).map((query) => query.get('offset'))).toEqual(['25', '25'])
+  await expect(page.getByText('26–26 of 26 reviews')).toBeVisible()
+})
 
 test('the reviews view summarizes reviews, filters them and opens a review', async ({
   page,

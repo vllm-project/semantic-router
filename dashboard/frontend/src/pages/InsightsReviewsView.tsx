@@ -61,6 +61,7 @@ function useReviewData(
     error: list.error ?? summary.error,
     unavailable: list.unavailable ?? summary.unavailable,
     loading: paused || (list.loading && (data === null || list.stale)),
+    stale: list.stale,
     refresh,
   }
 }
@@ -77,7 +78,7 @@ export default function InsightsReviewsView({ initialSession = '' }: { initialSe
   const [held, setHeld] = useState(false)
   // the session box takes the id a harness sent; the reads match the full id
   const sessionScope = useSessionScope(filters.session)
-  const { records, total, aggregate, error, unavailable, loading, refresh } = useReviewData(
+  const { records, total, aggregate, error, unavailable, loading, stale, refresh } = useReviewData(
     { ...filters, session: sessionScope.id },
     page,
     pageSize,
@@ -85,6 +86,7 @@ export default function InsightsReviewsView({ initialSession = '' }: { initialSe
     held,
     sessionScope.resolving,
   )
+  const pages = Math.max(1, Math.ceil(total / pageSize))
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -100,6 +102,10 @@ export default function InsightsReviewsView({ initialSession = '' }: { initialSe
     setFilters((current) => ({ ...current, [key]: value }))
     setPage(1)
   }, [])
+
+  useEffect(() => {
+    if (!loading && !stale && page > pages) setPage(pages)
+  }, [loading, page, pages, stale])
 
   if (unavailable) {
     return (
@@ -143,7 +149,7 @@ export default function InsightsReviewsView({ initialSession = '' }: { initialSe
         />
       </div>
       <Pager
-        page={page}
+        page={Math.min(page, pages)}
         pageSize={pageSize}
         total={total}
         noun="review"
