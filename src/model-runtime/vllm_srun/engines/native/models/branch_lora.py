@@ -61,6 +61,13 @@ class Route(threading.local):
         finally:
             self.rows, self.forks, self.total = saved
 
+    def after(self, base: int) -> contextlib.AbstractContextManager[None]:
+        """The routes in force without the states' first ``base`` rows, for a pass over the block rows alone
+        (``recurrence.py``). An adapter's own rows are block rows; a fork adds only its states' to them.
+        """
+        rows = {name: r - base for name, r in self.rows.items()}
+        return self.on(rows, self.total - base)
+
     def names(self) -> list[str]:
         return [*self.rows, *(name for name in self.forks if name not in self.rows)]
 

@@ -29,8 +29,9 @@ from __future__ import annotations
 import copy
 import itertools
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -39,6 +40,7 @@ import torch
 import torch.nn.functional as F
 
 from ..quantized import project
+from .recurrence import Memory
 from .tree import varlen
 
 if TYPE_CHECKING:
@@ -185,6 +187,55 @@ class Branches:
         ).to(device)
         self._gaps: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self._block_gap_index: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        self._question_index: dict[int, tuple[torch.Tensor, ...]] = {}
+        self.memory: Memory | None = None
+        # What a question pass runs under: the routes of branch adapters without the states' rows.
+        self.question_pass: Callable[[], AbstractContextManager[Any]] = nullcontext
+
+    def remembering(self, memory: Memory) -> Branches:
+        """This layout for a layer that keeps in ``memory`` what its states leave their questions."""
+        view = copy.copy(self)
+        view.memory = memory
+        return view
+
+    def _question_indices(self, window: int) -> tuple[torch.Tensor, ...]:
+        """The blocks' lead rows (indices into ``[zero row, packed rows]``), and the gapped layout of a question
+        pass: its source rows (indices into ``[lead rows, block rows]``) and where the block rows sit in it.
+        """
+        cached = self._question_index.get(window)
+        if cached is None:
+            lead = window - 1
+            leads: list[int] = []
+            source: list[int] = []
+            real: list[int] = []
+            base = lead * len(self.blocks)
+            for index, (owner, start, length) in enumerate(
+                zip(self.owners, self.cu_blocks_host[:-1], self.blocks, strict=True)
+            ):
+                first, end = self.cu_states_host[owner], self.cu_states_host[owner + 1]
+                leads += [t + 1 if t >= first else 0 for t in range(end - lead, end)]
+                source += range(lead * index, lead * (index + 1))
+                real += range(len(source), len(source) + length)
+                source += range(base + start, base + start + length)
+            cached = tuple(
+                torch.tensor(values, dtype=torch.long).to(self.device)
+                for values in (leads, source, real)
+            )
+            self._question_index[window] = cached
+        return cached
+
+    def block_leads(self, x: torch.Tensor, window: int) -> torch.Tensor:
+        """The ``window - 1`` rows of packed ``[1, T, C]`` in front of every block: its state's last ones."""
+        return _lead_rows(x[:, : self.state_tokens], self._question_indices(window)[0])
+
+    def questions_gapped(
+        self, leads: torch.Tensor, x: torch.Tensor, window: int
+    ) -> torch.Tensor:
+        """The block rows ``[1, Tq, C]`` with each block's ``leads`` in front of it."""
+        return torch.cat([leads, x], dim=1)[:, self._question_indices(window)[1]]
+
+    def questions_ungapped(self, x: torch.Tensor, window: int) -> torch.Tensor:
+        return x[:, self._question_indices(window)[2]]
 
     def state_keys(self, owner: int) -> range:
         """The keys of a state: kept ones first, then the rows' (``owner`` as ``owners`` numbers it)."""
@@ -298,6 +349,12 @@ class Branches:
         return cached
 
 
+def _lead_rows(states: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
+    """``states`` ``[1, Ts, C]`` at ``index``, where 0 is a zero row and row t is t + 1."""
+    zero = states.new_zeros((1, 1, *states.shape[2:]))
+    return torch.cat([zero, states], dim=1)[:, index]
+
+
 # FLA's chunk length: a region's chunk index has at most rows / CHUNK + segments entries.
 CHUNK = 64
 
@@ -358,6 +415,8 @@ class BranchShape:
     joined: bool = False
     gaps: bool = True
     merged: bool = False
+    # Whether later passes run the block rows alone (``recurrence.QUESTIONS``), which needs their gap layout.
+    questions: bool = False
 
     @property
     def rows(self) -> int:
@@ -398,6 +457,12 @@ class BranchShape:
             "leads": both * (self.window - 1),
             "gap_source": self.gapped_rows if self.gaps else 0,
             "gap_real": self.rows if self.gaps else 0,
+            "question_source": (
+                self.block_rows + self.block_segments * (self.window - 1)
+                if self.questions
+                else 0
+            ),
+            "question_real": self.block_rows if self.questions else 0,
         }
 
 
@@ -427,6 +492,7 @@ def static_layout(
     gaps: bool = True,
     exact: bool = False,
     merged: bool = False,
+    questions: bool = False,
 ) -> tuple[BranchShape, dict[str, Any]]:
     """The bucketed layout of a branched batch of token ``states`` and ``blocks``: its shape and every
     index's values (host lists; the token ids, positions and keys as int64 arrays). ``exact`` (an eager
@@ -437,9 +503,13 @@ def static_layout(
     nothing; each real state and block computes what ``Branches`` computes.
     ``joined`` needs every state to own exactly one block; ``merged`` (states
     and blocks attend under one mask) puts the states' segments, each over its
-    own keys, ahead of the blocks' in their attention call. ``last`` lists the
-    blocks' last rows in the order of ``blocks``.
+    own keys, ahead of the blocks' in their attention call. ``questions`` adds
+    the block rows' own gap layout, for passes that hold no state rows; such
+    a layout is neither joined nor merged. ``last`` lists the blocks' last
+    rows in the order of ``blocks``.
     """
+    if questions and (joined or merged):
+        raise ValueError("a layout with question passes keeps states and blocks apart")
     n_states, n_blocks = len(states), len(blocks)
     state_lengths, block_lengths = [len(t) for t in states], [len(t) for t in blocks]
     rows_of = (lambda tokens: tokens) if exact else bucket_rows
@@ -530,6 +600,7 @@ def static_layout(
         joined,
         gaps,
         merged and not joined,
+        questions,
     )
     keys.append(np.zeros(shape.keys - key_rows, dtype=np.int64))
     lead = window - 1
@@ -554,6 +625,17 @@ def static_layout(
             source += [t + 1 for t in row_leads]
             real += range(len(source), len(source) + length)
             source += range(state_rows + start + 1, state_rows + start + length + 1)
+    question_source: list[int] = []
+    question_real: list[int] = []
+    if questions:
+        # The block rows after their lead rows: indices into [every segment's lead rows, block rows].
+        base = lead * segments[1]
+        for index, (start, length) in enumerate(
+            zip(cu_second, second_padded, strict=False)
+        ):
+            question_source += range(lead * index, lead * (index + 1))
+            question_real += range(len(question_source), len(question_source) + length)
+            question_source += range(base + start, base + start + length)
     trash_state = n_states  # the trash state's final state starts the blocks region's trash and fillers
     chunks_states = _chunk_index(first_padded, shape.chunks[0], n_states + 1)
     chunks_blocks = _chunk_index(second_padded, shape.chunks[1], n_blocks + 1)
@@ -588,6 +670,8 @@ def static_layout(
         "leads": [t for row in leads for t in row],
         "gap_source": source,
         "gap_real": real,
+        "question_source": question_source,
+        "question_real": question_real,
     }
     return shape, values
 
@@ -664,8 +748,12 @@ class StaticBranches:
         )
         self.gap_source, self.gap_real = views["gap_source"], views["gap_real"]
         self.leads = views["leads"].view(-1, shape.window - 1)
+        self.question_source = views["question_source"]
+        self.question_real = views["question_real"]
         self.host = host
         self.readout: torch.Tensor | None = None
+        self.memory: Memory | None = None
+        self.question_pass: Callable[[], AbstractContextManager[Any]] = nullcontext
         self.cu_states_host = host["cu_states"] if host else None
         self.cu_blocks_host = host["cu_blocks"] if host else None
         self.cu_keys_host = host["cu_keys"] if host else None
@@ -677,6 +765,29 @@ class StaticBranches:
         view = copy.copy(self)
         view.readout = rows
         return view
+
+    def remembering(self, memory: Memory) -> StaticBranches:
+        """``Branches.remembering``."""
+        if not self.shape.questions:
+            raise ValueError("the layout has no question passes")
+        view = copy.copy(self)
+        view.memory = memory
+        return view
+
+    def block_leads(self, x: torch.Tensor, window: int) -> torch.Tensor:
+        """``Branches.block_leads`` for every block segment (zeros for the trash and the fillers)."""
+        if window != self.shape.window:
+            raise ValueError("the layout's leads serve another convolution window")
+        index = self.leads[self.shape.state_segments :].reshape(-1) + 1
+        return _lead_rows(x[:, : self.state_tokens], index)
+
+    def questions_gapped(
+        self, leads: torch.Tensor, x: torch.Tensor, window: int
+    ) -> torch.Tensor:
+        return torch.cat([leads, x], dim=1)[:, self.question_source]
+
+    def questions_ungapped(self, x: torch.Tensor, window: int) -> torch.Tensor:
+        return x[:, self.question_real]
 
     def gapped(self, x: torch.Tensor, window: int) -> torch.Tensor:
         """``Branches.gapped`` over the shape's segments (fillers and trash included)."""
@@ -873,6 +984,8 @@ def branch_attention(
     q, k, v = (x[0].transpose(0, 1).to(dtype).contiguous() for x in (query, key, value))
     b = branches
     split = b.attention_split
+    if b.memory is not None:
+        b.memory.keys, b.memory.values = k[: b.state_tokens], v[: b.state_tokens]
     outputs = []
     if split:
         states = (b.cu_states, b.cu_states_host, b.max_state)
@@ -887,6 +1000,33 @@ def branch_attention(
         causal=not b.block_bidirectional, scale=scaling, groups=groups,
     ))  # fmt: skip
     return (torch.cat(outputs) if len(outputs) > 1 else outputs[0])[None]
+
+
+def question_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    branches: Branches | StaticBranches,
+    memory: Memory,
+    *,
+    groups: int,
+    scaling: float,
+) -> torch.Tensor:
+    """``branch_attention`` of a question pass: the block rows' queries over ``memory``'s state keys and their own."""
+    assert memory.keys is not None and memory.values is not None
+    b = branches
+    dtype = memory.keys.dtype
+    q, k, v = (x[0].transpose(0, 1).to(dtype).contiguous() for x in (query, key, value))
+    return _attend(
+        q,
+        torch.cat([memory.keys, k])[b.block_keys],
+        torch.cat([memory.values, v])[b.block_keys],
+        (b.cu_blocks, b.cu_blocks_host, b.max_block),
+        (b.cu_keys, b.cu_keys_host, b.max_keys),
+        causal=not b.block_bidirectional,
+        scale=scaling,
+        groups=groups,
+    )[None]
 
 
 def branch_rule(
@@ -928,9 +1068,10 @@ def branch_rule(
     if varlen(rule):
         out_states, finals = run(0, split, None, True, b.rule_states)
         assert finals is not None
-        out_blocks, _ = run(
-            split, b.total, finals[b.owner].contiguous(), False, b.rule_blocks
-        )
+        initial = finals[b.owner].contiguous()
+        if b.memory is not None:
+            b.memory.initial = initial
+        out_blocks, _ = run(split, b.total, initial, False, b.rule_blocks)
         return torch.cat([out_states, out_blocks], dim=1)
     outputs: list[torch.Tensor] = []
     snapshots: list[torch.Tensor] = []
@@ -939,6 +1080,8 @@ def branch_rule(
         assert final is not None
         outputs.append(out)
         snapshots.append(final)
+    if b.memory is not None:
+        b.memory.initial = [snapshots[owner] for owner in b.owners]
     for owner, (start, end) in zip(b.owners, _segments(b.cu_blocks_host), strict=True):
         out, _ = run(split + start, split + end, snapshots[owner], False)
         outputs.append(out)
@@ -957,10 +1100,12 @@ def _static_rule(
     split = b.state_tokens
     regions = getattr(rule, "regions", None)
     if b.continues and regions is not None:
-        out: torch.Tensor = regions(
+        ran: tuple[torch.Tensor, torch.Tensor] = regions(
             q, k, v, g, beta, split, b.rule_all, b.rule_states, b.rule_blocks, b.owner
         )
-        return out
+        if b.memory is not None:
+            b.memory.initial = ran[1]
+        return ran[0]
     if getattr(rule, "chunk_indexed", False):
         out_states, finals = rule(
             q[:, :split], k[:, :split], v[:, :split], g[:, :split], beta[:, :split],
@@ -969,9 +1114,12 @@ def _static_rule(
         if not b.continues:
             return out_states
         assert finals is not None
+        initial = finals[b.owner].contiguous()
+        if b.memory is not None:
+            b.memory.initial = initial
         out_blocks, _ = rule(
             q[:, split:], k[:, split:], v[:, split:], g[:, split:], beta[:, split:],
-            finals[b.owner].contiguous(), False, *b.rule_blocks,
+            initial, False, *b.rule_blocks,
         )  # fmt: skip
         return torch.cat([out_states, out_blocks], dim=1)
     assert b.host is not None, "the per-segment path needs the layout's host lists"
@@ -992,11 +1140,51 @@ def _static_rule(
         out, final_state = run(start, end, None, b.continues)
         outputs.append(out)
         snapshots.append(final_state)
+    if b.memory is not None:
+        b.memory.initial = [snapshots[owner] for owner in b.host["owner"]]
     for owner, (start, end) in zip(
         b.host["owner"], _segments(b.host["rule_blocks"]), strict=True
     ):
         out, _ = run(split + start, split + end, snapshots[owner], False)
         outputs.append(out)
+    return torch.cat(outputs, dim=1)
+
+
+def question_rule(
+    rule: Callable[..., tuple[torch.Tensor, torch.Tensor | None]],
+    branches: Branches | StaticBranches,
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    g: torch.Tensor,
+    beta: torch.Tensor,
+    memory: Memory,
+) -> torch.Tensor:
+    """``branch_rule`` of a question pass: every block's rows (``[1, Tq, ...]``) from its state's final state."""
+    b, initial = branches, memory.initial
+    out: torch.Tensor
+    if isinstance(initial, torch.Tensor):
+        if is_static(b):
+            out, _ = rule(q, k, v, g, beta, initial, False, *b.rule_blocks)
+        else:
+            out, _ = rule(
+                q, k, v, g=g, beta=beta, initial_state=initial, output_final_state=False,
+                use_qk_l2norm_in_kernel=True, cu_seqlens=b.rule_blocks[0], cu_seqlens_cpu=b.rule_blocks[1],
+            )  # fmt: skip
+        return out
+    assert initial is not None, "a question pass needs its states' final states"
+    bounds = b.cu_blocks_host
+    if is_static(b):
+        assert b.host is not None, "the per-segment path needs the layout's host lists"
+        bounds = b.host["rule_blocks"]
+    assert bounds is not None
+    outputs = []
+    for state, (start, end) in zip(initial, _segments(bounds), strict=True):
+        if end > start:
+            outputs.append(rule(
+                q[:, start:end], k[:, start:end], v[:, start:end], g=g[:, start:end], beta=beta[:, start:end],
+                initial_state=state, output_final_state=False, use_qk_l2norm_in_kernel=True,
+            )[0])  # fmt: skip
     return torch.cat(outputs, dim=1)
 
 
@@ -1012,12 +1200,12 @@ def branch_gated_delta(
     state's window starts on zero rows, a block's on its state's last rows. Its
     input projection has no bias, so a state's zero lead rows stay zero through it.
     """
-    _, length, _ = hidden_states.shape
     window = m.conv_kernel_size
     mixed, z, b, a = project(
         hidden_states, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
     )
-    z = z.reshape(1, length, -1, m.head_v_dim)
+    if branches.memory is not None:
+        branches.memory.leads = branches.block_leads(mixed, window)
     conv = kernels("causal_conv1d")
     mixed = branches.convolved(
         mixed,
@@ -1029,6 +1217,60 @@ def branch_gated_delta(
             activation=m.activation,
         ),
     )
+    return _delta_output(
+        m,
+        mixed,
+        z,
+        b,
+        a,
+        lambda *inputs: branch_rule(delta_kernel(kernels, branches), branches, *inputs),
+    )
+
+
+def question_gated_delta(
+    m: GatedDeltaNet,
+    hidden_states: torch.Tensor,
+    branches: Branches | StaticBranches,
+    memory: Memory,
+    kernels: KernelSet,
+) -> torch.Tensor:
+    """``branch_gated_delta`` of a question pass (``[1, Tq, hidden]``, the block rows), eager ops: each block's
+    convolution window and recurrence continue from what ``memory`` kept of its state.
+    """
+    window = m.conv_kernel_size
+    mixed, z, b, a = project(
+        hidden_states, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
+    )
+    assert memory.leads is not None
+    gapped = branches.questions_gapped(memory.leads, mixed, window)
+    convolved = kernels("causal_conv1d")(
+        gapped.transpose(1, 2),
+        m.conv1d.weight.squeeze(1),
+        m.conv1d.bias,
+        activation=m.activation,
+    ).transpose(1, 2)
+    return _delta_output(
+        m,
+        branches.questions_ungapped(convolved, window),
+        z,
+        b,
+        a,
+        partial(
+            question_rule, delta_kernel(kernels, branches), branches, memory=memory
+        ),
+    )
+
+
+def _delta_output(
+    m: GatedDeltaNet,
+    mixed: torch.Tensor,
+    z: torch.Tensor,
+    b: torch.Tensor,
+    a: torch.Tensor,
+    rule: Callable[..., torch.Tensor],
+) -> torch.Tensor:
+    """The gated-delta layer from its convolved projections on, eager ops."""
+    length = mixed.shape[1]
     query, key, value = torch.split(mixed, [m.key_dim, m.key_dim, m.value_dim], dim=-1)
     query = query.reshape(1, length, -1, m.head_k_dim)
     key = key.reshape(1, length, -1, m.head_k_dim)
@@ -1038,15 +1280,7 @@ def branch_gated_delta(
     if m.num_v_heads // m.num_k_heads > 1:
         query = query.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
         key = key.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
-    core = branch_rule(
-        delta_kernel(kernels, branches),
-        branches,
-        query.contiguous(),
-        key.contiguous(),
-        value.contiguous(),
-        g,
-        beta,
-    )
+    core = rule(query.contiguous(), key.contiguous(), value.contiguous(), g, beta)
     core = m.norm(core.reshape(-1, m.head_v_dim), z.reshape(-1, m.head_v_dim))
     out: torch.Tensor = m.out_proj(core.reshape(1, length, -1))
     return out

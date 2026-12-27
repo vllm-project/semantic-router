@@ -568,8 +568,9 @@ def _static_regions(l2norm_fwd: Any) -> Any:
     chunk index). The query and key L2 norms run per region, since FLA tunes
     them per row count; so do the recurrence, the second region's from the
     first's final states of each segment's ``owner``, and the output. Every
-    chunk computes what the region's own call computes. None where this FLA's
-    forward has other stages.
+    chunk computes what the region's own call computes. Returns the output and
+    the state each segment of the second region started from. None where this
+    FLA's forward has other stages.
     """
     try:
         from fla.ops.gated_delta_rule import chunk as fla_chunk
@@ -623,7 +624,7 @@ def _static_regions(l2norm_fwd: Any) -> Any:
             ))  # fmt: skip
             if not last:
                 initial = final[owner].contiguous()
-        return torch.cat(outputs, dim=1).to(q.dtype)
+        return torch.cat(outputs, dim=1).to(q.dtype), initial
 
     return regions
 

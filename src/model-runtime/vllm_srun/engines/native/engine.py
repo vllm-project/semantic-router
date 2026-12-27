@@ -804,7 +804,10 @@ class NativeEngineModel(EngineModel):
             default=1,
         )
         layout = backbone.layout
-        one_mask = layout in (PREFIX_BIDIR, CAUSAL)
+        recurrence = getattr(backbone, "recurrence", None)
+        # Passes over the questions alone need the blocks' rows apart from their states'.
+        questions = recurrence is not None and recurrence.questions_only
+        one_mask = layout in (PREFIX_BIDIR, CAUSAL) and not questions
         joined = len(blocks) == len(states) and one_mask
         rows = sum(map(len, states)) + sum(map(len, blocks))
         # Past the graphs' token limit a forward keeps the device busy longer than its launches take:
@@ -821,6 +824,7 @@ class NativeEngineModel(EngineModel):
             gaps=not self._segmented_prep(),
             exact=graphs is None,
             merged=one_mask,
+            questions=questions,
         )
         # A forward that may yield between layers runs eagerly, since a replay cannot stop
         # (``scheduler.yielding``), on the bucket's layout, so it answers as the replay would;
@@ -975,6 +979,7 @@ class NativeEngineModel(EngineModel):
                 backbone.layout,
                 self.device,
             )
+            layout.question_pass = partial(self.route.after, layout.state_tokens)
             rows, forks = self._routes(batch, layout, used, order)
             with self.route.on(rows, layout.total, forks):
                 hidden = backbone.forward_branches(embeds, positions, layout)
