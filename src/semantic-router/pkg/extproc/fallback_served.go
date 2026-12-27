@@ -26,7 +26,7 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 	if ctx.routingMemory != nil {
 		ctx.routingMemory.failedOver = true
 	}
-	if ctx.responseThread != nil && ctx.hostedToolExecution == nil && candidate.ref != nil {
+	if ctx.responseThread != nil && candidate.ref != nil {
 		ctx.responseThread.served(candidate.ref.Model, time.Now())
 	}
 	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil &&
