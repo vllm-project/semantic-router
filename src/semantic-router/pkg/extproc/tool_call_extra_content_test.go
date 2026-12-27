@@ -473,3 +473,32 @@ func TestToolCallsWithoutExtraContentKeepTheirBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestToolCallExtraContentFollowsPreviousResponseWithoutSessionHeader(t *testing.T) {
+	router := extraContentRouter()
+	router.ResponseAPIFilter = NewResponseAPIFilter(NewMockResponseStore())
+	turn := func(id string) *RequestContext {
+		return &RequestContext{SourceFormat: llmprotocol.OpenAIResponsesV1, RequestID: id, TraceContext: t.Context()}
+	}
+	first := turn("turn-1")
+	dispatchTestTurn(t, router, "gemini", first, `{"model":"gemini","input":"Weather?"}`)
+	reply := router.handleNonStreamingResponseBody(geminiToolReply(geminiSignedCallID, false), first, 0, false)
+	require.Nil(t, reply.GetImmediateResponse())
+	body := fmt.Sprintf(`{"model":"gemini","previous_response_id":%q,"input":[
+		{"type":"function_call_output","call_id":%q,"output":"sunny"},
+		{"type":"function_call_output","call_id":%q,"output":"rain"}]}`,
+		first.ResponseObjectState.GeneratedResponseID, geminiSignedCallID, geminiUnsignedCallID)
+	requireGeminiAccepts(t, string(dispatchTestTurn(t, router, "gemini", turn("turn-2"), body)))
+}
+
+func TestUnsignedToolCallsSkipSharedExtraContentLookup(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	router := extraContentRouter()
+	ctx := extraContentContext(t, llmprotocol.OpenAIChatV1, "gpt")
+	body := chatFollowUp(withoutExtraContent(t, geminiToolCalls(geminiSignedCallID)))
+	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequestForMutation(ctx.SourceFormat, body)
+	require.NoError(t, err)
+	before := server.CommandCount()
+	router.projectToolCallExtraContent(ctx, request, "gpt", llmprotocol.OpenAIChatV1)
+	require.Equal(t, before, server.CommandCount())
+}

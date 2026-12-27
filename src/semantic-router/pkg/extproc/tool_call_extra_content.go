@@ -92,7 +92,12 @@ func (r *OpenAIRouter) projectToolCallExtraContent(
 		var remembered sessionMemoEntry
 		if chat && scope != "" && call.ID != "" && (!gemini || len(call.ExtraContent) == 0) {
 			key := sessionMemoKey{scope: scope, id: issuedShortToolCallID(call.ID)}
-			remembered, _ = routerToolCallExtraContent.getHeld(key, index >= newest, ttl, now)
+			if !gemini && len(call.ExtraContent) == 0 {
+				// A gateway may have signed the call locally even if the client dropped the object.
+				remembered, _ = routerToolCallExtraContent.getLocal(key, ttl, now)
+			} else {
+				remembered, _ = routerToolCallExtraContent.getHeld(key, index >= newest, ttl, now)
+			}
 		}
 		switch {
 		case !gemini && (remembered.model == "" || remembered.model != model):

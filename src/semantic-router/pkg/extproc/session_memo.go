@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -328,7 +329,12 @@ func sessionMemoScope(ctx *RequestContext) string {
 	if ctx == nil || ctx.SessionID == "" || ctx.SessionProvenance == SessionProvenanceRequestID {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(extractUserID(ctx) + "\x00" + ctx.SessionID))
+	session := ctx.SessionID
+	// A headerless first response is the root of any later previous_response_id chain.
+	if root, ok := strings.CutPrefix(session, sessionTrackingStandalonePrefix); ok && ctx.SessionProvenance == SessionProvenanceResponseAPI {
+		session = sessionTrackingLineagePrefix + root
+	}
+	sum := sha256.Sum256([]byte(extractUserID(ctx) + "\x00" + session))
 	return hex.EncodeToString(sum[:16])
 }
 

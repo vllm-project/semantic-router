@@ -81,6 +81,10 @@ func TestChatStreamSendsExtraContentOnce(t *testing.T) {
 			`{"index":0,"id":"call_a","type":"function",` + extra + `,"function":{"name":"f","arguments":"{\"x\":"}}`,
 			`{"index":0,"function":{"arguments":"1}"}}`,
 		},
+		"later empty object": {
+			`{"index":0,"id":"call_a","type":"function",` + extra + `,"function":{"name":"f","arguments":"{}"}}`,
+			`{"index":0,"extra_content":{}}`,
+		},
 		"last fragment alone": {
 			`{"index":0,"id":"call_a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`,
 			`{"index":0,` + extra + `}`,
@@ -113,6 +117,9 @@ func TestChatStreamSendsExtraContentOnce(t *testing.T) {
 			for _, event := range events {
 				if event.Type == llmprotocol.EventOutputItemCompleted {
 					completed = event.ToolCall.ID
+					if got := gjson.GetBytes(event.ToolCall.ExtraContent, "google.thought_signature").String(); got != "S1" {
+						t.Fatalf("%s: completed with extra_content %s", name, event.ToolCall.ExtraContent)
+					}
 				}
 			}
 		}
