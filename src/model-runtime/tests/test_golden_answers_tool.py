@@ -4,12 +4,14 @@ import argparse
 import copy
 import importlib.util
 import json
+import logging
 import sys
 from pathlib import Path
 
 import pytest
 from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.config import ModelConfig, ServeConfig
+from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.errors import VerificationError
 from vllm_srun.families.decision3.family import Decision3Family
 from vllm_srun.plugins.decisions import compare_answers
@@ -312,6 +314,96 @@ def test_d3_is_checked_against_the_references_recorded_at_its_dtype(
             assert held.startswith("bf16/")
         else:
             assert held == "fp32"
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize(
+    "native,dtype,reference,attempts",
+    [
+        (False, "auto", "missing", [("float32", "no-native-bf16")]),
+        (True, "auto", "missing", [("float32", "no-bf16-reference")]),
+        (True, "auto", "matched", [("bfloat16", "bf16-reference")]),
+        (True, "float32", "matched", [("float32", "explicit")]),
+        (
+            True,
+            "auto",
+            "mismatch",
+            [("bfloat16", "bf16-reference"), ("float32", "golden-fallback")],
+        ),
+    ],
+)
+def test_d3_cpu_diagnostics_precede_each_weight_read(
+    d3_package, monkeypatch, caplog, native, dtype, reference, attempts
+):
+    key = "cpu:fixture"
+    monkeypatch.setattr(CPUAccelerator, "golden_reference", lambda self, device: key)
+    monkeypatch.setattr("vllm_srun.accel.cpu.native_bf16", lambda: native)
+    if reference != "missing":
+        recorded = recorder.answers(recording_args("bfloat16"), str(d3_package), None)
+        answers = recorded["golden_answers"][f"{key}@bfloat16"]
+        expected = {
+            f"{key}@bfloat16": shifted(answers) if reference == "mismatch" else answers
+        }
+        golden = Decision3Family.golden
+        monkeypatch.setattr(
+            Decision3Family,
+            "golden",
+            lambda self, package: [
+                {**request, "expected": expected} for request in golden(self, package)
+            ],
+        )
+
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger="vllm_srun")
+    read = NativeEngine.read
+    loads = []
+
+    def observe_read(self, *args):
+        loads.append([line for line in caplog.messages if "CPU load primary " in line])
+        return read(self, *args)
+
+    monkeypatch.setattr(NativeEngine, "read", observe_read)
+    config = ModelConfig(
+        name="primary", model=str(d3_package), device="cpu", dtype=dtype
+    )
+    runtime = Runtime(ServeConfig(models=(config,)))
+    try:
+        runtime.load()
+        assert runtime.lookup(None).precision == attempts[-1][0]
+        assert len(loads) == len(attempts)
+        for index, (precision, reason) in enumerate(attempts):
+            assert len(loads[index]) == index + 1
+            line = loads[index][-1]
+            assert f"requested={dtype} resolved={precision}" in line
+            assert f"native_bf16={native} cpu_key={key}" in line
+            assert f"reason={reason}" in line
+            assert "estimated_gib=" in line and "free_gib=" in line
+        assert caplog.text.count("CPU weights primary elapsed_s=") == len(attempts)
+        assert caplog.text.count("CPU golden primary ") == len(attempts)
+        if reference == "mismatch":
+            assert f"status=failed reference={key}@bfloat16" in caplog.text
+    finally:
+        runtime.stop()
+
+
+def test_diagnostic_key_failure_does_not_block_cpu_startup(
+    d3_package, monkeypatch, caplog
+):
+    def unavailable(self, device):
+        raise OSError("CPU information unavailable")
+
+    # Only the diagnostic lookup fails. Keep the normal readiness lookup available.
+    monkeypatch.setattr("vllm_srun.accel.cpu.native_bf16", lambda: False)
+    monkeypatch.setattr(CPUAccelerator, "golden_reference", unavailable)
+    monkeypatch.setattr(CPUAccelerator, "golden_references", lambda self, device: ())
+    caplog.set_level(logging.INFO, logger="vllm_srun")
+    config = ModelConfig(model=str(d3_package), device="cpu")
+    runtime = Runtime(ServeConfig(models=(config,)))
+    try:
+        runtime.load()
+        assert runtime.lookup(None).health.state == "ready"
+        assert "cpu_key=unavailable" in caplog.text
     finally:
         runtime.stop()
 

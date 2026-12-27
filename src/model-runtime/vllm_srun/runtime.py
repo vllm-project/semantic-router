@@ -444,6 +444,43 @@ class ServedModel:
             log.warning("%s: %s", self.label, self.bf16_refused)
             self._load(cpu_bf16=False)
 
+    def _log_cpu_load(self, placement: Placement) -> None:
+        """Explain the resolved Decision 3 precision before a slow weight read."""
+        if not log.isEnabledFor(logging.INFO):
+            return
+        device = placement.device
+        try:
+            key = placement.accelerator.golden_reference(device)
+            cpu_key = dtypes.with_kernels(key, self.golden_kernels) if key else "none"
+        except Exception:
+            # This extra lookup is diagnostic only. The golden check still runs as usual.
+            cpu_key = "unavailable"
+        if self.bf16_refused:
+            reason = "golden-fallback"
+        elif self.args.dtype != "auto":
+            reason = "explicit"
+        elif self.golden_dtype:
+            reason = "bf16-reference"
+        elif self.precision == "bfloat16":
+            reason = "published"
+        elif not device.bf16:
+            reason = "no-native-bf16"
+        else:
+            reason = "no-bf16-reference"
+        free = device.free_memory
+        log.info(
+            "CPU load %s requested=%s resolved=%s native_bf16=%s cpu_key=%s "
+            "reason=%s estimated_gib=%.1f free_gib=%s",
+            self.label,
+            self.args.dtype,
+            self.precision,
+            device.bf16,
+            cpu_key,
+            reason,
+            placement.estimated_bytes / (1 << 30),
+            f"{free / (1 << 30):.1f}" if free is not None else "unknown",
+        )
+
     def _load(self, cpu_bf16: bool) -> None:
         process = self.runtime.config
         config = self.config
@@ -600,6 +637,10 @@ class ServedModel:
                 work = partial(pinned.run, work)
             return placement.accelerator.execute(placement.device, work)
 
+        cpu_d3 = device.accelerator == "cpu" and family.name == "decision3"
+        if cpu_d3:
+            self._log_cpu_load(placement)
+            load_started = time.monotonic()
         engine_model = execute(
             engine.read(spec, placement.accelerator, placement.device, engine_options)
         )
@@ -615,6 +656,12 @@ class ServedModel:
             model,
         )
         try:
+            if cpu_d3:
+                log.info(
+                    "CPU weights %s elapsed_s=%.2f, starting warmup",
+                    self.label,
+                    time.monotonic() - load_started,
+                )
             self._start(process, execute)
 
             with self.runtime._lifecycle_lock:
@@ -723,6 +770,7 @@ class ServedModel:
             self.scheduler.start()
         self.health.set("warming", "running the golden check")
         assert self.family is not None and self.package is not None
+        golden_started = time.monotonic()
         self.health.golden = golden_check(
             self.golden_surface,
             model.golden_compare,
@@ -734,6 +782,14 @@ class ServedModel:
             ),
             self.golden_dtype or self.dtype,
         )
+        if placement.device.accelerator == "cpu" and self.family.name == "decision3":
+            log.info(
+                "CPU golden %s status=%s reference=%s elapsed_s=%.2f",
+                self.label,
+                self.health.golden.status,
+                self.health.golden.reference or "none",
+                time.monotonic() - golden_started,
+            )
         if self.dtype != "auto" and self.health.golden.status == "unverified":
             self.health.golden = replace(
                 self.health.golden,
