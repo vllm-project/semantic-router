@@ -2600,6 +2600,83 @@ func TestHeaderOnly503EOFRecordsUpstream5xxMetric(t *testing.T) {
 	}
 }
 
+func TestHeaderOnly503CanceledRecordsUpstream5xxMetric(t *testing.T) {
+	tests := []struct {
+		name        string
+		receiveErr  error
+		wantTimeout float64
+		want5xx     float64
+	}{
+		{
+			name:        "grpc_canceled_flushes_deferred_503",
+			receiveErr:  status.Error(codes.Canceled, "client canceled"),
+			wantTimeout: 0,
+			want5xx:     1,
+		},
+		{
+			name:        "context_canceled_flushes_deferred_503",
+			receiveErr:  context.Canceled,
+			wantTimeout: 0,
+			want5xx:     1,
+		},
+		{
+			name:        "deadline_exceeded_records_timeout_without_double_counting_503",
+			receiveErr:  status.Error(codes.DeadlineExceeded, "deadline exceeded"),
+			wantTimeout: 1,
+			want5xx:     0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			model := "deferred-503-" + tc.name
+			r := &OpenAIRouter{}
+			ctx := &RequestContext{
+				RequestModel:        model,
+				RequestID:           "req-" + tc.name,
+				StartTime:           time.Now().Add(-500 * time.Millisecond),
+				ProcessingStartTime: time.Now().Add(-500 * time.Millisecond),
+			}
+
+			beforeTimeout := getCounterValue("llm_request_errors_total", map[string]string{"reason": "timeout", "model": model})
+			before5xx := getCounterValue("llm_request_errors_total", map[string]string{"reason": "upstream_5xx", "model": model})
+
+			resp, err := r.handleResponseHeaders(&ext_proc.ProcessingRequest_ResponseHeaders{
+				ResponseHeaders: &ext_proc.HttpHeaders{
+					Headers: &core.HeaderMap{
+						Headers: []*core.HeaderValue{
+							{Key: ":status", RawValue: []byte("503")},
+						},
+					},
+					EndOfStream: false,
+				},
+			}, ctx)
+			if err != nil {
+				t.Fatalf("handleResponseHeaders returned unexpected error: %v", err)
+			}
+			if resp == nil {
+				t.Fatal("expected non-nil response from handleResponseHeaders")
+			}
+			if ctx.UpstreamStatusCode != 503 || ctx.UpstreamErrorMetricRecorded {
+				t.Fatalf("expected deferred 503 state, got status=%d recorded=%v", ctx.UpstreamStatusCode, ctx.UpstreamErrorMetricRecorded)
+			}
+
+			if err := r.handleProcessReceiveError(ctx, tc.receiveErr); err != nil {
+				t.Fatalf("expected nil return on %v, got %v", tc.receiveErr, err)
+			}
+
+			afterTimeout := getCounterValue("llm_request_errors_total", map[string]string{"reason": "timeout", "model": model})
+			after5xx := getCounterValue("llm_request_errors_total", map[string]string{"reason": "upstream_5xx", "model": model})
+			if got := afterTimeout - beforeTimeout; got != tc.wantTimeout {
+				t.Fatalf("timeout delta = %v, want %v", got, tc.wantTimeout)
+			}
+			if got := after5xx - before5xx; got != tc.want5xx {
+				t.Fatalf("upstream_5xx delta = %v, want %v", got, tc.want5xx)
+			}
+		})
+	}
+}
+
 func TestConnectTimeout503RecordsTimeoutMetric(t *testing.T) {
 	r := &OpenAIRouter{}
 	ctx := &RequestContext{

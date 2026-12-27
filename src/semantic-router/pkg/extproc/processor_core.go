@@ -209,14 +209,6 @@ func (r *OpenAIRouter) handleProcessReceiveError(ctx *RequestContext, err error)
 		return nil
 	}
 
-	if handled := handleProcessStatusError(ctx, err); handled {
-		return nil
-	}
-
-	if handled := handleProcessContextError(ctx, err); handled {
-		return nil
-	}
-
 	// If upstream returned an error status (e.g. 503) whose metric was deferred waiting
 	// for the response body, but the stream terminated before the body arrived, record it now.
 	if ctx != nil && !ctx.UpstreamErrorMetricRecorded && ctx.UpstreamStatusCode >= 400 {
@@ -226,6 +218,14 @@ func (r *OpenAIRouter) handleProcessReceiveError(ctx *RequestContext, err error)
 			metrics.RecordRequestError(ctx.RequestModel, "upstream_4xx")
 		}
 		ctx.UpstreamErrorMetricRecorded = true
+	}
+
+	if handled := handleProcessStatusError(ctx, err); handled {
+		return nil
+	}
+
+	if handled := handleProcessContextError(ctx, err); handled {
+		return nil
 	}
 
 	if errors.Is(err, io.EOF) {
