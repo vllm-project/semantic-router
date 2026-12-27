@@ -76,7 +76,7 @@ func mergeModelFacts(base, replacement map[string]interface{}) {
 func BaseDecisionFields() []string {
 	return []string{
 		"adaptations", "reliability", "fallback", "output_contract", "output_contract_spec", "annotations",
-		"hosted_tool_executors", "on_refusal", "session_policy",
+		"handoff", "hosted_tool_executors", "on_refusal", "session_policy",
 	}
 }
 

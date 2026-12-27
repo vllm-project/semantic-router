@@ -54,6 +54,7 @@ deployments:
 decision_model_families:
   - {id: decision-3, title: Decision 3.x, provider: vllm-sr}
   - {id: vela-3, title: Vela 3.x, provider: vllm-sr}
+  - {id: mobius, title: MOBIUS, provider: vllm-sr}
 
 # Where a decision model runs: `vllm-sr serve --platform` and the device the Router's config names.
 platforms:

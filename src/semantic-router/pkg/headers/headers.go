@@ -195,6 +195,8 @@ const (
 	LadderMoveEnd        = "end"         // a move that could go no further kept the held step
 	LadderMoveHold       = "hold"        // a tool turn or a harness's turn held on its instruction's step
 	LadderMoveFresh      = "fresh"       // a fresh choice of the decision that matched
+	LadderMoveHandoff    = "handoff"     // a tool turn that gave its loop to the decision's handoff model
+	LadderMoveReturn     = "return"      // a tool turn that gave a handed loop back to the instruction's step
 
 	// VSRFinishReason names a provider's refusal to answer. Value is one of
 	// the FinishReason* constants; absent from every other answer.
