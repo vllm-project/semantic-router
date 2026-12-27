@@ -1,5 +1,6 @@
 import json
 import logging
+import subprocess
 import sys
 from pathlib import Path
 
@@ -460,8 +461,6 @@ def test_container_image_exists_reports_missing_on_nonzero_exit(monkeypatch):
 
 @pytest.mark.parametrize("runtime", ["docker", "podman"])
 def test_detection_probe_times_out_with_actionable_failure(monkeypatch, runtime):
-    import subprocess
-
     observed = []
 
     def wedged(command, **kwargs):

@@ -14,6 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 core = importlib.import_module("cli.core")
 container_images = importlib.import_module("cli.container_images")
+container_services = importlib.import_module("cli.container_services")
 runtime_stack = importlib.import_module("cli.runtime_stack")
 runtime_service_status = importlib.import_module("cli.runtime_service_status")
 storage_backends = importlib.import_module("cli.storage_backends")
@@ -793,8 +794,6 @@ def test_stop_aborts_on_unknown_storage_status(monkeypatch, capsys):
 
 
 def test_dashboard_status_probe_has_bounded_exec(monkeypatch):
-    from cli import container_services
-
     observed = []
 
     def wedged(command, **kwargs):
