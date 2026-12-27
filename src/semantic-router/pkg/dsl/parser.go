@@ -102,12 +102,22 @@ func Parse(input string) (*Program, []error) {
 	prog := &Program{}
 	var allErrors []error
 	parsedAny := false
+	// Each block is parsed on its own, so pad it with the blank lines that
+	// precede it: a position participle reports is then the file's line.
+	cursor := 0
 	for _, block := range blocks {
-		block = strings.TrimSpace(block)
-		if block == "" {
+		trimmed := strings.TrimSpace(block)
+		if trimmed == "" {
+			cursor += len(block)
 			continue
 		}
-		r, e := rawParser.ParseString("", block)
+		start := strings.Index(input[cursor:], trimmed)
+		if start < 0 {
+			start = 0
+		}
+		padding := strings.Count(input[:cursor+start], "\n")
+		cursor += start + len(trimmed)
+		r, e := rawParser.ParseString("", strings.Repeat("\n", padding)+trimmed)
 		if e != nil {
 			allErrors = append(allErrors, e)
 			continue

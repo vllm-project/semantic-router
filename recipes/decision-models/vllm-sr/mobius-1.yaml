@@ -14,7 +14,7 @@ meta:
     answers every question from that reading with calibrated probabilities, and its extension packages verify answers,
     extract values, name relations, find spans and locate things in images and videos on the System One API.
   date_added: '2026-12-23'
-  date_updated: '2026-12-23'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
@@ -37,7 +37,7 @@ serving:
     - --max-num-batched-tokens
     - '16384'
     - --max-num-seqs
-    - '64'
+    - '1024'
     device: rocm:0
     replicas: true
     validated_on:
@@ -58,3 +58,9 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/rocm-mobius-1-many-questions.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x
+  - mi325x

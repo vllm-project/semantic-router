@@ -65,7 +65,6 @@ type SemanticRouterReconciler struct {
 // move the current state of the cluster closer to the desired state.
 func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
-	r.isRunningOnOpenShift(ctx)
 
 	semanticrouter, err := r.fetchSemanticRouter(ctx, req)
 	if err != nil || semanticrouter == nil {
@@ -74,6 +73,10 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	done, err := r.handleFinalizerFlow(ctx, semanticrouter)
 	if err != nil || done {
+		return ctrl.Result{}, err
+	}
+
+	if _, err = r.isRunningOnOpenShift(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 

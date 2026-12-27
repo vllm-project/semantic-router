@@ -415,6 +415,10 @@ type askedRule struct {
 	path        string
 	unread      string
 	minCoverage float64
+	// fallbacks is whether an application rule goes down its deployment's
+	// fallbacks (config.ApplicationRule.FailsOver); a systemone rule always
+	// does.
+	fallbacks bool
 }
 
 func systemOneAsked(rule config.SystemOneRule) askedRule {
@@ -422,7 +426,16 @@ func systemOneAsked(rule config.SystemOneRule) askedRule {
 }
 
 func applicationAsked(rule config.ApplicationRule) askedRule {
-	return askedRule{signalType: rule.Type, rule: rule.Rule, preset: rule.Preset, failClosed: rule.FailClosed, minCoverage: rule.MinCoverage}
+	return askedRule{
+		signalType: rule.Type, rule: rule.Rule, preset: rule.Preset, failClosed: rule.FailClosed, minCoverage: rule.MinCoverage,
+		fallbacks: rule.FailsOver,
+	}
+}
+
+// failsOver reports whether the rule's question is asked of its deployment's
+// fallbacks when the deployment gives no answer.
+func (a askedRule) failsOver() bool {
+	return a.signalType == config.SignalTypeSystemOne || a.fallbacks
 }
 
 // questionID is the ID of the question whose answer the rule reads.
@@ -437,13 +450,17 @@ func (a askedRule) questionID() string {
 // requestAlone is whether that state is the request text and nothing else.
 type systemOneCall struct {
 	deployment string
-	// fallbackChain includes the primary and is set for configured System One
-	// signals only. For these calls, request keeps the rule's input before any
-	// deployment's routing view is applied.
+	// fallbackChain includes the primary and is set for rules that fail over
+	// only (askedRule.failsOver). For these calls, request keeps the rule's
+	// input before any deployment's routing view is applied.
 	fallbackChain []string
-	request       modelservice.Request
-	rules         []askedRule
-	requestAlone  bool
+	// sections are what a fallback call's text state renders, when its rules
+	// read one (input.render: text): each deployment bounds them to its own
+	// view, so a long earlier turn never pushes the current one out.
+	sections     []textSection
+	request      modelservice.Request
+	rules        []askedRule
+	requestAlone bool
 	// scan is the guard scan a window call reads a window of, and window
 	// that window's index.
 	scan   *guardScan
@@ -481,7 +498,7 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 		asked.unread = reading.unread(asked.rule)
 		deployment := c.Config.SystemOneRuleDeployment(asked.rule)
 		var chain []string
-		if asked.signalType == config.SignalTypeSystemOne && len(c.Config.ModelDeployments[deployment].Fallbacks) != 0 {
+		if asked.failsOver() && len(c.Config.ModelDeployments[deployment].Fallbacks) != 0 {
 			chain = c.Config.DecisionDeploymentChain(deployment)
 		}
 		state := reading.state(asked.rule)
@@ -491,12 +508,15 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 				asked.unread = unreadImage
 			}
 		}
+		var sections []textSection
 		switch {
 		case guardScanned(asked):
 			if scan := c.guardScanOf(&scans, deployment, state, reading); scan != nil {
 				scan.rules = append(scan.rules, asked)
 				continue
 			}
+		case len(chain) > 0 && !asked.rule.FullCoverage() && asked.rule.Input.RendersText():
+			sections = reading.textSections(asked.rule.Input)
 		case len(chain) == 0 && !asked.rule.FullCoverage():
 			if asked.rule.Input.RendersText() {
 				sections := reading.textSections(asked.rule.Input)
@@ -515,6 +535,9 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 		if index < 0 {
 			calls = append(calls, &systemOneCall{deployment: deployment, fallbackChain: chain, request: state, requestAlone: state.Parts == nil && state.State == reading.request})
 			index = len(calls) - 1
+		}
+		if calls[index].sections == nil {
+			calls[index].sections = sections
 		}
 		calls[index].rules = append(calls[index].rules, asked)
 	}
