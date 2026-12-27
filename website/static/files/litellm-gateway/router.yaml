@@ -1,0 +1,92 @@
+version: v0.5
+listeners:
+  - name: public
+    address: 0.0.0.0
+    port: 8899
+    timeout: 600s
+providers:
+  defaults:
+    model: fast-lane
+  models:
+    - name: fast-lane
+      provider_model_id: sr-fast
+      api_format: openai
+      backend_refs:
+        - name: litellm
+          provider: openai-compatible
+          endpoint: http://host.docker.internal:4000/v1
+          auth:
+            api_key_env: LITELLM_MASTER_KEY
+    - name: reasoning-lane
+      provider_model_id: sr-reasoning
+      api_format: openai
+      backend_refs:
+        - name: litellm
+          provider: openai-compatible
+          endpoint: http://host.docker.internal:4000/v1
+          auth:
+            api_key_env: LITELLM_MASTER_KEY
+recipes:
+  - name: default
+    strategy: priority
+    signals:
+      keywords:
+        - name: needs_reasoning
+          description: Requests that ask for a proof, derivation, or step-by-step answer.
+          operator: OR
+          keywords: ["prove", "derive", "theorem", "step by step"]
+          case_sensitive: false
+    decisions:
+      - name: reasoning-route
+        description: Route proof and derivation requests to the reasoning lane.
+        priority: 200
+        rules:
+          operator: AND
+          conditions:
+            - type: keyword
+              name: needs_reasoning
+        modelRefs:
+          - model: reasoning-lane
+        plugins:
+          - type: response_cache
+            configuration:
+              enabled: true
+              mode: exact
+              scope: global
+              ttl_seconds: 3600
+              request_controls:
+                enabled: true
+                header: x-vsr-cache-control
+                allowed: [bypass, no-cache, no-store, max-age, ttl]
+                max_ttl_seconds: 3600
+              personalized:
+                mode: disabled
+      - name: fast-route
+        description: Default route for all other requests.
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: fast-lane
+        plugins:
+          - type: response_cache
+            configuration:
+              enabled: true
+              mode: exact
+              scope: global
+              ttl_seconds: 3600
+              request_controls:
+                enabled: true
+                header: x-vsr-cache-control
+                allowed: [bypass, no-cache, no-store, max-age, ttl]
+                max_ttl_seconds: 3600
+              personalized:
+                mode: disabled
+global:
+  stores:
+    response_cache:
+      backend_type: memory
+      max_entries: 1000
+      ttl_seconds: 3600
+      eviction_policy: lru
