@@ -343,7 +343,7 @@ class _LocalPlan:
     options: EngineOptions
 
 
-class _IncompleteShutdown(RuntimeError):
+class _IncompleteShutdownError(RuntimeError):
     """A failed load still owns resources. A second load would replace them."""
 
 
@@ -352,11 +352,11 @@ def _cleanup_failed_load(error: BaseException, close: Callable[[], str | None]) 
     try:
         running = close()
     except Exception as cleanup:
-        raise _IncompleteShutdown(
+        raise _IncompleteShutdownError(
             f"{type(error).__name__}: {error}, cleanup failed: {cleanup}"
         ) from error
     if running is not None:
-        raise _IncompleteShutdown(
+        raise _IncompleteShutdownError(
             f"{type(error).__name__}: {error}, {running}"
         ) from error
 
@@ -464,17 +464,17 @@ class ServedModel:
         the FP32 size, so a memory budget has to fit FP32 for it to serve.
         """
         if self.model is not None or self.binding is not None:
-            raise _IncompleteShutdown(f"{self.label} already owns a loaded model")
+            raise _IncompleteShutdownError(f"{self.label} already owns a loaded model")
         self.bf16_refused = None
         try:
             self._load(cpu_bf16=True)
-        except VerificationError:
+        except VerificationError as exc:
             if self.golden_dtype is None:
                 raise
             if self.runtime._stopping.is_set():
                 raise _RuntimeStoppingError(
                     "runtime shutdown began during verification"
-                )
+                ) from exc
             golden = self.health.golden
             detail = golden.detail or "golden check failed"
             if golden.reference is not None:
@@ -777,16 +777,19 @@ class ServedModel:
             and unavailable is None
             and not self.args.batch_invariant
         )
-        if self.args.batch_invariant and not policy.batch_invariant:
-            if not executor.probe_invariance(self._invariance_items(binding.frontend)):
-                gaps = executor.invariant_gaps()
-                log.warning(
-                    "%s answers a row differently in a batch, so batch_invariant "
-                    "runs each row alone%s",
-                    self.label,
-                    f" (no invariant variant: {', '.join(gaps)})" if gaps else "",
-                )
-                self.args = replace(self.args, max_num_seqs=1)
+        if (
+            self.args.batch_invariant
+            and not policy.batch_invariant
+            and not executor.probe_invariance(self._invariance_items(binding.frontend))
+        ):
+            gaps = executor.invariant_gaps()
+            log.warning(
+                "%s answers a row differently in a batch, so batch_invariant "
+                "runs each row alone%s",
+                self.label,
+                f" (no invariant variant: {', '.join(gaps)})" if gaps else "",
+            )
+            self.args = replace(self.args, max_num_seqs=1)
         batcher = Batcher(self.args, sharing if self.shared else None)
         threshold = (
             auto_shared_tokens(*executor.shared_context_inputs())
@@ -1446,7 +1449,7 @@ class Runtime:
                 except _RuntimeStoppingError:
                     return
                 except (
-                    _IncompleteShutdown,
+                    _IncompleteShutdownError,
                     DependencyError,
                     PackageError,
                     UnsupportedArgumentError,

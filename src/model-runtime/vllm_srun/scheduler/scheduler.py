@@ -809,7 +809,7 @@ class Scheduler:
                 )
             if len(inputs.items) != expected_count:
                 raise RuntimeError("executor changed the input row count")
-            if any(a is not b for a, b in zip(items, inputs.items)):
+            if any(a is not b for a, b in zip(items, inputs.items, strict=True)):
                 raise RuntimeError("executor replaced or reordered input rows")
         except _Stopped:
             # Every job was cancelled or is past its deadline: not a fault, and no forward to measure.
