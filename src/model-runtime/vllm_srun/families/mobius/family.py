@@ -30,6 +30,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
@@ -82,7 +83,7 @@ from . import mobius_boxes as boxes
 from . import mobius_media as media
 from .answers import answer, tempered
 from .bases import BASES, Base, Encoder, Images, QuestionList
-from .prompt import describe, options, set_branches
+from .prompt import Rows, describe, options, set_branches
 from .qwen_images import QwenImageProcessor, Zoom
 from .qwen_prompt import MARKS, QwenPromptEncoder
 
@@ -482,6 +483,7 @@ class MobiusFamily(ModelFamily):
             max_input_tokens=MAX_POSITIONS,
             kernel_variants=base.kernel_variants,
             requires=backbone.requires,
+            static_media=base.segments,
         )
 
     def load(
@@ -809,8 +811,10 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
     merges_shared_batches = True
     splits_forwards = True
     packs_merged_rows = True
-    # mobius_media reads the request's images, videos and PDFs itself, by the spec's rules.
+    # mobius_media reads the request's images, videos and PDFs itself, by the spec's rules, and a request may lower
+    # the size it reads them at.
     reads_assets = True
+    request_options = frozenset({"max_image_pixels"})
 
     def __init__(
         self,
@@ -887,6 +891,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         state_text = prepared.state.text
         counts: list[int] = []
         inputs = None
+        most: int | None = request.options.get("max_image_pixels")
         if prepared.visuals:
             if self.images is None:
                 raise RuntimeMediaError(
@@ -894,16 +899,21 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                     f"model {self.info.id} reads no images in this runtime: its package has no vision pack, "
                     "or PyTorch is older than 2.12",
                 )
-            # A video's frames keep their size: they are many, and a track reads them as they are.
-            pixels, grids = self._patches(
-                [visual.image for visual in prepared.visuals],
-                [
-                    self.zoom if visual.time is None else Zoom()
-                    for visual in prepared.visuals
-                ],
-            )
-            counts = [self.images.tokens(grid) for grid in grids]
-            inputs = ImageInputs(pixels, grids, self.image_token, VISION_TOWER)
+            # Box and track questions prepare what they read, unless a core question has the state read already.
+            if any(
+                question["type"] not in media.EXTENSION_TYPES
+                for question in prepared.questions.values()
+            ):
+                # A video's frames keep their size: they are many, and a track reads them as they are.
+                pixels, grids = self._patches(
+                    [visual.image for visual in prepared.visuals],
+                    [
+                        self.zoom.within(most) if visual.time is None else Zoom()
+                        for visual in prepared.visuals
+                    ],
+                )
+                counts = [self.images.tokens(grid) for grid in grids]
+                inputs = self._shown(pixels, grids, self.image_token)
             if (
                 self.images_only is not None
                 and all(
@@ -914,7 +924,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
             ):
                 state_text = self.images_only
         plan = self._plan(
-            prepared, body["questions"], body["state"], state_text, counts, inputs
+            prepared, body["questions"], body["state"], state_text, counts, inputs, most
         )
         return self._surface(request, plan, {})
 
@@ -950,6 +960,24 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         state_text: str | None = None,
         images: Sequence[int] = (),
         inputs: ImageInputs | None = None,
+        most: int | None = None,
+    ) -> MobiusPlan:
+        """``_render``, whose encoder reads what several question types show alike once (``qwen_prompt.py``)."""
+        remembering = getattr(self.encoder, "remembering", nullcontext)
+        with remembering():
+            return self._render(
+                prepared, questions, state, state_text, images, inputs, most
+            )
+
+    def _render(
+        self,
+        prepared: media.Prepared,
+        questions: Mapping[str, Any],
+        state: Any,
+        state_text: str | None = None,
+        images: Sequence[int] = (),
+        inputs: ImageInputs | None = None,
+        most: int | None = None,
     ) -> MobiusPlan:
         """Every core question of the request rendered state-once; a ``set`` becomes one yes/no branch per
         label (spec section 4.2), answered under ``<id>.<label>``; a type without its package fails alone,
@@ -961,7 +989,8 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         its own, as accurately as a list that long answers them and at three quarters of the tokens
         (docs/records/rocm-mobius-1-many-questions.md). On a base whose packages were only ever trained with the
         list (``Base.always_lists``) a longer request is read in groups of that many questions instead, each
-        with its own list and its own read of the state; and a package may say either (``question_list``).
+        with its own list and its own read of the state; and a package may say either (``question_list``). A
+        list that would take the request past what the model reads is left out.
         """
         errors = dict(prepared.errors)
         entries: list[tuple[str, dict[str, Any]]] = []
@@ -1002,14 +1031,24 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         groups = [entries[at : at + size] for at in range(0, len(entries), size)]
         asked_lines = len(entries) if self.lists_lines else len(questions)
         lists = rule.groups or asked_lines <= rule.most
-        listed = [question for _, question in groups[0]] if groups and lists else []
         text = prepared.state.text if state_text is None else state_text
+        whole: Rows | None = None
+        if groups and lists and not rule.groups:
+            # A list that would take the request past what the model reads is left out.
+            core = [question for _, question in groups[0]]
+            whole = self.encoder.rows(text, core, self.encoder.listed(core), images)
+            lists = _fits(whole)
+        listed = [question for _, question in groups[0]] if groups and lists else []
         items: list[MobiusItem] = []
         tokens = 0
         for group in groups:
             core = [question for _, question in group]
             lines = self.encoder.listed(core if lists else [])
-            rows = self.encoder.rows(text, core, lines, images)
+            rows = (
+                whole
+                if whole is not None and lists
+                else self.encoder.rows(text, core, lines, images)
+            )
             tokens += _check_tokens(
                 len(rows.state), [len(b) for b in rows.blocks], tokens
             )
@@ -1058,7 +1097,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
             shared = (
                 (listed, images, items[0].state) if items and self.segmented else None
             )
-            self._box_plan(plan, prepared, text, box_kinds, state, shared)
+            self._box_plan(plan, prepared, text, box_kinds, state, shared, most)
         if self.segmented and asked_extensions:
             plan.items = _counted(plan.items)
         return plan
@@ -1322,6 +1361,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         asked: Mapping[str, list[str]],
         state: Any,
         core: tuple[Sequence[dict[str, Any]], Sequence[int], MobiusState] | None = None,
+        most: int | None = None,
     ) -> None:
         """Box and track questions as their packages read them (``modeling_mobius._extensions``,
         ``mobius_ext_serve.predict_box`` and ``predict_track``), each read in a state of its own, with no header
@@ -1358,11 +1398,18 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                     ]
                     # The core's read serves the boxes too where it reads the images at the size they need.
                     forked = self.extensions[kind].fork_from is not None
-                    same = self._box_zoom(kind).pixels == self.zoom.pixels
+                    zoom = self._box_zoom(kind).within(most)
+                    same = zoom.pixels == self.zoom.within(most).pixels
                     behind = core if same and not forked else None
                     reads = [
                         self._box_read(
-                            kind, names, state_text, pictures, part, behind=behind
+                            kind,
+                            names,
+                            state_text,
+                            pictures,
+                            part,
+                            behind=behind,
+                            zoom=zoom,
                         )
                     ]
                 elif self.segmented:
@@ -1472,9 +1519,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                 read = MobiusState(
                     rows.state,
                     fork=(adapter, first) if adapter and first is not None else None,
-                    media=ImageInputs(
-                        pixels, grids, encoder.video_token(), VISION_TOWER
-                    ),
+                    media=self._shown(pixels, grids, encoder.video_token()),
                 )
                 _check_tokens(len(rows.state), [len(block) for block in rows.blocks])
                 tokens = len(rows.state)
@@ -1533,6 +1578,13 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
             return self.images(list(images))
         return cast(QwenImageProcessor, self.images)(list(images), zooms)
 
+    def _shown(
+        self, pixels: torch.Tensor, grids: list[tuple[int, int, int]], token: int
+    ) -> ImageInputs:
+        """The tower's input for rows of ``_patches`` or of a video's moments, at the placeholders ``token``."""
+        levels = getattr(self.images, "levels", None)
+        return ImageInputs(pixels, grids, token, VISION_TOWER, levels=levels)
+
     def _box_zoom(self, kind: str) -> Zoom:
         """What a box package reads small images at (``Design.min_pixels``)."""
         design = self.extensions[kind].package.design
@@ -1549,21 +1601,22 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         behind: (
             tuple[Sequence[dict[str, Any]], Sequence[int], MobiusState] | None
         ) = None,
+        zoom: Zoom | None = None,
     ) -> tuple[BoxRead, list[MobiusItem], int]:
         """One read (``mobius_ext_boxes.encode`` with no core questions): its pictures in front of ``state``, a
         row per branch (``mobius_ext_boxes.branches``), its branches as items on the package's adapter, and the
         tokens it takes. ``names``: the question of each of ``part``'s items. ``behind``: the core questions, image
-        tokens and state block its branches continue from instead of a read of their own.
+        tokens and state block its branches continue from instead of a read of their own. ``zoom``: what its small
+        pictures are enlarged to.
         """
         if self.images is None:
             raise ValueError("this load of the model reads no images")
         listed: Sequence[dict[str, Any]] = ()
         inputs = None
         if behind is None:
-            zoom = self._box_zoom(kind)
-            pixels, grids = self._patches(pictures, [zoom] * len(pictures))
+            pixels, grids = self._patches(pictures, [zoom or Zoom()] * len(pictures))
             counts: Sequence[int] = [self.images.tokens(grid) for grid in grids]
-            inputs = ImageInputs(pixels, grids, self.image_token, VISION_TOWER)
+            inputs = self._shown(pixels, grids, self.image_token)
         else:
             listed, counts, _ = behind
         entries = [
@@ -1673,12 +1726,16 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                 for name in group.names:
                     answered[name] = with_reason({"type": group.kind, "error": error})
                 continue
+            package = self.extensions[group.kind].package
+            spec = package.spec
             preds = ext.predictions(
                 group.kind,
                 group.questions,
                 group.encoded,
                 cast(list[tuple[list[float], list[float] | None]], reads),
-                self.extensions[group.kind].package.spec.get("decode"),
+                spec.get("decode"),
+                spec.get("returns", ext.RETURNS[0]),
+                gates=package.design is not None,
             )
             got, found, levels = ext.answers(
                 group.kind,
@@ -1687,6 +1744,8 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                 request_plan.body,
                 request_plan.locate,
             )
+            if group.kind == "span" and package.design is not None:
+                levels = [ext.span_gate(q, spec.get("decode")) for q in group.questions]
             for name, answer_, found_, threshold in zip(
                 group.names, got, found, levels, strict=True
             ):
@@ -2015,18 +2074,51 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                 if len(members) >= state.blocks
             ]
         )
-        for i, own, text in reads:
-            item = items[i]
-            assert item.extension is not None
-            heads, rows = self.extensions[item.extension].heads, found[own]
-            if item.extension in ext.BOXES:
-                codes = [boxes.BINS] * len(rows) if item.readouts else [len(item.keys)]
-                out[i] = heads.distributions(rows, item.codes or codes)
-                continue
-            tokens = None
-            if item.pointer and text is not None:
-                tokens = heads.pointer(found[text], rows[-1])
-            out[i] = (heads.probabilities(rows[-1], len(item.keys)), tokens)
+        by_kind: dict[str, list[tuple[int, int, int | None]]] = {}
+        for entry in reads:
+            by_kind.setdefault(cast(str, items[entry[0]].extension), []).append(entry)
+        for kind, entries in by_kind.items():
+            self._read_branches(kind, items, entries, found, out)
+
+    def _read_branches(
+        self,
+        kind: str,
+        items: Sequence[MobiusItem],
+        entries: Sequence[tuple[int, int, int | None]],
+        found: Sequence[torch.Tensor],
+        out: list[Read],
+    ) -> None:
+        """What one type's branches answer, from the hidden states ``found`` of the segments: ``entries`` name an item,
+        its branch's segment and the one its pointer reads. The type's heads read them together.
+        """
+        heads = self.extensions[kind].heads
+        rows = [found[own] for _, own, _ in entries]
+        if kind in ext.BOXES:
+            codes = []
+            for (i, _, _), read in zip(entries, rows, strict=True):
+                item = items[i]
+                plain = [boxes.BINS] * len(read) if item.readouts else [len(item.keys)]
+                codes.append(list(item.codes or plain))
+            together = heads.read(torch.cat(rows), [n for own in codes for n in own])
+            start = 0
+            for (i, _, _), own in zip(entries, codes, strict=True):
+                out[i] = [together[start + k, :n] for k, n in enumerate(own)]
+                start += len(own)
+            return
+        lasts = torch.stack([read[-1] for read in rows])
+        counts = [len(items[i].keys) for i, _, _ in entries]
+        options = heads.read(lasts, counts).tolist()
+        tokens: dict[int, list[float]] = {}
+        by_text: dict[int, list[int]] = {}
+        for k, (i, _, text) in enumerate(entries):
+            if items[i].pointer and text is not None:
+                by_text.setdefault(text, []).append(k)
+        for text, members in by_text.items():
+            together = lasts if len(members) == len(entries) else lasts[members]
+            scores = heads.points(found[text], together)
+            tokens |= dict(zip(members, scores, strict=True))
+        for k, (i, _, _) in enumerate(entries):
+            out[i] = (options[k][: counts[k]], tokens.get(k))
 
     def probabilities(
         self, hidden: torch.Tensor, items: Sequence[MobiusItem]
@@ -2133,6 +2225,13 @@ def _tokens_by_state(items: Sequence[MobiusItem]) -> Counter[Hashable]:
             tokens[key] += len(front.ids)
         seen |= {(key, None), (key, front)}
     return tokens
+
+
+def _fits(rows: Rows) -> bool:
+    """Whether the model reads a state with its blocks (``_check_tokens``)."""
+    blocks = [len(block) for block in rows.blocks]
+    longest, tokens = len(rows.state) + max(blocks), len(rows.state) + sum(blocks)
+    return longest <= MAX_POSITIONS and tokens <= MAX_TOKENS
 
 
 def _check_tokens(state: int, blocks: Sequence[int], before: int = 0) -> int:

@@ -59,7 +59,7 @@ from .common import (
 from .forest import Forest, ForestShape, forest_attention, forest_gated_delta
 from .packed import Packed, is_packed, packed_gated_delta
 from .recurrence import Memory, Record, damped
-from .segments import Keeper, Kept, Level, Pass, Store
+from .segments import Keeper, Kept, Level, Pass, StaticKeeper, Store
 from .tree import Tree, is_tree, tree_gated_delta
 
 MODEL_TYPE = "qwen3_5_text"
@@ -999,7 +999,7 @@ class Qwen3_5Backbone(nn.Module):
         positions: torch.Tensor,
         branches: Branches | StaticBranches,
         rows: torch.Tensor | None = None,
-        keeper: Keeper | None = None,
+        keeper: Keeper | StaticKeeper | None = None,
     ) -> torch.Tensor:
         """A packed ``Branches`` row (``[1, T, hidden]`` embeddings, ``[3, T]`` positions) through every layer;
         with ``rows``, the final norm of those rows only (``[1, len(rows), hidden]``). ``keeper`` takes what its
@@ -1013,7 +1013,7 @@ class Qwen3_5Backbone(nn.Module):
         last = len(self.layers) - 1
         recurrence = self.recurrence
         # The last layer of a static layout computes only the rows read, unless a loop needs them all.
-        reads = rows is not None and is_static(branches)
+        reads = rows is not None and is_static(branches) and branches.trims_last
         if recurrence is not None and recurrence.blocks[-1][1] > last:
             reads = False
         pause = pauses(last)
@@ -1028,7 +1028,9 @@ class Qwen3_5Backbone(nn.Module):
                 assert rows is not None and is_static(mask)
                 mask = mask.reading(rows)
             if keeper is not None:
-                mask = mask.keeping(keeper.at(index, number))
+                mask = cast(Any, mask).keeping(keeper.at(index, number))
+            if is_static(mask):
+                mask = mask.behind((index, number))
             out: torch.Tensor = self.layers[index](
                 hidden, rotary, mask, mask, self.kernels
             )

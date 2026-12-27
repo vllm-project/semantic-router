@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import shutil
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 import pytest
 import torch
+from PIL import Image
 from tokenizers import Tokenizer
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.families.decision3 import images as qwen
 from vllm_srun.families.mobius import qwen_layout as layout
+from vllm_srun.families.mobius.qwen_images import Zoom
 from vllm_srun.plugins.base import SurfaceRequest
 from vllm_srun.plugins.decisions import SURFACE
 from vllm_srun.runtime import Runtime
@@ -97,6 +102,30 @@ def test_the_processor_is_the_bases_own(runtime) -> None:
     )
 
 
+def test_pixels_travel_as_levels_of_the_values_decision_3_computes(runtime) -> None:
+    """Images of several sizes, some alike, one enlarged: the rows are uint8, and their levels its FP32 values."""
+    processor = runtime.lookup(None).model.images
+    sizes = [(640, 480), (640, 480), (300, 121), (512, 128)]
+    images = [
+        Image.open(io.BytesIO(base64.b64decode(png(seed, *size))))
+        for seed, size in enumerate(sizes)
+    ]
+    zooms = [Zoom(), Zoom(), Zoom(1_600_000), Zoom()]
+    rows, grids = processor(images, zooms)
+    assert rows.dtype == torch.uint8
+    want = []
+    for image, zoom in zip(images, zooms, strict=True):
+        least = max(processor.settings.min_pixels, zoom.least(*image.size))
+        settings = replace(processor.settings, min_pixels=least)
+        want.append(qwen.preprocess(image.convert("RGB"), "", settings))
+    assert grids == [one.grid for one in want]
+    values = torch.cat([one.pixel_values for one in want])
+    assert torch.equal(processor.levels[rows.int()], values)
+    # Two equal frames are the image they show.
+    pair, _ = processor.moments([images[0], images[0]])
+    assert torch.equal(pair, processor(images[:1])[0])
+
+
 def test_boxes_continue_from_the_cores_own_read_of_the_image(
     runtime, monkeypatch
 ) -> None:
@@ -150,6 +179,10 @@ def test_small_images_are_enlarged_where_the_package_says_so(
         assert branched[0].media[0].grids == [(1, 8, 32)]
         assert segmented[0].media[0].grids == [(1, 16, 64)]
         assert segmented[0].keys[0] is None
+        # A caller's own cap bounds the enlargement too.
+        branched.clear(), segmented.clear()
+        call(apart, {**asked, "options": {"max_image_pixels": SIZE[0] * SIZE[1]}})
+        assert branched[0].media[0].grids == segmented[0].media[0].grids == [(1, 8, 32)]
     finally:
         apart.stop()
     path = package / "decision_config.json"
@@ -167,6 +200,10 @@ def test_small_images_are_enlarged_where_the_package_says_so(
         assert {name: answers[name] for name in CORE} == call(shared, body(CORE))[
             "answers"
         ]
+        branched.clear(), segmented.clear()
+        capped = {**asked, "options": {"max_image_pixels": SIZE[0] * SIZE[1]}}
+        assert {k: call(shared, capped)["answers"][k] for k in CORE} == alone
+        assert branched[0].media[0].grids == [(1, 8, 32)]
     finally:
         shared.stop()
 
@@ -302,12 +339,51 @@ def test_a_track_reads_a_window_once_and_every_moment_in_one_block(
     assert len(segmented[0].media[0].grids) == 4
 
 
+def test_images_and_videos_answer_alike_in_the_static_layout(
+    runtime, tmp_path, monkeypatch
+) -> None:
+    """The layout whose graphs a GPU replays, a segment at a time here: the same answers from one forward for the core
+    and one for everything behind it, whether or not other questions share the request.
+    """
+    model = runtime.lookup(None).model
+    engine = model.engine_model
+    track = {"cat": {"type": "track", "instructions": "the cat"}}
+    clip = mp4(tmp_path / "clip.mp4")
+    text = {
+        "judged": {"type": "verify"},
+        "name": {"type": "extract", "instructions": "Which animal?"},
+    }
+    roles = {"answer": "answer", "context": "context"}
+    asked = [
+        body(CORE),
+        body({**CORE, **BOXES}),
+        body(BOXES),
+        body({**CORE, **BOXES, **text}, roles=roles),
+        video_body(clip, track),
+    ]
+    want = [call(runtime, one)["answers"] for one in asked]
+    monkeypatch.setattr(engine, "static_branches", lambda: True)
+    monkeypatch.setattr(engine, "static_trees", True, raising=False)
+    levels = []
+    monkeypatch.setattr(
+        engine, "_segments_by_level", lambda *batch: levels.append(batch)
+    )
+    got = [call(runtime, one)["answers"] for one in asked]
+    assert not levels
+    assert all(close(g, w, 1e-3) for g, w in zip(got, want, strict=True))
+    assert all({k: got[i][k] for k in CORE} == got[0] for i in (1, 3))
+
+
+@pytest.mark.parametrize("layout", ["exact", "static"])
 def test_pictures_and_clips_of_several_requests_share_a_forward(
-    runtime, tmp_path
+    runtime, tmp_path, monkeypatch, layout
 ) -> None:
     """A picture and a clip's frames stand at placeholders of their own token: each request answers from its own media,
     whichever comes first, as it does alone."""
     model = runtime.lookup(None).model
+    if layout == "static":
+        monkeypatch.setattr(model.engine_model, "static_branches", lambda: True)
+        monkeypatch.setattr(model.engine_model, "static_trees", True, raising=False)
     clip = mp4(tmp_path / "clip.mp4")
     asked = [
         video_body(clip, {"cat": {"type": "track", "instructions": "the cat"}}),
@@ -329,3 +405,20 @@ def test_pictures_and_clips_of_several_requests_share_a_forward(
                 assert all(
                     torch.allclose(*map(torch.as_tensor, p), atol=1e-3) for p in pairs
                 )
+
+
+def test_a_video_is_not_read_for_the_core_unless_a_core_question_asks(
+    runtime, tmp_path, monkeypatch
+) -> None:
+    model = runtime.lookup(None).model
+    prepared = []
+    patches = model._patches
+    monkeypatch.setattr(
+        model, "_patches", lambda *of: (prepared.append(of), patches(*of))[1]
+    )
+    clip = mp4(tmp_path / "clip.mp4")
+    track = {"cat": {"type": "track", "instructions": "the cat"}}
+    call(runtime, video_body(clip, track))
+    assert not prepared
+    call(runtime, video_body(clip, {**CORE, **track}))
+    assert len(prepared) == 1

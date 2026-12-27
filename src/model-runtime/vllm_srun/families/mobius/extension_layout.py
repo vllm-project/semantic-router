@@ -210,6 +210,16 @@ def unit_rows(
     return unit_of, last
 
 
+def _state_units(
+    body: str, offsets: Sequence[tuple[int, int]], end: int, read: str
+) -> Units:
+    """The units of the state's text, which ends before character ``end`` of its prompt."""
+    units = Units(body)
+    units.rows, units.chars = _tokens_in(offsets, end - len(body), end)
+    units.unit_of, units.unit_row = unit_rows(body, units.chars, read)
+    return units
+
+
 def place(
     encoder: layout.Encoder,
     state: Any,
@@ -289,10 +299,14 @@ def place(
             units.rows = [len(lead) + row for row in rows]
             units.chars = [(a + part[0], b + part[0]) for a, b in chars]
     if points and design.read == "state":
-        units.rows, units.chars = _tokens_in(
-            offsets[:cut], text_end - len(body), text_end
+        # The types that share the read share its text's units.
+        shared = getattr(encoder, "once", lambda _, make: make())
+        units = shared(
+            ("units", design.unit_read, text_end, tuple(ids[:cut])),
+            lambda: _state_units(body, offsets[:cut], text_end, design.unit_read),
         )
-    units.unit_of, units.unit_row = unit_rows(body, units.chars, design.unit_read)
+    else:
+        units.unit_of, units.unit_row = unit_rows(body, units.chars, design.unit_read)
     return Placed(
         tuple(ids[:cut]),
         tuple(front),

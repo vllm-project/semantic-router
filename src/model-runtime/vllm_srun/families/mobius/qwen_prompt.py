@@ -8,10 +8,12 @@ control tokens, so a request may hold any text.
 
 from __future__ import annotations
 
+import contextlib
 import re
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Hashable, Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from ...errors import PackageError
 from ...registry.artifacts import sha256_file
@@ -41,18 +43,65 @@ def check_template(root: Path) -> None:
         )
 
 
+_T = TypeVar("_T")
+
+
+class RequestEncoder(layout.Encoder):
+    """The layout's encoder, which reads a state once for all the types of a request that show it alike.
+
+    While a request is planned (``remembering``), the thread keeps what it has read of the first prompt of each call,
+    the state's, and whatever else depends on that prompt alone (``once``).
+    """
+
+    def __init__(self, tokenizer_json: str | Path, codes: Sequence[str]) -> None:
+        self._memory = threading.local()
+        super().__init__(tokenizer_json, codes)
+
+    @contextlib.contextmanager
+    def remembering(self) -> Iterator[None]:
+        before = getattr(self._memory, "kept", None)
+        self._memory.kept = {} if before is None else before
+        try:
+            yield
+        finally:
+            self._memory.kept = before
+
+    def once(self, key: Hashable, make: Callable[[], _T]) -> _T:
+        """``make()``, or what it gave earlier in this request."""
+        kept: dict[Hashable, Any] | None = getattr(self._memory, "kept", None)
+        if kept is None:
+            return make()
+        if key not in kept:
+            kept[key] = make()
+        return cast(_T, kept[key])
+
+    @staticmethod
+    def key_of(parts: Sequence[str]) -> Hashable:
+        """A prompt's identity: a control token is not the text that spells it."""
+        return tuple((isinstance(part, layout.Token), str(part)) for part in parts)
+
+    def _encode(
+        self, prompts: Sequence[Sequence[str]]
+    ) -> list[tuple[list[int], list[tuple[int, int]]]]:
+        head, *rest = prompts
+        read = super()._encode
+        first = self.once(("read", self.key_of(head)), lambda: read([head])[0])
+        return [first, *(read(rest) if rest else [])]
+
+
 class QwenPromptEncoder:
     """``prompt.PromptEncoder`` for the ``mobius-qwen/1`` layout."""
 
     def __init__(self, root: Path, codes: Sequence[str]) -> None:
         self.codes = list(codes)
         try:
-            self.layout = layout.Encoder(root / "tokenizer.json", self.codes)
+            self.layout = RequestEncoder(root / "tokenizer.json", self.codes)
         except (KeyError, ValueError) as exc:
             raise PackageError(
                 f"the tokenizer does not fit the {layout.LAYOUT} layout: {exc}"
             ) from exc
         self.encode = self.layout._encode
+        self.remembering = self.layout.remembering
 
     def _question(self, question: dict[str, Any]) -> list[str]:
         """A question's prompt after its state; a box asks for its edges and ends in their markers."""

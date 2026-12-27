@@ -1084,8 +1084,10 @@ answers better than a list that long
 trained with the list in every request, one question or many, so there a
 longer request is read in groups of 128, each with its list and its own read
 of the state. A package may say either for itself, and where the limit is:
-`"question_list": {"most": 4, "beyond": "none"}` in `decision_config.json`
-lists up to four questions and none of more.
+`"question_list": {"most": 16, "beyond": "none"}` in `decision_config.json`
+lists up to sixteen questions and none of more. Whatever the limit, a list
+that would take a request past the positions or tokens the model reads is left
+out, where the request would otherwise be refused.
 
 On a Qwen3.5 backbone a kept state also holds what its Gated DeltaNet layers
 left: each convolution's last inputs and each layer's final recurrent state
@@ -1346,15 +1348,46 @@ gated-delta layers run every pass.
 | `unit_read` | The token a pointer reads for each word: `last` (with a letter or digit), `first`, or `edge`, which also reads the marks a word ends in on their own |
 
 Such a request is a tree of segments: the state, a preamble behind it, the
-branches behind that. `EngineModel.segments` runs it level by level, every
-segment behind its ancestors' keys, values, convolution inputs and recurrent
-states, in each pass of a loop. The core questions run first, in the forward
-they would have alone, and name their state (`BranchBatch.keys`); the
-extensions' rows then stand behind it without reading it again. So a request's
-core answers are the same bits with and without extension questions. Box
-questions continue from the core's read of the image in the same way; the
-text types never read an image, and in a request with one they continue from a
-read of the state's text.
+branches behind that, every segment behind its ancestors' keys, values,
+convolution inputs and recurrent states, in each pass of a loop
+(`EngineModel.segments`). The core questions run first, in the forward they
+would have alone, and name their state (`BranchBatch.keys`); the extensions'
+rows then stand behind it without reading it again. So a request's core
+answers are the same bits with and without extension questions. Box questions
+continue from the core's read of the image in the same way; the text types
+never read an image, and in a request with one they continue from a read of
+the state's text.
+
+On a GPU all of a request's extension rows run in one forward, whatever their
+types (`models/static_segments.py`), where no segment stands more than two
+deep behind a kept state or a state of its own. Where one does, or where a
+later forward needs a state too, the states are read first, in a forward of
+their own, and kept. The layout is the bucketed one of a branched forward, a
+preamble or a state where the states stand and the branches where the blocks
+do, so it runs the same fused layers and replays from captured graphs, the
+second time its shape comes. Each adapter's rows are listed. The projections
+that read one input pick and widen those rows once and multiply their A
+factors in one product, and one kernel adds each B product to its projection's
+rows (`accel/triton_lora.py`), which leaves two launches a projection of
+seven. A loop over the questions alone, an adapter that starts at a later
+layer and a CPU run the tree level by level (`models/segments.py`).
+
+The graphs of one runner have their inputs and their outputs in the same
+memory (`fast.SharedBuffers`), since no two replays run at once: a kept
+state's keys, values and recurrent states would be most of what each graph
+holds. What outlives a forward is copied out before the next. On one MI325X in
+FP8, a 9B model with 8 core questions on 2,000 tokens takes 91 ms, and 118 ms
+with a `verify` question, where the levels took 252.
+
+**What a `verify` marks.** Its two branches, the decision and the marks, may
+disagree, and `returns` in its `extension.json` says which one rules. With
+`as_marked`, the default, the marks count where the marking branch finds any
+at all. With `consistent` the decision does: at the question's threshold or
+above nothing is marked; below it whatever the decode marks, and if that is
+nothing the sentence with the word it doubts most (`extensions.predictions`).
+Every place in an object state lies inside one of its strings and off JSON's
+escapes, and an extracted value is read from the caller's string
+(`families/mobius/places.py`).
 
 **Images on Qwen3.5.** The vision pack holds the base's tower
 (`vision/model.safetensors`, `model.visual.*`) and `processor_config.json` its
@@ -1366,6 +1399,12 @@ itself. Where `decision_config.json` sets `image_min_pixels` to the same
 number (and `image_max_zoom`), the core reads every image that way and one
 read serves both. The enlargement is the processor's own resize with a higher
 least size; a video's frames keep theirs.
+
+States with images run in the bucketed layout too and replay from its graphs
+(`ModelSpec.static_media`): they are embedded in front of the forward, which
+is given their embeddings and their positions on three axes. An image's rows
+travel to the device as uint8 levels, and the tower reads each level's FP32
+value from a table (`ImageInputs.levels`).
 
 A `track` package reads a video as the base writes one, in windows of 32
 frames: each pair of frames is one moment, `<1.2 seconds>` and its

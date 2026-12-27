@@ -18,7 +18,13 @@ from vllm_srun.engines.native.models.branch import (  # noqa: E402
     pack_layout,
     static_layout,
 )
-from vllm_srun.engines.native.models.segments import Keeper, Level  # noqa: E402
+from vllm_srun.engines.native.models.segments import (  # noqa: E402
+    Kept,
+    Level,
+    StaticKeeper,
+    copied,
+    keep_layout,
+)
 
 from . import test_gpu_state_once as once  # noqa: E402
 from .test_gpu_recurrence import looped  # noqa: E402
@@ -35,7 +41,7 @@ def backbone_of(loop: str):
     return once.build(PREFIX_BIDIR, accelerator, device, fused=True, variants=True)
 
 
-def forward(backbone, loop, states, blocks, owners, keeper_of=None):
+def forward(backbone, loop, states, blocks, owners, keeps=False):
     """The blocks' last rows in the static layout, as the engine runs them, and the states that forward kept."""
     device = backbone.embed_tokens.weight.device
     questions = loop == "questions"
@@ -44,8 +50,18 @@ def forward(backbone, loop, states, blocks, owners, keeper_of=None):
     )
     ints32, ints64 = (t.to(device) for t in pack_layout(shape, values))
     view = StaticBranches(shape, backbone.layout, ints32, ints64, values)
-    keeper = None if keeper_of is None else keeper_of(values["cu_states"], device)
-    extra = {} if keeper is None else {"keeper": keeper}
+    starts, lengths = values["cu_states"], [len(state) for state in states]
+    extra = {}
+    if keeps:
+        taken, picks = keep_layout(
+            shape,
+            starts,
+            lengths,
+            [len(block) for block in blocks],
+            owners,
+            range(len(states)),
+        )
+        extra["keeper"] = StaticKeeper(shape, taken, torch.from_numpy(picks).to(device))
     with torch.inference_mode():
         hidden = backbone.forward_branches(
             backbone.embed(view.ids[None]),
@@ -53,8 +69,11 @@ def forward(backbone, loop, states, blocks, owners, keeper_of=None):
             view,
             view.last,
             **extra,
-        )[0, : len(blocks)]
-    return hidden.clone(), None if keeper is None else keeper.kept
+        )[0, : len(blocks)].clone()
+        if not keeps:
+            return hidden, None
+        spans = [(a, a + n) for a, n in zip(starts, lengths, strict=False)]
+        return hidden, Kept.joined(copied(extra["keeper"].stores, spans, lengths))
 
 
 @pytest.mark.parametrize("loop", LOOPS)
@@ -62,16 +81,8 @@ def test_a_fused_forward_that_keeps_its_states_gives_the_same_bits(loop):
     states, blocks, owners = once.tokens()
     backbone = backbone_of(loop)
 
-    def keeper(starts, device):
-        return Keeper(
-            [(starts[i], starts[i] + len(state)) for i, state in enumerate(states)],
-            [owners.index(i) for i in range(len(states))],
-            [len(state) for state in states],
-            device,
-        )
-
     alone, _ = forward(backbone, loop, states, blocks, owners)
-    kept_too, kept = forward(backbone, loop, states, blocks, owners, keeper)
+    kept_too, kept = forward(backbone, loop, states, blocks, owners, keeps=True)
     assert torch.equal(kept_too, alone)
 
     # The same blocks behind what that forward left, in one level of their own.

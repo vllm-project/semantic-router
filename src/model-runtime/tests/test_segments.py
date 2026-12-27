@@ -7,6 +7,7 @@ FP32 on the CPU: the two sides differ by the order of FP32 sums only.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -23,7 +24,11 @@ from vllm_srun.engines.native.models.branch import (
     pack_layout,
     static_layout,
 )
-from vllm_srun.engines.native.models.segments import Keeper
+from vllm_srun.engines.native.models.segments import (
+    StaticKeeper,
+    copied,
+    keep_layout,
+)
 from vllm_srun.plugins.base import (
     BackboneSpec,
     BranchAdapterSpec,
@@ -314,12 +319,11 @@ def test_a_static_layout_keeps_what_the_dynamic_one_does(
     )
     view = StaticBranches(shape, PREFIX_BIDIR, *pack_layout(shape, values), values)
     starts = values["cu_states"]
-    keeper = Keeper(
-        [(starts[i], starts[i] + len(s)) for i, s in enumerate(STATES)],
-        None if joined else [owners.index(i) for i in range(2)],
-        [len(s) for s in STATES],
-        torch.device("cpu"),
+    lengths = [len(s) for s in STATES]
+    kept, picks = keep_layout(
+        shape, starts, lengths, [len(b) for b in blocks], owners, [0, 1]
     )
+    keeper = StaticKeeper(shape, kept, torch.from_numpy(picks))
 
     def run(**extra) -> torch.Tensor:
         with torch.inference_mode():
@@ -334,8 +338,9 @@ def test_a_static_layout_keeps_what_the_dynamic_one_does(
     assert torch.equal(run(keeper=keeper), run())
     engine.contexts = Contexts(1 << 30)
     keys = ["one", "two"]
-    for index, key in enumerate(keys):
-        engine.contexts.put(key, keeper.kept.root(index, torch.zeros(0, 48)))
+    spans = [(a, a + n) for a, n in zip(starts, lengths, strict=False)]
+    for key, part in zip(keys, copied(keeper.stores, spans, lengths), strict=True):
+        engine.contexts.put(key, replace(part, reads=torch.zeros(0, 48)))
     behind = engine.segments(batch_of(keys))[len(STATES) :]
     fresh = engines[name].segments(batch_of())[len(STATES) :]
     for segment, a, b in zip(ORDER, behind, fresh, strict=True):

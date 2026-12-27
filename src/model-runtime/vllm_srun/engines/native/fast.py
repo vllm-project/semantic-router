@@ -25,7 +25,9 @@ four scored panels), so it runs at the published precision by default:
   concurrent traffic forms many distinct large shapes whose captures would cost
   several forwards each. Graphs are captured until there are ``MAX_GRAPHS`` of
   them or the captures have taken ``MAX_GRAPH_BYTES`` of device memory or half
-  of what was free at the first, whichever is less, or one ran out of memory; after that, new shapes run eagerly. A model
+  of what was free at the first, whichever is less, or one ran out of memory; after that, new shapes run eagerly. A runner whose callers copy
+  an output out before the next forward keeps the inputs and outputs of all its graphs in the same memory
+  (``SharedBuffers``). A model
   with gated adapters (``models/gated_lora.py``) keys its graphs by each adapter's row count too. Captured graphs are never destroyed while serving: on ROCm,
   evicting large graphs from the shared memory pool, between large eager
   batches of Index traffic, led to GPU memory access faults. On CUDA the same
@@ -41,10 +43,11 @@ from __future__ import annotations
 import itertools
 import math
 import types
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 from contextlib import nullcontext
+from dataclasses import fields, is_dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 import torch
 from torch import nn
@@ -81,6 +84,8 @@ if TYPE_CHECKING:
         Qwen3_5Backbone,
         Qwen3_5Layer,
     )
+
+_Out = TypeVar("_Out")
 
 FUSED_SLOTS: dict[str | None, tuple[str, ...]] = {
     "qwen3": ("add_rmsnorm", "residual_add", "silu_mul", "attn_prep"),
@@ -553,6 +558,7 @@ def _branch_gated_delta(
             a.contiguous(),
             *args,
             branches.regions(window),
+            None if branches.past is None else branches.past.leads,
         )
     else:
         q, k, v, g, beta = (
@@ -917,6 +923,80 @@ class NoncausalMasks(Masks):
         return {"full": full, "linear": linear}
 
 
+class Filled(Protocol):
+    """An input that is written where the forward reads it, not built first and copied (``static_segments.Copies``)."""
+
+    shape: tuple[int, ...]
+    dtype: torch.dtype
+    device: torch.device
+
+    def into(self, target: torch.Tensor) -> None:
+        """Write it into a graph's static input, whatever that held."""
+
+    def fresh(self) -> torch.Tensor:
+        """It as a tensor of its own."""
+
+
+def fresh(value: torch.Tensor | Filled) -> torch.Tensor:
+    return value if isinstance(value, torch.Tensor) else value.fresh()
+
+
+class SharedBuffers:
+    """Device memory in which every graph of a runner has its inputs and leaves its outputs. No two replays run at
+    once, so none needs memory of its own: a kept state's keys and values are the most of what a graph would hold.
+    One buffer per place and dtype, a larger one once a shape needs it; a graph keeps those it was captured with.
+    """
+
+    def __init__(self) -> None:
+        self.buffers: dict[Hashable, torch.Tensor] = {}
+
+    def take(
+        self,
+        place: Hashable,
+        shape: Sequence[int],
+        dtype: torch.dtype,
+        device: torch.device,
+        make: Callable[..., torch.Tensor] = torch.zeros,
+    ) -> torch.Tensor:
+        """The buffer of ``place`` as a tensor of ``shape``; ``make`` allocates one that is missing or too small."""
+        count = math.prod(shape)
+        held = self.buffers.get((place, dtype))
+        if held is None or held.numel() < count:
+            size = 1 << max(0, count - 1).bit_length()
+            held = self.buffers[place, dtype] = make(size, dtype=dtype, device=device)
+        return held[:count].view(*shape)
+
+    def input(self, place: int, value: torch.Tensor | Filled) -> torch.Tensor:
+        """A graph's static input that holds ``value``."""
+        target = self.take(("in", place), value.shape, value.dtype, value.device)
+        if isinstance(value, torch.Tensor):
+            target.copy_(value)
+        else:
+            value.into(target)
+        return target
+
+    def outputs(self, value: _Out, place: tuple[Hashable, ...] = ("out",)) -> _Out:
+        """``value`` with every tensor in it (of a tuple, a dict or a dataclass) copied to its buffer: part of the graph
+        that is being captured, whose own memory for them the next capture may then use.
+        """
+        found: Any = value
+        if isinstance(value, torch.Tensor):
+            found = self.take(
+                place, value.shape, value.dtype, value.device, torch.empty
+            )
+            found.copy_(value)
+        elif isinstance(value, tuple):
+            found = tuple(self.outputs(v, (*place, i)) for i, v in enumerate(value))
+        elif isinstance(value, dict):
+            found = {k: self.outputs(v, (*place, k)) for k, v in value.items()}
+        elif is_dataclass(value) and not isinstance(value, type):
+            parts = {f.name: getattr(value, f.name) for f in fields(value)}
+            found = replace(
+                value, **{k: self.outputs(v, (*place, k)) for k, v in parts.items()}
+            )
+        return cast(_Out, found)
+
+
 class Graphs:
     """Graphs of the backbone forward per exact padded shape (see the module docstring)."""
 
@@ -930,11 +1010,16 @@ class Graphs:
         max_tokens: int = MAX_GRAPH_TOKENS,
         max_bytes: int = MAX_GRAPH_BYTES,
         first_capture_tokens: int = 0,
+        shared: bool = False,
+        share: float = 0.5,
         gate: Gate | None = None,
     ):
         """A shape of at most ``first_capture_tokens`` tokens is captured the first time it runs,
-        any other the ``capture_after``-th time. With ``gate``, forwards with the same
-        adapters on as many rows replay graphs of their own, which read the gated rows from buffers.
+        any other the ``capture_after``-th time. With ``shared`` the graphs have their inputs and outputs in the
+        same memory (``SharedBuffers``): an output holds until the next forward of any shape, not only of its own.
+        ``share`` is the part of the memory free at the first capture that all of them may take.
+        With ``gate``, forwards with the same adapters on as many rows replay graphs of their own, which read
+        the gated rows from buffers.
         """
         self.backbone = backbone
         self.gate = gate
@@ -944,6 +1029,7 @@ class Graphs:
         self.max_graphs = max_graphs
         self.max_tokens = max_tokens
         self.max_bytes = max_bytes
+        self.share = share
         self.graphs: dict[Hashable, dict[str, Any]] = {}
         # Captures that failed midway: destroying a graph has led to memory access faults on ROCm.
         self.broken: list[Any] = []
@@ -951,6 +1037,7 @@ class Graphs:
         self.failed: set[Hashable] = set()
         self.budget: int | None = None
         self.spent = 0
+        self.shared = SharedBuffers() if shared else None
         self.pool: Any = None
         self.stream: Any = None
         self.stats = {
@@ -994,10 +1081,10 @@ class Graphs:
     def run(
         self,
         key: Hashable,
-        inputs: tuple[torch.Tensor, ...],
-        body: Callable[..., torch.Tensor],
+        inputs: tuple[torch.Tensor | Filled, ...],
+        body: Callable[..., _Out],
         tokens: int,
-    ) -> torch.Tensor:
+    ) -> _Out:
         """``body(*inputs)``, replayed from the graph of ``key`` once captured (the module docstring)."""
         entry = self.graphs.get(key)
         if entry is None:
@@ -1007,23 +1094,26 @@ class Graphs:
                 or not torch.is_inference_mode_enabled()
             ):
                 self.stats["eager"] += 1
-                return body(*inputs)
+                return body(*map(fresh, inputs))
             if len(self.seen) > 1 << 16:
                 self.seen.clear()
             self.seen[key] = self.seen.get(key, 0) + 1
             needed = 1 if tokens <= self.first_capture_tokens else self.capture_after
             if self.seen[key] < needed:
                 self.stats["eager"] += 1
-                return body(*inputs)
+                return body(*map(fresh, inputs))
             entry = self._capture(key, inputs, body)
             if entry is None:
                 self.stats["eager"] += 1
-                return body(*inputs)
+                return body(*map(fresh, inputs))
         for static, value in zip(entry["inputs"], inputs, strict=True):
-            static.copy_(value)
+            if isinstance(value, torch.Tensor):
+                static.copy_(value)
+            else:
+                value.into(static)
         entry["graph"].replay()
         self.stats["replays"] += 1
-        output: torch.Tensor = entry["output"]
+        output: _Out = entry["output"]
         return output
 
     def eager(
@@ -1037,8 +1127,8 @@ class Graphs:
     def _capture(
         self,
         key: Hashable,
-        inputs: tuple[torch.Tensor, ...],
-        body: Callable[..., torch.Tensor],
+        inputs: tuple[torch.Tensor | Filled, ...],
+        body: Callable[..., object],
     ) -> dict[str, Any] | None:
         budget = self.max_bytes if self.budget is None else self.budget
         if len(self.graphs) >= self.max_graphs or self.spent >= budget:
@@ -1050,19 +1140,26 @@ class Graphs:
         # Growth of the cache between captures belongs to eager forwards.
         torch.cuda.synchronize()
         torch.cuda.empty_cache()
-        free, total = torch.cuda.mem_get_info(inputs[0].device)
+        device = inputs[0].device
+        free, total = torch.cuda.mem_get_info(device)
         if self.budget is None:
-            # Half of what is free leaves room for eager forwards on a shared card.
-            self.budget = min(self.max_bytes, free // 2)
+            # What the graphs leave free is for eager forwards, on a shared card for others' too.
+            self.budget = min(self.max_bytes, int(free * self.share))
         if free < min(CAPTURE_ROOM, total // 8):
             self.failed.add(
                 key
             )  # this shape stays eager; asking again each time would cost as much
             self.stats["full"] += 1
             return None
-        graph = None
-        static = tuple(value.clone() for value in inputs)
+        shared, graph = self.shared, None
         try:
+            if shared is not None:
+                static = tuple(shared.input(i, value) for i, value in enumerate(inputs))
+            else:
+                static = tuple(
+                    value.clone() if isinstance(value, torch.Tensor) else value.fresh()
+                    for value in inputs
+                )
             # One capture stream: BLAS keeps a workspace per stream, so a new stream per
             # capture would leave a workspace behind for every graph. A shape captured
             # after an eager use has already compiled and tuned its kernels, so only the
@@ -1097,6 +1194,8 @@ class Graphs:
                     capture_error_mode="thread_local",
                 ):
                     output = body(*static)
+                    if shared is not None:
+                        output = shared.outputs(output)
             torch.cuda.synchronize()
         except Exception as error:
             torch.cuda.synchronize()
@@ -1109,7 +1208,7 @@ class Graphs:
             self.stats["failed"] += 1
             return None
         torch.cuda.empty_cache()
-        self.spent += max(0, free - torch.cuda.mem_get_info(inputs[0].device)[0])
+        self.spent += max(0, free - torch.cuda.mem_get_info(device)[0])
         entry = {"inputs": static, "graph": graph, "output": output}
         self.graphs[key] = entry
         self.stats["captures"] += 1

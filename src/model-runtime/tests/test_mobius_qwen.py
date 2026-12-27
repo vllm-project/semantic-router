@@ -392,6 +392,33 @@ def test_more_questions_than_a_header_lists_are_read_in_groups(
     assert not [a for a in answers.values() if "error" in a]
 
 
+def test_a_list_that_does_not_fit_is_left_out(runtimes, monkeypatch) -> None:
+    """A long list must not get a request refused that is answered without one."""
+    model = runtimes["plain"].lookup(None).model
+    body = {"state": STATE, "questions": MANY}
+    monkeypatch.setattr(model, "question_list", QuestionList(0))
+    bare = call(runtimes["plain"], body)
+    monkeypatch.setattr(model, "question_list", QuestionList(64))
+    listed = call(runtimes["plain"], body)
+    assert listed["answers"] != bare["answers"]
+    room = bare["usage"]["input_tokens"]
+    assert listed["usage"]["input_tokens"] > room
+    monkeypatch.setattr(family, "MAX_TOKENS", room)
+    assert call(runtimes["plain"], body) == bare
+    # The rows behind the state's read, too, see the state without the list.
+    asked = {**CORE, **MANY, "names": ASKED["names"]}
+    more = {"state": EXTENSION_STATE, "roles": ROLES, "questions": asked}
+    monkeypatch.setattr(family, "MAX_TOKENS", 1 << 19)
+    monkeypatch.setattr(model, "question_list", QuestionList(0))
+    want = call(runtimes["plain"], more)
+    monkeypatch.setattr(model, "question_list", QuestionList(64))
+    monkeypatch.setattr(family, "MAX_TOKENS", want["usage"]["input_tokens"])
+    assert call(runtimes["plain"], more) == want
+    monkeypatch.setattr(family, "MAX_TOKENS", room - 1)
+    status, refused = asyncio.run(runtimes["plain"].call("decisions", body))
+    assert status == 400 and refused["error"]["reason"] == "request_tokens"
+
+
 @pytest.mark.parametrize(
     ("value", "rule"),
     [

@@ -35,7 +35,15 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from .branch import PREFIX_BIDIR, Branches, chunk_index
+from .branch import (
+    CHUNK,
+    PREFIX_BIDIR,
+    Branches,
+    BranchShape,
+    bucket_chunks,
+    bucket_segments,
+    chunk_index,
+)
 from .recurrence import Memory, Record
 from .tree import varlen
 
@@ -116,7 +124,7 @@ class Kept:
             out.total += part.total
         return out
 
-    def root(self, index: int, reads: torch.Tensor) -> Kept:
+    def root(self, index: int, reads: torch.Tensor | None = None) -> Kept:
         """The root ``index`` alone, a copy where this holds other segments, with its ``reads``."""
         if len(self.rows) == 1:
             return replace(self, reads=reads)
@@ -285,15 +293,13 @@ class Keeper:
 
     ``spans`` holds those states' rows in the packed layout (first, end) and
     ``blocks`` one block of each, whose recurrence started from its state's
-    final one; None where states and blocks run as one row (``joined``) and
-    the recurrence passes the states' ends without stopping: their final
-    states then take a run of the rule of their own.
+    final one.
     """
 
     def __init__(
         self,
         spans: Sequence[tuple[int, int]],
-        blocks: Sequence[int] | None,
+        blocks: Sequence[int],
         after: Sequence[int],
         device: torch.device,
     ):
@@ -301,19 +307,11 @@ class Keeper:
         self.device = device
         rows = [np.arange(a, b) for a, b in self.spans]
         self.rows = torch.from_numpy(np.concatenate(rows)).to(device)
-        self.blocks = (
-            None if blocks is None else torch.tensor(list(blocks), device=device)
-        )
+        self.blocks = torch.tensor(list(blocks), device=device)
         self.kept = Kept(after=list(after))
         for a, b in self.spans:
             self.kept.rows.append(np.arange(self.kept.total, self.kept.total + b - a))
             self.kept.total += b - a
-        lengths = [b - a for a, b in self.spans]
-        cu = [0, *itertools.accumulate(lengths)]
-        self.cu_host = cu
-        self.cu = torch.tensor(cu, dtype=torch.long).to(device)
-        chunks = chunk_index(lengths)
-        self.chunks = torch.tensor(chunks, dtype=torch.long).view(-1, 2).to(device)
         self._tails: dict[int, torch.Tensor] = {}
 
     def at(self, index: int, number: int) -> LayerKeeper:
@@ -354,14 +352,126 @@ class LayerKeeper:
 
     def initial(self, started: torch.Tensor | Sequence[torch.Tensor | None]) -> None:
         """``started``: the recurrent state every block started from, its state's final one."""
-        blocks = self.keeper.blocks
-        if blocks is None:
-            return
-        if isinstance(started, torch.Tensor):
-            self.store.finals = started[blocks]
-            return
-        found = [started[i] for i in blocks.tolist()]
-        self.store.finals = torch.cat([f for f in found if f is not None])
+        self.store.finals = _picked(started, self.keeper.blocks)
+
+
+def _picked(
+    started: torch.Tensor | Sequence[torch.Tensor | None], blocks: torch.Tensor
+) -> torch.Tensor:
+    if isinstance(started, torch.Tensor):
+        return started[blocks]
+    found = [started[i] for i in blocks.tolist()]
+    return torch.cat([f for f in found if f is not None])
+
+
+@dataclass(frozen=True)
+class KeepShape:
+    """What a ``StaticKeeper`` adds to a layout's shape: how many states it takes, whether one of them is shorter than
+    the convolution's window; and where states share their rows with their blocks (``joined``), the segments and
+    chunks of the rule's run that stops at the states' ends."""
+
+    states: int
+    short: bool = False
+    segments: int = 0
+    chunks: int = 0
+
+
+def _taken(
+    shape: BranchShape,
+    starts: Sequence[int],
+    lengths: Sequence[int],
+    keep: Sequence[int],
+) -> tuple[list[int], npt.NDArray[np.int64], bool]:
+    """The states to take, padded to a power of two with the first one again; the rows of each one's last convolution
+    inputs, -1 before its start; and whether there are any of those."""
+    slots = [*keep, *[keep[0]] * ((1 << (len(keep) - 1).bit_length()) - len(keep))]
+    firsts = np.asarray([starts[i] for i in slots], dtype=np.int64)[:, None]
+    ends = firsts + np.asarray([lengths[i] for i in slots], dtype=np.int64)[:, None]
+    tails = ends - np.arange(shape.window - 1, 0, -1)
+    tails = np.where(tails >= firsts, tails, -1)
+    return slots, tails, bool((tails < 0).any())
+
+
+def keep_roots(
+    shape: BranchShape,
+    starts: Sequence[int],
+    lengths: Sequence[int],
+    keep: Sequence[int],
+) -> tuple[KeepShape, npt.NDArray[np.int64]]:
+    """``keep_layout`` of a layout whose rows are roots alone (``static_segments.py``): each one's final recurrent state
+    is its own segment's."""
+    slots, tails, short = _taken(shape, starts, lengths, keep)
+    flat = np.concatenate([tails.reshape(-1), np.asarray(slots, dtype=np.int64)])
+    return KeepShape(len(slots), short), flat
+
+
+def keep_layout(
+    shape: BranchShape,
+    starts: Sequence[int],
+    states: Sequence[int],
+    blocks: Sequence[int],
+    owners: Sequence[int],
+    keep: Sequence[int],
+) -> tuple[KeepShape, npt.NDArray[np.int64]]:
+    """The indices a ``StaticKeeper`` reads, for the states ``keep`` of a static layout whose rows start at ``starts``,
+    in one flat array whose size the shape fixes."""
+    slots, tails, short = _taken(shape, starts, states, keep)
+    count = len(slots)
+    if not shape.joined:
+        first_block = [owners.index(i) for i in slots]
+        flat = np.concatenate([tails.reshape(-1), np.asarray(first_block)])
+        return KeepShape(count, short), flat.astype(np.int64)
+    lengths = [n for pair in zip(states, blocks, strict=True) for n in pair]
+    lengths.append(shape.state_rows - sum(lengths))  # the trash segment
+    chunks = bucket_chunks(sum(-(-n // CHUNK) for n in lengths))
+    segments = bucket_segments(len(lengths))
+    padded = [*lengths, *[0] * (segments - len(lengths))]
+    index = chunk_index(padded, chunks, len(lengths))
+    parts = [tails.reshape(-1), [2 * i for i in slots], [0, *np.cumsum(padded)], index]
+    flat = np.concatenate([np.asarray(part, dtype=np.int64) for part in parts])
+    return KeepShape(count, short, segments, chunks), flat
+
+
+class StaticKeeper:
+    """``Keeper`` of a static layout: it takes the states' region of every pass's keys and values as it stands, and
+    picks the rest by indices of fixed sizes, so that a captured graph leaves it all in the same tensors each time
+    it replays. ``copied`` takes each state out of them."""
+
+    def __init__(self, shape: BranchShape, kept: KeepShape, flat: torch.Tensor):
+        lead = shape.window - 1
+        bounds = kept.segments + 1 if kept.segments else 0
+        sizes = [kept.states * lead, kept.states, bounds, 2 * kept.chunks]
+        self.tails, self.slots, self.cu, chunks = torch.split(flat, sizes)
+        self.chunks = chunks.view(-1, 2)
+        self.shape, self.kept = shape, kept
+        self.stores: dict[Pass, Store] = {}
+
+    def at(self, index: int, number: int) -> StaticLayerKeeper:
+        store = self.stores[(index, number)] = Store()
+        return StaticLayerKeeper(self, store)
+
+
+class StaticLayerKeeper:
+    """``StaticKeeper`` in one layer's pass."""
+
+    def __init__(self, keeper: StaticKeeper, store: Store):
+        self.keeper = keeper
+        self.store = store
+
+    def attention(self, k: torch.Tensor, v: torch.Tensor) -> None:
+        rows = self.keeper.shape.state_rows
+        self.store.keys, self.store.values = k[:rows], v[:rows]
+
+    def inputs(self, mixed: torch.Tensor, window: int) -> None:
+        keeper = self.keeper
+        tails = keeper.tails
+        if keeper.kept.short:
+            zero = mixed.new_zeros((1, 1, mixed.shape[-1]))
+            mixed, tails = torch.cat([zero, mixed], dim=1), tails + 1
+        self.store.leads = mixed[0, tails].view(keeper.kept.states, window - 1, -1)
+
+    def initial(self, started: torch.Tensor | Sequence[torch.Tensor | None]) -> None:
+        self.store.finals = _picked(started, self.keeper.slots)
 
     def joined(
         self,
@@ -372,14 +482,57 @@ class LayerKeeper:
         g: torch.Tensor,
         beta: torch.Tensor,
     ) -> None:
-        """The states' final recurrent states where they share their rows with their blocks."""
+        """The states' final recurrent states where the rule runs a state and its block as one row (``joined``) and
+        passes the state's end without stopping: a run of the rule of their own."""
         keeper = self.keeper
-        if keeper.blocks is not None:
+        if not keeper.shape.joined:
             return
-        rows = [x[:, keeper.rows] for x in (q, k, v, g, beta)]
-        self.store.finals = final_states(
-            rule, rows, keeper.cu, keeper.cu_host, keeper.chunks
-        )
+        alone = getattr(rule, "finals", None)
+        if alone is not None:
+            finals = alone(k, v, g, beta, keeper.cu, keeper.chunks)
+        elif getattr(rule, "chunk_indexed", False):
+            _, finals = rule(q, k, v, g, beta, None, True, keeper.cu, keeper.chunks)
+        else:
+            host = keeper.cu.tolist()
+            real = [a for a, b in itertools.pairwise(host) if b > a] + [host[-1]]
+            finals = final_states(
+                rule, (q, k, v, g, beta), keeper.cu[: len(real)], real, keeper.chunks
+            )
+        assert finals is not None
+        self.store.finals = finals[keeper.slots]
+
+
+def copied(
+    stores: dict[Pass, Store], spans: Sequence[tuple[int, int]], after: Sequence[int]
+) -> list[Kept]:
+    """Each state a ``StaticKeeper`` took (its rows, and where what continues from it starts), in memory of its own."""
+    out, pairs = [], []
+    for number, ((a, b), start) in enumerate(zip(spans, after, strict=True)):
+        kept = Kept(rows=[np.arange(b - a)], after=[start], total=b - a)
+        for source, store in stores.items():
+            own: list[torch.Tensor | None] = []
+            for value, at in (
+                (store.keys, slice(a, b)),
+                (store.values, slice(a, b)),
+                (store.leads, slice(number, number + 1)),
+                (store.finals, slice(number, number + 1)),
+            ):
+                if value is None:
+                    own.append(None)
+                    continue
+                own.append(torch.empty_like(value[at]))
+                pairs.append((own[-1], value[at]))
+            kept.stores[source] = Store(*own)
+        out.append(kept)
+    by_dtype: dict[torch.dtype, tuple[list[torch.Tensor], list[torch.Tensor]]] = {}
+    for target, value in pairs:
+        assert target is not None
+        targets, values = by_dtype.setdefault(value.dtype, ([], []))
+        targets.append(target)
+        values.append(value)
+    for targets, values in by_dtype.values():
+        torch._foreach_copy_(targets, values)
+    return out
 
 
 def final_states(

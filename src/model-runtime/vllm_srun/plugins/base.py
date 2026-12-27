@@ -396,7 +396,10 @@ class ModelSpec:
     device that lacks one. ``towers`` are a multimodal model's other
     backbones by name (an image or audio encoder next to the text backbone),
     each its own architecture and weights; an encoder batch runs one with
-    ``EncoderBatch.tower``.
+    ``EncoderBatch.tower``. ``static_media`` lays branched states with images
+    out as text states are, in the static layout whose graphs replay; where
+    it is off, such a forward runs eagerly in the layout of its own sizes,
+    which a family's records may have been read in.
     """
 
     name: str
@@ -410,6 +413,7 @@ class ModelSpec:
     graph_spin_us: Mapping[str, int] = field(default_factory=dict)
     requires: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     towers: Mapping[str, BackboneSpec] = field(default_factory=dict)
+    static_media: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -492,7 +496,9 @@ class ImageInputs:
     S/patch)`` per frame (tile or global view). ``features``, when given, are
     those features already computed (``EngineModel.tower_features``) and
     ``pixel_values`` is not read; ``videos`` are the rows' video inputs
-    (decoder batches only).
+    (decoder batches only). With ``levels`` ``[256]``, ``pixel_values`` holds
+    uint8 levels, a quarter of the bytes to copy, and the tower reads
+    ``levels[pixel_values]``.
     """
 
     pixel_values: torch.Tensor | None
@@ -501,6 +507,7 @@ class ImageInputs:
     tower: str = "vision"
     features: torch.Tensor | None = None
     videos: VideoInputs | None = None
+    levels: torch.Tensor | None = None
 
 
 @dataclass
@@ -1140,12 +1147,16 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     ``assets`` as the client sent them, with its own asset types, members and
     limits: the runtime then leaves them unchecked (``assets.prepare`` reads
     image assets only).
+    ``request_options`` names the request options that ``plan_surface`` reads
+    beside the surface's own (``runtime.SURFACE_OPTIONS``); the runtime refuses
+    every other one.
     """
 
     info: ModelInfo
     engine_model: EngineModel
     device_thread: ClassVar[bool] = True
     reads_assets: ClassVar[bool] = False
+    request_options: ClassVar[frozenset[str]] = frozenset()
     shared_context_default: ClassVar[bool] = False
     merges_shared_batches: ClassVar[bool] = False
     splits_forwards: ClassVar[bool] = False
