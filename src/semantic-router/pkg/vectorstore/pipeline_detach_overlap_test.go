@@ -163,7 +163,7 @@ var _ = Describe("IngestionPipeline overlapping detaches", func() {
 	It("removes the attachment when its store disappears during detach", func(ctx SpecContext) {
 		pipeline, storeID, attachmentID := f.pipeline, store.ID, attachment.ID
 		// Leave the attachment behind to exercise detach's missing-store cleanup.
-		pipeline.manager.registerLifecycleHooks(pipeline.cancelStoreJobs, nil)
+		pipeline.manager.registerLifecycleHooks(pipeline.cancelStoreJobs, nil, nil)
 		detached := make(chan error, 1)
 		go func() { detached <- pipeline.DetachFile(ctx, storeID, attachmentID) }()
 		var deletion detachOverlapDelete

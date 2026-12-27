@@ -201,7 +201,8 @@ func decodeResponsesResponseResource(
 ) (llmprotocol.Response, error) {
 	response := llmprotocol.Response{
 		Generation: 1, ID: wire.ID, Model: wire.Model, CreatedAt: responsesCreatedTime(wire.CreatedAt),
-		Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Usage:    llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Reported: llmprotocol.ReportedIdentity{Model: wire.Model},
 	}
 	if wire.Error != nil {
 		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Code), Code: wire.Error.Code, Message: wire.Error.Message, ProviderFramed: true}

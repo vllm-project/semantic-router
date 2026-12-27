@@ -15,11 +15,18 @@ and, before construction, replaces each plain token-count scalar with the
 text yaml.v2 would hand the Router. Quoted scalars are already literal on
 both sides. If an alias shares a scalar with a normalized token count, the
 Router schema determines where to retain its numeric or boolean type.
+
+The same difference applies to every field the schema types as a number,
+integer or boolean: ``1e-1`` is a string to PyYAML but 0.1 to yaml.v2, and
+``1:22`` is 82 to PyYAML but a string the Router cannot decode into an
+integer. Those plain scalars are retyped as yaml.v2 resolves them, so the CLI
+accepts and rejects the same values as the Router. Fields typed as strings,
+and fields that also accept a string, keep PyYAML's reading.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from copy import copy, deepcopy
 from typing import IO, Any
 
@@ -50,6 +57,7 @@ def safe_load_router_config(stream: str | bytes | IO[str] | IO[bytes]) -> Any:
         node = loader.get_single_node()
         if node is None:
             return None
+        node = type_numbers_like_router(node, loader)
         return loader.construct_document(type_token_counts_like_router(node, loader))
     finally:
         loader.dispose()
@@ -92,6 +100,58 @@ def type_token_counts_like_router(
     return root
 
 
+def type_numbers_like_router(root: yaml.Node, loader: yaml.SafeLoader) -> yaml.Node:
+    """Retype plain scalars in number, integer and boolean fields as yaml.v2 does.
+
+    A field qualifies when the schema allows a number, integer or boolean
+    there and does not also allow a string. Nulls keep PyYAML's reading, which
+    matches yaml.v2's. Only the paths that change are copied, so an alias
+    shared with a string field keeps its text.
+    """
+    schema = schema_document()
+    return _rewrite_scalars(
+        root,
+        (schema,),
+        schema["$defs"],
+        loader,
+        lambda node, variants: _retype_number(node, variants, loader),
+        set(),
+    )
+
+
+def _schema_types(variants: Iterable[_Schema]) -> set[str]:
+    types: set[str] = set()
+    for variant in variants:
+        declared = variant.get("type")
+        if isinstance(declared, str):
+            types.add(declared)
+        elif isinstance(declared, list):
+            types.update(t for t in declared if isinstance(t, str))
+    return types
+
+
+def _retype_number(
+    node: yaml.ScalarNode, variants: tuple[_Schema, ...], loader: yaml.SafeLoader
+) -> yaml.Node:
+    """Scalar step of type_numbers_like_router."""
+    types = _schema_types(variants)
+    if (
+        not types & {"integer", "number", "boolean"}
+        or "string" in types
+        or not _is_plain_typed_scalar(node, loader)
+    ):
+        return node
+    kind, text = router_scalar(node.value)
+    if kind == "null":
+        return node
+    tag = f"tag:yaml.org,2002:{kind}" if kind in _NATIVE_TYPES else _STR_TAG
+    if (node.tag, node.value) == (tag, text):
+        return node
+    typed = copy(node)
+    typed.tag, typed.value = tag, text
+    return typed
+
+
 def _schema_variants(
     node: yaml.Node,
     schema: _Schema | bool | None,
@@ -128,6 +188,33 @@ def _preserve_scalar_aliases(
     ancestors: set[yaml.Node],
 ) -> yaml.Node:
     """Copy only paths that need a native scalar, leaving string aliases shared."""
+
+    def step(scalar: yaml.ScalarNode, variants: tuple[_Schema, ...]) -> yaml.Node:
+        if scalar not in native:
+            return scalar
+        kind, text = native[scalar]
+        if any(variant.get("type") in _NATIVE_TYPES[kind] for variant in variants):
+            typed = copy(scalar)
+            typed.tag, typed.value = f"tag:yaml.org,2002:{kind}", text
+            return typed
+        return scalar
+
+    return _rewrite_scalars(node, schemas, definitions, loader, step, ancestors)
+
+
+def _rewrite_scalars(
+    node: yaml.Node,
+    schemas: Iterable[_Schema | bool | None],
+    definitions: dict[str, _Schema],
+    loader: yaml.SafeLoader,
+    step: Callable[[yaml.ScalarNode, tuple[_Schema, ...]], yaml.Node],
+    ancestors: set[yaml.Node],
+) -> yaml.Node:
+    """Walk node with its schema and replace each scalar by step(scalar, variants).
+
+    Only the paths a step changes are copied, so nodes shared through aliases
+    elsewhere keep their value.
+    """
     if node in ancestors:
         return node
     variants = tuple(
@@ -138,14 +225,7 @@ def _preserve_scalar_aliases(
     if not variants:
         return node
     if isinstance(node, yaml.ScalarNode):
-        if node not in native:
-            return node
-        kind, text = native[node]
-        if any(variant.get("type") in _NATIVE_TYPES[kind] for variant in variants):
-            typed = copy(node)
-            typed.tag, typed.value = f"tag:yaml.org,2002:{kind}", text
-            return typed
-        return node
+        return step(node, variants)
 
     ancestors.add(node)
     try:
@@ -166,17 +246,15 @@ def _preserve_scalar_aliases(
                 children.append(
                     (
                         key,
-                        _preserve_scalar_aliases(
-                            value, fields, definitions, loader, native, ancestors
+                        _rewrite_scalars(
+                            value, fields, definitions, loader, step, ancestors
                         ),
                     )
                 )
         else:
             items = tuple(variant.get("items") for variant in variants)
             children = [
-                _preserve_scalar_aliases(
-                    item, items, definitions, loader, native, ancestors
-                )
+                _rewrite_scalars(item, items, definitions, loader, step, ancestors)
                 for item in node.value
             ]
     finally:

@@ -20,7 +20,8 @@ def snapshot_incumbent(
     name: str,
     intent: dict[str, Any],
 ) -> str:
-    destination = workdir.expanduser().resolve() / "snapshots" / name
+    campaign = workdir.expanduser().resolve()
+    destination = campaign / "snapshots" / name
     if destination.exists():
         shutil.rmtree(destination)
     destination.mkdir(parents=True, exist_ok=True)
@@ -29,7 +30,7 @@ def snapshot_incumbent(
     source = Path(str(paths.get("source_root") or ".")).expanduser()
     _copy_file(config, destination / "config.yaml")
     if source.is_dir():
-        _copy_tree(source, destination / "source")
+        _copy_tree(source, destination / "source", skip=campaign)
     binding = workdir / BINDING_NAME
     if binding.is_file():
         _copy_file(binding, destination / BINDING_NAME)
@@ -52,6 +53,7 @@ def snapshot_incumbent(
 
 
 def restore_incumbent(workdir: Path, snapshot: str | Path) -> None:
+    campaign = workdir.expanduser().resolve()
     root = Path(snapshot).expanduser().resolve()
     meta_path = root / META_NAME
     if not meta_path.is_file():
@@ -64,7 +66,7 @@ def restore_incumbent(workdir: Path, snapshot: str | Path) -> None:
         _copy_file(saved_config, config)
     saved_source = root / "source"
     if saved_source.is_dir() and source.is_dir():
-        _restore_tree(saved_source, source)
+        _restore_tree(saved_source, source, skip=campaign)
         if saved_config.is_file():
             _copy_file(saved_config, config)
     binding = workdir / BINDING_NAME
@@ -87,20 +89,39 @@ def _copy_file(source: Path, destination: Path) -> None:
 
 
 def _copy_tree(
-    source: Path, destination: Path, *, follow_symlinks: bool = False
+    source: Path,
+    destination: Path,
+    *,
+    follow_symlinks: bool = False,
+    skip: Path | None = None,
 ) -> None:
     if destination.exists():
         shutil.rmtree(destination)
     shutil.copytree(
         source,
         destination,
-        ignore=shutil.ignore_patterns(*SKIP_NAMES),
+        ignore=_ignore(skip),
         symlinks=not follow_symlinks,
         dirs_exist_ok=False,
     )
 
 
-def _restore_tree(snapshot: Path, destination: Path) -> None:
+def _ignore(skip: Path | None):
+    # The campaign directory may sit inside source_root under any name.
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        return {
+            name
+            for name in names
+            if name in SKIP_NAMES
+            or (skip is not None and Path(directory, name).resolve() == skip)
+        }
+
+    return ignore
+
+
+def _restore_tree(
+    snapshot: Path, destination: Path, *, skip: Path | None = None
+) -> None:
     expected = {
         path.relative_to(snapshot).as_posix()
         for path in snapshot.rglob("*")
@@ -109,6 +130,10 @@ def _restore_tree(snapshot: Path, destination: Path) -> None:
     for path in sorted(destination.rglob("*"), reverse=True):
         if any(part in SKIP_NAMES for part in path.parts):
             continue
+        if skip is not None:
+            real = path.resolve()
+            if real == skip or skip in real.parents:
+                continue
         relative = path.relative_to(destination).as_posix()
         if relative in expected:
             continue

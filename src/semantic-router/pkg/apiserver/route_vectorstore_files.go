@@ -44,6 +44,8 @@ func (s *ClassificationAPIServer) handleAttachFile(w http.ResponseWriter, r *htt
 	vsf, err := pipeline.AttachFileContext(r.Context(), id, req.FileID, req.ChunkingStrategy)
 	if err != nil {
 		switch {
+		case errors.Is(err, vectorstore.ErrFileAlreadyAttached):
+			s.writeErrorResponse(w, http.StatusConflict, "FILE_ALREADY_ATTACHED", err.Error())
 		case errors.Is(err, vectorstore.ErrEmbeddingIncompatible):
 			s.writeErrorResponse(w, http.StatusConflict, "EMBEDDING_REINDEX_REQUIRED", err.Error())
 		case errors.Is(err, vectorstore.ErrStoreNotFound), errors.Is(err, vectorstore.ErrFileNotFound):
