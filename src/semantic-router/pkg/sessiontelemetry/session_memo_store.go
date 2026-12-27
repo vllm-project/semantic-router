@@ -40,22 +40,26 @@ func PutSessionMemo(name, key string, value []byte, ttl time.Duration) {
 
 // KeepSessionMemo has the shared state store keep a memo for another ttl. It
 // writes value when the store has none and never replaces the value another
-// Router wrote. A store without it is left as it is.
-func KeepSessionMemo(name, key string, value []byte, ttl time.Duration) {
+// Router wrote. A store without it is left as it is. failed is true when the
+// store returned an error, so its copy still runs out when it did before;
+// without a store that keeps memos there is no copy to lose.
+func KeepSessionMemo(name, key string, value []byte, ttl time.Duration) (failed bool) {
 	store, release, ok := acquireMemoStore()
 	if !ok {
-		return
+		return false
 	}
 	defer release()
 	keeper, ok := store.(interface {
 		KeepMemo(name, key string, value []byte, ttl time.Duration) error
 	})
 	if !ok {
-		return
+		return false
 	}
 	if err := keeper.KeepMemo(name, key, value, ttl); err != nil {
 		logging.ComponentWarnEvent("router", "session_memo_keep_failed", map[string]interface{}{"memo": name, "error": err.Error()})
+		return true
 	}
+	return false
 }
 
 // ReplaceSessionMemo updates an outstanding dispatch only while it is still
