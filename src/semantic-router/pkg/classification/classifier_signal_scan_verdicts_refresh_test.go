@@ -82,8 +82,6 @@ func (h *heldVerdictWrite) ProcessHook(next redis.ProcessHook) redis.ProcessHook
 
 func TestSharedVerdictLocalHitDoesNotWaitForRenewal(t *testing.T) {
 	_, cfg := sharedVerdictTestServer(t)
-	timeout := 1000
-	cfg.TimeoutMs = &timeout
 	store := newVerdictTestStore(t, cfg, "recipe")
 	hook := &heldVerdictWrite{entered: make(chan struct{}, 1), release: make(chan struct{})}
 	store.client.AddHook(hook)

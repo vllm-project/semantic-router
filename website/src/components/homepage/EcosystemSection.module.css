@@ -31,7 +31,7 @@
   padding: 14px 12px;
   border-radius: 14px;
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--hair), 0 1px 2px rgba(40, 32, 20, 0.04);
+  box-shadow: inset 0 0 0 1px var(--hair), 0 1px 2px rgba(16, 24, 40, 0.04);
 }
 
 .organization img {

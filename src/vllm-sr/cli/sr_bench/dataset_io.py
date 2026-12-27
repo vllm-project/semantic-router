@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
 try:
     import fcntl
@@ -90,10 +93,12 @@ def file_digest(path, maximum=MAX_SCAN_BYTES, *, dir_fd=None):
     return checksum.hexdigest()
 
 
-def bounded_lines(path, *, maximum=MAX_SCAN_BYTES, row_bytes=MAX_ROW_BYTES):
+def bounded_lines(
+    path, *, maximum=MAX_SCAN_BYTES, row_bytes=MAX_ROW_BYTES, dir_fd=None
+):
     """Read bounded raw lines from one unchanged inode, including whitespace."""
     size = 0
-    with verified_file(path, maximum, "scan_budget_exhausted") as source:
+    with verified_file(path, maximum, "scan_budget_exhausted", dir_fd=dir_fd) as source:
         while line := source.readline(row_bytes + 1):
             if len(line) > row_bytes:
                 raise DatasetSizeLimitError(path, len(line), row_bytes)
@@ -103,6 +108,29 @@ def bounded_lines(path, *, maximum=MAX_SCAN_BYTES, row_bytes=MAX_ROW_BYTES):
                     path, size, maximum, "scan_budget_exhausted"
                 )
             yield line
+
+
+def bundle_source_lines(
+    directory: Path, relative: Path, *, maximum: int
+) -> Iterator[bytes]:
+    """Read a relative source without following links in any path component."""
+    if not relative.parts or relative.anchor or ".." in relative.parts:
+        raise ValueError("Source path must be relative to the bundle directory")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as opened:
+        parent = os.open(directory, flags)
+        opened.callback(os.close, parent)
+        for part in relative.parts[:-1]:
+            try:
+                parent = os.open(part, flags, dir_fd=parent)
+            except OSError as error:
+                if error.errno not in {errno.ENOTDIR, errno.ELOOP}:
+                    raise
+                raise ValueError(
+                    "Source path must use only real bundle directories"
+                ) from error
+            opened.callback(os.close, parent)
+        yield from bounded_lines(relative.name, maximum=maximum, dir_fd=parent)
 
 
 def verified_lines(
