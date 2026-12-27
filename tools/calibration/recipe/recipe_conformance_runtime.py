@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from http import HTTPStatus
 from http.client import HTTPException
 from typing import Any
 
@@ -84,7 +85,7 @@ def _deployment_ready(url: str, name: str, timeout: float) -> bool | None:
         status, body = http_json("GET", url, timeout_seconds=timeout)
     except (RuntimeError, OSError, HTTPException, UnicodeDecodeError):
         return None
-    if status == 200:
+    if status == HTTPStatus.OK:
         for deployment in _sequence(_mapping(body).get("deployments")):
             if _mapping(deployment).get("name") == name:
                 ready = deployment.get("ready")

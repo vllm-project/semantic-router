@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
@@ -283,7 +284,7 @@ class PreviewRecoveryTest(unittest.TestCase):
                 req.full_url, "http://router/api/v1/inventory/model-runtime"
             )
             self.reads.append((self.now, timeout))
-            if self.inventory_status != 200:
+            if self.inventory_status != HTTPStatus.OK:
                 raise HTTPError(
                     req.full_url, self.inventory_status, "", {}, io.BytesIO(b"private")
                 )
