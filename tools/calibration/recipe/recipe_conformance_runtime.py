@@ -5,13 +5,91 @@ from __future__ import annotations
 import copy
 import math
 import re
+import time
+from collections.abc import Callable
 from dataclasses import replace
+from http.client import HTTPException
 from typing import Any
 
+from router_calibration_http import http_json, normalize_router_url
 from router_calibration_support import resolve_evaluation_settings
 
 RUNTIME_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DEFAULT_READY_ROLES = frozenset({"viewer", "operator", "admin"})
+
+# A completed CPU forward can outlive the runtime's default watchdog.
+# Allow a few watchdog and Router health polls to republish the served card.
+FORWARD_WATCHDOG_SECONDS = 300
+RECOVERY_TIMEOUT_SECONDS = 5.0
+RECOVERY_POLL_SECONDS = 0.25
+
+
+def preview_recovery_check(
+    router_url: str, config: dict[str, Any]
+) -> Callable[[dict[str, Any]], bool] | None:
+    """Guard the next serial Preview using the Router's decision deployment."""
+    catalog = _mapping(_mapping(config.get("global")).get("model_catalog"))
+    decision = _mapping(_mapping(catalog.get("system")).get("decision_model"))
+    name = decision.get("deployment")
+    if not isinstance(name, str) or not name:
+        return None
+    deployment = _mapping(_mapping(catalog.get("deployments")).get(name))
+    if (
+        deployment.get("provider") != "model_runtime"
+        or deployment.get("device") != "cpu"
+        or deployment.get("endpoint")
+    ):
+        return None
+    url = f"{normalize_router_url(router_url)}/api/v1/inventory/model-runtime"
+
+    def check(previous: dict[str, Any]) -> bool:
+        if (
+            previous.get("error")
+            or previous["latency_ms"] < FORWARD_WATCHDOG_SECONDS * 1000
+        ):
+            return True
+        start = time.monotonic()
+        status = _wait_for_deployment(url, name, start + RECOVERY_TIMEOUT_SECONDS)
+        previous["runtime_recovery"] = {
+            "deployment": name,
+            "status": status,
+            "wait_ms": round((time.monotonic() - start) * 1000, 3),
+        }
+        return status != "timeout"
+
+    return check
+
+
+def _wait_for_deployment(url: str, name: str, deadline: float) -> str:
+    unavailable = False
+    while (remaining := deadline - time.monotonic()) > 0:
+        ready = _deployment_ready(url, name, min(1.0, remaining))
+        # Inventory requires config.read, which a Preview token may lack.
+        # Keep it optional, but once we observe unavailability only an
+        # explicit ready flag can confirm that the Router has recovered.
+        if ready is None and not unavailable:
+            return "unverified"
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if ready is True:
+            return "ready"
+        unavailable = True
+        time.sleep(min(RECOVERY_POLL_SECONDS, remaining))
+    return "timeout"
+
+
+def _deployment_ready(url: str, name: str, timeout: float) -> bool | None:
+    try:
+        status, body = http_json("GET", url, timeout_seconds=timeout)
+    except (RuntimeError, OSError, HTTPException, UnicodeDecodeError):
+        return None
+    if status == 200:
+        for deployment in _sequence(_mapping(body).get("deployments")):
+            if _mapping(deployment).get("name") == name:
+                ready = deployment.get("ready")
+                return ready if isinstance(ready, bool) else None
+    return None
 
 
 def bind_runtime_entrypoints(config: dict[str, Any], probes: list) -> list:
