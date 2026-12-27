@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import click
@@ -224,33 +225,85 @@ def build_metrics_payload(
     )
 
 
-def write_recipe_learning_artifacts(artifact: dict[str, Any], output_dir: Path) -> None:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    files = {
-        "summary.json": artifact,
+def _report_files(artifact: dict[str, Any]) -> dict[str, bytes]:
+    """Reproduce the exact output files from a recipe-learning summary."""
+    sections = {
         "metrics.json": artifact["metrics"],
         "findings.json": artifact["findings"],
         "recipe_patch.json": artifact["recipe_patch"],
         "experiment_results.json": artifact["experiment_results"],
         "experience_seed_pack.json": artifact["experience_seed_pack"],
     }
-    for name, payload in files.items():
-        (output_dir / name).write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-    write_candidate_recipes(artifact, output_dir)
+    files = {
+        name: (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode()
+        for name, payload in sections.items()
+    }
+    for index, candidate in enumerate(artifact["candidate_recipes"], start=1):
+        # A previous summary is input. Never use its IDs as filesystem paths.
+        candidate_id = f"candidate_{index:02d}"
+        if candidate["id"] == candidate_id and candidate["recipe"] is not None:
+            # Expand YAML aliases just as summary.json does, so the next run
+            # can reproduce these bytes even when recipes share YAML anchors.
+            recipe = json.loads(json.dumps(candidate["recipe"]))
+            files[f"{candidate_id}.yaml"] = yaml.safe_dump(
+                recipe, sort_keys=False
+            ).encode()
+    files["summary.json"] = (
+        json.dumps(artifact, indent=2, ensure_ascii=False) + "\n"
+    ).encode()
+    return files
 
 
-def write_candidate_recipes(artifact: dict[str, Any], output_dir: Path) -> None:
-    for candidate in artifact.get("candidate_recipes", []):
-        if not isinstance(candidate, dict) or candidate.get("recipe") is None:
+def _previous_report(output_dir: Path) -> dict[str, bytes]:
+    summary = output_dir / "summary.json"
+    if summary.is_symlink() or not summary.is_file():
+        return {}
+    try:
+        previous = json.loads(summary.read_bytes())
+        if previous["object"] == "router_learning.recipe_learning":
+            return _report_files(previous)
+    except (KeyError, TypeError, ValueError):
+        pass
+    raise click.ClickException(
+        f"Unrecognized report in {summary}. Choose a different --output-dir."
+    )
+
+
+def write_recipe_learning_artifacts(
+    artifact: dict[str, Any], output_dir: Path, *, inputs: tuple[Path | None, ...] = ()
+) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    previous = _previous_report(output_dir)
+    current = _report_files(artifact)
+    protected = [source for source in inputs if source is not None]
+    # Check every destination before replacing any part of the previous report.
+    owned: dict[str, int] = {}
+    for name, data in previous.items():
+        path = output_dir / name
+        if path.is_symlink() or not path.is_file():
             continue
-        candidate_id = str(candidate.get("id") or "candidate")
-        (output_dir / f"{candidate_id}.yaml").write_text(
-            yaml.safe_dump(candidate["recipe"], sort_keys=False),
-            encoding="utf-8",
-        )
+        if any(path.samefile(source) for source in protected):
+            continue
+        if path.read_bytes() == data:
+            owned[name] = path.stat().st_mode
+    for name in sorted(current.keys() - owned.keys()):
+        path = output_dir / name
+        if path.is_symlink() or path.exists():
+            raise click.ClickException(
+                f"Refusing to overwrite {path}. Choose a different --output-dir."
+            )
+
+    with TemporaryDirectory(dir=output_dir) as staging:
+        for name, data in current.items():
+            staged = Path(staging) / name
+            staged.write_bytes(data)
+            if name in owned:
+                # Replacing the inode must not widen access to a private report.
+                staged.chmod(staged.stat().st_mode & owned[name] & 0o666)
+        for name in owned.keys() - current.keys():
+            (output_dir / name).unlink()
+        for name in current:
+            (Path(staging) / name).replace(output_dir / name)
 
 
 @click.command("recipe-learning")
@@ -347,7 +400,9 @@ def recipe_learning(
         values_per_success=list(values_per_success),
     )
     if output_dir is not None:
-        write_recipe_learning_artifacts(artifact, output_dir)
+        write_recipe_learning_artifacts(
+            artifact, output_dir, inputs=(recipe_file, replay_file, cases_file)
+        )
     if output_json:
         echo(json.dumps(artifact, indent=2, ensure_ascii=False))
         return

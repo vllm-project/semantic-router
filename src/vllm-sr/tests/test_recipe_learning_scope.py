@@ -32,7 +32,7 @@ def _config() -> dict:
 
 
 def _run_recipe_learning(
-    tmp_path: Path, config: dict, records: list[dict], cases: list[dict]
+    tmp_path: Path, config: dict, records: list[dict], cases: list[dict], *args: str
 ) -> tuple[Path, str]:
     replay = tmp_path / "replay.json"
     evaluation = tmp_path / "cases.json"
@@ -53,11 +53,156 @@ def _run_recipe_learning(
             str(source),
             "--output-dir",
             str(report),
+            *args,
         ],
     )
     assert result.exit_code == 0, result.output
     assert yaml.safe_load(source.read_text()) == config
     return report, result.stdout
+
+
+def _run_misses(tmp_path: Path, recipes: list[str], *args: str) -> Path:
+    records = []
+    cases = []
+    for index, recipe in enumerate(recipes):
+        key = f"miss-{index}"
+        record = {"id": key, "decision": "shared"}
+        if recipe:
+            record["recipe"] = recipe
+        records.append(record)
+        cases.append({"replay_id": key, "expected_decision": "focused"})
+    report, _ = _run_recipe_learning(tmp_path, _config(), records, cases, *args)
+    return report
+
+
+def test_reused_output_removes_stale_candidate_for_ambiguous_replay(
+    tmp_path: Path,
+) -> None:
+    report = _run_misses(tmp_path, ["analysis"])
+    candidate = report / "candidate_01.yaml"
+    recipes = yaml.safe_load(candidate.read_text())["recipes"]
+    assert recipes[1]["decisions"][0]["priority"] == 60
+    user_file = report / "candidate_99.yaml"
+    user_file.write_text("keep me")
+
+    _run_misses(tmp_path, [""])
+
+    (entry,) = json.loads((report / "summary.json").read_text())["candidate_recipes"]
+    assert entry["recipe"] is None
+    assert not candidate.exists()
+    assert user_file.read_text() == "keep me"
+
+
+def test_reused_output_tracks_fewer_candidates_and_report_only(tmp_path: Path) -> None:
+    report = _run_misses(tmp_path, ["analysis", "default"])
+    assert (report / "candidate_02.yaml").exists()
+
+    _run_misses(tmp_path, ["default"])
+    assert not (report / "candidate_02.yaml").exists()
+    recipes = yaml.safe_load((report / "candidate_01.yaml").read_text())["recipes"]
+    assert [r["decisions"][0]["priority"] for r in recipes] == [20, 70]
+
+    _run_misses(tmp_path, ["default"], "--report-only")
+    assert not list(report.glob("candidate_*.yaml"))
+
+
+def test_reused_output_with_yaml_aliases(tmp_path: Path) -> None:
+    config = _config()
+    config["recipes"].append(
+        {"name": "extra", "decisions": config["recipes"][0]["decisions"]}
+    )
+    cases = [{"replay_id": "miss", "expected_decision": "focused"}]
+    record = {"id": "miss", "recipe": "analysis", "decision": "shared"}
+    report, _ = _run_recipe_learning(tmp_path, config, [record], cases)
+    assert (report / "candidate_01.yaml").exists()
+
+    _run_recipe_learning(tmp_path, config, [record], cases, "--report-only")
+    assert not (report / "candidate_01.yaml").exists()
+
+
+@pytest.mark.parametrize("filename", ["candidate_01.yaml", "CANDIDATE_01.yaml"])
+def test_reused_output_preserves_candidate_used_as_input(
+    tmp_path: Path, filename: str
+) -> None:
+    report = _run_misses(tmp_path, ["analysis"])
+    candidate = report / "candidate_01.yaml"
+    source = report / filename
+    if not source.exists():
+        # Exercise the same file under two names on case-sensitive filesystems.
+        source.hardlink_to(candidate)
+    previous = source.read_bytes()
+    result = CliRunner().invoke(
+        optimize,
+        [
+            "recipe-learning",
+            "--recipe-file",
+            str(source),
+            "--replay-file",
+            str(tmp_path / "replay.json"),
+            "--output-dir",
+            str(report),
+            "--report-only",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert source.read_bytes() == previous
+    assert candidate.samefile(source)
+
+
+def test_reused_output_keeps_private_report_permissions(tmp_path: Path) -> None:
+    report = _run_misses(tmp_path, ["analysis"])
+    for path in report.iterdir():
+        path.chmod(0o600)
+
+    _run_misses(tmp_path, ["default"])
+
+    for path in report.iterdir():
+        assert path.stat().st_mode & 0o077 == 0, path.name
+
+
+@pytest.mark.parametrize("symlink", [False, True])
+def test_reused_output_preserves_user_changes(tmp_path: Path, symlink: bool) -> None:
+    report = _run_misses(tmp_path, ["analysis"])
+    candidate = report / "candidate_01.yaml"
+    if symlink:
+        target = tmp_path / "mine.yaml"
+        candidate.rename(target)
+        candidate.symlink_to(target)
+    else:
+        candidate.write_text(candidate.read_text() + "# my edits\n")
+    contents = candidate.read_bytes()
+
+    _run_misses(tmp_path, [""])
+
+    assert candidate.is_symlink() == symlink
+    assert candidate.read_bytes() == contents
+
+
+@pytest.mark.parametrize(
+    "filename", ["candidate_01.yaml", "metrics.json", "summary.json"]
+)
+def test_report_collision_preserves_user_files(tmp_path: Path, filename: str) -> None:
+    report = _run_misses(tmp_path, ["analysis"])
+    (report / filename).write_text("my changes")
+    previous = {p.name: p.read_bytes() for p in report.iterdir()}
+    result = CliRunner().invoke(
+        optimize,
+        [
+            "recipe-learning",
+            "--replay-file",
+            str(tmp_path / "replay.json"),
+            "--cases-file",
+            str(tmp_path / "cases.json"),
+            "--recipe-file",
+            str(tmp_path / "config.yaml"),
+            "--output-dir",
+            str(report),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert filename in result.output
+    assert {p.name: p.read_bytes() for p in report.iterdir()} == previous
 
 
 @pytest.mark.parametrize("recipe", ["default", "analysis"])
@@ -226,15 +371,27 @@ def test_decision_names_with_path_separators_remain_distinct() -> None:
     config = {"name": "analysis", "decisions": [{"name": decision, "priority": 70}]}
     artifact = build_recipe_learning_artifact(
         [
-            {"id": "miss", "recipe": "analysis", "decision": decision},
-            {"id": "hit", "recipe": "analysis/shared", "decision": "special~1"},
+            {
+                "id": "miss",
+                "session_id": "one",
+                "recipe": "analysis",
+                "decision": decision,
+            },
+            {
+                "id": "hit",
+                "session_id": "two",
+                "recipe": "analysis/shared",
+                "decision": "special~1",
+            },
         ],
         {"miss": EvalCase(expected_decision="focused")},
         config,
     )
-    assert set(artifact["metrics"]["per_decision"]) == {
+    expected = {
         "analysis/shared~1special~01",
         "analysis~1shared/special~01",
     }
+    assert set(artifact["metrics"]["per_decision"]) == expected
+    assert set(artifact["metrics"]["runs"]["per_decision"]) == expected
     (candidate,) = artifact["candidate_recipes"]
     assert candidate["recipe"]["decisions"][0]["priority"] == 60

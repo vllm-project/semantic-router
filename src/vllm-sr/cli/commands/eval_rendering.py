@@ -88,7 +88,10 @@ def render_recipe_learning_artifact(
             ("Cache preservation", f"{metrics['cache_preservation']:.2f}"),
             ("Cost savings", f"{metrics['cost_savings']:.6f}"),
             ("Findings", len(findings)),
-            ("Candidate recipes", len(artifact["candidate_recipes"])),
+            (
+                "Candidate recipes",
+                sum(c.get("recipe") is not None for c in artifact["candidate_recipes"]),
+            ),
         )
     )
 

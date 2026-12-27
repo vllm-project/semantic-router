@@ -175,6 +175,14 @@ one decision in the supplied file. Otherwise the suggestion remains in
 `recipe_patch.json` and the candidate in `summary.json` explains why it has
 no YAML.
 
+When you reuse `--output-dir`, the command uses the previous `summary.json`
+to identify obsolete candidate YAML files. It removes a file only if its
+contents still match the generated YAML. It preserves edited candidates,
+files supplied as inputs, and unrelated files.
+If a new output would overwrite an unrecognized file or a symbolic link,
+the command stops before updating the report. Choose a fresh directory
+to keep both versions.
+
 ### Choose a default model from agent-run outcomes
 
 An agent run makes many model calls, but its outcome, such as whether the
