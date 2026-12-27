@@ -763,3 +763,45 @@ def test_stop_still_removes_milvus_which_keeps_its_data_on_a_bind_mount(monkeypa
     core.stop_vllm_sr()
 
     assert removed == [stack_layout.milvus_container_name]
+
+
+def test_stop_aborts_on_unknown_storage_status(monkeypatch, capsys):
+    layout = runtime_stack.resolve_runtime_stack()
+    names = (
+        *layout.runtime_container_names,
+        layout.sr_bench_container_name,
+        layout.grafana_container_name,
+        layout.prometheus_container_name,
+        layout.jaeger_container_name,
+        *layout.storage_container_names,
+    )
+    statuses = dict.fromkeys(names, "not found")
+    statuses[layout.redis_container_name] = "error"
+    monkeypatch.setattr(core, "resolve_runtime_stack", lambda: layout)
+    monkeypatch.setattr(core, "_managed_container_statuses", lambda _: statuses)
+    monkeypatch.setattr(core, "storage_data_volume_is_recorded", lambda _: False)
+    for name in (
+        "container_stop_container",
+        "container_remove_container",
+        "container_remove_network",
+        "detach_preserved_storage_container",
+    ):
+        monkeypatch.setattr(core, name, lambda *_: pytest.fail("unexpected mutation"))
+    with pytest.raises(RuntimeError, match=layout.redis_container_name):
+        core.stop_vllm_sr()
+    assert "Semantic Router stopped" not in capsys.readouterr().out
+
+
+def test_dashboard_status_probe_has_bounded_exec(monkeypatch):
+    from cli import container_services
+
+    observed = []
+
+    def wedged(command, **kwargs):
+        observed.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 10))
+
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(container_services.subprocess, "run", wedged)
+    assert not runtime_service_status._check_dashboard_status("dashboard")
+    assert observed and all(observed)
