@@ -78,10 +78,14 @@ def test_images_keep_released_forwards_and_cache_by_copies(
         assert result["answers"] == expected
         assert list(result["answers"]) == list(body["questions"])
     assert copies == [BATCH_SIZE, 1]
-    assert rows == [
-        list(body["questions"])[:BATCH_SIZE],
-        [f"q{BATCH_SIZE}"],
-    ] * 2
+    assert (
+        rows
+        == [
+            list(body["questions"])[:BATCH_SIZE],
+            [f"q{BATCH_SIZE}"],
+        ]
+        * 2
+    )
 
 
 def test_strict_jobs_stay_separate_when_planned_together(strict_runtime, png_url):
@@ -102,7 +106,7 @@ def test_strict_jobs_stay_separate_when_planned_together(strict_runtime, png_url
     assert len(batches) == 2
     for batch, job in zip(batches, jobs, strict=True):
         assert batch.exact and batch.lane == "media"
-        (owner, indices), = batch.parts
+        ((owner, indices),) = batch.parts
         assert owner is job and indices == [0, 1]
 
 
@@ -160,7 +164,7 @@ def test_reject_an_oversized_tail_before_running_any_forward(
     rows[-1] = replace(rows[-1], ids=[0] * 65)
     monkeypatch.setattr(served.scheduler.batcher, "max_num_batched_tokens", 64)
     calls = []
-    monkeypatch.setattr(model, "run", lambda batch: calls.append(batch))
+    monkeypatch.setattr(model, "run", calls.append)
     future = served.scheduler.submit(rows, deadline=None)
     with pytest.raises(RuntimeServiceError) as error:
         future.result(timeout=5)

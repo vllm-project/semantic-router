@@ -264,9 +264,7 @@ def test_an_unrelated_boolean_plugin_attribute_does_not_enable_strict_batches():
     model.device_thread = False
     scheduler = Scheduler(model, Batcher(EngineArgs(max_num_seqs=1)))
     scheduler.batcher.bind(model)
-    (future,) = scheduler.run_now(
-        [[item("a", 8), item("b", 8)]], deadlines=[None]
-    )
+    (future,) = scheduler.run_now([[item("a", 8), item("b", 8)]], deadlines=[None])
     assert future.result(timeout=5) == [[0.0, 8.0], [0.0, 8.0]]
 
 
