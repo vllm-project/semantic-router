@@ -70,8 +70,9 @@ class WorkItem(Protocol):
     carry ``cost``, the tokens it costs a forward when it has no token IDs
     (images, audio), and ``cache_key``, a content hash of everything its
     result depends on. Items of a plan that share a ``cache_group`` are answered
-    from the cache only if all of them are cached; otherwise all of them run, so
-    a grouped item must stay runnable (no ``SurfacePlan.cache_lookups`` hit).
+    from the cache only if all of them are cached; otherwise all of them run
+    (one that was cached keeps its value if the run expires), so a grouped item
+    must stay runnable (no ``SurfacePlan.cache_lookups`` hit).
     All three are optional attributes.
     """
 

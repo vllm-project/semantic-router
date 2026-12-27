@@ -287,7 +287,10 @@ class Prepared:
 
 @dataclass
 class _Lookup:
-    """A job group's result-cache hits and the items still to run, per member.
+    """A job group's cached values and the items still to run, per member.
+
+    An item that runs again with its ``cache_group`` is in both: its cached
+    value answers it if the run expires.
 
     ``futures`` is set when the planning thread already ran the misses
     (``Scheduler.run_now``), ``submitted`` when it tried to. ``run`` records
@@ -1766,12 +1769,13 @@ class Runtime:
             } - {None}
             for position, (item, key, cached, value) in enumerate(found):
                 hit = cached and getattr(item, "cache_group", None) not in partial
+                if cached:
+                    values[(member, position)] = value
                 if key is not None:
                     self.metrics.result_cache.labels(
                         model=served.label, outcome="hit" if hit else "miss"
                     ).inc()
                 if hit:
-                    values[(member, position)] = value
                     continue
                 items.append(item)
                 member_slots.append((member, position, key))
@@ -1826,11 +1830,11 @@ class Runtime:
                 outcomes[index] = _error_outcome(member_results)
                 continue
             for offset, (_, position, key) in enumerate(slots[member]):
-                value = (
-                    DEADLINE
-                    if isinstance(member_results, Expired)
-                    else member_results[offset]
-                )
+                if isinstance(member_results, Expired):
+                    # An item cached but run again with its group keeps its cached value.
+                    values.setdefault((member, position), DEADLINE)
+                    continue
+                value = member_results[offset]
                 values[(member, position)] = value
                 if key is not None and value is not DEADLINE and value is not None:
                     served.cache.put(key, value)

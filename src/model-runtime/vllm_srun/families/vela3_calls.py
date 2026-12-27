@@ -191,8 +191,13 @@ class MarkerNetworks:
                     for name in INDEX_INPUTS
                 ),
             )
-        return split_outputs(
+        outputs = split_outputs(
             batch,
             option_logits.float().cpu().numpy(),
             span_logits.float().cpu().numpy(),
         )
+        # Copied: a cached slice would keep the whole batch's logits alive.
+        return [
+            ([part.copy() for part in logits], None if block is None else block.copy())
+            for logits, block in outputs
+        ]

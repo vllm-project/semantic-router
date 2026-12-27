@@ -795,6 +795,29 @@ def test_items_are_keyed_by_their_call_and_its_inputs(model) -> None:
     assert set(keys) != {item.cache_key for item in model.plan(STATE, asked).items}
 
 
+def test_a_question_added_to_a_call_changes_every_key_of_the_call(model) -> None:
+    questions = {
+        "urgent": {"type": "noul", "instructions": "Is the request urgent?"},
+        "rude": {"type": "noul", "instructions": "Is it rude?"},
+    }
+    both = {item.cache_key for item in model.plan(STATE, questions).items}
+    del questions["rude"]
+    alone = {item.cache_key for item in model.plan(STATE, questions).items}
+    assert alone and not alone & both
+
+
+def test_outputs_do_not_keep_their_batch_alive(model) -> None:
+    questions = {
+        "urgent": {"type": "noul", "instructions": "Is the request urgent?"},
+        "rude": {"type": "noul", "instructions": "Is it rude?"},
+        "toxic": {"type": "span", "criteria": {"Violence": None}, "over": "user"},
+    }
+    outputs = model.run(model.plan(STATE, questions).items)
+    arrays = [a for logits, block in outputs for a in [*logits, block] if a is not None]
+    assert any(block is not None for _, block in outputs)
+    assert all(array.base is None for array in arrays)
+
+
 @pytest.mark.parametrize("entries", [16, 0])
 def test_the_result_cache_answers_repeated_decisions(
     package, monkeypatch, entries
@@ -849,8 +872,9 @@ def test_a_partly_evicted_call_runs_again_whole(package, monkeypatch) -> None:
         monkeypatch.setattr(
             engine_model,
             "encode",
-            lambda batch: shapes.append(tuple(batch.input_ids.shape))
-            or original(batch),
+            lambda batch: (
+                shapes.append(tuple(batch.input_ids.shape)) or original(batch)
+            ),
         )
         questions = {
             f"q{i}": {
@@ -911,6 +935,43 @@ def test_a_cached_question_is_answered_beside_an_expired_one(package, cached) ->
         runtime.stop()
 
 
+def test_a_cached_answer_survives_when_its_call_expires_running_again(
+    package, monkeypatch
+) -> None:
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu"),),
+            result_cache_entries=16,
+        )
+    )
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        questions = {
+            f"q{i}": {"type": "noul", "instructions": f"Is it urgent? {i}"}
+            for i in range(3)
+        }
+        body = {"state": STATE, "questions": questions}
+        first = client.post("/v1/decisions", json=body)
+        assert first.status_code == 200, first.text
+        cache = runtime.lookup(None).cache
+        assert len(cache._values) == len(questions)
+        cache._values.popitem()
+        stored: list[str] = []
+        monkeypatch.setattr(cache, "put", lambda key, value: stored.append(key))
+        again = client.post(
+            "/v1/decisions", json={**body, "options": {"deadline_ms": 0.001}}
+        )
+        assert not stored
+        assert again.status_code == 200, again.text
+        answers, expected = again.json()["answers"], first.json()["answers"]
+        expired = [key for key, answer in answers.items() if "error" in answer]
+        assert [answers[key]["error"] for key in expired] == ["deadline_exceeded"]
+        assert all(answers[k] == expected[k] for k in answers if k not in expired)
+    finally:
+        runtime.stop()
+
+
 def test_lookup_reruns_only_the_groups_with_a_miss() -> None:
     def item(key, group=None):
         return SimpleNamespace(cache_key=key, cache_group=group)
@@ -944,7 +1005,7 @@ def test_lookup_reruns_only_the_groups_with_a_miss() -> None:
         served=served, plan=SimpleNamespace(items=items, cache_lookups={})
     )
     lookup = Runtime._lookup(runtime, [(0, prepared)])
-    assert lookup.values == {(0, 2): 2, (0, 3): 3, (0, 4): 4}
+    assert lookup.values == {(0, 0): 1, (0, 2): 2, (0, 3): 3, (0, 4): 4}
     assert lookup.misses == [[items[0], items[1], items[5]]]
     assert lookup.slots == [[(0, 0, "a0"), (0, 1, "a1"), (0, 5, None)]]
     assert outcomes == ["miss", "miss", "hit", "hit", "hit"]
