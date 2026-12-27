@@ -20,11 +20,13 @@ import (
 
 type receiptMemoryStore struct {
 	noopMemoryStore
+	options memory.RetrieveOptions
 	results []*memory.RetrieveResult
 	err     error
 }
 
-func (store receiptMemoryStore) Retrieve(context.Context, memory.RetrieveOptions) ([]*memory.RetrieveResult, error) {
+func (store *receiptMemoryStore) Retrieve(_ context.Context, opts memory.RetrieveOptions) ([]*memory.RetrieveResult, error) {
+	store.options = opts
 	return store.results, store.err
 }
 
@@ -261,6 +263,47 @@ func TestReferenceMemoryCalibratedRequestPath(t *testing.T) {
 				assert.True(t, opts.HybridSearch)
 				assert.Equal(t, "weighted", opts.HybridMode)
 				assert.True(t, opts.AdaptiveThreshold)
+			}
+		})
+	}
+}
+
+func TestMemoryRecallDoesNotCompareRRFRanksWithCosineFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name, globalMode, sourceMode string
+		wantCount                    int
+	}{
+		{"store RRF", "rrf", "", 2},
+		{"source RRF", "weighted", "rrf", 2},
+		{"source weighted", "rrf", "weighted", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Both memories cleared the store's cosine floor. Their RRF
+			// scores are far below it, even with all three signals agreeing.
+			store := &receiptMemoryStore{results: []*memory.RetrieveResult{
+				{Memory: &memory.Memory{ID: "a", Content: "Project budget is $500."}, Score: 3.0 / 61},
+				{Memory: &memory.Memory{ID: "b", Content: "The next deadline is Friday."}, Score: 3.0 / 62},
+			}}
+			router := &OpenAIRouter{
+				Config: &config.RouterConfig{Memory: config.MemoryConfig{
+					InUse: true, Backend: "milvus", HybridSearch: true, HybridMode: tc.globalMode,
+				}},
+				MemoryStore: store,
+			}
+			floor := 0.7
+			source := config.ContextSource{
+				Type: config.ContextSourceMemory, HybridSearch: tc.sourceMode != "", HybridMode: tc.sourceMode,
+				Match: &config.MatchConfig{Recall: &config.MatchRecall{TopK: 2, MinSimilarity: &floor}},
+			}
+			ctx, request := contextRequestContext(config.ContextPluginConfig{Enabled: true, Sources: []config.ContextSource{source}})
+			require.NoError(t, router.retrieveContextSources(ctx, "What's the project budget?", request))
+			require.True(t, store.options.HybridSearch)
+			require.True(t, store.options.ThresholdSet)
+			require.Equal(t, float32(floor), store.options.Threshold)
+			require.Equal(t, tc.wantCount, ctx.MemoryResultCount)
+			if tc.wantCount > 0 {
+				assert.Contains(t, ctx.MemoryContext, "Project budget")
+				assert.Contains(t, ctx.MemoryContext, "Friday")
 			}
 		})
 	}

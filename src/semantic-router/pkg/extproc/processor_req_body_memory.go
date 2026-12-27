@@ -46,8 +46,14 @@ func (r *OpenAIRouter) retrieveMemorySource(
 	if !shouldSearch {
 		return nil
 	}
-	index := &memoryIndex{router: r, source: source, store: store, userID: userID}
 	block := r.Config.MemoryMatch(source)
+	options := memoryRecallOptions(r.Config, source, block.Recall)
+	if block.Recall != nil && options.HybridSearch && options.HybridMode == "rrf" {
+		// The store applies the cosine floor before fusion. Don't compare
+		// the returned rank scores to that floor again in the matcher.
+		block.Recall.MinSimilarity = nil
+	}
+	index := &memoryIndex{router: r, source: source, store: store, userID: userID, options: options}
 	result, err := r.matcher().Match(ctx.TraceContext, config.MatchMemory, &block, match.Input{Request: searchQuery, Index: index})
 	if err != nil {
 		recordMemoryOutcome(ctx, "unavailable", "retrieval_error", true)
@@ -92,28 +98,29 @@ type memoryIndex struct {
 	source    *config.ContextSource
 	store     memory.Store
 	userID    string
+	options   memory.RetrieveOptions
 	recalled  memory.MatchCandidates
 	retrieved int
 }
 
-func (x *memoryIndex) Recall(ctx context.Context, query string, recall config.MatchRecall) ([]match.Scored, error) {
-	cfg := x.router.Config
-	options := memory.RetrieveOptions{
-		Query:             query,
-		UserID:            x.userID,
-		Limit:             recall.TopK,
-		AdaptiveThreshold: cfg.Memory.AdaptiveThreshold,
-	}
+func memoryRecallOptions(cfg *config.RouterConfig, source *config.ContextSource, recall *config.MatchRecall) memory.RetrieveOptions {
+	options := memory.RetrieveOptions{AdaptiveThreshold: cfg.Memory.AdaptiveThreshold}
 	// Without a bound, the store recalls above its default_similarity_threshold.
-	if recall.MinSimilarity != nil {
+	if recall != nil && recall.MinSimilarity != nil {
 		options.Threshold, options.ThresholdSet = float32(*recall.MinSimilarity), true
 	}
 	switch {
-	case x.source.HybridSearch:
-		options.HybridSearch, options.HybridMode = true, x.source.HybridMode
+	case source.HybridSearch:
+		options.HybridSearch, options.HybridMode = true, source.HybridMode
 	case cfg.Memory.HybridSearch:
 		options.HybridSearch, options.HybridMode = true, cfg.Memory.HybridMode
 	}
+	return options
+}
+
+func (x *memoryIndex) Recall(ctx context.Context, query string, recall config.MatchRecall) ([]match.Scored, error) {
+	options := x.options
+	options.Query, options.UserID, options.Limit = query, x.userID, recall.TopK
 	results, err := x.store.Retrieve(ctx, options)
 	if err != nil {
 		return nil, err
