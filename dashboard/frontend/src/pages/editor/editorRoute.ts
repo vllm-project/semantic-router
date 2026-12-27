@@ -1,4 +1,9 @@
-import { formatDslName, quoteDSLString, serializeFields } from '@/lib/dslMutations'
+import {
+  formatDslName,
+  quoteDSLString,
+  serializeFields,
+  serializeModelRef,
+} from '@/lib/dslMutations'
 import type { RouteAlgoInput, RouteModelInput, RoutePluginInput } from '@/lib/dslMutations'
 import type { ASTAlgoSpec, ASTModelRef, ASTPluginRef, DSLFieldObject } from '@/types/dsl'
 import { algorithmFieldSchema, fieldProblems } from './editorSchemas'
@@ -52,20 +57,7 @@ export function routeDslPreview(
   const options = description.trim() ? ` (description = ${quoteDSLString(description.trim())})` : ''
   const lines = [`ROUTE ${formatDslName(name)}${options} {`, `  PRIORITY ${priority}`]
   if (when.trim()) lines.push('', `  WHEN ${when.trim().replace(/\s+/g, ' ')}`)
-  const refs = models
-    .filter((model) => model.model.trim())
-    .map((model) => {
-      const attrs: string[] = []
-      if (model.reasoning) attrs.push('reasoning = true')
-      if (model.effort) attrs.push(`effort = ${quoteDSLString(model.effort)}`)
-      if (model.reasoningDescription) {
-        attrs.push(`reasoning_description = ${quoteDSLString(model.reasoningDescription)}`)
-      }
-      if (model.paramSize) attrs.push(`param_size = ${quoteDSLString(model.paramSize)}`)
-      if (model.weight !== undefined) attrs.push(`weight = ${model.weight}`)
-      if (model.rung !== undefined) attrs.push(`rung = ${model.rung}`)
-      return `${quoteDSLString(model.model)}${attrs.length ? ` (${attrs.join(', ')})` : ''}`
-    })
+  const refs = models.filter((model) => model.model.trim()).map(serializeModelRef)
   if (refs.length) lines.push('', `  MODEL ${refs.join(',\n        ')}`)
   if (algorithm?.algoType) {
     const body = serializeFields(filled(algorithm.fields), '    ')

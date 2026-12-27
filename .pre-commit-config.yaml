@@ -165,17 +165,18 @@ repos:
   - repo: https://github.com/psf/black
     rev: 25.1.0
     hooks:
+      # The mobius family vendors the release's extension decoders byte for byte.
       - id: black
         args: [--check]
         language_version: python3
         files: \.py$
-        exclude: ^(\.venv/|venv/|env/|__pycache__/|\.git/|site-packages/)
+        exclude: ^(\.venv/|venv/|env/|__pycache__/|\.git/|site-packages/|src/model-runtime/vllm_srun/families/mobius/mobius_(values|ext_spandecode|ext_valuedecode|ext_release|boxes|ordinal|box_release)\.py$)
       - id: black
         alias: python-format
         stages: [manual]
         language_version: python3
         files: \.py$
-        exclude: ^(\.venv/|venv/|env/|__pycache__/|\.git/|site-packages/)
+        exclude: ^(\.venv/|venv/|env/|__pycache__/|\.git/|site-packages/|src/model-runtime/vllm_srun/families/mobius/mobius_(values|ext_spandecode|ext_valuedecode|ext_release|boxes|ordinal|box_release)\.py$)
 
   # Supply chain security scan (AST-based, tree-sitter)
   - repo: local

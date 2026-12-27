@@ -17,7 +17,7 @@ The one vocabulary every other file draws from.
 | `categories` | The groups routing recipes are listed under |
 | `scenarios` | What each routing recipe is for, one per recipe |
 | `deployments` | Where a style's models run: `cloud`, `self-hosted`, `hybrid` |
-| `decision_model_families` | Decision-model families, each with its title and the provider that publishes it: `decision-3`, `vela-3` |
+| `decision_model_families` | Decision-model families, each with its title and the provider that publishes it: `decision-3`, `vela-3`, `mobius` |
 | `platforms` | Where a decision model runs, with the `vllm-sr serve --platform` value and the Router's device: `cpu`, `amd` (`rocm`), `nvidia` (`cuda`) |
 | `hardware` | Hardware ids, `cpu` and the GPUs from [vLLM recipes](https://github.com/vllm-project/recipes)' taxonomy, each with its platform |
 | `router_harnesses` | The harness ids the Router's agent signal recognizes |
