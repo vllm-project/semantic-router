@@ -368,11 +368,11 @@ function Composer({
     ready: false,
     error: 'Select at least one benchmark.',
   })
-  const [targets, setTargets] = useState<Target[]>(() =>
-    availableTargets.filter((target) =>
-      rerun ? rerun.targetIDs.includes(target.id) : target.model === initialModel,
-    ),
-  )
+  const [targets, setTargets] = useState<Target[]>(() => {
+    if (!rerun) return availableTargets.filter((target) => target.model === initialModel)
+    const byID = new Map(availableTargets.map((target) => [target.id, target]))
+    return rerun.targetIDs.map((id) => byID.get(id)).filter((target) => target !== undefined)
+  })
   const [limits, setLimits] = useState(rerun ? { ...rerun.limits } : { ...DEFAULT_LIMITS })
   function changeCostPolicy(value: 'require_priced' | 'capability_only') {
     setCostPolicy(value)

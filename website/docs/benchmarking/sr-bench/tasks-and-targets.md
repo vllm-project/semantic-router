@@ -513,6 +513,7 @@ outside automatic source selection. These settings preserve the native defaults:
 Set every subject target to `session_mode: session_aware`. One Context sends the
 whole sequence with a stable session ID; different arms and runs get different
 IDs. A run supports one arm or a Router target followed by one direct backend.
+Dashboard re-runs keep the saved order of targets that are still registered.
 Use `kind: mom` and the real config hash for the Router, and `kind: single` for
 the backend. Paired URLs must differ, but a different URL does not establish
 model equivalence or matched cache state.

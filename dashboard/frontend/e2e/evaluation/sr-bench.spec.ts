@@ -664,6 +664,14 @@ test('re-run of a live run ignores a stale saved preview context', async ({ page
 test('re-run keeps the cache dataset, sampling and saved benchmark options', async ({ page }) => {
   const requests = await mockBench(page)
   const subject = { ...target, session_mode: 'session_aware' }
+  const router = {
+    ...subject,
+    id: 'router',
+    kind: 'mom',
+    model: 'recipe',
+    base_url: 'http://localhost:8001/v1',
+    config_hash: 'fixture-config',
+  }
   const saved = {
     ...run,
     id: 'cache-probe',
@@ -672,7 +680,7 @@ test('re-run keeps the cache dataset, sampling and saved benchmark options', asy
       seed: 0,
       sampling: { temperature: 0, max_tokens: 16 },
       limits: { max_output_tokens: 4096, total_timeout_s: 120 },
-      targets: [subject],
+      targets: [router, subject],
       cost_policy: 'capability_only',
       dataset: {
         path: '/prepared/cache.jsonl',
@@ -682,7 +690,7 @@ test('re-run keeps the cache dataset, sampling and saved benchmark options', asy
     },
   }
   await page.route('**/api/sr-bench/v1/targets', (route) =>
-    route.fulfill({ json: { targets: [subject] } }),
+    route.fulfill({ json: { targets: [subject, router] } }),
   )
   await page.route('**/api/sr-bench/v1/runs', (route) => route.fulfill({ json: { runs: [saved] } }))
   await page.goto('/observe/evaluations?view=new&rerun=cache-probe')
@@ -690,7 +698,11 @@ test('re-run keeps the cache dataset, sampling and saved benchmark options', asy
   await expect(page.getByRole('heading', { name: 'Plan ready for review' })).toBeVisible()
   expect(requests[0]).toEqual({
     match_options_from_run: saved.id,
-    manifest: expect.objectContaining({ seed: 0, sampling: { temperature: 0, max_tokens: 16 } }),
+    manifest: expect.objectContaining({
+      seed: 0,
+      sampling: { temperature: 0, max_tokens: 16 },
+      targets: [router, subject],
+    }),
   })
 })
 
