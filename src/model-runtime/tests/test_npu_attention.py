@@ -101,3 +101,115 @@ def test_attention_stays_off_the_npu_and_without_the_op(fake_torch_npu, monkeypa
         sys.modules, "torch_npu", SimpleNamespace(__version__="2.10.0.test")
     )
     assert npu_attention._op() is None
+
+
+def _npu_query(*, dtype=torch.bfloat16, head_dim=8):
+    return SimpleNamespace(
+        device=SimpleNamespace(type="npu", index=0),
+        dtype=dtype,
+        shape=(4, 2, head_dim),
+    )
+
+
+def test_attention_requires_the_opt_in(fake_torch_npu, monkeypatch):
+    """A measured SoC alone keeps SDPA until the deployment opts in."""
+    monkeypatch.delenv(npu_attention.OPT_IN_ENV, raising=False)
+    monkeypatch.setattr(npu_attention, "_device_soc", lambda device: "ascend910_93")
+    query = _npu_query()
+    assert npu_attention.attention(query, query, query, causal=True, scale=0.5) is None
+    assert fake_torch_npu == []
+
+
+def test_attention_requires_a_measured_soc(fake_torch_npu, monkeypatch):
+    """The opt-in alone keeps SDPA on an unmeasured SoC."""
+    monkeypatch.setenv(npu_attention.OPT_IN_ENV, "1")
+    monkeypatch.setattr(npu_attention, "_device_soc", lambda device: "ascend910b")
+    query = _npu_query()
+    assert npu_attention.attention(query, query, query, causal=True, scale=0.5) is None
+    assert fake_torch_npu == []
+
+
+def test_attention_uses_the_fused_op_on_a_measured_soc_with_the_opt_in(
+    fake_torch_npu, monkeypatch
+):
+    """Measured SoC plus opt-in reaches the fused TND op."""
+    monkeypatch.setenv(npu_attention.OPT_IN_ENV, "1")
+    monkeypatch.setattr(npu_attention, "_device_soc", lambda device: "ascend910_93")
+    calls = []
+
+    def fake_fused(op, query, key, value, *, causal, scale):
+        calls.append((query, key, value, causal, scale))
+        return "fused-out"
+
+    monkeypatch.setattr(npu_attention, "_fused_infer_attention", fake_fused)
+    query = _npu_query()
+    assert (
+        npu_attention.attention(query, query, query, causal=False, scale=0.25)
+        == "fused-out"
+    )
+    assert calls == [(query, query, query, False, 0.25)]
+
+
+def test_device_soc_reads_the_measured_device_name(monkeypatch):
+    """Ascend910_9362 resolves to the measured ascend910_93 soc_version."""
+    fake_npu = SimpleNamespace(
+        get_device_properties=lambda index: SimpleNamespace(name="Ascend910_9362")
+    )
+    monkeypatch.setattr(torch, "npu", fake_npu, raising=False)
+    assert npu_attention._device_soc(SimpleNamespace(index=0)) == "ascend910_93"
+
+
+def fake_tnd_fused_infer_attention(**kwargs):
+    """The TND op's causal/non-causal contract in eager FP32."""
+    assert kwargs["input_layout"] == "TND"
+    query, key, value = kwargs["query"], kwargs["key"], kwargs["value"]
+    groups = kwargs["num_heads"] // kwargs["num_key_value_heads"]
+    if groups > 1:
+        key = key.repeat_interleave(groups, dim=1)
+        value = value.repeat_interleave(groups, dim=1)
+    q = query.float().transpose(0, 1)
+    k = key.float().transpose(0, 1)
+    v = value.float().transpose(0, 1)
+    scores = torch.matmul(q, k.transpose(-1, -2)) * kwargs["scale"]
+    if kwargs["sparse_mode"] == 3:
+        q_len, k_len = query.shape[0], key.shape[0]
+        rows = torch.arange(q_len, device=query.device)[:, None]
+        cols = torch.arange(k_len, device=query.device)[None, :]
+        allowed = cols <= (k_len - q_len) + rows
+        scores = scores.masked_fill(~allowed, torch.finfo(scores.dtype).min)
+    out = torch.matmul(torch.softmax(scores, dim=-1), v).transpose(0, 1)
+    return out.to(query.dtype), None
+
+
+@pytest.mark.parametrize(
+    ("query_len", "key_len", "causal"),
+    [
+        (8, 8, True),  # short equal-length causal
+        (3, 17, True),  # short-Q / long-K causal
+        (5, 17, False),  # non-causal
+    ],
+)
+def test_fused_tnd_matches_the_branch_sdpa_path(query_len, key_len, causal):
+    """Short and asymmetric segments keep the TND wrapper aligned with the SDPA path."""
+    from vllm_srun.engines.native.models import branch
+
+    torch.manual_seed(5)
+    heads, kv_heads, head_dim = 4, 2, 16
+    query = torch.randn(query_len, heads, head_dim)
+    key = torch.randn(key_len, kv_heads, head_dim)
+    value = torch.randn(key_len, kv_heads, head_dim)
+    scale = head_dim**-0.5
+    got = npu_attention._fused_infer_attention(
+        fake_tnd_fused_infer_attention, query, key, value, causal=causal, scale=scale
+    )
+    want = branch._sdpa_attention(
+        query,
+        key,
+        value,
+        [0, query_len],
+        [0, key_len],
+        causal=causal,
+        scale=scale,
+        groups=heads // kv_heads,
+    )
+    torch.testing.assert_close(got, want, atol=1e-5, rtol=1e-5)

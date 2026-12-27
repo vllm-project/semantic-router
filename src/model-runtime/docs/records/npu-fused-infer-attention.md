@@ -7,11 +7,13 @@ Status: **measured on Ascend 910_9362 (199), CANN 9.1.0, torch_npu 2.10.0.post4*
 
 `engines/native/models/branch.py::_sdpa_attention` now asks
 `accel/npu_attention.attention` for each segment first: on the NPU (bf16/fp16,
-head dim <= 256) it calls `torch_npu.npu_fused_infer_attention_score` in the
-packed `[T, H, D]` (TND) layout — `sparse_mode=3` with the op's compressed
-2048x2048 causal mask for a causal segment, `sparse_mode=0` without a mask for
-a non-causal one — and keeps `F.scaled_dot_product_attention` when the op or
-device does not qualify. Inputs and outputs stay `[T, H, D]`, so the transposes
+head dim <= 256) on the measured `ascend910_93` soc_version (Ascend910_9362)
+with the explicit `VLLM_SRUN_FUSED_ATTN` opt-in it calls
+`torch_npu.npu_fused_infer_attention_score` in the packed `[T, H, D]` (TND)
+layout — `sparse_mode=3` with the op's compressed 2048x2048 causal mask for a
+causal segment, `sparse_mode=0` without a mask for a non-causal one — and keeps
+`F.scaled_dot_product_attention` when the device, dtype, opt-in, soc_version or
+op does not qualify. Inputs and outputs stay `[T, H, D]`, so the transposes
 around the old SDPA call are gone. The per-segment loop and the end-aligned
 causal block contract are unchanged.
 
@@ -55,11 +57,34 @@ causal 2048/8192, 0.000977/0.000488 block causal, 0.000244 block non-causal).
 ## Tests
 
 `tests/test_npu_attention.py` (faked `torch_npu`: TND kwargs, causal mask,
-non-causal, contiguity, fallback) and `tests/test_state_once.py`'s
-`test_sdpa_attention_prefers_the_npu_fused_kernel`: `test_npu_attention.py` +
-`test_state_once.py` give **89 passed** on CPU (vllm-ascend image). On device
-`test_branch_fia_npu.py` checks `_sdpa_attention`/`_attend` against
-`reference_attention` and times 16k/32k/64k.
+non-causal, contiguity, measured-SoC and opt-in gating, fallback; short
+equal-length causal, short-Q/long-K causal and non-causal TND-vs-SDPA parity)
+and `tests/test_state_once.py`'s `test_sdpa_attention_prefers_the_npu_fused_kernel`:
+`test_npu_attention.py` + `test_state_once.py` + the parity-tool tests give
+**124 passed, 2 skipped** on CPU (vllm-ascend image). On device
+`tools/npu_branch_attention_parity.py` gives the reproducible short/asymmetric/
+non-causal parity check; `test_branch_fia_npu.py` checks
+`_sdpa_attention`/`_attend` against `reference_attention` and times
+16k/32k/64k.
+
+## Short / asymmetric / non-causal parity check
+
+`tools/npu_branch_attention_parity.py` uses fixed-seed BF16 inputs at the
+record's head shape (16Q / 4KV, D=256) and compares
+`npu_attention._fused_infer_attention` against the branch's per-segment SDPA
+path. It calls the op wrapper directly so it can run on any NPU that ships the
+op; `npu_attention.attention` keeps the measured-SoC + `VLLM_SRUN_FUSED_ATTN`
+rollout gate. Run on Ascend 910B2 (CANN 9.1.0, torch 2.10.0+cpu,
+torch_npu 2.10.0.post7), a different SoC from the Ascend 910_9362 measurements
+above:
+
+| case | Q | K | causal | max abs delta | finite |
+|---|---:|---:|---|---:|---|
+| `short_equal_causal` | 64 | 64 | yes | 0.00195312 | true |
+| `short_q_long_k_causal` | 17 | 4096 | yes | 0.000488281 | true |
+| `non_causal` | 17 | 4096 | no | 0.000488281 | true |
+
+All three stay within the record's 0.02 readiness tolerance (`passed: true`).
 
 ## Reproduction
 
@@ -68,3 +93,11 @@ Artifacts on 199 under `/home/j00987262/sr-npu/bench/`:
 `framework-comparison/alt-fia/{conv1,fia1,conv2,fia2}/` (A/B ladders),
 `calib/{probs_conv,probs_fia}.json` (probabilities),
 `calib/test_branch_fia_npu.py` (op-level).
+
+The reproducible parity check runs with fixed-seed inputs on the pinned device
+stack:
+
+```bash
+python tools/npu_branch_attention_parity.py --device npu:0 \
+  --output branch-attention-parity.json
+```

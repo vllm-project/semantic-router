@@ -7,6 +7,11 @@ runs. Measured on Ascend910_9362 against the per-segment
 147.9 / 139.0 TFLOPS vs 108.7 / 92.7 / 85.1 at 16k / 32k / 64k (1.47-1.63x),
 max |diff| 2e-3..4e-3 on BF16.
 
+The record covers Ascend910_9362 (soc_version ``ascend910_93``) only, and the op
+is approximate (a different accumulation than the SDPA path), so it stays off
+by default: ``attention`` takes it only on that measured SoC and behind the
+explicit ``VLLM_SRUN_FUSED_ATTN`` opt-in.
+
 The op's fast path is the TND layout: the same op in BNSD runs at the SDPA
 path's speed. TND also matches the branch layout already -- queries, keys and
 values arrive as ``[T, H, D]`` contiguous and the output comes back in that
@@ -16,15 +21,26 @@ A causal segment uses ``sparse_mode=3`` (right-down causal: the diagonal is
 aligned at the bottom-right, matching ``reference_attention``'s block contract)
 with the op's compressed 2048x2048 causal mask; a non-causal segment uses
 ``sparse_mode=0`` without a mask. ``attention`` returns ``None`` off the NPU,
-outside bf16/fp16, beyond the op's 256 head dim, or without the op, and the
-caller keeps ``F.scaled_dot_product_attention``.
+outside bf16/fp16, beyond the op's 256 head dim, without the op, or unless the
+measured ``ascend910_93`` SoC and the ``VLLM_SRUN_FUSED_ATTN`` opt-in both
+apply; the caller keeps ``F.scaled_dot_product_attention``.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import torch
+
+from . import npu_soc
+
+# The SoC the op was measured on, keyed by CANN soc_version: Ascend910_9362 is
+# ascend910_93 (accel/npu_soc.py). The op is approximate (2e-3..4e-3 BF16 diff),
+# so it never becomes a default kernel: attention needs this measured set and
+# the deployment's opt-in.
+MEASURED = frozenset({"ascend910_93"})
+OPT_IN_ENV = "VLLM_SRUN_FUSED_ATTN"
 
 # The compressed causal mask side the op takes with sparse_mode=3: beyond it
 # the kernel applies the compressed pattern to the full sequence.
@@ -53,6 +69,31 @@ def _op() -> Any:
     if module is None:
         return None
     return getattr(module, "npu_fused_infer_attention_score", None)
+
+
+def measured(soc: str | None) -> bool:
+    """Whether the infer-attention op was measured on ``soc`` (the gate's whitelist)."""
+    return soc in MEASURED
+
+
+def opted_in() -> bool:
+    """Whether the deployment asked for the approximate attention (``OPT_IN_ENV``)."""
+    return os.environ.get(OPT_IN_ENV, "").strip().lower() not in ("", "0", "false")
+
+
+def _device_soc(device: torch.device) -> str | None:
+    """The CANN soc_version of ``device``, or ``None`` when unknown or unrecorded."""
+    npu = getattr(torch, "npu", None)
+    if npu is None:
+        return None
+    try:
+        index = getattr(device, "index", None)
+        if index is None:
+            index = npu.current_device()
+        properties = npu.get_device_properties(index)
+    except Exception:
+        return None
+    return npu_soc.of(getattr(properties, "name", None))
 
 
 def causal_mask(device: torch.device) -> torch.Tensor:
@@ -112,12 +153,18 @@ def attention(
     causal: bool,
     scale: float,
 ) -> torch.Tensor | None:
-    """One segment through the fused infer-attention op, or ``None`` to keep SDPA."""
+    """One segment through the fused infer-attention op, or ``None`` to keep SDPA.
+
+    The op is approximate, so it is taken only on the measured SoC and with the
+    deployment's ``VLLM_SRUN_FUSED_ATTN`` opt-in.
+    """
     if query.device.type != "npu":
         return None
     if query.dtype not in (torch.bfloat16, torch.float16):
         return None
     if query.shape[-1] > MAX_HEAD_DIM:
+        return None
+    if not opted_in() or not measured(_device_soc(query.device)):
         return None
     op = _op()
     if op is None:
