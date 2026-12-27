@@ -223,3 +223,76 @@ func TestModelRefRequestParamsRejectedOnCandidateIterationsAndNativeExecution(t 
 		t.Fatalf("expected native execution rejection for modelRefs.request_params, got %v", err)
 	}
 }
+
+func TestRequestParamsEmptyBlockedParamsRoundTripPreservesClear(t *testing.T) {
+	cfg, err := ParseYAMLBytes([]byte(`version: v0.5
+listeners:
+  - name: public
+    address: 0.0.0.0
+    port: 8888
+providers:
+  defaults:
+    model: gemma4
+  models:
+    - name: gemma4
+      backend_refs:
+        - name: primary
+          endpoint: 127.0.0.1:8000
+          protocol: http
+    - name: qwen
+      backend_refs:
+        - name: primary
+          endpoint: 127.0.0.1:8001
+          protocol: http
+recipes:
+  - name: default
+    decisions:
+      - name: route_1
+        priority: 10
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: gemma4
+            request_params:
+              blocked_params: []
+          - model: qwen
+            request_params:
+              temperature: 0.5
+        plugins:
+          - type: request_params
+            configuration:
+              blocked_params: [min_p, top_k]
+`))
+	if err != nil {
+		t.Fatalf("parse YAML failed: %v", err)
+	}
+
+	encoded, err := yaml.Marshal(CanonicalConfigFromRouterConfig(cfg))
+	if err != nil {
+		t.Fatalf("marshal canonical YAML failed: %v", err)
+	}
+	if !strings.Contains(string(encoded), "blocked_params: []") {
+		t.Fatalf("expected blocked_params: [] in marshaled YAML, got:\n%s", encoded)
+	}
+
+	roundTripped, err := ParseYAMLBytes(encoded)
+	if err != nil {
+		t.Fatalf("re-parse YAML failed: %v", err)
+	}
+	decision := roundTripped.Decisions[0]
+	if decision.ModelRefs[0].RequestParams == nil || decision.ModelRefs[0].RequestParams.BlockedParams == nil || len(decision.ModelRefs[0].RequestParams.BlockedParams) != 0 {
+		t.Fatalf("expected gemma4 ModelRef BlockedParams to stay non-nil empty slice after YAML round-trip, got %+v", decision.ModelRefs[0].RequestParams)
+	}
+	if decision.ModelRefs[1].RequestParams == nil || decision.ModelRefs[1].RequestParams.BlockedParams != nil {
+		t.Fatalf("expected qwen ModelRef BlockedParams to remain nil (inherit) after YAML round-trip, got %+v", decision.ModelRefs[1].RequestParams)
+	}
+	gemmaEff := decision.EffectiveRequestParams(&decision.ModelRefs[0])
+	if len(gemmaEff.BlockedParams) != 0 {
+		t.Fatalf("expected gemma4 effective BlockedParams to be cleared after round-trip, got %v", gemmaEff.BlockedParams)
+	}
+	qwenEff := decision.EffectiveRequestParams(&decision.ModelRefs[1])
+	if len(qwenEff.BlockedParams) != 2 {
+		t.Fatalf("expected qwen effective BlockedParams to inherit decision blocklist after round-trip, got %v", qwenEff.BlockedParams)
+	}
+}

@@ -219,6 +219,8 @@ func optionShape(v *Val, key string) bool {
 		return v.Int != nil || v.Float != nil
 	case "rung":
 		return v.Int != nil
+	case "request_params":
+		return v.Object != nil
 	}
 	return false
 }
@@ -227,7 +229,7 @@ var routeOptionKeys = map[string]bool{"description": true, "on_unknown": true}
 
 var modelOptionKeys = map[string]bool{
 	"reasoning": true, "effort": true, "mode": true, "reasoning_description": true,
-	"lora": true, "param_size": true, "weight": true, "rung": true,
+	"lora": true, "param_size": true, "weight": true, "rung": true, "request_params": true,
 }
 
 // optionErrors reports a modifier whose key is not read or whose value cannot
@@ -674,7 +676,7 @@ func rawToModelRef(r *rawModelRef) *ModelRef {
 			}
 		case "request_params":
 			if v.Object != nil {
-				m.RequestParams = entriesToMap(v.Object.Fields)
+				m.RequestParams = objectEntriesToMap(v.Object.Fields)
 			}
 		}
 	}

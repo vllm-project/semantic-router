@@ -90,8 +90,8 @@ func requestParamsConfigToFields(cfg *config.RequestParamsPluginConfig) map[stri
 	if cfg == nil {
 		return fields
 	}
-	if len(cfg.BlockedParams) > 0 {
-		var items []Value
+	if cfg.BlockedParams != nil {
+		items := make([]Value, 0, len(cfg.BlockedParams))
 		for _, s := range cfg.BlockedParams {
 			items = append(items, StringValue{V: s})
 		}

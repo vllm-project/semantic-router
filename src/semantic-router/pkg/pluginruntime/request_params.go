@@ -49,26 +49,38 @@ func ApplyRequestParams(request *llmprotocol.Request, policy *config.RequestPara
 
 func applySamplingDefaults(request *llmprotocol.Request, policy *config.RequestParamsPluginConfig) []string {
 	var defaulted []string
-	if llmprotocol.DefaultFloat64(&request.Sampling.Temperature, policy.Temperature) {
+	if !policyBlocksSamplingField(policy, "temperature") && llmprotocol.DefaultFloat64(&request.Sampling.Temperature, policy.Temperature) {
 		defaulted = append(defaulted, "temperature")
 	}
-	if llmprotocol.DefaultFloat64(&request.Sampling.TopP, policy.TopP) {
+	if !policyBlocksSamplingField(policy, "top_p") && llmprotocol.DefaultFloat64(&request.Sampling.TopP, policy.TopP) {
 		defaulted = append(defaulted, "top_p")
 	}
-	if llmprotocol.DefaultInt64(&request.Sampling.TopK, policy.TopK) {
+	if !policyBlocksSamplingField(policy, "top_k") && llmprotocol.DefaultInt64(&request.Sampling.TopK, policy.TopK) {
 		defaulted = append(defaulted, "top_k")
 	}
-	if llmprotocol.DefaultFloat64(&request.Sampling.MinP, policy.MinP) {
+	if !policyBlocksSamplingField(policy, "min_p") && llmprotocol.DefaultFloat64(&request.Sampling.MinP, policy.MinP) {
 		defaulted = append(defaulted, "min_p")
 	}
-	if llmprotocol.DefaultFloat64(&request.Sampling.RepetitionPenalty, policy.RepetitionPenalty) {
+	if !policyBlocksSamplingField(policy, "repetition_penalty") && llmprotocol.DefaultFloat64(&request.Sampling.RepetitionPenalty, policy.RepetitionPenalty) {
 		defaulted = append(defaulted, "repetition_penalty")
 	}
-	if llmprotocol.DefaultFloat64(&request.Sampling.FrequencyPenalty, policy.FrequencyPenalty) {
+	if !policyBlocksSamplingField(policy, "frequency_penalty") && llmprotocol.DefaultFloat64(&request.Sampling.FrequencyPenalty, policy.FrequencyPenalty) {
 		defaulted = append(defaulted, "frequency_penalty")
 	}
-	if llmprotocol.DefaultFloat64(&request.Sampling.PresencePenalty, policy.PresencePenalty) {
+	if !policyBlocksSamplingField(policy, "presence_penalty") && llmprotocol.DefaultFloat64(&request.Sampling.PresencePenalty, policy.PresencePenalty) {
 		defaulted = append(defaulted, "presence_penalty")
 	}
 	return defaulted
+}
+
+func policyBlocksSamplingField(policy *config.RequestParamsPluginConfig, target string) bool {
+	if policy == nil {
+		return false
+	}
+	for _, field := range policy.BlockedParams {
+		if strings.TrimSpace(field) == target {
+			return true
+		}
+	}
+	return false
 }

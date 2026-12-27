@@ -126,6 +126,30 @@ func TestOptionalSamplingKeepsAMessagesModelEligible(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []config.ModelRef{claude}, filtered.CandidateModels)
 
+	// A ModelRef sampling default for a field Messages drops (e.g. min_p: 0.05)
+	// is projected before capability validation, so the Messages candidate
+	// remains eligible and the outbound request omits min_p.
+	minPDefault := 0.05
+	claudeWithMinP := claude
+	claudeWithMinP.RequestParams = &config.RequestParamsPluginConfig{MinP: &minPDefault}
+	defaultCtx := optionalSamplingContext(t, router, "claude_only", false, "")
+	defaultCtx.SemanticRequest.Sampling.MinP = nil
+	defaultDecision := *defaultCtx.VSRSelectedDecision
+	defaultDecision.ModelRefs = []config.ModelRef{claudeWithMinP}
+	defaultCtx.VSRSelectedDecision = &defaultDecision
+	defaultCtx.VSREligibleModelRefs = cloneModelRefs(defaultDecision.ModelRefs)
+	require.NoError(t, router.candidateCapabilityMismatch(defaultCtx, claudeWithMinP, defaultCtx.SemanticRequest, defaultCtx.VSRSelectedDecision, nil, nil, true))
+	filteredWithDefault, err := router.capabilityEligibleSelectionContext(&selection.SelectionContext{
+		DecisionName: "claude_only", CandidateModels: []config.ModelRef{claudeWithMinP},
+	}, nil, defaultCtx)
+	require.NoError(t, err)
+	require.Equal(t, []config.ModelRef{claudeWithMinP}, filteredWithDefault.CandidateModels)
+	_, err = router.prepareProviderDispatch(defaultCtx.SemanticRequest, "claude", "claude_only", false, defaultCtx)
+	require.NoError(t, err)
+	body, err := router.encodeDispatchRequest(defaultCtx)
+	require.NoError(t, err)
+	require.NotContains(t, sentFields(t, body), "min_p", "min_p default reached Messages: %s", body)
+
 	several := optionalSamplingContext(t, router, "claude_only", false, `"n":2,`)
 	require.Error(t, router.candidateCapabilityMismatch(several, claude, several.SemanticRequest, several.VSRSelectedDecision, nil, nil, true),
 		"n=2 is a real requirement Messages cannot meet")

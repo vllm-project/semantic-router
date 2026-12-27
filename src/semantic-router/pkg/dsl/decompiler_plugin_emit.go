@@ -119,7 +119,7 @@ func formatRequestParamsConfigEntries(cfg *config.RequestParamsPluginConfig) []s
 		return nil
 	}
 	var fields []string
-	if len(cfg.BlockedParams) > 0 {
+	if cfg.BlockedParams != nil {
 		fields = append(fields, fmt.Sprintf("blocked_params: %s", formatStringArray(cfg.BlockedParams)))
 	}
 	if cfg.DefaultMaxTokens != nil {

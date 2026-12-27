@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -109,7 +110,7 @@ type RequestParamsPluginConfig struct {
 	// MaxN is the maximum allowed value for n (number of completions).
 	MaxN *int `json:"max_n,omitempty" yaml:"max_n,omitempty"`
 	// Sampling defaults supply scalar parameters only when the caller omits them
-	// (or after blocked_params removes them).
+	// and the field is not present in the effective blocked_params.
 	Temperature       *float64 `json:"temperature,omitempty" yaml:"temperature,omitempty" jsonschema:"minimum=0,maximum=2"`
 	TopP              *float64 `json:"top_p,omitempty" yaml:"top_p,omitempty" jsonschema:"minimum=0,maximum=1"`
 	TopK              *int64   `json:"top_k,omitempty" yaml:"top_k,omitempty" jsonschema:"minimum=-1"`
@@ -439,6 +440,61 @@ func MergeRequestParamsConfig(base, over *RequestParamsPluginConfig) *RequestPar
 	return merged
 }
 
+// MarshalYAML preserves an explicit empty blocked_params slice ([]string{})
+// while omitting a nil BlockedParams so inheritance vs. explicit clearing
+// survives YAML round-trips.
+func (c RequestParamsPluginConfig) MarshalYAML() (interface{}, error) {
+	if c.BlockedParams != nil && len(c.BlockedParams) == 0 {
+		type withBlocked struct {
+			DefaultMaxTokens  *OutputTokenDefault `yaml:"default_max_tokens,omitempty"`
+			BlockedParams     []string            `yaml:"blocked_params"`
+			MaxTokensLimit    *int                `yaml:"max_tokens_limit,omitempty"`
+			MaxN              *int                `yaml:"max_n,omitempty"`
+			Temperature       *float64            `yaml:"temperature,omitempty"`
+			TopP              *float64            `yaml:"top_p,omitempty"`
+			TopK              *int64              `yaml:"top_k,omitempty"`
+			MinP              *float64            `yaml:"min_p,omitempty"`
+			RepetitionPenalty *float64            `yaml:"repetition_penalty,omitempty"`
+			FrequencyPenalty  *float64            `yaml:"frequency_penalty,omitempty"`
+			PresencePenalty   *float64            `yaml:"presence_penalty,omitempty"`
+		}
+		return withBlocked{
+			DefaultMaxTokens:  c.DefaultMaxTokens,
+			BlockedParams:     []string{},
+			MaxTokensLimit:    c.MaxTokensLimit,
+			MaxN:              c.MaxN,
+			Temperature:       c.Temperature,
+			TopP:              c.TopP,
+			TopK:              c.TopK,
+			MinP:              c.MinP,
+			RepetitionPenalty: c.RepetitionPenalty,
+			FrequencyPenalty:  c.FrequencyPenalty,
+			PresencePenalty:   c.PresencePenalty,
+		}, nil
+	}
+	type plain RequestParamsPluginConfig
+	return plain(c), nil
+}
+
+// MarshalJSON preserves an explicit empty blocked_params slice ([]string{})
+// while omitting a nil BlockedParams so inheritance vs. explicit clearing
+// survives JSON and StructuredPayload round-trips.
+func (c RequestParamsPluginConfig) MarshalJSON() ([]byte, error) {
+	if c.BlockedParams != nil && len(c.BlockedParams) == 0 {
+		type plain RequestParamsPluginConfig
+		out := struct {
+			plain
+			BlockedParams []string `json:"blocked_params"`
+		}{
+			plain:         plain(c),
+			BlockedParams: []string{},
+		}
+		return json.Marshal(out)
+	}
+	type plain RequestParamsPluginConfig
+	return json.Marshal(plain(c))
+}
+
 // Clone returns a deep copy of RequestParamsPluginConfig.
 func (c *RequestParamsPluginConfig) Clone() *RequestParamsPluginConfig {
 	if c == nil {
@@ -450,7 +506,8 @@ func (c *RequestParamsPluginConfig) Clone() *RequestParamsPluginConfig {
 		copyCfg.DefaultMaxTokens = &v
 	}
 	if c.BlockedParams != nil {
-		copyCfg.BlockedParams = append([]string(nil), c.BlockedParams...)
+		copyCfg.BlockedParams = make([]string, len(c.BlockedParams))
+		copy(copyCfg.BlockedParams, c.BlockedParams)
 	}
 	if c.MaxTokensLimit != nil {
 		v := *c.MaxTokensLimit

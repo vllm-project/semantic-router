@@ -356,7 +356,33 @@ func (r *OpenAIRouter) applyDispatchRequestParams(
 	request *llmprotocol.Request,
 	ctx *RequestContext,
 ) (bool, error) {
-	return r.applyDispatchRequestParamsForRef(request, nil, "", ctx)
+	policy := config.RequestParamsPluginOf(requestPlugins(r.Config, ctx))
+	if policy == nil {
+		return false, nil
+	}
+	basePolicy := policy.Clone()
+	// Shared Looper request construction strips decision-blocked parameters and
+	// applies output-token bounds, while deferring sampling defaults to each
+	// candidate hop so per-ModelRef overrides can supply their own defaults.
+	basePolicy.Temperature = nil
+	basePolicy.TopP = nil
+	basePolicy.TopK = nil
+	basePolicy.MinP = nil
+	basePolicy.RepetitionPenalty = nil
+	basePolicy.FrequencyPenalty = nil
+	basePolicy.PresencePenalty = nil
+	var decisionName string
+	if ctx != nil && ctx.VSRSelectedDecision != nil {
+		decisionName = ctx.VSRSelectedDecision.Name
+	}
+	var recipeName config.RecipeName
+	if ctx != nil {
+		recipeName = ctx.Routing.RecipeName()
+	}
+	return r.applySemanticRequestParams(
+		basePolicy, request,
+		config.RoutingDecisionKey(recipeName, decisionName),
+	)
 }
 
 func (r *OpenAIRouter) applyDispatchRequestParamsForModel(

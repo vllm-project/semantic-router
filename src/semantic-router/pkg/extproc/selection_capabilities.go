@@ -59,7 +59,11 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 	if err != nil {
 		return err
 	}
-	preview := *request
+	candidateReq, err := selection.EffectiveCandidateRequestForRef(request, decision, &ref)
+	if err != nil {
+		return err
+	}
+	preview := *candidateReq
 	if decision != nil && !preserveExplicitAnthropicReasoningOff(&preview, format) {
 		if format != llmprotocol.OpenAIChatV1 {
 			if family := r.getModelReasoningFamily(ref.Model); family != nil {
@@ -78,10 +82,7 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 	if err = r.modelToolLimitMismatch(ref.Model, len(preview.Tools)); err != nil {
 		return err
 	}
-	demand, err := selection.EffectiveCandidateDemandForRef(&preview, decision, &ref)
-	if err != nil {
-		return err
-	}
+	demand := selection.DemandForRequest(&preview)
 	if !countReserves {
 		demand = demand.WithoutReserves()
 	}

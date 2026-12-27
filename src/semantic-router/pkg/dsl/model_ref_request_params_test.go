@@ -23,6 +23,7 @@ func TestModelRefRequestParamsSurvivesDSLRoundTrip(t *testing.T) {
           - model: model-b
             use_reasoning: false
             request_params:
+              blocked_params: []
               default_max_tokens: 2048
               temperature: 0.7
               top_p: 0.8
@@ -34,11 +35,15 @@ func TestModelRefRequestParamsSurvivesDSLRoundTrip(t *testing.T) {
         plugins:
           - type: request_params
             configuration:
+              blocked_params: [min_p]
               max_n: 1
               temperature: 0.5`))
 
 	if !strings.Contains(rt.dsl, `request_params = {`) {
 		t.Fatalf("expected inline request_params in exported DSL:\n%s", rt.dsl)
+	}
+	if !strings.Contains(rt.dsl, `blocked_params: []`) {
+		t.Fatalf("expected explicit empty blocked_params: [] in exported DSL:\n%s", rt.dsl)
 	}
 	if !strings.Contains(rt.dsl, `default_max_tokens: "auto"`) {
 		t.Fatalf("expected default_max_tokens: \"auto\" in exported DSL:\n%s", rt.dsl)
@@ -58,6 +63,12 @@ func TestModelRefRequestParamsSurvivesDSLRoundTrip(t *testing.T) {
 
 	original := answerDecision(t, rt.original)
 	deployed := answerDecision(t, rt.deployed)
+	if deployed.ModelRefs[1].RequestParams == nil || deployed.ModelRefs[1].RequestParams.BlockedParams == nil || len(deployed.ModelRefs[1].RequestParams.BlockedParams) != 0 {
+		t.Fatalf("expected model-b BlockedParams to preserve non-nil empty slice after DSL round trip, got %+v", deployed.ModelRefs[1].RequestParams)
+	}
+	if eff := deployed.EffectiveRequestParams(&deployed.ModelRefs[1]); len(eff.BlockedParams) != 0 {
+		t.Fatalf("expected model-b effective BlockedParams to remain cleared after DSL round trip, got %v", eff.BlockedParams)
+	}
 	if diff := cmp.Diff(original.ModelRefs, deployed.ModelRefs); diff != "" {
 		t.Fatalf("modelRefs changed in DSL round trip (-original +deployed):\n%s\nDSL:\n%s", diff, rt.dsl)
 	}

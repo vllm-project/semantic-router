@@ -45,7 +45,7 @@ func TestRequestParamsBlocksPromptCacheKey(t *testing.T) {
 	}
 }
 
-func TestRequestParamsSamplingDefaultsPreserveExplicitCallerAndApplyAfterBlock(t *testing.T) {
+func TestRequestParamsSamplingDefaultsPreserveExplicitCallerAndKeepBlockedAbsent(t *testing.T) {
 	tempDefault := 1.0
 	topPDefault := 0.95
 	topKDefault := int64(64)
@@ -63,7 +63,7 @@ func TestRequestParamsSamplingDefaultsPreserveExplicitCallerAndApplyAfterBlock(t
 		},
 	}
 	result, err := ApplyRequestParams(request, &config.RequestParamsPluginConfig{
-		BlockedParams:     []string{"top_p"},
+		BlockedParams:     []string{"top_p", "min_p"},
 		Temperature:       &tempDefault,
 		TopP:              &topPDefault,
 		TopK:              &topKDefault,
@@ -75,19 +75,22 @@ func TestRequestParamsSamplingDefaultsPreserveExplicitCallerAndApplyAfterBlock(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Explicit caller temperature (0.2) is preserved; blocked top_p (0.5) is cleared and replaced by default (0.95).
+	// Explicit caller temperature (0.2) is preserved; fields in effective blocked_params (top_p, min_p) remain absent.
 	if *request.Sampling.Temperature != 0.2 {
 		t.Fatalf("explicit caller temperature overwritten: got %v, want 0.2", *request.Sampling.Temperature)
 	}
-	if *request.Sampling.TopP != 0.95 {
-		t.Fatalf("blocked top_p was not defaulted: got %v, want 0.95", *request.Sampling.TopP)
+	if request.Sampling.TopP != nil {
+		t.Fatalf("blocked top_p must remain absent, got %v", *request.Sampling.TopP)
 	}
-	if *request.Sampling.TopK != 64 || *request.Sampling.MinP != 0.05 ||
+	if request.Sampling.MinP != nil {
+		t.Fatalf("blocked min_p must remain absent even when default is set, got %v", *request.Sampling.MinP)
+	}
+	if *request.Sampling.TopK != 64 ||
 		*request.Sampling.RepetitionPenalty != 1.1 || *request.Sampling.FrequencyPenalty != 0.2 ||
 		*request.Sampling.PresencePenalty != 1.5 {
 		t.Fatalf("sampling defaults were not applied: %+v", request.Sampling)
 	}
-	if !result.Changed || len(result.DefaultedParams) != 6 {
+	if !result.Changed || len(result.DefaultedParams) != 4 {
 		t.Fatalf("unexpected DefaultedParams: %+v", result)
 	}
 }

@@ -156,7 +156,7 @@ func valueToInterface(v Value) interface{} {
 	case BoolValue:
 		return val.V
 	case ArrayValue:
-		var arr []interface{}
+		arr := make([]interface{}, 0, len(val.Items))
 		for _, item := range val.Items {
 			arr = append(arr, valueToInterface(item))
 		}
