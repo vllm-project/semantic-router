@@ -51,6 +51,12 @@ MILVUS_IMAGE = "docker.io/milvusdb/milvus:v2.3.3"
 CONTAINER_STOP_GRACE_SECONDS = 40
 CONTAINER_STOP_COMMAND_TIMEOUT_SECONDS = CONTAINER_STOP_GRACE_SECONDS + 10
 
+# A local runtime answers in milliseconds. Bounding every probe and short
+# mutation here keeps a wedged Docker/Podman socket from hanging `serve`,
+# `status`, or `stop` forever; a timeout is reported as a failure, never as
+# an absent container.
+RUNTIME_COMMAND_TIMEOUT_SECONDS = 10
+
 
 def container_status(container_name):
     """
@@ -73,6 +79,7 @@ def container_status(container_name):
             capture_output=True,
             text=True,
             check=False,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
         )
         if result.returncode != 0:
             return "not found"
@@ -174,11 +181,21 @@ def container_remove_container(container_name):
     runtime = get_container_runtime()
     try:
         log.info(f"Removing container: {container_name}")
-        subprocess.run([runtime, "rm", container_name], check=True, capture_output=True)
+        subprocess.run(
+            [runtime, "rm", container_name],
+            check=True,
+            capture_output=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
+        )
         log.info(f"Container removed: {container_name}")
         return True
     except subprocess.CalledProcessError as exc:
         log.error(f"Failed to remove container: {exc}")
+        return False
+    except subprocess.TimeoutExpired:
+        log.error(
+            f"Timed out removing container; removal is unconfirmed: {container_name}"
+        )
         return False
 
 
@@ -249,7 +266,13 @@ def container_create_network(network_name):
         "{{.Name}}",
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
+        )
         existing_networks = {
             line.strip() for line in result.stdout.splitlines() if line.strip()
         }
@@ -258,14 +281,24 @@ def container_create_network(network_name):
             return (0, "", "")
     except subprocess.CalledProcessError:
         pass
+    except subprocess.TimeoutExpired:
+        return (1, "", f"Timed out listing networks: {network_name}")
 
     cmd = [runtime, "network", "create", network_name]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
+        )
         log.info(f"Created network: {network_name}")
         return (0, result.stdout, result.stderr)
     except subprocess.CalledProcessError as exc:
         return (exc.returncode, exc.stdout, exc.stderr)
+    except subprocess.TimeoutExpired:
+        return (1, "", f"Timed out creating network: {network_name}")
 
 
 def container_remove_network(network_name):
@@ -274,10 +307,18 @@ def container_remove_network(network_name):
     cmd = [runtime, "network", "rm", network_name]
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
+        )
         return (0, result.stdout, result.stderr)
     except subprocess.CalledProcessError as exc:
         return (exc.returncode, exc.stdout, exc.stderr)
+    except subprocess.TimeoutExpired:
+        return (1, "", f"Timed out removing network: {network_name}")
 
 
 def container_start_redis(
@@ -723,8 +764,9 @@ def _running_container_for_network_alias(
             capture_output=True,
             text=True,
             check=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
         )
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return None
 
     try:

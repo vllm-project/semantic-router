@@ -352,3 +352,34 @@ def test_startup_container_operations_bound_subprocess_wait(monkeypatch, operati
     else:
         assert container_services.container_logs("router", timeout=0.25) is False
     assert observed == [0.25]
+
+
+def test_runtime_probes_and_removals_bound_subprocess_wait(monkeypatch):
+    observed = []
+
+    def answered(command, **kwargs):
+        observed.append(kwargs.get("timeout"))
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(container_services.subprocess, "run", answered)
+
+    container_services.container_status("router")
+    container_services.container_remove_container("router")
+    container_services.container_create_network("vllm-sr-network")
+    container_services.container_remove_network("vllm-sr-network")
+
+    assert observed and all(timeout for timeout in observed)
+
+
+def test_a_wedged_runtime_probe_reports_a_failure_not_a_block(monkeypatch):
+    def wedged(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 10))
+
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(container_services.subprocess, "run", wedged)
+
+    assert container_services.container_status("router") == "error"
+    assert container_services.container_remove_container("router") is False
+    assert container_services.container_create_network("vllm-sr-network")[0] != 0
+    assert container_services.container_remove_network("vllm-sr-network")[0] != 0
