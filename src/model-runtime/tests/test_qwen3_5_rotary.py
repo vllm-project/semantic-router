@@ -17,11 +17,15 @@ from vllm_srun.engines.native.models.qwen3_5 import (
 from vllm_srun.testing.fixtures import qwen3_5_config
 
 
+# The longer Decision 3 text fixture exposes CPU sin/cos rounding differences.
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
-def test_cached_text_rotary_matches_mrope_forward_exactly(dtype: torch.dtype) -> None:
+@pytest.mark.parametrize("length", [25, 339])
+def test_cached_text_rotary_matches_mrope_forward_exactly(
+    dtype: torch.dtype, length: int
+) -> None:
     config = qwen3_5_config(384)
     rotary = Qwen3_5Rotary(config)
-    batch, length = 3, 25
+    batch = 3
     x = torch.empty((batch, length, config["hidden_size"]), dtype=dtype)
     key = (x.device, dtype)
 
