@@ -364,11 +364,7 @@ def uses_trial_parent(item, parent_sha):
     return (
         "transport_review" not in item
         and item["policy_sha256"] == parent_sha
-        and item["source"]["kind"]
-        not in (
-            "direct_model",
-            "provider_endpoint",
-        )
+        and item["source"]["kind"] == "initial_parent"
     )
 
 

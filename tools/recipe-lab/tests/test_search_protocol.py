@@ -174,6 +174,27 @@ class SearchProtocolTest(unittest.TestCase):
             "sha256": digest(path.read_bytes()),
         }
 
+    def test_pool_counts_window_behaviors_on_observed_prefixes(self):
+        doc = fixtures.get(self.run_fixture.root / "draft/config.yaml")
+        base = {
+            "config_sha256": self.space["base_config_sha256"],
+            "public_model": "public",
+        }
+        space = dict(self.space, allowed_upper=[4, 8])
+        for counts, expected in (([4], ["4"]), ([4, 6], ["4", "8"])):
+            traces = [
+                (task, encode_rows(receipts(counts)), task) for task in ("one", "two")
+            ]
+            coverage = search_protocol.action_report(base, doc, space, traces, 1)
+            actions = [
+                dict(a, class_id=str(a["upper"]))
+                for a in coverage["actions"]
+                if not a["parent"]
+            ]
+            report = search_protocol.class_report([coverage], actions, 1)
+            self.assertEqual(report["distinct_new_classes"], len(expected))
+            self.assertEqual(sorted(report["random_class_order"]), expected)
+
     def test_single_action_blocks_comparison_even_with_seed_and_budget(self):
         r = self.result()
         self.assertEqual(r["distinct_new_classes"], 1)
@@ -248,6 +269,15 @@ class SearchProtocolTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "duplicate target"):
             self.result(target, target)
+
+    def test_ambiguous_task_names_are_rejected_in_both_orders(self):
+        ids = ["b" * 64, "d" * 64]
+        self.split("dev", ids)
+        self.split("holdout", ["c" * 64])
+        targets = [self.target_record(k, [4, 6]) for k in ids]
+        for order in (targets, targets[::-1]):
+            with self.assertRaisesRegex(ValueError, "ambiguous development"):
+                self.result(*order, trials=1)
 
     def test_same_allocated_dev_is_accepted_and_holdout_evidence_is_not_opened(self):
         self.space["allowed_upper"] = [3, 4, 6, 8]
@@ -612,7 +642,11 @@ class V2ActionSpacesTest(unittest.TestCase):
         )
         self.assertEqual(report["excluded_action_spaces"], [])
         self.assertIsNone(report["allowed_upper"])
-        self.assertEqual(report["distinct_new_classes"], len(identifiers))
+        self.assertEqual(report["distinct_new_classes"], 1)
+        self.assertEqual(
+            report["comparison"]["shared_class_representatives"],
+            ["condition:fast:guarded:negated"],
+        )
         self.assertEqual(
             report["comparison"]["class_representative_source"],
             "historical_prefixes",
@@ -660,7 +694,7 @@ class V2ActionSpacesTest(unittest.TestCase):
             "condition:fast:guarded:negated",
             [action["class_id"] for action in report["actions"]],
         )
-        self.assertEqual(report["distinct_new_classes"], 2)
+        self.assertEqual(report["distinct_new_classes"], 0)
 
     def test_changed_parent_qualification_is_excluded(self):
         window = self.space("window.json", self.window)

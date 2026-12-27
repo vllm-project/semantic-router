@@ -187,19 +187,31 @@ Use one workspace for the study. First run `search-preflight` on the common tool
 4. Give the adapter the returned `holdout_assignments`. They interleave the three frozen choices, fixed SR and the direct strong model. Before launching a run, write its `assignment_id`, `instruction_sha256`, `policy_sha256` and `controls_sha256` into its execution binding. Capture a distinct episode fingerprint, elapsed time and the independent outcome for every attempt. Keep native receipts and exporter provenance. Freeze scans every measurement already in the workspace, including raw and rendered prompt identities, under the enrollment and ledger locks before it claims the holdout tasks.
 5. Run `improver-eval --study NAME --manifest FILE`. Use the audited matrix schema from `headroom`, with `split: holdout`, the `freeze_sha256`, and an explicit `invalid_attempts` array. Every row includes the freeze and instruction hashes plus pinned `binding` and `outcome` files. The outcome has the assignment ID, episode digest, seconds, assessment, pinned `native_run` and, for a valid grade, pinned `grade`; the native receipt must carry the frozen assignment and the independent grade must agree with the exported strict result. An episode already recorded in development evidence is refused. Both evaluation inputs and the stored verdict can be rechecked. A second, different matrix for the same study is rejected. When two methods deliver the same policy, their search costs remain comparable, and the Markdown report renders the guided-versus-method comparisons with independent task and repeat counts.
 
-A v2 protocol (`recipe-lab-search-preflight-v2`) adds `tree_guided` as a
-fourth method, an optional frozen `tree`, and one or more `action_spaces`, each
-with an inline qualification record; a space without a passing qualification
-is excluded and blocks enrollment. Tree-guided trials use a
+A fixed-root v2 or v3 comparison with `tree_guided` requires a pinned
+`tree` at enrollment. Run `search-stage --study NAME --decide` to allocate
+the next tree-guided slot. Each entry in `action_spaces` pins a passing
+qualification. Window values indistinguishable on the development prefixes
+share one representative. Use unique task names across development packets.
+Tree-guided trials use a
 `recipe-lab-schedule-v3` card whose `mode`, `tree_node` and
 `allocator_receipt` must agree on the tree hash, the selected class and the
-`EXPLORE`/`EXPLOIT` choice.
+allocator decision. `MEASURE` repeats an existing candidate on the same tasks.
 
 The usage manifest has `schema: recipe-lab-search-usage-v1`, `enrollment`, `method` and `calls`. Each call pins a sibling `recipe-lab-proposal-call-v1` receipt containing the enrollment, method, trial study and provider response. The response supplies its ID and prompt, completion and total tokens. A capture with no proposer calls uses an empty list. Completeness of exported calls, runtime timestamps and native grader correctness belong to the adapter.
 
-Before starting the second or a later trial for a method, update
+Before dispatch, update
 `search-enrollments/<study>/<method>-usage.json` in the workspace with all
-previous proposer calls. The scheduler reads that file when admitting the trial.
+known proposer calls including the current slot. A later slot requires this
+file even when empty. Admission records observed calls and freeze rechecks
+their digests. Missing or changed receipts invalidate the comparison.
+
+For a synthetic check, declare `wiring_only: true` in the protocol or
+evaluation manifest. Inspect `allocator_version`, pairwise `arm_divergence`,
+`within_noise`, `unused_episodes` and `pilot_episodes` in the result.
+Identical delivered policies cannot establish a quality advantage.
+The acceptance experiment in [#8238](https://github.com/vllm-project/semantic-router/issues/8238)
+still requires a real matched-budget, three-arm SWE-bench holdout with
+frozen selections. Keep the protocol, allocator receipts and report together.
 
 The scheduler checks the chosen configuration and the method's remaining whole-episode budget before dispatch. An invalid attempt consumes a slot in that budget. A task already in progress keeps the agent's normal termination conditions. The proposer or its calling adapter controls token spending while a proposal is generated. Final accounting verifies the exported usage against the enrolled ceiling.
 

@@ -418,25 +418,27 @@ def development_result(feedback, *, staged, local, mde_seconds=None, policy=None
     observed = step.get("intervention", {}).get("status")
     if staged and observed in ("unknown", "unobserved"):
         return "revise", f"actual routing intervention {observed}", 0.0
+    progress = feedback if status == "met" else local if staged else None
+    if progress and acceptance(progress) == "met" and mde_seconds:
+        gains = [
+            rule
+            for comparison in progress.values()
+            for group in ("improve_all", "improve_any")
+            for rule in comparison.get(group, ())
+            if rule["passed"]
+        ]
+        if gains and all(
+            rule["metric"] in ("seconds", JOINT_TIME, PENALIZED_TIME)
+            and rule["gain"] < mde_seconds
+            for rule in gains
+        ):
+            return "revise", "paired difference within MDE", None
     if status == "met":
         if policy:
             credit = _ranked_credit(feedback, policy, mde_seconds)
             if credit is None:
                 return "revise", "paired difference within MDE", None
             return "advance", "declared baseline objectives met", credit
-        gains = [
-            rule
-            for comparison in feedback.values()
-            for group in ("improve_all", "improve_any")
-            for rule in comparison.get(group, ())
-            if rule["passed"]
-        ]
-        if mde_seconds and all(
-            rule["metric"] in ("seconds", JOINT_TIME, PENALIZED_TIME)
-            and rule["gain"] < mde_seconds
-            for rule in gains
-        ):
-            return "revise", "paired difference within MDE", None
         return "advance", "declared baseline objectives met", reward(feedback)
     if staged and local and acceptance(local) == "met":
         return "advance", "local progress only; fixed objectives not met", 0.0

@@ -395,7 +395,7 @@ class DeliveryEvidenceTest(unittest.TestCase):
             "costly",
         )
 
-    def test_observed_direction_controls_bias_without_reversing_coordinates(self):
+    def test_observed_direction_does_not_change_the_fixed_prior(self):
         nodes = [
             replay_node("label", 7, direction="toward_strong"),
             replay_node("remove", 7),
@@ -406,7 +406,7 @@ class DeliveryEvidenceTest(unittest.TestCase):
         result = allocator.select(source, state(), mode("EXPLORE"))
         label, remove, reverse = result["candidates"]
         self.assertEqual(label["score"], remove["score"])
-        self.assertGreater(remove["score"], reverse["score"])
+        self.assertEqual(remove["score"], reverse["score"])
         self.assertEqual(label["delivery_direction"], "toward_fast")
         self.assertEqual(reverse["delivery_direction"], "toward_strong")
         self.assertEqual(json.dumps(source), before)
@@ -880,7 +880,7 @@ class AllocatorTest(unittest.TestCase):
                 self.assertIsNone(receipt["selected"])
                 self.assertEqual(receipt["candidates"], [])
 
-    def test_no_correctness_headroom_downweights_toward_strong(self):
+    def test_headroom_does_not_change_the_prior_or_first_selection(self):
         classes = [
             cls(
                 "condition",
@@ -909,26 +909,12 @@ class AllocatorTest(unittest.TestCase):
             "no_correctness_headroom": True
         }
         receipt = allocator.select(saturated, state(), mode("EXPLORE"))
-        self.assertEqual(
-            receipt["selected"]["class_id"], "condition:strong:failure:negated"
-        )
-        self.assertEqual(
-            receipt["direction_bias"],
-            {
-                "no_correctness_headroom": True,
-                "excluded": [],
-                "factor": allocator.DIRECTION_FACTOR,
-                "fallback": False,
-            },
-        )
-        self.assertEqual(receipt["excluded"], [])
-        self.assertEqual(len(receipt["candidates"]), 2)
-        # Historic call duration alone cannot justify exploring the strong direction.
-        classes[0]["exposure_seconds"] = 1.0
-        receipt = allocator.select(saturated, state(), mode("EXPLORE"))
-        self.assertEqual(receipt["selected"]["class_id"], classes[1]["class_id"])
+        self.assertEqual(receipt["selected"], plain["selected"])
+        self.assertEqual(receipt["candidates"], plain["candidates"])
+        self.assertIsNone(receipt["direction_bias"])
+        self.assertEqual(receipt["allocator_version"], allocator.VERSION)
 
-    def test_only_strong_candidates_remain_a_downweighted_fallback(self):
+    def test_strong_only_candidates_keep_the_same_prior(self):
         classes = [
             cls(
                 "condition",
@@ -948,13 +934,7 @@ class AllocatorTest(unittest.TestCase):
             receipt["selected"]["class_id"],
             "condition:strong:difficulty:deep:negated",
         )
-        self.assertEqual(
-            (
-                receipt["direction_bias"]["fallback"],
-                receipt["direction_bias"]["factor"],
-            ),
-            (True, allocator.DIRECTION_FACTOR),
-        )
+        self.assertIsNone(receipt["direction_bias"])
         self.assertEqual(receipt["excluded"], [])
 
     def test_receipt_is_deterministic(self):

@@ -12,7 +12,7 @@ from tests.test_loop import get, put
 trial = staged.trial
 
 
-def prepare(pilot, mode, extra, width=1):
+def prepare(pilot, mode, extra, width=1, **options):
     cli = pilot.run.cli
     staged.install_recipe(pilot)
     evidence = staged.observed_prefixes(pilot, "fixed")
@@ -24,6 +24,7 @@ def prepare(pilot, mode, extra, width=1):
         episodes=4,
         **({"max_concurrency": width} if width > 1 else {}),
         recovery={"mode": mode, "extra_episodes": extra},
+        **options,
         parent_selection="portfolio",
         ranking={"priorities": ["resolved", "seconds"]},
         promotion={"guards": [{"metric": "resolved"}]},
@@ -277,3 +278,113 @@ def test_cannot_replace_task_failure_or_overdraw_reserve(trial):
 def test_reject_ambiguous_recovery(spec):
     with pytest.raises(ValueError):
         recovery.resolve(spec)
+
+
+@pytest.mark.parametrize("failure_first", [False, True])
+def test_outage_never_clears_a_protected_loss(trial, failure_first):
+    poll = prepare(
+        trial, "restart_trial", 2, width=2, protected_tasks=["guard", "task"]
+    )
+    a, b = poll()["assignments"]
+    claim(poll, a)
+    claim(poll, b)
+    receipts = [
+        outage(trial, a),
+        trial.fresh_run(b, strict=False, fresh_replay_ids=True),
+    ]
+    for row in reversed(receipts) if failure_first else receipts:
+        put(trial.attempt, row)
+        step = poll("--attempt", trial.attempt)
+    assert step["status"] == "drop" and step["regressed_task"] == b["task"]
+    assert step["recovery"]["restarts"] == 0
+    protocol, common, enrollment = trial.search
+    parent = trial.ledger.measure(trial.base)["config_sha256"]
+    result = staged.freeze(
+        trial.root,
+        trial.run.cli,
+        enrollment,
+        protocol,
+        common,
+        parent,
+        [trial.active_card],
+    )
+    assert result["methods"][staged.METHOD]["policy_sha256"] == parent
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_conflicting_grades_block_direct_recovery_and_freeze(trial, late, capsys):
+    import shutil
+
+    poll = prepare(trial, "resume", 0)
+    slot = poll()["next"]
+    claim(poll, slot)
+    good = trial.fresh_run(slot, strict=True, fresh_replay_ids=True)
+    put(trial.attempt, good)
+    if late:
+        step = poll("--attempt", trial.attempt)
+        assert step == poll("--attempt", trial.attempt)
+        original = trial.root / slot["assignment_id"]
+        copied = trial.run.cli(
+            "record",
+            "--run",
+            original,
+            "--arm",
+            "draft",
+            "--config",
+            original / "config.yaml",
+            "--public-model",
+            "public",
+            "--strong",
+            "A",
+            "--hypothesis",
+            "second ledger import",
+        )
+        put(trial.attempt, {**good, "measurement": copied["record_id"]})
+        assert step == poll("--attempt", trial.attempt)
+        assert submit(trial, poll, step["next"])["status"] == "advance"
+    second = trial.root / "duplicate"
+    shutil.copytree(trial.root / slot["assignment_id"], second)
+    folder = second / "dsh/runs" / slot["task"] / "draft/main"
+    bad = {"correct": False, "criteria": {"delivered": {"passed": False}}}
+    put(folder / "grade/score.json", bad)
+    put(
+        folder / "result.json",
+        dict(get(folder / "result.json"), grade=bad, execution_id="other"),
+    )
+    trial.run.cli(
+        "record",
+        "--run",
+        second,
+        "--arm",
+        "draft",
+        "--config",
+        second / "config.yaml",
+        "--public-model",
+        "public",
+        "--strong",
+        "A",
+        "--hypothesis",
+        "other outcome",
+    )
+    for command in (("--attempt", trial.attempt), ("--reconcile",)):
+        with pytest.raises(SystemExit):
+            poll(*command)
+        elapsed = trial.ledger.measure(good["measurement"])["cases"][slot["task"]][
+            "seconds"
+        ]
+        message = capsys.readouterr().err
+        assert "2 physical episodes" in message
+        assert f"{2 * elapsed:g} recorded seconds" in message
+    if late:
+        protocol, common, enrollment = trial.search
+        with pytest.raises(SystemExit):
+            staged.freeze(
+                trial.root,
+                trial.run.cli,
+                enrollment,
+                protocol,
+                common,
+                slot["config_sha256"],
+                [trial.active_card],
+            )
+        assert "multiple grades" in capsys.readouterr().err

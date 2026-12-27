@@ -3,6 +3,7 @@
 import math
 import secrets
 from contextlib import ExitStack
+from itertools import combinations
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import (
@@ -16,7 +17,13 @@ from recipe_lab.core.loop_evidence import (
 from recipe_lab.evidence import decision_summary, execution_usage
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
 from recipe_lab.planning.headroom import paired, read_matrix, summarize
-from recipe_lab.search import baselines, objectives, search_accounting, search_protocol
+from recipe_lab.search import (
+    allocator,
+    baselines,
+    objectives,
+    search_accounting,
+    search_protocol,
+)
 from recipe_lab.search import stages as search_stages
 
 METHODS = search_protocol.METHODS
@@ -69,6 +76,10 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         r["task"]: ledger.measure(r["measurement"])["cases"][r["task"]]["controls"]
         for r in target["tasks_by_instruction"].values()
     }
+    check(
+        len(allocation) == len(target["tasks_by_instruction"]),
+        "ambiguous development task names",
+    )
     allowed_selection = {parent["config_sha256"]}
     trials, evidence = [], []
     spend, invalid, valid_seconds, invalid_seconds = 0, 0, 0.0, 0.0
@@ -83,18 +94,18 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
     )
     budget = meta["shared_budget_per_method"]
     tokens, usage_by_trial = search_accounting.proposal_usage_by_trial(
-        folder, spec["usage"], used, enrollment, method
+        folder, spec["usage"], used, enrollment, method, registry=stage_folder
     )
     for slot, ref in enumerate(cards):
         check(
-            sum(usage_by_trial.get(study, 0) for study in slots[:slot])
+            sum(usage_by_trial.get(study, 0) for study in slots[: slot + 1])
             <= budget["proposal_model_tokens"],
             "proposal budget already exceeded before this trial",
         )
         path, card_bytes = pinned_path(folder, ref)
         outcome = decision_summary.summarize(ledger, path)
         parent_sha = parent["config_sha256"]
-        if adaptive or "ranking" in enrollment:
+        if adaptive or "ranking" in enrollment or "protected_tasks" in enrollment:
             registered = parse(
                 (
                     stage_folder / (component(outcome["study"]) + ".closed.json")
@@ -152,6 +163,17 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
             and outcome["parent_config_sha256"] == parent_sha,
             "unclosed or different-parent development trial",
         )
+        check(
+            outcome["task_controls_sha256"].keys() == allocation.keys(),
+            "trial must cover the full development allocation",
+        )
+        if "protected_tasks" in enrollment:
+            loss = outcome.get("regressed_task")
+            check(
+                registered.get("protected_loss")
+                == (loss if loss in enrollment["protected_tasks"] else None),
+                "protected regression differs from replay",
+            )
         for task, control_sha in outcome["task_controls_sha256"].items():
             check(
                 task in allocation
@@ -159,8 +181,27 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 "trial differs from frozen target task or development controls",
             )
         candidate = outcome["candidate_sha256"]
+        card = parse(card_bytes)
+        if method == "tree_guided" and not adaptive:
+            from recipe_lab.search import fixed_root  # noqa: PLC0415
+
+            fixed_root.verify(
+                ledger, stage_folder, enrollment, card, candidate, slots[slot]
+            )
+            check(
+                enrollment["fixed_tree"]["sha256"] == meta["tree_sha256"]
+                and card["based_on"] == preflight["based_on"],
+                "enrolled tree or parent changed",
+            )
         check(
-            adaptive or (candidate in configs and candidate not in trials),
+            adaptive
+            or (
+                candidate in configs
+                and (
+                    candidate not in trials
+                    or (method == "tree_guided" and card.get("mode") == "MEASURE")
+                )
+            ),
             "trial outside shared representatives or repeated",
         )
         check(outcome["state_sha256"] not in used, "trial state reused across methods")
@@ -203,11 +244,11 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         ):
             allowed_selection.add(candidate)
         trials.append(candidate)
-        card = parse(card_bytes)
         evidence.append(
             {
                 "study": outcome["study"],
                 "decision": outcome["decision"],
+                **({"within_noise": True} if outcome.get("within_noise") else {}),
                 "card_sha256": outcome["card_sha256"],
                 "state_sha256": sha(outcome["state_sha256"]),
                 "guard": outcome["guard_task"],
@@ -315,12 +356,28 @@ def prompt_aliases(args, report, allocated):
 def recorded_task_ids(ledger, aliases):
     seen = set()
     for row in ledger.rows():
-        if row.get("kind") != "measurement":
+        if row.get("kind") not in ("measurement", "endpoint"):
             continue
         for identity in search_protocol.instruction_ids(row).values():
             seen.add(identity)
             seen.update(aliases.get(identity, ()))
     return seen
+
+
+def _search_evidence(report):
+    pilots = {
+        r["qualification_sha256"]: r["pilot_episodes"]
+        for r in report["qualified_action_spaces"]
+    }
+    return {
+        "allocator_version": allocator.VERSION,
+        "pilot_episodes": (
+            sum(pilots.values())
+            if all(x is not None for x in pilots.values())
+            else None
+        ),
+        "wiring_only": report.get("wiring_only", False),
+    }
 
 
 def freeze(ledger, args):
@@ -429,12 +486,17 @@ def freeze(ledger, args):
         "protocol_sha256": report["protocol_sha256"],
         "selections_sha256": digest(raw),
         "search_enrollment": enrollment["enrollment"],
-        "preflight_sha256": digest(canonical(report).encode()),
+        "preflight_sha256": enrollment["preflight_sha256"],
         "budget": report["comparison"]["shared_budget_per_method"],
         "methods": selected,
         "controls": controls,
         **frozen_controls,
-        **({"fast_model": parent["fast_model"]} if parent.get("fast_model") else {}),
+        **(
+            {"fast_model": parent["fast_model"]}
+            if configured and parent.get("fast_model")
+            else {}
+        ),
+        **(_search_evidence(report) if "tree_guided" in methods else {}),
         "holdout_instructions": sorted(allocated["holdout"]),
         "holdout_repeats": n,
     }
@@ -451,6 +513,15 @@ def freeze(ledger, args):
         )
         locks.enter_context(from_loop.writer_lock(ledger.path.with_suffix(".lock")))
         for method, result in selected.items():
+            search_accounting.proposal_usage_by_trial(
+                args.selections.parent,
+                spec["methods"][method]["usage"],
+                set(),
+                enrollment,
+                method,
+                registry=search_accounting.enrollment_root(ledger)
+                / enrollment["study"],
+            )
             if "stage_transitions" in enrollment:
                 check(
                     result["stage_history"]
@@ -558,7 +629,8 @@ def verify_holdout_sources(
     roles,
     direct_policy=None,
     *,
-    timed=False
+    timed=False,
+    legacy=False,
 ):
     expected = assignment_id(
         fingerprint, row["arm"], row["instruction_sha256"], row["repeat"]
@@ -600,8 +672,21 @@ def verify_holdout_sources(
         "native run does not match the frozen assignment",
     )
     check(
-        native.get("assessment") == result["assessment"]
-        and native.get("seconds") == result["seconds"],
+        (
+            legacy
+            and set(native)
+            == {
+                "assignment_id",
+                "episode_sha256",
+                "instruction_sha256",
+                "policy_sha256",
+                "controls_sha256",
+            }
+        )
+        or (
+            native.get("assessment") == result["assessment"]
+            and native.get("seconds") == result["seconds"]
+        ),
         "native run assessment or duration differs from the exported outcome",
     )
     if valid:
@@ -650,6 +735,7 @@ def verify_holdout_sources(
     return {
         "task": row["task"],
         **budget,
+        **({"wiring_only": True} if _wiring_only(native) else {}),
         "repeat": row["repeat"],
         "policy_sha256": row["policy_sha256"],
         "episode_sha256": row["episode_sha256"],
@@ -671,24 +757,75 @@ def method_comparison(fixed, policies, baseline, candidate):
     return {"same_policy": False, **paired(fixed[baseline], fixed[candidate])}
 
 
-def check_distinct_request_usage(by_arm):
+def _request_ids(usage):
+    for call in usage.get("calls") or []:
+        if call.get("replay_id"):
+            yield ("replay", call["replay_id"])
+        if call.get("request_id") and call.get("run_id"):
+            yield ("native", call["run_id"], call["request_id"])
+    for name, fingerprint in usage.get("source_sha256", {}).items():
+        if name in ("native", "dsh", "events", "replay") and fingerprint != digest(b""):
+            yield ("log", fingerprint)
+
+
+def _development_requests(ledger):
     seen = set()
+    for row in ledger.rows():
+        if (
+            row.get("kind") not in ("measurement", "endpoint")
+            or row.get("split") != "dev"
+        ):
+            continue
+        for case in row["cases"].values():
+            seen.update(_request_ids(case.get("usage") or {}))
+        for path, fingerprint in row["evidence"].items():
+            if Path(path).name in (
+                "requests.jsonl",
+                "router-replay.jsonl",
+                "events.jsonl",
+            ):
+                seen.add(("log", fingerprint))
+    return seen
+
+
+def check_distinct_request_usage(by_arm, development=()):
+    seen = set(development)
     for attempts in by_arm.values():
         for attempt in attempts:
-            usage = attempt["usage"]
-            ids = set()
-            for call in usage["calls"] or []:
-                if call.get("replay_id"):
-                    ids.add(("replay", call["replay_id"]))
-                if call.get("request_id") and call.get("run_id"):
-                    ids.add(("native", call["run_id"], call["request_id"]))
-            if usage["calls"] and "native" in usage["source_sha256"]:
-                ids.add(("native_log", usage["source_sha256"]["native"]))
+            ids = set(_request_ids(attempt["usage"]))
             check(
                 seen.isdisjoint(ids),
-                "holdout requests reused across assignments or retries",
+                "holdout requests reused across assignments or retries or from development",
             )
             seen.update(ids)
+
+
+def _wiring_only(record):
+    flag = record.get("wiring_only", False)
+    check(type(flag) is bool, "wiring_only must be boolean")
+    return flag or record.get("backend_mode") in (
+        "loopback",
+        "mock",
+        "stub",
+        "synthetic",
+    )
+
+
+def arm_divergence(methods):
+    """Pairwise evidence independent of the number of trials each arm spent."""
+    result = []
+    for left, right in combinations(methods, 2):
+        a, b = (methods[k]["tried"] for k in (left, right))
+        result.append(
+            {
+                "methods": [left, right],
+                "same_sequence": a == b,
+                "shared": len(set(a) & set(b)),
+                "only_left": len(set(a) - set(b)),
+                "only_right": len(set(b) - set(a)),
+            }
+        )
+    return result
 
 
 def score(ledger, study, fingerprint, manifest_path):
@@ -697,6 +834,9 @@ def score(ledger, study, fingerprint, manifest_path):
     )
     methods = list(study["methods"])
     dev_episodes = development_episodes(ledger)
+    legacy = study["schema"] == "recipe-lab-search-freeze-v1" and set(methods) == set(
+        METHODS
+    )
     policies = {
         **study["controls"],
         **{m: study["methods"][m]["policy_sha256"] for m in methods},
@@ -749,6 +889,7 @@ def score(ledger, study, fingerprint, manifest_path):
                     roles,
                     fixed_baselines.get(arm, {}).get("effective_settings"),
                     timed=timed,
+                    legacy=legacy,
                 )
             )
             used.add(row["episode_sha256"])
@@ -795,12 +936,18 @@ def score(ledger, study, fingerprint, manifest_path):
                 dev_episodes,
                 roles,
                 fixed_baselines.get(arm, {}).get("effective_settings"),
+                legacy=legacy,
             )
         )
         used.add(key)
         invalid_cost[arm]["attempts"] += 1
         invalid_cost[arm]["wall_seconds"] += elapsed
-    check_distinct_request_usage(usage)
+    check_distinct_request_usage(usage, _development_requests(ledger))
+    wiring = (
+        _wiring_only(study)
+        or _wiring_only(manifest)
+        or any(a.get("wiring_only") for arm in usage.values() for a in arm)
+    )
     acceptance = {}
     for method in methods:
         comparisons = {}
@@ -827,7 +974,11 @@ def score(ledger, study, fingerprint, manifest_path):
                 )
         if comparisons:
             acceptance[method] = {
-                "status": objectives.acceptance(comparisons),
+                "status": (
+                    "insufficient_evidence"
+                    if wiring
+                    else objectives.acceptance(comparisons)
+                ),
                 "by_baseline": comparisons,
             }
     by_task = {
@@ -884,15 +1035,71 @@ def score(ledger, study, fingerprint, manifest_path):
             if "guided" in methods
             else {}
         ),
-        "arm_divergence": {m: len(set(study["methods"][m]["tried"])) for m in methods},
+        "arm_divergence": arm_divergence(study["methods"]),
+        "wiring_only": wiring,
+        "allocator_version": study.get("allocator_version"),
+        "pilot_episodes": study.get("pilot_episodes"),
+        "unused_episodes": {
+            m: study["budget"]["episodes"]
+            - r["dev_episodes"]
+            + r.get("recovery_episodes", 0)
+            for m, r in study["methods"].items()
+        },
+        "within_noise": {
+            m: [t["study"] for t in r["trial_evidence"] if t.get("within_noise")]
+            for m, r in study["methods"].items()
+        },
         "tried_candidates_per_method": {
             m: len(set(study["methods"][m]["tried"])) for m in methods
         },
         "unique_final_candidates": unique_candidates,
-        "conclusion": conclusion,
+        "conclusion": "INCONCLUSIVE" if wiring else conclusion,
         **conclusion_scope,
         "scope": "Descriptive paired outcomes for one study. Adapter-audited costs and strict grades. Generalization requires a new project.",
     }
+
+
+# The original v1 result was sealed before request accounting and search diagnostics.
+# Project only that complete schema after revalidating the frozen input and every grade.
+LEGACY_FIELDS = frozenset(
+    {
+        "schema",
+        "study",
+        "freeze_sha256",
+        "manifest_sha256",
+        "scores_sha256",
+        "methods",
+        "shared_budget",
+        "holdout",
+        "by_task",
+        "invalid_holdout",
+        "versus_controls",
+        "guided_versus_other_methods",
+        "scope",
+    }
+)
+
+
+def _sealed_format(study, existing, report):
+    """Reproduce only known older v1 layouts, after rechecking all evidence."""
+    if study["schema"] == "recipe-lab-search-freeze-v1" and set(
+        study["methods"]
+    ) == set(METHODS):
+        if existing.keys() == LEGACY_FIELDS:
+            return {k: report[k] for k in LEGACY_FIELDS}
+        previous = LEGACY_FIELDS | {
+            "execution_usage",
+            "arm_divergence",
+            "tried_candidates_per_method",
+            "unique_final_candidates",
+            "conclusion",
+        }
+        if existing.keys() == previous:
+            return {
+                **{k: report[k] for k in previous},
+                "arm_divergence": report["tried_candidates_per_method"],
+            }
+    return report
 
 
 def evaluate(ledger, args):
@@ -915,6 +1122,7 @@ def evaluate(ledger, args):
             )
         report = score(ledger, study, fingerprint, args.manifest)
         if result_path.exists():
+            report = _sealed_format(study, existing, report)
             check(existing == report, "evaluation differs from sealed result")
         else:
             api.publish_config(result_path, canonical(report) + "\n")

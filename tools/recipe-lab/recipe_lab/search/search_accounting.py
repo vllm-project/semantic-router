@@ -4,8 +4,9 @@ import secrets
 from contextlib import ExitStack
 from pathlib import Path
 
+from recipe_lab.core import durable
 from recipe_lab.core.loop_evidence import check, component, digest
-from recipe_lab.evidence import transport_review
+from recipe_lab.evidence import recovery, transport_review
 from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.search import baselines, objectives, portfolio, search_protocol
 
@@ -53,6 +54,16 @@ def _cohort_assessment(ledger, enrollment, stage):
             stage["repeats"],
         )
     }
+
+
+def _preflight_hash(report, pinned=None):
+    """A short-lived v1 writer included the absent tree as an explicit null."""
+    value = digest(canonical(report).encode())
+    if pinned and pinned != value and "tree_sha256" not in report["comparison"]:
+        previous = dict(report, comparison=dict(report["comparison"], tree_sha256=None))
+        if digest(canonical(previous).encode()) == pinned:
+            return pinned
+    return value
 
 
 def enroll(ledger, args):
@@ -156,6 +167,10 @@ def enroll(ledger, args):
     }
     if report.get("stage_transitions"):
         identity["stage_transitions"] = stages.enrollment_fields(ledger, report)
+    elif "tree_guided" in methods:
+        from recipe_lab.search import fixed_root  # noqa: PLC0415
+
+        identity["fixed_tree"] = fixed_root.pin(ledger, report, args.protocol)
     root = enrollment_root(ledger)
     root.mkdir(parents=True, exist_ok=True)
     api = io()
@@ -172,6 +187,9 @@ def enroll(ledger, args):
         path = folder / "enrollment.json"
         if path.exists():
             existing = parse(path.read_bytes())
+            identity["preflight_sha256"] = _preflight_hash(
+                report, existing["preflight_sha256"]
+            )
             check(
                 {
                     k: v
@@ -232,7 +250,8 @@ def load_enrollment(ledger, report):
     check(path.is_file(), "search must be enrolled before its trials")
     enrollment = parse(path.read_bytes())
     check(
-        enrollment["preflight_sha256"] == digest(canonical(report).encode()),
+        enrollment["preflight_sha256"]
+        == _preflight_hash(report, enrollment["preflight_sha256"]),
         "enrolled search preflight changed",
     )
     if enrollment.get("cohort_evaluation"):
@@ -379,6 +398,8 @@ def before_trial(
     stage=None,
     binding=None,
     signature=None,
+    card=None,
+    card_path=None,
 ):
     from recipe_lab.search import stages  # noqa: PLC0415
 
@@ -421,6 +442,20 @@ def before_trial(
             stage = stages.trial_cohort(stage)
         else:
             check(binding is None, "stage binding not allowed in fixed-root enrollment")
+            if "fixed_tree" in enrollment:
+                fixed = enrollment["fixed_tree"]
+                check(
+                    stage
+                    and stage["parent_measurement"] == fixed["parent"]
+                    and sorted(stage["controls_sha256"]) == fixed["tasks"],
+                    "fixed-root trial must use the enrolled parent and full task allocation",
+                )
+            if method == "tree_guided":
+                from recipe_lab.search import fixed_root  # noqa: PLC0415
+
+                fixed_root.verify(
+                    ledger, folder, enrollment, card, candidate_hash, study
+                )
         if stage is not None:
             stage_path = folder / "stage.json"
             if stage_path.exists():
@@ -441,13 +476,33 @@ def before_trial(
                 source = (binding[3].get("measurement") or {}).get("confirmation_of")
                 if source:
                     identity["confirmation_of"] = source
-        if registered.exists():
-            receipt = parse(registered.read_bytes())
+        position = slots.index(study)
+        usage_path = folder / (method + "-usage.json")
+        if position:
             check(
-                all(receipt.get(key) == value for key, value in identity.items()),
+                usage_path.is_file(),
+                "proposer usage manifest required before a later trial",
+            )
+        if usage_path.is_file():
+            tokens, _ = proposal_usage_by_trial(
+                folder,
+                {"file": usage_path.name, "sha256": digest(usage_path.read_bytes())},
+                set(),
+                enrollment,
+                method,
+                registry=folder,
+                record=True,
+            )
+            check(
+                tokens <= enrollment["budget"]["proposal_model_tokens"],
+                "proposer budget already exceeded before this trial",
+            )
+        if prior is not None:
+            check(
+                all(prior.get(key) == value for key, value in identity.items()),
                 "registered trial card changed",
             )
-            return receipt
+            return prior
         check(
             not (
                 ledger.path.parent
@@ -457,26 +512,6 @@ def before_trial(
             ).exists(),
             "search selections are already frozen",
         )
-        position = slots.index(study)
-        usage_path = folder / (method + "-usage.json")
-        if position:
-            check(
-                usage_path.is_file(),
-                "proposer usage manifest required before a later trial",
-            )
-        if usage_path.is_file():
-            _, by_trial = proposal_usage_by_trial(
-                folder,
-                {"file": usage_path.name, "sha256": digest(usage_path.read_bytes())},
-                set(),
-                enrollment,
-                method,
-            )
-            check(
-                sum(by_trial.get(slot, 0) for slot in slots[:position])
-                <= enrollment["budget"]["proposal_model_tokens"],
-                "proposer budget already exceeded before this trial",
-            )
         remaining = enrollment["budget"]["episodes"] - stages.prefix_cost(events)
         reserve = enrollment.get("recovery", {}).get("extra_episodes", 0)
         for earlier in slots[:position]:
@@ -488,6 +523,11 @@ def before_trial(
             past = parse(closed.read_bytes())
             check(
                 past["candidate_sha256"] != candidate_hash
+                or (
+                    not adaptive
+                    and method == "tree_guided"
+                    and card["mode"] == "MEASURE"
+                )
                 or (
                     adaptive
                     and (
@@ -553,6 +593,8 @@ def before_trial(
             receipt["recovery"] = dict(enrollment["recovery"], extra_episodes=reserve)
         if adaptive:
             receipt["card_path"] = str(binding[4].resolve())
+        elif method == "tree_guided":
+            receipt["card_path"] = str(card_path.resolve())
         if stage is not None and not stage_path.exists():
             stage = {**stage, **_cohort_assessment(ledger, enrollment, stage)}
             api.publish_config(stage_path, canonical(stage) + "\n")
@@ -573,6 +615,7 @@ def after_trial(
     sample=None,
     promotion=None,
     recovery_cost=None,
+    regressed_task=None,
 ):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
@@ -606,6 +649,8 @@ def after_trial(
                     recovery_cost=recovery_cost,
                     recovery_episodes=recovery_cost["recovery_episodes"],
                 )
+            if regressed_task in enrollment.get("protected_tasks", ()):
+                receipt["protected_loss"] = regressed_task
             if sample is not None:
                 receipt["sample"] = sample
             if "promotion" in enrollment and promotion is not None:
@@ -674,6 +719,8 @@ def check_trial_slots(ledger, enrollment, method, listed_study_ids):
             continue
         check(closed.is_file() and state_path.is_file(), "listed trial is not closed")
         receipt, state = parse(closed.read_bytes()), parse(state_path.read_bytes())
+        if "recovery" in enrollment:
+            recovery.verify_grades(ledger, receipt["candidate_sha256"], state)
         check(
             receipt["enrollment"]
             == state.get("search_enrollment")
@@ -698,7 +745,9 @@ def check_trial_slots(ledger, enrollment, method, listed_study_ids):
     return states
 
 
-def proposal_usage_by_trial(folder, usage_ref, used, enrollment, method):
+def proposal_usage_by_trial(
+    folder, usage_ref, used, enrollment, method, *, registry=None, record=False
+):
     def read(ref):
         check(
             isinstance(ref, dict) and set(ref) == {"file", "sha256"},
@@ -718,6 +767,7 @@ def proposal_usage_by_trial(folder, usage_ref, used, enrollment, method):
     )
     tokens = 0
     by_trial = {}
+    calls = {}
     for ref in usage["calls"]:
         call = read(ref)
         check(
@@ -743,10 +793,31 @@ def proposal_usage_by_trial(folder, usage_ref, used, enrollment, method):
             == counts["total_tokens"],
             "provider token counts missing or inconsistent",
         )
+        calls[key] = ref["sha256"]
         used.add(("provider-call", key))
         tokens += counts["total_tokens"]
         study = call["trial_study"]
         by_trial[study] = by_trial.get(study, 0) + counts["total_tokens"]
+    if registry is not None:
+        journal = registry / (method + "-observed-calls.json")
+        previous = parse(journal.read_bytes()) if journal.exists() else {}
+        check(
+            previous.items() <= calls.items(),
+            "missing or changed observed proposal call",
+        )
+        if record and calls != previous:
+            durable.publish(journal, canonical(calls).encode(), replace=True)
+        live = registry / (method + "-usage.json")
+        if not record and live.is_file():
+            live_ref = {"file": live.name, "sha256": digest(live.read_bytes())}
+            proposal_usage_by_trial(registry, live_ref, set(), enrollment, method)
+            observed = parse(
+                search_protocol.pinned_file(registry, live.name, live_ref["sha256"])
+            )
+            check(
+                {c["sha256"] for c in observed["calls"]} <= set(calls.values()),
+                "missing or changed enrolled proposal call",
+            )
     return tokens, by_trial
 
 

@@ -52,15 +52,19 @@ def _call(model, identity):
 def _dispatches(rows):
     """A dispatch spent a request even if the stream or the whole attempt failed."""
     calls = {}
+    events = set()
     for row in rows:
         if row.get("event") not in {"dispatch", "response"}:
             continue
         key = row.get("call")
-        if not isinstance(key, (str, int)):
+        if type(key) not in (str, int) or (key, row["event"]) in events:
             return None
+        events.add((key, row["event"]))
         call = calls.setdefault(key, _call(None, key))
         for name in ("request_id", "replay_id"):
             if row.get(name):
+                if name in call and call[name] != row[name]:
+                    return None
                 call[name] = row[name]
         if row["event"] == "response":
             call["model"] = row.get("selected_model")
@@ -103,6 +107,10 @@ def _dispatches(rows):
                     cache_read_tokens=_count(usage.get("cache_read_input_tokens")),
                     cache_write_tokens=_count(usage.get("cache_creation_input_tokens")),
                 )
+    for name in ("request_id", "replay_id"):
+        ids = [c[name] for c in calls.values() if c.get(name)]
+        if not all(isinstance(k, str) for k in ids) or len(set(ids)) != len(ids):
+            return None
     return list(calls.values())
 
 
@@ -530,7 +538,9 @@ def receipt(
                 if replay is None and dsh is None and config
                 else None
             )
-        if observed is None:
+        if dsh is not None and calls is None:
+            status = "unreadable_dispatch_receipts"
+        elif observed is None:
             status = "unrecognized_native_receipts"
         else:
             merged = _merge_native(calls, observed)
@@ -567,7 +577,9 @@ def receipt(
         **observed,
         "source_sha256": sources,
         "status": "partial_dispatch_receipts" if partial else status,
-        "requests_complete": calls is not None and not partial,
+        "requests_complete": bool(calls)
+        and not partial
+        and status in ("native_receipts", "dispatch_receipts", "routed_receipts"),
         "calls": calls,
     }
 

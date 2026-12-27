@@ -710,9 +710,12 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
 
 
 @pytest.mark.parametrize("portfolio", [False, True])
-@pytest.mark.parametrize("local_repeat", [False, True])
+@pytest.mark.parametrize(
+    "local_repeat,fail",
+    [(False, None), (True, None), (False, "guard"), (False, "task")],
+)
 def test_confirmation_replays_original_edit_after_promotion(
-    trial, portfolio, local_repeat, monkeypatch
+    trial, portfolio, local_repeat, fail, monkeypatch
 ):
     root, cli = trial.root, trial.run.cli
     install_recipe(trial)
@@ -726,6 +729,7 @@ def test_confirmation_replays_original_edit_after_promotion(
         trial,
         stability={"confirmation_trials": 1},
         ranking={"priorities": ["seconds"]},
+        protected_tasks=[fail] if fail else [],
         **({"parent_selection": "portfolio"} if portfolio else {}),
         baselines=[
             {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "time"}
@@ -782,9 +786,24 @@ def test_confirmation_replays_original_edit_after_promotion(
     assert repeat["search_stage_sha256"] == first["stage_sha256"]
     second, copy_path, _ = build_card(root, trial, first, evidence, "stage-two")
     assert copy_path.read_bytes() == child.read_bytes()
-    run_card(trial, second)
+    result = run_card(trial, second, lambda slot: slot["task"] != fail)
     status = cli(*stage)
     key = evaluation.pin(child)["sha256"]
+    if fail:
+        assert result["status"] == "drop"
+        assert status["best"] == first["best"]
+        with pytest.raises(SystemExit):
+            freeze(root, cli, enrolled, protocol, common, key, [card, second])
+        freeze(
+            root,
+            cli,
+            enrolled,
+            protocol,
+            common,
+            first["parent"]["config_sha256"],
+            [card, second],
+        )
+        return
     assert status["stability"]["policies"][key]["observations"] == 2
     assert status["remaining_trials"] == 0 and status["trial_episodes"] == 4
     assert status["parent"] == promoted["parent"]
@@ -983,8 +1002,9 @@ def external_baseline(trial, name, priority, seconds):
     shutil.copytree(trial.root / "fixed", root)
     config = root / "config.yaml"
     doc = get(config)
-    doc["recipes"][0]["decisions"][0]["priority"] = priority
-    put(config, doc)
+    if priority is not None:
+        doc["recipes"][0]["decisions"][0]["priority"] = priority
+        put(config, doc)
     for binding in (root / "dsh/bindings").glob("*/fixed.json"):
         put(
             binding, {**get(binding), "source_sha256": evaluation.pin(config)["sha256"]}
@@ -1552,4 +1572,42 @@ def test_delivery_receipt_survives_schedule_feedback_and_freeze(trial, monkeypat
     assert (
         cli("improver-eval", "--study", STUDY, "--manifest", manifest)["conclusion"]
         == "met"
+    )
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_measured_control_and_timing_noise_do_not_create_a_winner(trial, pinned):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    options = (
+        {"baselines": [external_baseline(trial, "control", None, 3)]} if pinned else {}
+    )
+    protocol, common, enrolled = enroll(
+        trial, ranking={"priorities": ["resolved", "seconds"]}, **options
+    )
+    stage = ["search-stage", "--study", STUDY]
+    first = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    card, child, _ = build_card(root, trial, first, evidence, "stage-one")
+    if not pinned:
+        put(card, {**get(card), "mde_seconds": 10})
+    result = run_card(trial, card, baselines=["control" if pinned else "parent"])
+    summary = cli("decision-summary", "--card", card)
+    if pinned:
+        assert result["baseline_acceptance"] == "not_met"
+    else:
+        assert result["status"] == "revise"
+        assert summary["within_noise"]
+        assert search_tree._reward(summary, {}) is None
+        follow = cli(*stage, "--decide")["receipt"]
+        assert (
+            not follow["selected"]
+            or follow["selected"]["config_sha256"] != evaluation.pin(child)["sha256"]
+        )
+    assert cli(*stage)["best"] == first["best"]
+    freeze(
+        root, cli, enrolled, protocol, common, first["parent"]["config_sha256"], [card]
     )

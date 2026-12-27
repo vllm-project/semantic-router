@@ -33,11 +33,11 @@ class ImproverEvalTest(unittest.TestCase):
         shutil.copytree(root / "fixed", source)
         folder = source / "dsh/runs/task/fixed/main"
         (folder / "requests.jsonl").write_bytes(
-            prefixes.encode_rows(prefixes.receipts([4, 8]))
+            prefixes.encode_rows(prefixes.receipts([4, 8, 9]))
         )
         fixtures.put(
             folder / "result.json",
-            dict(fixtures.get(folder / "result.json"), model_requests=2),
+            dict(fixtures.get(folder / "result.json"), model_requests=3),
         )
         target = self.cli(
             "record",
@@ -433,9 +433,11 @@ class ImproverEvalTest(unittest.TestCase):
         self.assertEqual(result["unique_final_candidates"], 2)
         self.assertEqual(result["conclusion"], "comparison_available")
         self.assertEqual(
-            result["arm_divergence"],
-            dict.fromkeys(METHODS, 1),
+            result["tried_candidates_per_method"], dict.fromkeys(METHODS, 1)
         )
+        self.assertTrue(all(p["shared"] == 1 for p in result["arm_divergence"]))
+        self.assertEqual(result["unused_episodes"], dict.fromkeys(METHODS, 0))
+        self.assertEqual(result["within_noise"], {m: [] for m in METHODS})
         self.assertEqual(result["invalid_holdout"]["existing_skill"]["wall_seconds"], 3)
         usage = result["execution_usage"]["existing_skill"]
         self.assertEqual(usage["summary"]["attempts"], 2)
@@ -463,6 +465,24 @@ class ImproverEvalTest(unittest.TestCase):
         protocol["methods"] = methods
         protocol["tree"] = None
         space = fixtures.get(space_path)
+        if schema == "recipe-lab-search-preflight-v3":
+            # Counts 4, 8 and 9 distinguish both non-parent window choices.
+            space["allowed_upper"] = [3, 8, 9]
+            fixtures.put(space_path, space)
+            tree = protocol_path.parent / "tree.json"
+            fixtures.put(
+                tree,
+                self.cli(
+                    "tree",
+                    "--parent",
+                    self.trial.base,
+                    "--fast",
+                    "B",
+                    "--edit-space",
+                    space_path,
+                ),
+            )
+            protocol["tree"] = pin(tree)
         record = protocol_path.parent / "qualification.json"
         fixtures.put(
             record,
@@ -501,6 +521,42 @@ class ImproverEvalTest(unittest.TestCase):
             ref["sha256"] = digest(path.read_bytes())
         fixtures.put(protocol_path, protocol)
         return common, protocol_path, protocol, methods
+
+    def test_fixed_v2_refuses_a_v1_card_without_an_allocator(self):
+        common, path, protocol, methods = self.tree_protocol(study="fixed-v2")
+        space = path.parent / protocol["action_spaces"][0]["file"]
+        tree = path.parent / "tree.json"
+        fixtures.put(
+            tree,
+            self.cli(
+                "tree",
+                "--parent",
+                self.trial.base,
+                "--fast",
+                "B",
+                "--edit-space",
+                space,
+            ),
+        )
+        fixtures.put(path, {**protocol, "tree": pin(tree)})
+        allocation = path.parent / "fixed-v2.json"
+        slots = {method: ["v2-" + method] for method in methods}
+        fixtures.put(
+            allocation,
+            {
+                "schema": "recipe-lab-search-allocation-v1",
+                "study": "fixed-v2",
+                "protocol_sha256": pin(path)["sha256"],
+                "methods": slots,
+            },
+        )
+        self.cli("search-enroll", *common, "--allocation", allocation)
+        self.trial.card = path.parent / "v2-card.json"
+        fixtures.put(
+            self.trial.card, dict(self.trial.protocol, study=slots["tree_guided"][0])
+        )
+        with self.assertRaisesRegex(ValueError, "tree_guided"):
+            self.trial.poll()
 
     def test_v2_protocol_declares_tree_guided(self):
         common, protocol_path, protocol, methods = self.tree_protocol()
@@ -653,7 +709,37 @@ class ImproverEvalTest(unittest.TestCase):
             if method == "tree_guided":
                 trial = self.trial
                 trial.card = root / "configured-card.json"
-                fixtures.put(trial.card, dict(trial.protocol, study=slots[method][0]))
+                initial = dict(trial.protocol, study=slots[method][0])
+                fixtures.put(trial.card, initial)
+                with self.assertRaisesRegex(ValueError, "tree_guided"):
+                    trial.poll()
+                receipt = self.cli("search-stage", "--study", "configured", "--decide")[
+                    "receipt"
+                ]
+                selected = receipt["selected"]
+                self.assertEqual(
+                    selected["config_sha256"], pin(trial.candidate)["sha256"]
+                )
+                card = dict(
+                    initial,
+                    schema="recipe-lab-schedule-v3",
+                    mode=receipt["mode"],
+                    allocator_receipt=receipt,
+                    tree_node={
+                        **{
+                            k: selected[k]
+                            for k in ("family", "class_id", "config_sha256")
+                        },
+                        "tree_sha256": receipt["tree_sha256"],
+                    },
+                )
+                fixtures.put(
+                    trial.card,
+                    dict(card, allocator_receipt={**receipt, "reason": "altered"}),
+                )
+                with self.assertRaisesRegex(ValueError, "allocator decision"):
+                    trial.poll()
+                fixtures.put(trial.card, card)
                 result = trial.poll()
                 self.assertEqual(set(result["baseline_policies"]), expected)
                 while result["status"] == "run":
@@ -730,6 +816,8 @@ class ImproverEvalTest(unittest.TestCase):
         report = self.cli(
             "improver-eval", "--study", "configured", "--manifest", self.matrix(frozen)
         )
+        self.assertEqual(report["allocator_version"], receipt["allocator_version"])
+        self.assertEqual(report["pilot_episodes"], 2)
         self.assertEqual(set(report["versus_controls"]["tree_guided"]), expected)
         self.assertEqual(
             set(report["acceptance"]["tree_guided"]["by_baseline"]), expected
@@ -885,6 +973,37 @@ class ImproverEvalTest(unittest.TestCase):
         )
         self.invalid("improver-eval", "--study", "three", "--manifest", manifest)
 
+    def test_legacy_v1_freeze_and_score_revalidate_the_original_contract(self):
+        parent = self.trial.run.workspace
+        preflight = self.cli(
+            "search-preflight", *self.args[1 : self.args.index("--selections")]
+        )
+        self.assertNotIn("tree_sha256", preflight["comparison"])
+        frozen = self.cli(*self.args)
+        manifest = self.matrix(frozen)
+        for index in range(len(fixtures.get(self.trial.root / "scores.json"))):
+            path = self.trial.root / f"native-{index}.json"
+            receipt = fixtures.get(path)
+            for field in ("assessment", "seconds", "usage_receipts"):
+                receipt.pop(field)
+            fixtures.put(path, receipt)
+            self.rewrite(manifest, index)
+        args = ["improver-eval", "--study", "three", "--manifest", manifest]
+        report = self.cli(*args)
+        file = parent / "search-studies/three/evaluation.json"
+        old = {k: report[k] for k in improver_eval.LEGACY_FIELDS}
+        fixtures.put(file, old)
+        self.assertEqual(self.cli(*args), old)
+        fixtures.put(file, {**old, "scope": "altered"})
+        self.invalid(*args)
+
+    def test_wiring_only_is_never_a_positive_comparison(self):
+        manifest = self.matrix(self.cli(*self.args))
+        fixtures.put(manifest, {**fixtures.get(manifest), "wiring_only": True})
+        result = self.cli("improver-eval", "--study", "three", "--manifest", manifest)
+        self.assertTrue(result["wiring_only"])
+        self.assertEqual(result["conclusion"], "INCONCLUSIVE")
+
     def test_reject_routed_baseline_as_direct_control(self):
         choices = fixtures.get(self.selections)
         fixtures.put(
@@ -914,7 +1033,35 @@ class ImproverEvalTest(unittest.TestCase):
         self.rewrite(manifest, 0, grade_correct=False)
         self.invalid(*args)
 
+    def test_reject_dev_log_used_for_holdout(self):
+        root = self.trial.root
+        manifest = self.matrix(self.cli(*self.args))
+        scores, outcome, native = (
+            root / f for f in ("scores.json", "end-0.json", "native-0.json")
+        )
+        log = root / "usage-0.jsonl"
+        log.write_bytes(
+            (root / "fixed/dsh/runs/task/fixed/main/requests.jsonl").read_bytes()
+        )
+        fixtures.put(
+            native, {**fixtures.get(native), "usage_receipts": {"dsh": pin(log)}}
+        )
+        fixtures.put(outcome, {**fixtures.get(outcome), "native_run": pin(native)})
+        rows = fixtures.get(scores)
+        rows[0]["outcome"] = pin(outcome)
+        fixtures.put(scores, rows)
+        fixtures.put(
+            manifest, {**fixtures.get(manifest), "scores_sha256": pin(scores)["sha256"]}
+        )
+        self.invalid("improver-eval", "--study", "three", "--manifest", manifest)
+
+    def test_holdout_overlap_scans_prior_endpoint(self):
+        self.check_holdout_overlap("endpoint")
+
     def test_holdout_overlap_scans_prior_dev_measurements(self):
+        self.check_holdout_overlap("measurement")
+
+    def check_holdout_overlap(self, kind):
         row = dict(self.trial.ledger.measure(self.trial.base))
         row.pop("record_id", None)
         task = next(iter(row["cases"]))
@@ -931,7 +1078,7 @@ class ImproverEvalTest(unittest.TestCase):
                 },
             }
         }
-        self.trial.ledger.append(row)
+        self.trial.ledger.append(dict(row, kind=kind))
         self.invalid(*self.args)
 
     def test_recorded_task_ids_expand_prompt_aliases(self):
@@ -952,3 +1099,14 @@ class ImproverEvalTest(unittest.TestCase):
         fixtures.put(previous, {"holdout_instructions": ["9" * 64]})
         self.invalid(*self.args)
         self.assertFalse((previous.parent.parent / "three" / "freeze.json").exists())
+
+
+def test_divergence_compares_arms_not_only_trial_counts():
+    result = improver_eval.arm_divergence(
+        {k: {"tried": [v]} for k, v in zip("abc", "xxy", strict=True)}
+    )
+    assert result[0]["same_sequence"] and result[0]["shared"] == 1
+    assert (
+        not result[1]["same_sequence"]
+        and result[1]["only_left"] == result[1]["only_right"] == 1
+    )

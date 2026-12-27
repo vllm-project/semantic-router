@@ -104,7 +104,8 @@ class CardV3Test(unittest.TestCase):
     def test_measure_card_needs_measurement(self):
         with self.assertRaises(ValueError):
             _v3_checks(v3_card(mode="MEASURE"))
-        _v3_checks(v3_card(mode="MEASURE", measurement={"cases": ["guard-task"]}))
+        with self.assertRaisesRegex(ValueError, "repeat target"):
+            _v3_checks(v3_card(mode="MEASURE", measurement={"cases": ["guard-task"]}))
 
     def test_gate_receipt_enrolls_only_the_requested_repeat(self):
         tree = AllocatorParentTest().tree()

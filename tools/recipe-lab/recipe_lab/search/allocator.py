@@ -31,9 +31,7 @@ DIRECTIONAL = {
     "trajectory_lengthened",
 }
 CAP_STUDIES = 2
-# Discount the strong-lane exploration prior when every measured case already passes.
-# The uniform exploration term still gives each eligible class a chance.
-DIRECTION_FACTOR = 0.2
+VERSION = "puct-fixed-prior-v1"
 
 
 def _classes(tree):
@@ -234,7 +232,10 @@ def _partition(
             reason = node["stage_exclusion"]
         elif node.get("parent"):
             reason = "parent_class"
-        elif node.get("n", 0) > 0:
+        elif node.get("n", 0) > 0 or any(
+            t.get("complete") and t.get("decision") == "revise"
+            for t in node.get("trials", ())
+        ):
             reason = "already_studied"
         elif node.get("consumed") is False:
             reason = "no_decision_consumer"
@@ -681,6 +682,7 @@ def select(tree, state, mode, *, reversions=None):
     prior = 0.5
     if current in ("STOP", "MEASURE"):
         return {
+            "allocator_version": VERSION,
             "schema": SCHEMA,
             "mode": current,
             "effective_mode": current,
@@ -720,23 +722,8 @@ def select(tree, state, mode, *, reversions=None):
             candidates, excluded = refined, refined_excluded
     scored = []
     total_exposure = sum(_exposure(node) or 0 for node in classes)
-    bias = None
-    headroom = (tree.get("evidence") or {}).get("correctness_headroom") or {}
-    if headroom.get("no_correctness_headroom") is True:
-        strong = [
-            node for node in candidates if node.get("direction") == "toward_strong"
-        ]
-        if strong:
-            bias = {
-                "no_correctness_headroom": True,
-                "excluded": [],
-                "factor": DIRECTION_FACTOR,
-                "fallback": len(strong) == len(candidates),
-            }
     for node, weight in zip(candidates, _prefix_weights(candidates), strict=True):
         factor = (pruned.get(node["class_id"]) or {}).get("factor", 1.0)
-        if bias is not None and node.get("direction") == "toward_strong":
-            factor = min(factor, bias["factor"])
         score, parts = _score(node, parent_n, len(candidates), weight, prior, factor)
         # Preserve the old receipt's exposure statistic for historical comparisons.
         exposure = _exposure(node)
@@ -806,6 +793,7 @@ def select(tree, state, mode, *, reversions=None):
         # classes; fail closed instead of promoting a class on 32 requests.
         selected = None
     receipt = {
+        "allocator_version": VERSION,
         "schema": SCHEMA,
         "mode": mode["mode"],
         "effective_mode": current,
@@ -842,7 +830,7 @@ def select(tree, state, mode, *, reversions=None):
         **({"quality_goal": goal} if goal else {}),
         "excluded": excluded,
         "pruning": sorted(pruned.values(), key=lambda item: item["class_id"]),
-        "direction_bias": bias,
+        "direction_bias": None,
         "cap": capped,
         "prior_trust": "insufficient_samples",
         "deterministic": True,

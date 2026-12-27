@@ -31,6 +31,11 @@ Include the non-secret client `user_agent` in each dispatch if the Router
 recognizes the client. For an older run with a known, uniform public identity,
 pass `--user-agent "$MEASURED_USER_AGENT"` to `export-replay`. The private export
 marks a declared value and rejects one that conflicts with a recorded value.
+The exported signal packet pins the ordered private prefix file, including
+message bodies and session boundaries. Re-export older unbound packets before
+native replay. Keep the workspace's private `replay-clients/` with the study
+so history replay can restore a declared client. Caller output limits are
+derived from these same requests. Uncertain usage alone cannot qualify an edit.
 Only this header is accepted in addition to the scoped replay identities.
 The Router must reproduce the client and request class. Other client-specific
 inputs may still be required for a matching replay. Never pass credentials.
@@ -712,7 +717,8 @@ same slots and episode budget. A completed repeat with no gain stops that
 stage. A positive result
 clears the pending repeat. A deferred or inconclusive repeat leaves it pending.
 `MEASURE` supplies `receipt.measurement.target` or identifies the missing
-evidence. Start a repeat only when that target is complete.
+evidence. A repeat requires a completed trial with the same measured parent,
+edit, candidate digest and task set. A missing target cannot be scheduled.
 
 For a comparison without a schedule card, pass the saved decide output to
 `compare --decision-receipt receipt.json` and read it back with
@@ -739,15 +745,11 @@ prior parts and score, plus `excluded` reasons, `pruning` and `cap`.
 
 When the parent measurement's cases all pass and no counted study lost a strict
 pass, the tree records `evidence.correctness_headroom.no_correctness_headroom`.
-Moving a request to the strong lane can still shorten a tool loop. The
-allocator keeps those classes eligible and caps their exposure multiplier at
-`DIRECTION_FACTOR` (0.2). The uniform exploration term still applies.
-With a scoped packet, this discount uses the candidate's replayed
-`delivery_direction`. A label on a strong lane can move requests to a
-fast model. Mixed model switches, policy-only changes, decision renames
-and unknown directions receive no directional discount. Without a packet,
-the configured direction remains a prior. Parameter ordering and pruning
-still use the edit coordinates.
+This field and the replayed delivery direction are diagnostic. The
+`puct-fixed-prior-v1` allocator uses the same prior for the same tree
+regardless of whether the parent solved all tasks. The receipt identifies
+the allocator version. An executed edit below the timing MDE receives no
+reward or scored visit and cannot be selected again as a fresh edit.
 
 The candidate list also reports `timing_evidence` for the changed deliveries.
 A missing or partial pair does not establish net time saved. For equal PUCT
@@ -1177,12 +1179,16 @@ SHA-256, integer `seed`, and an identical budget for each method
 (`episodes` and `proposal_model_tokens`). Proposal tokens measure the
 optimizer's work. They do not set limits on the task-solving agent.
 
-A v2 protocol (`recipe-lab-search-preflight-v2`) declares the four methods
-including `tree_guided`, an optional frozen `tree`, and one or more
-`action_spaces`, each with an inline qualification record. A space without a
+A fixed-root v2 or v3 protocol that declares `tree_guided` must pin the
+parent's `tree` before enrollment. Each entry in `action_spaces` pins a
+qualification record. A space without a
 passing qualification is excluded and blocks enrollment. Tree-guided studies
 use a `recipe-lab-schedule-v3` card whose `mode`, `tree_node` and
 `allocator_receipt` must agree with the tree and its allocation.
+Use `search-stage --study NAME --decide` to generate the next receipt.
+Dispatch and freeze reproduce that decision from the pinned parent and
+earlier slots for this method. Staged studies continue to build a tree per
+stage. A v1 study without a tree retains its original preflight digest.
 
 The `split_plans` object has a `dev` and a `holdout` entry. Set either to
 `null` until its split is allocated. A frozen entry supplies a sibling JSON

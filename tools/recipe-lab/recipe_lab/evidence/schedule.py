@@ -21,7 +21,7 @@ from recipe_lab.core.loop_evidence import (
 )
 from recipe_lab.evidence import execution_usage, recovery
 from recipe_lab.evidence.legacy_invalid import invalid_attempt
-from recipe_lab.evidence.schedule_io import canonical, meaningful, parse
+from recipe_lab.evidence.schedule_io import canonical, episode_ids, meaningful, parse
 from recipe_lab.evidence.signature import signature
 
 
@@ -170,14 +170,22 @@ def _v3_checks(card):
             and all(map(meaningful, measurement["cases"])),
             "schedule v3 MEASURE card needs measurement.cases",
         )
-        if "measurement" in receipt:
-            target = (receipt.get("measurement") or {}).get("target")
+        repeat = receipt.get("measurement") or {}
+        check(
+            isinstance(repeat, dict) and isinstance(repeat.get("target"), dict),
+            "MEASURE needs an existing repeat target",
+        )
+        if repeat:
+            target = repeat["target"]
             check(
                 isinstance(target, dict)
+                and meaningful(repeat.get("confirmation_of") or target.get("study"))
+                and target.get("family") == node["family"]
                 and target.get("parent") == card.get("based_on")
                 and target.get("class_id") == node["class_id"]
                 and node_sha is not None
                 and target.get("candidate_sha256") == node_sha
+                and len(set(measurement["cases"])) == len(measurement["cases"])
                 and set(target.get("cases") or ())
                 == set(measurement["cases"])
                 == set(trial_tasks(card)),
@@ -249,6 +257,16 @@ def validated_plan(ledger, card, plan, candidate_path):
         },
     }
     return report, {**ledger.measure(card["based_on"]), "cases": cases}
+
+
+def _trial_identity(card):
+    return {
+        "parent": card["based_on"],
+        "cases": sorted(trial_tasks(card)),
+        **{
+            k: card["tree_node"].get(k) for k in ("family", "class_id", "config_sha256")
+        },
+    }
 
 
 def check_candidate_matches_node(card, candidate_path):
@@ -339,6 +357,22 @@ def _protocol(ledger, path):
     if card["schema"] == "recipe-lab-schedule-v3":
         _v3_checks(card)
         check_candidate_matches_node(card, path.parent / card["candidate"])
+        if card["mode"] == "MEASURE":
+            measure = card["allocator_receipt"]["measurement"]
+            source = component(
+                measure.get("confirmation_of") or measure["target"]["study"]
+            )
+            state_path = ledger.path.parent / "schedules" / source / "state.json"
+            check(
+                state_path.is_file() and source != card["study"],
+                "missing prior repeat target",
+            )
+            prior = parse(state_path.read_bytes())
+            check(
+                "completed_after_record" in prior
+                and prior.get("trial_identity") == _trial_identity(card),
+                "MEASURE must repeat an existing candidate on the same cases",
+            )
     structural = report.get("schema") == "recipe-lab-edit-signature-v1"
     if structural:
         check(meaningful(card.get("space")), "structural card needs space")
@@ -348,7 +382,6 @@ def _protocol(ledger, path):
         )
     staged_window = (
         card["schema"] == "recipe-lab-schedule-v3"
-        and card.get("search_stage_sha256") is not None
         and report.get("schema") == "recipe-lab-window-signature-v1"
     )
     if (
@@ -641,7 +674,12 @@ def _parallel_window(card, report, history, strict):
         check(task in pending, "completion outside reserved assignments")
         del pending[task]
         if not attempt["valid"]:
-            queue.appendleft(task)
+            if card.get("_recovery", {}).get(
+                "mode"
+            ) == "restart_trial" and "interruption" in attempt.get("evidence", {}):
+                draining = True
+            else:
+                queue.appendleft(task)
         elif task in protected and not attempt["strict"]:
             draining = True
         if not draining:
@@ -780,7 +818,7 @@ def decision(card, report, history, *, legacy_prefix_reason=False, feedback=None
                     return {**result, **regression}
     if parallel:
         if result["reserved_episodes"]:
-            return {**result, "status": "run"}
+            return {**result, **(regression or {}), "status": "run"}
         if regression:
             return {**result, **regression}
         if any((1, task, "candidate") not in cases for task in tasks):
@@ -880,24 +918,6 @@ def _slots(plan):
     return [plan["next"]]
 
 
-def episode_ids(row):
-    seen = set()
-    for name, value in row["evidence"].items():
-        path = Path(name)
-        if path.name != "result.json":
-            continue
-        requests = row["evidence"].get(str(path.with_name("requests.jsonl")))
-        if requests:
-            seen.add(
-                digest(
-                    canonical(
-                        {"result.json": value, "requests.jsonl": requests}
-                    ).encode()
-                )
-            )
-    return seen
-
-
 def historical_episodes(ledger):
     """Pin known development executions so re-wrapping their evidence cannot enroll them."""
     seen = set()
@@ -911,6 +931,7 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
     """Recheck a snapshot and optional new observation without writing state."""
     policy = card.get("_recovery")
     if policy:
+        recovery.verify_grades(ledger, report["candidate_sha256"], state)
         seen = set(state["historical_episodes"])
         nonce = None
         for old in state.get("abandoned", []):
@@ -920,6 +941,10 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
                 "invalid archived trial",
             )
             earlier = _replay(ledger, card, report, parent, old, seen, None)
+            check(
+                not decision(card, report, earlier).get("regressed_task"),
+                "a verified regression cannot be abandoned",
+            )
             seen.update(r["episode_sha256"] for r in earlier)
             nonce = recovery.new_nonce(old)
         check(nonce is None or nonce == state["enrollment"], "restart nonce mismatch")
@@ -982,8 +1007,15 @@ def _replay(ledger, card, report, parent, state, seen, attempt_file):
             identity not in seen,
             "physical episode predates this prospective enrollment",
         )
-        if old is None and physical.get(identity) == item:
-            continue  # idempotent re-delivery of exactly this observation
+        if old is None and previous is not None:
+            # The same verified episode may be imported under a different ledger ID.
+            if (
+                "measurement" in item["evidence"]
+                and "measurement" in previous["evidence"]
+            ):
+                item["evidence"] = previous["evidence"]
+            if item == previous:
+                continue
         check(identity not in physical, "physical episode reused")
         if old is not None:
             check(old == item, "stored attempt differs from original evidence")
@@ -1061,6 +1093,8 @@ def schedule(ledger, args):
             card_hash,
             report["candidate_sha256"],
             signature=report,
+            card=card,
+            card_path=args.card,
             stage=trial_stage(
                 card,
                 report,
@@ -1089,6 +1123,8 @@ def schedule(ledger, args):
             )
             state["enrollment"] = secrets.token_hex(32)
             state["prefix_diagnostics_version"] = 2
+            if card["schema"] == "recipe-lab-schedule-v3":
+                state["trial_identity"] = _trial_identity(card)
             state["historical_episodes"] = historical_episodes(ledger)
             if search_token is not None:
                 state["search_enrollment"] = search_token
@@ -1156,6 +1192,7 @@ def schedule(ledger, args):
             sample=context.get("sample"),
             promotion=context.get("local_feedback", {}).get("immediate_parent"),
             recovery_cost=plan.get("recovery"),
+            regressed_task=plan.get("regressed_task"),
         )
         return {
             "study": card["study"],

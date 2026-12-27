@@ -198,7 +198,7 @@ def _space_fast(space, strong):
 def action_space_classes(doc, base, entries, folder):
     """Resolve pinned action spaces and enumerate their behavior classes."""
     actions, qualified, excluded, blockers = {}, [], [], []
-    owners, window = {}, None
+    owners, sites = {}, {}
     for entry in entries:
         raw = pinned_file(folder, entry["file"], entry["sha256"])
         space = space_mapping(raw)
@@ -228,6 +228,7 @@ def action_space_classes(doc, base, entries, folder):
             "sha256": entry["sha256"],
             "family": family,
             "qualification_sha256": reference["sha256"],
+            "pilot_episodes": (record.get("headroom") or {}).get("episodes"),
         }
         if not gate["qualified"]:
             excluded.append({**row, "reasons": gate["reasons"]})
@@ -280,14 +281,19 @@ def action_space_classes(doc, base, entries, folder):
             owners[class_id] = entry["sha256"]
             found += 1
         qualified.append({**row, "classes": found})
-        if window is None and action == "tool_result_window_upper":
+        if action == "tool_result_window_upper":
             window = load_space(raw)
+            key = tuple(window[k] for k in ("decision", "lower_signal", "upper_signal"))
+            site = sites.setdefault(key, window)
+            site["allowed_upper"] = sorted(
+                set(site["allowed_upper"]) | set(window["allowed_upper"])
+            )
     return {
         "actions": [actions[class_id] for class_id in sorted(actions)],
         "qualified": qualified,
         "excluded": excluded,
         "blockers": blockers,
-        "window": window,
+        "windows": list(sites.values()),
         "space_sha256": digest(
             canonical([entry["sha256"] for entry in entries]).encode()
         ),
@@ -297,14 +303,28 @@ def action_space_classes(doc, base, entries, folder):
     }
 
 
-def class_report(coverage, actions, seed):
-    """Combine declared class ids with the window-space coverage, if any."""
-    representatives = sorted(action["class_id"] for action in actions)
+def class_report(reports, actions, seed):
+    """Use one observed non-parent representative per window site and behavior."""
+    coverage = reports[0] if reports else empty_report()
+    redundant = {
+        row["config_sha256"]
+        for report in reports
+        for row in report["actions"]
+        if row["upper"] not in report["shared_class_representatives"]
+    }
+    representatives = sorted(
+        action["class_id"]
+        for action in actions
+        if action["config_sha256"] not in redundant
+    )
     return {
         "actions": actions,
-        "observed_equivalence_classes": coverage.get("observed_equivalence_classes")
-        or {},
-        "distinct_new_classes": len(actions),
+        "observed_equivalence_classes": {
+            (key if len(reports) == 1 else f"{index}:{key}"): bounds
+            for index, report in enumerate(reports)
+            for key, bounds in report["observed_equivalence_classes"].items()
+        },
+        "distinct_new_classes": len(representatives),
         "coverage_by_task": coverage.get("coverage_by_task") or {},
         "prefix_receipt_sha256": coverage.get("prefix_receipt_sha256") or {},
         "shared_class_representatives": representatives,
@@ -360,12 +380,13 @@ def preflight(ledger, args, *, exploration=None):
             )
             or (
                 schema == "recipe-lab-search-preflight-v2"
-                and set(protocol) == V2_FIELDS
+                and set(protocol) - {"wiring_only"} == V2_FIELDS
             )
             or (
                 configurable
                 and set(protocol)
                 - {
+                    "wiring_only",
                     "baselines",
                     "objectives",
                     "ranking",
@@ -400,6 +421,9 @@ def preflight(ledger, args, *, exploration=None):
         "protected_tasks must list distinct development task names",
     )
     staged = protocol.get("stage_transitions", False)
+    check(
+        type(protocol.get("wiring_only", False)) is bool, "wiring_only must be boolean"
+    )
     check(type(staged) is bool, "stage_transitions must be boolean")
     if "parent_selection" in protocol:
         check(
@@ -565,6 +589,10 @@ def preflight(ledger, args, *, exploration=None):
                 for name, identity in mapped.items()
             }
         )
+    check(
+        len({r["task"] for r in target_tasks.values()}) == len(target_tasks),
+        "ambiguous development task names across target packets",
+    )
     # Check all declared task identities before opening any episode or request logs.
     released = released_assignments(ledger, getattr(args, "schedule_card", []))
     check_visible([base, prefixes, *targets], released)
@@ -588,6 +616,7 @@ def preflight(ledger, args, *, exploration=None):
             and window["base_config_sha256"] == base["config_sha256"],
             "space differs from the predeclared parent",
         )
+        windows = [window]
         allowed_upper = window["allowed_upper"]
         space_sha256 = protocol["space_sha256"]
         space_rows = None
@@ -596,7 +625,7 @@ def preflight(ledger, args, *, exploration=None):
             doc, base, protocol["action_spaces"], args.protocol.parent
         )
         class_actions = declared["actions"]
-        window = declared["window"]
+        windows = declared["windows"]
         allowed_upper = None
         space_sha256 = declared["space_sha256"]
         report_blockers = list(declared["blockers"])
@@ -607,13 +636,16 @@ def preflight(ledger, args, *, exploration=None):
             "excluded_action_spaces": declared["excluded"],
             "qualified_space_sha256": declared["qualified_space_sha256"],
         }
-    historical = (
-        action_report(base, doc, window, list(prefix_receipts(prefixes)), seed)
-        if window is not None
-        else empty_report()
-    )
-    if class_actions is not None:
-        historical = class_report(historical, class_actions, seed)
+
+    def observed_classes(traces):
+        reports = [action_report(base, doc, site, traces, seed) for site in windows]
+        return (
+            class_report(reports, class_actions, seed)
+            if class_actions is not None
+            else reports[0]
+        )
+
+    historical = observed_classes(list(prefix_receipts(prefixes)) if windows else [])
     active = historical
     comparison_source = "historical_prefixes"
     target_report = {"status": "not_checked"}
@@ -629,16 +661,7 @@ def preflight(ledger, args, *, exploration=None):
                 (prompt_map[names[t]]["raw"] if prompt_map else names[t], data, fp)
                 for t, data, fp in prefix_receipts(row)
             )
-        observed = (
-            action_report(base, doc, window, traces, seed)
-            if window is not None
-            else empty_report()
-        )
-        active = (
-            class_report(observed, class_actions, seed)
-            if class_actions is not None
-            else observed
-        )
+        active = observed_classes(traces)
         comparison_source = "target_dev_prefixes"
         check(
             set(protected) <= {r["task"] for r in target_tasks.values()},
@@ -648,7 +671,7 @@ def preflight(ledger, args, *, exploration=None):
         if missing:
             blockers.append("missing_target_development_tasks")
         unobserved = []
-        if window is not None:
+        if windows:
             unobserved = [
                 t for t, c in active["coverage_by_task"].items() if not c["observed"]
             ]
@@ -743,6 +766,7 @@ def preflight(ledger, args, *, exploration=None):
             else {}
         ),
         **({"stage_transitions": True} if staged else {}),
+        **({"wiring_only": True} if protocol.get("wiring_only") else {}),
         **({"protected_tasks": protected} if protected else {}),
         **declared,
         "study": protocol["study"],
@@ -764,7 +788,11 @@ def preflight(ledger, args, *, exploration=None):
             "methods": methods,
             "shared_budget_per_method": budget,
             "split_plans": allocations,
-            "tree_sha256": tree_sha,
+            **(
+                {"tree_sha256": tree_sha}
+                if schema != "recipe-lab-search-preflight-v1"
+                else {}
+            ),
             "class_representative_source": comparison_source,
             "candidate_trials_per_method": trials,
             "target_selection_headroom": selection_headroom,

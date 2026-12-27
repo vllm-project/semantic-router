@@ -323,9 +323,13 @@ def selection(enrollment, closed, candidates):
             if not v.get("recovery_cost", {}).get("segmented")
         },
     )
+    vetoed = {
+        row["candidate_sha256"] for row in closed.values() if row.get("protected_loss")
+    }
     contenders = {}
     for row in candidates:
-        contenders.setdefault(row["config_sha256"], row)
+        if row["config_sha256"] not in vetoed:
+            contenders.setdefault(row["config_sha256"], row)
     order = enrollment["ranking"]
     tasks = sorted(enrollment["development_controls"])
 

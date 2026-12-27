@@ -315,12 +315,55 @@ class SearchAccountingTest(unittest.TestCase):
             accounting.before_trial(self.ledger, "guided-2", "f" * 64, "2" * 64)
         self.assertFalse((folder / "guided-2.started.json").exists())
         usage(cap)
-        self.assertEqual(
-            accounting.before_trial(self.ledger, "guided-2", "f" * 64, "2" * 64)[
-                "enrollment"
-            ],
-            enrolled["enrollment"],
-        )
+        with self.assertRaisesRegex(ValueError, "changed observed"):
+            accounting.before_trial(self.ledger, "guided-2", "f" * 64, "2" * 64)
+
+    def test_current_proposal_and_frozen_manifest_must_include_all_calls(self):
+        self.report["comparison"]["shared_budget_per_method"][
+            "proposal_model_tokens"
+        ] = 4
+        enrolled = self.enroll()
+        folder = accounting.enrollment_root(self.ledger) / "exp"
+
+        def call(n, cost):
+            path = folder / f"call-{n}.json"
+            put(
+                path,
+                {
+                    "schema": "recipe-lab-proposal-call-v1",
+                    "enrollment": enrolled["enrollment"],
+                    "method": "guided",
+                    "trial_study": f"guided-{n}",
+                    "response": {
+                        "id": f"call-{n}",
+                        "usage": {
+                            "prompt_tokens": cost,
+                            "completion_tokens": 0,
+                            "total_tokens": cost,
+                        },
+                    },
+                },
+            )
+            return pin(path)
+
+        first = call(1, 3)
+        self.write_usage(enrolled, "guided", [first])
+        old = folder / "old.json"
+        old.write_bytes((folder / "guided-usage.json").read_bytes())
+
+        def begin():
+            return accounting.before_trial(self.ledger, "guided-1", "f" * 64, "1" * 64)
+
+        self.assertEqual(begin(), begin())
+        accounting.after_trial(self.ledger, "guided-1", "f" * 64, "defer", 0)
+        self.write_usage(enrolled, "guided", [first, call(2, 2)])
+        with self.assertRaisesRegex(ValueError, "budget"):
+            accounting.before_trial(self.ledger, "guided-2", "e" * 64, "2" * 64)
+        self.write_usage(enrolled, "guided", [first])
+        with self.assertRaisesRegex(ValueError, "missing or changed"):
+            accounting.proposal_usage_by_trial(
+                folder, pin(old), set(), enrolled, "guided", registry=folder
+            )
 
     def test_provider_usage_rechecks_raw_file_and_counts(self):
         enrolled = self.enroll()

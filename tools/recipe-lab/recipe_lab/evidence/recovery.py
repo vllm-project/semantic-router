@@ -3,7 +3,12 @@
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, digest, pinned_file, sha
-from recipe_lab.evidence.schedule_io import assignment_ids, canonical, parse
+from recipe_lab.evidence.schedule_io import (
+    assignment_ids,
+    canonical,
+    episode_ids,
+    parse,
+)
 
 
 def resolve(spec):
@@ -261,7 +266,11 @@ def apply_costs(plan, state, policy):
             "valid_agent_seconds" if row["valid"] else "invalid_attempt_wall_seconds"
         )
         plan[field] += row["seconds"]
-    if retryable({"_recovery": policy}, state) and not plan.get("regressed_task"):
+    if plan.get("regressed_task") and not pending(state):
+        plan["status"] = "drop"
+        if "assignments" in plan:
+            plan.update(assignments=[], reserved_episodes=0)
+    elif retryable({"_recovery": policy}, state):
         plan.update(status="defer", reason="insufficient recovery budget")
         plan.pop("next", None)
         if "assignments" in plan:
@@ -274,28 +283,57 @@ def apply_costs(plan, state, policy):
             )
 
 
-def _recorded(ledger, config, active):
-    """Find verified grades recorded before the worker could publish its completion."""
+def verify_grades(ledger, config, state):
+    """Include completed and abandoned launches so late grades cannot bypass replay."""
+    completed = {
+        r["assignment_id"]: r for r in [*superseded(state), *state["attempts"]]
+    }
+    keys = pending(state) | completed.keys()
     found = {}
-    if active:
-        for row in ledger.rows():
-            if (
-                row["kind"] != "measurement"
-                or row["split"] != "dev"
-                or row["config_sha256"] != config
-                or len(row["cases"]) != 1
-            ):
+    if not keys:
+        return found
+    physical = {}
+    for row in ledger.rows():
+        if (
+            row["kind"] != "measurement"
+            or row["split"] != "dev"
+            or row["config_sha256"] != config
+            or len(row["cases"]) != 1
+        ):
+            continue
+        for key in assignment_ids(row):
+            if key not in keys:
                 continue
-            for key in assignment_ids(row):
-                if key in active:
-                    check(key not in found, "multiple grades for one assignment")
-                    found[key] = {
-                        "assignment_id": key,
-                        "role": "candidate",
-                        "repeat": 1,
-                        "task": next(iter(row["cases"])),
-                        "measurement": row["record_id"],
-                    }
+            episodes = episode_ids(row)
+            check(len(episodes) == 1, "expected one physical grade per assignment")
+            case = next(iter(row["cases"].values()))
+            seen = physical.setdefault(key, {})
+            identity = next(iter(episodes))
+            observation = (case["seconds"], case["correct"])
+            check(
+                seen.setdefault(identity, observation) == observation,
+                "inconsistent grades for the same physical evidence",
+            )
+            found.setdefault(
+                key,
+                {
+                    "assignment_id": key,
+                    "role": "candidate",
+                    "repeat": 1,
+                    "task": next(iter(row["cases"])),
+                    "measurement": row["record_id"],
+                },
+            )
+    for key, seen in physical.items():
+        old = completed.get(key)
+        if old:
+            seen.setdefault(old["episode_sha256"], (old["seconds"], old.get("strict")))
+        check(
+            len(seen) == 1,
+            f"multiple grades for one assignment {key}: {len(seen)} physical episodes; "
+            f"{sum(value[0] for value in seen.values()):g} recorded seconds, "
+            f"conflicting execution digests {sorted(seen)}",
+        )
     return found
 
 
@@ -320,11 +358,7 @@ def observations(ledger, config, state, args, workspace, policy):
     inbox.mkdir(exist_ok=True)
     supplied = parse(args.attempt.read_bytes()) if args.attempt else {}
     active = pending(state)
-    recorded = (
-        _recorded(ledger, config, active)
-        if reconcile or (supplied and "measurement" not in supplied)
-        else {}
-    )
+    recorded = verify_grades(ledger, config, state)
     results = []
     for key in sorted(active):
         path = inbox / (sha(key) + ".json")
@@ -337,7 +371,11 @@ def observations(ledger, config, state, args, workspace, policy):
         if key in recorded:
             check(
                 not incoming
-                or incoming.get("measurement") == recorded[key]["measurement"],
+                or (
+                    "measurement" in incoming
+                    and episode_ids(ledger.measure(incoming["measurement"]))
+                    == episode_ids(ledger.measure(recorded[key]["measurement"]))
+                ),
                 "cannot replace an existing measurement",
             )
             if reconcile and not incoming:

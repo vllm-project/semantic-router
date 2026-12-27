@@ -163,10 +163,8 @@ def _local(ledger, events, closed, stage, enrollment, summary):
     tested = {
         row["candidate_sha256"]
         for row in closed.values()
-        if comparison
-        and row["status"] != "defer"
-        and row["stage_sha256"]
-        not in (stage["stage_sha256"], stage.get("restored_stage"))
+        if row["stage_sha256"] in (stage["stage_sha256"], stage.get("restored_stage"))
+        or (comparison and row["status"] != "defer")
     }
     tested.update(x["candidate_sha256"] for x in prior)
     for family in tree["root"]["families"]:
@@ -624,6 +622,10 @@ def transition(ledger, args):
     with io.writer_lock(root / "registry.lock"):
         enrollment = parse((folder / "enrollment.json").read_bytes())
         plan = enrollment.get("stage_transitions")
+        if not plan and args.decide and "fixed_tree" in enrollment:
+            from recipe_lab.search import fixed_root  # noqa: PLC0415
+
+            return fixed_root.decide(ledger, folder, enrollment)
         check(plan, "fixed-root search does not allow stage transitions")
         events = history(folder, enrollment)
         summary = status(folder, enrollment, events)

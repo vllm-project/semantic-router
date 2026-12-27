@@ -5,6 +5,8 @@ import json
 import pytest
 from recipe_lab.eval.improver_eval import check_distinct_request_usage
 from recipe_lab.evidence.execution_usage import receipt, summarize
+from recipe_lab.search import objectives
+from tests.test_baseline_objectives import episode
 
 
 def lines(*rows):
@@ -210,3 +212,27 @@ def test_reused_native_requests_cannot_charge_two_holdout_assignments():
     shared = attempt(receipt(native=native()))
     with pytest.raises(ValueError, match="reused"):
         check_distinct_request_usage({"baseline": [shared], "method": [shared]})
+
+
+def test_ambiguous_usage_cannot_pass_a_strong_request_objective():
+    goal = objectives.objective(
+        "preserve_quality_reduce_strong_usage", objectives.BUILTINS
+    )
+
+    def assess(log):
+        return objectives.assess(
+            goal,
+            [episode(usage=receipt(native=native("large")))],
+            [episode(usage=log)],
+            "large",
+        )["status"]
+
+    assert assess(receipt(dsh=dsh("large"), native=native("large"))) == "not_met"
+    assert (
+        assess(receipt(dsh=dsh("small"), native=native("large")))
+        == "insufficient_evidence"
+    )
+    duplicate = (
+        lines({"event": "dispatch", "call": 1, "request_id": "other"}) + b"\n" + dsh()
+    )
+    assert assess(receipt(dsh=duplicate)) == "insufficient_evidence"
