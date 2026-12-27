@@ -4,7 +4,8 @@
 
 # Global settings
 global:
-  # -- Namespace for all resources (if not specified, uses Release.Namespace)
+  # -- Namespace for Router and Dashboard resources (defaults to the release namespace).
+  # Bundled observability Services default to the release namespace; the datasource ConfigMap uses Grafana's namespace.
   namespace: ""
   # -- Optional registry prefix applied to all images (e.g., mirror in China such as registry.cn-hangzhou.aliyuncs.com)
   imageRegistry: ""

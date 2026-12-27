@@ -321,9 +321,17 @@ class Decision3Family(ModelFamily):
                 ),
                 # docs/records/decision3-quantized.md: the fused int4 kernel and,
                 # in the FP8 d3-mini table, the fused element-wise kernels change
-                # few of a quantized package's answers; BF16 packages keep exact
-                # kernels.
-                approximate_kernels=quantized is not None,
+                # few of a quantized package's answers.
+                # docs/records/npu-fla-chunk-ascend910_93.md: on ascend910_93 the
+                # fla-npu chunk changed no decision of the BF16 d3-mini label-diff
+                # (600 leaves, 100% agreement per answer type), while the 950DT
+                # round flipped 4 of 60 requests (npu-fla-chunk-ascend950dt.md) and
+                # the BF16 packages have no 910B1 record, so the BF16 consent is
+                # scoped to that one SoC; quantized packages keep every accelerator.
+                approximate_kernels=True,
+                approximate_accelerators=(
+                    None if quantized is not None else frozenset({"npu:ascend910_93"})
+                ),
                 # docs/records/cpu-zentorch-d3.md: zentorch's FP32 linear changed
                 # no decision of the FP32 CPU answers. Its SDPA changed none either
                 # but added at most 2% over the linear, so the sdpa slot stays exact
@@ -763,6 +771,25 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
             return None
         return pkg.temperature_for(self.temperatures, questions)
 
+    def _cache_state_encoding(
+        self,
+        state: Any,
+        header: str,
+        images: int,
+        videos: int,
+        encoding: prompt.Encoding,
+    ) -> None:
+        plan_cache = getattr(getattr(self, "_plan_cache_tls", None), "cache", None)
+        if (
+            plan_cache is not None
+            and not header
+            and not images
+            and not videos
+            and isinstance(state, str)
+            and state
+        ):
+            plan_cache[("prefix_enc", id(self.prompts), state)] = encoding
+
     def _plan(
         self,
         state: Any,
@@ -781,17 +808,14 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         tokens = 0
         read, errors = self._read(questions)
         header = self._header(read, media)
+        head = prompt.state_block(state, images, videos, header)
         rendered = [
             (
                 question_id,
                 kind,
                 keys,
                 descriptions,
-                prompt.render(
-                    prompt.user_prompt(state, instructions, texts, self.codes, header),
-                    images,
-                    videos,
-                ),
+                prompt.question_block(instructions, texts, self.codes),
             )
             for question_id, kind, instructions, keys, texts, descriptions in read
         ]
@@ -799,28 +823,42 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         # A prompt holds one placeholder token for each image and video, where
         # its length counts their visual tokens.
         room = self.question_cap()[0] - visual + images + videos
-        encodings = self.prompts.read_batch([entry[-1] for entry in rendered], room)
-        for (question_id, kind, keys, descriptions, _), encoding in zip(
-            rendered, encodings, strict=True
-        ):
-            if encoding is None:
+        state_read = self.prompts.read_batch([head], room)[0] if rendered else None
+        if state_read is None:
+            for question_id, kind, _, _, _ in rendered:
                 errors[question_id] = question_error(kind, self.over_cap())
-                continue
-            ids = encoding.ids
-            if media:
-                ids = self._expand(ids, media)
-            tokens += len(ids)
-            items.append(
-                Item(
-                    question_id,
-                    kind,
-                    ids,
-                    keys,
-                    descriptions,
-                    media,
-                    temperature=temperature,
-                )
+        else:
+            self._cache_state_encoding(state, header, images, videos, state_read)
+            head_ids = (
+                self._expand(list(state_read.ids), media)
+                if media
+                else list(state_read.ids)
             )
+            remaining = room - len(state_read.ids)
+            encodings = (
+                self.prompts.read_batch([entry[-1] for entry in rendered], remaining)
+                if remaining > 0
+                else [None] * len(rendered)
+            )
+            for (question_id, kind, keys, descriptions, _), encoding in zip(
+                rendered, encodings, strict=True
+            ):
+                if encoding is None:
+                    errors[question_id] = question_error(kind, self.over_cap())
+                    continue
+                ids = head_ids + list(encoding.ids)
+                tokens += len(ids)
+                items.append(
+                    Item(
+                        question_id,
+                        kind,
+                        ids,
+                        keys,
+                        descriptions,
+                        media,
+                        temperature=temperature,
+                    )
+                )
         return RequestPlan(
             question_ids=list(questions),
             items=items,

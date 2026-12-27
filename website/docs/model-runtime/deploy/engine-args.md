@@ -93,6 +93,12 @@ measure this against the noise the model's own batches already have:
   one by one instead of together changes as many
   ([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-batching.md)).
 
+On accelerators, Vela 3.0 lite, mini, flash and turbo batch span windows
+across questions and requests. As load changes, different windows may run
+together. Rounding near a threshold or a tie can change whether a span
+appears, its boundaries or its label. For reproducible span results, use
+`vllm-srun serve --batch-invariant` to run each window separately.
+
 :::tip
 Responses that ask for `meta` (`"options": {"return_meta": true}`) carry
 `numerics`: `exact` for a model whose answers never depend on batching,
@@ -339,8 +345,8 @@ The runtime is built for throughput. Reproducing a model's published numbers is
 the job of the model's own repository, which ships the reference code the
 numbers were measured with. `--max-num-seqs 1` removes the effect of other
 requests, but runs every row alone, which is not how the released runtimes
-batched a request's questions. An opt-in deterministic mode, which would give
-every row the same answer in any batch, is possible future work.
+batched a request's questions. To keep answers consistent across batches,
+use `--batch-invariant` with `--dtype auto` and shared context disabled.
 
 ## Performance without changing answers
 

@@ -494,7 +494,11 @@ class ServedModel:
         spec = family.describe(package)
         # A grafted LM head loads beside the backbone at the backbone's dtype.
         parameters = (package.loaded_parameters or 0) + lm_head_parameters(spec)
-        budget = config.memory_budget_gib or process.memory_budget_gib
+        budget = (
+            process.memory_budget_gib
+            if config.memory_budget_gib is None
+            else config.memory_budget_gib
+        )
         dtype = self.requested_args.dtype
         placement = place(
             spec,
@@ -1372,7 +1376,10 @@ class Runtime:
         values give equal deadlines.
         """
         options = body.get("options") or {}
-        allowed = GENERIC_OPTIONS | SURFACE_OPTIONS[surface]
+        assert served.model is not None
+        allowed = (
+            GENERIC_OPTIONS | SURFACE_OPTIONS[surface] | served.model.request_options
+        )
         for removed, message in REMOVED_OPTIONS.items():
             if isinstance(options, dict) and removed in options:
                 raise RuntimeServiceError("invalid_request", message)
