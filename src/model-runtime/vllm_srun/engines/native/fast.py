@@ -25,7 +25,10 @@ four scored panels), so it runs at the published precision by default:
   concurrent traffic forms many distinct large shapes whose captures would cost
   several forwards each. Graphs are captured until there are ``MAX_GRAPHS`` of
   them or the captures have taken ``MAX_GRAPH_BYTES`` of device memory or half
-  of what was free at the first, whichever is less; after that, new shapes run eagerly. Captured graphs are never destroyed while serving: on ROCm,
+  of what was free at the first, whichever is less, or one ran out of memory; after that, new shapes run eagerly. A runner whose callers copy
+  an output out before the next forward keeps the inputs and outputs of all its graphs in the same memory
+  (``SharedBuffers``). A model
+  with gated adapters (``models/gated_lora.py``) keys its graphs by each adapter's row count too. Captured graphs are never destroyed while serving: on ROCm,
   evicting large graphs from the shared memory pool, between large eager
   batches of Index traffic, led to GPU memory access faults. On CUDA the same
   runner also replays Vela 2.0's forest forward (``models/forest.py``) per
@@ -40,10 +43,11 @@ from __future__ import annotations
 import itertools
 import math
 import types
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 from contextlib import nullcontext
+from dataclasses import fields, is_dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 import torch
 from torch import nn
@@ -57,12 +61,18 @@ from .models.branch import (
     delta_kernel,
     is_branches,
     is_static,
+    question_attention,
+    question_gated_delta,
+    question_inputs,
+    question_rule,
 )
 from .models.common import AllKeys, attention
 from .models.forest import Forest, forest_attention, forest_gated_delta
+from .models.gated_lora import Gate
 from .models.lora import LoRALinear
 from .models.packed import Packed, is_packed, packed_rule
 from .models.qwen3_5 import noncausal_masks
+from .models.recurrence import Memory
 from .models.tree import Tree, is_tree, suffix_rule
 from .quantized import project
 
@@ -74,6 +84,8 @@ if TYPE_CHECKING:
         Qwen3_5Backbone,
         Qwen3_5Layer,
     )
+
+_Out = TypeVar("_Out")
 
 FUSED_SLOTS: dict[str | None, tuple[str, ...]] = {
     "qwen3": ("add_rmsnorm", "residual_add", "silu_mul", "attn_prep"),
@@ -90,6 +102,9 @@ FUSED_SLOTS: dict[str | None, tuple[str, ...]] = {
 MAX_GRAPH_TOKENS = 4096
 MAX_GRAPHS = 512
 MAX_GRAPH_BYTES = 4 << 30
+# A capture runs its forward in memory the pool may not hold yet: with less than this free, or than an eighth of a
+# small device, it is left out.
+CAPTURE_ROOM = 2 << 30
 CAPTURE_AFTER = 2
 MASK_ALIGN = 16
 
@@ -109,13 +124,14 @@ class FusedLayer(Protocol):
 
     ``_fused`` holds the prepared weights, ``_fused_forward`` the fused forward
     and ``_fused_failed`` the shapes whose fused call failed; a Qwen3.5 layer's
-    ``forward_forest`` is replaced too.
+    ``forward_forest`` and ``forward_questions`` are replaced too.
     """
 
     _fused: dict[str, Any]
     _fused_forward: Callable[..., torch.Tensor]
     _fused_failed: set[tuple[object, ...]]
     forward_forest: Callable[..., tuple[torch.Tensor, torch.Tensor]]
+    forward_questions: Callable[..., torch.Tensor]
 
 
 def fused_unavailable(backbone: nn.Module, kernels: KernelSet) -> str | None:
@@ -161,6 +177,7 @@ def install_fused(backbone: nn.Module) -> int:
             fused._fused = _prepare_qwen3_5(cast("Qwen3_5Layer", layer))
             fused._fused_forward = types.MethodType(_qwen3_5_forward, layer)
             _install_fused_forest(cast("Qwen3_5Layer", layer))
+            _install_fused_questions(cast("Qwen3_5Layer", layer))
         elif type(layer).__name__ == "Qwen3Layer":
             fused._fused = _prepare_qwen3(cast("Qwen3Layer", layer))
             fused._fused_forward = types.MethodType(_qwen3_forward, layer)
@@ -197,11 +214,39 @@ def _install_fused_forest(layer: Qwen3_5Layer) -> None:
             return eager(prefix, blocks, *args)
         try:
             return fused(prefix, blocks, *args)
+        except torch.OutOfMemoryError:  # as ``run_fused``
+            raise
         except RuntimeError:
             self._fused_failed.add(key)
             return eager(prefix, blocks, *args)
 
     cast(FusedLayer, layer).forward_forest = types.MethodType(forward_forest, layer)
+
+
+def _install_fused_questions(layer: Qwen3_5Layer) -> None:
+    """Run the layer's question passes (``recurrence.py``) fused where it applies, eagerly otherwise (as ``run_fused``)."""
+    eager = layer.forward_questions
+    fused: Callable[..., torch.Tensor] = types.MethodType(_qwen3_5_questions, layer)
+
+    def forward_questions(
+        self: FusedLayer, hidden_states: torch.Tensor, *args: Any
+    ) -> torch.Tensor:
+        key = ("questions", tuple(hidden_states.shape))
+        if key in self._fused_failed or not fused_applies(hidden_states):
+            return eager(hidden_states, *args)
+        try:
+            return fused(hidden_states, *args)
+        except torch.OutOfMemoryError:  # as ``run_fused``
+            raise
+        except RuntimeError:
+            if torch.cuda.is_current_stream_capturing():
+                raise
+            self._fused_failed.add(key)
+            return eager(hidden_states, *args)
+
+    cast(FusedLayer, layer).forward_questions = types.MethodType(
+        forward_questions, layer
+    )
 
 
 def _prepare_qwen3_5(layer: Qwen3_5Layer) -> dict[str, Any]:
@@ -272,6 +317,9 @@ def run_fused(
         return eager(hidden_states, *args)
     try:
         return layer._fused_forward(hidden_states, *args)
+    except torch.OutOfMemoryError:
+        # The device is full; the kernels are not at fault, and the shape may run again once there is room.
+        raise
     except RuntimeError:
         if torch.cuda.is_current_stream_capturing():
             raise
@@ -315,6 +363,34 @@ def _qwen3_5_forward(
         )
     if rows is not None:
         hidden_states = hidden_states[:, rows].contiguous()
+    hidden, normed = kernels("add_rmsnorm")(
+        hidden_states, delta.contiguous(), p["w1_post"], p["eps"]
+    )
+    mlp = layer.mlp
+    act = kernels("silu_mul")(*project(normed, mlp.gate_proj, mlp.up_proj))
+    return _residual(kernels, hidden, mlp.down_proj(act))
+
+
+def _qwen3_5_questions(
+    layer: Qwen3_5Layer,
+    hidden_states: torch.Tensor,
+    rotary: tuple[torch.Tensor, torch.Tensor],
+    branches: Branches | StaticBranches,
+    memory: Memory,
+    kernels: KernelSet,
+) -> torch.Tensor:
+    """``Qwen3_5Layer.forward_questions`` with the kernels ``_qwen3_5_forward`` runs."""
+    p = cast(FusedLayer, layer)._fused
+    hidden_states = hidden_states.contiguous()
+    _, normed = kernels("add_rmsnorm")(hidden_states, None, p["w1_in"], p["eps"])
+    if layer.kind == "linear_attention":
+        delta = _question_gated_delta(
+            layer.linear_attn, p, normed, branches, memory, kernels
+        )
+    else:
+        delta = _gated_attention(
+            layer.self_attn, p, normed, rotary, branches, kernels, memory=memory
+        )
     hidden, normed = kernels("add_rmsnorm")(
         hidden_states, delta.contiguous(), p["w1_post"], p["eps"]
     )
@@ -468,6 +544,10 @@ def _branch_gated_delta(
     mixed, z, b, a = project(
         normed, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
     )
+    if branches.memory is not None:
+        branches.memory.leads = branches.block_leads(mixed, window)
+    if branches.keeper is not None:
+        branches.keeper.inputs(mixed, window)
     prep = kernels("gdn_prep")
     args = (p["conv_w"], p["A_log"], p["dt_bias"], m.num_k_heads, m.head_k_dim)
     segments = getattr(prep, "segments", None)
@@ -479,6 +559,7 @@ def _branch_gated_delta(
             a.contiguous(),
             *args,
             branches.regions(window),
+            None if branches.past is None else branches.past.leads,
         )
     else:
         q, k, v, g, beta = (
@@ -495,6 +576,53 @@ def _branch_gated_delta(
     core = branch_rule(rule, branches, q, k, v, g, beta)
     if rows is not None:
         core, z, length = core[:, rows], z[:, rows], len(rows)
+    out = kernels("gated_rmsnorm")(
+        core.reshape(-1, m.head_v_dim).contiguous(),
+        z.reshape(-1, m.head_v_dim).contiguous(),
+        m.norm.weight,
+        m.norm.variance_epsilon,
+    )
+    projected: torch.Tensor = m.out_proj(out.reshape(1, length, -1))
+    return projected
+
+
+def _question_gated_delta(
+    m: GatedDeltaNet,
+    p: dict[str, Any],
+    normed: torch.Tensor,
+    branches: Branches | StaticBranches,
+    memory: Memory,
+    kernels: KernelSet,
+) -> torch.Tensor:
+    """``branch.question_gated_delta`` with the fused kernels: the gated-delta preparation reads every block after
+    its state's last convolution inputs, whose own outputs are dropped before the rule.
+    """
+    if not _prepares(kernels):
+        return question_gated_delta(m, normed, branches, memory, kernels)
+    _, length, _ = normed.shape
+    window = m.conv_kernel_size
+    mixed, z, b, a = project(
+        normed, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
+    )
+    gapped = question_inputs(branches, memory, mixed, window)
+    # The rule reads no gate of a lead row, so those rows are zeros.
+    blank = b.new_zeros((1, gapped.shape[1] - length, b.shape[-1]))
+    q, k, v, g, beta = (
+        branches.questions_ungapped(x, window)
+        for x in kernels("gdn_prep")(
+            gapped.contiguous(),
+            branches.questions_gapped(blank, b, window).contiguous(),
+            branches.questions_gapped(blank, a, window).contiguous(),
+            p["conv_w"], p["A_log"], p["dt_bias"], m.num_k_heads, m.head_k_dim,
+        )
+    )  # fmt: skip
+    repeat = m.num_v_heads // m.num_k_heads
+    if repeat > 1:
+        q = q.repeat_interleave(repeat, dim=2)
+        k = k.repeat_interleave(repeat, dim=2)
+    core = question_rule(
+        delta_kernel(kernels, branches), branches, q, k, v, g, beta, memory
+    )
     out = kernels("gated_rmsnorm")(
         core.reshape(-1, m.head_v_dim).contiguous(),
         z.reshape(-1, m.head_v_dim).contiguous(),
@@ -544,6 +672,14 @@ def _packed_gated_delta(
     return projected
 
 
+def _prepares(kernels: KernelSet) -> bool:
+    """Whether ``gdn_prep`` fuses the convolution the model runs (its released one can be a kernel variant)."""
+    conv = kernels.select("causal_conv1d").variant
+    return conv is None or (
+        kernels.has("gdn_prep") and kernels.select("gdn_prep").variant == conv
+    )
+
+
 def _gated_delta(
     m: GatedDeltaNet,
     p: dict[str, Any],
@@ -552,10 +688,7 @@ def _gated_delta(
     kernels: KernelSet,
     rows: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    conv = kernels.select("causal_conv1d").variant
-    if conv is not None and (
-        not kernels.has("gdn_prep") or kernels.select("gdn_prep").variant != conv
-    ):
+    if not _prepares(kernels):
         # The model's released convolution (a kernel variant) is not what gdn_prep fuses.
         eager: torch.Tensor = m(normed, mask, kernels)
         return eager if rows is None else eager[:, rows]
@@ -598,7 +731,9 @@ def _gated_attention(
     mask: torch.Tensor | Tree | Branches | StaticBranches | AllKeys | None,
     kernels: KernelSet,
     rows: torch.Tensor | None = None,
+    memory: Memory | None = None,
 ) -> torch.Tensor:
+    """The layer's attention; with ``memory``, a question pass over the block rows of ``mask``, a branched layout."""
     batch, length, _ = normed.shape
     hd = m.head_dim
     qp, kp, vp = project(normed, m.q_proj, m.k_proj, m.v_proj)
@@ -609,7 +744,13 @@ def _gated_attention(
         qp, kp, p["qw1"], p["kw1"], cos, sin, heads, kv_heads, hd, m.q_norm.eps
     )
     v = vp.view(batch, length, kv_heads, hd).transpose(1, 2)
-    out = attention(kernels, q, k, v, mask, groups=m.groups, scaling=m.scaling)
+    if memory is not None:
+        assert is_branches(mask)
+        out = question_attention(
+            q, k, v, mask, memory, groups=m.groups, scaling=m.scaling
+        )
+    else:
+        out = attention(kernels, q, k, v, mask, groups=m.groups, scaling=m.scaling)
     gate = qp.view(batch, length, heads, 2 * hd)[..., hd:]
     if rows is not None:
         out, gate = out[:, rows], gate[:, rows]
@@ -777,6 +918,80 @@ class NoncausalMasks(Masks):
         return {"full": full, "linear": linear}
 
 
+class Filled(Protocol):
+    """An input that is written where the forward reads it, not built first and copied (``static_segments.Copies``)."""
+
+    shape: tuple[int, ...]
+    dtype: torch.dtype
+    device: torch.device
+
+    def into(self, target: torch.Tensor) -> None:
+        """Write it into a graph's static input, whatever that held."""
+
+    def fresh(self) -> torch.Tensor:
+        """It as a tensor of its own."""
+
+
+def fresh(value: torch.Tensor | Filled) -> torch.Tensor:
+    return value if isinstance(value, torch.Tensor) else value.fresh()
+
+
+class SharedBuffers:
+    """Device memory in which every graph of a runner has its inputs and leaves its outputs. No two replays run at
+    once, so none needs memory of its own: a kept state's keys and values are the most of what a graph would hold.
+    One buffer per place and dtype, a larger one once a shape needs it; a graph keeps those it was captured with.
+    """
+
+    def __init__(self) -> None:
+        self.buffers: dict[Hashable, torch.Tensor] = {}
+
+    def take(
+        self,
+        place: Hashable,
+        shape: Sequence[int],
+        dtype: torch.dtype,
+        device: torch.device,
+        make: Callable[..., torch.Tensor] = torch.zeros,
+    ) -> torch.Tensor:
+        """The buffer of ``place`` as a tensor of ``shape``; ``make`` allocates one that is missing or too small."""
+        count = math.prod(shape)
+        held = self.buffers.get((place, dtype))
+        if held is None or held.numel() < count:
+            size = 1 << max(0, count - 1).bit_length()
+            held = self.buffers[place, dtype] = make(size, dtype=dtype, device=device)
+        return held[:count].view(*shape)
+
+    def input(self, place: int, value: torch.Tensor | Filled) -> torch.Tensor:
+        """A graph's static input that holds ``value``."""
+        target = self.take(("in", place), value.shape, value.dtype, value.device)
+        if isinstance(value, torch.Tensor):
+            target.copy_(value)
+        else:
+            value.into(target)
+        return target
+
+    def outputs(self, value: _Out, place: tuple[Hashable, ...] = ("out",)) -> _Out:
+        """``value`` with every tensor in it (of a tuple, a dict or a dataclass) copied to its buffer: part of the graph
+        that is being captured, whose own memory for them the next capture may then use.
+        """
+        found: Any = value
+        if isinstance(value, torch.Tensor):
+            found = self.take(
+                place, value.shape, value.dtype, value.device, torch.empty
+            )
+            found.copy_(value)
+        elif isinstance(value, tuple):
+            found = tuple(self.outputs(v, (*place, i)) for i, v in enumerate(value))
+        elif isinstance(value, dict):
+            found = {k: self.outputs(v, (*place, k)) for k, v in value.items()}
+        elif is_dataclass(value) and not isinstance(value, type):
+            parts = {f.name: getattr(value, f.name) for f in fields(value)}
+            found = replace(
+                value, **{k: self.outputs(v, (*place, k)) for k, v in parts.items()}
+            )
+        return cast(_Out, found)
+
+
 class Graphs:
     """Graphs of the backbone forward per exact padded shape (see the module docstring)."""
 
@@ -790,21 +1005,34 @@ class Graphs:
         max_tokens: int = MAX_GRAPH_TOKENS,
         max_bytes: int = MAX_GRAPH_BYTES,
         first_capture_tokens: int = 0,
+        shared: bool = False,
+        share: float = 0.5,
+        gate: Gate | None = None,
     ):
         """A shape of at most ``first_capture_tokens`` tokens is captured the first time it runs,
-        any other the ``capture_after``-th time."""
+        any other the ``capture_after``-th time. With ``shared`` the graphs have their inputs and outputs in the
+        same memory (``SharedBuffers``): an output holds until the next forward of any shape, not only of its own.
+        ``share`` is the part of the memory free at the first capture that all of them may take.
+        With ``gate``, forwards with the same adapters on as many rows replay graphs of their own, which read
+        the gated rows from buffers.
+        """
         self.backbone = backbone
+        self.gate = gate
         self.first_capture_tokens = first_capture_tokens
         self.masks = masks
         self.capture_after = capture_after
         self.max_graphs = max_graphs
         self.max_tokens = max_tokens
         self.max_bytes = max_bytes
+        self.share = share
         self.graphs: dict[Hashable, dict[str, Any]] = {}
+        # Captures that failed midway: destroying a graph has led to memory access faults on ROCm.
+        self.broken: list[Any] = []
         self.seen: dict[Hashable, int] = {}
         self.failed: set[Hashable] = set()
         self.budget: int | None = None
         self.spent = 0
+        self.shared = SharedBuffers() if shared else None
         self.pool: Any = None
         self.stream: Any = None
         self.stats = {
@@ -820,20 +1048,38 @@ class Graphs:
     ) -> torch.Tensor:
         rows, length = input_ids.shape
         padded = any(n != length for n in lengths)
+        gate = self.gate
+        groups = gate.indices(rows, input_ids.device) if gate is not None else ()
+        if gate is None or not groups:
+            return self.run(
+                (rows, length, padded),
+                (input_ids, attention_mask),
+                lambda ids, mask: self.eager(ids, mask, padded),
+                rows * length,
+            )
+
+        names = [name for name, _ in groups]
+
+        def gated(
+            ids: torch.Tensor, mask: torch.Tensor, *held: torch.Tensor
+        ) -> torch.Tensor:
+            with gate.holding(tuple(zip(names, held, strict=True))):
+                return self.eager(ids, mask, padded)
+
         return self.run(
-            (rows, length, padded),
-            (input_ids, attention_mask),
-            lambda ids, mask: self.eager(ids, mask, padded),
+            (rows, length, padded, tuple((name, len(index)) for name, index in groups)),
+            (input_ids, attention_mask, *(index for _, index in groups)),
+            gated,
             rows * length,
         )
 
     def run(
         self,
         key: Hashable,
-        inputs: tuple[torch.Tensor, ...],
-        body: Callable[..., torch.Tensor],
+        inputs: tuple[torch.Tensor | Filled, ...],
+        body: Callable[..., _Out],
         tokens: int,
-    ) -> torch.Tensor:
+    ) -> _Out:
         """``body(*inputs)``, replayed from the graph of ``key`` once captured (the module docstring)."""
         entry = self.graphs.get(key)
         if entry is None:
@@ -843,23 +1089,26 @@ class Graphs:
                 or not torch.is_inference_mode_enabled()
             ):
                 self.stats["eager"] += 1
-                return body(*inputs)
+                return body(*map(fresh, inputs))
             if len(self.seen) > 1 << 16:
                 self.seen.clear()
             self.seen[key] = self.seen.get(key, 0) + 1
             needed = 1 if tokens <= self.first_capture_tokens else self.capture_after
             if self.seen[key] < needed:
                 self.stats["eager"] += 1
-                return body(*inputs)
+                return body(*map(fresh, inputs))
             entry = self._capture(key, inputs, body)
             if entry is None:
                 self.stats["eager"] += 1
-                return body(*inputs)
+                return body(*map(fresh, inputs))
         for static, value in zip(entry["inputs"], inputs, strict=True):
-            static.copy_(value)
+            if isinstance(value, torch.Tensor):
+                static.copy_(value)
+            else:
+                value.into(static)
         entry["graph"].replay()
         self.stats["replays"] += 1
-        output: torch.Tensor = entry["output"]
+        output: _Out = entry["output"]
         return output
 
     def eager(
@@ -873,8 +1122,8 @@ class Graphs:
     def _capture(
         self,
         key: Hashable,
-        inputs: tuple[torch.Tensor, ...],
-        body: Callable[..., torch.Tensor],
+        inputs: tuple[torch.Tensor | Filled, ...],
+        body: Callable[..., object],
     ) -> dict[str, Any] | None:
         budget = self.max_bytes if self.budget is None else self.budget
         if len(self.graphs) >= self.max_graphs or self.spent >= budget:
@@ -886,12 +1135,26 @@ class Graphs:
         # Growth of the cache between captures belongs to eager forwards.
         torch.cuda.synchronize()
         torch.cuda.empty_cache()
-        free, _ = torch.cuda.mem_get_info(inputs[0].device)
+        device = inputs[0].device
+        free, total = torch.cuda.mem_get_info(device)
         if self.budget is None:
-            # Half of what is free leaves room for eager forwards on a shared card.
-            self.budget = min(self.max_bytes, free // 2)
-        static = tuple(value.clone() for value in inputs)
+            # What the graphs leave free is for eager forwards, on a shared card for others' too.
+            self.budget = min(self.max_bytes, int(free * self.share))
+        if free < min(CAPTURE_ROOM, total // 8):
+            self.failed.add(
+                key
+            )  # this shape stays eager; asking again each time would cost as much
+            self.stats["full"] += 1
+            return None
+        shared, graph = self.shared, None
         try:
+            if shared is not None:
+                static = tuple(shared.input(i, value) for i, value in enumerate(inputs))
+            else:
+                static = tuple(
+                    value.clone() if isinstance(value, torch.Tensor) else value.fresh()
+                    for value in inputs
+                )
             # One capture stream: BLAS keeps a workspace per stream, so a new stream per
             # capture would leave a workspace behind for every graph. A shape captured
             # after an eager use has already compiled and tuned its kernels, so only the
@@ -926,14 +1189,21 @@ class Graphs:
                     capture_error_mode="thread_local",
                 ):
                     output = body(*static)
+                    if shared is not None:
+                        output = shared.outputs(output)
             torch.cuda.synchronize()
-        except Exception:
+        except Exception as error:
             torch.cuda.synchronize()
+            if graph is not None:
+                self.broken.append(graph)
+            if isinstance(error, torch.OutOfMemoryError):
+                # No room for this one, nor for the next: the graphs there are stay, new shapes run eagerly.
+                self.budget = self.spent
             self.failed.add(key)
             self.stats["failed"] += 1
             return None
         torch.cuda.empty_cache()
-        self.spent += max(0, free - torch.cuda.mem_get_info(inputs[0].device)[0])
+        self.spent += max(0, free - torch.cuda.mem_get_info(device)[0])
         entry = {"inputs": static, "graph": graph, "output": output}
         self.graphs[key] = entry
         self.stats["captures"] += 1

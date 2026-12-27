@@ -1376,7 +1376,10 @@ class Runtime:
         values give equal deadlines.
         """
         options = body.get("options") or {}
-        allowed = GENERIC_OPTIONS | SURFACE_OPTIONS[surface]
+        assert served.model is not None
+        allowed = (
+            GENERIC_OPTIONS | SURFACE_OPTIONS[surface] | served.model.request_options
+        )
         for removed, message in REMOVED_OPTIONS.items():
             if isinstance(options, dict) and removed in options:
                 raise RuntimeServiceError("invalid_request", message)
