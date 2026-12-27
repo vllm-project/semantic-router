@@ -523,3 +523,14 @@ func TestValidateConfigVectorStoreBackendEnvironment(t *testing.T) {
 		t.Fatalf("status %d, report %+v: preflight must preserve the backend reference", status, report)
 	}
 }
+
+// Preflight leaves the metadata backend reference for startup to expand.
+func TestValidateConfigVectorStoreMetadataEnvironment(t *testing.T) {
+	t.Setenv("VSR_VECTOR_METADATA_TEST", "invalid")
+	document := strings.NewReplacer("CONDITION", "wants_text", "OUTPUT", "").Replace(outputValidationConfig)
+	document += "\nglobal:\n  stores:\n    vector_store:\n      enabled: true\n      backend_type: memory\n      metadata_store: ${VSR_VECTOR_METADATA_TEST:-memory}\n"
+	status, report := runValidation(t, document)
+	if status != 0 || !report.Valid || report.Error != "" {
+		t.Fatalf("status %d, report %+v: preflight must preserve the metadata store reference", status, report)
+	}
+}

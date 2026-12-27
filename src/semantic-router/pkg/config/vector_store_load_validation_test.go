@@ -164,3 +164,82 @@ func TestVectorStoreBackendEnvironmentStartup(t *testing.T) {
 		})
 	}
 }
+
+func TestVectorStoreMetadataEnvironmentPreflight(t *testing.T) {
+	t.Setenv("VSR_VECTOR_METADATA_TEST", "invalid")
+	const ref = "metadata_store: ${VSR_VECTOR_METADATA_TEST:-memory}"
+	for _, test := range []struct{ name, fields, want string }{
+		{"default", "backend_type: memory\n      " + ref, ""},
+		{"unresolved", "backend_type: memory\n      metadata_store: ${VSR_VECTOR_METADATA_TEST}", ""},
+		{"both deferred", "backend_type: ${VSR_VECTOR_BACKEND_TEST:-memory}\n      " + ref, ""},
+		{"concrete backend typo", "backend_type: typo\n      " + ref, "vector_store.backend_type must be"},
+		{"concrete backend config", "backend_type: qdrant\n      " + ref, "vector_store.qdrant configuration is required"},
+		{"concrete format", "backend_type: memory\n      " + ref + "\n      supported_formats: [.pdf]", "vector_store.supported_formats must contain only"},
+		{"concrete metadata typo", "backend_type: memory\n      metadata_store: typo", "vector_store.metadata_store must be"},
+		{"concrete metadata config", "backend_type: ${VSR_VECTOR_BACKEND_TEST:-memory}\n      metadata_store: postgres", "vector_store.metadata_postgres is required"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data := []byte(strings.Replace(findVectorStoreBaseConfig, "%s", test.fields, 1))
+			cfg, err := ParseYAMLBytesWithoutEnvExpansion(data)
+			if test.want != "" {
+				if err == nil || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("load error = %v, want %q", err, test.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "${VSR_VECTOR_METADATA_TEST:-memory}"
+			if test.name == "unresolved" {
+				want = "${VSR_VECTOR_METADATA_TEST}"
+			}
+			if cfg.VectorStore.MetadataStore != want {
+				t.Fatalf("preflight expanded metadata store: %q, want %q", cfg.VectorStore.MetadataStore, want)
+			}
+		})
+	}
+}
+
+func TestVectorStoreMetadataEnvironmentStartup(t *testing.T) {
+	const variable = "VSR_VECTOR_METADATA_TEST"
+	t.Setenv(variable, "")
+	for _, test := range []struct{ name, env, fields, want string }{
+		{"valid default", "", "", ""},
+		{"invalid expanded", "invalid", "", "vector_store.metadata_store must be"},
+		{"reference-shaped expanded value", "${OTHER_METADATA}", "", "vector_store.metadata_store must be"},
+		{"postgres requires settings", "postgres", "", "vector_store.metadata_postgres is required"},
+		{"postgres with settings", "postgres", "\n      metadata_postgres: {}", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv(variable, test.env)
+			if test.env == "" {
+				if err := os.Unsetenv(variable); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data := []byte(strings.Replace(findVectorStoreBaseConfig, "%s", "backend_type: memory\n      metadata_store: ${VSR_VECTOR_METADATA_TEST:-memory}"+test.fields, 1))
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Parse(path)
+			if test.want != "" {
+				if err == nil || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("load error = %v, want %q", err, test.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := test.env
+			if want == "" {
+				want = "memory"
+			}
+			if cfg.VectorStore.MetadataStore != want {
+				t.Fatalf("metadata store = %q, want %q", cfg.VectorStore.MetadataStore, want)
+			}
+		})
+	}
+}
