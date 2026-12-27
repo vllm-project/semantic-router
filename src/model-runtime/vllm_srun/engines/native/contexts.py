@@ -11,10 +11,9 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Hashable
+from typing import Generic, Protocol, TypeVar
 
 import torch
-
-from .models.branch import Context
 
 GIB = 1 << 30
 # The most device memory kept states take, and the share of what is free when the first one is kept.
@@ -31,24 +30,34 @@ def byte_limit(device: torch.device) -> int:
     return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
 
 
-class Contexts:
+class Held(Protocol):
+    """A kept state, as its backbone keeps it (``models/branch.py``'s ``Context``, ``models/segments.py``'s ``Kept``)."""
+
+    @property
+    def nbytes(self) -> int: ...
+
+
+Kind = TypeVar("Kind", bound=Held)
+
+
+class Contexts(Generic[Kind]):
     """The kept states by key, least recently used first."""
 
     def __init__(self, limit: int) -> None:
         self.limit = limit
         self.bytes = 0
-        self._held: OrderedDict[Hashable, Context] = OrderedDict()
+        self._held: OrderedDict[Hashable, Kind] = OrderedDict()
 
     def __len__(self) -> int:
         return len(self._held)
 
-    def get(self, key: Hashable) -> Context | None:
+    def get(self, key: Hashable) -> Kind | None:
         context = self._held.get(key)
         if context is not None:
             self._held.move_to_end(key)
         return context
 
-    def put(self, key: Hashable, context: Context) -> None:
+    def put(self, key: Hashable, context: Kind) -> None:
         """Keep ``context``, dropping older ones past the limit; one larger than the limit is not kept."""
         self.drop(key)
         size = context.nbytes
