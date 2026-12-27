@@ -353,3 +353,38 @@ func TestDoCountsOneOutlierSamplePerFailedAttempt(t *testing.T) {
 		})
 	}
 }
+
+func TestDoCountsResetsAfterSuccessfulHeaders(t *testing.T) {
+	server := backend(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "part")
+	})
+	spec := clusterOf("broken-streams", endpointOf(t, "a", server))
+	spec.Outlier = &OutlierSpec{Consecutive5xx: 2}
+	set := newSet(t, Options{Clock: newManualClock()}, spec)
+
+	// Both 200s arrive before either read fails, as when a backend dies
+	// with several streams in flight.
+	var streams [2]*Response
+	for i := range streams {
+		resp, err := set.Do(t.Context(), withTimeouts(post(spec.Name), Timeouts{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		streams[i] = resp
+	}
+	for _, resp := range streams {
+		if body, err := io.ReadAll(resp.Body); string(body) != "part" || KindOf(err) != KindReset {
+			t.Fatalf("body = %q, err = %v, want a partial body and reset", body, err)
+		}
+	}
+	state := set.clusters[spec.Name].endpoints[0].outlier
+	if state.current != (requestTally{total: 4, success: 2}) || !state.ejected {
+		t.Fatalf("tally = %+v, ejected = %v, want two 200s and two resets with ejection", state.current, state.ejected)
+	}
+}

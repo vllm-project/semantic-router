@@ -119,7 +119,7 @@ func (c *call) record(ep *endpoint, start time.Time, status int, failure *Error)
 
 func (c *call) respond(r *run, resp *http.Response, head []byte) *Response {
 	removeHopByHop(resp.Header)
-	r.served = true
+	r.status = resp.StatusCode
 	body := newStream(r, resp.Body, head, c.policy.Timeouts.Idle)
 	c.served = body
 	refused := false
@@ -152,8 +152,8 @@ type run struct {
 	cluster string
 	// release returns the attempt's circuit-breaker slot.
 	release func()
-	// served is set once the attempt's response is handed to the caller.
-	served bool
+	// status is the HTTP status observed in try, or zero before a response.
+	status int
 	once   sync.Once
 }
 
@@ -247,15 +247,16 @@ func (r *run) located(e *Error) *Error {
 // context, and ends its span. A served attempt finishes when its body ends.
 func (r *run) finish(outcome string, failure *Error) {
 	r.once.Do(func() {
-		// A served attempt already contributed its HTTP status in try.
-		// A later body error still ends the stream, but is not another attempt.
-		if code, charged := outlierCode(failure); charged && !r.served {
+		// A 5xx already charged the endpoint. A reset after a successful
+		// status still counts, but the fallback deadline is local.
+		if code, charged := outlierCode(failure); charged && r.status < http.StatusInternalServerError &&
+			(r.status == 0 || !errors.Is(failure, errResponseStartDeadline)) {
 			r.owner.observe(r.ep, code)
 		}
 		r.release()
 		r.ep.active.Add(-1)
 		metrics.AddUpstreamActiveRequests(r.cluster, r.ep.spec.Name, -1)
-		if r.served {
+		if r.status != 0 {
 			metrics.RecordUpstreamStream(r.cluster, r.ep.spec.Name, outcome)
 		}
 		r.span.SetAttributes(attribute.String(tracing.AttrUpstreamOutcome, outcome))
