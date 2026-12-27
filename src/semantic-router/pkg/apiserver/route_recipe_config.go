@@ -385,12 +385,15 @@ func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames 
 	isDefault := documentDefaultRecipe(doc) == recipeName && len(sequenceValue(doc["recipes"])) > 1
 	var existing []map[string]any
 	existingNames := []string{}
+	hasWeighted := false
 	for _, item := range entrypoints {
 		entrypoint := mappingValue(item)
 		if !slices.Contains(entrypointTargetRecipes(entrypoint), recipeName) {
 			continue
 		}
-		if strings.TrimSpace(stringValue(entrypoint["recipe"])) == recipeName {
+		if len(sequenceValue(entrypoint["targets"])) > 0 {
+			hasWeighted = true
+		} else {
 			existing = append(existing, entrypoint)
 		}
 		for _, modelName := range sequenceValue(entrypoint["model_names"]) {
@@ -405,6 +408,9 @@ func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames 
 	// they are, including distinct APIs, delegation and client-auth options.
 	if len(normalized) > 0 && len(normalized) == len(existingNames) && sameStringSet(normalized, existingNames) {
 		return nil
+	}
+	if len(normalized) > 0 && hasWeighted {
+		return fmt.Errorf("recipe %q is referenced by a weighted entrypoint; update weighted mappings through /api/v1/config", recipeName)
 	}
 
 	mapping := func(template map[string]any) map[string]any {
@@ -453,10 +459,6 @@ func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames 
 				}
 			}
 			if len(remaining) == 0 {
-				if !inserted && len(normalized) > 0 {
-					filtered = append(filtered, mapping(entrypoint))
-					inserted = true
-				}
 				continue
 			}
 			updated, _ := cloneYAMLValue(entrypoint).(map[string]any)
@@ -465,9 +467,6 @@ func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames 
 				updated["recipe"] = strings.TrimSpace(stringValue(mappingValue(remaining[0])["recipe"]))
 			} else {
 				updated["targets"] = remaining
-			}
-			if isDefault && updated["default"] == true && len(normalized) > 0 {
-				delete(updated, "default")
 			}
 			filtered = append(filtered, updated)
 			continue

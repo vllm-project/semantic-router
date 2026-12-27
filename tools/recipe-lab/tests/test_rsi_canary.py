@@ -1,5 +1,6 @@
 import random
 
+import pytest
 from recipe_lab.rsi.live.canary import ScopedCanary, hybrid, pick_canary_decisions
 from recipe_lab.rsi.models import AutonomyMode, ResolvedGoal, VerdictResult, Version
 
@@ -509,3 +510,89 @@ def test_recipe_canary_passes_explicit_base_document_on_subsequent_rounds():
     res, _, _ = cn.run(CandV2, v1, goal())
     assert res == VerdictResult.PASS
     assert seen_bases == [v1_doc]
+
+
+@pytest.mark.parametrize(
+    ("ctrl_count", "want"),
+    [
+        (0, VerdictResult.INCONCLUSIVE),
+        (19, VerdictResult.INCONCLUSIVE),
+        (20, VerdictResult.FAIL),
+    ],
+)
+def test_recipe_canary_requires_concurrent_controls(
+    ctrl_count: int, want: VerdictResult
+):
+    base_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "m0"}]}],
+            }
+        ]
+    }
+    cand_doc = {
+        "recipes": [
+            {
+                "name": "rsi",
+                "decisions": [{"name": "a", "modelRefs": [{"model": "m1"}]}],
+            }
+        ]
+    }
+    base = Version(
+        id="v0",
+        parent_id=None,
+        candidate_id=None,
+        verdict_ids=[],
+        config_digest="",
+        resolved_goal_digest="",
+        document=base_doc,
+    )
+
+    class Cand:
+        document = cand_doc
+
+    def _rec(rec_id: str, recipe: str, cost: float) -> dict:
+        return {
+            "id": rec_id,
+            "recipe": recipe,
+            "decision": "a",
+            "selected_model": "m",
+            "actual_cost": cost,
+            "outcomes": [{"target": "model", "target_ref": "m", "verdict": "good_fit"}],
+        }
+
+    records = [_rec(f"pre-{i}", "rsi", 4.0) for i in range(25)]
+    served = False
+    restored: list[dict] = []
+    now = [0.0]
+
+    def tick() -> None:
+        nonlocal served
+        if not served:
+            served = True
+            records.extend(_rec(f"can-{i}", "rsi~canary", 2.0) for i in range(60))
+            records.extend(_rec(f"ctrl-{i}", "rsi", 1.0) for i in range(ctrl_count))
+
+    def sleep(dt: float) -> None:
+        now[0] += dt
+
+    cn = ScopedCanary(
+        apply=restored.append,
+        apply_canary=lambda _d, _pct, *, base_document=None: None,
+        restore=restored.append,
+        records=lambda: records,
+        tick=tick,
+        min_n=60,
+        looks=1,
+        timeout_s=10.0,
+        poll_s=6.0,
+        sleep=sleep,
+        clock=lambda: now[0],
+    )
+    res, metrics, _ = cn.run(Cand, base, goal())
+    assert res == want
+    assert restored == [base_doc]
+    if ctrl_count == 20:
+        assert metrics["control_n"] == pytest.approx(20.0)
+        assert metrics["cost_gain"] < 0

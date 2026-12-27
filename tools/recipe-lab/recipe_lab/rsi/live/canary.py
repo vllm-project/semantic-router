@@ -368,12 +368,13 @@ class ScopedCanary:
                 while True:
                     self.tick()
                     new = [r for r in self.records() if str(r.get("id")) not in seen]
-                    if (
-                        Arm.of(
-                            r for r in new if r.get("recipe") == self.canary_recipe
-                        ).n
-                        >= target
-                    ):
+                    can_n = Arm.of(
+                        r for r in new if r.get("recipe") == self.canary_recipe
+                    ).n
+                    ctrl_n = Arm.of(
+                        r for r in new if r.get("recipe") == self.base_recipe
+                    ).n
+                    if can_n >= target and ctrl_n >= 20:
                         break
                     if self.clock() - t0 > self.timeout_s:
                         if verdict is not None:
@@ -384,7 +385,7 @@ class ScopedCanary:
                             "canary soak timed out before enough outcomes",
                         )
                     self.sleep(self.poll_s)
-                verdict = self._judge_recipe_split(before, new, goal)
+                verdict = self._judge_recipe_split(new, goal)
                 if verdict[0] != VerdictResult.INCONCLUSIVE:
                     break
         finally:
@@ -398,25 +399,18 @@ class ScopedCanary:
 
     def _judge_recipe_split(
         self,
-        before: list[dict[str, Any]],
         new: list[dict[str, Any]],
         goal: ResolvedGoal,
     ) -> tuple[VerdictResult, dict[str, float], str]:
         can = Arm.of(r for r in new if r.get("recipe") == self.canary_recipe)
         ctrl = Arm.of(r for r in new if r.get("recipe") == self.base_recipe)
-        pre = Arm.of(
-            r for r in before if r.get("recipe") in (None, "", self.base_recipe)
-        )
-        if ctrl.n >= 20:
-            ref = ctrl
-        elif pre.n >= 20:
-            ref = pre
-        else:
+        if ctrl.n < 20:
             return (
                 VerdictResult.INCONCLUSIVE,
                 {},
-                f"only {ctrl.n} concurrent and {pre.n} prior control outcomes",
+                f"only {ctrl.n} concurrent control outcomes",
             )
+        ref = ctrl
         dq = can.mean(can.q) - ref.mean(ref.q)
         var = can.var(can.q) / can.n + ref.var(ref.q) / ref.n
         lo = dq - self.z * math.sqrt(var)
