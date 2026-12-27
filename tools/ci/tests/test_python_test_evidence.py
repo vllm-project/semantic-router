@@ -14,7 +14,7 @@ from python_test_evidence import summarize  # noqa: E402
 
 
 class FrameworkObserverTests(unittest.TestCase):
-    def run_framework(self, source, framework, workers=0):
+    def run_framework(self, source, framework, workers=0, collect=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "sitecustomize.py").write_text(
@@ -36,6 +36,17 @@ class FrameworkObserverTests(unittest.TestCase):
                 if framework == "unittest"
                 else [sys.executable, "-m", "pytest", "-q", str(test)]
             )
+            if collect:
+                if framework == "unittest":
+                    command = [
+                        sys.executable,
+                        "-m",
+                        "python_test_evidence",
+                        "--discover-unittest",
+                        str(root),
+                    ]
+                else:
+                    env["PYTEST_ADDOPTS"] = "--collect-only"
             if workers:
                 (root / "test_second.py").write_text(source)
                 command += [
@@ -56,6 +67,30 @@ class FrameworkObserverTests(unittest.TestCase):
             )
             self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
             return summarize(events)
+
+    def test_discovery_reports_the_same_inventory_without_execution(self):
+        for framework, source in (
+            ("pytest", "def test_real(): pass\n"),
+            (
+                "unittest",
+                "import unittest\nclass Real(unittest.TestCase):\n    def test_real(self): pass\n",
+            ),
+        ):
+            with self.subTest(framework=framework):
+                probe = self.run_framework(
+                    source.replace("pass", "raise AssertionError()"),
+                    framework,
+                    collect=True,
+                )
+                run = self.run_framework(source, framework)
+                self.assertEqual(probe["cases"], [])
+
+                # The fixtures live in separate temporary roots.
+                def identifiers(result):
+                    return [s.split("::", 1)[1] for s in result["expected_cases"]]
+
+                self.assertEqual(identifiers(probe), identifiers(run))
+                self.assertEqual(len(probe["expected_cases"]), 1)
 
     def test_nested_negative_tests_are_not_selected_inventory(self):
         report = self.run_framework(

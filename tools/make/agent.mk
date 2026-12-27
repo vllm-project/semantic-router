@@ -63,14 +63,16 @@ ci-full: ## Reproduce the complete baseline PR checks locally
 	@$(MAKE) precommit-local BASE_REF="$(BASE_REF)"
 	@$(MAKE) test-and-build-local
 
-harness-check: $(HARNESS_BOOTSTRAP_DEPS) test-tiny-model ## Validate the domain registry, workflows, and harness tests
+harness-check: $(HARNESS_BOOTSTRAP_DEPS) test-tiny-model harness-check-static ## Validate the domain registry, workflows, and harness tests
+	@"$(AGENT_PYTHON)" -m unittest discover -s tools/ci/tests -p "test_*.py"
+	@"$(AGENT_PYTHON)" -m unittest discover -s tools/agent/scripts/tests -p "test_*.py"
+
+harness-check-static: $(HARNESS_BOOTSTRAP_DEPS) ## Validate harness inputs and workflows with fresh tools
 	@$(LOG_TARGET)
 	@"$(AGENT_PYTHON)" tools/agent/scripts/harness.py validate
 	@"$(AGENT_PYTHON)" tools/agent/scripts/check_skill_catalog.py
 	@"$(AGENT_PYTHON)" tools/agent/scripts/sync_public_skill.py --check
 	@"$(AGENT_PYTHON)" tools/ci/validate_workflows.py
-	@"$(AGENT_PYTHON)" -m unittest discover -s tools/ci/tests -p "test_*.py"
-	@"$(AGENT_PYTHON)" -m unittest discover -s tools/agent/scripts/tests -p "test_*.py"
 	@if command -v actionlint >/dev/null 2>&1; then \
 		actionlint -shellcheck=; \
 	elif command -v go >/dev/null 2>&1; then \
@@ -178,7 +180,7 @@ test-and-build-local: ## Reproduce the CI Test And Build job locally
 	$(MAKE) start-valkey; \
 	CI=true CGO_ENABLED=1 MILVUS_URI=localhost:19530 SKIP_MILVUS_TESTS=false SKIP_QDRANT_TESTS=false SKIP_REDIS_TESTS=false SKIP_VALKEY_TESTS=false VALKEY_HOST=localhost VALKEY_PORT=6380 HF_TOKEN="$(HF_TOKEN)" HUGGINGFACE_HUB_TOKEN="$(HUGGINGFACE_HUB_TOKEN)" $(MAKE) test
 
-.PHONY: impact check verify ci-full harness-check harness-venv-install harness-bootstrap \
+.PHONY: impact check verify ci-full harness-check harness-check-static harness-venv-install harness-bootstrap \
 	harness-node-bootstrap harness-markdown-bootstrap harness-go-bootstrap \
 	test-and-build-local
 

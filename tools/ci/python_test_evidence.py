@@ -39,6 +39,14 @@ def test_id(test) -> str:
 _UNITTEST_STATE = {"depth": 0, "installed": False}
 
 
+def collect_unittest(test):
+    if isinstance(test, unittest.TestSuite):
+        for child in test:
+            collect_unittest(child)
+    else:
+        emit("expected", test_id(test))
+
+
 def observe_unittest() -> None:
     if _UNITTEST_STATE["installed"]:
         return
@@ -49,14 +57,7 @@ def observe_unittest() -> None:
         if _UNITTEST_STATE["depth"] or "pytest" in sys.modules:
             return original_run(runner, suite)
 
-        def collect(test):
-            if isinstance(test, unittest.TestSuite):
-                for child in test:
-                    collect(child)
-            else:
-                emit("expected", test_id(test))
-
-        collect(suite)
+        collect_unittest(suite)
         original = runner.resultclass
 
         class ObservedResult(original):
@@ -171,6 +172,13 @@ def summarize(path: Path) -> dict:
 
 
 if __name__ == "__main__":
-    Path(sys.argv[2]).write_text(
-        json.dumps(summarize(Path(sys.argv[1])), indent=2) + "\n"
-    )
+    if sys.argv[1] == "--discover-unittest":
+        loader = unittest.TestLoader()
+        suite = loader.discover(sys.argv[2], pattern="test_*.py")
+        if loader.errors:
+            raise SystemExit("\n".join(loader.errors))
+        collect_unittest(suite)
+    else:
+        Path(sys.argv[2]).write_text(
+            json.dumps(summarize(Path(sys.argv[1])), indent=2) + "\n"
+        )

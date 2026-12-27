@@ -10,6 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import worker_reuse
 from ci_plan import digest
 from ci_results import actual_platform, make_receipt
 from execution_batches import contract_minutes, validate_component_batch
@@ -110,6 +111,95 @@ def run_command(command: list[str], env: dict, log: Path, deadline: float) -> No
         result.check_returncode()
 
 
+# Only these offline Python suites can separate discovery from their fresh checks.
+# Bench exercises isolated installs. Recipes Site also requires new Node and Go builds.
+REQUIRED_SUITES = {
+    "learning-tools": (
+        "bench/test_agentic_routing_experiment.py::",
+        "tools/calibration/recipe/",
+        "tools/calibration/tuning/tests/",
+        "tools/calibration/systemone_auto/tests/",
+        "tools/recipe-lab/tests/",
+    ),
+    "harness-tools": (
+        "tools/ci/tests/",
+        "tools/agent/scripts/tests/",
+        "tools/test/services/tiny-model/",
+    ),
+}
+
+
+def complete_suites(identity: str, evidence: dict) -> bool:
+    expected = evidence.get("expected_cases")
+    if not expected or expected != evidence.get("discovered_cases"):
+        return False
+    # Python discovery uses a relative or absolute file before the first "::".
+    # Parameters and test names may contain paths from a different suite.
+    files = {"/" + item.partition("::")[0].lstrip("/") + "::" for item in expected}
+    return all(
+        any("/" + prefix in filename for filename in files)
+        for prefix in REQUIRED_SUITES[identity]
+    )
+
+
+def same_inventory(record, prior, raw, test_env, log, deadline):
+    """Recollect on this worker. Keep probe events out of a fresh fallback."""
+    probe = raw / "discovery.jsonl"
+    env = {**test_env, "CI_PYTHON_TEST_EVENTS": str(probe)}
+    if record["id"] == "learning-tools":
+        # Both Make targets keep their normal prerequisites, including the CLI.
+        env["PYTEST_ADDOPTS"] = (
+            env.get("PYTEST_ADDOPTS", "") + " --collect-only"
+        ).strip()
+        checks = commands(record["target"], raw)
+    else:
+        checks = [
+            [
+                (
+                    "python3"
+                    if "tiny-model" in suite
+                    else str(ROOT / ".venv-agent/bin/python")
+                ),
+                "-m",
+                "python_test_evidence",
+                "--discover-unittest",
+                suite,
+            ]
+            for suite in REQUIRED_SUITES["harness-tools"]
+        ]
+    try:
+        for command in checks:
+            run_command(command, env, log, deadline)
+        current = summarize(probe)["expected_cases"]
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        return False
+    return sorted(current) == sorted(prior["expected_cases"])
+
+
+def component_evidence(record, source, raw, env, test_env, log, deadline):
+    identity = record["id"]
+    if identity in REQUIRED_SUITES:
+        prior = worker_reuse.candidate(record, source)
+        if prior and complete_suites(identity, prior):
+            if identity == "harness-tools":
+                run_command(["make", "harness-check-static"], env, log, deadline)
+            if (
+                same_inventory(record, prior, raw, test_env, log, deadline)
+                and worker_reuse.environment() == prior["test_origin"]["environment"]
+            ):
+                print(
+                    f"Reusing {identity} tests from attempt {prior['test_origin']['attempt']}"
+                )
+                return prior
+
+    for command in commands(record["target"], raw):
+        run_command(command, test_env, log, deadline)
+    evidence = contract_evidence(record, raw)
+    if identity in REQUIRED_SUITES and complete_suites(identity, evidence):
+        worker_reuse.record_origin(evidence, worker_reuse.environment())
+    return evidence
+
+
 def contract_evidence(record: dict, output: Path) -> dict:
     if record["target"] == "test-e2e-unit":
         return json.loads((output / "evidence.json").read_text())
@@ -200,9 +290,9 @@ def run_batch(batch: dict, output: Path) -> bool:
                 )
             if target == "test-training-contracts":
                 test_env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-            for command in commands(target, raw):
-                run_command(command, test_env, log, deadline)
-            evidence = contract_evidence(record, raw)
+            evidence = component_evidence(
+                record, source, raw, env, test_env, log, deadline
+            )
             (raw / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
             receipt = make_receipt(
                 record,

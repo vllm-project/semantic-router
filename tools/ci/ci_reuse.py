@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from manual_ci import (
@@ -20,7 +21,10 @@ from manual_ci import (
 )
 
 PAGE_SIZE = 100
-HANDOFF_CONTRACTS = frozenset({"core", "cli-unit"})
+WORKER_CONTRACTS = frozenset({"harness-tools", "learning-tools"})
+FRESH_WORKERS = WORKER_CONTRACTS | {"bench-tools", "recipes-site"}
+HANDOFF_COMPONENTS = frozenset({"cli-unit"}) | WORKER_CONTRACTS
+HANDOFF_CONTRACTS = HANDOFF_COMPONENTS | {"core"}
 ARTIFACT_ERRORS = (
     ManualCIError,
     KeyError,
@@ -77,6 +81,8 @@ def select_receipts(plan: dict, previous: dict, receipts: list[dict]) -> list[di
         if len(matches) != 1:
             continue
         receipt = matches[0]
+        if not isinstance(receipt.get("evidence"), dict):
+            continue
         try:
             # Rebuild through the existing evidence validator, requiring hosted
             # Actions observations and exact receipt identity, not just success.
@@ -148,7 +154,7 @@ def previous_receipts(
                         receipt = json.loads(archive.read(entry))
                         if isinstance(receipt, dict) and (
                             sources is None
-                            or receipt.get("id") == sources[artifact["name"]]
+                            or receipt.get("id") in sources[artifact["name"]]
                         ):
                             receipts.append(receipt)
         if len(artifacts) < PAGE_SIZE:
@@ -191,10 +197,12 @@ def capture_receipt_handoff(client, record: dict) -> dict | None:
     jobs = client.request(f"{endpoint}/attempts/{attempt}/jobs?per_page={PAGE_SIZE}")[
         "jobs"
     ]
+    names = Counter(job["name"] for job in jobs)
     passed = {
         job["name"]
         for job in jobs
-        if job.get("run_id") == run_id
+        if names[job["name"]] == 1
+        and job.get("run_id") == run_id
         and job.get("run_attempt") == attempt
         and job.get("status") == "completed"
         and job.get("conclusion") == "success"
@@ -204,22 +212,23 @@ def capture_receipt_handoff(client, record: dict) -> dict | None:
         "core" in scheduled
         and "CI / Tests / Components / Router / Router Contracts" in passed
     ):
-        sources["ci-result-core"] = "core"
+        sources["ci-result-core"] = {"core"}
+    components = scheduled & HANDOFF_COMPONENTS
     for batch in previous["component_batches"]:
         name = f"CI / Tests / Components ({batch['display_name']}) / Execute Contracts"
-        if name in passed and any(
-            row["id"] == "cli-unit" for row in batch["verifications"]
-        ):
-            sources[f"ci-result-components-{batch['id']}"] = "cli-unit"
+        contracts = components.intersection(row["id"] for row in batch["verifications"])
+        if name in passed and contracts:
+            sources[f"ci-result-components-{batch['id']}"] = contracts
     if not sources:
         return None
     # Qualifying receipts are checked again against the current Plan by the reader.
+    candidates = previous_receipts(client, repo, run_id, previous, sources=sources)
+    counts = Counter(receipt["id"] for receipt in candidates)
     receipts = [
         receipt
-        for receipt in previous_receipts(
-            client, repo, run_id, previous, sources=sources
-        )
-        if receipt.get("result") == "success"
+        for receipt in candidates
+        if counts[receipt["id"]] == 1
+        and receipt.get("result") == "success"
         and receipt.get("source_sha") == record["source_sha"]
     ]
     current = client.request(endpoint)
@@ -340,7 +349,10 @@ def reuse_automatic_results(
                 client, repo, run_id, attempt, plan, event, authorization_sources
             )
             if receipts:
+                from worker_reuse import stage_inputs  # noqa: PLC0415
+
                 print("Loaded validated CI receipts from the trusted /ci run handoff.")
+                stage_inputs(output, receipts, WORKER_CONTRACTS, run_id, attempt)
         if not receipts:
             candidates = run_artifacts(client, repo, run_id, "ci-plan")
             if len(candidates) != 1:
@@ -355,6 +367,8 @@ def reuse_automatic_results(
         # Cache availability must never weaken qualification or block execution.
         print("::notice::Prior CI receipts unavailable; executing automatic checks.")
         return
+    # Neither old run artifacts nor a controller handoff cover fresh checks.
+    receipts = [receipt for receipt in receipts if receipt["id"] not in FRESH_WORKERS]
     if not receipts:
         return
     output.mkdir(parents=True, exist_ok=True)

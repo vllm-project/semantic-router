@@ -317,6 +317,7 @@ jobs:
         label: ${{ fromJSON(needs.plan.outputs.worker_labels)['tools'] }}
     uses: ./.github/workflows/test-tools.yml
     with:
+      worker_receipts: ${{ needs.plan.outputs.worker_receipts }}
       batch: ${{ toJSON(fromJSON(needs.plan.outputs.dispatch)['tools'][matrix.label]) }}
     secrets: inherit
 
