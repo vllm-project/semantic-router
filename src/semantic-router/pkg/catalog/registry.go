@@ -309,6 +309,7 @@ func cloneProvider(value ProviderDefinition) ProviderDefinition {
 	value.PathOverrides = cloneMap(value.PathOverrides)
 	value.OperationOverrides = cloneMap(value.OperationOverrides)
 	value.DefaultHeaders = cloneMap(value.DefaultHeaders)
+	value.UnsupportedCapabilities = append([]string(nil), value.UnsupportedCapabilities...)
 	value.Models = append([]CatalogModelBinding(nil), value.Models...)
 	for index := range value.Models {
 		value.Models[index].Protocols = append([]string(nil), value.Models[index].Protocols...)

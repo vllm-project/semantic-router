@@ -197499,6 +197499,9 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "developer_role"
       ]
     },
     {
