@@ -40,6 +40,8 @@ type sessionMemoEntry struct {
 	value   string // what the Router keeps for it
 	model   string // the model whose reply carried it
 	expires time.Time
+	// since is when this Router remembered the value.
+	since time.Time
 	// shared is when the shared state store last took the entry's copy or
 	// kept it for another ttl. A renewal counts from when it is queued, and
 	// keepAgain takes that back when the store fails it.
@@ -96,21 +98,11 @@ func (key sessionMemoKey) shared() string {
 // put remembers value for key, here and in the shared state store. When the
 // store fails the write, a later read of the entry has it written again.
 func (memo *sessionMemo) put(key sessionMemoKey, value, model string, ttl time.Duration, now time.Time) {
-	memo.write(sessiontelemetry.PutSessionMemo, key, value, model, ttl, now)
-}
-
-// write remembers value for key here and hands it to the shared state store
-// with store, which reports whether that failed, as write does.
-func (memo *sessionMemo) write(store func(name, key string, value []byte, ttl time.Duration) (failed bool),
-	key sessionMemoKey, value, model string, ttl time.Duration, now time.Time,
-) (failed bool) {
 	memo.putLocal(key, value, model, ttl, now)
 	encoded, err := json.Marshal(sharedSessionMemo{Value: value, Model: model})
-	failed = err == nil && store(memo.name, key.shared(), encoded, ttl)
-	if failed {
+	if err == nil && sessiontelemetry.PutSessionMemo(memo.name, key.shared(), encoded, ttl) {
 		memo.keepAgain(sessionMemoRenewal{entry: sessionMemoEntry{key: key, unwritten: true}, ttl: ttl, at: now})
 	}
-	return failed
 }
 
 func (memo *sessionMemo) putLocal(key sessionMemoKey, value, model string, ttl time.Duration, now time.Time) {
@@ -127,13 +119,14 @@ func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, 
 			return
 		}
 		memo.bytes -= entry.size()
-		entry.value, entry.model, entry.expires, entry.shared, entry.absent, entry.unwritten = value, model, now.Add(ttl), now, false, false
+		entry.value, entry.model, entry.absent, entry.unwritten = value, model, false, false
+		entry.expires, entry.since, entry.shared = now.Add(ttl), now, now
 		memo.bytes += entry.size()
 		memo.order.MoveToFront(element)
 	} else if expected != "" {
 		return
 	} else {
-		entry := &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl), shared: now}
+		entry := &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl), since: now, shared: now}
 		memo.entries[key] = memo.order.PushFront(entry)
 		memo.bytes += entry.size()
 	}
@@ -236,11 +229,17 @@ func (memo *sessionMemo) keepDue() {
 		next := memo.due[0]
 		memo.due = memo.due[1:]
 		memo.mu.Unlock()
-		encoded, err := json.Marshal(sharedSessionMemo{Value: next.entry.value, Model: next.entry.model})
-		if err == nil && sessiontelemetry.KeepSessionMemo(memo.name, next.entry.key.shared(), encoded, next.ttl) {
+		if memo.keep(next.entry, next.ttl, next.at) {
 			memo.keepAgain(next)
 		}
 	}
+}
+
+// keep has the shared state store keep its copy of entry for another ttl, or
+// take the entry when it has none. failed is as KeepSessionMemo reports it.
+func (memo *sessionMemo) keep(entry sessionMemoEntry, ttl time.Duration, now time.Time) (failed bool) {
+	encoded, err := json.Marshal(sharedSessionMemo{Value: entry.value, Model: entry.model})
+	return err == nil && sessiontelemetry.KeepSessionMemo(memo.name, entry.key.shared(), encoded, now.Sub(entry.since), ttl)
 }
 
 // keepAgain makes a write or renewal the shared state store failed due again
@@ -294,10 +293,9 @@ func (memo *sessionMemo) getStored(key sessionMemoKey, ttl time.Duration, now ti
 	encoded, found, answered := sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
 	if answered && !found {
 		if local, ok := memo.peekLocal(key, now); ok && local.unwritten {
-			if memo.write(sessiontelemetry.KeepSessionMemo, key, local.value, local.model, ttl, now) {
-				return local, true
+			if answered = !memo.keep(local, ttl, now); answered {
+				encoded, found, answered = sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
 			}
-			encoded, found, answered = sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
 		}
 	}
 	if !answered {

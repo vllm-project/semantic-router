@@ -1,6 +1,7 @@
 package sessiontelemetry
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -41,23 +42,24 @@ func PutSessionMemo(name, key string, value []byte, ttl time.Duration) (failed b
 }
 
 // KeepSessionMemo has the shared state store keep a memo for another ttl. It
-// writes value when the store has none and never replaces the value another
-// Router wrote. A store without it is left as it is. failed is true when the
-// store returned an error, so its copy still runs out when it did before;
-// without a store that keeps memos there is no copy to lose.
-func KeepSessionMemo(name, key string, value []byte, ttl time.Duration) (failed bool) {
+// writes value, which this Router remembered age ago, when the store has none,
+// but not when another Router dropped the memo after that. It never replaces
+// the value another Router wrote. A store without it is left as it is. failed
+// is true when the store returned an error, so its copy still runs out when it
+// did before; without a store that keeps memos there is no copy to lose.
+func KeepSessionMemo(name, key string, value []byte, age, ttl time.Duration) (failed bool) {
 	store, release, ok := acquireMemoStore()
 	if !ok {
 		return false
 	}
 	defer release()
 	keeper, ok := store.(interface {
-		KeepMemo(name, key string, value []byte, ttl time.Duration) error
+		KeepMemo(name, key string, value []byte, age, ttl time.Duration) error
 	})
 	if !ok {
 		return false
 	}
-	if err := keeper.KeepMemo(name, key, value, ttl); err != nil {
+	if err := keeper.KeepMemo(name, key, value, age, ttl); err != nil {
 		logging.ComponentWarnEvent("router", "session_memo_keep_failed", map[string]interface{}{"memo": name, "error": err.Error()})
 		return true
 	}
@@ -146,14 +148,35 @@ func (s *redisRouterSessionStore) PutMemo(name, key string, value []byte, ttl ti
 	return s.client.Set(ctx, s.memoKey(name, key), value, ttl).Err()
 }
 
-func (s *redisRouterSessionStore) KeepMemo(name, key string, value []byte, ttl time.Duration) error {
+// A dropped memo leaves droppedMemo and the time of the drop, in microseconds
+// of the store's clock, in its place. No memo starts that way: they are JSON.
+const droppedMemo = "dropped:"
+
+var dropMemo = redis.NewScript(`
+local now = redis.call("TIME")
+redis.call("SET", KEYS[1], ARGV[1] .. now[1] .. string.format("%06d", now[2]), "XX", "KEEPTTL")
+return 0
+`)
+
+var keepMemo = redis.NewScript(`
+local value = redis.call("GET", KEYS[1])
+if value and string.sub(value, 1, #ARGV[1]) == ARGV[1] then
+	local now = redis.call("TIME")
+	local remembered = now[1] * 1000000 + now[2] - ARGV[3]
+	if tonumber(string.sub(value, #ARGV[1] + 1)) < remembered then value = false end
+end
+if value then
+	redis.call("PEXPIRE", KEYS[1], ARGV[4])
+else
+	redis.call("SET", KEYS[1], ARGV[2], "PX", ARGV[4])
+end
+return 0
+`)
+
+func (s *redisRouterSessionStore) KeepMemo(name, key string, value []byte, age, ttl time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
-	pipe, memo := s.client.Pipeline(), s.memoKey(name, key)
-	pipe.SetNX(ctx, memo, value, ttl)
-	pipe.PExpire(ctx, memo, ttl)
-	_, err := pipe.Exec(ctx)
-	return err
+	return keepMemo.Run(ctx, s.client, []string{s.memoKey(name, key)}, droppedMemo, value, age.Microseconds(), ttl.Milliseconds()).Err()
 }
 
 var replaceMemo = redis.NewScript(`
@@ -177,14 +200,14 @@ func (s *redisRouterSessionStore) GetMemo(name, key string, ttl time.Duration) (
 	if err != nil {
 		return nil, false, err
 	}
-	return value, len(value) > 0, nil
+	return value, !bytes.HasPrefix(value, []byte(droppedMemo)), nil
 }
 
-// DropMemo leaves an empty value in the memo's place, which reads as a miss,
-// for as long as the memo would have lived. A Router that writes the memo
-// again because its own write failed (KeepMemo) then finds it dropped.
+// DropMemo leaves a mark in the memo's place, which reads as a miss, for as
+// long as the memo would have lived. A Router that remembered the memo before
+// the drop does not write it again (KeepMemo).
 func (s *redisRouterSessionStore) DropMemo(name, key string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
-	return s.client.SetXX(ctx, s.memoKey(name, key), "", redis.KeepTTL).Err()
+	return dropMemo.Run(ctx, s.client, []string{s.memoKey(name, key)}, droppedMemo).Err()
 }

@@ -45,9 +45,9 @@ func TestTheRedisStateStoreKeepsSessionMemos(t *testing.T) {
 	// A Router that still has the memo does not bring it back. A new memo
 	// takes the place, and the mark of a dropped one runs out like a memo.
 	keeper := store.(interface {
-		KeepMemo(name, key string, value []byte, ttl time.Duration) error
+		KeepMemo(name, key string, value []byte, age, ttl time.Duration) error
 	})
-	require.NoError(t, keeper.KeepMemo("tool-call-ids", "scope\x00call_short", value, time.Minute))
+	require.NoError(t, keeper.KeepMemo("tool-call-ids", "scope\x00call_short", value, time.Minute, time.Minute))
 	_, found, err = memos.GetMemo("tool-call-ids", "scope\x00call_short", time.Minute)
 	require.NoError(t, err)
 	require.False(t, found)
