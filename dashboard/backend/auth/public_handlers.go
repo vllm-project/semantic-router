@@ -121,6 +121,10 @@ func bootstrapRegisterHandler(svc *Service) http.HandlerFunc {
 	}
 }
 
+// maxPublicAuthBodyBytes bounds the body a request without a session may send:
+// login and invitation acceptance read two short strings.
+const maxPublicAuthBodyBytes = 8 << 10
+
 func loginHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -132,7 +136,7 @@ func loginHandler(svc *Service) http.HandlerFunc {
 			return
 		}
 		var req LoginRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPublicAuthBodyBytes)).Decode(&req); err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
