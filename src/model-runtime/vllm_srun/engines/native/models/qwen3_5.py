@@ -542,18 +542,11 @@ class Qwen3_5Rotary(nn.Module):
             cap = max(cap, cached[0].shape[0] * 2)
         pos = torch.arange(cap, device=device, dtype=torch.float32)
         with torch.autocast(device_type=device.type, enabled=False):
-            inv_freq = self.inv_freq.to(device=device, dtype=torch.float32)
-            if device.type == "cpu":
-                # CPU sin/cos can round differently with a different inner stride.
-                # Keep positions contiguous as in the three-plane forward below.
-                freqs = torch.outer(inv_freq, pos)
-                half_cos, half_sin = freqs.cos().T, freqs.sin().T
-                cos = torch.cat((half_cos, half_cos), dim=-1).to(dtype=dtype)
-                sin = torch.cat((half_sin, half_sin), dim=-1).to(dtype=dtype)
-            else:
-                freqs = torch.outer(pos, inv_freq)
-                cos = torch.cat((freqs.cos(), freqs.cos()), dim=-1).to(dtype=dtype)
-                sin = torch.cat((freqs.sin(), freqs.sin()), dim=-1).to(dtype=dtype)
+            freqs = torch.outer(
+                pos, self.inv_freq.to(device=device, dtype=torch.float32)
+            )
+            cos = torch.cat((freqs.cos(), freqs.cos()), dim=-1).to(dtype=dtype)
+            sin = torch.cat((freqs.sin(), freqs.sin()), dim=-1).to(dtype=dtype)
         cos = cos.contiguous()
         sin = sin.contiguous()
         if not is_stream_capturing(device):
