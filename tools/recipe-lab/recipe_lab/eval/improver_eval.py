@@ -14,7 +14,7 @@ from recipe_lab.core.loop_evidence import (
     sha,
     submission_receipt,
 )
-from recipe_lab.evidence import decision_summary, execution_usage
+from recipe_lab.evidence import decision_summary, execution_usage, recovery
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
 from recipe_lab.planning.headroom import paired, read_matrix, summarize
 from recipe_lab.search import (
@@ -547,6 +547,9 @@ def freeze(ledger, args):
                 ),
                 "trial slots changed while freezing the selection",
             )
+        exclusions = _ungraded_exclusions(ledger, selected)
+        if exclusions:
+            identity["development_exclusions"] = exclusions
         if path.exists():
             stored = parse(path.read_bytes())
             check(
@@ -775,6 +778,29 @@ def _request_ids(usage):
             yield ("log", fingerprint)
 
 
+def _ungraded_exclusions(ledger, methods):
+    """Seal identities missing from the grade ledger without exporting raw request IDs."""
+    episodes, requests = set(), set()
+    for method in methods.values():
+        if not (method["invalid_dev_episodes"] or method.get("recovery_episodes")):
+            continue
+        for trial in method["trial_evidence"]:
+            folder = ledger.path.parent / "schedules" / component(trial["study"])
+            raw = (folder / "state.json").read_bytes()
+            check(digest(raw) == trial["state_sha256"], "development schedule changed")
+            state = parse(raw)
+            invalid = (row for row in state["attempts"] if not row["valid"])
+            for row in (*recovery.superseded(state), *invalid):
+                episodes.add(row["episode_sha256"])
+                requests.update(
+                    digest(canonical(identity).encode())
+                    for identity in _request_ids(row.get("usage") or {})
+                )
+    if not episodes:
+        return {}
+    return {"episodes": sorted(episodes), "request_sha256": sorted(requests)}
+
+
 def _development_requests(ledger):
     seen = set()
     for row in ledger.rows():
@@ -795,13 +821,17 @@ def _development_requests(ledger):
     return seen
 
 
-def check_distinct_request_usage(by_arm, development=()):
+def check_distinct_request_usage(by_arm, development=(), excluded=()):
     seen = set(development)
     for attempts in by_arm.values():
         for attempt in attempts:
             ids = set(_request_ids(attempt["usage"]))
             check(
-                seen.isdisjoint(ids),
+                seen.isdisjoint(ids)
+                and not (
+                    excluded
+                    and any(digest(canonical(key).encode()) in excluded for key in ids)
+                ),
                 "holdout requests reused across assignments or retries or from development",
             )
             seen.update(ids)
@@ -841,6 +871,11 @@ def score(ledger, study, fingerprint, manifest_path):
     )
     methods = list(study["methods"])
     dev_episodes = development_episodes(ledger)
+    exclusions = study.get("development_exclusions")
+    if exclusions is None:
+        # Earlier freezes pin the original schedule by content digest.
+        exclusions = _ungraded_exclusions(ledger, study["methods"])
+    dev_episodes.update(exclusions.get("episodes", ()))
     legacy = study["schema"] == "recipe-lab-search-freeze-v1" and set(methods) == set(
         METHODS
     )
@@ -949,7 +984,9 @@ def score(ledger, study, fingerprint, manifest_path):
         used.add(key)
         invalid_cost[arm]["attempts"] += 1
         invalid_cost[arm]["wall_seconds"] += elapsed
-    check_distinct_request_usage(usage, _development_requests(ledger))
+    check_distinct_request_usage(
+        usage, _development_requests(ledger), set(exclusions.get("request_sha256", ()))
+    )
     wiring = (
         _wiring_only(study)
         or _wiring_only(manifest)

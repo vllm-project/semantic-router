@@ -284,10 +284,12 @@ def _join_replay(calls, rows, version):
         if key:
             index[key] = row if key not in index else None
     ids = Counter(c.get("replay_id") for c in calls)
+    verified = True
     for call in calls:
         key = call.get("replay_id")
         row = index.get(key)
         if not row or ids[key] != 1 or row.get("selected_model") != call["model"]:
+            verified = False
             continue
         cache = row.get("provider_cache") or {}
         for field, component in (
@@ -317,6 +319,7 @@ def _join_replay(calls, rows, version):
         # The Router already prices its disjoint cache buckets. This amount is for
         # the selected model only. Router model calls have their own receipt.
         call["router_calls"] = (row.get("cost_accounting") or {}).get("router_calls")
+    return verified
 
 
 def estimate_charge(call, rates, version):
@@ -552,8 +555,8 @@ def receipt(
                     replay_rows = _rows(replay)
                     if replay_rows is None:
                         status = "unreadable_router_replay"
-                    else:
-                        _join_replay(calls, replay_rows, config)
+                    elif not _join_replay(calls, replay_rows, config):
+                        status = "unverified_router_replay"
     for call in calls or []:
         call["role"] = (roles or {}).get(call["model"])
         if (

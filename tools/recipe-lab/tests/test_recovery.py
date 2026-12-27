@@ -195,6 +195,10 @@ def test_verified_outage_and_budgeted_recovery(trial, mode, extra, count):
     )
     assert frozen["methods"][staged.METHOD]["dev_episodes"] == count
     assert frozen["methods"][staged.METHOD]["recovery_episodes"] == extra
+    excluded = get(Path(frozen["freeze"]))["development_exclusions"]
+    assert len(excluded["episodes"]) == extra
+    if mode == "restart_trial":
+        assert excluded["request_sha256"]
     (trial.root / "stop.log").write_bytes(b"changed")
     with pytest.raises(SystemExit):
         poll()

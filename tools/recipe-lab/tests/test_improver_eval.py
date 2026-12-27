@@ -5,6 +5,7 @@ import io
 import json
 import shutil
 import unittest
+from pathlib import Path
 
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.core.loop_evidence import target as target_recipe
@@ -1022,6 +1023,21 @@ class ImproverEvalTest(unittest.TestCase):
         result = self.cli("improver-eval", "--study", "three", "--manifest", manifest)
         self.assertTrue(result["wiring_only"])
         self.assertEqual(result["conclusion"], "INCONCLUSIVE")
+        from recipe_lab.report import report_delivery
+
+        report = report_delivery.snapshot(
+            self.trial.root,
+            {
+                **result,
+                "acceptance": {
+                    "random": {"by_baseline": {"baseline": {"status": "met"}}}
+                },
+            },
+        )
+        text = Path(report).read_text(encoding="utf-8")
+        self.assertIn("INCONCLUSIVE", text)
+        self.assertNotIn("was met", text)
+        self.assertNotIn("Select a policy", text)
 
     def test_reject_routed_baseline_as_direct_control(self):
         choices = fixtures.get(self.selections)

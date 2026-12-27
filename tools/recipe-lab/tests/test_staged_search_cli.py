@@ -1,6 +1,7 @@
 """Exercise the public staged-search loop on deterministic graded development packets."""
 
 import copy
+import json
 import shutil
 
 import pytest
@@ -668,7 +669,7 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
 
     set_parallelism(root, 2)
     trial.base = trial.run.record("fixed")
-    _, _, enrollment = enroll(trial, episodes=3, max_concurrency=2)
+    protocol, common, enrollment = enroll(trial, episodes=3, max_concurrency=2)
     stage = ["search-stage", "--study", STUDY]
     current = cli(
         *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
@@ -687,7 +688,7 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
         put(trial.attempt, trial.fresh_run(slot, **kwargs))
         return cli(*schedule, "--attempt", trial.attempt)
 
-    step = submit(second, status="grader_error", seconds=4)
+    step = submit(second, status="grader_error", seconds=4, fresh_replay_ids=True)
     assert step == cli(*schedule, "--attempt", trial.attempt) == cli(*schedule)
     outstanding, retry = step["assignments"]
     assert outstanding == first and retry["task"] == second["task"]
@@ -703,6 +704,33 @@ def test_parallel_assignment_resume_retry_and_accounting(trial, capsys):
     assert step["status"] == "advance" and not step["assignments"]
     assert step["spent_episodes"] == 3 and step["invalid_attempts"] == 1
     assert cli(*stage)["remaining_episodes"] == 0
+    frozen = freeze(
+        root, cli, enrollment, protocol, common, first["config_sha256"], [card]
+    )
+    manifest = evaluation.ImproverEvalTest.write_holdout_matrix(root, frozen)
+    source = root / second["assignment_id"] / second["task"] / "requests.jsonl"
+    log = root / "usage-0.jsonl"
+    native, end, scores = (
+        root / name for name in ("native-0.json", "end-0.json", "scores.json")
+    )
+    for copied in (True, False):
+        if copied:
+            log.write_bytes(source.read_bytes())
+        else:
+            row = json.loads(source.read_bytes().splitlines()[0])
+            put(log, {**row, "request_id": "different-request"})
+        put(native, {**get(native), "usage_receipts": {"native": evaluation.pin(log)}})
+        put(end, {**get(end), "native_run": evaluation.pin(native)})
+        rows = get(scores)
+        rows[0]["outcome"] = evaluation.pin(end)
+        put(scores, rows)
+        put(
+            manifest,
+            {**get(manifest), "scores_sha256": evaluation.pin(scores)["sha256"]},
+        )
+        with pytest.raises(SystemExit):
+            cli("improver-eval", "--study", STUDY, "--manifest", manifest)
+        assert "holdout requests reused" in capsys.readouterr().err
     assert (
         cli("decision-summary", "--card", card)["baseline_feedback"]
         == step["baseline_feedback"]

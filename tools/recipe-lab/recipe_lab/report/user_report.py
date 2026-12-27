@@ -406,6 +406,14 @@ def _holdout(row):
         row,
         (("freeze_sha256", "Study freeze"), ("manifest_sha256", "Holdout manifest")),
     )
+    if row.get("wiring_only"):
+        return Finding(
+            "Check holdout connectivity",
+            "Verify that requests, receipts and grades can be collected.",
+            "INCONCLUSIVE. This run verifies connectivity only.",
+            details,
+            "Evaluate the frozen policies on independent tasks with real backends before assessing objectives.",
+        )
     by_task = row.get("by_task") or {}
     repeats = 0
     for per_arm in by_task.values():

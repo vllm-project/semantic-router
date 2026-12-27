@@ -236,3 +236,16 @@ def test_ambiguous_usage_cannot_pass_a_strong_request_objective():
         lines({"event": "dispatch", "call": 1, "request_id": "other"}) + b"\n" + dsh()
     )
     assert assess(receipt(dsh=duplicate)) == "insufficient_evidence"
+
+    row = {"id": "r", "selected_model": "small"}
+    log = native()
+    duplicate_native = lines(json.loads(log), {**json.loads(log), "request_id": "next"})
+    assert assess(receipt(native=log, replay=lines(row))) == "met"
+    for native_log, replay_log in (
+        (log, lines({**row, "selected_model": "large"})),
+        (log, lines(row, row)),
+        (duplicate_native, lines(row)),
+    ):
+        conflict = receipt(native=native_log, replay=replay_log)
+        assert not conflict["requests_complete"]
+        assert assess(conflict) == "insufficient_evidence"
