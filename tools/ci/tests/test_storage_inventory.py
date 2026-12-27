@@ -77,6 +77,7 @@ class StorageInventoryTests(unittest.TestCase):
                 "TestPostgresStageTimingsIntegration",
                 "TestPostgresTimesIgnoreTheSessionTimeZoneIntegration",
                 "TestPostgresTurnQueriesIntegration",
+                "TestPostgresUpstreamAttributionIntegration",
                 "TestPostgresUpstreamErrorIntegration",
             ],
         )

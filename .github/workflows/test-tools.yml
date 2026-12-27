@@ -15,6 +15,18 @@ jobs:
     name: Execute Contracts
     runs-on: ${{ fromJSON(inputs.batch).runner }}
     timeout-minutes: ${{ fromJSON(inputs.batch).job_timeout_minutes }}
+    services:
+      workload-postgres:
+        image: ${{ fromJSON(inputs.batch).id == 'cli-unit' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_USER: workload
+          POSTGRES_PASSWORD: workload-test
+          POSTGRES_DB: workload_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U workload -d workload_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - name: Record Runner Environment
         working-directory: ${{ github.workspace }}
@@ -31,6 +43,13 @@ jobs:
         if: fromJSON(inputs.batch).go
       - name: Prepare Shared Python Environment
         run: make harness-venv-install
+      - name: Test workload projects against Postgres
+        if: fromJSON(inputs.batch).id == 'cli-unit'
+        env:
+          SR_WORKLOAD_TEST_DATABASE_URL: postgresql://workload:workload-test@127.0.0.1:${{ job.services.workload-postgres.ports['5432'] }}/workload_test
+        run: |
+          .venv-agent/bin/python -m pip install -e 'src/vllm-sr[workloads]'
+          .venv-agent/bin/python -m pytest -q src/vllm-sr/integration_tests/test_workload_projects_postgres.py
       - name: Execute Selected Component Contracts
         env:
           BATCH: ${{ inputs.batch }}

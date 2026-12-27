@@ -65,6 +65,9 @@ def _layers(
     assert backbone.kernels is not None, "bind kernels before running the backbone"
     states: list[LayerState] = []
     for index, layer in enumerate(backbone.layers):
+        hidden, rotary, full_mask, linear_mask = backbone._stage(
+            index, (hidden, rotary, full_mask, linear_mask)
+        )
         hidden, state = cast(Qwen3_5Layer, layer).forward_cached(
             hidden,
             rotary,
@@ -74,7 +77,7 @@ def _layers(
             None if past is None else past[index],
         )
         states.append(state)
-    return backbone.norm(hidden), states
+    return backbone._home(backbone.norm(hidden)), states
 
 
 def prefill(
@@ -141,6 +144,8 @@ def greedy(
     """
     if max_new_tokens < 1:
         return [[] for _ in range(input_ids.shape[0])]
+    if backbone.recurrence is not None:
+        raise ValueError("generation runs no recurrent depth")
     positions = rotary_positions(attention_mask)[0]
     hidden, past = prefill(backbone, input_ids, attention_mask)
     # The next position is one past the last one, per row. A right-padded row's last
