@@ -33,6 +33,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/masking"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -265,6 +266,7 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		), nil
 	}
 
+	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
 	plan, err := streamingLooper.PrepareStreamingSynthesis(ctx, looperReq)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "looper_streaming_prepare_failed", map[string]interface{}{

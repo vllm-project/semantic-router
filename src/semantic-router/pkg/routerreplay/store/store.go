@@ -286,6 +286,9 @@ type RouteDiagnostics struct {
 	// UpstreamError is the upstream error reply the request got, without its
 	// text.
 	UpstreamError *UpstreamError `json:"upstream_error,omitempty"`
+	// Upstream is the backend whose reply answered the request and what the
+	// reply said about who answered.
+	Upstream *UpstreamAttribution `json:"upstream,omitempty"`
 }
 
 // HostedToolExecution names the hosted tool executor routing sent a request
@@ -582,6 +585,7 @@ type Storage interface {
 	ServedModelWriter
 	StageTimingWriter
 	UpstreamErrorWriter
+	UpstreamAttributionWriter
 	ReviewWriter
 	io.Closer
 }
@@ -782,6 +786,10 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 		cloned.HostedToolExecutor = &executor
 	}
 	cloned.UpstreamError = value.UpstreamError.clone()
+	if value.Upstream != nil {
+		upstream := *value.Upstream
+		cloned.Upstream = &upstream
+	}
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)

@@ -589,6 +589,30 @@
       "summary": "A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads a request's input once and answers every question from that reading."
     },
     {
+      "id": "vllm-sr/mobius-1",
+      "name": "mobius-1",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
+      "backbone": "muse_glimmer_text",
+      "minMemoryGiB": 72,
+      "parameters": 28433492480,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and answers every question from that reading, with calibrated probabilities, and its six extension packages verify answers, extract values, name relations, find spans and locate things in images and videos."
+    },
+    {
       "id": "vllm-sr/vela3-fast",
       "name": "vela3-fast",
       "provider": "vllm-sr",

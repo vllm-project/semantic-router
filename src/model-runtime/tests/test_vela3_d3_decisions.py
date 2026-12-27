@@ -127,7 +127,9 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
     ``describe()`` sees no device, so the policy carries the scope and the
     engine applies it: on any other accelerator the CUDA and ROCm approximate
     kernels (``cuda-fused-approximate.md``) keep the base's consent, which is
-    off -- no GPU record covers this family. The scope leaves the CPU consent
+    off -- no GPU record covers this family. The decision3 base consents only
+    on ascend910_93 (``npu-fla-chunk-ascend910_93.md``), so vela3_d3's npu-wide
+    scope widens it to every measured SoC. The scope leaves the CPU consent
     alone: zentorch's FP32 linear, which ``cpu-zentorch-d3.md`` measured on
     these sizes.
     """
@@ -139,7 +141,12 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
     assert policy.consents_on("cuda", False) is False
     assert policy.consents_on("rocm", False) is False
     base = runtimes[1].lookup(None).model.engine_model.spec.dtype
-    assert not base.approximate_kernels and base.approximate_accelerators is None
+    assert base.approximate_kernels
+    assert base.approximate_accelerators == frozenset({"npu:ascend910_93"})
+    assert base.consents_on("npu", False, "ascend910_93") is True
+    assert base.consents_on("npu", False, "ascend950dt") is False
+    assert base.consents_on("cuda", False, "sm_90") is False
+    assert base.consents_on("rocm", False, "gfx942") is False
     # On the CPU the engine applies the base's CPU consent: the linear slot only.
     assert policy.consents_on("cpu", True) == base.approximate_cpu_kernels
     assert base.approximate_cpu_kernels == frozenset({"linear"})
@@ -231,8 +238,9 @@ def test_a_pass_without_router_rows_is_one_plain_forward(runtimes, monkeypatch) 
         model.plan("state", {"a": NOUL, "attack": NOUL, "domain": CHOICE}).items
     )
     model.run(mixed)
-    assert [gate.name for gate in seen] == ["decision", "decision_df"]
-    assert seen[0].rows == (False, True, False)
+    assert len(seen) == 1
+    assert seen[0] is not None
+    assert seen[0].per_row == (None, "decision", "decision_df")
 
 
 def test_rows_with_an_adapter_never_pack(runtimes, monkeypatch) -> None:
@@ -260,3 +268,58 @@ def test_gated_answers_match_one_request_through_the_merged_path(runtimes) -> No
     merged = model.run_approximate(items)
     for a, b in zip(exact, merged, strict=True):
         assert torch.allclose(torch.tensor(a), torch.tensor(b), atol=1e-5)
+
+
+def test_per_row_gated_linear_matches_separate_single_adapter_passes() -> None:
+    from vllm_srun.engines.native.models.gated_lora import Gate, GatedLinear
+
+    gen = torch.Generator().manual_seed(11)
+    base = torch.nn.Linear(12, 8, bias=False)
+    gate = Gate()
+    layer = GatedLinear(base, gate)
+    layer.add(
+        "a",
+        torch.randn(4, 12, generator=gen),
+        torch.randn(8, 4, generator=gen),
+        scaling=2.0,
+    )
+    layer.add(
+        "b",
+        torch.randn(4, 12, generator=gen),
+        torch.randn(8, 4, generator=gen),
+        scaling=0.5,
+    )
+    x = torch.randn(5, 6, 12, generator=gen)
+    # Mix base, non-contiguous "a" rows (1, 4), and contiguous "b" rows (2, 3).
+    per_row = (None, "a", "b", "b", "a")
+    with torch.inference_mode():
+        with gate.on(AdapterGate(per_row=per_row)):
+            got = layer(x)
+        with gate.on(None):
+            want_base = layer(x)
+        with gate.on(AdapterGate("a")):
+            want_a = layer(x)
+        with gate.on(AdapterGate("b")):
+            want_b = layer(x)
+    assert torch.equal(got[0], want_base[0])
+    assert torch.allclose(got[1], want_a[1], atol=1e-6)
+    assert torch.allclose(got[2], want_b[2], atol=1e-6)
+    assert torch.allclose(got[3], want_b[3], atol=1e-6)
+    assert torch.allclose(got[4], want_a[4], atol=1e-6)
+
+
+def test_adapter_gate_rejects_both_name_and_per_row(runtimes) -> None:
+    model = runtimes[0].lookup(None).model
+    items = list(model.plan("state", {"attack": NOUL}).items)
+    ids, mask, last = model._padded(items)
+    with pytest.raises(ValueError, match="not both"):
+        model.engine_model.forward(
+            ForwardBatch(
+                input_ids=ids,
+                attention_mask=mask,
+                gather=last[:, None],
+                query=last,
+                lengths=[len(items[0].ids)],
+                adapter=AdapterGate(name="decision", per_row=("decision",)),
+            )
+        )
