@@ -40,6 +40,8 @@ def _verify(packet, candidates, rows, base, public, strong, fast):
         and proof["split"] == packet.get("split", "dev") == "dev"
         and (proof["public"], proof["strong"], proof["fast"]) == (public, strong, fast)
         and proof["requests_sha256"] == delivery_replay.fingerprint(rows)
+        and proof["prefixes_sha256"]
+        == packet.get("prefixes_sha256", proof["prefixes_sha256"])
         and set(proof["routes"]) == {base, *candidates},
         "invalid or stale delivery replay",
     )
@@ -143,6 +145,16 @@ def _deliveries(rows, state, candidate, strong, fast):
         yield row, before, after, changed
 
 
+def _missed_handoff(candidate, state):
+    proposal = candidate["proposal"]
+    transitions = state.get("transitions", {})
+    return (
+        candidate["family"] == session_edits.PLAN
+        and proposal["value"] != "off"
+        and not transitions.get(proposal["space"]["target"][0], {}).get("handoff")
+    )
+
+
 def changed_requests(
     doc, action, raw_space, value, path, *, scope, base_sha, public, strong, fast
 ):
@@ -164,6 +176,7 @@ def changed_requests(
     )
     check(selected in candidates, "edit outside verified delivery inventory")
     state = routes[selected]
+    check(not _missed_handoff(candidates[selected], state), "handoff_not_observed")
     by_task = {}
     changes = []
     for row, before, after, policy in _deliveries(
@@ -252,12 +265,7 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
     proposal = candidate["proposal"]
     # Adding a ref can change which model protection keeps, even without a
     # single handoff. Such a change is not evidence for enabling a handoff.
-    transitions = routes[sha].get("transitions", {})
-    missed = (
-        candidate["family"] == session_edits.PLAN
-        and proposal["value"] != "off"
-        and not transitions.get(proposal["space"]["target"][0], {}).get("handoff")
-    )
+    missed = _missed_handoff(candidate, routes[sha])
     # Identical model vectors can still carry different generation policies.
     policy_key = routes[sha].get("policy_digest", "")
     if candidate["family"] == generation.ACTION:
@@ -306,10 +314,8 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
     }
 
 
-def _bound_generation_probes(classes, options):
-    """Reserve no evaluations. Limit the edits admitted on incomplete usage alone."""
-    limit = options.get("max_uncertain_candidates", 1)
-    ranked = []
+def _exclude_unverified_generation(classes):
+    """Only dispatch changes supported by the measured calls."""
     for node in classes:
         if (
             node["family"] != generation.ACTION
@@ -317,26 +323,9 @@ def _bound_generation_probes(classes, options):
             or node["changed_requests"]
         ):
             continue
-        summary = node["window_summary"]
-        counts = summary["uncertain_generation"]
-        # Stable ties preserve the declared value order and round-robin across sites.
-        rank = tuple(
-            counts.get(key, 0)
-            for key in ("reasoning_without_answer", "held_stream", "canceled")
-        )
-        if any(rank):
-            ranked.append((rank, node))
-        else:
-            node.update(editable=False, stage_exclusion="no_pre_answer_stall_evidence")
-            summary["generation_probe"] = "no_stall_evidence"
-    ranked.sort(key=lambda item: item[0], reverse=True)
-    for i, (_, node) in enumerate(ranked):
-        if i >= limit:
-            # The stage index and the allocator must admit the same probes.
-            node.update(editable=False, stage_exclusion="generation_probe_limit")
-        node["window_summary"]["generation_probe"] = (
-            "eligible" if i < limit else "limit"
-        )
+        # Without any verified change schedule would immediately defer the trial.
+        node.update(editable=False, stage_exclusion="unverified_generation_exposure")
+        node["window_summary"]["generation_probe"] = "insufficient_evidence"
 
 
 def project(
@@ -355,9 +344,7 @@ def project(
     interventions=None,
 ):
     raw, rows = load_packet(path, expected_config=base)
-    candidates, routes, proof = _verified(
-        doc, raw, rows, base, public, strong, fast, scope
-    )
+    candidates, routes, _ = _verified(doc, raw, rows, base, public, strong, fast, scope)
     if scope is not None:
         check(
             parent_scope and set(parent_scope) <= set(scope),
@@ -406,9 +393,7 @@ def project(
                 "reason": None,
             }
         )
-    options = (proof.get("search_options") or {}).get("generation")
-    if options:
-        _bound_generation_probes(classes, options)
+    _exclude_unverified_generation(classes)
     parent_rows = [
         r for r in rows if parent_scope is None or request_key(r) in parent_scope
     ]

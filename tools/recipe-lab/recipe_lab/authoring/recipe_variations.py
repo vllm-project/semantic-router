@@ -57,9 +57,9 @@ def variants(doc, reference):
         for card in doc["providers"]["models"]
         if card.get("name") in bound
     ]
-    template, menu = _compile(str(root), _identity(reference), _identity(cards))
+    template, menu, origin = _compile(str(root), _identity(reference), _identity(cards))
     recipe_draft.validate_cards(doc, template, reference["bindings"])
-    return menu
+    return menu, origin
 
 
 @lru_cache(maxsize=16)
@@ -122,12 +122,22 @@ def _compile(root, serialized, transports):
         )
         for item in items:
             item["preferred"] = item is preferred
-    return template, menu
+    draft = recipe_template.compose_bound(
+        template, bindings, cards, platform=ref["platform"], source=tree
+    )["recipes"][0]
+    return template, menu, draft
 
 
 def choices(doc, recipe, reference):
     """At most one distinct neighbor per direction and dimension."""
-    menu = variants(doc, reference)
+    menu, origin = variants(doc, reference)
+    # A previous binding or handoff can invalidate this source. Keep unrelated
+    # edit families available, but never infer a new provider from a lane name.
+    if origin["name"] != recipe["name"] or {
+        lane["name"]: lane.get("modelRefs") for lane in origin["decisions"]
+    } != {lane["name"]: lane.get("modelRefs") for lane in recipe["decisions"]}:
+        return
+    active = (recipe.get("no_reading") or {}).get("start") or {}
     for lane in recipe["decisions"]:
         name = lane["name"]
         if (
@@ -171,6 +181,21 @@ def choices(doc, recipe, reference):
                     family = "reasoning_effort"
                     if family in found:
                         continue
+                # An earlier edit may have moved the no-reading start to this lane.
+                if (
+                    active.get("decision") == name
+                    and active.get("model")
+                    and not item["no_reading"]
+                    and not any(
+                        m["model"] == active["model"]
+                        and (
+                            not active.get("reasoning_effort")
+                            or m.get("reasoning_effort") == active["reasoning_effort"]
+                        )
+                        for m in new
+                    )
+                ):
+                    continue
                 required = (lane.get("session_policy") or {}).get("fresh_gate") or {}
                 handoff = lane.get("handoff") or {}
                 if handoff and handoff["to"] not in {m["model"] for m in new[1:]}:

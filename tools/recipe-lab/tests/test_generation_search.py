@@ -201,3 +201,14 @@ def test_actual_use_and_caller_bounds_control_exposure(parent):
         output_limit=128,
         truncated=True,
     )
+
+
+def test_edit_detaches_whole_anchored_decision_list(parent):
+    parent["recipes"].append(
+        {"name": "other", "decisions": parent["recipes"][0]["decisions"]}
+    )
+    parent = yaml.safe_load(yaml.safe_dump(parent))
+    assert parent["recipes"][0]["decisions"] is parent["recipes"][1]["decisions"]
+    result, _ = apply(parent, proposals(parent, max_tokens_limit=[128])[0])
+    assert result["recipes"][1] == parent["recipes"][1]
+    assert hard(result) != hard(parent)

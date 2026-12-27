@@ -927,7 +927,10 @@ def main(argv=None, *, prog=None):
             check_visible([row], released_assignments(ledger, args.schedule_card))
             verify(row)
             result = replay_export.export(
-                row, args.output_dir, user_agent=args.user_agent
+                row,
+                args.output_dir,
+                user_agent=args.user_agent,
+                workspace=ledger.path.parent,
             )
         elif args.cmd == "next":
             result = next_context(ledger, args.symptom, args.schedule_card)

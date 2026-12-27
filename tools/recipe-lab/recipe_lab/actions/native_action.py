@@ -17,7 +17,8 @@ from recipe_lab.actions.priority_action import apply_priority
 from recipe_lab.actions.projection_action import apply_projection
 from recipe_lab.actions.semantic_space import apply_semantic
 from recipe_lab.actions.window_action import apply_window, load_space, space_mapping
-from recipe_lab.core.loop_evidence import check, digest, require_isolated
+from recipe_lab.core.loop_evidence import check, digest, require_isolated, target
+from recipe_lab.core.routing_semantics import requires_router
 
 
 def parameter(space):
@@ -62,6 +63,10 @@ def _apply(doc, raw, space, value, *, public_model, config_sha256):
     if action == generation.ACTION:
         return generation.apply(doc, space, value, **args)
     if action == "joint_edit":
+        check(
+            not requires_router(target(doc, public_model), doc),
+            "joint edits require a statically replayable deployment",
+        )
         check(
             set(space)
             == {

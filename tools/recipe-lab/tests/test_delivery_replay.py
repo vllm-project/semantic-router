@@ -50,6 +50,7 @@ def inputs(tmp, doc, scenarios):
             {
                 "schema": signal_evidence.SCHEMA,
                 "requests": rows,
+                "prefixes_sha256": dr.digest(prefixes.read_bytes()),
                 "split": "dev",
                 "router_config_sha256": dr.digest(config.read_bytes()),
             }
@@ -243,6 +244,83 @@ def test_mismatch_prefix_gaps_and_scope(tmp_path):
         )
 
 
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_generation_offer_requires_verified_exposure(tmp_path, monkeypatch, cancelled):
+    doc, _, _ = bound()
+    config, packet, prefixes = inputs(
+        tmp_path,
+        doc,
+        [("plan-hard", STRONG, [{"role": "user", "content": "sample"}])] * 24,
+    )
+    signals = json.loads(packet.read_bytes())
+    for row in signals["requests"]:
+        row["generation"] = {"caller": {"output_limit": 321}, "output_limit": 321}
+        if cancelled:
+            row["client_canceled"] = True
+        else:
+            row["generation"]["completion_tokens"] = 180
+    packet.write_text(json.dumps(signals))
+
+    def probe(doc, public, binary, cases, expected):
+        return {
+            key: {"decision": "plan-hard", "selected_model": STRONG} for key in expected
+        }
+
+    monkeypatch.setattr(dr, "_probe", probe)
+    search = {"generation": {"decisions": ["plan-hard"], "max_tokens_limit": [128]}}
+    replay = dr.replay(
+        config, packet, prefixes, Path(__file__), PUBLIC, STRONG, FAST, search=search
+    )
+    packet.write_text(json.dumps(replay))
+    preview = search_tree.delivery_preview(
+        config, packet, public=PUBLIC, strong=STRONG, fast=FAST
+    )
+    edit = next(
+        item
+        for item in preview["candidates"]
+        if item["proposal"]["space"].get("field") == "max_tokens_limit"
+    )
+    if cancelled:
+        assert edit["stage_exclusion"] == "unverified_generation_exposure"
+        assert (preview["exploration_preview"] or {}).get("class_id") != edit[
+            "class_id"
+        ]
+    else:
+        assert edit["changed_requests"] == 24
+        assert "stage_exclusion" not in edit
+        assert preview["exploration_preview"]["class_id"] == edit["class_id"]
+
+
+def test_adjacent_cuts_at_the_same_midpoint_keep_different_ids(monkeypatch):
+    from tests.test_interactions import masked_fixture
+
+    doc, pairs, _, _, args = masked_fixture()
+    doc["recipes"][0]["projections"]["mappings"][0]["outputs"] = [
+        {"name": "easy", "lt": 0.3},
+        {"name": "mid", "gte": 0.3, "lt": 0.7},
+        {"name": "hard", "gte": 0.7},
+    ]
+    proposals = [
+        {
+            "space": {
+                **pairs["B"][1]["space"],
+                "upper_band": left,
+                "lower_band": right,
+                "before": old,
+                "allowed_values": [0.5],
+            },
+            "value": 0.5,
+        }
+        for left, right, old in [("easy", "mid", 0.3), ("mid", "hard", 0.7)]
+    ]
+    monkeypatch.setattr(dr, "proposals", lambda *a, **kw: iter(proposals))
+    children = dr.inventory(doc, "public", "B", "A", args["base_sha"])
+    assert {row["class_id"] for row in children.values()} == {
+        "projection:bands:easy:mid:0.5",
+        "projection:bands:mid:hard:0.5",
+    }
+
+
 def test_same_model_effort_is_a_delivery_change():
     doc, _, _ = bound()
     row = {"decision": "plan", "selected_model": STRONG, "request_id": "r"}
@@ -390,3 +468,25 @@ def test_session_probes_weight_independent_sessions_and_preserve_old_proofs():
                     {}, PUBLIC, STRONG, FAST, "base", {"session_probes": value}, []
                 )
             )
+
+
+@pytest.mark.parametrize("change", ["body", "session", "order"])
+def test_reject_unmeasured_prefixes_before_router(tmp_path, monkeypatch, change):
+    doc, _, _ = bound()
+    config, packet, prefixes = inputs(
+        tmp_path,
+        doc,
+        [("plan-hard", STRONG, [{"role": "user", "content": "measured"}])] * 24,
+    )
+    rows = list(map(json.loads, prefixes.read_bytes().splitlines()))
+    if change == "body":
+        rows[0]["request"]["messages"][0]["content"] = "other"
+    elif change == "session":
+        for row in rows:
+            row.update(session=row["request_id"], sequence=1)
+    else:
+        rows.reverse()
+    prefixes.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setattr(dr, "_probe", lambda *a: pytest.fail("unbound probe"))
+    with pytest.raises(ValueError, match="body, session or order"):
+        dr.replay(config, packet, prefixes, Path(__file__), PUBLIC, STRONG, FAST)

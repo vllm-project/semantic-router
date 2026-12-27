@@ -46,6 +46,7 @@ def add_arguments(subs):
         metavar="ID",
         help="development measurement scoping exposure to its tasks",
     )
+    inventory.add_argument("--schedule-card", type=Path, action="append", default=[])
     dev = subs.add_parser(
         "plan-dev", help="rank candidate probes using verified development requests"
     )
@@ -1278,7 +1279,16 @@ def run(ledger, args):
         if getattr(args, "prefixes", None):
             from recipe_lab.search.exposure import request_scope  # noqa: PLC0415
 
-            scope = request_scope(ledger.measure(args.prefixes))
+            row = ledger.measure(args.prefixes)
+            independent_dev_row(
+                row, released_assignments(ledger, getattr(args, "schedule_card", ()))
+            )
+            check(
+                row["config_sha256"] == digest(args.config.read_bytes())
+                and row["public_model"] == args.public_model,
+                "planning prefixes must match the configured deployment",
+            )
+            scope = request_scope(row)
         raw = args.config.read_bytes()
         space, _ = inventory_for(
             yaml.safe_load(raw),

@@ -5,7 +5,7 @@ import json
 
 import pytest
 from recipe_lab.actions import native_action
-from recipe_lab.authoring import recipe_draft, recipe_template
+from recipe_lab.authoring import recipe_draft, recipe_template, recipe_variations
 from recipe_lab.core.loop_evidence import require_isolated
 from recipe_lab.core.routing_semantics import single_static
 from recipe_lab.planning.planning_space import build_space
@@ -304,3 +304,13 @@ def test_tight_binding_budget_reaches_a_late_observed_lane():
     spread = [dict(rows[0], session_sha256=key) for key in ("a", "b")]
     assert targets(1, [long] * 10 + spread) == [all_lanes[-1]]
     assert set(targets(128, rows)) == set(all_lanes)
+
+
+@pytest.mark.parametrize("other", ["research", "software-engineering"])
+def test_composer_does_not_borrow_options_from_another_draft(other):
+    doc, _, _ = bound()
+    _, template, bindings = bound(other)
+    if other == "software-engineering":
+        bindings["strong"] = [FAST]
+    source = recipe_variations.source(template, bindings, "cpu")
+    assert not list(recipe_variations.choices(doc, doc["recipes"][0], source))

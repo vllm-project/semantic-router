@@ -389,3 +389,25 @@ def test_same_field_and_invalid_joint_order_are_rejected():
             public_model="public",
             config_sha256=args["base_sha"],
         )
+
+
+def test_static_joint_materialization_checks_global_routing():
+    doc, proposals, _, _, args = masked_fixture()
+    doc.setdefault("global", {}).setdefault("router", {})["learning"] = {
+        "enabled": True
+    }
+    left, right = proposals["A"][1], proposals["B"][1]
+    joint = {
+        k: left["space"][k] for k in ("base_config_sha256", "recipe", "public_model")
+    }
+    joint.update(
+        schema="recipe-lab-joint-space-v1", action="joint_edit", steps=[left, right]
+    )
+    with pytest.raises(ValueError, match="statically replayable"):
+        native_action.apply(
+            doc,
+            json.dumps(joint).encode(),
+            "apply",
+            public_model="public",
+            config_sha256=args["base_sha"],
+        )

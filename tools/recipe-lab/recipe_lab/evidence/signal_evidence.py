@@ -427,6 +427,10 @@ def load_packet(path, *, expected_config=None):
         packet.get("schema") == SCHEMA,
         "expected a signal-evidence packet",
     )
+    check(
+        packet.get("split", "dev") == "dev",
+        "search requires development signal evidence",
+    )
     if expected_config is not None:
         check(
             packet.get("router_config_sha256", expected_config) == expected_config,

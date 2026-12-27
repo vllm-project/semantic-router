@@ -103,10 +103,17 @@ def _vectors(row, packet, configs, helper):
     proof = packet["delivery_replay"]
     with tempfile.TemporaryDirectory() as folder:
         dest = Path(folder) / "dev"
-        replay_export.export(row, dest)
+        replay_export.export(row, dest, user_agent=packet.get("_declared_user_agent"))
         _, rows = native.load_packet(
             dest / "signals.json", expected_config=row["config_sha256"]
         )
+        if "prefixes_sha256" not in packet:
+            # Pre-binding packets did not export generation.caller.
+            for current, original in zip(rows, packet["requests"], strict=True):
+                if "caller" not in original.get("generation", {}):
+                    current.get("generation", {}).pop("caller", None)
+                    if not current.get("generation"):
+                        current.pop("generation", None)
         check(
             native.fingerprint(rows) == proof["requests_sha256"]
             and digest((dest / "prefixes.jsonl").read_bytes())
@@ -282,6 +289,16 @@ def compare(
     keys = ("public", "strong", "fast")
     if any(proof[k] != prior[k] for k in keys):
         return old or {"status": "incompatible_models"}
+    if hasattr(ledger, "path"):
+        for data, workspace in (
+            (packet, ledger.path.parent),
+            (anchor, witness.get("workspace", ledger.path.parent)),
+        ):
+            client = replay_export.client_path(
+                workspace, data["delivery_replay"]["prefixes_sha256"]
+            )
+            if client.is_file():
+                data["_declared_user_agent"] = client.read_text(encoding="utf-8")
     ordered = [witness, *(e for e in events if e is not witness)]
     original, docs = references(ledger, ordered, closed, parent)
     if original["cases"].keys() != parent["cases"].keys() or any(

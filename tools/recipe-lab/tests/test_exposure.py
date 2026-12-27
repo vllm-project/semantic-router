@@ -834,6 +834,10 @@ def test_plan_space_attaches_exposure_only_with_the_flag(tmp_path):
     exposure = json.loads(output.getvalue())["exposure"]
     assert exposure["schema"] == "recipe-lab-exposure-v1"
     assert exposure["evaluated_requests"] == 2
+    held = packet(tmp_path)
+    held.write_text(json.dumps({**json.loads(held.read_bytes()), "split": "holdout"}))
+    with pytest.raises(SystemExit):
+        loop.main([*base, "--signal-evidence", str(held)])
 
 
 def test_retention_cannot_be_pruned_as_zero_exposure(tmp_path):

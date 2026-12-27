@@ -705,6 +705,7 @@ def with_bodies(events, rows):
             {
                 "model": "public",
                 "messages": [{"role": "user", "content": "private payload"}],
+                "max_tokens": 256,
             }
         )
         row["session_id"] = "session-private"
@@ -805,7 +806,14 @@ def test_export_retains_measured_client_and_marks_declared_fallback(tmp_path):
     with pytest.raises(ValueError, match="contradicts dispatch"):
         replay_export.export(measurement, out, user_agent="other/2")
     assert not out.exists()
-    replay_export.export(measurement, out, user_agent="example/1")
+    replay_export.export(measurement, out, user_agent="example/1", workspace=tmp_path)
+    packet = json.loads((out / "signals.json").read_bytes())
+    fingerprint = digest((out / "prefixes.jsonl").read_bytes())
+    assert packet["prefixes_sha256"] == fingerprint
+    assert replay_export.client_path(tmp_path, fingerprint).read_text() == "example/1"
+    assert all(
+        r["generation"]["caller"]["output_limit"] == 256 for r in packet["requests"]
+    )
     rows = list(map(json.loads, (out / "prefixes.jsonl").read_text().splitlines()))
     assert [(s["user_agent"], s["user_agent_source"]) for s in rows] == [
         ("example/1", "dispatch"),

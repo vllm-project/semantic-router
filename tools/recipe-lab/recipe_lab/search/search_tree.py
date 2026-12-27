@@ -604,12 +604,7 @@ def _edit_space_classes(
                 and class_id not in explicit
             ):
                 by_id[class_id]["source"] = "discovered_edit_space"
-    # Generation changes need measured usage. Do not combine them with route edits.
-    return {
-        key: item
-        for key, item in proposals.items()
-        if item[1]["space"]["action"] != generation.ACTION
-    }
+    return proposals
 
 
 def _inventory_classes(inventory, strong, fast, controls):
@@ -1624,9 +1619,15 @@ def build(
         _, packet_rows = exposure.load(
             signal_evidence, expected_config=parent["config_sha256"]
         )
+        # A generation change is eligible by itself, never as a route interaction.
+        route_proposals = {
+            k: v
+            for k, v in proposals.items()
+            if v[1]["space"]["action"] != generation.ACTION
+        }
         joints, joint_report = interactions.discover(
             doc,
-            proposals,
+            route_proposals,
             packet_rows,
             parent_scope,
             public=public,

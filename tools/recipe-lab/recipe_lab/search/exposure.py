@@ -1013,6 +1013,10 @@ def changed_requests(
     if action == "joint_edit":
         from recipe_lab.search import interactions  # noqa: PLC0415
 
+        check(
+            not requires_router(route_target(doc, public), doc),
+            "joint edit needs native Router replay for this deployment",
+        )
         plan = declaration
         check(scope, "a joint signature needs scoped development request receipts")
         _, _, result = interactions.replay(

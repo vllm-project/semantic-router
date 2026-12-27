@@ -41,7 +41,7 @@ def fingerprint(value):
     return digest(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
 
 
-def _regular(doc, public, strong, fast, base, options, rows, trajectory):
+def _edit_inventory(doc, public, strong, fast, rows):
     scores = defaultdict(list)
     for row in rows:
         for key, v in (row.get("signal_values") or {}).items():
@@ -50,7 +50,10 @@ def _regular(doc, public, strong, fast, base, options, rows, trajectory):
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
-    inv = space["inventory"]
+    return space["inventory"]
+
+
+def _regular(doc, public, strong, fast, base, options, rows, trajectory, inv):
     yield from maintained.proposals(
         doc, public, base, options, rows, trajectory=trajectory
     )
@@ -82,7 +85,7 @@ def _by_decision(items, hits):
     return _interleave(lanes[lane] for lane in order)
 
 
-def proposals(doc, public, strong, fast, base, options, rows):
+def proposals(doc, public, strong, fast, base, options, rows, *, inventory=None):
     """Interleave local relaxations with the original round-robin inventory."""
     probes = options.get("boundary_probes", DEFAULT_BOUNDARY_PROBES)
     check(
@@ -101,7 +104,19 @@ def proposals(doc, public, strong, fast, base, options, rows):
         rows = [row for row in rows if route_event(row) in ("decision", "retention")]
     families = defaultdict(list)
     for proposal in _regular(
-        doc, public, strong, fast, base, options, rows, trajectory
+        doc,
+        public,
+        strong,
+        fast,
+        base,
+        options,
+        rows,
+        trajectory,
+        (
+            inventory
+            if inventory is not None
+            else _edit_inventory(doc, public, strong, fast, rows)
+        ),
     ):
         action = proposal["space"]["action"]
         families[parameter_space.ACTION_FAMILY[action]].append(proposal)
@@ -177,7 +192,16 @@ def _inventory(doc, public, strong, fast, base, search, rows):
         "invalid replay candidate budget",
     )
     result = {}
-    for proposal in proposals(doc, public, strong, fast, base, options, rows):
+    observed = (
+        rows
+        if options.get("opportunity_basis") == "requests"
+        else [row for row in rows if route_event(row) in ("decision", "retention")]
+    )
+    inventory = _edit_inventory(doc, public, strong, fast, observed)
+    sites = parameter_space.window_sites(inventory)
+    for proposal in proposals(
+        doc, public, strong, fast, base, options, rows, inventory=inventory
+    ):
         child, edit = native_action.apply(
             doc,
             json.dumps(proposal["space"]).encode(),
@@ -191,7 +215,9 @@ def _inventory(doc, public, strong, fast, base, search, rows):
         family = parameter_space.ACTION_FAMILY[edit["action"]]
         result[key] = {
             "family": family,
-            "class_id": parameter_space.edit_class(family, edit),
+            "class_id": parameter_space.edit_class(
+                family, edit, inventory["projection_boundaries"], sites
+            ),
             "proposal": proposal,
             "config": child,
         }
@@ -200,10 +226,15 @@ def _inventory(doc, public, strong, fast, base, search, rows):
     return result
 
 
-def _sessions(prefixes, rows, public):
+def _sessions(prefixes, rows, public, *, expected_digest=None):
     """Keep request order within each conversation, including ordered tool pairs."""
     lookup = {request_key(row): row for row in rows}
     raw = Path(prefixes).read_bytes()
+    manifest = digest(raw)
+    check(
+        expected_digest is None or manifest == expected_digest,
+        "re-export measured development prefixes: body, session or order not bound",
+    )
     sessions = {}
     order = []
     for line in raw.splitlines():
@@ -261,7 +292,7 @@ def _sessions(prefixes, rows, public):
         order and not lookup and len(order) == len(rows),
         "incomplete or duplicate development prefixes",
     )
-    return list(sessions.values()), dict(order), digest(raw)
+    return list(sessions.values()), dict(order), manifest
 
 
 def _local_config(doc, public, port, count):
@@ -463,6 +494,7 @@ def route_vectors(
     workers=1,
     cache_dir=None,
     runtime=None,
+    expected_digest=None,
 ):
     """Keep one ordered session stream per config. Only isolated workers may fan out."""
     check(
@@ -470,7 +502,9 @@ def route_vectors(
         "parallel native replay requires isolated executors",
     )
     with workset.phase("sessions"):
-        cases, expected, manifest = _sessions(prefixes, rows, public)
+        cases, expected, manifest = _sessions(
+            prefixes, rows, public, expected_digest=expected_digest
+        )
     cache_dir = cache_dir or workset.option("cache_dir")
     cache = None
     if cache_dir:
@@ -557,12 +591,24 @@ def replay(
         and not (packet.get("coverage") or {}).get("excluded"),
         "expected complete parent-bound development evidence",
     )
+    check(
+        packet.get("prefixes_sha256"),
+        "re-export measured development prefixes before replay",
+    )
     candidates = inventory(doc, public, strong, fast, base, search=search, rows=rows)
     check(candidates, "no supported edits for this parent")
     helper = Path(replay_bin).resolve(strict=True)
     sha = digest(helper.read_bytes())
     configs = {base: doc, **{key: c["config"] for key, c in candidates.items()}}
-    routes, manifest = route_vectors(configs, rows, prefixes, helper, public, strong)
+    routes, manifest = route_vectors(
+        configs,
+        rows,
+        prefixes,
+        helper,
+        public,
+        strong,
+        expected_digest=packet["prefixes_sha256"],
+    )
     with workset.phase("verify"):
         check(sha == digest(helper.read_bytes()), "native router changed during replay")
     proof = {

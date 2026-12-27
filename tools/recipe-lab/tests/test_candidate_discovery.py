@@ -3,7 +3,7 @@
 import pytest
 import test_loop
 import yaml
-from recipe_lab.actions import rule_branch_action
+from recipe_lab.actions import generation, rule_branch_action
 from recipe_lab.core.loop_evidence import digest
 from test_loop import get, put
 from test_rule_branch_action import document
@@ -97,6 +97,33 @@ def test_discovered_or_leaf_reaches_real_proposal(project):
         for n in f["classes"]
         if not n["parent"]
     } == {branch["class_id"]}
+
+
+def test_pinned_generation_edit_remains_selectable(project):
+    fixture, parent, cfg = project
+    base = digest((fixture.root / "fixed/config.yaml").read_bytes())
+    proposal = next(
+        generation.proposals(
+            cfg,
+            "public",
+            base,
+            search={"decisions": ["strong"], "max_tokens_limit": [128]},
+        )
+    )
+    space = fixture.root / "cap.json"
+    put(space, proposal["space"])
+    manifest = fixture.root / "allowed.json"
+    put(
+        manifest,
+        {
+            "schema": "recipe-lab-edit-spaces-v1",
+            "files": [{"file": space.name, "sha256": digest(space.read_bytes())}],
+        },
+    )
+    decision = fixture.cli(
+        "decide", "--parent", parent, "--fast", "B", "--edit-space", manifest
+    )
+    assert decision["receipt"]["selected"]["proposal"] == proposal
 
 
 def test_discovery_preserves_reasons_for_unsupported_disjuncts():

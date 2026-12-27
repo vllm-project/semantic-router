@@ -9,7 +9,12 @@ from recipe_lab.actions import maintained, native_action
 from recipe_lab.authoring import recipe_template, recipe_variations
 from recipe_lab.core.routing_semantics import requires_router
 from recipe_lab.core.workset import scope
-from recipe_lab.search import delivery_replay, parent_diagnostics, search_tree
+from recipe_lab.search import (
+    delivery_replay,
+    delivery_search,
+    parent_diagnostics,
+    search_tree,
+)
 from tests.test_delivery_replay import inputs
 from tests.test_maintained_recipes import bound
 from tests.test_recipe_draft import FAST, PUBLIC, STRONG, providers
@@ -260,10 +265,56 @@ def test_only_real_handoff_is_available_and_cache_preserves_it(
             )
             edit = preview["candidates"][0]
             assert edit["changed_requests"] == 12
+
+            def sign(edit=edit, proof=proof):
+                proposal = edit["proposal"]
+                return delivery_search.changed_requests(
+                    doc,
+                    proposal["space"]["action"],
+                    json.dumps(proposal["space"]).encode(),
+                    proposal["value"],
+                    proof,
+                    scope={r["request_id"]: "task" for r in packet["requests"]},
+                    base_sha=packet["router_config_sha256"],
+                    public=PUBLIC,
+                    strong=STRONG,
+                    fast=FAST,
+                )
+
             if fires:
+                assert sign()["changed_requests"] == 12
                 assert edit["transitions"]["implement"]["handoff"] == 1
                 assert "stage_exclusion" not in edit
             else:
+                with pytest.raises(ValueError, match="handoff_not_observed"):
+                    sign()
                 assert edit["stage_exclusion"] == "handoff_not_observed"
                 assert not preview["exploration_preview"]
     assert len(calls) == 2
+
+
+def test_moving_no_reading_start_constrains_subsequent_binding_edits():
+    doc, options = fixture()
+    rows = [
+        {
+            "decision": "plan-hard",
+            "selection_method": "hold_decision",
+            "ladder_move": "fresh",
+        }
+    ]
+    moved = next(
+        v["config"]
+        for v in menu(doc, options, rows).values()
+        if v["family"] == "no_reading_start"
+        and v["config"]["recipes"][0]["no_reading"]["start"]["model"] == STRONG
+    )
+    start = moved["recipes"][0]["no_reading"]["start"]
+    assert start["decision"] == "plan-hard"
+    children = menu(moved, options, rows)
+    assert children
+    for child in children.values():
+        recipe = child["config"]["recipes"][0]
+        ref = recipe["no_reading"]["start"]
+        assert ref["model"] in {
+            m["model"] for m in lane(child["config"], ref["decision"])["modelRefs"]
+        }

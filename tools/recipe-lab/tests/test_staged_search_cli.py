@@ -1512,6 +1512,10 @@ def test_delivery_receipt_survives_schedule_feedback_and_freeze(trial, monkeypat
                 + "\n"
             )
 
+    put(
+        signals, {**get(signals), "prefixes_sha256": evaluation.pin(requests)["sha256"]}
+    )
+
     def probe(doc, public, binary, cases, expected):
         assert len(cases) == 2
         if doc == get(config):

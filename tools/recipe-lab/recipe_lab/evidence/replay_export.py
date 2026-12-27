@@ -5,8 +5,9 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+from recipe_lab.actions import generation
 from recipe_lab.core import durable, workset
-from recipe_lab.core.loop_evidence import check, digest
+from recipe_lab.core.loop_evidence import check, digest, sha
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.decision_summary import pinned_episode_file
 from recipe_lab.evidence.schedule import canonical
@@ -92,6 +93,9 @@ def _write_task(row, task, stream, sequence, user_agent):
             "protocol": event.get("protocol", "openai"),
             "request": _body(event, observed[key], row["public_model"]),
         }
+        signals[key].setdefault("generation", {})["caller"] = generation.caller_limits(
+            prefix["request"]
+        )
         # Preserve interleaved conversations in session order. An absent
         # header lets the Router derive the conversation from its start.
         prefix["conversation"] = (
@@ -115,8 +119,12 @@ def _write_task(row, task, stream, sequence, user_agent):
     return packet["requests"]
 
 
+def client_path(workspace, prefixes_sha256):
+    return Path(workspace) / "replay-clients" / sha(prefixes_sha256)
+
+
 @workset.operation("export")
-def export(row, destination, *, user_agent=None):
+def export(row, destination, *, user_agent=None, workspace=None):
     """Publish a private, complete pair or nothing. Caller verifies the ledger release."""
     check(
         row["split"] == "dev" and row.get("format") == "routed",
@@ -143,10 +151,18 @@ def export(row, destination, *, user_agent=None):
             "router_config_sha256": row["config_sha256"],
             "split": "dev",
             "requests": rows,
+            "prefixes_sha256": digest((out / "prefixes.jsonl").read_bytes()),
             "coverage": {"records": len(rows), "included": len(rows), "excluded": {}},
         }
         signal_evidence.write(packet, out / "signals.json")
         durable.sync_files([out / "prefixes.jsonl", out / "signals.json"])
+        # Keep the declared fallback private, even when sharing the signal packet.
+        if workspace is not None and user_agent is not None:
+            client = client_path(workspace, packet["prefixes_sha256"])
+            client.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            durable.publish(
+                client, replay_user_agent(user_agent).encode(), replace=True
+            )
         out.rename(path)
         durable.sync_directory(path.parent)
     return {

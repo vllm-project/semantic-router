@@ -1,7 +1,6 @@
 """Parent-bound, single-field edits to an isolated decision's request_params."""
 
 import json
-from copy import deepcopy
 from itertools import islice, zip_longest
 
 from recipe_lab.core.loop_evidence import check, require_isolated
@@ -195,7 +194,8 @@ def apply(doc, space, value, *, public_model, config_sha256):
         ),
         "invalid or stale parent-bound generation edit",
     )
-    draft = deepcopy(doc)
+    # A lane or its entire container can be shared across recipes by a YAML alias.
+    draft = json.loads(json.dumps(doc))
     matches = [
         d
         for d in require_isolated(draft, public_model)["decisions"]
