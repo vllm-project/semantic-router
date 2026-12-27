@@ -410,6 +410,17 @@ A missing model, database, or report is an incomplete verification, even if the
 remaining cases passed. Correct the dependency or inventory problem and rerun
 the affected verification; do not remove a required case to make the Gate green.
 
+The Recipe Conformance **Results** job ends with a PR-only impact estimate.
+It compares the pinned base with the tested merge and joins the proposal to
+Preview jobs from that run attempt. Isolated routing changes use the default
+composition, probe reader, decision model, probes and bundle assets. Shared
+inputs, catalog or planner changes, topology changes and incomplete history
+keep the full matrix. A support note in a harness does not change a Preview
+bundle. The summary counts only successful jobs outside the proposal as
+potential runner time. Check excluded failures and missing or cancelled jobs
+before considering a scheduling change. This step cannot select jobs or
+supply Gate evidence.
+
 For Preview failures, inspect the per-probe signals, decisions, and latency in
 the conformance report. The built-in MoM inventory includes all five entrypoints
 and 366 probes. Performance CI reports numerical regressions as warnings;

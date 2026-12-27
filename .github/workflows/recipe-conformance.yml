@@ -248,3 +248,13 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
+
+      - name: Compare affected recipes with full Preview results
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MATRIX: ${{ needs.inventory.outputs.matrix }}
+        run: python tools/ci/recipe_preview_impact.py
