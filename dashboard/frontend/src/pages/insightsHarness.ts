@@ -65,6 +65,12 @@ const HARNESSES: Record<string, HarnessEntry> = {
     aliases: ['agy', 'antigravity_cli', 'google_antigravity'],
   },
   pi: { label: 'Pi', logo: piLogo, aliases: ['pi_coding_agent'] },
+  copilot_cli: {
+    label: 'Copilot CLI',
+    logo: githubCopilotLogo,
+    monochrome: true,
+    aliases: ['copilot_agent_runtime'],
+  },
   gemini_cli: { label: 'Gemini CLI', logo: geminiCliLogo, aliases: ['geminicli', 'gemini'] },
   cline: { label: 'Cline', logo: clineLogo, monochrome: true },
   roo_code: { label: 'Roo Code', logo: rooCodeLogo, monochrome: true, aliases: ['roocode', 'roo'] },
@@ -74,7 +80,7 @@ const HARNESSES: Record<string, HarnessEntry> = {
     label: 'GitHub Copilot',
     logo: githubCopilotLogo,
     monochrome: true,
-    aliases: ['githubcopilot', 'copilot_cli'],
+    aliases: ['githubcopilot'],
   },
   amp: { label: 'Amp', logo: ampLogo },
   goose: { label: 'Goose', logo: gooseLogo, monochrome: true },
@@ -90,6 +96,7 @@ export const PRIMARY_HARNESSES = [
   'deepseek_harness',
   'antigravity',
   'pi',
+  'copilot_cli',
 ] as const
 
 /** The agent signals a harness can give the Router, as the Requests page's signals table names them. */
@@ -108,14 +115,15 @@ export type HarnessSignal = (typeof HARNESS_SIGNALS)[number]
 /**
  * The signals a harness's requests cannot carry, as captured from it:
  * Cursor and DeepSeek Harness name no agent or request class, an OpenClaw
- * sub-agent's requests name no parent, and Antigravity names no subagent
- * type. A signal not listed may simply not be seen yet.
+ * sub-agent's requests name no parent, and Antigravity and Copilot CLI name
+ * no subagent type. A signal not listed may simply not be seen yet.
  */
 export const HARNESS_NEVER_SENDS: Record<string, readonly HarnessSignal[]> = {
   cursor: ['subagents', 'subagent_type', 'request_class'],
   deepseek_harness: ['subagents', 'subagent_type', 'request_class'],
   openclaw: ['subagents', 'subagent_type'],
   antigravity: ['subagent_type'],
+  copilot_cli: ['subagent_type'],
 }
 
 const ALIASES = new Map<string, string>(

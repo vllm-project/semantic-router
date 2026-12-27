@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -197,6 +198,27 @@ def state_home(tmp_path_factory, monkeypatch):
     return state
 
 
+@pytest.fixture(autouse=True)
+def no_installed_harness(monkeypatch):
+    """A PATH without the directories that hold a claude or codex, as CI has none:
+    connect runs `codex debug models` and the checks start the harness they find,
+    which on a developer's machine is their own. A test that needs one puts a
+    recording stand-in on PATH (harness_bin, checked_harness)."""
+    kept = [
+        directory
+        for directory in os.environ.get("PATH", "").split(os.pathsep)
+        if not any(
+            os.path.isfile(os.path.join(directory, name))
+            for name in ("claude", "codex")
+        )
+    ]
+    monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
+def test_a_developers_own_harness_is_out_of_reach():
+    assert shutil.which("codex") is None and shutil.which("claude") is None
+
+
 @pytest.fixture
 def gateway():
     """A stub gateway that records each request and answers like the Router: JSON
@@ -239,6 +261,9 @@ def gateway():
                 self.wfile.write(json.dumps(reply or {"error": "not_found"}).encode())
                 return
             for event in reply or [{"type": "error"}]:
+                if isinstance(event, str):  # an event framed by the test itself
+                    self.wfile.write(event.encode())
+                    continue
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -578,6 +603,17 @@ def test_codex_findings_name_only_the_entrypoints_own_decisions():
     assert "decision e" in found and "decision d" not in found
 
 
+def test_a_preview_hides_an_inline_header_key_it_shows_whole():
+    shown = hc.hide_secrets(
+        'http_headers = { "X-Api-Key" = "' + "k" * 300 + '", "X-Team" = "routing" }\n',
+        cut=False,
+    )
+    assert "X-Api-Key" in shown and "kkkk" not in shown
+    # an ordinary long line is still shown whole
+    whole = hc.hide_secrets('base_instructions = "' + "x" * 300 + '"\n', cut=False)
+    assert "x" * 300 in whole
+
+
 def test_a_preview_cuts_a_long_line_short():
     shown = hc.hide_secrets('{"base_instructions": "' + "x" * 5000 + '"}\n')
     assert shown.endswith("... (4,865 more characters)\n")
@@ -845,6 +881,39 @@ def test_probe_reads_chat_completions_for_pi(gateway):
     chat["result"] = [length]
     loop = rc.probe_gateway(url, "pi", "m", "t")[1]
     assert not loop.ok and f"{rc.PROBE_TOKENS}-token output limit" in loop.detail
+
+
+def _split_event(event: dict, newline: str) -> str:
+    """One server-sent event whose data spans two lines, split after the first comma."""
+    head, tail = json.dumps(event, separators=(",", ":")).split(",", 1)
+    return f"data: {head},{newline}data: {tail}{newline}{newline}"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("stage", ["tool", "result"])
+def test_probe_reads_an_event_split_across_data_lines(gateway, stage, newline):
+    url, seen, replies = gateway
+    responses = replies["/v1/responses"]
+    responses[stage] = [_split_event(responses[stage][0], newline)]
+    checks = rc.probe_gateway(url, "codex", "m", "t")
+    assert all(check.ok for check in checks), [check.detail for check in checks]
+    assert checks[1].tested
+    # the plain reply, the tool call and the answer to its result
+    assert len(seen) == 3
+
+
+def test_probe_keeps_separate_events_apart_and_skips_comments(gateway):
+    url, _, replies = gateway
+    started = {"type": "response.created", "response": {"object": "response"}}
+    replies["/v1/responses"]["tool"] = [
+        ": keep-alive\n\n",
+        f"event: response.created\ndata: {json.dumps(started)}\n\n",
+        _split_event(RESPONSES_EVENTS[0], "\n"),
+        "data: [DONE]\n\n",
+    ]
+    checks = rc.probe_gateway(url, "codex", "m", "t")
+    assert all(check.ok for check in checks), [check.detail for check in checks]
+    assert checks[1].tested
 
 
 def test_probe_answers_every_tool_call_and_says_when_none_came(gateway):
@@ -5019,6 +5088,31 @@ def test_a_codex_app_preview_shows_no_line_connect_does_not_own(
         ]
         diff = difflib.unified_diff(*lines, str(config), str(config), n=0)
         assert "".join(diff) in preview.output
+
+
+def test_a_codex_app_preview_shows_a_long_line_of_connects_whole(
+    tmp_path, gateway, harness_bin, monkeypatch
+):
+    url, _, _ = gateway
+    _homes(tmp_path, monkeypatch)
+    # a Codex home deep enough that the catalog path connect writes is longer
+    # than a whole file's preview shows of a line
+    home = tmp_path / ("codex-" + "h" * hc.SHOWN_LINE)
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir()
+    config = home / "config.toml"
+    before = 'model = "gpt-5"\n'
+    config.write_text(before)
+    args = ["connect", "codex", "--app", "--base-url", url, "--no-vsr"]
+    preview = CliRunner().invoke(main, [*args, "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    assert CliRunner().invoke(main, [*args, "--yes"]).exit_code == 0
+    written = config.read_text()
+    (catalog,) = [x for x in written.splitlines() if x.startswith("model_catalog_json")]
+    assert len(catalog) > hc.SHOWN_LINE
+    lines = [text.splitlines(keepends=True) for text in (before, written)]
+    diff = difflib.unified_diff(*lines, str(config), str(config), n=0)
+    assert "".join(diff) in preview.output
 
 
 def test_codex_app_check_runs_codex_without_a_profile(

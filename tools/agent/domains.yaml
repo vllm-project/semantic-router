@@ -238,6 +238,8 @@ domains:
     paths:
       - website/docs/installation/protocol-compatibility.md
       - website/docs/installation/storage-overview.md
+      - website/docs/installation/litellm-gateway.md
+      - website/static/files/litellm-gateway/router.yaml
       - website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/installation/storage-overview.md
       - website/docs/api/headers.md
       - website/docs/system-one/**
@@ -798,9 +800,14 @@ domains:
     owner: evaluation-quality
     paths:
       - bench/reasoning/**
+      - src/vllm-sr/cli/sr_bench/legacy_reasoning*.py
+      - src/vllm-sr/cli/sr_bench/legacy-reasoning-requirements.*
+      - src/vllm-sr/tests/test_sr_bench_legacy_reasoning*.py
+      - src/vllm-sr/tests/sr_bench_legacy_reasoning_native_checks.py
       - bench/requirements.txt
       - tools/make/tooling.mk
     checks: [make test-reasoning-bench]
+    verify: [make test-sr-bench-legacy-reasoning]
     verifications: [bench-tools]
 
   router-flow-bench:
@@ -829,12 +836,32 @@ domains:
     checks: [make test-agent-kv-tier-bench]
     verifications: [bench-tools]
 
+  agent-task-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/agent_task_live_benchmark.py
+      - bench/test_agent_task_live_benchmark.py
+      - src/vllm-sr/cli/sr_bench/agent_task*.py
+      - src/vllm-sr/tests/test_sr_bench_agent_task.py
+      - tools/make/tooling.mk
+    checks: [make test-agent-task-bench]
+    verify: [make test-agent-task-bench]
+    verifications: [bench-tools]
+
   coding-agent-live-bench:
     owner: evaluation-quality
     paths:
       - bench/coding_agent_live/**
       - tools/make/tooling.mk
     checks: [make test-coding-agent-live]
+    verifications: [bench-tools]
+
+  agent-run-replay-bench:
+    owner: evaluation-quality
+    paths:
+      - bench/agent_run_replay/**
+      - tools/make/tooling.mk
+    checks: [make test-agent-run-replay-bench]
     verifications: [bench-tools]
 
   paper:
@@ -1247,6 +1274,23 @@ profiles:
     paths:
       - e2e/profiles/routing-strategies/**
       - deploy/kubernetes/routing-strategies/**
+  selector-algorithms:
+    display_name: Selector Algorithms
+    owner: e2e
+    coverage_role: deterministic-selector-algorithm-contracts
+    selection: pr
+    paths:
+      - e2e/profiles/selector-algorithms/**
+      - e2e/testcases/selector_*.go
+      - e2e/pkg/testcases/selector_algorithm_coverage_test.go
+      - e2e/pkg/testcases/testdata/selector_algorithm_coverage.json
+      - src/semantic-router/pkg/config/routing_surface_catalog.go
+      - src/semantic-router/pkg/selection/**
+      - src/semantic-router/pkg/extproc/req_filter_classification*.go
+      - src/semantic-router/pkg/extproc/req_filter_model_eligibility.go
+      - src/semantic-router/pkg/extproc/router_selection.go
+      - src/semantic-router/pkg/extproc/processor_res_header_mutation.go
+      - src/semantic-router/pkg/headers/**
   production-stack:
     display_name: Production Stack
     owner: e2e
@@ -1278,6 +1322,7 @@ profiles:
     selection: pr
     paths:
       - e2e/testcases/authz*.go
+      - e2e/testcases/testdata/authz_routing_cases.json
       - e2e/profiles/authz-rbac/**
       - e2e/config/config.authz-rbac.yaml
       - src/semantic-router/pkg/classification/authz*.go

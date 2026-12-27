@@ -1,3 +1,8 @@
+---
+title: Jailbreak Signal
+description: jailbreak detects prompt-injection and jailbreak attempts, in the request before routing or in the model's answer.
+---
+
 # Jailbreak Signal
 
 ## Overview

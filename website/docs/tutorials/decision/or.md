@@ -1,3 +1,8 @@
+---
+title: OR Decisions
+description: An OR decision matches when any child condition matches. Use it when several independent request types should share the same route outcome.
+---
+
 # OR Decisions
 
 ## Overview

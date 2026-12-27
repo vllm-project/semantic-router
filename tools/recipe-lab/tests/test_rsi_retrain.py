@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import random
 import zlib
+from pathlib import Path
 
 from recipe_lab.rsi.d3.dataset import ItemStore
 from recipe_lab.rsi.d3.local import to_package_question
@@ -34,7 +35,8 @@ class FakeTrainer:
 
     def evaluate(self, pkg, items):
         n = self.sizes.get(pkg, 0)
-        r = random.Random(zlib.crc32(pkg.encode()))
+        # By name: the path holds pytest's run number, which would reseed every run.
+        r = random.Random(zlib.crc32(Path(pkg).name.encode()))
         out = {}
         for i in items:
             l = max(0.0, self.loss(n) + r.gauss(0, self.noise))

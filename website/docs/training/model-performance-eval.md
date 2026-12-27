@@ -1,5 +1,6 @@
 ---
 title: Model Performance Evaluation
+description: Evaluate candidate generative models before assigning them to routing decisions.
 sidebar_label: Model Evaluation
 ---
 

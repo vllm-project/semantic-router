@@ -77,6 +77,8 @@ func (p *Profile) GetTestCases() []string {
 		"looper-fusion-streaming-replay-accounting",
 		"looper-streaming-buffered-fallbacks",
 		"looper-fusion-streaming-cancellation",
+		"looper-remom-streaming-native-final",
+		"looper-remom-streaming-cancellation",
 	}
 }
 

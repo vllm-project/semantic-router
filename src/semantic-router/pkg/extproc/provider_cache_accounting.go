@@ -4,11 +4,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelpricing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
 func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPricing) *store.ProviderCacheAccounting {
-	if ctx == nil || ctx.SemanticResponse == nil {
+	// A streaming Looper's semantic response covers only the synthesis
+	// call. Keep its breakdown off the multi-call parent record.
+	if ctx == nil || ctx.SemanticResponse == nil || ctx.LooperStreamingActive {
 		return nil
 	}
 	usage := ctx.SemanticResponse.Usage
@@ -111,4 +114,48 @@ func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPric
 func priceableProviderComponent(component store.TokenCostComponent) bool {
 	return component.Tokens != nil &&
 		(component.Provenance == string(llmprotocol.UsageAuthoritative) || component.Provenance == string(llmprotocol.UsageDerived))
+}
+
+// Count the writes recorded in Replay under their known tier, and the rest as
+// "unknown", so a model's series add up to its recorded cache writes.
+func recordProviderCacheWriteMetrics(model string, usage store.UsageCost) {
+	cache := usage.ProviderCache
+	if cache == nil || (cache.State != "complete" && cache.State != "partial") {
+		return
+	}
+	currency := ""
+	if usage.Currency != nil {
+		currency = *usage.Currency
+	}
+	record := func(retention string, component store.TokenCostComponent) {
+		if priceableProviderComponent(component) {
+			metrics.RecordProviderCacheWrite(model, retention, *component.Tokens, currency, component.Cost)
+		}
+	}
+	record("5m", cache.CacheWrite5m)
+	record("1h", cache.CacheWrite1h)
+	record("unknown", cacheWriteWithoutTier(cache))
+}
+
+// cacheWriteWithoutTier returns the part of the aggregate write that no known
+// tier covers. An aggregate without tiers is returned whole, an explicit zero
+// included.
+func cacheWriteWithoutTier(cache *store.ProviderCacheAccounting) store.TokenCostComponent {
+	rest := cache.CacheWrite
+	if !priceableProviderComponent(rest) {
+		return store.TokenCostComponent{}
+	}
+	for _, tier := range []store.TokenCostComponent{cache.CacheWrite5m, cache.CacheWrite1h} {
+		if !priceableProviderComponent(tier) {
+			continue
+		}
+		if *tier.Tokens >= *rest.Tokens {
+			return store.TokenCostComponent{}
+		}
+		rest.Tokens = replayIntPtr(*rest.Tokens - *tier.Tokens)
+		if rest.Cost != nil && tier.Cost != nil {
+			rest.Cost = replayFloat64Ptr(*rest.Cost - *tier.Cost)
+		}
+	}
+	return rest
 }

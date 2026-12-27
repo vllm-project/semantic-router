@@ -34,6 +34,7 @@ describe('agent routing in the Builder', () => {
         'openclaw',
         'antigravity',
         'pi',
+        'copilot_cli',
       ],
     })
     expect(field(schema, 'types')).toMatchObject({ label: 'Subagent Types', type: 'string[]' })

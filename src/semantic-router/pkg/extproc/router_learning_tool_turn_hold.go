@@ -57,6 +57,11 @@ type toolTurnHold struct {
 	// handed to after the provider refused its instruction's answer
 	// (handOverAfterRefusal).
 	refusal bool
+	// handoff marks a turn that moves its loop along the decision's handoff,
+	// from the opener the instruction was decided on or back to it
+	// (planHandoff).
+	handoff plannedHandoff
+	opener  config.ModelRef
 }
 
 // holdOn is the decision a tool turn held on step routes by: decision, or a
@@ -120,7 +125,7 @@ func (r *OpenAIRouter) heldToolTurn(
 		return toolTurnHold{}, false
 	}
 	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey))
-	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
+	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1 && !ctx.toolLoopAnswersHarnessTurn()) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
 		snapshot.UserID != extractUserID(ctx) {
 		return toolTurnHold{}, false
 	}
@@ -132,7 +137,9 @@ func (r *OpenAIRouter) heldToolTurn(
 		return toolTurnHold{}, false
 	}
 	hold.continuation, hold.harness = continuation, harness && !continuation
-	hold.refusal = r.heldAfterRefusal(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey), hold.candidate)
+	owner := config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	hold.refusal = r.heldAfterRefusal(ctx, owner, hold.candidate)
+	r.planHandoff(ctx, owner, facts, &hold)
 	return hold, true
 }
 
@@ -260,6 +267,10 @@ func (r *OpenAIRouter) selectHeldCandidate(
 	switch {
 	case hold.refusal:
 		reasoning, reason = "router_learning protection: the provider refused the instruction's answer, so its turns go to another vendor", refusalSwitchReason
+	case hold.handoff == handoffGiven:
+		reasoning, reason, ladder = "router_learning protection: the work is under way, so the rest of the tool loop goes to the decision's handoff model", plannedHandoffReason, headers.LadderMoveHandoff
+	case hold.handoff == handoffReturned:
+		reasoning, reason, ladder = "router_learning protection: the handoff model kept failing, so the tool loop goes back to its instruction's model", handoffReturnReason, headers.LadderMoveReturn
 	case hold.continuation:
 		reasoning, reason, ladder = "router_learning protection: a compacted conversation keeps its step", compactionContinuationReason, headers.LadderMoveKeep
 	case hold.harness:

@@ -1,4 +1,6 @@
 ---
+title: ReMoM 推理编排
+description: remom 在有界轮次中运行多个候选模型，并将它们的响应合成一个答案。
 is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"
