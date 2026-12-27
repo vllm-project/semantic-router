@@ -31,7 +31,7 @@ DIRECTIONAL = {
     "trajectory_lengthened",
 }
 CAP_STUDIES = 2
-VERSION = "puct-fixed-prior-v1"
+VERSION = "puct-exposure-v1"
 
 
 def _classes(tree):
@@ -304,52 +304,26 @@ def _partition(
     return candidates, excluded
 
 
-def _prefix_weights(candidates):
-    """Normalize evidence across eligible edits, keeping unknown outcomes neutral."""
-    evidence = [
-        (node.get("delivery") or {}).get("prefix_prior") or {} for node in candidates
-    ]
-    # A signed delta is comparable only over the whole observed intervention.
-    # A partially replayed class can contain additional, unobserved changes.
-    deltas = [
-        None if node.get("partial") else item.get("net_prefix_seconds")
-        for node, item in zip(candidates, evidence, strict=True)
-    ]
-    scale = max((abs(delta) for delta in deltas if delta is not None), default=0)
-    weights = []
-    for node, item, delta in zip(candidates, evidence, deltas, strict=True):
-        count = item.get("changed_deliveries")
-        exceeds = (item.get("target_budget") or {}).get("exceeds", 0)
-        weight = 1 - exceeds / count if count else 1.0
-        if count == 0 and not node.get("partial"):
-            # Changing a decision name alone leaves the delivered policy unchanged.
-            weight = 0.0
-        if scale and delta is not None:
-            weight *= 1 + delta / scale
-        weights.append(weight)
-    total = sum(weights)
-    return [weight / total if total else 1 / len(weights) for weight in weights]
-
-
-def _score(node, parent_n, mode_size, weight, prior, factor=1.0):
-    evidence_prior = factor * weight
-    p_eff = prior * evidence_prior + (1 - prior) / mode_size
+def _score(node, parent_n, mode_size, total_exposure, prior, factor=1.0):
+    exposure = node.get("exposure_seconds")
+    p_exp = (
+        factor * exposure / total_exposure
+        if isinstance(exposure, (int, float)) and total_exposure > 0
+        else None
+    )
+    p_eff = (
+        prior * p_exp + (1 - prior) / mode_size if p_exp is not None else 1 / mode_size
+    )
     explore = (
         math.sqrt(2) * p_eff * math.sqrt(max(1, parent_n)) / (1 + node.get("n", 0))
     )
     return round((node.get("reward_mean") or 0.0) + explore, 6), {
         "Q": node.get("reward_mean") or 0.0,
         "N": node.get("n", 0),
-        "P_evidence": round(evidence_prior, 6),
+        "P_exp": None if p_exp is None else round(p_exp, 6),
         "P_eff": round(p_eff, 6),
         "explore": round(explore, 6),
     }
-
-
-def _exposure(node):
-    return (node.get("delivery") or {}).get(
-        "exposure_seconds", node.get("exposure_seconds")
-    )
 
 
 def _scope(tree, classes, status):
@@ -721,16 +695,11 @@ def select(tree, state, mode, *, reversions=None):
             current = "EXPLOIT"
             candidates, excluded = refined, refined_excluded
     scored = []
-    total_exposure = sum(_exposure(node) or 0 for node in classes)
-    for node, weight in zip(candidates, _prefix_weights(candidates), strict=True):
+    total_exposure = sum(node.get("exposure_seconds") or 0 for node in classes)
+    for node in candidates:
         factor = (pruned.get(node["class_id"]) or {}).get("factor", 1.0)
-        score, parts = _score(node, parent_n, len(candidates), weight, prior, factor)
-        # Preserve the old receipt's exposure statistic for historical comparisons.
-        exposure = _exposure(node)
-        parts["P_exp"] = (
-            round(factor * exposure / total_exposure, 6)
-            if exposure is not None and total_exposure
-            else None
+        score, parts = _score(
+            node, parent_n, len(candidates), total_exposure, prior, factor
         )
         scored.append(
             {

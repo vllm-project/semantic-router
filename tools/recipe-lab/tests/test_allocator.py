@@ -188,13 +188,13 @@ class DeliveryEvidenceTest(unittest.TestCase):
             ],
             ranked,
         )
-        # An actual measured time advantage outranks the entire tie.
+        # Prefix savings are diagnostic and cannot buy a higher PUCT score.
         broad["delivery"]["prefix_prior"].update(
             paired_deliveries=9, net_prefix_seconds=1
         )
         self.assertEqual(
             allocator.select(view, state(), mode("EXPLORE"))["selected"]["class_id"],
-            "long",
+            "short",
         )
 
     def test_cost_tie_uses_common_units_only_and_reports_fallback(self):
@@ -255,8 +255,10 @@ class DeliveryEvidenceTest(unittest.TestCase):
         losses = [event("a"), event("b")]
         revised = [event(str(i), status="revise", score=0) for i in range(3)]
         confirmed = [*losses, event("b", "MEASURE")]
+        assert decide(revised)["mode"] == "EXPLORE"
+        assert not decide(revised)["overrides"]
+        assert decide(confirmed)["untried_coverage"]["class_id"] == "fresh"
         for history in (revised, confirmed):
-            assert decide(history)["untried_coverage"]["class_id"] == "fresh"
             assert decide(history, F7=1)["mode"] == "STOP"
             assert decide(history, F4=1)["mode"] == "MEASURE"
         recovered = decide([*confirmed, event("c", status="advance", score=0)])
@@ -272,9 +274,17 @@ class DeliveryEvidenceTest(unittest.TestCase):
             == "suffix"
         )
         losses = [
-            {"study": str(i), "mode": "EXPLORE", "decision": "revise", "reward": 0}
-            for i in range(3)
+            {
+                "study": str(i),
+                "mode": "EXPLORE",
+                "decision": "drop",
+                "reward": -1,
+                "candidate_sha256": str(i),
+                "cases": ["task"],
+            }
+            for i in range(2)
         ]
+        losses.append({**losses[-1], "study": "repeat", "mode": "MEASURE"})
         plan = mode_control.diagnose(state(), losses, tree=view, adaptive=True)
         assert plan["untried_coverage"]["class_id"] == "other"
         receipt = allocator.select(view, state(), plan)
@@ -360,10 +370,13 @@ class DeliveryEvidenceTest(unittest.TestCase):
         self.assertEqual(
             ranked[0]["exploration_tie"]["marginal_coverage"]["new_tasks"], 3
         )
-        # A real paired delta still beats any amount of unmeasured exposure.
+        # A measured prefix delta alone cannot boost the exposure prior.
         narrow["delivery"]["prefix_prior"].update(
             paired_deliveries=50, net_prefix_seconds=1
         )
+        result = allocator.select(source, state(), mode("EXPLORE"))
+        self.assertEqual(result["selected"]["class_id"], "failed-task")
+        narrow["exposure_seconds"] = 5
         result = allocator.select(source, state(), mode("EXPLORE"))
         self.assertEqual(result["selected"]["class_id"], "many-calls")
 
@@ -732,9 +745,9 @@ class AllocatorTest(unittest.TestCase):
             {"window:1:8", "window:1:12"},
         )
         candidate = receipt["candidates"][0]
-        self.assertAlmostEqual(candidate["P_evidence"], 0.2)
+        self.assertAlmostEqual(candidate["P_exp"], 0.2 * 0.1 / 0.35, places=6)
         self.assertAlmostEqual(
-            candidate["P_eff"], round(0.5 * candidate["P_evidence"] + 0.5, 6)
+            candidate["P_eff"], round(0.5 * 0.2 * 0.1 / 0.35 + 0.5, 6)
         )
 
     def test_a_proven_aggressive_class_lifts_the_pruning(self):

@@ -385,15 +385,16 @@ class SearchStateTest(unittest.TestCase):
             ],
         )
         self.assertEqual(stop_with_f7["mode"], "STOP")
-        three_losses = mode_control.diagnose(
-            state(F3={"mean_reward": 0.5, "studies_since_positive": 0}, F5=0.0),
-            previous=[
-                {"mode": "EXPLORE", "reward": 0},
-                {"mode": "EXPLORE", "reward": 0},
-                {"mode": "EXPLORE", "reward": 0},
-            ],
+        for decision in ("revise", "advance", None):
+            event = {"mode": "EXPLORE", "reward": 0, "decision": decision}
+            for adaptive in (False, True):
+                result = mode_control.diagnose(state(), [event] * 3, adaptive=adaptive)
+                self.assertEqual(result["mode"], "EXPLORE")
+        drops = [{"mode": "EXPLORE", "reward": -1, "decision": "drop"}] * 3
+        self.assertIn(
+            "three consecutive drops",
+            mode_control.diagnose(state(), drops)["overrides"],
         )
-        self.assertEqual(three_losses["mode"], "STOP")
 
     def test_state_cli_prints_features_and_mode(self):
         self.complete()

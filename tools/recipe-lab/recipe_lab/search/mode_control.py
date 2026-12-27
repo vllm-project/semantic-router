@@ -115,14 +115,14 @@ def _repeat(history, *, adaptive=False):
     for event in history:
         reward = event.get("reward")
         decision = event.get("decision")
-        valid = reward is not None and decision in ("advance", "drop")
-        if valid and (reward > 0 or (adaptive and decision == "advance")):
+        dropped = decision == "drop" and type(reward) in (int, float) and reward <= 0
+        if decision == "advance" and reward is not None:
             misses, pending = 0, None
             confirmed = False
             continue
         if pending is not None:
             if (
-                valid
+                dropped
                 and event["mode"] == "MEASURE"
                 and pending.get("candidate_sha256")
                 and event.get("candidate_sha256") == pending["candidate_sha256"]
@@ -132,7 +132,7 @@ def _repeat(history, *, adaptive=False):
                     return "STOP", pending
                 confirmed = True
             continue
-        if valid and event["mode"] in ("EXPLORE", "EXPLOIT", "SEARCH"):
+        if dropped and event["mode"] in ("EXPLORE", "EXPLOIT", "SEARCH"):
             misses += 1
             if misses == MISSES_BEFORE_REPEAT:
                 pending = _target(event)
@@ -268,17 +268,17 @@ def diagnose(state, previous=(), *, tree=None, adaptive=False, reversions=None):
         overrides.append("the requested repeat confirmed no gain on this parent")
         rules.append((brake, overrides[-1]))
     elif brake == "MEASURE":
-        overrides.append("two consecutive non-positive exploration/exploitation rounds")
+        overrides.append("two consecutive exploration/exploitation drops")
         rules.append((brake, overrides[-1]))
     streak = len(history) >= 3 and all(  # noqa: PLR2004
         event.get("mode") in ("EXPLORE", "EXPLOIT", "SEARCH")
-        and not (adaptive and event.get("decision") == "advance")
+        and event.get("decision") == "drop"
         and type(event.get("reward")) in (int, float)
         and event["reward"] <= 0
         for event in history[-3:]
     )
     if streak:
-        overrides.append("three consecutive non-positive rounds")
+        overrides.append("three consecutive drops")
         rules.append(("STOP", overrides[-1]))
     repair = False
     if f4 is not None and f4 > 0.3:  # noqa: PLR2004

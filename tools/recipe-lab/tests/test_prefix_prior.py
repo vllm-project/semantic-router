@@ -216,7 +216,7 @@ def test_partial_pairs_require_matching_parent_child_model_and_lane():
         )
 
 
-def test_uncertain_risk_and_measured_prefix_savings_affect_prior_only():
+def test_fixed_exposure_prior_is_independent_of_prefix_risk_and_savings():
     def candidate(key, count, exceeds, delta, duration):
         node = cls("condition", key, "present", ordered=False, exposure=duration)
         node["delivery"] = {
@@ -240,22 +240,16 @@ def test_uncertain_risk_and_measured_prefix_savings_affect_prior_only():
 
     first = rank()
     assert [node["class_id"] for node in first] == [
-        "c-small",
-        "b-broad",
         "a-over-budget",
+        "b-broad",
+        "c-small",
     ]
-    assert all(node["Q"] == 0 and node["P_eff"] > 0 for node in first)
-    nodes[1]["delivery"]["prefix_prior"]["net_prefix_seconds"] = 1
-    assert rank()[0]["class_id"] == "b-broad"
-    nodes[1]["partial"] = True
-    assert rank()[0]["class_id"] == "c-small"
-    nodes[1]["partial"] = False
-    nodes[1]["delivery"]["prefix_prior"]["net_prefix_seconds"] = -1
-    assert rank()[-1]["class_id"] == "b-broad"
-    nodes.append(candidate("0-decision-rename", 0, 0, None, 0))
-    last = rank()[-1]
-    assert last["class_id"] == "0-decision-rename"
-    assert last["P_evidence"] == 0 and last["P_eff"] > 0
-    nodes[-1]["partial"] = True
-    incomplete = next(node for node in rank() if node["class_id"] == last["class_id"])
-    assert incomplete["P_evidence"] > 0
+    for candidate, seconds in zip(first, (5000, 1000, 5), strict=True):
+        assert candidate["P_exp"] == round(seconds / 6005, 6)
+        assert candidate["P_eff"] == round(0.5 * seconds / 6005 + 0.5 / 3, 6)
+    for delta in (1, -1):
+        nodes[1]["delivery"]["prefix_prior"]["net_prefix_seconds"] = delta
+        nodes[0]["delivery"]["prefix_prior"]["target_budget"]["exceeds"] = 99
+        assert [(r["class_id"], r["score"]) for r in rank()] == [
+            (r["class_id"], r["score"]) for r in first
+        ]

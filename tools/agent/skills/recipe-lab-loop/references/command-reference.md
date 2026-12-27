@@ -463,8 +463,8 @@ file to `record --config` and `plan-space --config`.
   rule-based mode diagnosis (`STOP` > `MEASURE` > `EXPLORE` > `EXPLOIT`).
   Missing evidence is reported as `null` with a reason; F1 only uses an
   activity-start headroom report whose `mde.independent_tasks` is at least 8,
-  and the conservative brake turns consecutive non-positive
-  exploration/exploitation rounds into `MEASURE`. The command does not
+  and only consecutive scored `drop` decisions count toward the
+  conservative repeat and stop rules. The command does not
   allocate a candidate or dispatch work.
 - `recipe-lab loop plan-space --config C --public-model M --strong S
   --fast F [--anchor A] [--reference R] [--edit-space FILE]
@@ -557,9 +557,9 @@ file to `record --config` and `plan-space --config`.
   With `--signal-evidence`, the command exits with `signal evidence is
   insufficient: ...` unless the parent contributes request scope, the packet
   covers at least 80% of both the parent and the combined scope, the recorded
-  routing agrees with the parent and at least 20 requests survive. When every
-  parent case passes and no counted study regresses a guard, strong-lane edits
-  remain eligible with a reduced exploration prior. They can shorten a tool loop.
+  routing agrees with the parent and at least 20 requests survive. The fixed
+  exposure prior is independent of parent success rates and measured prefix
+  savings.
 
 ### PR14: multi-family search protocol (v2), card v3 and the casebook
 

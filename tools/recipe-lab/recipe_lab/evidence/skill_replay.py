@@ -93,7 +93,7 @@ def read_point(ledger, card_path, count):
         prefix["launches"] = {
             k: v for k, v in state["launches"].items() if k in visible
         }
-    past = replay_attempts(ledger, card, report, parent, prefix)
+    past = replay_attempts(ledger, card, report, parent, prefix, historical_prefix=True)
     check(
         decision(card, report, past)["status"] == "run",
         "checkpoint already has a terminal decision",

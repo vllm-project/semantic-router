@@ -51,7 +51,7 @@ aliases. Replay-based equivalence requires complete matching destinations.
 Each observed class reports `delivery.model_changes`, `same_model_policy_changes`
 and `decision_only`. `delivery.exposure_seconds` is the historical duration of
 the changed deliveries. A long request can take just as long on its new route.
-The allocator uses the fraction of changed deliveries whose recorded demand
+The report counts changed deliveries whose recorded demand
 exceeds the destination's declared context or output limit. The router's
 provider-bound token estimate and the model card must describe the deployment
 being studied. Missing limits or demand leave the corresponding check unknown.
@@ -91,8 +91,8 @@ new outputs, cache reuse, actual bills or the cost of later agent steps.
 
 Treat counts as lower bounds when `partial` is true. `exposure_seconds`
 sums recorded request durations and is null when timing is missing. It
-cannot predict time saved, later agent behavior or final grades. This
-diagnostic uses existing replays and does not change candidate scores.
+contributes to the fixed exposure prior. It cannot predict time saved,
+later agent behavior or final grades.
 
 To include measured single-call timings, pass `--paired-timings FILE` to
 `signal-evidence`. A `recipe-lab-paired-prefix-timings-v1` file declares
@@ -106,9 +106,9 @@ source policy hash, include the corresponding `parent_snapshot` or
 [test_prefix_prior.py](tests/test_prefix_prior.py). The normalized packet
 omits request bodies.
 `delivery.prefix_prior` reports budget counts and the number of paired
-deliveries. A timing prior requires measurements for every changed delivery
-and complete replay coverage. During exploration, tied unpaired candidates
-use new task and first-intervention coverage, then comparable cost and risk
+deliveries. Prefix timings are diagnostic and do not change the PUCT prior.
+During exploration, tied unpaired candidates use new task and first-intervention
+coverage, then comparable cost and risk
 indicators. Unmeasured candidates remain eligible. Extra tool
 rounds, task outcomes and end-to-end savings require whole-task measurements.
 

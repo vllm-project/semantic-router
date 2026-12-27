@@ -927,7 +927,9 @@ def historical_episodes(ledger):
     return sorted(seen)
 
 
-def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
+def replay_attempts(
+    ledger, card, report, parent, state, attempt_file=None, *, historical_prefix=False
+):
     """Recheck a snapshot and optional new observation without writing state."""
     policy = card.get("_recovery")
     if policy:
@@ -954,11 +956,12 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
         )
         seen = state["historical_episodes"]
     replay = _replay(ledger, card, report, parent, state, seen, attempt_file)
-    # A direct submission has no claim. Include it in the conflict check
-    # before publishing anything, even when recovery is disabled.
-    recovery.verify_grades(
-        ledger, report["candidate_sha256"], dict(state, attempts=replay)
-    )
+    # A direct submission has no claim. Include it before publishing anything.
+    # A historical checkpoint must never open later assignments' binding files.
+    if not historical_prefix:
+        recovery.verify_grades(
+            ledger, report["candidate_sha256"], dict(state, attempts=replay)
+        )
     return replay
 
 

@@ -706,16 +706,15 @@ python recipe_lab/loop.py --workspace "$WORK" decide \
 `state` and `decide` return the same diagnosis, including its parent, ordered
 round history, matched rules and final reason. An invalid-attempt ratio above
 0.2 stops dispatch. On the current parent, two consecutive scored search
-rounds without a gain normally request confirmation of the second candidate
+rounds ending in `drop` normally request confirmation of the second candidate
 on the same cases. After two different candidates fail the declared objectives
 on the full cohort, the allocator can first try an eligible edit reaching
 a new first intervention with previously untouched deliveries. Without
 verified order it requires a new task or a completely disjoint set of deliveries. Inspect
 `mode.untried_coverage` for the reason. This exception cannot override a
 missing-evidence request, a stop rule or a confirmed repeat. It uses the
-same slots and episode budget. A completed repeat with no gain stops that
-stage. A positive result
-clears the pending repeat. A deferred or inconclusive repeat leaves it pending.
+same slots and episode budget. A confirmed `drop` stops that stage.
+An `advance` clears the pending repeat. A deferred or inconclusive repeat leaves it pending.
 `MEASURE` supplies `receipt.measurement.target` or identifies the missing
 evidence. A repeat requires a completed trial with the same measured parent,
 edit, candidate digest and task set. A missing target cannot be scheduled.
@@ -746,8 +745,10 @@ prior parts and score, plus `excluded` reasons, `pruning` and `cap`.
 When the parent measurement's cases all pass and no counted study lost a strict
 pass, the tree records `evidence.correctness_headroom.no_correctness_headroom`.
 This field and the replayed delivery direction are diagnostic. The
-`puct-fixed-prior-v1` allocator uses the same prior for the same tree
-regardless of whether the parent solved all tasks. The receipt identifies
+`puct-exposure-v1` allocator uses the original exposure share across the tree,
+mixed equally with a uniform prior over eligible edits. Missing exposure falls
+back to a uniform prior. Prefix savings, budget estimates and parent success
+rates do not change that prior. The receipt identifies
 the allocator version. An executed edit below the timing MDE receives no
 reward or scored visit and cannot be selected again as a fresh edit.
 
@@ -1673,7 +1674,7 @@ Optional settings inside `stability` include
   task's result has flipped. The default is zero. Confirmations use existing
   slots and episode budgets, leaving at least one exploration slot. A
   requested confirmation takes priority over a local repeat triggered only
-  by two non-positive rounds with complete evidence. The receipt records
+  by two consecutive drops with complete evidence. The receipt records
   the original trial in `measurement.confirmation_of` and the displaced
   trial in `measurement.deferred_repeat`. Stops and evidence repairs still
   take precedence on that branch. Inspect `blocked_confirmation` and
