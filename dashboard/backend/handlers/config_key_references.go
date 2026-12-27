@@ -134,8 +134,14 @@ func (c *keyReferenceCheck) walkMapping(saved, stored *yaml.Node, chain []keyRef
 // value the Router sends on.
 func (c *keyReferenceCheck) walkField(key string, value, previous *yaml.Node, chain []keyReferencePair, field string) bool {
 	switch {
+	case value.Value == "" && (key == "api_key_file" || routerconfig.IsSecretEnvReferenceField(key)):
+		return true
+	case key == "key_env" || key == "previous_key_env" || key == "hmac_key_env":
+		// The Router seals or signs with these keys and sends them nowhere, so
+		// the settings beside them, such as a store's lifetime, stay editable.
+		return previous != nil && previous.Value == value.Value && c.blockKept(chain)
 	case key == "api_key_file" || routerconfig.IsSecretEnvReferenceField(key):
-		return value.Value == "" || (previous != nil && previous.Value == value.Value && c.kept(chain))
+		return previous != nil && previous.Value == value.Value && c.kept(chain)
 	case field == ".listeners.api_keys" || field == ".listeners.api_key_files":
 		return true
 	}

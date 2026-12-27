@@ -157,7 +157,7 @@ func TestAWriterEditsAKeyedModelButNotWhereItSends(t *testing.T) {
 		"the model's API format": keyed(func(model, _ map[string]interface{}) { model["api_format"] = "messages" }),
 		"the model's catalog card": keyed(func(model, _ map[string]interface{}) {
 			delete(model, "reasoning")
-			model["catalog"] = "vllm-sr/mom-v1-lite"
+			model["catalog"] = "vllm-sr/private-assistant"
 		}),
 	}
 	for name := range refused {
@@ -229,6 +229,10 @@ func TestAWriterKeepsEditingTheShippedConfigWithReferencedProviderKeys(t *testin
 	edits["a store's settings beside its backend"] = func(document map[string]interface{}) {
 		global(document, "services")["response_api"].(map[string]interface{})["ttl_seconds"] = 7
 		global(document, "stores")["vector_store"].(map[string]interface{})["ingestion_workers"] = 7
+	}
+	// Its hmac_key_env signs inside the Router and is sent nowhere.
+	edits["a setting beside a signing key"] = func(document map[string]interface{}) {
+		global(document, "stores")["guard_verdicts"].(map[string]interface{})["timeout_ms"] = 70
 	}
 	stored := marshalYAML(t, base())
 	for name, edit := range edits {

@@ -252,6 +252,9 @@ each reference only where all of these hold:
   `deployment`, `api_format`, `schema`, `catalog` and `provider_profile`. A
   model's limits, pricing, description, reasoning settings and
   `provider_model_id` stay editable beside a key in its backend.
+  The Router only seals or signs with a `key_env`, `previous_key_env` or
+  `hmac_key_env` and sends it nowhere, so beside one only the destination
+  fields are kept.
 - **Same models reached.** A value that rides on the requests the Router
   sends to models reaches no backend it did not reach. That is any value in a
   model outside its backends, in a recipe, in `global.plugins` or in
