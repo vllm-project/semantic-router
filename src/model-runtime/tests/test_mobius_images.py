@@ -17,7 +17,7 @@ import torch
 from PIL import Image
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.errors import PackageError
-from vllm_srun.families.mobius import family
+from vllm_srun.families.mobius import family, images
 from vllm_srun.families.mobius.images import lanczos_available
 from vllm_srun.families.mobius.prompt import BOS, IMAGE, IMAGE_END, IMAGE_START
 from vllm_srun.plugins.base import SurfaceRequest
@@ -276,7 +276,7 @@ def test_without_lanczos_the_model_loads_its_text_and_still_counts_its_weights(
             verify(*args, **kwargs), loaded_parameters=pinned
         ),
     )
-    monkeypatch.setattr(family, "lanczos_available", lambda: False)
+    monkeypatch.setattr(images, "lanczos_available", lambda: False)
     text = Runtime(ServeConfig(models=(ModelConfig(model=package, device="cpu"),)))
     if missing:
         with pytest.raises(PackageError, match="without its vision tower"):

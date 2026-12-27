@@ -1080,7 +1080,20 @@ keys in place, where a variable-length kernel needs a copy of them in front of
 every block's own. Requests of up to 128 questions list them in front of the
 state, as the model was trained to read them; longer ones don't, which
 answers better than a list that long
-([record](records/rocm-mobius-1-many-questions.md)).
+([record](records/rocm-mobius-1-many-questions.md)). Packages on Qwen3.5 were
+trained with the list in every request, one question or many, so there a
+longer request is read in groups of 128, each with its list and its own read
+of the state. A package may say either for itself, and where the limit is:
+`"question_list": {"most": 4, "beyond": "none"}` in `decision_config.json`
+lists up to four questions and none of more.
+
+On a Qwen3.5 backbone a kept state also holds what its Gated DeltaNet layers
+left: each convolution's last inputs and each layer's final recurrent state
+(`models/segments.py`). Later rows run behind it as segments, which round
+otherwise than the state's own forward does, so there a state is kept for its
+own request only, asking twice gives the same bits, and it is dropped once the
+request's last question ran. A state that fits a forward with all its
+questions is never split.
 
 **Prompt layout and temperature per request.** Two optional
 `decision_config.json` fields, both covered by the identity, change how a
@@ -1280,6 +1293,87 @@ wordings at `relation_threshold`, other questions at `span.threshold`. A Set
 question applies its own threshold, else 0.5 (the package always uses 0.5).
 A question the package would fail with an exception fails alone here, and a
 blank text state is refused, as on the other Vela families.
+
+### 8.10 MOBIUS (`mobius`)
+
+A mobius package is a decision core with an FP32 readout over 255 answer
+codes. Extension packages (`extensions/<name>/`) and a vision pack
+(`vision/`) may stand beside it. `decision_config.json`'s `base_family` names
+the model the core sits on (`families/mobius/bases.py`); the request spec,
+the state-once forward, the readout, the answers and the extension types are
+the same on each.
+
+| | `muse_glimmer` (MOBIUS-1) | `qwen3_5` |
+| --- | --- | --- |
+| Backbone | Muse Glimmer 1.5, attention in every layer | Qwen3.5, three Gated DeltaNet layers to each full-attention layer |
+| Prompt | The package's chat template | Layout `mobius-qwen/1` (`qwen_layout.py`): the same text and question list in Qwen's chat template with thinking off |
+| Recurrent depth | No | `recurrence`, below |
+| Extension packages | `d4-ext/1` | `d4-ext/2`, below |
+| Images | The pack's tower and the release's processor | The base's own tower and image processing |
+
+The `qwen3_5` layout tokenizes the state once for all of a request's questions
+and turns only the template's own markers into control tokens, so a request
+may hold any text, `<|im_end|>` included.
+
+**Recurrent depth.** A package may run blocks of layers more than once, with
+no new weights:
+
+```json
+"recurrence": {"blocks": [[8, 12]], "steps": [0.5, 0.5], "scope": "all"}
+```
+
+Each block, a half-open range of layers, runs once per step, and each pass
+moves the hidden states by its step from the pass's input towards its output,
+in FP32 and rounded once (`vllm_srun/recurrence.py`). With `scope` `all`
+states and questions make every pass, and in pass k a question reads what its
+state left in pass k. With `questions` a state passes each block once, and
+only the questions' rows run again, against what the state left in every
+layer. Both keep the state apart from the questions, so a request's state is
+still encoded once. A block of four layers run twice costs a 32-layer model
+four more layers, and a loop over the questions alone costs less where the
+state is long. The bucketed layouts, their graphs and the fused
+gated-delta layers run every pass.
+
+**Where an extension's rows stand.** A `d4-ext/2` package says in its
+`design` what its rows continue from (`families/mobius/extension_layout.py`):
+
+| Field | Meaning |
+| --- | --- |
+| `fork` 0 | The core's own read of the state, its question list included; the adapter runs on the package's own rows only |
+| `fork` = the layer count | A read of the state for this package, the adapter on it too; packages with the same adapter and design share one |
+| `header` | Whether a read of its own lists its branch questions (`branches`) or nothing (`none`) |
+| `pre` | A preamble once a request, in front of every branch: `types`, a relation's types, so a pair is its two names; `target`, the part a `verify` question judges, once more |
+| `unit_read` | The token a pointer reads for each word: `last` (with a letter or digit), `first`, or `edge`, which also reads the marks a word ends in on their own |
+
+Such a request is a tree of segments: the state, a preamble behind it, the
+branches behind that. `EngineModel.segments` runs it level by level, every
+segment behind its ancestors' keys, values, convolution inputs and recurrent
+states, in each pass of a loop. The core questions run first, in the forward
+they would have alone, and name their state (`BranchBatch.keys`); the
+extensions' rows then stand behind it without reading it again. So a request's
+core answers are the same bits with and without extension questions. Box
+questions continue from the core's read of the image in the same way; the
+text types never read an image, and in a request with one they continue from a
+read of the state's text.
+
+**Images on Qwen3.5.** The vision pack holds the base's tower
+(`vision/model.safetensors`, `model.visual.*`) and `processor_config.json` its
+image processing. A package without the pack loads no tower: it is a text
+model, in size and in speed. A small object in a small image is one 32-pixel
+token or two, so a `box` package may ask for enlarged images
+(`design.min_pixels`, at most 2.5 times a side) and then reads the image
+itself. Where `decision_config.json` sets `image_min_pixels` to the same
+number (and `image_max_zoom`), the core reads every image that way and one
+read serves both. The enlargement is the processor's own resize with a higher
+least size; a video's frames keep theirs.
+
+A `track` package reads a video as the base writes one, in windows of 32
+frames: each pair of frames is one moment, `<1.2 seconds>` and its
+`<|video_pad|>` tokens, in front of what the state says beside the video. One
+block a target then reads every moment of the window, five readouts each:
+whether the target is visible, over two codes, and its four edges, over 128.
+Targets of one video at one rate share its windows. A `box` question `at` a
+time of a video reads its nearest moment through the same package.
 
 ## 9. Scheduler and planner
 

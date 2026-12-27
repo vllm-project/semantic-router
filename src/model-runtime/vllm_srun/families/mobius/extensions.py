@@ -21,10 +21,16 @@ do:
   scores every state-text token against it, and the release's functions
   decode spans and values from those scores.
 
+A package of format ``d4-ext/2``, on a base that runs segments, says itself
+where its rows stand (``extension_layout.py``); its heads, questions, decoding
+and answers are the same.
+
 Box and track packages (``mobius_ext_boxes``) read images instead: their
 branches read a state of their own, the request's image or a window of a
 video's frames, and a box branch reads its four edges, each over the first
-128 codes of the package's readout (``family._box_plan``).
+128 codes of the package's readout (``family._box_plan``). A ``d4-ext/2`` box
+continues from the core's own read of the image, and a ``d4-ext/2`` track
+reads every moment of a window in one block (``family._video_reads``).
 """
 
 from __future__ import annotations
@@ -34,10 +40,10 @@ import json
 import math
 import struct
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -46,7 +52,12 @@ from . import mobius_box_release as BX
 from . import mobius_boxes as boxes
 from . import mobius_ext_release as R
 from . import mobius_values
-from .prompt import PromptEncoder, describe, options
+from .extension_layout import FORMAT as SEGMENTED_FORMAT
+from .extension_layout import POINTING, Design, Units, place
+from .prompt import describe, options
+
+if TYPE_CHECKING:
+    from .bases import Encoder
 
 FORMAT = "d4-ext/1"
 # The types this runtime answers through a package; a package of another type is left unloaded.
@@ -83,15 +94,28 @@ class Package:
     kind: str
     root: Path
     spec: dict[str, Any]
+    design: Design | None = None
 
     @property
     def adapter(self) -> str | None:
+        """The adapter's name in the engine. Packages of ``d4-ext/2`` that hold one adapter hold one digest of it."""
         name = self.spec.get("adapter")
-        return None if name is None else str(name)
+        if name is None:
+            return None
+        if self.design is None:
+            return str(name)
+        return f"{name}-{str(self.spec.get('adapter_sha256'))[:16]}"
 
     @property
     def fork(self) -> int:
         return int(self.spec.get("fork_k") or 0)
+
+    @property
+    def read_key(self) -> Hashable:
+        """What two packages must agree on to share a read of their own; a package without one shares no header."""
+        if self.design is None or not self.design.fork:
+            return self.kind
+        return (self.adapter, self.design)
 
     def files(self) -> list[str]:
         """The package's files, relative to the model package."""
@@ -122,10 +146,18 @@ def tensors_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def read(root: Path, layers: int) -> dict[str, Package]:
+def read(
+    root: Path,
+    layers: int,
+    core: str | None = CORE_FINGERPRINT,
+    segmented: bool = False,
+) -> dict[str, Package]:
     """The packages under ``root/extensions`` whose type this runtime serves, checked as
-    ``mobius_ext_package.load`` checks them, and their tensors against ``extension.json``'s digests.
+    ``mobius_ext_package.load`` checks them, and their tensors against ``extension.json``'s digests. ``core`` is
+    the fingerprint of the core they must have been trained on; ``segmented`` says whether they are ``d4-ext/2``
+    packages.
     """
+    wanted = SEGMENTED_FORMAT if segmented else FORMAT
     base = root / "extensions"
     if not base.is_dir():
         return {}
@@ -137,24 +169,29 @@ def read(root: Path, layers: int) -> dict[str, Package]:
             spec = json.loads((folder / "extension.json").read_text())
         except (OSError, ValueError) as exc:
             raise PackageError(f"extensions/{name}/extension.json is not JSON") from exc
-        if not isinstance(spec, dict) or spec.get("format") != FORMAT:
-            raise PackageError(f"extensions/{name} is not a {FORMAT} package")
+        if not isinstance(spec, dict) or spec.get("format") != wanted:
+            raise PackageError(f"extensions/{name} is not a {wanted} package")
         kind = spec.get("type")
         if kind not in SERVED:
             continue
-        if spec.get("core_fingerprint") != CORE_FINGERPRINT:
+        if core is None or spec.get("core_fingerprint") != core:
             raise PackageError(f"extensions/{name} was trained on another core")
-        package = Package(name, str(kind), folder, spec)
+        design = Design.of(name, spec, layers) if segmented else None
+        package = Package(name, str(kind), folder, spec, design)
         if not 0 <= package.fork <= layers:
             raise PackageError(
                 f"extensions/{name}: fork_k {package.fork} is not 0 to {layers}"
             )
-        if package.fork and kind not in ("span", "extract"):
+        if design is None and package.fork and kind not in ("span", "extract"):
             raise PackageError(
                 f"extensions/{name}: only span and extract packages fork"
             )
         options = spec.get("adapter_spec")
-        if isinstance(options, dict) and int(options.get("fork") or 0) != package.fork:
+        if (
+            design is None
+            and isinstance(options, dict)
+            and int(options.get("fork") or 0) != package.fork
+        ):
             raise PackageError(
                 f"extensions/{name}: fork_k {package.fork} is not its adapter's fork"
             )
@@ -198,7 +235,7 @@ def read(root: Path, layers: int) -> dict[str, Package]:
 def _check_boxes(name: str, spec: Mapping[str, Any]) -> None:
     """A box or track package's layout is the one this runtime reads, and its calibration knots are pairs."""
     layout = spec.get("layout")
-    if layout is not None and layout != LAYOUT:
+    if spec.get("format") == FORMAT and layout is not None and layout != LAYOUT:
         raise PackageError(
             f"extensions/{name}: its layout is not the release's ({LAYOUT})"
         )
@@ -383,6 +420,10 @@ class Encoded:
     state_ids: tuple[int, ...]
     text: StateText
     state: Any = None
+    # How the pointer's probabilities, one per word unit, reach the text's tokens; None: it reads every token.
+    units: Units | None = None
+    # What stands between the state and the branches, once for all of them (``extension_layout.py``).
+    preamble: tuple[int, ...] = ()
 
 
 def plan_of(
@@ -408,7 +449,7 @@ def plan_of(
 
 
 def encode(
-    encoder: PromptEncoder,
+    encoder: Encoder,
     state: Any,
     items: Sequence[dict[str, Any]],
     word_targets: bool = False,
@@ -422,7 +463,6 @@ def encode(
         raise ValueError("a request needs at least one question")
     rows = encoder.rows(body, [asked for *_, asked in planned], [])
     head = rows.state
-    first_text = encoder.text(body, planned[0][3], [])
     branches: list[Branch] = []
     for (index, kind, label, asked), block in zip(planned, rows.blocks, strict=True):
         qtype = items[index]["type"]
@@ -434,20 +474,54 @@ def encode(
         )
     text = StateText(body)
     if any(b.pointer for b in branches):
-        end = (
-            first_text.find("State:\n" + body + "\n\nQuestion:\n")
-            + len("State:\n")
-            + len(body)
-        )
-        start = end - len(body)
-        offsets = encoder.tokenizer.encode(first_text, add_special_tokens=False).offsets
-        for i, (a, b) in enumerate(offsets[: len(head)]):
-            if a >= start and b <= end and b > a:
+        for i, a, b in encoder.state_spans(body, branches[0].question):
+            if i < len(head):
                 text.span_pos.append(i)
-                text.span_chars.append((a - start, b - start))
+                text.span_chars.append((a, b))
         if word_targets:
             text.unit_of, text.unit_first = R.word_units(text.body, text.span_chars)
     return Encoded(branches, head, text, state)
+
+
+def segments(
+    encoder: Any,
+    package: Package,
+    state: Any,
+    items: Sequence[dict[str, Any]],
+    core: Sequence[dict[str, Any]],
+    listed: Sequence[dict[str, Any]],
+) -> Encoded:
+    """``encode`` for a package that says where its rows stand (``extension_layout.place``); ``encoder`` is the
+    layout's, ``core`` the core questions of the state it continues from and ``listed`` its own read's header.
+    """
+    design = package.design
+    assert design is not None
+    plan = plan_of(state, items)
+    placed = place(
+        encoder,
+        state,
+        [asked for *_, asked in plan],
+        design,
+        core=core,
+        listed=listed,
+        target=items[0].get("target"),
+        points=package.kind in POINTING,
+    )
+    branches = [
+        Branch(
+            index,
+            kind,
+            label,
+            asked,
+            list(block),
+            len(option_keys(asked)),
+            kind in ("found", "label", "unsupported"),
+        )
+        for (index, kind, label, asked), block in zip(plan, placed.blocks, strict=True)
+    ]
+    units = placed.units
+    text = StateText(units.body, units.rows, units.chars)
+    return Encoded(branches, placed.state, text, state, units, placed.preamble)
 
 
 def option_keys(question: Mapping[str, Any]) -> list[str]:
@@ -471,7 +545,9 @@ def predictions(
     preds: dict[int, dict[str, Any]] = defaultdict(dict)
     for branch, (p, tokens) in zip(encoded.branches, reads, strict=True):
         tok_p = tokens
-        if tok_p is not None and text.unit_first:
+        if tok_p is not None and encoded.units is not None:
+            tok_p = encoded.units.spread(tok_p)
+        elif tok_p is not None and text.unit_first:
             tok_p = [
                 tok_p[text.unit_first[u]] if u >= 0 else tok_p[j]
                 for j, u in enumerate(text.unit_of)
