@@ -561,3 +561,32 @@ def test_the_approximate_slot_stays_reference_without_its_consent(monkeypatch):
     assert kernels.select("rms_norm_weighted").source == "torch-npu-fused"
     assert kernels.select("add_rms_norm").source == "torch-npu-fused"
     assert kernels.select("swiglu").source == "torch-npu-fused"
+
+
+def test_exact_registration_keeps_every_approximate_slot_on_the_reference(monkeypatch):
+    """On the 950DT the expanded approximate slots never register exact, even opted in."""
+    monkeypatch.setitem(
+        sys.modules,
+        "torch_npu",
+        SimpleNamespace(
+            npu_rotary_mul=fake_rotary_mul,
+            npu_rms_norm=fake_rms_norm,
+            npu_add_rms_norm_cast=fake_add_rms_norm_cast,
+            npu_swiglu=fake_swiglu,
+            __version__="2.10.0.test",
+        ),
+    )
+    monkeypatch.setenv("NPU_FUSED_APPROXIMATE", "1")
+    kernels = NPUAccelerator().kernels(
+        SimpleNamespace(label="npu:0", name="Ascend950DT_9572")
+    )
+    rotary = kernels.select("rotary_half")
+    assert rotary.source == "torch-npu-fused"
+    assert rotary.exact is True
+    assert [kernel.source for kernel in kernels.available["rms_norm"]] == [
+        "torch-reference"
+    ]
+    assert kernels.select("rms_norm").source == "torch-reference"
+    assert kernels.has("rms_norm_weighted") is False
+    assert kernels.has("add_rms_norm") is False
+    assert kernels.has("swiglu") is False
