@@ -2,13 +2,65 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import Generic, Protocol, TypeVar
 
 from .base import ItemT, ResultT
 
 T = TypeVar("T")
+
+
+class BatchPolicy(Protocol[ItemT]):
+    """Live planning decisions borrowed from the family.
+
+    Existing loaded models implement this view directly. A planner can read
+    budgets again on each turn without needing execution or device access.
+    """
+
+    @property
+    def device_thread(self) -> bool: ...
+
+    @property
+    def batch_invariant(self) -> bool: ...
+
+    @property
+    def shared_context_default(self) -> bool: ...
+
+    @property
+    def packs_rows(self) -> bool: ...
+
+    @property
+    def packs_merged_rows(self) -> bool: ...
+
+    @property
+    def merges_shared_batches(self) -> bool: ...
+
+    @property
+    def splits_forwards(self) -> bool: ...
+
+    @property
+    def length_cut_tokens(self) -> int | None: ...
+
+    def forward_token_budget(self) -> int | None: ...
+
+    def lane(self, item: ItemT) -> str: ...
+
+    def coalesced_token_budget(self, lane: str = "text") -> int | None: ...
+
+    def calibration_items(self, rows: int, row_tokens: int) -> list[ItemT] | None: ...
+
+    def shared_context(
+        self, items: list[ItemT], token_budget: int | None
+    ) -> int | None: ...
+
+    def context_split(
+        self, items: list[ItemT], token_budget: int
+    ) -> list[tuple[list[int], int]] | None: ...
+
+    def packing_key(self, item: ItemT) -> Hashable | None: ...
+
+    def exact_batches(self, items: list[ItemT]) -> list[list[int]] | None: ...
 
 
 @dataclass(slots=True)

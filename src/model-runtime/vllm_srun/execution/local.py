@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
-from typing import Generic, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar
 
 from ..plugins.base import ItemT, LoadedModel, ResultT
+from ..plugins.binding import ExecutionReport
 from ..plugins.execution import BatchInput, RunControl
+
+if TYPE_CHECKING:
+    import torch
 
 
 T = TypeVar("T")
@@ -43,3 +47,87 @@ class LocalExecutor(Generic[ItemT, ResultT]):
         watched = control.wrap(work)
         # A nested batch is already inside the paused forward's device callback.
         return watched() if control.nested else self.execute(watched)
+
+
+def _inline(work: Callable[[], T]) -> T:
+    return work()
+
+
+class ManagedLocalExecutor(LocalExecutor[ItemT, ResultT]):
+    """Own one local model. Startup work always uses the full device callback."""
+
+    def __init__(
+        self,
+        model: LoadedModel[ItemT, ResultT],
+        *,
+        dispatch: _DeviceExecute,
+        batch_dispatch: _DeviceExecute | None,
+        compare: Callable[
+            [
+                list[ItemT],
+                Callable[[list[ItemT]], list[ResultT]],
+                Callable[[list[ItemT]], list[ResultT]],
+            ],
+            bool,
+        ],
+    ):
+        super().__init__(model, batch_dispatch or _inline)
+        self._dispatch = dispatch
+        self._compare = compare
+        self._closed = False
+
+    def start(
+        self,
+        *,
+        engine: str,
+        accelerator: str,
+        device_label: str,
+        accelerator_validated: bool,
+        precision: str,
+    ) -> ExecutionReport:
+        return ExecutionReport(
+            engine=engine,
+            accelerator=accelerator,
+            device_label=device_label,
+            accelerator_validated=accelerator_validated,
+            precision=precision,
+            supports_shared_context=self.model.engine_model.supports_shared_context,
+        )
+
+    def probe_invariance(self, items: list[ItemT]) -> bool:
+        model = self.model
+        model.batch_invariant = bool(items) and bool(
+            self._dispatch(
+                partial(self._compare, items, model.run, model.run_approximate)
+            )
+        )
+        return model.batch_invariant
+
+    def invariant_gaps(self) -> tuple[str, ...]:
+        return self.model.engine_model.invariant_gaps
+
+    def shared_context_inputs(self) -> tuple[dict[str, Any], bool]:
+        engine = self.model.engine_model
+        spec = engine.spec
+        return (spec.backbone.config if spec is not None else {}), engine.replays_graphs
+
+    def approximate_kernels(self) -> bool:
+        return self.model.engine_model.approximate_kernels
+
+    def stop_points(self) -> Sequence[torch.nn.Module]:
+        return self.model.engine_model.stop_points()
+
+    def run_calibration(self, items: list[ItemT]) -> None:
+        self._dispatch(partial(self.model.run_approximate, items))
+
+    def begin_traffic(self) -> None:
+        self.model.engine_model.begin_traffic()
+
+    def memory_bytes(self) -> int:
+        return self.model.engine_model.memory_bytes()
+
+    def close(self, deadline: float) -> None:
+        """Shutdown is serialized. The plugin's synchronous close has no timeout."""
+        if not self._closed:
+            self._closed = True
+            self.model.close()

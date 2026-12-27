@@ -61,12 +61,12 @@ from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from ..errors import RuntimeServiceError
-from ..execution.local import LocalExecutor
+from ..execution.local import LocalExecutor, ManagedLocalExecutor
 from ..plugins.base import DEADLINE, Batch, Job, LoadedModel, Results
-from ..plugins.execution import BatchExecutor, BatchInput
+from ..plugins.execution import BatchExecutor, BatchInput, BatchPolicy
 from ..timing import RunTiming
 from . import yielding
 from .batching import Batcher, _turn, reference
@@ -179,7 +179,7 @@ class _Planned:
 class Scheduler:
     def __init__(
         self,
-        model: LoadedModel[Any, Any],
+        model: BatchPolicy[Any],
         batcher: Batcher,
         limits: SchedulerLimits | None = None,
         observe: Callable[[str, dict[str, Any]], None] | None = None,
@@ -191,7 +191,8 @@ class Scheduler:
         executor: BatchExecutor[Any, Any] | None = None,
     ):
         """``execute`` runs each batch where the device wants its work (the CPU's one thread).
-        An explicit ``executor`` handles its own device dispatch instead.
+        With an explicit ``executor``, ``model`` need only supply the batch policy.
+        Direct callers omitting it still supply a loaded model.
 
         ``device_fault`` tells an error that left the device unusable, which is
         recorded as the scheduler's ``failure``, from any other error in a
@@ -212,7 +213,9 @@ class Scheduler:
         self.limits = limits or SchedulerLimits()
         self.observe = observe or (lambda event, values: None)
         if executor is None:
-            executor = LocalExecutor(model, execute or (lambda work: work()))
+            executor = LocalExecutor(
+                cast(LoadedModel[Any, Any], model), execute or (lambda work: work())
+            )
         self._executor = executor
         self.device_fault = device_fault or (lambda error: False)
         self.planning = planning or (lambda opened: False)
@@ -238,13 +241,17 @@ class Scheduler:
         self._thread = threading.Thread(
             target=self._loop, name="vllm-srun-worker", daemon=True
         )
-        engine_model = getattr(model, "engine_model", None)
-        for layer in engine_model.stop_points() if engine_model is not None else ():
+        if isinstance(executor, ManagedLocalExecutor):
+            points = executor.stop_points()
+        else:
+            engine = getattr(model, "engine_model", None)
+            points = engine.stop_points() if engine is not None else ()
+        for layer in points:
             layer.register_forward_pre_hook(_stop_unwanted)
 
     @property
-    def model(self) -> LoadedModel[Any, Any]:
-        """The model used for batching, stop hooks and execution for this scheduler."""
+    def model(self) -> BatchPolicy[Any]:
+        """The policy used for planning. For local models this is the model itself."""
         return self._model
 
     @property
