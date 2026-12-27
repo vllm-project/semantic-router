@@ -221,7 +221,7 @@ export function useRunsData({
     stale: clientMode ? false : listRead.stale && list !== null,
     error: clientMode ? windowRead.error : listRead.error,
     unavailable: clientMode ? windowRead.unavailable : listRead.unavailable,
-    refreshedAt: clientMode ? undefined : list?.refreshed_at,
+    refreshedAt: clientMode ? windowRead.refreshedAt : list?.refreshed_at,
     refresh,
   }
 }

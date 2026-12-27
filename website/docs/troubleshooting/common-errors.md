@@ -1,5 +1,6 @@
 ---
 title: Common Errors
+description: Find the first failing component, then fix the common errors in installation, configuration, routing and model backends.
 sidebar_label: Common Errors
 ---
 

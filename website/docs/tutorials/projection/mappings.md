@@ -1,4 +1,6 @@
 ---
+title: Mappings
+description: recipes[].projections.mappings turns a projection score into named routing bands that decisions can consume.
 sidebar_position: 4
 ---
 

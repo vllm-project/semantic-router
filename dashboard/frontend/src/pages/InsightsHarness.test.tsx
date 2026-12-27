@@ -34,6 +34,7 @@ describe('harness logos', () => {
       ['openclaw', 'OpenClaw'],
       ['antigravity', 'Antigravity'],
       ['pi', 'Pi'],
+      ['copilot_cli', 'Copilot CLI'],
     ]) {
       const html = render(<HarnessLogo harness={harness} />)
       expect(html).toContain(`aria-label="${label}"`)

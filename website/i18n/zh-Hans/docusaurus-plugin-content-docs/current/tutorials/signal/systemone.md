@@ -1,4 +1,6 @@
 ---
+title: System One 信号
+description: systemone 向决策模型提出一个你编写的类型化问题，再把答案变成一个路由事实。
 is_mtpe: false
 translation:
   source_commit: "588a18598de17d0ae446c10c65bc5ba283cf10ec"

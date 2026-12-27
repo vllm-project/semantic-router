@@ -799,6 +799,75 @@ class TestCLITargetRouting:
             expected_image["pullPolicy"] = profile_policy
         assert image_values == expected_image
 
+    @pytest.mark.parametrize(
+        ("extra_args", "profile", "expected"),
+        [
+            ([], "prod", (False, True, True)),
+            (["--minimal"], "prod", (False, False, False)),
+            (["--no-minimal"], "prod", (True, True, True)),
+            ([], None, (True, True, True)),
+            (["--minimal"], None, (False, False, False)),
+        ],
+    )
+    def test_serve_kubernetes_profile_observability(
+        self, monkeypatch, tmp_path, extra_args, profile, expected
+    ):
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(
+            "version: v0.5\nlisteners:\n  - name: http\n    address: 0.0.0.0\n    port: 8899\n",
+            encoding="utf-8",
+        )
+        args = [
+            "serve",
+            "--target",
+            "kubernetes",
+            "--platform",
+            "cpu",
+            "--config",
+            str(config_path),
+            "--chart-dir",
+            str(tmp_path),
+            *extra_args,
+        ]
+        if profile is not None:
+            (tmp_path / f"values-{profile}.yaml").write_text(
+                yaml.safe_dump(
+                    {
+                        "dependencies": {
+                            "observability": {
+                                "jaeger": {"enabled": False},
+                                "prometheus": {"enabled": True},
+                                "grafana": {"enabled": True},
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            args.extend(["--profile", profile])
+
+        captured = {}
+
+        def capture_helm_values(_backend, values_path, **_kwargs):
+            values = yaml.safe_load(Path(values_path).read_text(encoding="utf-8"))
+            captured.update(values["dependencies"]["observability"])
+
+        monkeypatch.setattr(K8sBackend, "_require_tool", lambda *_args: None)
+        monkeypatch.setattr(K8sBackend, "_deploy_helm_values", capture_helm_values)
+        monkeypatch.setattr(
+            K8sBackend,
+            "_validate_preserved_config_credentials",
+            lambda *_args, **_kwargs: None,
+        )
+        result = CliRunner().invoke(main, args)
+
+        assert result.exit_code == 0, result.output
+        assert (
+            captured["jaeger"]["enabled"],
+            captured["prometheus"]["enabled"],
+            captured["grafana"]["enabled"],
+        ) == expected
+
     def test_serve_rejects_explicit_docker_pull_policy_for_kubernetes(self):
         result = CliRunner().invoke(
             main, ["serve", "--target", "kubernetes", "--image-pull-policy", "always"]
