@@ -43,11 +43,15 @@ def select_cpus(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--cores", required=True, type=int, help="physical core count")
-    parser.add_argument("--node", type=int, help="NUMA node ID (default: first that fits)")
+    parser.add_argument(
+        "--node", type=int, help="NUMA node ID (default: first that fits)"
+    )
     parser.add_argument(
         "--dry-run", action="store_true", help="print the CPU selection and exit"
     )
-    parser.add_argument("command", nargs=argparse.REMAINDER, help="-- PROGRAM [ARGS...]")
+    parser.add_argument(
+        "command", nargs=argparse.REMAINDER, help="-- PROGRAM [ARGS...]"
+    )
     args = parser.parse_args(argv)
     command = args.command
     if command and command[0] == "--":

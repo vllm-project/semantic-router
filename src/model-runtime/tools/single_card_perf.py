@@ -33,7 +33,9 @@ def check(left: Any, right: Any, atol: float) -> None:
     require(not delta["changes"] and not delta["threshold_flips"], "responses changed")
 
 
-async def exercise(runtime: Any, device: Any, args: argparse.Namespace) -> dict[str, Any]:
+async def exercise(
+    runtime: Any, device: Any, args: argparse.Namespace
+) -> dict[str, Any]:
     from vllm_srun.timing import ServerTiming
 
     card = runtime.lookup(None).card([])
@@ -63,29 +65,47 @@ async def exercise(runtime: Any, device: Any, args: argparse.Namespace) -> dict[
         for j, (status, response) in enumerate(responses):
             require(status == 200, f"request {j} failed with {status}")
             validate_answers(response["answers"], bodies[j]["questions"], "online", j)
-            require(list(response["answers"]) == list(bodies[j]["questions"]), "order changed")
-            values.append({
-                k: v for k, v in response.items() if k not in ("meta", "model")
-            })
+            require(
+                list(response["answers"]) == list(bodies[j]["questions"]),
+                "order changed",
+            )
+            values.append(
+                {k: v for k, v in response.items() if k not in ("meta", "model")}
+            )
         if first is None:
             first = values
         check(first, values, args.atol)
         if i >= args.warmup:
             times.append(elapsed)
-            timings.append([
-                {k: 1000 * getattr(m, k) for k in ("tokenize", "queue", "forward", "post")}
-                for m in marks
-            ])
+            timings.append(
+                [
+                    {
+                        k: 1000 * getattr(m, k)
+                        for k in ("tokenize", "queue", "forward", "post")
+                    }
+                    for m in marks
+                ]
+            )
     identity = {k: card[k] for k in IDENTITY}
     identity.update(
         requests_sha256=hashlib.sha256(encoded(bodies)).hexdigest(),
         width=len(bodies),
         warmup=args.warmup,
         samples=args.samples,
-        affinity=sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
-        env={k: os.getenv(k) for k in (
-            "PYTHONHASHSEED", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"
-        )},
+        affinity=(
+            sorted(os.sched_getaffinity(0))
+            if hasattr(os, "sched_getaffinity")
+            else None
+        ),
+        env={
+            k: os.getenv(k)
+            for k in (
+                "PYTHONHASHSEED",
+                "OMP_NUM_THREADS",
+                "MKL_NUM_THREADS",
+                "OPENBLAS_NUM_THREADS",
+            )
+        },
     )
     return {
         "identity": identity,
@@ -100,7 +120,9 @@ def record(args: argparse.Namespace) -> None:
     from vllm_srun.config import ModelConfig, ServeConfig
     from vllm_srun.runtime import Runtime
 
-    require(args.samples >= 20 and args.warmup >= 1, "need warmup and at least 20 groups")
+    require(
+        args.samples >= 20 and args.warmup >= 1, "need warmup and at least 20 groups"
+    )
     require(args.model.is_dir() and not args.output.exists(), "check local paths")
     device = None
     if args.device == "npu:0":
@@ -111,13 +133,20 @@ def record(args: argparse.Namespace) -> None:
         require(device.device_count() == 1, "reserve one NPU")
         device.set_device(0)
     model = ModelConfig(
-        model=str(args.model.resolve()), device=args.device, engine="native",
+        model=str(args.model.resolve()),
+        device=args.device,
+        engine="native",
         max_num_batched_tokens=args.max_num_batched_tokens,
     )
-    runtime = Runtime(ServeConfig(
-        models=(model,), offline=True, media_workers=0, result_cache_entries=0,
-        exit_on_device_error=False,
-    ))
+    runtime = Runtime(
+        ServeConfig(
+            models=(model,),
+            offline=True,
+            media_workers=0,
+            result_cache_entries=0,
+            exit_on_device_error=False,
+        )
+    )
     try:
         start = time.monotonic()
         runtime.start(background=False)
@@ -167,23 +196,28 @@ def compare(runs: list[dict[str, Any]], args: argparse.Namespace) -> dict[str, A
     for name, bound in (("p50_ms", args.p50_limit), ("p95_ms", args.p95_limit)):
         delta = 100 * (pooled[1][name] / pooled[0][name] - 1)
         spread = 100 * abs(per_run[a[1]][name] / per_run[a[0]][name] - 1)
-        pairs = [100 * (per_run[j][name] / per_run[i][name] - 1) for i, j in zip(a, b)]
-        stats[name] = dict(delta_pct=delta, aa_pct=spread, paired_pct=pairs)
+        pairs = [
+            100 * (per_run[j][name] / per_run[i][name] - 1)
+            for i, j in zip(a, b, strict=True)
+        ]
+        stats[name] = {"delta_pct": delta, "aa_pct": spread, "paired_pct": pairs}
         if max(delta, spread, min(pairs)) > bound:
             review.append(name)
-    if spec["device"] == "npu:0":
-        if max(runs[i]["peak_bytes"] for i in b) > max(runs[i]["peak_bytes"] for i in a):
-            review.append("peak_bytes")
-    return dict(
-        order=args.order,
-        per_run=per_run,
-        A=pooled[0],
-        B=pooled[1],
-        changes=stats,
-        peak_bytes=[run["peak_bytes"] for run in runs],
-        startup_s=[run["startup_s"] for run in runs],
-        review=review,
-    )
+    peaks = [run["peak_bytes"] for run in runs]
+    if spec["device"] == "npu:0" and max(peaks[i] for i in b) > max(
+        peaks[i] for i in a
+    ):
+        review.append("peak_bytes")
+    return {
+        "order": args.order,
+        "per_run": per_run,
+        "A": pooled[0],
+        "B": pooled[1],
+        "changes": stats,
+        "peak_bytes": peaks,
+        "startup_s": [run["startup_s"] for run in runs],
+        "review": review,
+    }
 
 
 def main() -> None:

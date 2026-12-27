@@ -20,10 +20,13 @@ def runs(times):
     return [
         {
             "identity": {"device": "npu:0", "samples": 20, "width": 1},
-            "answers": [{"answers": {"q": {"noul": 0.4999999}}, "usage": {"input_tokens": 4}}],
+            "answers": [
+                {"answers": {"q": {"noul": 0.4999999}}, "usage": {"input_tokens": 4}}
+            ],
             "startup_s": 1,
             "request_phases_ms": [
-                [{"tokenize": 2, "queue": 1, "forward": 90, "post": 1}] for _ in range(20)
+                [{"tokenize": 2, "queue": 1, "forward": 90, "post": 1}]
+                for _ in range(20)
             ],
             "group_ms": [value] * 20,
             "peak_bytes": 128,
@@ -60,7 +63,10 @@ def test_rejects_different_inputs_partial_runs_and_threshold_changes():
         ("identity", {"width": 2}),
         ("group_ms", [1] * 19),
         ("group_ms", [float("nan")] * 20),
-        ("answers", [{"answers": {"q": {"noul": 0.5000001}}, "usage": {"input_tokens": 4}}]),
+        (
+            "answers",
+            [{"answers": {"q": {"noul": 0.5000001}}, "usage": {"input_tokens": 4}}],
+        ),
         ("request_phases_ms", [[]] * 20),
         ("peak_bytes", 0),
     ]:
@@ -73,13 +79,24 @@ def test_rejects_different_inputs_partial_runs_and_threshold_changes():
 def test_records_a_real_group(qwen3_package, tmp_path):
     requests = tmp_path / "input.json"
     questions = {"u": {"type": "noul", "instructions": "Is it urgent?"}}
-    requests.write_text(json.dumps([
-        {"state": "Please help", "questions": questions},
-        {"state": "Coffee tomorrow?", "questions": questions},
-    ]), encoding="utf-8")
+    requests.write_text(
+        json.dumps(
+            [
+                {"state": "Please help", "questions": questions},
+                {"state": "Coffee tomorrow?", "questions": questions},
+            ]
+        ),
+        encoding="utf-8",
+    )
     args = argparse.Namespace(
-        requests=requests, samples=20, warmup=1, atol=1e-6, model=qwen3_package,
-        max_num_batched_tokens=None, device="cpu", output=tmp_path / "timing.json",
+        requests=requests,
+        samples=20,
+        warmup=1,
+        atol=1e-6,
+        model=qwen3_package,
+        max_num_batched_tokens=None,
+        device="cpu",
+        output=tmp_path / "timing.json",
     )
     perf.record(args)
     run = json.loads(args.output.read_bytes())

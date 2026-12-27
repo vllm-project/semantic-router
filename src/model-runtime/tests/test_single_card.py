@@ -70,7 +70,7 @@ def snapshot():
         },
     }
     return {
-        "identity": {k: "fixture" for k in tool.IDENTITY},
+        "identity": dict.fromkeys(tool.IDENTITY, "fixture"),
         "readiness": {"status": "matched", "reference": "npu"},
         "tolerance": 0.02,
         "cases": [case],

@@ -187,7 +187,7 @@ def difference(
         elif isinstance(a, list):
             if len(a) != len(b):
                 changes.append(f"{path} length")
-            for i, (x, y) in enumerate(zip(a, b)):
+            for i, (x, y) in enumerate(zip(a, b, strict=False)):
                 visit(x, y, f"{path}[{i}]")
         elif isinstance(a, float):
             delta = abs(a - b)

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -55,7 +55,9 @@ def test_unknown_topology_fails_closed(topology):
 def test_dry_run_does_not_apply_or_exec(topology, monkeypatch, capsys):
     monkeypatch.setattr(npu_numa, "CPU_ROOT", topology)
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {5, 8}, raising=False)
-    monkeypatch.setattr(os, "sched_setaffinity", lambda *_: pytest.fail(), raising=False)
+    monkeypatch.setattr(
+        os, "sched_setaffinity", lambda *_: pytest.fail(), raising=False
+    )
     monkeypatch.setattr(os, "execvp", lambda *_: pytest.fail())
     npu_numa.main(["--cores", "2", "--dry-run", "--", "worker"])
     assert json.loads(capsys.readouterr().out) == {"node": 3, "cpus": [5, 8]}
@@ -91,8 +93,18 @@ def test_exec_preserves_arguments_and_only_binds_the_worker(tmp_path):
     )
     result = subprocess.run(
         [
-            sys.executable, "-c", launcher, str(tmp_path), "--cores", "1", "--",
-            sys.executable, "-c", worker, "--node", "two words",
+            sys.executable,
+            "-c",
+            launcher,
+            str(tmp_path),
+            "--cores",
+            "1",
+            "--",
+            sys.executable,
+            "-c",
+            worker,
+            "--node",
+            "two words",
         ],
         cwd=Path(npu_numa.__file__).parent,
         text=True,
