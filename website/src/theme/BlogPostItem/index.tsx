@@ -42,6 +42,13 @@ type LaunchFrontMatter = {
   launch_actions?: LaunchAction[]
 }
 
+/* A name with a hyphen, such as MOBIUS-1, stays in one piece in a title: on a phone it would break there. */
+function whole(title: string): React.ReactNode {
+  return title.split(/(\S*-\S*)/).map((part, index) => (
+    index % 2 ? <span className="launch-nowrap" key={`${index}-${part}`}>{part}</span> : part
+  ))
+}
+
 /* The launch layout, for model-release posts (front matter `layout: launch`, with `hide_table_of_contents`): one
  * centred composition, the actions under the title, and the byline as a quiet line at the end. */
 function LaunchPost({ children, className }: Props): React.ReactNode {
@@ -62,9 +69,9 @@ function LaunchPost({ children, className }: Props): React.ReactNode {
           {colon > 0
             ? (
                 <>
-                  <span className="site-launch__title-line">{title.slice(0, colon + 1)}</span>
+                  <span className="site-launch__title-line">{whole(title.slice(0, colon + 1))}</span>
                   {' '}
-                  <span className="site-launch__title-line">{title.slice(colon + 2)}</span>
+                  <span className="site-launch__title-line">{whole(title.slice(colon + 2))}</span>
                 </>
               )
             : title}
