@@ -417,6 +417,23 @@ class ImproverEvalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "holdout controls"):
             read()
 
+    def test_frozen_priority_aliases_keep_hashes_but_do_not_diverge(self):
+        frozen = self.cli(*self.args)
+        study = fixtures.get(Path(frozen["freeze"]))
+        methods = study["methods"]
+        first, other = (methods[m]["policy_sha256"] for m in ("guided", "random"))
+        self.assertNotEqual(first, other)
+        study["priority_aliases"] = {other: first}
+        methods["random"]["tried"] = [other]
+        report = improver_eval.score(
+            self.trial.ledger, study, frozen["freeze_sha256"], self.matrix(frozen)
+        )
+        self.assertEqual(report["conclusion"], "INCONCLUSIVE")
+        self.assertEqual(report["unique_final_candidates"], 1)
+        self.assertTrue(report["guided_versus_other_methods"]["random"]["same_policy"])
+        self.assertTrue(all(row["same_sequence"] for row in report["arm_divergence"]))
+        self.assertEqual(report["methods"]["random"]["policy_sha256"], other)
+
     def test_seal_then_grade_and_replay_once(self):
         freeze = self.cli(*self.args)
         self.assertEqual(freeze, self.cli(*self.args))

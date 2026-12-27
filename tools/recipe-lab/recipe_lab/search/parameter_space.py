@@ -54,6 +54,19 @@ def window_class(target, lower, upper, sites):
     return f"{prefix}:{'open' if upper is None else upper}"
 
 
+def priority_order(node, ranks):
+    """A single rank edit preserves every rule and delivery setting."""
+    if node.get("family") != "priority" or not ranks or len(ranks) < 2:  # noqa: PLR2004
+        return None
+    decision, _, value = node["class_id"].removeprefix("priority:").rpartition(":")
+    if decision not in ranks or not value.isdigit():
+        return None
+    changed = {**ranks, decision: int(value)}
+    if len(set(changed.values())) != len(changed):
+        return None
+    return tuple(sorted(changed, key=changed.get, reverse=True))
+
+
 def edit_class(family, edit, boundaries=(), windows=()):
     if family in maintained.ACTIONS:
         return ":".join(

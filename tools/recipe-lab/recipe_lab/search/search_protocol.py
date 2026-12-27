@@ -19,6 +19,7 @@ from recipe_lab.core.loop_evidence import (
     require_isolated,
     sha,
 )
+from recipe_lab.core.routing_semantics import strategy
 from recipe_lab.evidence import recovery
 from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
@@ -31,7 +32,7 @@ from recipe_lab.search import (
     ranking,
     stability,
 )
-from recipe_lab.search.parameter_space import ACTION_FAMILY
+from recipe_lab.search.parameter_space import ACTION_FAMILY, priority_order
 from recipe_lab.search.parameter_space import edit_class as _class_id
 
 METHODS = ["existing_skill", "random", "guided"]
@@ -303,7 +304,31 @@ def action_space_classes(doc, base, entries, folder):
     }
 
 
-def class_report(reports, actions, seed):
+def priority_aliases(doc, base, actions):
+    """Pin rank-only aliases to one audited configuration for this parent."""
+    if not any(a["family"] == "priority" for a in actions):
+        return {}
+    recipe = require_isolated(doc, base["public_model"])
+    if strategy(recipe, doc) != "priority":
+        return {}
+    ranks = {lane["name"]: lane.get("priority", 0) for lane in recipe["decisions"]}
+    if len(set(ranks.values())) != len(recipe["decisions"]):
+        return {}
+    representatives = {
+        tuple(sorted(ranks, key=ranks.get, reverse=True)): base["config_sha256"]
+    }
+    aliases = {}
+    for action in sorted(actions, key=lambda a: a["class_id"]):
+        order = priority_order(action, ranks)
+        if order:
+            key = action["config_sha256"]
+            representative = representatives.setdefault(order, key)
+            if representative != key:
+                aliases[key] = representative
+    return aliases
+
+
+def class_report(reports, actions, seed, aliases=None):
     """Use one observed non-parent representative per window site and behavior."""
     coverage = reports[0] if reports else empty_report()
     redundant = {
@@ -312,6 +337,7 @@ def class_report(reports, actions, seed):
         for row in report["actions"]
         if row["upper"] not in report["shared_class_representatives"]
     }
+    redundant.update(aliases or {})
     representatives = sorted(
         action["class_id"]
         for action in actions
@@ -319,6 +345,7 @@ def class_report(reports, actions, seed):
     )
     return {
         "actions": actions,
+        **({"priority_aliases": aliases} if aliases else {}),
         "observed_equivalence_classes": {
             (key if len(reports) == 1 else f"{index}:{key}"): bounds
             for index, report in enumerate(reports)
@@ -625,6 +652,7 @@ def preflight(ledger, args, *, exploration=None):
             doc, base, protocol["action_spaces"], args.protocol.parent
         )
         class_actions = declared["actions"]
+        aliases = priority_aliases(doc, base, class_actions)
         windows = declared["windows"]
         allowed_upper = None
         space_sha256 = declared["space_sha256"]
@@ -640,7 +668,7 @@ def preflight(ledger, args, *, exploration=None):
     def observed_classes(traces):
         reports = [action_report(base, doc, site, traces, seed) for site in windows]
         return (
-            class_report(reports, class_actions, seed)
+            class_report(reports, class_actions, seed, aliases)
             if class_actions is not None
             else reports[0]
         )

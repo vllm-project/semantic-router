@@ -153,6 +153,9 @@ def enroll(ledger, args):
         ],
         "random_candidates": [configs[u] for u in meta["random_class_order"]],
     }
+    aliases = report["target_development"].get("priority_aliases")
+    if aliases and not report.get("stage_transitions"):
+        identity["priority_aliases"] = aliases
     if "baselines" in report or "tree_guided" in methods:
         identity["development_controls"] = {
             ref["task"]: digest(
@@ -511,6 +514,8 @@ def before_trial(
         )
         remaining = enrollment["budget"]["episodes"] - stages.prefix_cost(events)
         reserve = enrollment.get("recovery", {}).get("extra_episodes", 0)
+        aliases = enrollment.get("priority_aliases", {})
+        behavior = aliases.get(candidate_hash, candidate_hash)
         for earlier in slots[:position]:
             closed = folder / (earlier + ".closed.json")
             check(
@@ -519,7 +524,8 @@ def before_trial(
             )
             past = parse(closed.read_bytes())
             check(
-                past["candidate_sha256"] != candidate_hash
+                aliases.get(past["candidate_sha256"], past["candidate_sha256"])
+                != behavior
                 or (
                     not adaptive
                     and method == "tree_guided"
@@ -576,7 +582,7 @@ def before_trial(
                 "card must dispatch the active stage allocator receipt",
             )
         check(
-            adaptive or candidate_hash in enrollment["eligible_candidates"],
+            adaptive or behavior in enrollment["eligible_candidates"],
             "candidate outside enrolled search space",
         )
         if method == "random":

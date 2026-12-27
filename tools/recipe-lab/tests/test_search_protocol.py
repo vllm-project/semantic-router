@@ -106,7 +106,7 @@ class SearchProtocolTest(unittest.TestCase):
         split="dev",
         repo=None,
         template_sha=None,
-        template_file="prompt-template.txt"
+        template_file="prompt-template.txt",
     ):
         run = self.run_fixture
         src = run.root / ("prefix-" + identity[0] + str(len(counts)) + split)
@@ -194,6 +194,40 @@ class SearchProtocolTest(unittest.TestCase):
             report = search_protocol.class_report([coverage], actions, 1)
             self.assertEqual(report["distinct_new_classes"], len(expected))
             self.assertEqual(sorted(report["random_class_order"]), expected)
+
+    def test_priority_order_counts_once_and_ignores_parent_aliases(self):
+        doc = fixtures.get(self.run_fixture.root / "draft/config.yaml")
+        recipe = doc["recipes"][1]
+        recipe["decisions"] = [
+            {"name": key, "priority": rank}
+            for key, rank in (
+                ("strong", 30),
+                ("fast", 20),
+                ("other", 10),
+                ("default", 1),
+            )
+        ]
+        base = {"config_sha256": "f" * 64, "public_model": "public"}
+        actions = [
+            {
+                "class_id": f"priority:{edit}",
+                "config_sha256": digest(edit.encode()),
+                "family": "priority",
+            }
+            for edit in ("strong:19", "fast:31", "strong:29", "other:21")
+        ]
+        for count, expected in ((2, 1), (3, 1), (4, 2)):
+            edits = actions[:count]
+            aliases = search_protocol.priority_aliases(doc, base, edits)
+            report = search_protocol.class_report([], edits, 1, aliases)
+            self.assertEqual(report["distinct_new_classes"], expected)
+            self.assertEqual(len(report["random_class_order"]), expected)
+            self.assertEqual(report["actions"], edits)
+            self.assertEqual(
+                aliases[actions[0]["config_sha256"]], actions[1]["config_sha256"]
+            )
+        recipe["strategy"] = "confidence"
+        self.assertFalse(search_protocol.priority_aliases(doc, base, actions))
 
     def test_single_action_blocks_comparison_even_with_seed_and_budget(self):
         r = self.result()

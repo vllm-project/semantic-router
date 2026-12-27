@@ -313,19 +313,6 @@ def _representative_key(node):
     return (1, 0.0, node["class_id"])
 
 
-def _priority_order(node, ranks):
-    """A single rank edit preserves every rule and delivery setting."""
-    if node["family"] != "priority" or not ranks or len(ranks) < 2:  # noqa: PLR2004
-        return None
-    decision, _, value = node["class_id"].removeprefix("priority:").rpartition(":")
-    if decision not in ranks or not value.isdigit():
-        return None
-    changed = {**ranks, decision: int(value)}
-    if len(set(changed.values())) != len(changed):
-        return None
-    return tuple(sorted(changed, key=changed.get, reverse=True))
-
-
 def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
     """Merge identical priority orders even with partial or absent replay.
 
@@ -336,7 +323,7 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
     for node in list(classes):
         for study in node.get("trials") or []:
             study.setdefault("class_id", node["class_id"])
-        order = _priority_order(node, ranks)
+        order = parameter_space.priority_order(node, ranks)
         if order:
             if order == tuple(sorted(ranks, key=ranks.get, reverse=True)):
                 node["parent"] = True
@@ -407,7 +394,9 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
             node["class_id"] for node in nodes if node is not canonical
         )
         canonical["equivalence"] = (
-            "priority_order" if _priority_order(canonical, ranks) else "replayed_routes"
+            "priority_order"
+            if parameter_space.priority_order(canonical, ranks)
+            else "replayed_routes"
         )
         canonical["editable"] = any(node["editable"] for node in nodes)
         canonical["trials"] = sorted(

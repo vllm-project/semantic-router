@@ -70,6 +70,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
     eligible = {
         a.get("class_id", a.get("upper")): a["config_sha256"] for a in target["actions"]
     }
+    aliases = target.get("priority_aliases", {})
     common = meta["shared_class_representatives"]
     configs = {eligible[u] for u in common}
     allocation = {
@@ -200,12 +201,13 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 and card["based_on"] == preflight["based_on"],
                 "enrolled tree or parent changed",
             )
+        behavior = aliases.get(candidate, candidate)
         check(
             adaptive
             or (
-                candidate in configs
+                behavior in configs
                 and (
-                    candidate not in trials
+                    all(aliases.get(t, t) != behavior for t in trials)
                     or (method == "tree_guided" and card.get("mode") == "MEASURE")
                 )
             ),
@@ -429,6 +431,12 @@ def freeze(ledger, args):
     check(not blockers, "incomplete split allocations")
     parent = ledger.measure(report["based_on"])
     enrollment = search_accounting.load_enrollment(ledger, report)
+    if "stage_transitions" not in enrollment:
+        check(
+            enrollment.get("priority_aliases", {})
+            == report["target_development"].get("priority_aliases", {}),
+            "enrolled priority order equivalence changed",
+        )
     if configured:
         check(
             report["baselines"] == enrollment.get("baselines"),
@@ -496,6 +504,11 @@ def freeze(ledger, args):
         "preflight_sha256": enrollment["preflight_sha256"],
         "budget": report["comparison"]["shared_budget_per_method"],
         "methods": selected,
+        **(
+            {"priority_aliases": enrollment["priority_aliases"]}
+            if "priority_aliases" in enrollment
+            else {}
+        ),
         "controls": controls,
         **frozen_controls,
         **(
@@ -848,11 +861,14 @@ def _wiring_only(record):
     )
 
 
-def arm_divergence(methods):
+def arm_divergence(methods, aliases=None):
     """Pairwise evidence independent of the number of trials each arm spent."""
     result = []
     for left, right in combinations(methods, 2):
-        a, b = (methods[k]["tried"] for k in (left, right))
+        a, b = (
+            [aliases.get(t, t) if aliases else t for t in methods[k]["tried"]]
+            for k in (left, right)
+        )
         result.append(
             {
                 "methods": [left, right],
@@ -992,6 +1008,9 @@ def score(ledger, study, fingerprint, manifest_path):
         or _wiring_only(manifest)
         or any(a.get("wiring_only") for arm in usage.values() for a in arm)
     )
+    # Keep raw hashes for bindings and grades. Only proven aliases share a comparison.
+    aliases = study.get("priority_aliases", {})
+    behaviors = {arm: aliases.get(key, key) for arm, key in policies.items()}
     acceptance = {}
     for method in methods:
         comparisons = {}
@@ -1014,7 +1033,7 @@ def score(ledger, study, fingerprint, manifest_path):
                     usage[name],
                     usage[method],
                     strong,
-                    same_policy=policies[method] == ref["policy_sha256"],
+                    same_policy=behaviors[method] == behaviors[name],
                 )
         if comparisons:
             acceptance[method] = {
@@ -1040,7 +1059,7 @@ def score(ledger, study, fingerprint, manifest_path):
         }
         for task in tasks
     }
-    unique_candidates = len({study["methods"][m]["policy_sha256"] for m in methods})
+    unique_candidates = len({behaviors[m] for m in methods})
     conclusion = "comparison_available" if unique_candidates > 1 else "INCONCLUSIVE"
     conclusion_scope = {"conclusion_scope": "between_methods"} if acceptance else {}
     if len(methods) == 1 and acceptance:
@@ -1062,7 +1081,7 @@ def score(ledger, study, fingerprint, manifest_path):
             for arm, attempts in usage.items()
         },
         "versus_controls": {
-            m: {c: method_comparison(fixed, policies, c, m) for c in study["controls"]}
+            m: {c: method_comparison(fixed, behaviors, c, m) for c in study["controls"]}
             for m in methods
         },
         **(
@@ -1072,14 +1091,14 @@ def score(ledger, study, fingerprint, manifest_path):
         ),
         "guided_versus_other_methods": (
             {
-                m: method_comparison(fixed, policies, m, "guided")
+                m: method_comparison(fixed, behaviors, m, "guided")
                 for m in methods
                 if m != "guided"
             }
             if "guided" in methods
             else {}
         ),
-        "arm_divergence": arm_divergence(study["methods"]),
+        "arm_divergence": arm_divergence(study["methods"], aliases),
         "wiring_only": wiring,
         "allocator_version": study.get("allocator_version"),
         "pilot_episodes": study.get("pilot_episodes"),
