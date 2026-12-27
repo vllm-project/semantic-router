@@ -11,8 +11,6 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 CI = "./.github/workflows/ci.yml"
 SCHEDULED = "github.event_name == 'schedule'"
 NOT_SCHEDULED = "github.event_name != 'schedule'"
-# Events that start a run reaching ci.yml, as its callers declare them.
-EVENTS = ("schedule", "workflow_dispatch", "pull_request", "push", "merge_group")
 # The model cache of each Nightly job: workflow, job and cached directory.
 MODEL_CACHES = (
     ("test-platform.yml", "contracts", "models/"),
@@ -24,10 +22,32 @@ def load(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
-def triggers(workflow: dict) -> dict:
+def triggers(workflow: dict) -> set[str]:
     # PyYAML reads the bare key `on` as True.
     found = workflow.get("on", workflow.get(True))
-    return found if isinstance(found, dict) else {name: None for name in found}
+    return {found} if isinstance(found, str) else set(found)
+
+
+def ci_callers() -> dict[str, set[str]]:
+    """The triggers of every workflow whose jobs call ci.yml."""
+    callers = {}
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if any(job.get("uses") == CI for job in workflow["jobs"].values()):
+            callers[path.name] = triggers(workflow)
+    return callers
+
+
+def ci_events() -> set[str]:
+    """Every event that can start a run of ci.yml and so of these jobs.
+
+    github.event_name in a called workflow is the event of the run that
+    called it, so these are the values the cache conditions can see.
+    """
+    events = triggers(load("ci.yml")) - {"workflow_call"}
+    for caller in ci_callers().values():
+        events |= caller
+    return events
 
 
 def runs_on(condition: str | None, event: str) -> bool:
@@ -76,9 +96,11 @@ class NightlyModelCacheTests(unittest.TestCase):
     def test_exactly_one_cache_step_runs_and_only_a_scheduled_run_skips_the_save(
         self,
     ) -> None:
+        events = ci_events()
+        self.assertTrue({"schedule", "pull_request", "push"} <= events, events)
         for name, job, _ in MODEL_CACHES:
             steps = load(name)["jobs"][job]["steps"]
-            for event in EVENTS:
+            for event in sorted(events):
                 with self.subTest(workflow=name, event=event):
                     running = [
                         step
@@ -90,13 +112,7 @@ class NightlyModelCacheTests(unittest.TestCase):
                     self.assertEqual(saves, event != "schedule")
 
     def test_only_the_nightly_caller_of_ci_runs_on_a_schedule(self) -> None:
-        # github.event_name in a called workflow is the event of the run that
-        # called it, so `schedule` in these jobs means the scheduled Nightly run.
-        callers = {}
-        for path in sorted(WORKFLOWS.glob("*.yml")):
-            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-            if any(job.get("uses") == CI for job in workflow["jobs"].values()):
-                callers[path.name] = triggers(workflow)
+        callers = ci_callers()
         self.assertEqual(
             {name for name, on in callers.items() if "schedule" in on},
             {"nightly-build.yml"},
@@ -105,15 +121,18 @@ class NightlyModelCacheTests(unittest.TestCase):
         # A manual Nightly run keeps saving its caches.
         self.assertIn("workflow_dispatch", callers["nightly-build.yml"])
 
-        jobs = load("ci.yml")["jobs"]
+    def test_ci_is_the_only_caller_of_both_jobs(self) -> None:
         for name, _, _ in MODEL_CACHES:
             with self.subTest(workflow=name):
-                self.assertTrue(
-                    any(
-                        job.get("uses") == f"./.github/workflows/{name}"
-                        for job in jobs.values()
-                    )
-                )
+                callers = [
+                    path.name
+                    for path in sorted(WORKFLOWS.glob("*.yml"))
+                    for job in yaml.safe_load(path.read_text(encoding="utf-8"))[
+                        "jobs"
+                    ].values()
+                    if job.get("uses") == f"./.github/workflows/{name}"
+                ]
+                self.assertEqual(callers, ["ci.yml"])
 
 
 if __name__ == "__main__":
