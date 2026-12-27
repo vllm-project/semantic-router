@@ -56,3 +56,30 @@ func TestKeyedListenerListsSystemOneModels(t *testing.T) {
 		t.Fatalf("no key = %d", denied.Code)
 	}
 }
+
+// A trailing slash names the same model list, so the listing is not sent to
+// the listener's API gate as a path it does not serve.
+func TestModelsListingIgnoresATrailingSlash(t *testing.T) {
+	p := &fakeProcessor{}
+	u := &fakeUpstream{resp: okUpstream(`{"object":"list","data":[]}`, http.Header{"Content-Type": {"application/json"}})}
+	var gated []string
+	h, err := NewHandler(Options{Serving: Static(Serving{
+		Engine:   routing.NewEngine(p, routing.DefaultOptions),
+		Upstream: u,
+		Gate: func(path string) ([]string, string, bool) {
+			gated = append(gated, path)
+			return nil, `listener "http-8899" does not serve ` + path, false
+		},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	h.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/models/", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /v1/models/ status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if len(gated) != 0 {
+		t.Fatalf("the listing reached the API gate: %v", gated)
+	}
+}
