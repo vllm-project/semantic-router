@@ -11,7 +11,7 @@ from recipe_lab.core.loop_evidence import target as target_recipe
 from recipe_lab.eval import improver_eval
 from recipe_lab.eval.improver_eval import METHODS
 from recipe_lab.evidence.schedule import canonical, episode_ids
-from recipe_lab.search import search_protocol
+from recipe_lab.search import search_accounting, search_protocol
 from tests import test_loop as fixtures
 from tests import test_schedule as scheduling
 from tests import test_signature as prefixes
@@ -557,6 +557,25 @@ class ImproverEvalTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "tree_guided"):
             self.trial.poll()
+
+        # Same allocation names, different instructions: refuse before issuing a slot.
+        parent = self.trial.ledger.measure(self.trial.base)
+        controls = {
+            t: digest(canonical(row["controls"]).encode())
+            for t, row in parent["cases"].items()
+        }
+        controls["task"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "matching controls"):
+            search_accounting.before_trial(
+                self.trial.ledger,
+                slots["guided"][0],
+                "0" * 64,
+                "a" * 64,
+                stage={
+                    "parent_measurement": self.trial.base,
+                    "controls_sha256": controls,
+                },
+            )
 
     def test_v2_protocol_declares_tree_guided(self):
         common, protocol_path, protocol, methods = self.tree_protocol()

@@ -23,7 +23,7 @@ def prepare(pilot, mode, extra, width=1, **options):
         pilot,
         episodes=4,
         **({"max_concurrency": width} if width > 1 else {}),
-        recovery={"mode": mode, "extra_episodes": extra},
+        **({"recovery": {"mode": mode, "extra_episodes": extra}} if mode else {}),
         **options,
         parent_selection="portfolio",
         ranking={"priorities": ["resolved", "seconds"]},
@@ -312,12 +312,14 @@ def test_outage_never_clears_a_protected_loss(trial, failure_first):
 
 
 @pytest.mark.parametrize("late", [False, True])
-def test_conflicting_grades_block_direct_recovery_and_freeze(trial, late, capsys):
+@pytest.mark.parametrize("mode", [None, "resume"])
+def test_conflicting_grades_block_direct_recovery_and_freeze(trial, late, capsys, mode):
     import shutil
 
-    poll = prepare(trial, "resume", 0)
+    poll = prepare(trial, mode, 0)
     slot = poll()["next"]
-    claim(poll, slot)
+    if mode:
+        claim(poll, slot)
     good = trial.fresh_run(slot, strict=True, fresh_replay_ids=True)
     put(trial.attempt, good)
     if late:
@@ -341,7 +343,15 @@ def test_conflicting_grades_block_direct_recovery_and_freeze(trial, late, capsys
         )
         put(trial.attempt, {**good, "measurement": copied["record_id"]})
         assert step == poll("--attempt", trial.attempt)
-        assert submit(trial, poll, step["next"])["status"] == "advance"
+        if mode:
+            claim(poll, step["next"])
+        put(
+            trial.attempt,
+            trial.fresh_run(
+                step["next"], strict=True, seconds=8, fresh_replay_ids=True
+            ),
+        )
+        assert poll("--attempt", trial.attempt)["status"] == "advance"
     second = trial.root / "duplicate"
     shutil.copytree(trial.root / slot["assignment_id"], second)
     folder = second / "dsh/runs" / slot["task"] / "draft/main"
@@ -366,7 +376,10 @@ def test_conflicting_grades_block_direct_recovery_and_freeze(trial, late, capsys
         "--hypothesis",
         "other outcome",
     )
-    for command in (("--attempt", trial.attempt), ("--reconcile",)):
+    commands = [("--attempt", trial.attempt)]
+    if mode:
+        commands.append(("--reconcile",))
+    for command in commands:
         with pytest.raises(SystemExit):
             poll(*command)
         elapsed = trial.ledger.measure(good["measurement"])["cases"][slot["task"]][

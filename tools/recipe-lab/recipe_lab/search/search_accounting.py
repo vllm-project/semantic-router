@@ -137,18 +137,6 @@ def enroll(ledger, args):
                 "initial_parent_sha256": ledger.measure(report["based_on"])[
                     "config_sha256"
                 ],
-                "development_controls": {
-                    ref["task"]: digest(
-                        canonical(
-                            ledger.measure(ref["measurement"])["cases"][ref["task"]][
-                                "controls"
-                            ]
-                        ).encode()
-                    )
-                    for ref in report["target_development"][
-                        "tasks_by_instruction"
-                    ].values()
-                },
             }
             if "baselines" in report
             else {}
@@ -165,6 +153,15 @@ def enroll(ledger, args):
         ],
         "random_candidates": [configs[u] for u in meta["random_class_order"]],
     }
+    if "baselines" in report or "tree_guided" in methods:
+        identity["development_controls"] = {
+            ref["task"]: digest(
+                canonical(
+                    ledger.measure(ref["measurement"])["cases"][ref["task"]]["controls"]
+                ).encode()
+            )
+            for ref in report["target_development"]["tasks_by_instruction"].values()
+        }
     if report.get("stage_transitions"):
         identity["stage_transitions"] = stages.enrollment_fields(ledger, report)
     elif "tree_guided" in methods:
@@ -447,8 +444,8 @@ def before_trial(
                 check(
                     stage
                     and stage["parent_measurement"] == fixed["parent"]
-                    and sorted(stage["controls_sha256"]) == fixed["tasks"],
-                    "fixed-root trial must use the enrolled parent and full task allocation",
+                    and stage["controls_sha256"] == enrollment["development_controls"],
+                    "fixed-root trial must use the enrolled parent and full task allocation with matching controls",
                 )
             if method == "tree_guided":
                 from recipe_lab.search import fixed_root  # noqa: PLC0415
@@ -602,6 +599,15 @@ def before_trial(
         return receipt
 
 
+def protected_losses(enrollment, paired):
+    """A drained parallel window can have multiple losses and no full sample."""
+    return sorted(
+        task
+        for task in enrollment.get("protected_tasks", ())
+        if paired.get(task, {}).get("paired_regressions")
+    )
+
+
 def after_trial(
     ledger,
     study,
@@ -615,7 +621,7 @@ def after_trial(
     sample=None,
     promotion=None,
     recovery_cost=None,
-    regressed_task=None,
+    paired=None,
 ):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
@@ -649,8 +655,11 @@ def after_trial(
                     recovery_cost=recovery_cost,
                     recovery_episodes=recovery_cost["recovery_episodes"],
                 )
-            if regressed_task in enrollment.get("protected_tasks", ()):
-                receipt["protected_loss"] = regressed_task
+            losses = protected_losses(enrollment, paired or {})
+            if losses:
+                receipt["protected_loss"] = losses[0]
+                if len(losses) > 1:
+                    receipt["protected_losses"] = losses
             if sample is not None:
                 receipt["sample"] = sample
             if "promotion" in enrollment and promotion is not None:
@@ -719,8 +728,7 @@ def check_trial_slots(ledger, enrollment, method, listed_study_ids):
             continue
         check(closed.is_file() and state_path.is_file(), "listed trial is not closed")
         receipt, state = parse(closed.read_bytes()), parse(state_path.read_bytes())
-        if "recovery" in enrollment:
-            recovery.verify_grades(ledger, receipt["candidate_sha256"], state)
+        recovery.verify_grades(ledger, receipt["candidate_sha256"], state)
         check(
             receipt["enrollment"]
             == state.get("search_enrollment")

@@ -27,10 +27,6 @@ def pin(ledger, report, protocol_path):
         "path": str((protocol_path.parent / ref["file"]).resolve()),
         "sha256": ref["sha256"],
         "allocator_version": allocator.VERSION,
-        "tasks": sorted(
-            t["task"]
-            for t in report["target_development"]["tasks_by_instruction"].values()
-        ),
         "classes": {
             a["class_id"]: a["config_sha256"]
             for a in report["target_development"]["actions"]

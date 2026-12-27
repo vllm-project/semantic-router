@@ -168,10 +168,17 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
             "trial must cover the full development allocation",
         )
         if "protected_tasks" in enrollment:
-            loss = outcome.get("regressed_task")
+            losses = search_accounting.protected_losses(
+                enrollment,
+                {
+                    task: row.get("paired", {})
+                    for task, row in outcome["by_task"].items()
+                },
+            )
             check(
-                registered.get("protected_loss")
-                == (loss if loss in enrollment["protected_tasks"] else None),
+                registered.get("protected_loss") == (losses[0] if losses else None)
+                and registered.get("protected_losses")
+                == (losses if len(losses) > 1 else None),
                 "protected regression differs from replay",
             )
         for task, control_sha in outcome["task_controls_sha256"].items():

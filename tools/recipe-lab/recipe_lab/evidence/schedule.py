@@ -931,7 +931,6 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
     """Recheck a snapshot and optional new observation without writing state."""
     policy = card.get("_recovery")
     if policy:
-        recovery.verify_grades(ledger, report["candidate_sha256"], state)
         seen = set(state["historical_episodes"])
         nonce = None
         for old in state.get("abandoned", []):
@@ -954,7 +953,13 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
             not {"launches", "abandoned"}.intersection(state), "unregistered recovery"
         )
         seen = state["historical_episodes"]
-    return _replay(ledger, card, report, parent, state, seen, attempt_file)
+    replay = _replay(ledger, card, report, parent, state, seen, attempt_file)
+    # A direct submission has no claim. Include it in the conflict check
+    # before publishing anything, even when recovery is disabled.
+    recovery.verify_grades(
+        ledger, report["candidate_sha256"], dict(state, attempts=replay)
+    )
+    return replay
 
 
 def _replay(ledger, card, report, parent, state, seen, attempt_file):
@@ -1192,7 +1197,7 @@ def schedule(ledger, args):
             sample=context.get("sample"),
             promotion=context.get("local_feedback", {}).get("immediate_parent"),
             recovery_cost=plan.get("recovery"),
-            regressed_task=plan.get("regressed_task"),
+            paired=plan.get("paired_by_task"),
         )
         return {
             "study": card["study"],

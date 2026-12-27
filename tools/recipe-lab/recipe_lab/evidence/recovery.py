@@ -292,12 +292,13 @@ def verify_grades(ledger, config, state):
     found = {}
     if not keys:
         return found
+    configs = {config, *(r["config_sha256"] for r in completed.values())}
     physical = {}
     for row in ledger.rows():
         if (
             row["kind"] != "measurement"
             or row["split"] != "dev"
-            or row["config_sha256"] != config
+            or row["config_sha256"] not in configs
             or len(row["cases"]) != 1
         ):
             continue

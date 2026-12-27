@@ -21,6 +21,7 @@ from recipe_lab.evidence.schedule import (
 )
 from recipe_lab.evidence.signature import signature
 from recipe_lab.loop import Ledger
+from recipe_lab.search.search_accounting import protected_losses
 from recipe_lab.search.stages import check_signature_scope
 
 
@@ -63,6 +64,18 @@ def test_parallel_drain_and_budget():
     assert final["status"] == "drop" and final["regressed_task"] == "target"
     assert final["spent_episodes"] == 3 and not final["reserved_episodes"]
     assert final["paired_by_task"]["third"]["joint_successes"] == 1
+    # An unrelated strict failure can precede the protected loss while draining.
+    card["_cohort"]["strict_parents"] = [report["base_config_sha256"]]
+    for pair in ((a, b), (b, a)):
+        drained = plan(*(done(slot, strict=False) for slot in pair), done(c))
+        assert drained["regressed_task"] == "guard"
+        assert not drained["paired_by_task"]["fourth"]["candidate_passes"]
+        for tasks in (["target"], ["guard", "target"]):
+            assert (
+                protected_losses({"protected_tasks": tasks}, drained["paired_by_task"])
+                == tasks
+            )
+    card["_cohort"]["strict_parents"] = []
     # A non-protected loss does not stop a batch objective.
     partial = plan(done(c, strict=False))
     assert not partial["draining"] and partial["assignments"][-1]["task"] == "fourth"
