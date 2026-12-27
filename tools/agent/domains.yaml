@@ -665,6 +665,21 @@ domains:
     verify: [make recipes-bundles recipe-conformance-live-cpu-all]
     verifications: [recipe-conformance]
 
+  # Multi-turn session routing tests compose the shipped Software Engineering
+  # recipe through recipes/tools/compose.py
+  # (src/semantic-router/pkg/extproc/software_engineering_multiturn_test.go).
+  router-checked-recipes:
+    owner: router-core
+    paths:
+      - recipes/taxonomy.yaml
+      - recipes/tools/compose.py
+      - recipes/routing/*/recipe.yaml
+      - recipes/packs/*.yaml
+      - recipes/decision-models/**
+      - config/catalog/resources/**
+    checks: [make recipes-multiturn-check]
+    verifications: [core]
+
   # The model, pins and thresholds the built-in signals use by default decide
   # what every recipe and E2E profile reads. #5512 changed them without these
   # lanes and broke the balance recipe (#5592) and two CPU E2E lanes (#5594).

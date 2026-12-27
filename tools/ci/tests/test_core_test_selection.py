@@ -124,6 +124,14 @@ class CoreTestSelectionTest(unittest.TestCase):
             result = selection.select_packages(ROOT, graph, [path])
             assert not result["fallback_reasons"]
             assert f"{PREFIX}/pkg/config" in result["selected_packages"]
+        for path in (
+            "recipes/routing/software-engineering/recipe.yaml",
+            "recipes/packs/closed-models.yaml",
+            "recipes/tools/compose.py",
+        ):
+            result = selection.select_packages(ROOT, graph, [path])
+            assert not result["fallback_reasons"]
+            assert f"{PREFIX}/pkg/extproc" in result["selected_packages"]
         result = selection.select_packages(
             ROOT, graph, ["src/semantic-router/pkg/a/a.go"]
         )

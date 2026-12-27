@@ -370,6 +370,27 @@ class DomainRegistryTests(unittest.TestCase):
                     command, commands_for_domains(matching_domains((path,)), "checks")
                 )
 
+    def test_shipped_recipes_and_packs_select_multiturn_router_checks(self) -> None:
+        for path in (
+            "recipes/routing/software-engineering/recipe.yaml",
+            "recipes/packs/closed-models.yaml",
+            "recipes/tools/compose.py",
+            "recipes/taxonomy.yaml",
+            "config/catalog/resources/models/single/anthropic.yaml",
+        ):
+            with self.subTest(path=path):
+                result = classify((path,))
+                self.assertIn("router-checked-recipes", result.domains)
+                self.assertIn(
+                    "make recipes-multiturn-check",
+                    commands_for_domains(result.domains, "checks"),
+                )
+                self.assertIn("core", result.selected_jobs)
+                self.assertIn("recipe-conformance", result.selected_jobs)
+        site_result = classify(("recipes/site/src/lib/diagram.js",))
+        self.assertNotIn("router-checked-recipes", site_result.domains)
+        self.assertNotIn("core", site_result.selected_jobs)
+
 
 if __name__ == "__main__":
     unittest.main()
