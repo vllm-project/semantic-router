@@ -180,3 +180,82 @@ func TestDecisionTreeModelOptionDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestCandidateIterationModelOptionDiagnostics(t *testing.T) {
+	const declarations = "MODEL m {}\nSIGNAL domain math { labels: [\"math\"] }\nSIGNAL domain code { labels: [\"code\"] }\n"
+	const plain = `MODEL "m"`
+	contexts := []struct {
+		name string
+		wrap func(string) string
+	}{
+		{"route", func(body string) string { return "ROUTE r { " + body + " }" }},
+		{"if", func(body string) string {
+			return fmt.Sprintf("DECISION_TREE routing { IF domain(\"math\") { %s } ELSE IF domain(\"code\") { %s } ELSE { %s } }", body, plain, plain)
+		}},
+		{"else-if", func(body string) string {
+			return fmt.Sprintf("DECISION_TREE routing { IF domain(\"math\") { %s } ELSE IF domain(\"code\") { %s } ELSE { %s } }", plain, body, plain)
+		}},
+		{"else", func(body string) string {
+			return fmt.Sprintf("DECISION_TREE routing { IF domain(\"math\") { %s } ELSE IF domain(\"code\") { %s } ELSE { %s } }", plain, plain, body)
+		}},
+	}
+	for _, scope := range []string{"root", "recipe"} {
+		for _, ctx := range contexts {
+			for _, location := range []string{"source", "output", "decision candidates output"} {
+				for _, tc := range []struct{ name, option, want string }{
+					{"unknown", `effrot = "high"`, `unknown model option "effrot"`},
+					{"wrong shape", `reasoning = "true"`, `model option "reasoning"`},
+					{"valid", "", ""},
+				} {
+					t.Run(scope+"/"+ctx.name+"/"+location+"/"+tc.name, func(t *testing.T) {
+						sourceRef := `"m" (effort = "high", reasoning = true)`
+						outputRef := "candidate"
+						if tc.want != "" {
+							if location == "source" {
+								sourceRef = `"m" (` + tc.option + ")"
+							} else {
+								outputRef += " (" + tc.option + ")"
+							}
+						}
+						body := plain + " FOR candidate IN [" + sourceRef + "] { MODEL " + outputRef + " }"
+						if location == "decision candidates output" {
+							body = "MODEL " + sourceRef + " FOR candidate IN decision.candidates { MODEL " + outputRef + " }"
+						}
+						source := ctx.wrap(body)
+						if scope == "recipe" {
+							source = "MODEL m {}\nRECIPE support {\n" + strings.TrimPrefix(declarations, "MODEL m {}\n") + source + "\n}"
+						} else {
+							source = declarations + source
+						}
+						_, errs := Compile(source)
+						formatted, err := Format(source)
+						if tc.want == "" {
+							if len(errs) != 0 || err != nil {
+								t.Fatalf("valid options rejected: compile=%v format=%v", errs, err)
+							}
+							for _, key := range []string{`effort = "high"`, `reasoning = true`, "MODEL candidate"} {
+								if !strings.Contains(formatted, key) {
+									t.Fatalf("Format dropped %s: %s", key, formatted)
+								}
+							}
+							return
+						}
+						if len(errs) != 1 || !strings.Contains(errs[0].Error(), tc.want) {
+							t.Fatalf("Compile errors = %v, want %q", errs, tc.want)
+						}
+						if err == nil || !strings.Contains(err.Error(), tc.want) {
+							t.Fatalf("Format error = %v, want %q", err, tc.want)
+						}
+						diags, _ := Validate(source)
+						for _, diag := range diags {
+							if diag.Level == DiagError && strings.Contains(diag.Message, tc.want) {
+								return
+							}
+						}
+						t.Fatalf("Validate diagnostics = %v, want error %q", diags, tc.want)
+					})
+				}
+			}
+		}
+	}
+}

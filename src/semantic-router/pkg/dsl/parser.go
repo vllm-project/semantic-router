@@ -234,11 +234,28 @@ func optionErrors(route *rawRouteDecl) []error {
 	}
 	for _, item := range route.Body {
 		errs = append(errs, modelOptionErrors(item.Model)...)
+		errs = append(errs, candidateIterationOptionErrors(item.CandidateFor)...)
 	}
 	return errs
 }
 
-// modelOptionErrors applies the same MODEL option contract to routes and tree branches.
+// candidateIterationOptionErrors validates MODEL references before conversion,
+// both in the explicit source list and in the iteration's MODEL outputs.
+func candidateIterationOptionErrors(iter *rawCandidateForDecl) []error {
+	if iter == nil {
+		return nil
+	}
+	var errs []error
+	if iter.Source != nil {
+		errs = append(errs, modelOptionErrors(iter.Source.Models)...)
+	}
+	for _, item := range iter.Body {
+		errs = append(errs, modelOptionErrors(item.Model)...)
+	}
+	return errs
+}
+
+// modelOptionErrors applies the same MODEL option contract wherever references appear.
 func modelOptionErrors(models *rawModelList) []error {
 	if models == nil {
 		return nil
