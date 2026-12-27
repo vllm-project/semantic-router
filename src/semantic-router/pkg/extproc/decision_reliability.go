@@ -55,13 +55,58 @@ func (r *OpenAIRouter) effectiveCallReliability(ctx *RequestContext) *routing.Re
 	return override
 }
 
+const defaultRouteTotalTimeout = 300 * time.Second
+
 func (r *OpenAIRouter) providerTotalTimeoutForCall(ctx *RequestContext) time.Duration {
 	if r == nil || r.Config == nil || ctx == nil {
 		return 0
 	}
 	model := ctx.backendModelForCandidate(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel))
-	d := reliabilityDuration(r.Config.ModelConfig[model].Reliability.TotalTimeout)
-	if d == nil || *d <= 0 {
+	raw := strings.TrimSpace(r.Config.ModelConfig[model].Reliability.TotalTimeout)
+	if raw != "" {
+		if d := reliabilityDuration(raw); d != nil {
+			if *d <= 0 {
+				return 0
+			}
+			return *d
+		}
+	}
+	return r.listenerTotalTimeoutForCall(ctx)
+}
+
+func (r *OpenAIRouter) listenerTotalTimeoutForCall(ctx *RequestContext) time.Duration {
+	if r == nil || r.Config == nil {
+		return defaultRouteTotalTimeout
+	}
+	if ctx != nil && ctx.GatewayListener != "" {
+		if listener, ok := r.Config.ListenerByName(ctx.GatewayListener); ok {
+			return parseListenerTotalTimeout(listener.Timeout)
+		}
+		return defaultRouteTotalTimeout
+	}
+	if len(r.Config.Listeners) == 0 {
+		return defaultRouteTotalTimeout
+	}
+	tightest := time.Duration(0)
+	for _, listener := range r.Config.Listeners {
+		d := parseListenerTotalTimeout(listener.Timeout)
+		if d > 0 && (tightest == 0 || d < tightest) {
+			tightest = d
+		}
+	}
+	return tightest
+}
+
+func parseListenerTotalTimeout(raw string) time.Duration {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return defaultRouteTotalTimeout
+	}
+	d := reliabilityDuration(trimmed)
+	if d == nil {
+		return defaultRouteTotalTimeout
+	}
+	if *d <= 0 {
 		return 0
 	}
 	return *d

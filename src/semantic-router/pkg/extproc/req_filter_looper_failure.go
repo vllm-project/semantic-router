@@ -351,6 +351,7 @@ func (r *OpenAIRouter) recordLooperImmediateDispatchFailure(
 
 	r.startRouterReplay(ctx, originalModel, "", decisionName)
 	r.updateLooperReplayUsage(ctx, evidence.usage, evidence.iterations)
+	r.refreshReplayBudget(ctx)
 	r.updateRouterReplayStatus(ctx, statusCode, false)
 	if immediate := response.GetImmediateResponse(); immediate != nil {
 		r.attachRouterReplayResponse(ctx, immediate.Body, false)

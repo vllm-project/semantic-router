@@ -851,6 +851,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 					completionTokens: int(ctx.LooperIntermediateUsage.CompletionTokens) + estimateAbortedLooperOutputTokens(ctx.SemanticStreamState),
 				}
 				r.updateRouterReplayUsageCost(ctx, r.buildReplayUsageCost(ctx, usage))
+				r.refreshReplayBudget(ctx)
 				if responseUsageTotal(usage) > 0 {
 					recordSessionTurn(ctx, usage, sessiontelemetry.TurnPricing{})
 				}

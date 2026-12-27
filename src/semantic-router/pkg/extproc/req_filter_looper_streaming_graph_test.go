@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1330,4 +1331,376 @@ func TestLooperStreaming_PreparePreservesUpstream429And503Status(t *testing.T) {
 			require.Equal(t, routerreplay.LifecycleFailed, record.LifecycleState)
 		})
 	}
+}
+
+func TestLooperStreaming_SpendBudgetPreservedInReplay(t *testing.T) {
+	newPanelServer := func(t *testing.T) *httptest.Server {
+		t.Helper()
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Model string `json:"model"`
+			}
+			if !decodeTestJSON(t, w, r, &req) {
+				return
+			}
+			writeFusionReplayCompletion(w, req.Model, []map[string]interface{}{{
+				"index":         0,
+				"message":       map[string]interface{}{"role": "assistant", "content": "panel insight"},
+				"finish_reason": "stop",
+			}}, map[string]int64{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
+		}))
+	}
+
+	t.Run("held_clean_stream_without_usage_preserves_budget_report", func(t *testing.T) {
+		panelServer := newPanelServer(t)
+		defer panelServer.Close()
+
+		holdBenign := jailbreakGuard(config.ResponseGuardAnnotate, "")
+		holdBenign.HoldStream = true
+
+		router, recorder := newConfiguredFusionStreamingRouter(t, panelServer.URL, "vllm", "          api_key: sk-judge-secret")
+		cfg := router.Config
+		cfg.Budgets = config.BudgetsConfig{Run: &config.RunBudget{Limit: 5.0}}
+		judgeParams := cfg.ModelConfig["judge"]
+		judgeParams.Pricing = config.ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 1000}
+		judgeParams.MaxOutputTokens = 1000
+		cfg.ModelConfig["judge"] = judgeParams
+		cfg.KeywordRules = []config.KeywordRule{responseStageKeyword()}
+		cfg.JailbreakRules = []config.JailbreakRule{responseStageRule()}
+		decision := keywordDecision(responseStageRouteName, guardPlugin(holdBenign))
+		decision.Algorithm = &config.AlgorithmConfig{
+			Type:   config.DecisionAlgorithmFusion,
+			Budget: &config.AlgorithmBudget{Deadline: "2s", MaxCalls: 3},
+			Fusion: &config.FusionAlgorithmConfig{
+				Model:          "judge",
+				AnalysisModels: []string{"panel-a", "panel-b"},
+				AnalysisMode:   config.FusionAnalysisModeNone,
+			},
+		}
+		cfg.Decisions = []config.Decision{decision}
+		router.Classifier = responseStageClassifier(t, cfg, newJailbreakDecider(0.01))
+
+		replayConfig := config.DefaultRouterReplayPluginConfig()
+		request := testNeutralRequest("router-entrypoint", "hello")
+		request.Stream = true
+		ctx := withSelectedDecision(&RequestContext{
+			RequestID:                "req-held-budget-" + t.Name(),
+			Headers:                  map[string]string{headers.AuthzUserID: "budget-user", "x-claude-code-session-id": t.Name() + "-held"},
+			TraceContext:             context.Background(),
+			SourceFormat:             llmprotocol.OpenAIChatV1,
+			SemanticRequest:          request,
+			RequestModel:             "router-entrypoint",
+			ExpectStreamingResponse:  true,
+			RouterReplayRecorder:     recorder,
+			RouterReplayPluginConfig: &replayConfig,
+		}, &decision)
+
+		reqResp, err := router.handleLooperExecution(ctx.TraceContext, request, &decision, ctx)
+		require.NoError(t, err)
+		require.Nil(t, reqResp.GetImmediateResponse())
+		require.True(t, ctx.LooperStreamingActive)
+		require.NotNil(t, ctx.spend)
+
+		resHeaderResp, err := router.handleResponseHeaders(&ext_proc.ProcessingRequest_ResponseHeaders{
+			ResponseHeaders: &ext_proc.HttpHeaders{
+				Headers: &core.HeaderMap{
+					Headers: []*core.HeaderValue{
+						{Key: ":status", Value: "200"},
+						{Key: "content-type", Value: "text/event-stream"},
+					},
+				},
+			},
+		}, ctx)
+		require.NoError(t, err)
+		require.NotNil(t, ctx.ResponseGuardHold)
+		require.Equal(t, http_ext.ProcessingMode_BUFFERED, resHeaderResp.GetModeOverride().GetResponseBodyMode())
+
+		sseBody := strings.Join([]string{
+			`data: {"id":"chatcmpl-budget-1","object":"chat.completion.chunk","created":1700000001,"model":"judge","choices":[{"index":0,"delta":{"role":"assistant","content":"safe answer"},"finish_reason":"stop"}]}`,
+			`data: [DONE]`,
+		}, "\n\n") + "\n\n"
+		_, err = router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{
+			ResponseBody: &ext_proc.HttpBody{Body: []byte(sseBody), EndOfStream: true},
+		}, ctx)
+		require.NoError(t, err)
+		router.finishRequestSpend(ctx)
+
+		record, ok := recorder.GetRecord(ctx.RouterReplayID)
+		require.True(t, ok)
+		require.NotNil(t, record.TotalTokens)
+		require.Greater(t, *record.TotalTokens, 15)
+		require.NotNil(t, record.CostAccounting)
+		require.NotNil(t, record.CostAccounting.Budget, "held clean stream without usage must not erase CostAccounting.Budget")
+		require.Equal(t, "run", record.CostAccounting.Budget.Scope)
+		require.Equal(t, store.BudgetSettledEstimate, record.CostAccounting.Budget.Settlement)
+	})
+
+	t.Run("immediate_dispatch_budget_refusal_preserves_budget_report", func(t *testing.T) {
+		panelServer := newPanelServer(t)
+		defer panelServer.Close()
+
+		router, recorder := newConfiguredFusionStreamingRouter(t, panelServer.URL, "vllm", "          api_key: sk-judge-secret")
+		cfg := router.Config
+		cfg.Budgets = config.BudgetsConfig{Run: &config.RunBudget{Limit: 0.01}}
+		judgeParams := cfg.ModelConfig["judge"]
+		judgeParams.Pricing = config.ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 1000}
+		judgeParams.MaxOutputTokens = 1000
+		cfg.ModelConfig["judge"] = judgeParams
+
+		decision := config.Decision{
+			Name: "fusion-budget-refused",
+			Algorithm: &config.AlgorithmConfig{
+				Type:   config.DecisionAlgorithmFusion,
+				Budget: &config.AlgorithmBudget{Deadline: "2s", MaxCalls: 3},
+				Fusion: &config.FusionAlgorithmConfig{
+					Model:          "judge",
+					AnalysisModels: []string{"panel-a", "panel-b"},
+					AnalysisMode:   config.FusionAnalysisModeNone,
+				},
+			},
+		}
+		cfg.Decisions = []config.Decision{decision}
+
+		replayConfig := config.DefaultRouterReplayPluginConfig()
+		request := testNeutralRequest("router-entrypoint", "refuse my final synthesis")
+		request.Stream = true
+		ctx := withSelectedDecision(&RequestContext{
+			RequestID:                "req-dispatch-budget-refused",
+			Headers:                  map[string]string{headers.AuthzUserID: "budget-user", "x-claude-code-session-id": t.Name() + "-refused"},
+			TraceContext:             context.Background(),
+			SourceFormat:             llmprotocol.OpenAIChatV1,
+			SemanticRequest:          request,
+			RequestModel:             "router-entrypoint",
+			ExpectStreamingResponse:  true,
+			RouterReplayRecorder:     recorder,
+			RouterReplayPluginConfig: &replayConfig,
+		}, &decision)
+
+		resp, err := router.handleLooperExecution(ctx.TraceContext, request, &decision, ctx)
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetImmediateResponse())
+		require.EqualValues(t, http.StatusTooManyRequests, resp.GetImmediateResponse().GetStatus().GetCode())
+		router.finishRequestSpend(ctx)
+
+		record, ok := recorder.GetRecord(ctx.RouterReplayID)
+		require.True(t, ok)
+		require.NotNil(t, record.TotalTokens)
+		require.Equal(t, 30, *record.TotalTokens, "intermediate panel usage must still be recorded on refusal")
+		require.NotNil(t, record.CostAccounting)
+		require.NotNil(t, record.CostAccounting.Budget, "immediate dispatch budget refusal must preserve CostAccounting.Budget")
+		require.Equal(t, "run", record.CostAccounting.Budget.Scope)
+	})
+}
+
+func TestLooperStreaming_StandaloneResponsePhaseErrorAndPanicSettleUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		panic bool
+	}{
+		{name: "phase_error", panic: false},
+		{name: "phase_panic", panic: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Model string `json:"model"`
+				}
+				if !decodeTestJSON(t, w, r, &req) {
+					return
+				}
+				writeScriptedCompletion(w, req.Model, "panel "+req.Model, false, 1, false)
+			}))
+			defer server.Close()
+
+			router := newStandaloneStreamingRouter(t, server.URL, `
+modelRefs: [{model: model-a}, {model: model-b}, {model: judge}]
+plugins:
+  - type: router_replay
+    configuration:
+      enabled: true
+algorithm:
+  type: fusion
+  budget: {deadline: 2s, max_calls: 3}
+  fusion:
+    model: judge
+    analysis_models: [model-a, model-b]
+    analysis_mode: one_call
+    max_concurrent: 2
+    min_successful_responses: 2
+`)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			session := router.newRoutingSession(ctx, nil)
+			header := routing.Header{
+				{Name: ":method", Value: "POST"},
+				{Name: ":path", Value: "/v1/chat/completions"},
+				{Name: ":authority", Value: "router"},
+				{Name: ":scheme", Value: "http"},
+				{Name: "content-type", Value: "application/json"},
+				{Name: "x-request-id", Value: "req-standalone-" + tc.name},
+			}
+			_, err := session.RequestHeaders(header, false)
+			require.NoError(t, err)
+			_, err = session.RequestBody([]byte(looperClientStreamed), true)
+			require.NoError(t, err)
+			require.True(t, session.ctx.LooperStreamingActive)
+			require.False(t, session.ctx.LooperUsageSettled)
+			require.NotEmpty(t, session.ctx.RouterReplayID)
+			require.Greater(t, session.ctx.LooperIntermediateUsage.TotalTokens, int64(0))
+
+			_, phaseErr := session.phase(func() (*ext_proc.ProcessingResponse, error) {
+				if tc.panic {
+					panic("simulated standalone response phase panic")
+				}
+				return nil, errors.New("simulated standalone response phase error")
+			}, func(*ext_proc.ProcessingResponse) {})
+			require.Error(t, phaseErr)
+			session.Close(phaseErr)
+
+			require.True(t, session.ctx.LooperUsageSettled, "standalone response phase failure must settle intermediate Looper usage")
+			require.NotNil(t, session.ctx.RouterReplayRecorder)
+			record, ok := session.ctx.RouterReplayRecorder.GetRecord(session.ctx.RouterReplayID)
+			require.True(t, ok)
+			require.Equal(t, routerreplay.LifecycleFailed, record.LifecycleState)
+			require.NotNil(t, record.TotalTokens, "settled intermediate panel tokens must be persisted in Replay")
+			require.Equal(t, int(session.ctx.LooperIntermediateUsage.TotalTokens), *record.TotalTokens)
+		})
+	}
+}
+
+func TestLooperStreaming_BudgetDoesNotWidenUnsetProviderTotalTimeout(t *testing.T) {
+	t.Run("unset provider with 30s gateway listener is not widened by 60s budget", func(t *testing.T) {
+		router := &OpenAIRouter{
+			Config: &config.RouterConfig{
+				APIServer: config.APIServer{
+					Listeners: []config.Listener{{Name: "fast", Timeout: "30s"}},
+				},
+				BackendModels: config.BackendModels{
+					ModelConfig: map[string]config.ModelParams{"judge": {}},
+				},
+			},
+		}
+		ctx := &RequestContext{
+			GatewayListener:       "fast",
+			LooperStreamingActive: true,
+			LooperTargetModel:     "judge",
+			VSRSelectedModel:      "judge",
+			looperBudgetDeadline:  time.Now().Add(60 * time.Second),
+		}
+		require.Nil(t, router.effectiveCallReliability(ctx))
+	})
+
+	t.Run("unset provider with 30s gateway listener is tightened by 10s budget", func(t *testing.T) {
+		router := &OpenAIRouter{
+			Config: &config.RouterConfig{
+				APIServer: config.APIServer{
+					Listeners: []config.Listener{{Name: "fast", Timeout: "30s"}},
+				},
+				BackendModels: config.BackendModels{
+					ModelConfig: map[string]config.ModelParams{"judge": {}},
+				},
+			},
+		}
+		ctx := &RequestContext{
+			GatewayListener:       "fast",
+			LooperStreamingActive: true,
+			LooperTargetModel:     "judge",
+			VSRSelectedModel:      "judge",
+			looperBudgetDeadline:  time.Now().Add(10 * time.Second),
+		}
+		override := router.effectiveCallReliability(ctx)
+		require.NotNil(t, override)
+		require.NotNil(t, override.TotalTimeout)
+		require.LessOrEqual(t, *override.TotalTimeout, 10*time.Second)
+	})
+
+	t.Run("unset provider with no listeners is not widened past default 300s by 10m budget", func(t *testing.T) {
+		router := &OpenAIRouter{
+			Config: &config.RouterConfig{
+				BackendModels: config.BackendModels{
+					ModelConfig: map[string]config.ModelParams{"judge": {}},
+				},
+			},
+		}
+		ctx := &RequestContext{
+			LooperStreamingActive: true,
+			LooperTargetModel:     "judge",
+			VSRSelectedModel:      "judge",
+			looperBudgetDeadline:  time.Now().Add(10 * time.Minute),
+		}
+		require.Nil(t, router.effectiveCallReliability(ctx))
+	})
+
+	t.Run("unset provider with standalone 30s listener is not widened by 60s budget", func(t *testing.T) {
+		router := &OpenAIRouter{
+			Config: &config.RouterConfig{
+				APIServer: config.APIServer{
+					Listeners: []config.Listener{{Name: "http", Timeout: "30s"}},
+				},
+				BackendModels: config.BackendModels{
+					ModelConfig: map[string]config.ModelParams{"judge": {}},
+				},
+			},
+		}
+		ctx := &RequestContext{
+			LooperStreamingActive: true,
+			LooperTargetModel:     "judge",
+			VSRSelectedModel:      "judge",
+			looperBudgetDeadline:  time.Now().Add(60 * time.Second),
+		}
+		require.Nil(t, router.effectiveCallReliability(ctx))
+	})
+
+	t.Run("explicit 0s provider timeout is still tightened by 10m budget", func(t *testing.T) {
+		router := &OpenAIRouter{
+			Config: &config.RouterConfig{
+				APIServer: config.APIServer{
+					Listeners: []config.Listener{{Name: "fast", Timeout: "30s"}},
+				},
+				BackendModels: config.BackendModels{
+					ModelConfig: map[string]config.ModelParams{
+						"judge": {Reliability: config.ProviderReliability{TotalTimeout: "0s"}},
+					},
+				},
+			},
+		}
+		ctx := &RequestContext{
+			GatewayListener:       "fast",
+			LooperStreamingActive: true,
+			LooperTargetModel:     "judge",
+			VSRSelectedModel:      "judge",
+			looperBudgetDeadline:  time.Now().Add(10 * time.Minute),
+		}
+		override := router.effectiveCallReliability(ctx)
+		require.NotNil(t, override)
+		require.NotNil(t, override.TotalTimeout)
+		require.Greater(t, *override.TotalTimeout, 9*time.Minute)
+		require.LessOrEqual(t, *override.TotalTimeout, 10*time.Minute)
+	})
+
+	t.Run("explicit 0s listener timeout with unset provider is still tightened by 10m budget", func(t *testing.T) {
+		router := &OpenAIRouter{
+			Config: &config.RouterConfig{
+				APIServer: config.APIServer{
+					Listeners: []config.Listener{{Name: "unlimited", Timeout: "0s"}},
+				},
+				BackendModels: config.BackendModels{
+					ModelConfig: map[string]config.ModelParams{"judge": {}},
+				},
+			},
+		}
+		ctx := &RequestContext{
+			GatewayListener:       "unlimited",
+			LooperStreamingActive: true,
+			LooperTargetModel:     "judge",
+			VSRSelectedModel:      "judge",
+			looperBudgetDeadline:  time.Now().Add(10 * time.Minute),
+		}
+		override := router.effectiveCallReliability(ctx)
+		require.NotNil(t, override)
+		require.NotNil(t, override.TotalTimeout)
+		require.Greater(t, *override.TotalTimeout, 9*time.Minute)
+		require.LessOrEqual(t, *override.TotalTimeout, 10*time.Minute)
+	})
 }

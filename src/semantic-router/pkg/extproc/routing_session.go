@@ -223,9 +223,11 @@ func (s *routingSession) phase(
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			err = status.Errorf(codes.Internal, "internal error: %v", recovered)
+			s.router.settleAbortedLooperStreamingUsage(s.ctx, err)
 			s.router.finalizeRouterReplay(s.ctx, routerreplay.LifecycleFailed, "processor_panic")
 			logging.Errorf("routing session: recovered panic: %v\n%s", recovered, debug.Stack())
-			effect, err = nil, status.Errorf(codes.Internal, "internal error: %v", recovered)
+			effect = nil
 			s.end(err)
 		}
 	}()
@@ -235,6 +237,7 @@ func (s *routingSession) phase(
 		effect, err = routingEffect(response)
 	}
 	if err != nil {
+		s.router.settleAbortedLooperStreamingUsage(s.ctx, err)
 		state, reason := replayLifecycleForProcessError(err)
 		s.router.finalizeRouterReplay(s.ctx, state, reason)
 		s.end(err)
