@@ -7,18 +7,13 @@ inputs:
     required: false
     default: "true"
   cache-scope:
-    description: Stable workload ID for jobs sharing the same dependency paths.
+    description: Override the job ID for shared Go paths, e.g. to separate batches.
     required: false
     default: ""
   cache-dependency-path:
-    description: Newline-separated go.sum paths used for the setup-go cache key.
+    description: Custom go.sum paths, unscoped unless cache-scope is set.
     required: false
-    default: |
-      src/semantic-router/go.sum
-      deploy/operator/go.sum
-      dashboard/backend/go.sum
-      e2e/go.sum
-      perf/go.sum
+    default: ""
 
 runs:
   using: composite
@@ -27,22 +22,29 @@ runs:
     # smaller job cannot claim another job's immutable cache entry.
     - name: Scope the Go cache to this workload
       id: scope
-      if: inputs.cache == 'true' && inputs.cache-scope != ''
+      if: inputs.cache == 'true' && (inputs.cache-scope != '' || inputs.cache-dependency-path == '')
       shell: bash
       env:
         CACHE_SCOPE: ${{ inputs.cache-scope }}
       run: |
         marker=$(mktemp "$GITHUB_WORKSPACE/.setup-go-ci.XXXXXXXX")
         echo "path=$marker" >> "$GITHUB_OUTPUT"
-        printf '%s\n' "$CACHE_SCOPE" > "$marker"
+        printf '%s\n' "${CACHE_SCOPE:-${GITHUB_JOB:?missing job ID}}" > "$marker"
 
     - name: Set up Go 1.25
       uses: actions/setup-go@v5
+      env:
+        DEFAULT_GO_SUMS: |-
+          src/semantic-router/go.sum
+          deploy/operator/go.sum
+          dashboard/backend/go.sum
+          e2e/go.sum
+          perf/go.sum
       with:
         go-version: "1.25"
         cache: ${{ inputs.cache }}
         cache-dependency-path: |
-          ${{ inputs.cache-dependency-path }}
+          ${{ inputs.cache-dependency-path || env.DEFAULT_GO_SUMS }}
           ${{ steps.scope.outputs.path }}
 
     - name: Remove the Go cache marker
