@@ -56,6 +56,11 @@ type RequestFacts struct {
 	Turns  []ConversationTurn
 	Images []string
 	Videos []string
+
+	// SessionMemory is the summary of the session's tasks the Router
+	// remembers, rendered for this request only; systemone rules that read
+	// input.session_memory read it.
+	SessionMemory string
 }
 
 // InputModalityFacts counts content parts per input modality across the

@@ -69,3 +69,38 @@ func TestSetupRejectsNullClientAuth(t *testing.T) {
 		t.Fatal("a rejected activation left setup mode")
 	}
 }
+
+func TestConfigTransportPreservesEntrypointClientAuthReferences(t *testing.T) {
+	const secret = "dashboard-client-key-fixture"
+	t.Setenv("FAST_CURRENT", secret)
+	document := []byte(`version: v0.5
+entrypoints:
+  - model_names: [fast, fast-v2]
+    recipe: default
+    client_auth:
+      type: bearer_api_key
+      api_key_envs: [FAST_CURRENT, FAST_NEXT]
+  - model_names: [public]
+    recipe: default
+`)
+	payload, err := configViewPayloadJSON(document, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := decodeConfigDocument[canonicalConfigTransport](payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := marshalYAMLTaggedJSON(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Entrypoints) != 2 || view.Entrypoints[1].ClientAuth != nil ||
+		!bytes.Contains(encoded, []byte(`"client_auth":{"api_key_envs":["FAST_CURRENT","FAST_NEXT"],"type":"bearer_api_key"}`)) ||
+		bytes.Contains(encoded, []byte(secret)) {
+		t.Fatalf("config transport lost the references or leaked a value: %s", encoded)
+	}
+	if _, err := decodeYAMLTaggedBody[canonicalConfigTransport](bytes.NewReader(encoded)); err == nil || !strings.Contains(err.Error(), clientAuthNotAvailable) {
+		t.Fatalf("the write path must still enforce the publication gate, got %v", err)
+	}
+}

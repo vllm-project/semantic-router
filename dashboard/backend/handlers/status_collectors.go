@@ -71,7 +71,7 @@ func collectHostStatus(ctx context.Context, runtimePath, routerAPIURL, envoyURL 
 func collectManagedStackStatus(ctx context.Context, runtimePath string, stack StackState, routerAPIURL, envoyURL string, credentialProvider ...routerauth.CredentialProvider) SystemStatus {
 	routerAPIURL = strings.TrimRight(routerAPIURL, "/")
 	status := baseSystemStatus()
-	status.DeploymentType = "docker"
+	status.DeploymentType = containerDeploymentType()
 	status.Overall = "healthy"
 	status.Endpoints = []string{"http://localhost:8899"}
 
@@ -79,7 +79,7 @@ func collectManagedStackStatus(ctx context.Context, runtimePath string, stack St
 	probe := probeServingHealth(ctx, routerAPIURL, credentialProvider...)
 	status.ServingMode = probe.mode
 	if probe.mode == servingModeEngine {
-		return collectModelEngineStatus(routerAPIURL, "docker", "container", probe)
+		return collectModelEngineStatus(routerAPIURL, containerDeploymentType(), "container", probe)
 	}
 	router := resolveManagedRouterStatus(probe, stopped)
 	envoy := resolveManagedEnvoyStatus(ctx, envoyURL, stopped)
@@ -253,8 +253,13 @@ func routingAccessMessage(routerHealthy, envoyHealthy bool) string {
 }
 
 // appendDirectEnvoyStatus reports an Envoy that answers its probe, and
-// whether it runs and is healthy.
+// whether it runs and is healthy. A standalone Router serves its listeners
+// itself, and TARGET_ENVOY_URL then names one of them, which answers the
+// probe as Envoy would: there is no Envoy to report.
 func appendDirectEnvoyStatus(ctx context.Context, status *SystemStatus, envoyURL string) (bool, bool) {
+	if !managedStackRunsEnvoy() {
+		return false, false
+	}
 	readyURL := "http://localhost:8801/ready"
 	if envoyURL != "" {
 		readyURL = strings.TrimRight(envoyURL, "/") + "/v1/models"

@@ -60,9 +60,9 @@ entrypoints:
   - model_names: [vllm-sr/auto]
     recipe: default
     default: true
-  - model_names: [vllm-sr/mom-v1-flash]
+  - model_names: [company/flash]
     recipe: flash
-  - model_names: [vllm-sr/mom-v1-ultra]
+  - model_names: [company/ultra]
     recipe: ultra
 recipes:
   - name: default

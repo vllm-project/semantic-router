@@ -127,7 +127,7 @@ test('expands a long session at once: its agents from the summary, then its turn
   await page.screenshot({ path: info.outputPath('session-expanded-1440.png'), fullPage: true })
 
   // the run page opens on the same read
-  await row.getByRole('button', { name: 'Open this agent run' }).click()
+  await row.getByRole('button', { name: 'Open this session' }).click()
   await expect(page.getByRole('list', { name: 'Run timeline' })).toBeVisible()
   expect(reads.count).toBe(1)
 })

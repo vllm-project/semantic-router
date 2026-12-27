@@ -8,12 +8,14 @@ export type ShellRoutePage =
   | 'projections'
   | 'topology'
   | 'editor'
+  | 'self-evolution'
   | 'backends'
   | 'decision-models'
   | 'model-hub'
   | 'requests'
   | 'request-record'
   | 'agent-run'
+  | 'routing-memory'
   | 'evaluations'
   | 'status'
   | 'logs'
@@ -39,12 +41,14 @@ export const shellRouteDefinitions: readonly ShellRouteDefinition[] = [
   { path: '/routing/projections', page: 'projections' },
   { path: '/routing/topology', page: 'topology' },
   { path: '/routing/editor', page: 'editor' },
+  { path: '/routing/self-evolution', page: 'self-evolution' },
   { path: '/models/backends', page: 'backends' },
   { path: '/models/decision', page: 'decision-models' },
   { path: '/models/hub', page: 'model-hub' },
   { path: '/observe/requests', page: 'requests' },
   { path: '/observe/requests/:recordId', page: 'request-record' },
   { path: '/observe/runs', page: 'agent-run' },
+  { path: '/observe/routing-memory', page: 'routing-memory' },
   { path: '/observe/evaluations', page: 'evaluations' },
   { path: '/observe/status', page: 'status' },
   { path: '/observe/logs', page: 'logs' },
@@ -80,6 +84,7 @@ export const legacyRedirects: readonly { from: string; to: string }[] = [
   { from: '/users', to: '/settings/access' },
   { from: '/settings', to: '/settings/router' },
   { from: '/playground/fullscreen', to: '/playground' },
+  { from: '/self-evolution', to: '/routing/self-evolution' },
 ]
 
 const configSectionTargets: Record<string, string> = {

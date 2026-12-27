@@ -68,6 +68,8 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			LastUserAfterToolResult:   history.lastUserAfterToolResult,
 			FailedToolResults:         history.failedToolResults,
 			InvalidToolCalls:          history.invalidToolCalls,
+			TurnImages:                history.turnImages,
+			TurnOutcome:               history.turnOutcome,
 		},
 		requestFacts: classification.RequestFacts{
 			JailbreakInput:         history.jailbreakInput,
@@ -164,8 +166,10 @@ func (r *OpenAIRouter) applySignalResultsToContext(ctx *RequestContext, signals 
 	ctx.VSRSignalValues = cloneReplayFloat64Map(signals.SignalValues)
 	ctx.VSRSignalErrors = cloneReplayStringMap(signals.SignalErrors)
 	ctx.VSRSignalDeployments = cloneReplayStringMap(signals.SignalDeployments)
+	ctx.VSRSignalErrorDeployments = cloneReplayStringMap(signals.SignalErrorDeployments)
 	ctx.VSRSignalErrorMatches = cloneReplayBoolMap(signals.SignalErrorMatches)
 	ctx.VSRScanCoverage = cloneReplayStringMap(signals.ScanCoverage)
+	ctx.VSRSkippedQuestions = cloneReplayStringMap(signals.SkippedQuestions)
 	ctx.VSRProjectionTrace = cloneProjectionTraceForReplay(signals.ProjectionTrace)
 	ctx.RoutedSignals = signals.Matches()
 

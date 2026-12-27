@@ -241,6 +241,20 @@
       ]
     },
     {
+      "id": "vllm-sr/d3.1-nano",
+      "family": "decision3",
+      "question_types": [
+        "choice",
+        "noul",
+        "score"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ]
+    },
+    {
       "id": "vllm-sr/d3-lite",
       "family": "decision3",
       "question_types": [
@@ -481,6 +495,21 @@
       ],
       "span_heads": [
         "router"
+      ]
+    },
+    {
+      "id": "vllm-sr/mobius-1",
+      "family": "mobius",
+      "question_types": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
       ]
     }
   ]

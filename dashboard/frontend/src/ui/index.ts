@@ -144,6 +144,12 @@ export {
 } from './patterns/detail-sheet'
 export { CodeBlock, CodeView, CopyButton, CopyField, InlineCode, useCopy } from './patterns/code'
 export {
+  CLIPBOARD_ERROR_MESSAGE,
+  ClipboardCopyError,
+  copyTextToClipboard,
+  copyTextWithFeedback,
+} from './lib/clipboard'
+export {
   BulkBar,
   DataTable,
   DataToolbar,

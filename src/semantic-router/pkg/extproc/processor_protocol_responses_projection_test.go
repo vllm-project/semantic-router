@@ -80,7 +80,7 @@ func TestResponsesReasoningDestinationDispatch(t *testing.T) {
 			require.NoError(t, router.candidateCapabilityMismatch(nil, config.ModelRef{Model: "worker"}, &request, nil, nil, nil, true))
 			body, err := router.encodeDispatchRequest(ctx)
 			require.NoError(t, err)
-			assertResponsesReplayDestination(t, body, tc.hosted)
+			assertResponsesReplayDestination(t, body, tc.hosted, tc.format)
 			require.NotEmpty(t, ctx.ProtocolDiagnostics)
 			droppedCounter := metrics.TranslationLossyTotal.WithLabelValues("responses", normalizeProtocol(string(tc.format)), "dropped", "Responses encrypted reasoning is incompatible with the destination")
 			beforeShadow := testutil.ToFloat64(droppedCounter)
@@ -89,7 +89,7 @@ func TestResponsesReasoningDestinationDispatch(t *testing.T) {
 				logicalModel: "worker", upstreamModel: "worker", profile: &profile, baseURL: tc.endpoint, format: tc.format,
 			})
 			require.NoError(t, err)
-			assertResponsesReplayDestination(t, shadowBody, tc.hosted)
+			assertResponsesReplayDestination(t, shadowBody, tc.hosted, tc.format)
 			if !tc.hosted {
 				require.Equal(t, beforeShadow+1, testutil.ToFloat64(droppedCounter))
 			}
@@ -100,15 +100,24 @@ func TestResponsesReasoningDestinationDispatch(t *testing.T) {
 	}
 }
 
-func assertResponsesReplayDestination(t *testing.T, body []byte, hosted bool) {
+// assertResponsesReplayDestination checks the replayed reasoning a backend
+// gets: the encrypted state for OpenAI's hosted Responses, the reasoning text
+// for another Responses backend, and neither for a Messages backend, which
+// takes back only thinking an Anthropic model signed.
+func assertResponsesReplayDestination(t *testing.T, body []byte, hosted bool, format llmprotocol.WireFormat) {
 	t.Helper()
-	if hosted {
+	switch {
+	case hosted:
 		require.Contains(t, string(body), `"encrypted_content":"cipher"`)
 		require.Contains(t, string(body), `"include":["reasoning.encrypted_content"]`)
 		require.Contains(t, string(body), `"content":[]`)
 		require.NotContains(t, string(body), "private thought")
 		require.NotContains(t, string(body), "plain-only")
-	} else {
+	case format == llmprotocol.AnthropicMessagesV1:
+		require.NotContains(t, string(body), "cipher")
+		require.NotContains(t, string(body), "private thought")
+		require.NotContains(t, string(body), "plain-only")
+	default:
 		require.NotContains(t, string(body), "encrypted_content")
 		require.NotContains(t, string(body), "cipher")
 		require.Contains(t, string(body), "private thought")
@@ -145,7 +154,7 @@ func TestResponsesReasoningFallbackProjectsPerCandidate(t *testing.T) {
 		step, err := session.Fallback().Next(t.Context(), failedWith(http.StatusServiceUnavailable, "unavailable"))
 		require.NoError(t, err)
 		require.NotNil(t, step.Call)
-		assertResponsesReplayDestination(t, step.Call.Request.Body, mode == "hosted")
+		assertResponsesReplayDestination(t, step.Call.Request.Body, mode == "hosted", llmprotocol.OpenAIResponsesV1)
 	}
 }
 
@@ -333,13 +342,13 @@ func TestResponsesMixedEndpointPoolDropsBlob(t *testing.T) {
 	require.NoError(t, router.candidateCapabilityMismatch(nil, config.ModelRef{Model: "worker"}, &request, nil, nil, nil, true))
 	body, err := router.encodeDispatchRequest(ctx)
 	require.NoError(t, err)
-	assertResponsesReplayDestination(t, body, false)
+	assertResponsesReplayDestination(t, body, false, llmprotocol.OpenAIResponsesV1)
 	profile := router.Config.ProviderProfiles["provider"]
 	shadowBody, err := router.shadowRequestEncoder(ctx, dispatch, protocolcodec.NewBuiltinEngine())(request, &shadowTarget{
 		logicalModel: "worker", upstreamModel: "worker", profile: &profile, baseURL: profile.BaseURL, format: llmprotocol.OpenAIResponsesV1,
 	})
 	require.NoError(t, err)
-	assertResponsesReplayDestination(t, shadowBody, true)
+	assertResponsesReplayDestination(t, shadowBody, true, llmprotocol.OpenAIResponsesV1)
 }
 
 func TestResponsesQualificationRefusesOtherContinuityAndSignedThinking(t *testing.T) {

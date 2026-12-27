@@ -49,15 +49,15 @@ type responseGuardHold struct {
 }
 
 // holdStreamedAnswer asks the gateway to buffer a streamed answer whose
-// response_guard can refuse or rewrite it, or whose structured output pass
-// can replace it, so that no byte reaches the client before the Router has
-// read the whole answer. A gateway that streams the body anyway still sends
-// the client nothing early: the Router holds every part itself.
+// response_guard enforces or has opted into holding, or whose structured
+// output pass can replace it, so that no byte reaches the client before the
+// Router has read the whole answer. A gateway that streams the body anyway
+// still sends the client nothing early: the Router holds every part itself.
 func holdStreamedAnswer(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
 	if ctx == nil || !ctx.IsStreamingResponse {
 		return
 	}
-	guarded := requestResponseGuard(ctx).Enforces()
+	guarded := requestResponseGuard(ctx).HoldsStream()
 	if !guarded && ctx.structuredOutputPass == nil {
 		return
 	}

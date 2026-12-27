@@ -1,3 +1,4 @@
+import type { SetupHarness } from '../types/recipeSetup'
 import type { SystemStatus } from '../utils/routerRuntime'
 import {
   countSignalsInProfile,
@@ -12,6 +13,7 @@ import { countModels } from './dashboardPageStats'
 import type { RouterConfig } from './dashboardPageTypes'
 import { getDecisionRuntimeSummary } from './dashboardRouterIntelligenceSupport'
 import { modelProviderId } from './insightsConfigFacts'
+import { normalizeHarnessId } from './insightsHarness'
 import { timeAgo } from './insightsDisplayFormat'
 import type { InsightsUnavailableReason } from './insightsPageApi'
 
@@ -326,101 +328,62 @@ console.log(data.choices[0].message.content)`,
   ]
 }
 
-export type AgentHarnessId = 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness'
-
 export interface AgentSnippet extends Snippet {
-  harness: AgentHarnessId
-  /** Where the settings go, for a snippet that is a file. */
-  file?: string
-  /** One sentence on what the snippet does. */
-  note: string
+  /** The harness's `vllm-sr connect` target. */
+  harness: string
+  /** Its id in the Router's agent signal, which its mark is looked up by. */
+  routerId: string
+  level?: SetupHarness['level']
+  /** What the connect command writes, from the harness data. */
+  note?: string
+  docs?: string
 }
 
-function connectCommand(harness: string, { origin, model }: SnippetTarget): string {
+/** A harness's connect command, aimed at this gateway and public model. */
+export function connectCommand(command: string, { origin, model }: SnippetTarget): string {
   const modelFlag = model === DEFAULT_PUBLIC_MODEL ? '' : ` \\\n  --model ${model}`
-  return `vllm-sr connect ${harness} \\\n  --base-url ${origin}${modelFlag}`
+  return `${command} \\\n  --base-url ${origin}${modelFlag}`
 }
 
 const keyExport = (requiresKey: boolean) =>
   requiresKey ? `export ${API_KEY_ENV}=<the listener's API key>\n` : ''
 
-// OpenCode sends a models entry's id; its key only names it inside the provider.
-function openCodeModelKey(model: string): string {
-  return model.replace(/^vllm-sr\//, '').replace(/[^\w.-]+/g, '-') || 'auto'
+/**
+ * One `vllm-sr connect` command per harness, in the order the installed
+ * vllm-sr lists them (GET /api/setup/harnesses), as the recipe setup's
+ * "Connect your agent" step shows them.
+ */
+export function buildAgentSnippets(
+  harnesses: readonly SetupHarness[],
+  target: SnippetTarget,
+): AgentSnippet[] {
+  return harnesses.map((harness) => ({
+    harness: harness.id,
+    routerId: harness.router_id || harness.id,
+    label: harness.title,
+    language: 'bash',
+    code: `${keyExport(target.requiresKey)}${connectCommand(harness.command, target)}`,
+    level: harness.level,
+    note: harness.note,
+    docs: harness.docs,
+  }))
 }
 
-/**
- * How each coding agent reaches the gateway, as the agent-harness guide gives
- * it: `vllm-sr connect` for Claude Code and Codex, the provider settings for
- * OpenCode, and a profile patch for DeepSeek Harness.
- */
-export function buildAgentSnippets(target: SnippetTarget): AgentSnippet[] {
-  const { apiBase, model, requiresKey } = target
-  const key = openCodeModelKey(model)
-  return [
-    {
-      harness: 'claude_code',
-      label: 'Claude Code',
-      language: 'bash',
-      code: `${keyExport(requiresKey)}${connectCommand('claude-code', target)}
-claude`,
-      note: 'Writes the gateway into the env block of ~/.claude/settings.json, checks a reply and a streamed tool loop, and asks before writing.',
-    },
-    {
-      harness: 'codex',
-      label: 'Codex',
-      language: 'bash',
-      code: `${keyExport(requiresKey)}${connectCommand('codex', target)}
-codex --profile vllm-sr`,
-      note: 'Writes the vllm-sr profile to ~/.codex/vllm-sr.config.toml and leaves ~/.codex/config.toml as it is.',
-    },
-    {
-      harness: 'opencode',
-      label: 'OpenCode',
-      language: 'json',
-      file: 'opencode.json',
-      code: `{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "vllm-sr": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "vLLM Semantic Router",
-      "options": {
-        "baseURL": "${apiBase}",
-        "apiKey": "{env:${API_KEY_ENV}}"
-      },
-      "models": {
-        "${key}": { "id": "${model}", "limit": { "context": 131072, "output": 32000 } }
-      }
-    }
-  },
-  "model": "vllm-sr/${key}"
-}`,
-      note: 'Goes in opencode.json in the project or in ~/.config/opencode/. Set limit.context to the entrypoint’s context window, where OpenCode compacts the session.',
-    },
-    {
-      harness: 'deepseek_harness',
-      label: 'DeepSeek Harness',
-      language: 'yaml',
-      file: '~/.dsh/profiles/<profile>/cordis.patch.yml',
-      code: `- id: llm-pi-ai
-  config:
-    providers:
-      vllm-sr:
-        displayName: vLLM Semantic Router
-        api: openai-completions
-        baseURL: ${apiBase}
-        apiKeyEnv: ${API_KEY_ENV}
-        models:
-          - id: ${model}
-
-- id: agent-default-model
-  config:
-    provider: vllm-sr
-    model: ${model}`,
-      note: 'A patch for your dsh profile: a vllm-sr provider on the gateway’s /v1, which new sessions start on. dsh reads the key from ~/.dsh/.env.',
-    },
-  ]
+/** The tab an `agent` link names, by its connect target or Router id; else the first. */
+export function selectAgentSnippet(
+  snippets: readonly AgentSnippet[],
+  requested: string | null,
+): AgentSnippet | undefined {
+  const wanted = normalizeHarnessId(requested)
+  return (
+    (wanted
+      ? snippets.find(
+          (snippet) =>
+            normalizeHarnessId(snippet.harness) === wanted ||
+            normalizeHarnessId(snippet.routerId) === wanted,
+        )
+      : undefined) ?? snippets[0]
+  )
 }
 
 // ---------------------------------------------------------------- checklist

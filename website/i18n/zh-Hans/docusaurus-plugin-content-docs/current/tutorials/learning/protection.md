@@ -1,4 +1,6 @@
 ---
+title: 防护
+description: 防护在不把连续性做成语义路由的情况下，保持智能体对话稳定。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
@@ -67,7 +69,7 @@ global:
 - **使用 `session`**：一个模型选择应在多次用户发起的运行中保持不变。仅仅是决策或对话发生变化，不会释放一个仍合格的当前模型；空闲超时、绕过、候选被排除、符合条件的救援或显式释放才可以。
 - **两种范围**都不能把之前的模型保留在已准入的候选集合之外。
 
-如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，只有当请求携带完整的对话、带有 `store: false` 且没有 `previous_response_id` 时（Codex 就是这样发送的），才会以这两种方式之一为请求命名；延续存储状态的请求需要对话请求头。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
+如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，携带完整对话的请求（带有 `store: false` 且没有 `previous_response_id`，Codex 就是这样发送的）以这两种方式之一命名。延续存储状态的请求按其谱系的根命名：即 `store: true` 请求创建的响应，它的每个 `previous_response_id` 延续请求都会把该响应读回为其链路的第一个响应。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
 
 ### 委派子代理的 Agent {#agents-that-delegate-to-subagents}
 
@@ -88,7 +90,7 @@ protection:
 
 [会话识别](../../api/session-identification#choose-the-identity-you-need)列出了默认读取的请求头。`identity.headers` 会替换它们：指定 `agent` 后只按该请求头区分 agent；如果指定的 `agent` 请求头是你的 harness 不发送的，每个子代理都会保持在其父代理获得的模型上，即使某个决策把子代理的请求路由到别处。
 
-这些请求头已在 Codex CLI 0.167.0 和 0.166.0、Claude Code 2.1.325 以及 OpenCode 1.18.10 上验证，配置方式见[协议兼容性指南](../../installation/protocol-compatibility)。
+请按[协议兼容性指南](../../installation/protocol-compatibility)的要求配置各个 harness，或使用 `vllm-sr connect` 写入的设置。CI 会回放每个受支持 harness 录制的会话，确保这些请求头保持最新。
 
 要按子代理的类型选择其模型和推理强度，例如让探索类子代理使用小模型、低推理强度，让评审使用强模型、高推理强度，请基于 [`agent`](../signal/heuristic/agent) 信号路由。它读取同样的 agent 身份，因此防护随后会把每个子代理保持在其第一个请求获得的模型上。
 
@@ -173,6 +175,49 @@ global:
 
 被保持的轮次只运行其工具结果守卫。其匹配信号的请求头和 Replay 的信号字段显示这次守卫检查读取的内容：守卫的回答，以及运行关键词守卫时每条关键词规则的匹配。在没有守卫的配方上为空。其回答不会写入响应缓存，因为响应缓存的 PII 检查没有运行。配方的 `authz` 绑定仍会运行。
 
+### 把工具循环的剩余部分交给更便宜的模型 {#hand-the-rest-of-a-tool-loop-over}
+
+智能体的大部分花费都在工具循环里：每一轮都会重新发送整个对话。真正需要强模型的部分在前面：阅读、确定做法、第一次尝试。决策的 `handoff` 让它选中的模型完成这一部分，再把循环的剩余部分交给更便宜的模型：
+
+```yaml
+recipes:
+  - name: default
+    decisions:
+      - name: implement
+        rules: {type: systemone, name: role, label: implement}
+        modelRefs:
+          - {model: strong-model, reasoning_effort: high}
+          - {model: small-model}
+        handoff:
+          to: small-model            # 该决策 modelRefs 中的一个
+          after_tool_turns: 10       # 默认 10
+          return_after_failures: 3   # 默认 3；0 表示不退回
+
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true
+```
+
+以下条件全部满足时，被保持的工具轮次会交给 `handoff` 的模型。它们都从客户端发来的对话中读取，因此不需要决策调用，在每个副本上读到的结果也相同：
+
+| 条件 | 读取自 |
+| --- | --- |
+| 选中的模型已经回答了该指令的 `after_tool_turns` 个工具轮次 | 用户最近一条指令之后的工具调用 |
+| 至少有两个工具轮次编辑过工作本身的文件 | 调用编辑工具，以及写入文件（`cat > a.go`、`tee`）、就地修改文件（`sed -i`）或应用补丁的 shell 命令 |
+| 之后又运行过 | 启动程序、构建或测试的 shell 命令；只查看（`ls`、`git diff`）或安装软件包的命令不算 |
+| 当前没有失败 | 最近一个工具结果没有失败，且最近一次通过之后没有失败的测试运行 |
+
+- **只有对工作本身的编辑才算。** 新建分支或目录、复制、移动和提交都不算。测试、日志、临时文件（位于 `/tmp` 或 `$TMPDIR`，或名称中带有 `tmp`、`scratch`、`probe`、`repro` 或 `debug`），以及由同一条命令写出并运行的脚本也不算：模型在修改代码之前，常常先这样试探代码的行为。因此，只编写测试的循环，或项目位于 `/tmp` 的循环，会保持不动。命令行上的 Python 或 Node 脚本写明了所写的文件时（`python3 - <<EOF ... open('a.py', 'w') ... EOF`）算作编辑。
+- **每个方向最多换一次。** 循环会留在 `handoff` 的模型上，直到指令结束。如果在那里连续有 `return_after_failures` 个工具结果或测试运行失败，循环会回到该指令最初选中的模型，并一直留在那里。循环不会来回切换，因为每次更换都要让下一个提供商重新读取整个提示。
+- **下一条指令从最初选中的模型开始**，因此 `keep`、`up` 或新的决策都从它出发，与故障转移之后相同。
+- **以下情况保持不动：** `handoff` 的模型无法处理该请求；对话带有只有原模型才能读取的提供商状态（提供商的 `previous_response_id`）；或回退、拒答已经移动过该循环。在阶梯（`retention.move`）上，循环已经处于 `handoff` 的梯级或更低时也保持不动。
+- **选择便宜得多的模型。** 更换的代价是把提示写入新模型的缓存一次。只比原模型便宜一点的模型很少能赚回这笔开销；便宜许多倍的模型几个轮次就能赚回。
+- **可追踪。** 交出循环的那一轮，阶梯移动为 `handoff`，防护原因为 `planned_handoff`；退回的那一轮分别为 `return` 和 `handoff_return`。两者之间的轮次是被保持的轮次（`hold`）。
+
 ### 智能体会话路由 {#agent-session-routing}
 
 对于智能体 harness，以下三个选项让每条用户指令只做一次路由决策：
@@ -245,7 +290,7 @@ global:
         hold_decision_on_tool_turns: true
 ```
 
-每个响应都在 `x-vsr-selected-reasoning-effort` 中说明其模型发送时所用的推理强度，并在 `x-vsr-ladder-move` 中说明它走的那一步（`effort_up`、`model_up`、`effort_down`、`model_down`、`keep`、`end`、`hold` 或 `fresh`）；缓冲响应在 `x-vsr-reasoning-tokens` 中给出其推理 token 数。Router Replay 记录 `ladder_move`、`reasoning_effort`、`reasoning_effort_source` 以及用量中的 `cost_accounting.reasoning_tokens`。
+每个响应都在 `x-vsr-selected-reasoning-effort` 中说明其模型发送时所用的推理强度，并在 `x-vsr-ladder-move` 中说明它走的那一步（`effort_up`、`model_up`、`effort_down`、`model_down`、`keep`、`end`、`hold`、`handoff`、`return` 或 `fresh`）；缓冲响应在 `x-vsr-reasoning-tokens` 中给出其推理 token 数。Router Replay 记录 `ladder_move`、`reasoning_effort`、`reasoning_effort_source` 以及用量中的 `cost_accounting.reasoning_tokens`。
 
 ### 多租户网关 {#multi-tenant-gateways}
 
@@ -270,6 +315,21 @@ global:
 ```
 
 Router 前面没有认证器时，服务多个调用方的网关需要按调用方划分上述每个请求头，并设置 `identity.body: ignore`。
+
+### 保持没有 session 的对话 {#keep-a-sessionless-conversation}
+
+不发送 session 请求头的客户端没有保护键：它的工具循环每一轮都会重新决策，也没有可供路由的会话状态。`identity.synthesize: conversation_start` 改为按对话为这样的请求取键：Responses 链路的根，否则是对话开头的指纹，密钥由 `USER_SCOPE_NAMESPACE_SECRET` 派生，并位于已认证用户的命名空间内。于是保持、释放、retention 移动和会话路由记忆都对它生效，Replay 把该键标记为 `identity_source: synthesized`。
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          synthesize: conversation_start   # none, the default, keeps no key
+```
+
+同一用户和租户下开头相同（指令和第一条用户消息相同）的两个对话共享该键。session 请求头、`x-conversation-id` 或 harness 的会话始终优先。
 
 ## 守卫 {#guards}
 

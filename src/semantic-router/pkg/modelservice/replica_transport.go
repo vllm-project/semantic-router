@@ -46,7 +46,8 @@ func (p *replicaPool) Do(request *http.Request) (*http.Response, error) {
 	copied := *request.URL
 	target.URL = &copied
 	target.URL.Scheme, target.URL.Host, target.URL.User = base.Scheme, base.Host, base.User
-	target.URL.Path = strings.TrimRight(base.Path, "/") + request.URL.Path
+	target.URL.RawPath = strings.TrimRight(base.EscapedPath(), "/") + request.URL.EscapedPath()
+	target.URL.Path, _ = url.PathUnescape(target.URL.RawPath)
 	target.Host = base.Host
 	target.Header = request.Header.Clone()
 	target.Header.Del("Content-Length")

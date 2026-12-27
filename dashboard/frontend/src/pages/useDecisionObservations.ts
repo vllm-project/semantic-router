@@ -92,13 +92,18 @@ export function externalDecisionHealth(
 ): ExternalDecisionHealth | null {
   if (!observations) return null
   const latency = observations.latency.find((entry) => entry.deployment === deployment)
-  const calls = observations.models.find((entry) => entry.model === (model || deployment))
-  const requests = calls?.requests ?? 0
-  const answered = Math.max(0, requests - (calls?.failed ?? 0))
+  // Replay names a deployment's System One calls by its served model or by the
+  // deployment itself, depending on the deployment: count both.
+  const names = new Set([deployment, model].filter(Boolean))
+  const calls = observations.models.filter((entry) => names.has(entry.model))
+  const sum = (pick: (entry: (typeof calls)[number]) => number) =>
+    calls.reduce((total, entry) => total + pick(entry), 0)
+  const requests = sum((entry) => entry.requests ?? 0)
+  const answered = Math.max(0, requests - sum((entry) => entry.failed ?? 0))
   return {
     requests,
     answered,
-    timedOut: calls?.timed_out ?? 0,
+    timedOut: sum((entry) => entry.timed_out ?? 0),
     successRate: requests ? answered / requests : null,
     p50: latency?.p50_ms,
     p95: latency?.p95_ms,

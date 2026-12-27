@@ -110,6 +110,7 @@ func prepareDuplicateLoRAPrimary(t *testing.T, router *OpenAIRouter) *RequestCon
 func TestPrimarySuccessAccountingUsesSelectedLoRABackend(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.CircuitBreaker.ConsecutiveFailures = 1
+	policy.CircuitBreaker.MinDistinctSessions = 1
 	router := setupDuplicateLoRAAccountingRouter(t, policy)
 	ctx := prepareDuplicateLoRAPrimary(t, router)
 	circuitBreaker := router.FallbackOrchestrator.CircuitBreaker()
@@ -127,6 +128,7 @@ func TestPrimaryFailureAccountingUsesSelectedLoRABackend(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.MaxAttempts = 1
 	policy.CircuitBreaker.ConsecutiveFailures = 1
+	policy.CircuitBreaker.MinDistinctSessions = 1
 	router := setupDuplicateLoRAAccountingRouter(t, policy)
 	ctx := prepareDuplicateLoRAPrimary(t, router)
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
@@ -1885,6 +1887,7 @@ func TestFallbackRecipeCircuitBreakerConfigApplied(t *testing.T) {
 			ConsecutiveFailures: 1, // Recipe-level override
 			CooldownPeriod:      15 * time.Second,
 			HalfOpenProbes:      1,
+			MinDistinctSessions: 1,
 		},
 	}
 	defaultRecipePolicy := fallback.FallbackPolicy{
@@ -3118,6 +3121,8 @@ func TestFallbackPreservesInflightModelOwnershipDuringSettlement(t *testing.T) {
 
 	router.fallbackCaller = func(callCtx context.Context, model string, body []byte, headers map[string]string) ([]byte, int, error) {
 		if model == candidateModel {
+			require.Zero(t, inflight.Get(primaryModel))
+			require.Equal(t, 2, inflight.Get(candidateModel))
 			return candidateRespJSON, http.StatusOK, nil
 		}
 		return nil, http.StatusInternalServerError, errors.New("unexpected model")

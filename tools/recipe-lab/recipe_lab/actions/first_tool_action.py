@@ -1,13 +1,15 @@
 """Edit one v0.5 model reference for tools with no visible assistant history."""
 
-from recipe_lab.actions.window_action import named, space_mapping
+from recipe_lab.actions.window_action import guard_leaves, named, space_mapping
 from recipe_lab.core.loop_evidence import check, require_isolated, sha
 
 
 def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
     space = space_mapping(raw)
     identity = ("public_model", "recipe", "decision")
-    signals = ("tools_signal", "disabled_signal", "assistant_signal")
+    required = ("tools_signal", "disabled_signal")
+    optional = ("assistant_signal",)
+    declared = {k for k in optional if space.get(k) is not None}
     check(
         set(space)
         == {
@@ -16,7 +18,8 @@ def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
             "base_config_sha256",
             "allowed_models",
             *identity,
-            *signals,
+            *required,
+            *declared,
         }
         and space["schema"] == "recipe-lab-first-tool-space-v1"
         and space["action"] == "first_tool_model",
@@ -30,10 +33,11 @@ def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
     check(
         all(
             isinstance(space[k], str) and space[k].strip()
-            for k in (*identity, *signals)
+            for k in (*identity, *required, *declared)
         )
-        and len({space[k] for k in signals}) == 3,  # noqa: PLR2004
-        "expected named targets and three distinct conversation signals",
+        and len({space[k] for k in (*required, *declared)})
+        == len(required) + len(declared),
+        "expected named targets and distinct conversation signals",
     )
     allowed = space["allowed_models"]
     check(
@@ -83,12 +87,17 @@ def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
     decision = named(recipe["decisions"], space["decision"], "decision")
     refs = decision.get("modelRefs")
     check(
-        decision.get("algorithm") == {"type": "static"}
+        (decision.get("algorithm") or {}).get("type") == "static"
         and isinstance(refs, list)
         and len(refs) == 1
         and isinstance(refs[0], dict)
         and set(refs[0]) == {"model"},
         "first-tool action requires one plain static model reference",
+    )
+    minimum = (decision.get("algorithm") or {}).get("minimum_candidates", 1)
+    check(
+        type(minimum) is int and 1 <= minimum <= len(refs),
+        f"the decision declares {minimum!r} candidates for {len(refs)} model reference(s)",
     )
     before = refs[0]["model"]
     check(
@@ -101,6 +110,12 @@ def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
         **recipe,
         "decisions": [changed if d is decision else d for d in recipe["decisions"]],
     }
+    scope = (
+        "all requests matching this decision; the guard requires tools offered "
+        "and tool choice enabled"
+    )
+    if space.get("assistant_signal") is not None:
+        scope += ", with no assistant messages visible to the Router"
     return {
         **doc,
         "recipes": [replacement if r is recipe else r for r in doc["recipes"]],
@@ -109,48 +124,71 @@ def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
         "decision": space["decision"],
         "before_model": before,
         "after_model": model,
-        "request_scope": "tools offered, tool use enabled, zero assistant messages visible to the Router",
+        "request_scope": scope,
     }
 
 
-def verify_guards(recipe, decision, space):
-    sources = (
-        ("tools_signal", {"type": "tool_definition"}, True),
-        ("disabled_signal", {"type": "tool_choice_none"}, False),
-        ("assistant_signal", {"type": "message", "role": "assistant"}, True),
+def _counted(signal, source, *, at_least_one=False):
+    """An existence guard or a positive count over one declared source."""
+    feature = signal.get("feature") or {}
+    if feature.get("source") != source:
+        return False
+    if feature.get("type") == "exists":
+        return True
+    return (
+        feature.get("type") == "count"
+        and set(signal.get("predicate") or {}) == {"gte"}
+        and type(signal["predicate"]["gte"]) in (int, float)
+        and (not at_least_one or signal["predicate"]["gte"] == 1)
     )
+
+
+def verify_guards(recipe, decision, space):
+    """A conjunction must require an offered tool and an enabled tool choice."""
     rules = decision.get("rules")
     check(isinstance(rules, dict), "expected a first-tool decision rule mapping")
-    conditions = rules.get("conditions")
     check(
-        set(rules) == {"operator", "on_unknown", "conditions"}
-        and rules.get("operator") == "AND"
-        and rules.get("on_unknown") == "no_match"
-        and isinstance(conditions, list)
-        and len(conditions) == len(sources),
-        "expected the three first-tool guards in an AND that declines unknown inputs",
+        rules.get("on_unknown") == "no_match",
+        "expected the first-tool decision to decline unknown inputs",
     )
     signals = recipe.get("signals")
     check(isinstance(signals, dict), "first-tool recipe requires conversation signals")
-    for key, source, counted in sources:
-        name = space[key]
-        signal = named(signals.get("conversation"), name, "conversation signal")
-        feature = {"type": "count" if counted else "exists", "source": source}
-        expected = {"name": name, "feature": feature}
-        if counted:
-            expected["predicate"] = {"gte": 1}
+    conversation = signals.get("conversation")
+    tools_name = space["tools_signal"]
+    disabled_name = space["disabled_signal"]
+    assistant_name = space.get("assistant_signal")
+    tools = named(conversation, tools_name, "conversation signal")
+    check(
+        _counted(tools, {"type": "tool_definition"}, at_least_one=True),
+        f"{tools_name}: incompatible first-tool signal",
+    )
+    disabled = named(conversation, disabled_name, "conversation signal")
+    check(
+        {k: v for k, v in disabled.items() if k != "description"}
+        == {
+            "name": disabled_name,
+            "feature": {"type": "exists", "source": {"type": "tool_choice_none"}},
+        },
+        f"{disabled_name}: incompatible tool-choice guard",
+    )
+    if assistant_name is not None:
+        assistant = named(conversation, assistant_name, "conversation signal")
         check(
-            {k: v for k, v in signal.items() if k != "description"} == expected
-            and (not counted or type(signal["predicate"]["gte"]) in (int, float)),
-            f"{name}: incompatible first-tool signal",
+            _counted(
+                assistant,
+                {"type": "message", "role": "assistant"},
+                at_least_one=True,
+            ),
+            f"{assistant_name}: incompatible assistant-message guard",
         )
-        reference = {"type": "conversation", "name": name}
-        condition = (
-            reference
-            if key == "tools_signal"
-            else {"operator": "NOT", "conditions": [reference]}
-        )
-        check(
-            conditions.count(condition) == 1,
-            f"{name}: missing or repeated first-tool guard",
-        )
+    for positives, negatives in guard_leaves(rules):
+        if (
+            positives.count(tools_name) == 1
+            and negatives.count(disabled_name) == 1
+            and (assistant_name is None or negatives.count(assistant_name) == 1)
+        ):
+            return
+    raise ValueError(
+        "expected one conjunction that requires tools offered and tool choice enabled"
+        + ("" if assistant_name is None else " with no visible assistant message")
+    )

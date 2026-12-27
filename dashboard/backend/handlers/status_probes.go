@@ -13,8 +13,35 @@ import (
 )
 
 // isRunningInContainer checks if the current process is running inside a Docker container.
+// kubernetesNamespaceFile is the service account's namespace in a pod; tests
+// point it elsewhere.
+var kubernetesNamespaceFile = serviceAccountNamespaceFile
+
+// runningInKubernetes reads the signals a pod gets: the API server's address in
+// KUBERNETES_SERVICE_HOST, set in every pod, or its service account's namespace
+// file, present when the token is mounted.
+func runningInKubernetes() bool {
+	if strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST")) != "" {
+		return true
+	}
+	_, err := os.Stat(kubernetesNamespaceFile)
+	return err == nil
+}
+
+// containerDeploymentType names how the containerized stack is deployed.
+func containerDeploymentType() string {
+	if runningInKubernetes() {
+		return "kubernetes"
+	}
+	return "docker"
+}
+
 func isRunningInContainer() bool {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
+		return true
+	}
+	// Under cgroup v2, /proc/1/cgroup does not name the runtime.
+	if runningInKubernetes() {
 		return true
 	}
 

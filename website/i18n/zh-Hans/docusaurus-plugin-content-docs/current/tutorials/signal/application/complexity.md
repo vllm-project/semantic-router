@@ -1,4 +1,6 @@
 ---
+title: 复杂度信号
+description: complexity 评估一个请求要回答好有多难：easy、medium 或 hard。
 is_mtpe: false
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

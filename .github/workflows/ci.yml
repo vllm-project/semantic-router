@@ -123,8 +123,8 @@ jobs:
 
   # The CUDA and ROCm images are the longest builds and nothing in the run
   # consumes them before the gate, so they start once the source checks have
-  # not failed: a run that fails them, or that a newer push cancels meanwhile,
-  # spends no accelerator build.
+  # not failed: a run that fails them, or that is cancelled meanwhile, spends no
+  # accelerator build.
   image-distribution:
     name: Artifacts / Distribution Images
     needs: [plan, quality, generated]

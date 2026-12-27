@@ -77,6 +77,7 @@
             "x-vsr-debug",
             "x-vsr-delegated-credential",
             "x-vsr-early-hints",
+            "x-vsr-finish-reason",
             "x-vsr-internal-auth",
             "x-vsr-kv-cache-id",
             "x-vsr-kv-mapper-id",
@@ -101,6 +102,7 @@
             "x-vsr-skip-processing",
             "x-vsr-systemone-backend",
             "x-vsr-trace",
+            "x-vsr-turn-kind",
             "x-vsr-upstream-host",
             "x-vsr-warnings"
           ]
@@ -207,6 +209,10 @@
             {
               "name": "x-vsr-selected-model",
               "value": "general-large"
+            },
+            {
+              "name": "x-vsr-turn-kind",
+              "value": "instruction"
             },
             {
               "name": "x-vsr-replay-id",
@@ -324,6 +330,10 @@
       {
         "name": "x-vsr-selected-model",
         "value": "general-large"
+      },
+      {
+        "name": "x-vsr-turn-kind",
+        "value": "instruction"
       },
       {
         "name": "x-vsr-replay-id",

@@ -4,6 +4,7 @@
 package redisconn
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -23,11 +24,23 @@ type Options struct {
 	// Timeout bounds each dial, read, write and pool wait; 0 keeps go-redis's
 	// defaults.
 	Timeout time.Duration
+	// DialTimeout, ReadTimeout and WriteTimeout, when set, replace Timeout for
+	// their step. A short dial also bounds each Sentinel lookup, so a Sentinel
+	// that no longer answers costs that long before the next one is asked.
+	DialTimeout, ReadTimeout, WriteTimeout time.Duration
 	// PoolSize bounds the client's connections; 0 keeps go-redis's default.
 	PoolSize int
 	// MaxRetries retries a command that failed on the network, as during a
 	// failover; 0 keeps go-redis's default of 3, -1 disables retries.
 	MaxRetries int
+}
+
+// step is one step's timeout: its own when set, else Timeout.
+func (o Options) step(own time.Duration) time.Duration {
+	if own > 0 {
+		return own
+	}
+	return o.Timeout
 }
 
 // NewClient builds a client for cfg: a Sentinel failover client when cfg names
@@ -53,15 +66,25 @@ func NewClient(cfg *config.RedisConnectionConfig, opts Options) (redis.Universal
 		if err != nil {
 			return nil, err
 		}
-		return redis.NewFailoverClient(failoverOptions(cfg, password, sentinelPassword, tlsConfig, opts)), nil
+		return sentinelClient{redis.NewFailoverClient(failoverOptions(cfg, password, sentinelPassword, tlsConfig, opts))}, nil
 	}
 	return redis.NewClient(serverOptions(cfg, password, tlsConfig, opts)), nil
+}
+
+type sentinelClient struct{ *redis.Client }
+
+// Pin SET NX to one connection: if its reply is lost, redialing and replaying
+// the create could report that our own write already existed.
+func (c sentinelClient) SetNX(ctx context.Context, key string, value any, expiration time.Duration) *redis.BoolCmd {
+	conn := c.Conn()
+	defer conn.Close()
+	return conn.SetNX(ctx, key, value, expiration)
 }
 
 func serverOptions(cfg *config.RedisConnectionConfig, password string, tlsConfig *tls.Config, opts Options) *redis.Options {
 	return &redis.Options{
 		Addr: strings.TrimSpace(cfg.Address), Username: cfg.Username, Password: password, DB: cfg.Database,
-		DialTimeout: opts.Timeout, ReadTimeout: opts.Timeout, WriteTimeout: opts.Timeout, PoolTimeout: opts.Timeout,
+		DialTimeout: opts.step(opts.DialTimeout), ReadTimeout: opts.step(opts.ReadTimeout), WriteTimeout: opts.step(opts.WriteTimeout), PoolTimeout: opts.Timeout,
 		ContextTimeoutEnabled: true, PoolSize: opts.PoolSize, MaxRetries: opts.MaxRetries, TLSConfig: tlsConfig,
 	}
 }
@@ -73,7 +96,7 @@ func failoverOptions(cfg *config.RedisConnectionConfig, password, sentinelPasswo
 		SentinelUsername: cfg.Sentinel.Username,
 		SentinelPassword: sentinelPassword,
 		Username:         cfg.Username, Password: password, DB: cfg.Database,
-		DialTimeout: opts.Timeout, ReadTimeout: opts.Timeout, WriteTimeout: opts.Timeout, PoolTimeout: opts.Timeout,
+		DialTimeout: opts.step(opts.DialTimeout), ReadTimeout: opts.step(opts.ReadTimeout), WriteTimeout: opts.step(opts.WriteTimeout), PoolTimeout: opts.Timeout,
 		ContextTimeoutEnabled: true, PoolSize: opts.PoolSize, MaxRetries: opts.MaxRetries, TLSConfig: tlsConfig,
 	}
 }

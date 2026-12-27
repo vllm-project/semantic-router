@@ -60,7 +60,14 @@ class EngineArgs:
     model's family. ``max_model_len`` is the most input tokens one question of
     a Decision model may have: it lowers the package's limit, never raises it,
     and a longer question fails with ``max_length_exceeded`` before any
-    forward; None keeps the package's limit.
+    forward; None keeps the package's limit. ``layer_yield_tokens`` lets a batch of
+    more tokens than that pause between its backbone layers, so waiting
+    batches within it whose requests are expected to finish first run before
+    it continues (``scheduler.yielding``); 0 never pauses. ``batch_invariant``
+    answers every row the same alone or in any batch: the kernels run their
+    ``invariant`` variants where the device has them, and a model that still
+    answers a row differently in a batch runs each row alone. It runs at
+    ``dtype`` auto without shared context.
     """
 
     max_num_seqs: int | None = None
@@ -69,6 +76,8 @@ class EngineArgs:
     dtype: str = "auto"
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    layer_yield_tokens: int = 0
+    batch_invariant: bool = False
 
     def __post_init__(self) -> None:
         if self.max_num_seqs is not None:
@@ -108,6 +117,18 @@ class EngineArgs:
                 raise ValueError("max_model_len must be an integer")
             if self.max_model_len < 1:
                 raise ValueError("max_model_len must be at least 1")
+        if isinstance(self.layer_yield_tokens, bool) or not isinstance(
+            self.layer_yield_tokens, int
+        ):
+            raise ValueError("layer_yield_tokens must be an integer")
+        if self.layer_yield_tokens < 0:
+            raise ValueError("layer_yield_tokens must be at least 0")
+        if not isinstance(self.batch_invariant, bool):
+            raise ValueError("batch_invariant must be a boolean")
+        if self.batch_invariant and self.enable_shared_context:
+            raise ValueError("batch_invariant runs without enable_shared_context")
+        if self.batch_invariant and self.dtype != "auto":
+            raise ValueError("batch_invariant runs at dtype auto only")
 
     def describe(self, shared_context: bool) -> dict[str, Any]:
         """The arguments as ``/v1/models`` reports them, with shared context resolved."""
@@ -118,6 +139,8 @@ class EngineArgs:
             "dtype": self.dtype,
             "enable_shared_context": shared_context,
             "max_model_len": self.max_model_len,
+            "layer_yield_tokens": self.layer_yield_tokens,
+            "batch_invariant": self.batch_invariant,
         }
 
 
@@ -135,11 +158,20 @@ MODEL_FIELDS = {
 }
 
 
+def _valid_memory_budget(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value > 0
+    return isinstance(value, float) and math.isfinite(value) and value > 0
+
+
 @dataclass(frozen=True)
 class ModelConfig:
     """One served model: its artifact, served name, placement, family options and engine arguments.
 
-    An engine argument left None takes the process's (``ServeConfig.engine_args``).
+    ``memory_budget_gib`` and any engine argument left None take the process's
+    (``ServeConfig.memory_budget_gib`` and ``ServeConfig.engine_args``).
     """
 
     model: str
@@ -156,6 +188,8 @@ class ModelConfig:
     dtype: str | None = None
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    layer_yield_tokens: int | None = None
+    batch_invariant: bool | None = None
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""
@@ -244,13 +278,17 @@ class ServeConfig:
             if isinstance(value, bool) or not isinstance(value, int) or value < least:
                 kind = "positive" if least else "non-negative"
                 raise OptionError(name, f"must be a {kind} integer")
-        if self.memory_budget_gib is not None and (
-            isinstance(self.memory_budget_gib, bool)
-            or not isinstance(self.memory_budget_gib, (int, float))
-            or not math.isfinite(self.memory_budget_gib)
-            or self.memory_budget_gib <= 0
+        if self.memory_budget_gib is not None and not _valid_memory_budget(
+            self.memory_budget_gib
         ):
             raise OptionError("memory_budget_gib", "must be a positive number of GiB")
+        for index, model in enumerate(self.models):
+            if model.memory_budget_gib is not None and not _valid_memory_budget(
+                model.memory_budget_gib
+            ):
+                raise ValueError(
+                    f"models[{index}].memory_budget_gib must be a positive number of GiB"
+                )
         for name in (
             "load_retry_seconds",
             "forward_timeout_seconds",
@@ -337,6 +375,11 @@ def load_models_file(
         options = entry.get("options") or {}
         if not isinstance(options, Mapping):
             raise ValueError(f"{path}: models[{index}].options must be a mapping")
+        budget = entry.get("memory_budget_gib")
+        if budget is not None and not _valid_memory_budget(budget):
+            raise ValueError(
+                f"{path}: models[{index}].memory_budget_gib must be a positive number of GiB"
+            )
         config = ModelConfig(
             **{
                 **(placement or {}),

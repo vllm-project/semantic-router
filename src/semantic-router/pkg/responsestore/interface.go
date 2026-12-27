@@ -124,6 +124,9 @@ type StoreConfig struct {
 	// address fields, such as one of global.stores.redis, which may follow a
 	// Sentinel primary. The store owns and closes it.
 	Client redis.UniversalClient `yaml:"-" json:"-"`
+
+	// Sealer, when set, seals the Redis store's records (response_api.encryption).
+	Sealer *RecordSealer `yaml:"-" json:"-"`
 }
 
 // StoreBackendType defines available store backends.
@@ -203,6 +206,10 @@ type RedisStoreConfig struct {
 	// Default: 3 seconds
 	// Set to -1 to disable timeout.
 	WriteTimeout int `yaml:"write_timeout,omitempty" json:"write_timeout,omitempty"`
+
+	// FailoverBudget bounds, in seconds, how long one store operation waits
+	// for a writable primary during a failover. Default: 10 seconds.
+	FailoverBudget int `yaml:"failover_budget,omitempty" json:"failover_budget,omitempty"`
 
 	// TLS/SSL settings
 	// TLSEnabled enables TLS/SSL for secure connections.

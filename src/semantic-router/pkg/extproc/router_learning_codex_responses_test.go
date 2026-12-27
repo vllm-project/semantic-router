@@ -274,9 +274,11 @@ func TestCodexLocalShellItemsAreRefusedAtIngress(t *testing.T) {
 }
 
 // A Responses request that continues stored state, by previous_response_id,
-// or that asks the Router to store its response with store: true keeps
-// today's identity: no conversation from the thread or the request, so scope
-// conversation holds nothing unless a conversation header is configured.
+// or that asks the Router to store its response with store: true names no
+// conversation from the thread or the request. Without the lineage that ties
+// its turns (no history read for the chain, no response id generated for
+// its start), scope conversation holds nothing unless a conversation header
+// is configured; TestAResponsesChainIsHeldByItsRoot covers the lineage.
 func TestCodexResponsesContinuationsKeepTheirIdentity(t *testing.T) {
 	router, registry := codexConversationRouter(t)
 	cfg := router.Config.RouterLearning.Protection

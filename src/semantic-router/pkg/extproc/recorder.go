@@ -146,6 +146,8 @@ func (r *OpenAIRouter) startRouterReplay(
 	linkReplayTitleThread(&record, ctx, prompt)
 	applyReplayFirstPromptName(&record, ctx, prompt)
 	applyReplayReviewSession(&record, headerSession)
+	record.RouteDiagnostics.SkippedQuestions = r.replaySkippedQuestions(ctx)
+	stampReplayStages(ctx, &record)
 	if !persistReplayRecord(ctx, recorder, record) {
 		return
 	}
@@ -264,6 +266,7 @@ func buildReplayRoutingRecord(
 	decisionTier, decisionPriority := replayDecisionMetadata(ctx)
 	record := routerreplay.RoutingRecord{
 		RequestID:                ctx.RequestID,
+		ClientProtocol:           string(ctx.SourceFormat),
 		SessionID:                ctx.SessionID,
 		TurnIndex:                replayUserTurnIndex(ctx),
 		Decision:                 decisionName,
@@ -275,6 +278,7 @@ func buildReplayRoutingRecord(
 		SelectedModel:            replaySelectedModel(selectedModel),
 		ReasoningMode:            replayReasoningMode(ctx),
 		LadderMove:               requestLadderMove(ctx),
+		TurnKind:                 ctx.turnKind(),
 		ConfidenceScore:          ctx.VSRSelectedDecisionConfidence,
 		ConfidenceScoreAvailable: ctx.VSRSelectedDecisionConfidenceScored,
 		SelectionMethod:          ctx.VSRSelectionMethod,
@@ -531,6 +535,7 @@ func (r *OpenAIRouter) finalizeRouterReplay(
 
 	r.refreshReplayModelCalls(ctx, recorder)
 	settleReplaySessionName(ctx, recorder, state)
+	settleReplayStages(ctx, recorder)
 	if err := recorder.FinalizeLifecycle(ctx.RouterReplayID, state, reason); err != nil {
 		logging.ComponentErrorEvent("extproc", "router_replay_lifecycle_update_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -600,9 +605,12 @@ func (r *OpenAIRouter) attachRouterReplayResponse(ctx *RequestContext, responseB
 	if isFinal {
 		state := routerreplay.LifecycleCompleted
 		reason := "response_complete"
-		if ctx.UpstreamStatusCode >= 400 {
+		switch {
+		case ctx.UpstreamStatusCode >= 400:
 			state = routerreplay.LifecycleFailed
 			reason = "upstream_error_response"
+		case refusalReachedClient(ctx):
+			reason = terminalReasonProviderRefusal
 		}
 		r.finalizeRouterReplay(ctx, state, reason)
 		if rec, ok := recorder.GetRecord(ctx.RouterReplayID); ok {

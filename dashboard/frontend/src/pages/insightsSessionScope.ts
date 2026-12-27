@@ -7,6 +7,7 @@ import {
   sessionParam,
 } from './insightsAgentIdentity'
 import { fetchInsightsJSON } from './insightsPageApi'
+import { SESSION_LOOKUP_WINDOW } from './insightsRunsData'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
 
 const RUNS = '/api/router/api/v1/observability/replays/runs'
@@ -25,7 +26,12 @@ export function sessionMatches(raw: string, runs: RunSummary[]): RunSummary[] {
 export function lookUpSession(raw: string): Promise<RunSummary[]> {
   const known = lookups.get(raw)
   if (known) return known
-  const query = new URLSearchParams({ search: raw, limit: String(LOOKUP_LIMIT), offset: '0' })
+  const query = new URLSearchParams({
+    search: raw,
+    since: SESSION_LOOKUP_WINDOW,
+    limit: String(LOOKUP_LIMIT),
+    offset: '0',
+  })
   const lookup = fetchInsightsJSON<RunListResponse>(`${RUNS}?${query.toString()}`, 'agent runs')
     .then((list) => sessionMatches(raw, list.data ?? []))
     .then((matches) => {
@@ -72,13 +78,14 @@ export function useSessionScope(value: string): SessionScope {
   useEffect(() => {
     if (direct || known) return undefined
     let current = true
-    lookUpSession(raw)
-      .then((matches) => {
-        if (current) setState((previous) => ({ ...previous, raw, matches }))
+    const settle = (matches: RunSummary[]) => {
+      if (!current) return
+      setState((previous) => {
+        if (previous.raw !== raw) return { raw, matches }
+        return { ...previous, matches }
       })
-      .catch(() => {
-        if (current) setState((previous) => ({ ...previous, raw, matches: [] }))
-      })
+    }
+    lookUpSession(raw).then(settle, () => settle([]))
     return () => {
       current = false
     }

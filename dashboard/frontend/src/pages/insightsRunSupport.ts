@@ -11,6 +11,7 @@ import type {
   RunReportedOutcome,
   RunSummary,
 } from './insightsRunTypes'
+import { DEFAULT_SESSION_WINDOW, sessionWindowHolding } from './sessionWindows'
 
 // How a run ended, as a status: only state is colored.
 export const RUN_STATUS_TONES: Record<string, StatusTone> = {
@@ -97,6 +98,28 @@ export function getRunPath(sessionId: string, step?: string) {
   const query = new URLSearchParams({ session: sessionParam(sessionId) })
   if (step) query.set('step', step)
   return `/observe/runs?${query.toString()}`
+}
+
+/** A session's page opened on its routing replay, which starts playing. */
+export function getReplayPath(sessionId: string, step?: string) {
+  const query = new URLSearchParams({ session: sessionParam(sessionId), replay: '1' })
+  if (step) query.set('step', step)
+  return `/observe/runs?${query.toString()}`
+}
+
+/**
+ * A run's session on the Memory page, in the shortest window that lists it;
+ * none for a Router that doesn't name the session there.
+ */
+export function getRoutingMemoryPath(
+  run: Pick<RunSummary, 'routing_memory_ref' | 'ended_at'>,
+  now = Date.now(),
+): string | undefined {
+  if (!run.routing_memory_ref) return undefined
+  const query = new URLSearchParams({ session: run.routing_memory_ref })
+  const window = sessionWindowHolding(run.ended_at, now)
+  if (window !== DEFAULT_SESSION_WINDOW) query.set('range', window)
+  return `/observe/routing-memory?${query.toString()}`
 }
 
 const isCurrency = (currency?: string) =>

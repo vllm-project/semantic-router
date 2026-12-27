@@ -55,7 +55,10 @@
             "opencode",
             "deepseek_harness",
             "cursor",
-            "openclaw"
+            "openclaw",
+            "antigravity",
+            "pi",
+            "copilot_cli"
           ]
         },
         "types": {
@@ -627,7 +630,9 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -906,6 +911,7 @@
             "responses",
             "messages",
             "images",
+            "image_edits",
             "speech",
             "systemone",
             "openai",
@@ -943,8 +949,15 @@
           },
           "type": "array"
         },
+        "max_tools": {
+          "type": "integer",
+          "minimum": 0
+        },
         "tokenizer": {
           "type": "string"
+        },
+        "prompt_cache": {
+          "$ref": "#/$defs/ModelPromptCache"
         },
         "display_name": {
           "type": "string"
@@ -1133,6 +1146,22 @@
         },
         "candidate_requirements": {
           "$ref": "#/$defs/CandidateRequirements"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "no_reading": {
+          "$ref": "#/$defs/NoReadingPolicy"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1187,7 +1216,9 @@
               "tools.defer_loading",
               "reasoning.signature",
               "reasoning_budget_tokens",
-              "store"
+              "store",
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -1197,6 +1228,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_tools_per_request": {
+          "type": "integer",
+          "maximum": 4096,
+          "minimum": 0
         },
         "routing_input": {
           "$ref": "#/$defs/RoutingInputConfig"
@@ -1475,6 +1517,9 @@
           ]
         },
         "half_open_probes": {
+          "type": "integer"
+        },
+        "min_distinct_sessions": {
           "type": "integer"
         }
       },
@@ -1915,6 +1960,22 @@
         "fallback": {
           "$ref": "#/$defs/FallbackOverride"
         },
+        "hosted_tool_executors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
+        },
+        "handoff": {
+          "$ref": "#/$defs/DecisionHandoff"
+        },
         "plugins": {
           "items": {
             "$ref": "#/$defs/DecisionPlugin"
@@ -1929,6 +1990,9 @@
         },
         "retention": {
           "$ref": "#/$defs/DecisionRetention"
+        },
+        "session_policy": {
+          "$ref": "#/$defs/DecisionSessionPolicy"
         },
         "output": {
           "$ref": "#/$defs/DecisionOutput"
@@ -1979,6 +2043,45 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "DecisionFreshGate": {
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "otherwise": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DecisionHandoff": {
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "after_tool_turns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "return_after_failures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "to"
+      ]
     },
     "DecisionLearningAdaptationConfig": {
       "properties": {
@@ -2387,6 +2490,26 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "DecisionSessionPolicy": {
+      "properties": {
+        "value_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fresh_gate": {
+          "$ref": "#/$defs/DecisionFreshGate"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "DelegatedCredentialConfig": {
       "properties": {
         "enabled": {
@@ -2415,6 +2538,20 @@
         },
         "api_key_file": {
           "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DeploymentBreaker": {
+      "properties": {
+        "failures": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "open_ms": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false,
@@ -3515,6 +3652,7 @@
               "responses",
               "messages",
               "images",
+              "image_edits",
               "speech",
               "systemone",
               "openai",
@@ -4481,6 +4619,21 @@
           "type": "integer",
           "minimum": 1
         },
+        "hedge_after_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_in_flight": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_in_flight_per_key": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "breaker": {
+          "$ref": "#/$defs/DeploymentBreaker"
+        },
         "generation": {
           "$ref": "#/$defs/DeploymentGeneration"
         },
@@ -4552,6 +4705,25 @@
         },
         "cache_write_1h_per_1m": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ModelPromptCache": {
+      "properties": {
+        "automatic": {
+          "type": "boolean"
+        },
+        "ttl": {
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
+        },
+        "keep_warm": {
+          "$ref": "#/$defs/PromptCacheKeepWarm"
         }
       },
       "additionalProperties": false,
@@ -4827,6 +4999,46 @@
       "type": "object",
       "required": [
         "max_output_tokens"
+      ]
+    },
+    "NoReadingPolicy": {
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "route",
+            "hold"
+          ]
+        },
+        "rules": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "start": {
+          "$ref": "#/$defs/NoReadingStart"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "NoReadingStart": {
+      "properties": {
+        "decision": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "decision"
       ]
     },
     "Normalization": {
@@ -5290,6 +5502,24 @@
         },
         "miss": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PromptCacheKeepWarm": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_reads": {
+          "type": "integer",
+          "maximum": 12,
+          "minimum": 0
+        },
+        "min_prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false,
@@ -5899,6 +6129,21 @@
         },
         "redis": {
           "$ref": "#/$defs/ResponseAPIRedisConfig"
+        },
+        "encryption": {
+          "$ref": "#/$defs/ResponseAPIEncryptionConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ResponseAPIEncryptionConfig": {
+      "properties": {
+        "key_env": {
+          "type": "string"
+        },
+        "previous_key_env": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -5943,6 +6188,9 @@
           "type": "integer"
         },
         "write_timeout": {
+          "type": "integer"
+        },
+        "failover_budget": {
           "type": "integer"
         },
         "tls_enabled": {
@@ -6153,6 +6401,9 @@
             "annotate",
             "none"
           ]
+        },
+        "hold_stream": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -6272,6 +6523,13 @@
         },
         "body": {
           "type": "string"
+        },
+        "synthesize": {
+          "type": "string",
+          "enum": [
+            "none",
+            "conversation_start"
+          ]
         }
       },
       "additionalProperties": false,
@@ -6319,6 +6577,9 @@
         },
         "hold_decision_on_tool_turns": {
           "type": "boolean"
+        },
+        "session_policy": {
+          "$ref": "#/$defs/SessionPolicyConfig"
         }
       },
       "additionalProperties": false,
@@ -6431,6 +6692,9 @@
         },
         "redis": {
           "$ref": "#/$defs/RouterLearningRedisStateStoreConfig"
+        },
+        "experience_share": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -6917,6 +7181,224 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "SessionFailoverConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "cooldown_seconds": {
+          "type": "integer",
+          "maximum": 86400,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionFreshGateConfig": {
+      "properties": {
+        "calibration_id": {
+          "type": "string"
+        },
+        "score_threshold": {
+          "type": "number",
+          "maximum": 2,
+          "minimum": -1
+        },
+        "type_threshold": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        },
+        "code_harnesses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionMemoryConfig": {
+      "properties": {
+        "ttl_seconds": {
+          "type": "integer",
+          "maximum": 86400,
+          "minimum": 60
+        },
+        "max_bytes": {
+          "type": "integer",
+          "maximum": 16384,
+          "minimum": 1024
+        },
+        "opener_excerpt_bytes": {
+          "type": "integer",
+          "maximum": 400,
+          "minimum": 16
+        },
+        "max_instructions": {
+          "type": "integer",
+          "maximum": 64,
+          "minimum": 4
+        },
+        "max_segments": {
+          "type": "integer",
+          "maximum": 32,
+          "minimum": 2
+        },
+        "max_warm_models": {
+          "type": "integer",
+          "maximum": 16,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
+        },
+        "memory": {
+          "$ref": "#/$defs/SessionMemoryConfig"
+        },
+        "questions": {
+          "$ref": "#/$defs/SessionPolicyQuestions"
+        },
+        "cues": {
+          "$ref": "#/$defs/SessionPolicyCues"
+        },
+        "calibration_id": {
+          "type": "string"
+        },
+        "priors_file": {
+          "type": "string"
+        },
+        "priors": {
+          "$ref": "#/$defs/SessionPriorsConfig"
+        },
+        "value_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "margin_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "failover": {
+          "$ref": "#/$defs/SessionFailoverConfig"
+        },
+        "fresh_gate": {
+          "$ref": "#/$defs/SessionFreshGateConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyCues": {
+      "properties": {
+        "another_approach": {
+          "type": "string"
+        },
+        "satisfied": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string"
+        },
+        "back": {
+          "type": "string"
+        },
+        "wrong": {
+          "type": "string"
+        },
+        "reask": {
+          "type": "string"
+        },
+        "faster": {
+          "type": "string"
+        },
+        "deeper": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyQuestions": {
+      "properties": {
+        "continuity": {
+          "type": "string"
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "pace": {
+          "type": "string"
+        },
+        "complexity": {
+          "type": "string"
+        },
+        "task_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPriorRates": {
+      "properties": {
+        "easy": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        },
+        "medium": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        },
+        "hard": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "easy",
+        "medium",
+        "hard"
+      ]
+    },
+    "SessionPriorsConfig": {
+      "properties": {
+        "bottom": {
+          "$ref": "#/$defs/SessionPriorRates"
+        },
+        "middle": {
+          "$ref": "#/$defs/SessionPriorRates"
+        },
+        "top": {
+          "$ref": "#/$defs/SessionPriorRates"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "ShadowBudgetConfig": {
       "properties": {
         "max_response_bytes": {
@@ -7156,6 +7638,12 @@
           "enum": [
             "parts",
             "text"
+          ]
+        },
+        "session_memory": {
+          "type": "string",
+          "enum": [
+            "segment"
           ]
         }
       },

@@ -220,11 +220,12 @@ class Vela3D3Family(ModelFamily):
             # The package is validated as its own model (its own registry pin,
             # tests and surfaces), so it consents to the measured approximate
             # kernels for itself -- the fla-npu chunk on the SoCs its records
-            # cover (npu-fla-chunk-ascend950dt.md,
-            # npu-fla-chunk-ascend910b1.md), behind the FLA_NPU_APPROXIMATE
+            # cover (npu-fla-chunk-ascend950dt.md, npu-fla-chunk-ascend910b1.md,
+            # npu-fla-chunk-ascend910_93.md), behind the FLA_NPU_APPROXIMATE
             # opt-in. The consent is scoped to the npu: the CUDA and ROCm
-            # approximate kernels (cuda-fused-approximate.md) keep the base's
-            # consent, which is off -- no GPU record covers this family. The
+            # approximate kernels keep the base's consent, which is off -- on
+            # CUDA they change span answers of vela3-lite and a decision of
+            # vela3-mini (cuda-fused-approximate.md). The
             # decision3 base's own dtype is otherwise unchanged.
             # BF16 on a CPU class rests on this model's own BF16 references, not the base's.
             dtype=replace(
@@ -263,7 +264,7 @@ class Vela3D3Family(ModelFamily):
                     details.span, _names_only if definer is None else definer.define
                 ),
                 renderer=Renderer(model.prompts, model.codes),
-                reader=SpanReader(engine_model, heads),
+                reader=SpanReader(engine_model, heads, pad_id=model.pad_id),
             ),
         )
         model.info = replace(

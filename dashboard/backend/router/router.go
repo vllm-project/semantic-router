@@ -85,6 +85,7 @@ func Setup(cfg *config.Config, setupResolver *setupmode.Resolver) *Server {
 		clientNetworks:           clientNetworks,
 	})
 	registerSRBenchRoutes(mux, cfg)
+	rsiHandler := registerRSIRoutes(mux, cfg)
 	mcpManager := SetupMCP(mux, cfg, wf)
 	setupTrainingRoutes(mux, cfg, wf)
 	registerProxyRoutes(mux, cfg, authSvc, setupResolver, recipeStore)
@@ -113,7 +114,7 @@ func Setup(cfg *config.Config, setupResolver *setupmode.Resolver) *Server {
 			if cp != nil {
 				projectionClose = cp.Close()
 			}
-			return errors.Join(statusMonitor.Close(), capabilityProber.Close(), statusHistory.Close(), projectionClose, wf.Close())
+			return errors.Join(statusMonitor.Close(), capabilityProber.Close(), rsiHandler.Close(), statusHistory.Close(), projectionClose, wf.Close())
 		},
 	}
 }

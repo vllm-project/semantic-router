@@ -50,6 +50,28 @@ describe('decision observations', () => {
     ).toBeNull()
   })
 
+  it('counts the calls Replay records under the deployment name too', () => {
+    const byDeployment = {
+      ...observed,
+      models: [
+        { model: 'remote-decider', calls: 5, requests: 4, failed: 1, timed_out: 0 },
+        { model: 'synthetic-decider', calls: 2, requests: 2, failed: 0, timed_out: 1 },
+        { model: 'other-decider', calls: 3, requests: 3, failed: 0, timed_out: 0 },
+      ],
+    }
+    expect(
+      externalDecisionHealth(byDeployment, 'remote-decider', 'synthetic-decider'),
+    ).toMatchObject({
+      requests: 6,
+      answered: 5,
+      timedOut: 1,
+    })
+    expect(externalDecisionHealth(byDeployment, 'remote-decider')).toMatchObject({
+      requests: 4,
+      answered: 3,
+    })
+  })
+
   it('formats rates and latencies', () => {
     expect(formatRate(0.975)).toBe('97.5%')
     expect(formatRate(1)).toBe('100%')

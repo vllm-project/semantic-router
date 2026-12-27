@@ -100,6 +100,25 @@ global:
 - 剔除从不拿走正在服务的副本。只有在该副本开始超时之后另一个就绪副本回答过，才会剔除它，所以在每个副本上都慢的模型会保留全部副本。同时被剔除的副本最多占 `max_ejection_percent`（总可以剔除一个），只有一个 worker 的部署从不剔除它。如果没有别的副本能接请求，被剔除的副本会重新服务。
 - Inventory 把被剔除的副本报告为 `ejected` 状态。Router 记录 `replica_ejected`、`replica_readmitted` 日志，以及上述规则拦下剔除时的 `replica_ejection_withheld`，并在[指标](../reference/metrics.md)中统计剔除和恢复次数。
 
+## 把一个 worker 拆到多块 GPU {#split-one-worker-across-gpus}
+
+一块 GPU 放不下的模型，可以作为一个 worker 运行在同一种加速器的多块 GPU 上。把它的 `device` 设为一个列表，runtime 就会把模型的 decoder 层拆成连续的段，每块 GPU 一段：
+
+```yaml title="config.yaml"
+global:
+  model_catalog:
+    deployments:
+      primary:
+        provider: model_runtime
+        artifact: vllm-sr/Decision-2.0-Vega-27B
+        device: cuda:0,cuda:1
+```
+
+- 列表要列出同一种加速器的两块或更多块不同 GPU，每块都带索引。`auto` 从不拆分模型。
+- 拆分按层进行，不是张量并行：每一层完整地在一块 GPU 上运行，再把隐藏状态交给下一段。
+- 目前只有 CUDA 和 Qwen3.5 骨干的模型能拆分；其他模型收到列表时，runtime 会在启动时拒绝。
+- 每个副本可以有自己的列表，例如 `cuda:0,cuda:1` 和 `cuda:2,cuda:3`。`vllm-sr serve --target kubernetes` 会申请这些列表里的每一块 GPU。
+
 ## CPU 线程 {#cpu-threads}
 
 每个托管的 CPU worker 默认使用 Router 可用 CPU 预算的一半（向下取整），至少 1 个线程，最多 16 个。要为每个 worker 选择不同的线程数，请在启动栈之前设置一个正整数：

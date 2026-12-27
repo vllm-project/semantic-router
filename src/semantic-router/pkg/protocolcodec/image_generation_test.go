@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -118,6 +119,50 @@ func assertEncodedGeneratedImageResult(t *testing.T, engine *Engine, response ll
 	}
 	if len(wire.Output) != 1 || string(wire.Output[0]["result"]) != want {
 		t.Fatalf("encoded result = %s, want %s\n%s", wire.Output[0]["result"], want, encoded.Body)
+	}
+}
+
+// gatewayImageItem is an image_generation_call as OpenAI's Responses API
+// writes it behind a gateway: with the operation it ran and the settings it
+// chose beside the result.
+const gatewayImageItem = `{"id":"ig_gateway_1","type":"image_generation_call","status":"completed","action":"generate",` +
+	`"background":"opaque","output_format":"png","quality":"high","result":"ZmluYWw=","revised_prompt":"A plain red square.","size":"1024x1024"}`
+
+// The gateway's item decodes, buffered, streamed and as a client's history,
+// whatever settings it names beside the result.
+func TestResponsesGeneratedImageTakesTheGatewaysItem(t *testing.T) {
+	engine := NewBuiltinEngine()
+	buffered, _, _, err := engine.DecodeResponse(llmprotocol.OpenAIResponsesV1, []byte(
+		`{"id":"resp_image","object":"response","model":"image-model","status":"completed","output":[`+gatewayImageItem+`]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDecodedGeneratedImageResult(t, buffered, false, "ZmluYWw=")
+
+	event := func(sequence int, eventType, data string) string {
+		return "event: " + eventType + "\ndata: {\"type\":\"" + eventType + "\",\"sequence_number\":" + strconv.Itoa(sequence) + "," + data + "}\n\n"
+	}
+	stream := event(0, "response.created", `"response":{"id":"resp_image","object":"response","created_at":1,"model":"image-model","status":"in_progress","output":[]}`) +
+		event(1, "response.output_item.added", `"output_index":0,"item":{"type":"image_generation_call","id":"ig_gateway_1","status":"in_progress","action":"generate","result":null}`) +
+		event(2, "response.image_generation_call.in_progress", `"output_index":0,"item_id":"ig_gateway_1"`) +
+		event(3, "response.image_generation_call.generating", `"output_index":0,"item_id":"ig_gateway_1"`) +
+		event(4, "response.image_generation_call.completed", `"output_index":0,"item_id":"ig_gateway_1"`) +
+		event(5, "response.output_item.done", `"output_index":0,"item":`+gatewayImageItem) +
+		event(6, "response.completed", `"response":{"id":"resp_image","object":"response","created_at":1,"model":"image-model","status":"completed","output":[`+gatewayImageItem+`]}`)
+	streamed, _, err := engine.DecodeResponseStream(llmprotocol.OpenAIResponsesV1, []byte(stream),
+		llmprotocol.StreamContext{Context: context.Background(), PublicModel: "image-model", ProviderModel: "image-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDecodedGeneratedImageResult(t, streamed, false, "ZmluYWw=")
+
+	request, _, _, err := engine.DecodeRequest(llmprotocol.OpenAIResponsesV1, []byte(
+		`{"model":"image-model","input":[{"role":"user","content":"Draw a red square."},`+gatewayImageItem+`,{"role":"user","content":"Make it blue."}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image := request.Messages[1].Content[0].GeneratedImage; image == nil || image.Result == nil || *image.Result != "ZmluYWw=" {
+		t.Fatalf("history image = %+v", request.Messages[1])
 	}
 }
 

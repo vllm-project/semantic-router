@@ -94,7 +94,7 @@ function dawnScene(ctx: CanvasRenderingContext2D, host: HTMLElement, seed: numbe
     showFirst: false,
     paint() {
       const boost = numberVar('--band-boost', 1)
-      const hues = [1, 2, 3, 4].map(i => rgbVar(`--px-duo-${i}`, '208 62 26'))
+      const hues = [1, 2, 3, 4].map(i => rgbVar(`--px-duo-${i}`, '36 98 232'))
       tones = hues.map(rgb => `rgba(${rgb}, ${Math.min(1, 0.78 * boost).toFixed(3)})`)
       faint = hues.map(rgb => `rgba(${rgb}, ${Math.min(1, 0.16 * boost).toFixed(3)})`)
     },

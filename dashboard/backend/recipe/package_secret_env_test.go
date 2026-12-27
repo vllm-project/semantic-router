@@ -65,6 +65,20 @@ func TestSharedRedisBindingsDoNotRequireDashboardToHoldRouterSecrets(t *testing.
 	}
 }
 
+func TestResponsesEncryptionKeysDoNotRequireDashboardToHoldThem(t *testing.T) {
+	data := []byte("global:\n  services:\n    response_api:\n      encryption:\n        key_env: RESPONSES_KEY\n        previous_key_env: RESPONSES_KEY_OLD\n")
+	t.Setenv("RESPONSES_KEY", "")
+	t.Setenv("RESPONSES_KEY_OLD", "")
+	t.Setenv(recipeEnvironmentAllowlist, "RESPONSES_KEY")
+	if err := ValidateEnvironmentBindings(data); err == nil {
+		t.Fatal("Router-only previous key still requires authorization")
+	}
+	t.Setenv(recipeEnvironmentAllowlist, "RESPONSES_KEY,RESPONSES_KEY_OLD")
+	if err := ValidateEnvironmentBindings(data); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNamedSecretBindingsCannotHideInYAMLAliases(t *testing.T) {
 	t.Setenv(recipeEnvironmentAllowlist, "")
 	for _, field := range []string{"api_key_env", "key_env", "password_env", "hmac_key_env"} {

@@ -67,14 +67,23 @@ type CanonicalProviderModel struct {
 	// messages, and reports each change in x-vsr-warnings; other models still
 	// receive them.
 	UnsupportedCapabilities []string `yaml:"unsupported_capabilities,omitempty"`
+	// MaxTools is the most tools the model's backends accept in one request,
+	// such as 512 for Gemini on Vertex AI. Auto routing leaves the model out
+	// for a request that declares more, and a request addressed to it is
+	// refused. Unset, the model takes as many as
+	// global.router.max_tools_per_request admits.
+	MaxTools int `yaml:"max_tools,omitempty" jsonschema:"minimum=0"`
 	// Tokenizer counts the model's prompts for the context window check: a
 	// Hugging Face repo id ([org/]name[@revision]), whose tokenizer.json the
 	// Router downloads beside its models, a built-in encoding (o200k_base,
 	// cl100k_base), or a path to a tokenizer.json. Omitted, it is the repo
 	// the model comes from, if any; else
 	// global.router.context_window.proxy_tokenizer counts.
-	Tokenizer  string `yaml:"tokenizer,omitempty"`
-	ModelFacts `yaml:",inline"`
+	Tokenizer string `yaml:"tokenizer,omitempty"`
+	// PromptCache is how the Router marks prompt-cache breakpoints in the
+	// requests it sends the model.
+	PromptCache ModelPromptCache `yaml:"prompt_cache,omitempty"`
+	ModelFacts  `yaml:",inline"`
 }
 
 // ModelFactFields are the keys of the facts a providers.models[] entry states.

@@ -45,9 +45,18 @@ func decodeAnthropicServerTool(body json.RawMessage, typeName string) (llmprotoc
 	}, nil
 }
 
+// errForeignServerToolBlock refuses a server tool block written for another
+// API, which Anthropic Messages has no form for.
+var errForeignServerToolBlock = llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool_content",
+	"a server tool block written for another API cannot be sent as an Anthropic block", nil)
+
 // encodeAnthropicServerTool is a server tool's definition as sent, with the
 // tool's Cache as its cache_control.
 func encodeAnthropicServerTool(tool llmprotocol.Tool) (json.RawMessage, error) {
+	if tool.ServerToolFormat() != llmprotocol.AnthropicMessagesV1 {
+		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_server_tool",
+			"a server tool written for another API cannot reach an Anthropic backend", nil)
+	}
 	if tool.Cache == nil {
 		return tool.Raw, nil
 	}

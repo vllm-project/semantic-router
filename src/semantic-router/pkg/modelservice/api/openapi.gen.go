@@ -253,8 +253,7 @@ const (
 
 // Defines values for RerankOptionsOverflow.
 const (
-	Reject   RerankOptionsOverflow = "reject"
-	Truncate RerankOptionsOverflow = "truncate"
+	Reject RerankOptionsOverflow = "reject"
 )
 
 // Defines values for ResponseMetaNumerics.
@@ -834,6 +833,10 @@ type EmbeddingsUsage struct {
 
 // EngineArgs How the model batches requests and the precision it computes in (`vllm-srun serve` engine arguments).
 type EngineArgs struct {
+	// BatchInvariant Whether every row answers the same alone or in any batch: the kernels' invariant variants where the
+	// device has them, else each row alone (`max_num_seqs` 1).
+	BatchInvariant *bool `json:"batch_invariant,omitempty"`
+
 	// BatchWindowMs How long the scheduler waits after the first request to collect more (when `max_num_seqs` is above 1).
 	BatchWindowMs float64 `json:"batch_window_ms"`
 
@@ -842,6 +845,10 @@ type EngineArgs struct {
 
 	// EnableSharedContext Whether a multi-question decision request computes its shared state once.
 	EnableSharedContext bool `json:"enable_shared_context"`
+
+	// LayerYieldTokens A batch of more tokens than this pauses between its backbone layers, so waiting batches within it whose
+	// requests are expected to finish first run before it continues; 0 never pauses.
+	LayerYieldTokens *int `json:"layer_yield_tokens,omitempty"`
 
 	// MaxModelLen The most input tokens one question of a Decision model may have, as configured; null keeps the
 	// package's limit. The limit the model applies is the card's `limits.max_input_tokens`.
