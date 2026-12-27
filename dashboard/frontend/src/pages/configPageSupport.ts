@@ -301,6 +301,11 @@ export interface RoutingConfig {
   strategy?: RoutingStrategy
 }
 
+export interface EntrypointTargetConfig {
+  recipe: string
+  weight: number
+}
+
 export interface EntrypointConfig {
   client_auth?: EntrypointClientAuth
   /** Another entrypoint model used for agent approval reviews. */
@@ -312,7 +317,8 @@ export interface EntrypointConfig {
   /** Replaces providers.defaults.reasoning_effort_policy for this entrypoint. */
   reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
   model_names: string[]
-  recipe: string
+  recipe?: string
+  targets?: EntrypointTargetConfig[]
   api?: 'chat' | 'systemone'
   /** Marks the entrypoint of the default recipe when there are several recipes. */
   default?: boolean

@@ -54,7 +54,28 @@ const isChatEntrypoint = (entrypoint: CanonicalEntrypoint) =>
 function defaultRecipeName(recipes: FlatRecipe[], entrypoints: CanonicalEntrypoint[]): string {
   if (recipes.length === 1) return recipes[0].name
   const marked = entrypoints.find((entrypoint) => entrypoint.default)
-  return marked?.recipe ?? DEFAULT_RECIPE_NAME
+  return marked?.recipe ?? marked?.targets?.[0]?.recipe ?? DEFAULT_RECIPE_NAME
+}
+
+function remapEntrypointRecipes(
+  entrypoint: CanonicalEntrypoint,
+  fromName: string,
+  toName: string,
+): CanonicalEntrypoint {
+  if (entrypoint.targets?.length) {
+    return {
+      ...entrypoint,
+      targets: entrypoint.targets.map((target) => ({
+        ...target,
+        recipe: target.recipe === fromName ? toName : target.recipe,
+      })),
+    }
+  }
+  if (entrypoint.recipe === undefined) return entrypoint
+  return {
+    ...entrypoint,
+    recipe: entrypoint.recipe === fromName ? toName : entrypoint.recipe,
+  }
 }
 
 function profileOf(recipe: FlatRecipe | undefined): RoutingConfig {
@@ -110,15 +131,13 @@ export function fromCanonicalLayout(config: ConfigData): ConfigData {
           !entrypoint.memory_model &&
           entrypoint.allow_lossy_translation === undefined &&
           entrypoint.reasoning_effort_policy === undefined &&
+          !entrypoint.targets?.length &&
           entrypoint.recipe === name &&
           entrypoint.model_names.length === 1 &&
           entrypoint.model_names[0] === DEFAULT_ENTRYPOINT_MODEL
         ),
     )
-    .map((entrypoint) => ({
-      ...entrypoint,
-      recipe: entrypoint.recipe === name ? DEFAULT_RECIPE_NAME : entrypoint.recipe,
-    }))
+    .map((entrypoint) => remapEntrypointRecipes(entrypoint, name, DEFAULT_RECIPE_NAME))
   if (named.length > 0) next.entrypoints = named
   else delete next.entrypoints
   return next
@@ -147,7 +166,9 @@ function attachModelFacts(next: ConfigData, cards: RoutingModelCard[]) {
 function markDefaultEntrypoint(entrypoints: CanonicalEntrypoint[], name: string) {
   if (entrypoints.some((entrypoint) => entrypoint.default)) return entrypoints
   const own = entrypoints.find(
-    (entrypoint) => entrypoint.recipe === name && isChatEntrypoint(entrypoint),
+    (entrypoint) =>
+      (entrypoint.recipe === name || entrypoint.targets?.[0]?.recipe === name) &&
+      isChatEntrypoint(entrypoint),
   )
   if (own) {
     own.default = true
@@ -180,10 +201,9 @@ export function toCanonicalLayout(view: ConfigData): ConfigData {
   ]
   attachModelFacts(next, modelCards)
 
-  let entrypoints = (next.entrypoints ?? []).map((entrypoint) => ({
-    ...entrypoint,
-    recipe: entrypoint.recipe === DEFAULT_RECIPE_NAME ? meta.name : entrypoint.recipe,
-  })) as CanonicalEntrypoint[]
+  let entrypoints = (next.entrypoints ?? []).map((entrypoint) =>
+    remapEntrypointRecipes(entrypoint as CanonicalEntrypoint, DEFAULT_RECIPE_NAME, meta.name),
+  )
   if (recipes.length > 1) entrypoints = markDefaultEntrypoint(entrypoints, meta.name)
 
   delete next.routing
