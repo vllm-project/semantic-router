@@ -409,13 +409,15 @@ class ServedModel:
         return binding.frontend if binding is not None else None
 
     @property
+    def _configured_id(self) -> str | None:
+        return self.label if len(self.runtime.served) > 1 else self.config.name
+
+    @property
     def served_id(self) -> str | None:
-        if self.config.name:
-            return self.config.name
-        if len(self.runtime.served) > 1:
-            return self.label
         frontend = self.frontend
-        return frontend.info.id if frontend is not None else None
+        return self._configured_id or (
+            frontend.info.id if frontend is not None else None
+        )
 
     @property
     def label(self) -> str:
@@ -678,10 +680,9 @@ class ServedModel:
             return placement.accelerator.execute(placement.device, work)
 
         # Keep host reads outside device dispatch so neighbouring models can run.
-        finish_load = plan.engine.read(
-            plan.spec, placement.accelerator, device, plan.options
+        engine_model = execute(
+            plan.engine.read(plan.spec, placement.accelerator, device, plan.options)
         )
-        engine_model = execute(finish_load)
         try:
             model = execute(lambda: family.load(package, plan.spec, engine_model))
         except BaseException as exc:
@@ -732,8 +733,12 @@ class ServedModel:
         binding = self.binding
         assert binding is not None and self.family is not None
         report = binding.report
-        # Plugin calls may block. Shutdown must still be able to mark the
-        # runtime as stopping and leave cleanup to this loader.
+        # Skip probes after shutdown. Do not hold the lock across plugin calls,
+        # and check again under the lock before publishing readiness.
+        if self.runtime._stopping.is_set():
+            raise _RuntimeStoppingError(
+                "runtime shutdown began before readiness probes"
+            )
         revision = binding.frontend.info.revision or "local"
         memory = binding.executor.memory_bytes()
         with self.runtime._lifecycle_lock:
@@ -986,7 +991,9 @@ class ServedModel:
                 reason,
             )
         elif stall is not None:
-            self.health.set_if(("degraded", stall.reason), *stall.replaced)
+            with self.runtime._lifecycle_lock:
+                if not self.runtime._stopping.is_set():
+                    self.health.set_if(("degraded", stall.reason), *stall.replaced)
             self._stall = None
             log.warning(
                 "%s: the forward that ran longer than --forward-timeout-seconds "
@@ -1073,8 +1080,15 @@ class ServedModel:
             item_lists, deadlines=deadlines, timing=timing, left=left
         )
 
-    def meta(self, queue_ms: float, compute_ms: float) -> dict[str, Any]:
-        binding = self.binding
+    def meta(
+        self,
+        queue_ms: float,
+        compute_ms: float,
+        *,
+        binding: ExecutionBinding[Any, Any] | None = None,
+    ) -> dict[str, Any]:
+        if binding is None:
+            binding = self.binding
         assert binding is not None
         info, report = binding.frontend.info, binding.report
         return {
@@ -1112,7 +1126,7 @@ class ServedModel:
         binding = self.binding
         if binding is None:
             return {
-                "id": self.served_id or self.config.name or self.config.model,
+                "id": self._configured_id or self.config.model,
                 "object": "model",
                 "family": self.family.name if self.family else "unknown",
                 "surfaces": [],
@@ -1124,7 +1138,7 @@ class ServedModel:
             }
         info, report = binding.frontend.info, binding.report
         card: dict[str, Any] = {
-            "id": self.served_id,
+            "id": self._configured_id or info.id,
             "object": "model",
             "owned_by": "vllm-sr",
             "family": info.family,
@@ -1317,6 +1331,13 @@ class Runtime:
         deadline = time.monotonic() + timeout
         with self._lifecycle_lock:
             self._stopping.set()
+            # A loader may have published ready immediately before this handoff.
+            # Revoke admission without overwriting an existing failure reason.
+            for served in self.served:
+                served.health.set_if(
+                    ("ready", served.health.reason), "degraded", "runtime stopping"
+                )
+            self.metrics.ready.set(0)
         loader = self._thread
         if loader is not None and loader is not threading.current_thread():
             loader.join(max(0.0, deadline - time.monotonic()))
@@ -1604,8 +1625,12 @@ class Runtime:
         self, prepared: Prepared, results: Any, queue_ms: float, compute_ms: float
     ) -> dict[str, Any]:
         served, request, plan = prepared.served, prepared.request, prepared.plan
-        frontend = served.frontend
-        assert frontend is not None
+        # A concurrent stop may detach this load while the frontend assembles
+        # the response. Use the same binding for its ID and metadata.
+        binding = served.binding
+        if binding is None:
+            raise RuntimeServiceError("not_ready", f"model {served.label} is unloaded")
+        frontend = binding.frontend
         body = frontend.finish_surface(plan, results)
         if request.surface == "decisions":
             for answer in body.get("answers", {}).values():
@@ -1613,13 +1638,16 @@ class Runtime:
                     with_reason(answer)
         for kind, outcome in frontend.outcomes(request.surface, body):
             self.metrics.questions.labels(type=kind, outcome=outcome).inc()
-        response: dict[str, Any] = {"model": served.served_id, **body}
+        response: dict[str, Any] = {
+            "model": served._configured_id or frontend.info.id,
+            **body,
+        }
         response.setdefault(
             "usage", {"input_tokens": plan.input_tokens, "output_tokens": 0}
         )
         if request.return_meta:
             response["meta"] = {
-                **served.meta(queue_ms, compute_ms),
+                **served.meta(queue_ms, compute_ms, binding=binding),
                 **response.get("meta", {}),
             }
         self.metrics.input_tokens.inc(plan.input_tokens)

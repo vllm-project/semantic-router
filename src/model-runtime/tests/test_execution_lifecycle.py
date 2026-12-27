@@ -228,6 +228,38 @@ def test_startup_cannot_replace_a_running_model(
     assert served.binding is served.model is None
 
 
+def test_stop_revokes_readiness_before_loader_releases_model(
+    qwen3_package, monkeypatch
+):
+    runtime = local_runtime(qwen3_package)
+    served = runtime.lookup(None)
+    loaded, release = threading.Event(), threading.Event()
+    load = served.load
+
+    def pause_after_publish():
+        load()
+        loaded.set()
+        assert release.wait(WAIT)
+
+    monkeypatch.setattr(served, "load", pause_after_publish)
+    runtime.start()
+    try:
+        assert loaded.wait(WAIT)
+        assert runtime.health.ready
+        assert runtime.stop(0) == [f"{served.label}: its load has not finished"]
+        assert served.binding is not None
+        assert not served.card([])["ready"]
+        with pytest.raises(RuntimeServiceError) as exc:
+            runtime.prepare("decisions", {"state": STATE, "questions": QUESTIONS})
+        assert exc.value.code == "not_ready"
+        release.set()
+        assert not runtime.wait(WAIT)
+        assert served.binding is None
+    finally:
+        release.set()
+        runtime.stop(WAIT)
+
+
 def test_report_and_cleanup_failure_prevent_retry(qwen3_package, monkeypatch):
     runtime = local_runtime(qwen3_package)
     served = runtime.lookup(None)
@@ -271,6 +303,9 @@ def test_shutdown_during_startup_never_publishes_ready(
             return GoldenResult(status="failed", detail="injected mismatch")
         return 0 if step == "memory_bytes" else None
 
+    memory = Mock(return_value=0)
+    if step == "begin_traffic":
+        monkeypatch.setattr(NativeEngineModel, "memory_bytes", memory)
     health = Mock(wraps=served.health.set)
     monkeypatch.setattr(served.health, "set", health)
     monkeypatch.setattr(NativeEngine, "read", read_weights)
@@ -297,6 +332,8 @@ def test_shutdown_during_startup_never_publishes_ready(
                     loading.result(timeout=WAIT)
             assert not runtime.wait(WAIT)
             assert len(reads) == 1
+            if step == "begin_traffic":
+                memory.assert_not_called()
             assert all(call.args[0] != "ready" for call in health.call_args_list)
             assert served.binding is served.model is served.scheduler is None
             close.assert_called_once_with()

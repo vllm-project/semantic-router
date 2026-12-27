@@ -13,6 +13,8 @@ from ..plugins.execution import BatchInput, RunControl
 if TYPE_CHECKING:
     import torch
 
+    from ..plugins.base import EngineModel
+
 
 T = TypeVar("T")
 
@@ -36,6 +38,11 @@ class LocalExecutor(Generic[ItemT, ResultT]):
     def model(self) -> LoadedModel[ItemT, ResultT]:
         """The model whose execution methods this adapter calls."""
         return self._model
+
+    def stop_points(self) -> Sequence[torch.nn.Module]:
+        """Direct scheduler callers can supply a local model without an engine."""
+        engine: EngineModel | None = getattr(self._model, "engine_model", None)
+        return engine.stop_points() if engine is not None else ()
 
     def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[ResultT]:
         if batch.shared_prefix:
@@ -113,9 +120,6 @@ class ManagedLocalExecutor(LocalExecutor[ItemT, ResultT]):
 
     def approximate_kernels(self) -> bool:
         return self.model.engine_model.approximate_kernels
-
-    def stop_points(self) -> Sequence[torch.nn.Module]:
-        return self.model.engine_model.stop_points()
 
     def run_calibration(self, items: list[ItemT]) -> None:
         self._dispatch(partial(self.model.run_approximate, items))

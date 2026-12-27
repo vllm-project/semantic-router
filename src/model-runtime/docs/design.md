@@ -142,6 +142,8 @@ src/model-runtime/
     heads/                  # shared readout heads (candidate, sequence, scores, token, pooled, relevance, span)
     plugins/
       base.py               # ModelFamily, LoadedModel, Engine, EngineModel, Accelerator, specs
+      binding.py            # internal views and ownership of a single load
+      execution.py          # batch policy, input, scheduler controls and executor protocol
       decisions.py          # DecisionModel: the decisions surface, golden comparison and outcomes per question
       registry.py           # entry-point discovery and selection
     registry/
@@ -152,6 +154,7 @@ src/model-runtime/
       golden_answers*.json  # golden references per family, per device class
       kernel_choices.json   # pinned autotuned kernel choices (Qwen3.5 decoders)
       policy.py             # licence and access policy, token handling
+    execution/local.py      # local batch dispatch and the managed executor for a served model
     scheduler/              # planner, batching (the batcher the engine arguments set), scheduler (one per model)
     placement.py            # device choice and memory budget
     devices.py              # `vllm-srun devices`: the host's devices and the one auto takes
@@ -233,9 +236,22 @@ class ModelFamily(ABC):
     fixture_writer: ClassVar[str | None]   # module with write_fixture(output, variant, seed) and VARIANTS
 ```
 
-A loaded model plans, runs and finishes requests per surface. The scheduler
-only sees work items with token IDs, so every family uses the same admission,
-deadlines and batching:
+A family still returns a single `LoadedModel`. Each successful load creates an
+internal `ExecutionBinding`. The request frontend and live batching policy
+borrow the same model. The binding also holds a report of the load and a
+`ManagedLocalExecutor` that owns the model. Existing plugins implement the
+same methods as before.
+
+The scheduler owns admission, deadlines, batch formation and result delivery.
+For each batch, `LocalExecutor.run` selects the exact, approximate or
+shared-prefix method and applies cancellation and yield controls on the
+execution thread. A nested batch reuses the active device context. Direct
+scheduler users can still supply a loaded model and a device callback.
+
+`ServedModel` publishes readiness after verification, optional calibration
+and traffic activation. On shutdown, it waits for the scheduler to stop
+before closing the executor. If work is still running, the runtime keeps the
+binding and blocks a replacement load until cleanup succeeds.
 
 ```python
 class LoadedModel(ABC, Generic[ItemT, ResultT]):  # ItemT satisfies WorkItem

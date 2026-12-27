@@ -64,7 +64,7 @@ from functools import partial
 from typing import Any, TypeVar, cast
 
 from ..errors import RuntimeServiceError
-from ..execution.local import LocalExecutor, ManagedLocalExecutor
+from ..execution.local import LocalExecutor
 from ..plugins.base import DEADLINE, Batch, Job, LoadedModel, Results
 from ..plugins.execution import BatchExecutor, BatchInput, BatchPolicy
 from ..timing import RunTiming
@@ -241,13 +241,9 @@ class Scheduler:
         self._thread = threading.Thread(
             target=self._loop, name="vllm-srun-worker", daemon=True
         )
-        if isinstance(executor, ManagedLocalExecutor):
-            points = executor.stop_points()
-        else:
-            engine = getattr(model, "engine_model", None)
-            points = engine.stop_points() if engine is not None else ()
-        for layer in points:
-            layer.register_forward_pre_hook(_stop_unwanted)
+        if isinstance(executor, LocalExecutor):
+            for layer in executor.stop_points():
+                layer.register_forward_pre_hook(_stop_unwanted)
 
     @property
     def model(self) -> BatchPolicy[Any]:

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from vllm_srun.config import EngineArgs
-from vllm_srun.execution.local import ManagedLocalExecutor
+from vllm_srun.execution.local import LocalExecutor, ManagedLocalExecutor
 from vllm_srun.scheduler.batching import Batcher, SharedContext, SharePolicy
 from vllm_srun.scheduler.scheduler import Scheduler
 
@@ -50,6 +50,49 @@ def test_requests_only_borrow_the_frontend(qwen3_package, monkeypatch, cache):
             assert asyncio.run(runtime.call("decisions", bad))[0] == 400
     finally:
         assert not runtime.stop()
+
+
+def test_card_keeps_its_model_id_when_shutdown_detaches_the_binding(qwen3_package):
+    runtime = start_runtime(qwen3_package)
+    served = runtime.lookup(None)
+    info = served.model.info
+
+    class Frontend:
+        @property
+        def info(self):
+            assert not runtime.stop()
+            return info
+
+    try:
+        served.binding = replace(served.binding, frontend=Frontend())
+        card = served.card([])
+        assert served.binding is None
+        assert card["id"] == info.id
+        assert not card["ready"]
+    finally:
+        runtime.stop()
+
+
+def test_finish_keeps_model_id_and_meta_during_shutdown(qwen3_package, monkeypatch):
+    runtime = start_runtime(qwen3_package)
+    served = runtime.lookup(None)
+    info = served.model.info
+
+    def outcomes(surface, body):
+        assert not runtime.stop()
+        return ()
+
+    monkeypatch.setattr(served.model, "outcomes", outcomes)
+    body = {"state": STATE, "questions": QUESTIONS, "options": {"return_meta": True}}
+    try:
+        status, response = asyncio.run(runtime.call("decisions", body, size=1))
+        assert served.binding is None
+        assert status == 200
+        assert response["model"] == info.id
+        assert response["meta"]["model_id"] == (info.repo or info.id)
+        assert response["meta"]["device"] == "cpu"
+    finally:
+        runtime.stop()
 
 
 class Policy:
@@ -144,6 +187,33 @@ def test_explicit_threshold_and_disabled_policy_override_engine_defaults():
     assert sharing.unavailable(policy, supports_shared_context=True) is not None
     sharing.bind(policy, shared_threshold=99)
     assert sharing.threshold == 7
+
+
+def test_injected_executor_never_discovers_stop_points_on_the_policy():
+    class PlanningOnly(Policy):
+        @property
+        def engine_model(self):
+            pytest.fail("a policy cannot supply the executor's stop points")
+
+    executor = SimpleNamespace(run=lambda batch, control: control.wrap(lambda: [7])())
+    scheduler = Scheduler(PlanningOnly(), Batcher(EngineArgs()), executor=executor)
+    scheduler.start()
+    try:
+        items = [SimpleNamespace(ids=[1], lane="text")]
+        assert scheduler.submit(items, deadline=None).result(timeout=5) == [7]
+    finally:
+        assert scheduler.stop()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_local_executor_installs_the_engines_stop_points_once(explicit):
+    hooks = []
+    layer = SimpleNamespace(register_forward_pre_hook=hooks.append)
+    model = Policy()
+    model.engine_model = SimpleNamespace(stop_points=lambda: [layer])
+    executor = LocalExecutor(model, lambda work: work()) if explicit else None
+    Scheduler(model, Batcher(EngineArgs()), executor=executor)
+    assert len(hooks) == 1
 
 
 def test_managed_executor_supplies_stop_points_once_and_shares_direct_callback():
