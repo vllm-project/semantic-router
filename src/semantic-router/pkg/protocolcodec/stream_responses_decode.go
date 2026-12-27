@@ -118,6 +118,9 @@ func (decoder *responsesStreamDecoder) applyResponsesItemStart(event *llmprotoco
 	decoder.itemTypes[responsesWireOutputIndex(wire)] = item.Type
 	event.Role = llmprotocol.RoleAssistant
 	switch item.Type {
+	case "message":
+		// messagePhaseDiagnostics reports a label this leaves unset.
+		event.Phase, _, _ = decodeResponsesPhase(item.Phase)
 	case "function_call", "custom_tool_call":
 		call := llmprotocol.ToolCall{ID: item.CallID, Name: item.Name, Arguments: item.Arguments, Namespace: item.Namespace}
 		if item.Type == "custom_tool_call" {

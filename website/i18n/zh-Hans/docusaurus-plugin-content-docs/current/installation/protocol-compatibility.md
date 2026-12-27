@@ -164,6 +164,7 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | 多个响应候选（`n` 大于 1） | 仅非流式。流式请求会在派发之前以 `stream_multiple_choices` 失败，除非 `request_params` 的 `max_n: 1` 把它降为一个选项。Looper 决策（例如 Ratings）只有在它发出的每次模型调用都因这个原因被拒绝时，才会以同样的错误失败。如果任何调用通过了这项检查，或因其他原因失败，该决策保留自己的结果 | 不支持 | 不支持 |
 | 提示词缓存指令 | 支持 | 不支持 | 支持 |
 | 提示词缓存键（`prompt_cache_key`） | 支持 | 支持 | 不转发；报告为 `dropped` |
+| 助手消息阶段（`input[].phase`：`commentary` 或 `final_answer`） | 不转发；报告为 `dropped` | 支持 | 不转发；报告为 `dropped` |
 | 推理 token 预算 | 支持（扩展） | 不支持 | 支持 |
 | Seed 以及 frequency 或 presence 惩罚 | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
 | `top_k` 采样 | 支持（扩展） | 不转发；报告为 `dropped` | 支持非负值；`-1`（不限制，即 Messages 的默认值）不转发，报告为 `dropped` |
@@ -646,6 +647,7 @@ Codex CLI 使用 Responses 端点，并发送多个兼容性字段。Router 的�
 | `client_metadata` | 接受但不转发，因为它携带的是 Codex 遥测数据，而不是模型输入。 |
 | `input[].internal_chat_message_metadata_passthrough` | 接受但不转发。Codex CLI 0.163 把它附加到每条输入消息上，以记录该消息携带了哪些指令；它是客户端元数据，而不是模型输入。 |
 | `text.verbosity` | 转发给 `responses` 后端，对 `openai` Chat 后端映射为 `verbosity`，对 `anthropic` Messages 后端报告为 `dropped`。只接受 `low`、`medium` 和 `high`。 |
+| 助手消息上的 `phase` | OpenAI 把它的消息标记为 `commentary`（工具调用之间的文本）或 `final_answer`，Codex CLI 会随历史把这些标记发回。Responses 客户端会收到 `responses` 后端发送的标记，无论是非流式还是流式；`previous_response_id` 轮次会把存储的标记发回。`responses` 后端会收到客户端发送的标记。Chat Completions 和 Messages 没有这种标记：路由到 `openai` Chat 或 `anthropic` 后端时会省略它，并把 `input.phase` 报告为 `dropped`；Chat 或 Messages 客户端收到的回答不带它，并把 `output.phase` 报告为 `dropped`。只接受 `commentary` 和 `final_answer`；其他值以 `invalid_input_phase` 失败，用户、系统或开发者消息上的标记以 `unsupported_input_phase` 失败。 |
 | `strict: false` 的 `text.format` | Codex CLI 的 Approve for me 评审以这种方式请求其回答，所用的 schema 只要求部分属性。带着该标志转发给 `openai` 和 `responses` 后端。Messages 总是强制执行输出 schema，因此 `anthropic` 后端收到不带该标志的 schema，`x-vsr-warnings` 把 `output_format.strict` 报告为 `approximated`。Chat 的 `response_format` 同样如此。 |
 | 省略的 `max_output_tokens` | Codex CLI 不发送输出上限，因此路由到 `anthropic` 后端时会如上文所述得到 `max_tokens: 4096`。推理模型可能在作答之前就把它全部用完，Codex CLI 会把这报告为 `Incomplete response returned, reason: max_output_tokens`。请在把 Codex CLI 发往 `anthropic` 后端的决策上设置正整数的 `request_params.default_max_tokens`。 |
 

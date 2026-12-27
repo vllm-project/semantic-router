@@ -57,6 +57,8 @@ type semanticResponseStreamState struct {
 type semanticStreamItem struct {
 	id   string
 	role llmprotocol.Role
+	// phase is a message item's label, from its start.
+	phase llmprotocol.MessagePhase
 	// textParts are the item's text parts by content index.
 	textParts        map[int]*semanticTextPart
 	hasText          bool
@@ -550,6 +552,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 			item := state.item(event.ItemIndex)
 			item.id = event.ItemID
 			item.role = event.Role
+			item.phase = event.Phase
 			if event.ToolCall != nil {
 				call := *event.ToolCall
 				item.toolCall = &call
@@ -816,7 +819,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 		if itemID == "" {
 			itemID = fmt.Sprintf("item_%d", index)
 		}
-		output = append(output, llmprotocol.OutputItem{ID: itemID, Role: item.role, Content: contents})
+		output = append(output, llmprotocol.OutputItem{ID: itemID, Role: item.role, Content: contents, Phase: item.phase})
 	}
 	if state.stop == "" {
 		state.stop = llmprotocol.StopUnknown
