@@ -18,7 +18,6 @@ import yaml
 
 from recipe_lab.actions import edit_spaces, native_action
 from recipe_lab.actions.maintained import gate_config, score_owner
-from recipe_lab.actions.window_action import space_mapping
 from recipe_lab.core import durable, workset
 from recipe_lab.core.loop_evidence import (
     AGENT_BUDGET_STOPS,
@@ -436,6 +435,10 @@ def propose(ledger, args):
     verify(row)
     doc = baseline_config(row)
     original = require_isolated(doc, row["public_model"])
+    binding = {
+        "public_model": row["public_model"],
+        "config_sha256": row["config_sha256"],
+    }
     edit = {}
     values = {
         "tool_result_window_upper": args.upper,
@@ -484,16 +487,9 @@ def propose(ledger, args):
             "decision lacks an executable proposal; a historical repeat requires the verified candidate bytes",
         )
         raw = json.dumps(proposal["space"]).encode()
-        doc, action = native_action.apply(
-            doc,
-            raw,
-            proposal["value"],
-            public_model=row["public_model"],
-            config_sha256=row["config_sha256"],
-        )
+        doc, action = native_action.apply(doc, raw, proposal["value"], **binding)
         check(
-            digest(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).encode())
-            == candidate_sha,
+            native_action.config_hash(doc) == candidate_sha,
             "decision candidate fingerprint mismatch",
         )
         edit = {
@@ -504,7 +500,8 @@ def propose(ledger, args):
         }
     elif args.space is not None:
         raw = edit_spaces.proposal(args.space, member)
-        declared = space_mapping(raw).get("action")
+        space, apply_edit = native_action.bind(doc, raw, **binding)
+        declared = space.get("action")
         if declared == "joint_edit":
             values[declared] = "apply"
         check(declared in values, "unsupported edit space")
@@ -524,14 +521,10 @@ def propose(ledger, args):
                 sum(value is not None for value in values.values()) == 1,
                 "--space accepts exactly one action value",
             )
-        kwargs = {
-            "public_model": row["public_model"],
-            "config_sha256": row["config_sha256"],
-        }
         value = values[declared]
         if declared == "toggle_conversation_condition":
             value = value == "on"
-        doc, action = native_action.apply(doc, raw, value, **kwargs)
+        doc, action = apply_edit(value)
         edit = {
             "edit": action,
             "space_sha256": digest(raw),

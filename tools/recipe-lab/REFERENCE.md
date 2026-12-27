@@ -91,7 +91,13 @@ on other backends. Each session contributes its largest eligible score.
 Rows with no session identity and held turns contribute nothing. One
 boundary probe and one session probe can share a group of four proposals,
 within the same total cap.
-The Router evaluates the unchanged session ladder and tool protection.
+By default, rule probes count independent decisions. A long held loop
+contributes to delivery cost but does not add independent cutoff samples.
+Within a family, distinct session reach breaks ties before decision volume.
+The `opportunities` report separates decisions, retention, ordinary holds,
+no-reading starts, handoffs and returns. Its per-condition counts describe
+fresh decisions that went elsewhere. Several conditions can miss on the
+same request. A missing observation does not establish a negative answer.
 Only native replay establishes whether a cutoff affects delivery. The
 proof records the setting. Older proofs keep the original inventory.
 
@@ -100,6 +106,51 @@ Edits retain unrelated recipes, aliases and provider settings. Save each
 decision receipt with the resulting deployment. Re-export and replay each
 new parent before searching its children. The development comparison and
 confirmation steps still require independently graded task runs.
+
+### Search native tool-loop handoffs
+
+To opt in, add a `handoff` object to the existing search options. Supply
+approved cheaper destinations by provider model name. For example, use
+the following with a deployment that binds `worker` and has a `work` decision.
+
+```json
+{
+  "handoff": {
+    "to": ["worker"],
+    "decisions": ["work"],
+    "after_tool_turns": [4, 10, 20],
+    "return_after_failures": [0, 2, 3, 5],
+    "max_candidates": 6
+  }
+}
+```
+
+Only `to` is required. The optional list of decisions limits scope.
+The default handoff budget is six edits, at most 16 within the existing
+overall cap. The Router needs learning, protection and
+`hold_decision_on_tool_turns` enabled. A decision must have observed tool
+turns. The search can use an existing reference or, for a compatible
+single-model binding, a neighboring Composer step. This permits an opening
+change and a handoff back to the original model in one bounded edit.
+Disabling a handoff preserves the decision's model references.
+
+On enable, each explicit list seeds the value nearest the Router default.
+Omitted fields inherit the defaults. Subsequent edits check neighboring
+values, using observed tool counts per session for delays and adjacent
+integers for failure thresholds when lists are absent. Zero failures disables
+return. The Router evaluates progress, failures and eligibility.
+Adding a reference alone can change the model retained by protection.
+`handoff_not_observed` excludes an enable or retarget with no native handoff
+on the edited decision. An external replay worker must return its per-decision
+transition counts with the model and policy vectors to establish exposure.
+
+No-reading start edits require a recorded protected start. They reuse
+existing steps. Budget edits preserve unrelated plugins, references and
+reasoning effort. Duplicate or ambiguous request parameter blocks are
+rejected. Composition supports mixed transports. Native delivery replay
+still requires its supported Chat Completions transport and plugin set.
+Use a new runtime digest when upgrading the Router. A parent action
+mismatch requires a fresh matching packet before starting a new study.
 
 ## Deliver a user report
 
@@ -1267,6 +1318,11 @@ in the rule and in the charge evidence. Bounds use the metric's units unless
 The built-in goals are `preserve_guards_improve_delivery_or_time` and
 `preserve_quality_reduce_strong_usage`.
 
+By default `strong_requests` counts the declared strong backend. A rule can
+instead specify `models`, for example `{"metric":"strong_requests","models":["premium","premium-alt"]}`.
+Use the same group across the ranked baselines. The historical comparison
+always distinguishes individual model destinations.
+
 New v3 searches compare every allocated development task before scoring a
 candidate. Set `parent_evaluation` in the search protocol before enrollment.
 The guard and target run first, followed by the other tasks in sorted order.
@@ -1530,8 +1586,10 @@ development traces against the edited lane. Evidence includes a newly matched
 rule, a newly selected binding or a model change for a unique shared request
 on an edited lane. A held turn alone cannot establish activation. Unknown
 or unobserved edits get `revise` and no credit, even after a lucky score.
-Use this opt-in check for workloads with route receipts. It cannot establish
-effects of changes confined to generation settings or shared signal definitions.
+Use this opt-in check for workloads with route receipts. Native handoff
+and return events are distinct from ordinary holds. Effective effort and
+output-limit changes need paired, unchanged requests with recorded values
+on both sides. A change to a shared signal definition alone is insufficient.
 An observed intervention shows exposure. Causal improvement still requires evaluation.
 
 An improving step under the enrolled ranking may open a sibling branch with

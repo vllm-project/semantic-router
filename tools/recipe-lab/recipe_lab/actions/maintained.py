@@ -11,17 +11,19 @@ from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 
+from recipe_lab.actions import session_edits
 from recipe_lab.actions.semantic_space import classes
 from recipe_lab.actions.window_action import named
 from recipe_lab.authoring import recipe_variations as variants
 from recipe_lab.core.loop_evidence import check, is_number, require_isolated
+from recipe_lab.evidence.signal_evidence import opportunity_counts
 
 SCHEMA = "recipe-lab-maintained-space-v1"
 CONTEXT_PATH_SIZE = 2
 MIN_OPERANDS = 2
 SOURCE = ("recipe_binding", "reasoning_effort")
 ORDERED = ("rule_probability", "signal_probability", "context_limit", "fresh_score")
-ACTIONS = (*SOURCE, *ORDERED, "fresh_gate", "rule_logic")
+ACTIONS = (*SOURCE, *ORDERED, "fresh_gate", "rule_logic", *session_edits.ACTIONS)
 
 
 def _declared(public, recipe, base, action, target, before, value, **extra):
@@ -241,9 +243,9 @@ def _boundaries(rows, key, current, limit):
         yield cuts[-rank]
 
 
-def _probe_order(items, rows):
+def _probe_order(items, rows, *, legacy=False):
     """Visit different label distributions before revisiting one in another rule."""
-    hits = Counter(row.get("decision") for row in rows)
+    hits = opportunity_counts(rows, legacy=legacy)
 
     def priority(item):
         _, rank, width, proposal = item
@@ -312,7 +314,7 @@ def _session_cuts(rows, decision, key, current, limit):
         yield len(scores), cutoff
 
 
-def _questions(recipe, rows, make, *, probes=0, sessions=0):
+def _questions(recipe, rows, make, *, probes=0, sessions=0, legacy=False):
     questions = {
         s["name"]: s for s in (recipe.get("signals") or {}).get("systemone", [])
     }
@@ -366,7 +368,7 @@ def _questions(recipe, rows, make, *, probes=0, sessions=0):
                     proposal = make("rule_probability", target, before, cutoff)
                     pending.append((key, rank, len(nodes), proposal))
     if probes or sessions:
-        yield from _probe_order(pending, rows)
+        yield from _probe_order(pending, rows, legacy=legacy)
         return
     for name in sorted(readers):
         s = questions[name]
@@ -377,15 +379,32 @@ def _questions(recipe, rows, make, *, probes=0, sessions=0):
             yield make("signal_probability", [name], pred["gte"], cutoff)
 
 
-def proposals(doc, public, base, options, rows, *, probes=0, sessions=0):
+def proposals(
+    doc, public, base, options, rows, *, probes=0, sessions=0, trajectory=None
+):
     recipe = require_isolated(doc, public)
 
     def make(*args, **kwargs):
         return _declared(public, recipe, base, *args, **kwargs)
 
     if probes or sessions:
-        yield from _questions(recipe, rows, make, probes=probes, sessions=sessions)
+        yield from _questions(
+            recipe,
+            rows,
+            make,
+            probes=probes,
+            sessions=sessions,
+            legacy=options.get("opportunity_basis") == "requests",
+        )
         return
+    yield from session_edits.proposals(
+        doc,
+        recipe,
+        trajectory if trajectory is not None else rows,
+        options,
+        make,
+        _adjacent,
+    )
     if options.get("source"):
         for family, name, before, item in variants.choices(
             doc, recipe, options["source"]
@@ -407,7 +426,7 @@ def apply(doc, space, value, *, public_model, config_sha256):
     original = require_isolated(doc, public_model)
     extra = (
         {"source"}
-        if action in SOURCE
+        if action in SOURCE or action == session_edits.PLAN
         else {"calibration_id"} if action == "fresh_score" else set()
     )
     check(
@@ -447,7 +466,9 @@ def apply(doc, space, value, *, public_model, config_sha256):
         return named(recipe["decisions"], name, "decision")
 
     before = space["before"]
-    if action in SOURCE:
+    if action in session_edits.ACTIONS:
+        session_edits.apply(doc, recipe, lane(), space, value)
+    elif action in SOURCE:
         match = next(
             (
                 item

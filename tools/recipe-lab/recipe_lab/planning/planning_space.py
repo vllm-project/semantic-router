@@ -7,33 +7,21 @@ import yaml
 from recipe_lab.actions import (
     condition_action,
     generation,
+    maintained,
+    native_action,
     rule_branch_action,
     semantic_space,
 )
-from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
-from recipe_lab.actions.first_tool_action import first_tool_edit, verify_guards
-from recipe_lab.actions.maintained import gate_config
-from recipe_lab.actions.priority_action import (
-    apply_priority,
-)
-from recipe_lab.actions.priority_action import (
-    targets as priority_targets,
-)
-from recipe_lab.actions.projection_action import (
-    apply_projection,
-)
-from recipe_lab.actions.projection_action import (
-    targets as projection_targets,
-)
+from recipe_lab.actions.first_tool_action import verify_guards
+from recipe_lab.actions.priority_action import targets as priority_targets
+from recipe_lab.actions.projection_action import targets as projection_targets
 from recipe_lab.actions.semantic_depth import threshold_sites
 from recipe_lab.actions.window_action import (
-    apply_window,
     guard_leaves,
     load_space,
     named,
     reference_count,
-    space_mapping,
     threshold,
     window_bounds,
 )
@@ -930,7 +918,7 @@ def build_space(
         if public_model in e["model_names"]
     )
     inventory["validation"] = _validation(doc, recipe, inventory)
-    gate = gate_config(doc)
+    gate = maintained.gate_config(doc)
     inventory["validation"]["fresh_gate"] = (
         "requires_fresh_observations"
         if gate.get("calibration_id") and gate.get("score_threshold") is not None
@@ -1005,7 +993,9 @@ def _window_change(recipe, lane, edit, strong, fast):
 
 def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
     """Enumerate the declared action domain using the same editors as propose --space."""
-    space = space_mapping(raw_space)
+    space, apply_edit = native_action.bind(
+        doc, raw_space, public_model=public_model, config_sha256=base_sha
+    )
     check(
         space.get("base_config_sha256") == base_sha
         and space.get("public_model") == public_model,
@@ -1014,29 +1004,42 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
     recipe = require_isolated(doc, public_model)
     check(space.get("recipe") == recipe["name"], "edit space addresses another recipe")
     source = digest(raw_space)
-    args = {"public_model": public_model, "config_sha256": base_sha}
-    candidates = []
+    action = space.get("action")
     decision = None
-    from recipe_lab.actions import maintained  # noqa: PLC0415
+    result = []
 
-    if space.get("action") in maintained.ACTIONS:
-        changed, edit = maintained.apply(doc, space, space["after"], **args)
-        candidate = _descriptor(
-            "requires_probe", "verify the edited policy with native session replay"
+    def add(value, reason=None, *, scope=action, predicate=None):
+        changed, edit = apply_edit(value)
+        if action == "tool_result_window_upper":
+            candidate = _window_change(recipe, decision, edit, strong, fast)
+        else:
+            candidate = _descriptor("requires_probe", reason, predicate)
+            candidate["predicate_scope"] = scope
+        candidate.update(
+            id=f"edit-{source[:12]}-{value}",
+            source="declared_edit_space",
+            space_sha256=source,
+            edit=edit,
+            value=value,
         )
-        candidate["predicate_scope"] = "native_delivery"
-        candidates.append((space["after"], changed, edit, candidate))
-    elif space.get("action") == "tool_result_window_upper":
+        if decision is not None:
+            candidate["target_decision"] = decision["name"]
+        result.append((candidate, changed))
+
+    if action in maintained.ACTIONS:
+        add(
+            space["after"],
+            "verify the edited policy with native session replay",
+            scope="native_delivery",
+        )
+    elif action == "tool_result_window_upper":
         decision = named(recipe["decisions"], space.get("decision"), "decision")
         space = load_space(raw_space)
         _, before = window_bounds(doc, space)
         for upper in space["allowed_upper"]:
-            if upper == before:
-                continue
-            changed, edit = apply_window(doc, space, upper=upper, **args)
-            candidate = _window_change(recipe, decision, edit, strong, fast)
-            candidates.append((upper, changed, edit, candidate))
-    elif space.get("action") == "first_tool_model":
+            if upper != before:
+                add(upper)
+    elif action == "first_tool_model":
         decision = named(recipe["decisions"], space.get("decision"), "decision")
         # This planner compares two declared roles. Refuse a third backend
         # rather than mislabelling it as a fast/strong change in the report.
@@ -1048,133 +1051,93 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             "the first-tool edit must declare the two planning models",
         )
         for backend in allowed:
-            if _refs(decision) == [backend]:
-                continue
-            changed, edit = first_tool_edit(doc, raw_space, model=backend, **args)
-            candidate = _descriptor(
-                "requires_probe",
-                "verify offered tools, enabled tool choice and zero "
-                "visible assistant messages, then check the actual destination",
-            )
-            candidate["predicate_scope"] = "first_tool_guard"
-            candidates.append((backend, changed, edit, candidate))
-    elif space.get("action") == "decision_priority":
+            if _refs(decision) != [backend]:
+                add(
+                    backend,
+                    "verify offered tools, enabled tool choice and zero "
+                    "visible assistant messages, then check the actual destination",
+                    scope="first_tool_guard",
+                )
+    elif action == "decision_priority":
         decision = named(recipe["decisions"], space.get("decision"), "decision")
         for priority in space.get("allowed_priorities") or []:
-            if priority == decision.get("priority"):
-                continue
-            changed, edit = apply_priority(doc, raw_space, priority=priority, **args)
-            candidate = _descriptor(
-                "requires_probe",
-                "a rank crossing can change which matching decision wins; "
-                "compare both decisions on the gateway",
-            )
-            candidate["predicate_scope"] = "decision_priority"
-            candidates.append((priority, changed, edit, candidate))
-    elif space.get("action") == "choice_label":
+            if priority != decision.get("priority"):
+                add(
+                    priority,
+                    "a rank crossing can change which matching decision wins; "
+                    "compare both decisions on the gateway",
+                )
+    elif action == "choice_label":
         decision = named(recipe["decisions"], space.get("decision"), "decision")
         for label in space.get("allowed_labels") or []:
-            if label == space.get("before_label"):
-                continue
-            changed, edit = apply_choice(doc, raw_space, label=label, **args)
-            candidate = _descriptor(
-                "requires_probe",
-                "the new label reallocates one semantic class; replay "
-                "signal values or probe the gateway for exposure",
-            )
-            candidate["predicate_scope"] = "choice_label"
-            candidates.append((label, changed, edit, candidate))
-    elif space.get("action") == "projection_boundary":
+            if label != space.get("before_label"):
+                add(
+                    label,
+                    "the new label reallocates one semantic class; replay "
+                    "signal values or probe the gateway for exposure",
+                )
+    elif action == "projection_boundary":
         for value in space.get("allowed_values") or []:
-            if value == space.get("before"):
-                continue
-            changed, edit = apply_projection(doc, raw_space, value=value, **args)
-            candidate = _descriptor(
-                "requires_probe",
-                "the moved boundary reallocates every crossing score; "
-                "replay projection scores or probe the gateway",
-            )
-            candidate["predicate_scope"] = "projection_boundary"
-            candidates.append((value, changed, edit, candidate))
-    elif space.get("action") == "semantic_cutoff":
+            if value != space.get("before"):
+                add(
+                    value,
+                    "the moved boundary reallocates every crossing score; "
+                    "replay projection scores or probe the gateway",
+                )
+    elif action == "semantic_cutoff":
         for cutoff in space.get("allowed_cutoffs") or []:
-            if cutoff == space.get("before"):
-                continue
-            changed, edit = semantic_space.apply_semantic(
-                doc, raw_space, cutoff=cutoff, **args
-            )
-            candidate = _descriptor(
-                "requires_probe",
-                "the moved confidence cutoff changes which requests match this "
-                "decision; replay SystemOne values or probe the gateway",
-                predicate={
-                    "feature": "semantic_depth",
-                    "shape": "direct_predicate",
-                    "signal": space.get("signal"),
-                    "before": space.get("before"),
-                    "after": cutoff,
-                },
-            )
-            candidate["predicate_scope"] = "semantic_cutoff"
-            candidates.append((cutoff, changed, edit, candidate))
-    elif space.get("action") == "toggle_conversation_condition":
+            if cutoff != space.get("before"):
+                add(
+                    cutoff,
+                    "the moved confidence cutoff changes which requests match this "
+                    "decision; replay SystemOne values or probe the gateway",
+                    predicate={
+                        "feature": "semantic_depth",
+                        "shape": "direct_predicate",
+                        "signal": space.get("signal"),
+                        "before": space.get("before"),
+                        "after": cutoff,
+                    },
+                )
+    elif action == "toggle_conversation_condition":
         space = condition_action.load_space(raw_space)
         decision = named(recipe["decisions"], space.get("decision"), "decision")
         current = condition_action.condition_state(recipe, space)
         for state in space["allowed_states"]:
-            if state == current:
-                continue
-            changed, edit = condition_action.apply_condition(
-                doc, raw_space, present=state, **args
-            )
-            candidate = _descriptor(
-                "requires_probe",
-                "the guard changes which requests match this decision; "
-                "replay signal values or probe the gateway",
-                predicate={
-                    "feature": "conversation_condition",
-                    "decision": decision["name"],
-                    "signal": space["condition"]["signal"],
-                    "present": state,
-                },
-            )
-            candidate["predicate_scope"] = "conversation_condition"
-            candidates.append((state, changed, edit, candidate))
-    elif space.get("action") == generation.ACTION:
+            if state != current:
+                add(
+                    state,
+                    "the guard changes which requests match this decision; "
+                    "replay signal values or probe the gateway",
+                    scope="conversation_condition",
+                    predicate={
+                        "feature": "conversation_condition",
+                        "decision": decision["name"],
+                        "signal": space["condition"]["signal"],
+                        "present": state,
+                    },
+                )
+    elif action == generation.ACTION:
         for proposal in generation.proposals(
             doc, public_model, base_sha, search=space.get("generation_search")
         ):
             if proposal["space"] == space:
-                value = proposal["value"]
-                changed, edit = generation.apply(doc, space, value, **args)
-                candidate = _descriptor(
-                    "requires_probe",
+                add(
+                    proposal["value"],
                     "verify effective limits on measured development deliveries",
                 )
-                candidate["predicate_scope"] = generation.ACTION
-                candidates.append((value, changed, edit, candidate))
-        check(candidates, "invalid or stale parent-bound generation edit")
-    elif space.get("action") == "joint_edit":
-        from recipe_lab.actions import native_action  # noqa: PLC0415
-
-        changed, edit = native_action.apply(doc, raw_space, "apply", **args)
-        candidate = _descriptor(
-            "requires_probe",
-            "verify the interacting edits on the same development requests",
-        )
-        candidate["predicate_scope"] = "joint_edit"
-        candidates.append(("apply", changed, edit, candidate))
-    elif space.get("action") == "remove_rule_branch":
+        check(result, "invalid or stale parent-bound generation edit")
+    elif action == "joint_edit":
+        add("apply", "verify the interacting edits on the same development requests")
+    elif action == "remove_rule_branch":
         space = rule_branch_action.load_space(raw_space)
         decision = named(recipe["decisions"], space.get("decision"), "decision")
         ref = rule_branch_action.branch_ref(space)
-        changed, edit = rule_branch_action.apply_branch(
-            doc, raw_space, value=rule_branch_action.branch_key(ref), **args
-        )
-        candidate = _descriptor(
-            "requires_probe",
+        add(
+            rule_branch_action.branch_key(ref),
             "the removed disjunct narrows which requests match this decision; "
             "replay signal values or probe the gateway",
+            scope="rule_branch",
             predicate={
                 "feature": "rule_branch",
                 "decision": decision["name"],
@@ -1183,22 +1146,6 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
                 "label": ref["label"],
             },
         )
-        candidate["predicate_scope"] = "rule_branch"
-        candidates.append(
-            (rule_branch_action.branch_key(ref), changed, edit, candidate)
-        )
     else:
         raise ValueError("unsupported native edit space")
-    result = []
-    for value, changed, edit, candidate in candidates:
-        candidate.update(
-            id=f"edit-{source[:12]}-{value}",
-            source="declared_edit_space",
-            space_sha256=source,
-            edit=edit,
-            value=value,
-        )
-        if decision is not None:
-            candidate["target_decision"] = decision["name"]
-        result.append((candidate, changed))
     return result

@@ -1,6 +1,7 @@
 """Exercise the shipped templates, never hand-trimmed copies."""
 
 import copy
+import json
 
 import pytest
 from recipe_lab.actions import native_action
@@ -83,8 +84,6 @@ def test_default_algorithm_does_not_certify_dynamic_routing():
 
 
 def test_one_inventory_composes_bound_steps_and_observed_sites():
-    import json
-
     from recipe_lab.authoring import recipe_variations
     from recipe_lab.search import delivery_replay
 
@@ -139,6 +138,44 @@ def test_one_inventory_composes_bound_steps_and_observed_sites():
             )
             assert expected["recipes"] == actual["recipes"]
     assert base == native_action.config_hash(doc)
+
+
+def test_binding_neighbors_keep_protocol_specific_plugins_across_cached_drafts():
+    from recipe_lab.actions import maintained
+    from recipe_lab.authoring import recipe_variations
+
+    _, t, bindings = bound()
+    bindings["general"] = [FAST]
+    source = recipe_variations.source(t, bindings, "cpu")
+    for protocol in ("chat_completions", "messages", "responses", "messages"):
+        p = providers()
+        cards = p["providers"]["models"]
+        cards[0]["api_format"] = protocol
+        doc = recipe_template.into_provider_config(
+            p, recipe_template.compose_bound(t, bindings, cards, platform="cpu"), PUBLIC
+        )
+        base = native_action.config_hash(doc)
+        changes = set()
+        for edit in maintained.proposals(doc, PUBLIC, base, {"source": source}, []):
+            if edit["space"]["action"] != "recipe_binding":
+                continue
+            name = edit["space"]["target"][0]
+            if name not in ("implement", "implement-hard"):
+                continue
+            expected = recipe_template.compose_bound(
+                t,
+                bindings,
+                cards,
+                platform="cpu",
+                starts={name: json.loads(edit["value"])},
+            )
+            actual, _ = maintained.apply(
+                doc, **edit, public_model=PUBLIC, config_sha256=base
+            )
+            assert actual["recipes"] == expected["recipes"]
+            assert actual["providers"] == doc["providers"]
+            changes.add(name)
+        assert changes == {"implement", "implement-hard"}
 
 
 def test_catalog_effort_matches_composer_and_no_unknown_caps():
@@ -261,4 +298,9 @@ def test_tight_binding_budget_reaches_a_late_observed_lane():
     assert len(all_lanes) > 1
     rows = [{"decision": all_lanes[-1]}]
     assert targets(1, rows) == [all_lanes[-1]]
+    held = {"decision": all_lanes[0], "ladder_move": "hold"}
+    assert targets(1, [held] * 200 + rows) == [all_lanes[-1]]
+    long = {"decision": all_lanes[0], "session_sha256": "long"}
+    spread = [dict(rows[0], session_sha256=key) for key in ("a", "b")]
+    assert targets(1, [long] * 10 + spread) == [all_lanes[-1]]
     assert set(targets(128, rows)) == set(all_lanes)

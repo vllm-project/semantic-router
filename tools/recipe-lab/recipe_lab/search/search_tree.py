@@ -354,6 +354,7 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
         signature = node.get("signature")
         if (
             not replay
+            or node.get("stage_exclusion")
             or node.get("partial")
             or node.get("unknown_routes")
             or node.get("unknown_conditions")
@@ -1098,8 +1099,10 @@ def _exposure_sufficiency(
     if coverage < exposure.MIN_SCOPE_COVERAGE:
         return (
             False,
-            f"signal evidence covers {rows} of {scope_requests} scoped requests "
-            f"({coverage:.0%})",
+            (
+                f"signal evidence covers {rows} of {scope_requests} scoped requests "
+                f"({coverage:.0%})"
+            ),
         )
     if evaluated < exposure.MIN_EVALUATED_REQUESTS:
         return False, f"only {evaluated} scoped requests were evaluated"
@@ -1292,6 +1295,7 @@ def delivery_preview(config, packet, *, public, strong, fast):
         "scope": "development_prefixes_only",
         "rows": result["rows"],
         "parent": result["parent_diagnostics"]["native_delivery"],
+        "opportunities": result["parent_diagnostics"]["opportunities"],
         "inventory": result["parent_diagnostics"]["inventory"],
         "candidates": [
             {
@@ -1301,6 +1305,11 @@ def delivery_preview(config, packet, *, public, strong, fast):
                 "changed_requests": node["changed_requests"],
                 "directions": node["directions"],
                 "route_digest": node["route_digest"],
+                **(
+                    {"stage_exclusion": node["stage_exclusion"]}
+                    if node.get("stage_exclusion")
+                    else {}
+                ),
                 **node["window_summary"],
             }
             for node in classes

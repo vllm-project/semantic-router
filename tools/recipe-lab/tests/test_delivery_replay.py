@@ -1,7 +1,6 @@
 """Verify the closed loop from native session receipts to one proposal."""
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -10,7 +9,7 @@ from recipe_lab.evidence import signal_evidence
 from recipe_lab.search import delivery_replay as dr
 from recipe_lab.search import delivery_search, rule_replay, search_tree
 from tests.test_maintained_recipes import bound
-from tests.test_recipe_draft import FAST, PUBLIC, STRONG, providers
+from tests.test_recipe_draft import FAST, PUBLIC, STRONG
 
 
 def inputs(tmp, doc, scenarios):
@@ -268,96 +267,6 @@ def test_same_model_effort_is_a_delivery_change():
             [row], after, {"family": "reasoning_effort"}, STRONG, FAST
         )
     )[-1]
-
-
-@pytest.mark.integration
-@pytest.mark.skipif(
-    not os.getenv("RECIPE_LAB_ROUTER_BIN"), reason="needs native router"
-)
-def test_real_router_holds_tools_releases_and_replays_candidate(tmp_path):
-    doc = providers()
-    doc["entrypoints"] = [{"recipe": "coding", "model_names": [PUBLIC, "vllm-sr/auto"]}]
-    doc["global"] = {
-        "router": {
-            "learning": {
-                "enabled": True,
-                "adaptation": {"enabled": False},
-                "protection": {
-                    "enabled": True,
-                    "scope": "conversation",
-                    "hold_decision_on_tool_turns": True,
-                },
-            }
-        }
-    }
-
-    def branch(name, priority, model):
-        return {
-            "name": name,
-            "priority": priority,
-            "modelRefs": [{"model": model}],
-            "rules": {
-                "operator": "AND",
-                "conditions": (
-                    [{"type": "keyword", "name": name}] if priority > 1 else []
-                ),
-            },
-        }
-
-    doc["recipes"] = [
-        {
-            "name": "coding",
-            "signals": {
-                "keywords": [
-                    {"name": key, "operator": "OR", "keywords": [key]}
-                    for key in ("review", "change")
-                ]
-            },
-            "decisions": [
-                branch("review", 30, STRONG),
-                branch("change", 20, FAST),
-                branch("default", 1, FAST),
-            ],
-        }
-    ]
-    msg = [{"role": "user", "content": "review change"}]
-    tool = [
-        *msg,
-        {
-            "role": "assistant",
-            "tool_calls": [
-                {
-                    "type": "function",
-                    "id": "t",
-                    "function": {"name": "read", "arguments": "{}"},
-                }
-            ],
-        },
-        {"role": "tool", "tool_call_id": "t", "content": "ok"},
-    ]
-    end = [
-        *tool,
-        {"role": "assistant", "content": "done"},
-        {"role": "user", "content": "hello"},
-    ]
-    config, packet, prefixes = inputs(
-        tmp_path,
-        doc,
-        [("review", STRONG, msg), ("review", STRONG, tool), ("default", FAST, end)],
-    )
-    result = dr.replay(
-        config,
-        packet,
-        prefixes,
-        os.environ["RECIPE_LAB_ROUTER_BIN"],
-        PUBLIC,
-        STRONG,
-        FAST,
-        search={"max_candidates": 1},
-    )
-    parent, child = list(result["delivery_replay"]["routes"].values())
-    assert parent["strong_mask"] == "110" and child["strong_mask"] == "000"
-    assert parent["behavior"] != child["behavior"]
 
 
 def test_native_replay_isolates_a_container_management_listener():

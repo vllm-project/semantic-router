@@ -3,7 +3,7 @@
 import json
 import sys
 import tempfile
-from collections import Counter, defaultdict
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from copy import deepcopy
@@ -21,7 +21,9 @@ from recipe_lab.evidence.replay_export import replay_user_agent
 from recipe_lab.evidence.signal_evidence import (
     client_fingerprint,
     load_packet,
+    opportunity_counts,
     request_key,
+    route_event,
 )
 from recipe_lab.planning.planning_space import build_space, native_edits
 from recipe_lab.run import runner
@@ -39,7 +41,7 @@ def fingerprint(value):
     return digest(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
 
 
-def _regular(doc, public, strong, fast, base, options, rows):
+def _regular(doc, public, strong, fast, base, options, rows, trajectory):
     scores = defaultdict(list)
     for row in rows:
         for key, v in (row.get("signal_values") or {}).items():
@@ -49,7 +51,9 @@ def _regular(doc, public, strong, fast, base, options, rows):
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
     inv = space["inventory"]
-    yield from maintained.proposals(doc, public, base, options, rows)
+    yield from maintained.proposals(
+        doc, public, base, options, rows, trajectory=trajectory
+    )
     for raw in exposure.automatic_spaces(inv, base, public):
         for desc, _ in native_edits(
             doc, raw, base_sha=base, public_model=public, strong=strong, fast=fast
@@ -90,11 +94,18 @@ def proposals(doc, public, strong, fast, base, options, rows):
         type(sessions) is int and 0 <= sessions <= MAX_BOUNDARY_PROBES,
         "invalid session probe count",
     )
+    basis = options.get("opportunity_basis", "decisions")
+    check(basis in ("decisions", "requests"), "invalid opportunity basis")
+    trajectory = rows
+    if basis == "decisions":
+        rows = [row for row in rows if route_event(row) in ("decision", "retention")]
     families = defaultdict(list)
-    for proposal in _regular(doc, public, strong, fast, base, options, rows):
+    for proposal in _regular(
+        doc, public, strong, fast, base, options, rows, trajectory
+    ):
         action = proposal["space"]["action"]
         families[parameter_space.ACTION_FAMILY[action]].append(proposal)
-    hits = Counter(row.get("decision") for row in rows)
+    hits = opportunity_counts(rows, legacy=basis == "requests")
     stream = _interleave(_by_decision(items, hits) for items in families.values())
     local = (
         maintained.proposals(doc, public, base, options, rows, probes=probes)
@@ -118,6 +129,7 @@ def recorded_options(proof):
     return {
         "boundary_probes": 0,
         "session_probes": 0,
+        "opportunity_basis": "requests",
         **proof.get("search_options", {}),
     }
 
@@ -151,9 +163,11 @@ def _inventory(doc, public, strong, fast, base, search, rows):
         <= {
             "max_candidates",
             "generation",
+            "handoff",
             "source",
             "boundary_probes",
             "session_probes",
+            "opportunity_basis",
         },
         "unknown native search option",
     )
@@ -356,6 +370,7 @@ def _vector(doc, public, rows, records, strong, parent=None):
     models = {m["name"] for m in doc["providers"]["models"]}
     routes = []
     policies = []
+    transitions = defaultdict(dict)
     for row in rows:
         record = records[request_key(row)]
         model = record["selected_model"]
@@ -387,6 +402,15 @@ def _vector(doc, public, rows, records, strong, parent=None):
                 f"native replay disagrees with the development parent at request {len(routes) + 1}",
             )
         lane = lanes[name]
+        move = record.get("ladder_move")
+        if move in ("handoff", "return"):
+            dest = (lane.get("handoff") or {}).get("to")
+            check(
+                dest and (model == dest) == (move == "handoff"),
+                "unexpected native handoff destination",
+            )
+            counts = transitions[name]
+            counts[move] = counts.get(move, 0) + 1
         routes.append(model)
         # Capture the observed delivery, not the spelling or name of the
         # decision. Keep otherwise invisible retry/effort behavior distinct.
@@ -407,10 +431,10 @@ def _vector(doc, public, rows, records, strong, parent=None):
                 ]
             )
         )
-    return _summary(routes, policies, strong, parent), policies
+    return _summary(routes, policies, strong, parent, dict(transitions)), policies
 
 
-def _summary(routes, policies, strong, parent):
+def _summary(routes, policies, strong, parent, transitions=None):
     mask = "".join("1" if m == strong else "0" for m in routes)
     changed = "".join(
         "1" if parent and parent[i] != key else "0" for i, key in enumerate(policies)
@@ -422,6 +446,7 @@ def _summary(routes, policies, strong, parent):
         "policy_digest": fingerprint(policies),
         "policy_mask": changed,
         "behavior": fingerprint([routes, policies]),
+        **({"transitions": transitions} if transitions else {}),
     }
 
 
@@ -469,7 +494,7 @@ def route_vectors(
             )
         with workset.phase("vector"):
             vector, policies = _vector(doc, public, rows, records, strong, parent)
-            return vector["models"], policies
+            return vector["models"], policies, vector.get("transitions", {})
 
     keys = iter(configs)
     base = next(keys)
@@ -484,7 +509,9 @@ def route_vectors(
         job = pool.submit(run, key, doc, parent) if pool else None
 
         def finish():
-            models, policies = job.result() if job else run(key, doc, parent)
+            models, policies, *extra = job.result() if job else run(key, doc, parent)
+            # Existing isolated executors supply only models and policies.
+            transitions = extra[0] if extra else {}
             check(
                 len(models) == len(policies) == len(rows)
                 and all(isinstance(m, str) and m for m in models)
@@ -497,18 +524,19 @@ def route_vectors(
                     "native parent differs from development requests",
                 )
             if cache:
-                cache.save(path, models, policies)
-            return models, policies
+                cache.save(path, models, policies, transitions)
+            return models, policies, transitions
 
         return finish
 
-    models, parent = resolve(base, None)()
-    result[base] = _summary(models, parent, strong, None)
+    models, parent, moves = resolve(base, None)()
+    result[base] = _summary(models, parent, strong, None, moves)
     # Wait in inventory order. No thread pool for the built-in in-process worker.
     with ThreadPoolExecutor(max_workers=workers) if executor else nullcontext() as pool:
         pending = {key: resolve(key, parent, pool) for key in keys}
         for key, get in pending.items():
-            result[key] = _summary(*get(), strong, parent)
+            models, policies, moves = get()
+            result[key] = _summary(models, policies, strong, parent, moves)
     return result, manifest
 
 
@@ -550,6 +578,7 @@ def replay(
         "search_options": {
             "boundary_probes": DEFAULT_BOUNDARY_PROBES,
             "session_probes": DEFAULT_SESSION_PROBES,
+            "opportunity_basis": "decisions",
             **(search or {}),
         },
         "routes": routes,

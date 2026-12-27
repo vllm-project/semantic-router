@@ -7,6 +7,13 @@ from recipe_lab.core.loop_evidence import digest
 from recipe_lab.search import behavior_history as history
 
 
+def test_distinguish_two_nonpremium_destinations_in_exploration():
+    old = {"previous": {"models": ["small", "small"], "strong_mask": "00"}}
+    result = history._reversion(["premium", "mid"], ["mid", "small"], old)
+    assert (result["changed"], result["restored"], result["novel"]) == (2, 1, 1)
+    assert result["ratio"] == 0.5
+
+
 def test_same_calls_and_near_neighbors_do_not_imply_equal_delivery():
     old = {"a": {"strong_mask": "1100"}, "b": {"strong_mask": "1100"}}
     matches, distance = history._screen(

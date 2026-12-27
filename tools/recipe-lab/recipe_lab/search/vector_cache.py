@@ -25,7 +25,7 @@ class VectorCache:
         parent = next(iter(configs))
         self.packet = ordered(
             [
-                "recipe-lab-native-v1",
+                "recipe-lab-native-v2",
                 sha(runtime),
                 digest(Path(helper).read_bytes()),
                 public,
@@ -45,21 +45,27 @@ class VectorCache:
             try:
                 entry = json.loads(path.read_bytes())
                 if entry["checksum"] == ordered(
-                    [path.stem, entry["models"], entry["policies"]]
+                    [
+                        path.stem,
+                        entry["models"],
+                        entry["policies"],
+                        entry["transitions"],
+                    ]
                 ):
                     workset.count("vector_hits")
-                    return entry["models"], entry["policies"]
+                    return entry["models"], entry["policies"], entry["transitions"]
             except (FileNotFoundError, ValueError, KeyError, TypeError):
                 pass
         workset.count("vector_misses")
         return None
 
-    def save(self, path, models, policies):
+    def save(self, path, models, policies, transitions):
         with workset.phase("store"):
             item = {
                 "models": models,
                 "policies": policies,
-                "checksum": ordered([path.stem, models, policies]),
+                "transitions": transitions,
+                "checksum": ordered([path.stem, models, policies, transitions]),
             }
             durable.publish(path, json.dumps(item).encode(), replace=True)
 

@@ -47,18 +47,18 @@ def references(ledger, events, closed, current):
     return rows[0], configs
 
 
+def _models(route):
+    # Legacy packets predate the full delivery vector.
+    return route.get("models", route["strong_mask"])
+
+
 def _screen(current, historical):
     """Compare full model vectors in the *same* packet. Never threshold small changes."""
     matches, distance = {}, {}
     for key, value in current.items():
-        mask = value.get("models", value["strong_mask"])
+        mask = _models(value)
         for old, other in sorted(historical.items()):
-            delta = sum(
-                a != b
-                for a, b in zip(
-                    mask, other.get("models", other["strong_mask"]), strict=True
-                )
-            )
+            delta = sum(a != b for a, b in zip(mask, _models(other), strict=True))
             distance[key] = min(distance.get(key, delta), delta)
             if not delta:
                 matches.setdefault(key, []).append(old)
@@ -72,7 +72,8 @@ def _reversion(parent, candidate, historical, previous=None):
     ]
     best = previous
     for key, route in historical.items():
-        restored = sum(route["strong_mask"][i] == candidate[i] for i in changed)
+        models = _models(route)
+        restored = sum(models[i] == candidate[i] for i in changed)
         if best and (-best["restored"], best["reference"]) <= (-restored, key):
             continue
         best = {
@@ -131,7 +132,8 @@ def _update(parent, packet, policies, candidates, helper, original, anchor, old)
     proof = packet["delivery_replay"]
     # An old summary lacking per-candidate metrics requires a one-time rebuild.
     if not (
-        candidates.keys() <= old.get("reversions", {}).keys()
+        old.get("reversion_basis") == "model_vectors"
+        and candidates.keys() <= old.get("reversions", {}).keys()
         and set(old.get("references", ())) <= policies.keys()
     ):
         old = {}
@@ -167,8 +169,8 @@ def _update(parent, packet, policies, candidates, helper, original, anchor, old)
     reversions = {}
     for key, candidate in candidates.items():
         reversions[key] = _reversion(
-            routes[parent["config_sha256"]]["strong_mask"],
-            candidate["strong_mask"],
+            _models(routes[parent["config_sha256"]]),
+            _models(candidate),
             current,
             old.get("reversions", {}).get(key),
         )
@@ -187,6 +189,7 @@ def _update(parent, packet, policies, candidates, helper, original, anchor, old)
     return {
         "references": sorted(policies),
         "nearest_model_changes": distance,
+        "reversion_basis": "model_vectors",
         "reversions": reversions,
         "possible_matches": matches,
         "duplicates": confirmed,
@@ -203,7 +206,7 @@ def compare(
     eligible,
     *,
     previous=None,
-    prior=()
+    prior=(),
 ):
     """Refresh historical comparisons for one frozen parent on stage transitions."""
     raw = packet_path.read_bytes()

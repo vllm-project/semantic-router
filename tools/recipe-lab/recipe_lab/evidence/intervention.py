@@ -1,5 +1,6 @@
 """Attribute actual development dispatches to an edited routing decision."""
 
+from recipe_lab.actions import generation
 from recipe_lab.core.loop_evidence import check, target
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.decision_summary import (
@@ -34,6 +35,8 @@ def _routes(row, task):
             record and request["request_id"] == call["request_id"],
             "unpaired dispatch in route evidence",
         )
+        if call.get("model") != record["selected_model"]:
+            return []
         result.append((unchanged_body(request), record))
     return result
 
@@ -46,18 +49,89 @@ def _unique(rows):
     return seen
 
 
+def _policy_changed(a, b, previous, row):
+    """Require effective values on both receipts, not only a YAML delta."""
+    model = row["selected_model"]
+    old, new = previous.get("reasoning_effort"), row.get("reasoning_effort")
+    if (
+        old
+        and new
+        and old != new
+        and a.get("modelRefs") != b.get("modelRefs")
+        and all(
+            any(
+                ref["model"] == model and ref.get("reasoning_effort") == effort
+                for ref in lane.get("modelRefs", [])
+            )
+            for lane, effort in ((a, old), (b, new))
+        )
+    ):
+        return True
+    limits = [(r.get("generation") or {}).get("output_limit") for r in (previous, row)]
+    return (
+        all(type(v) is int and v > 0 for v in limits)
+        and limits[0] != limits[1]
+        and generation.settings(a) != generation.settings(b)
+    )
+
+
+def _transition(a, b, previous, row):
+    # A change to a rule on the same lane cannot take credit for an
+    # existing handoff. Conversely, turning a handoff off can restore a hold.
+    plan = b.get("handoff") or {}
+    prior = a.get("handoff") or {}
+    if prior == plan:
+        return False
+    event = signal_evidence.route_event(row)
+    if event == "handoff" and plan.get("to") != row["selected_model"]:
+        return False
+    if event == "handoff" and prior.get("to") != plan["to"]:
+        return True
+    if previous and previous["decision"] == row["decision"]:
+        earlier = signal_evidence.route_event(previous)
+        if {earlier, event} & {"handoff", "return"}:
+            return previous["selected_model"] != row["selected_model"]
+    return False
+
+
 def activated(before, after, original, observed):
-    """Return witnessed changes, excluding held turns and losing rules."""
+    """Return witnessed changes, excluding ordinary holds and losing rules."""
     old = {d["name"]: d for d in before["decisions"]}
     new = {d["name"]: d for d in after["decisions"]}
     changed = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
     left, right = _unique(original), _unique(observed)
     count = 0
     for body, row in observed:
-        if row.get("selection_method") == "hold_decision":
-            continue
         previous = left.get(body) if right.get(body) is row else None
         name = row["decision"]
+        event = signal_evidence.route_event(row)
+        a, b = old.get(name, {}), new.get(name, {})
+        if event in ("handoff", "return", "hold"):
+            count += _transition(a, b, previous, row)
+            continue
+        if a.get("handoff") != b.get("handoff"):
+            # Expanding the list of modelRefs alone can change the opener
+            # or protection's keep. It cannot establish a tool-loop handoff.
+            continue
+        if event == "no_reading":
+            start = (after.get("no_reading") or {}).get("start") or {}
+            if (
+                before.get("no_reading") != after.get("no_reading")
+                and previous
+                and start.get("decision") == name
+                and start.get("model") == row["selected_model"]
+                and (
+                    previous["selected_model"] != row["selected_model"]
+                    or (
+                        previous.get("reasoning_effort")
+                        and row.get("reasoning_effort")
+                        and previous["reasoning_effort"] != row["reasoning_effort"]
+                        and start.get("reasoning_effort") == row["reasoning_effort"]
+                    )
+                )
+            ):
+                count += 1
+                continue
         if (
             previous
             and previous["selected_model"] != row["selected_model"]
@@ -70,13 +144,20 @@ def activated(before, after, original, observed):
         if name not in old:
             count += 1
             continue
-        a, b = old[name], new[name]
+        if (
+            previous
+            and previous["decision"] == name
+            and _policy_changed(a, b, previous, row)
+        ):
+            count += 1
+            continue
         model = row["selected_model"]
         if (
             any(ref["model"] == model for ref in b.get("modelRefs", []))
             and all(ref["model"] != model for ref in a.get("modelRefs", []))
         ) or (
-            a.get("rules") != b.get("rules")
+            event != "no_reading"
+            and a.get("rules") != b.get("rules")
             and (
                 rule_replay.node_state(before, row, a.get("rules"), {}) is False
                 and rule_replay.node_state(after, row, b.get("rules"), {}) is True

@@ -1,6 +1,7 @@
 """Materialize an exact value in one parent-bound native edit space."""
 
 import json
+from functools import partial
 
 import yaml
 
@@ -41,7 +42,19 @@ def parameter(space):
 
 
 def apply(doc, raw, value, *, public_model, config_sha256):
+    _, edit = bind(doc, raw, public_model=public_model, config_sha256=config_sha256)
+    return edit(value)
+
+
+def bind(doc, raw, *, public_model, config_sha256):
+    """Parse a declaration once and reuse the same editor across its values."""
     space = space_mapping(raw)
+    return space, partial(
+        _apply, doc, raw, space, public_model=public_model, config_sha256=config_sha256
+    )
+
+
+def _apply(doc, raw, space, value, *, public_model, config_sha256):
     action = space["action"]
     args = {"public_model": public_model, "config_sha256": config_sha256}
     if action in maintained.ACTIONS:

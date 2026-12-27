@@ -26,7 +26,9 @@ def single_static(lane):
         and len(refs) == 1
         and isinstance(refs[0], dict)
         and bool(refs[0].get("model"))
-        and not any(lane.get(key) for key in ("retention", "action", "fallback"))
+        and not any(
+            lane.get(key) for key in ("retention", "action", "fallback", "handoff")
+        )
     )
 
 
@@ -36,6 +38,8 @@ def requires_router(recipe, doc=None):
     router = ((doc or {}).get("global") or {}).get("router") or {}
     if (router.get("learning") or {}).get("enabled"):
         return "router_learning"
+    if any(d.get("handoff") for d in recipe.get("decisions", [])):
+        return "native_session_policy"
     if any(d.get("retention") for d in recipe.get("decisions", [])):
         return "session_retention"
     if any(d.get("session_policy") for d in recipe.get("decisions", [])):

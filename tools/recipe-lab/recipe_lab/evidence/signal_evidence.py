@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import json
 import math
+from collections import Counter, defaultdict
 from http import HTTPStatus
 from pathlib import Path
 
 from recipe_lab.core import durable
 from recipe_lab.core.loop_evidence import check, digest
+from recipe_lab.evidence.session_cases import record_phase_of
 
 SCHEMA = "recipe-lab-signal-evidence-v1"
 
@@ -61,8 +63,7 @@ def load_records(path):
         if not line:
             continue
         row = json.loads(line)
-        if not isinstance(row, dict):
-            raise ValueError("replay JSONL lines must be objects")
+        check(isinstance(row, dict), "replay JSONL lines must be objects")
         records.append(row)
     return records
 
@@ -229,11 +230,41 @@ def client_fingerprint(record):
     return None
 
 
+def route_event(row):
+    """Separate decision opportunities from consequences of a pinned choice."""
+    move = row.get("ladder_move")
+    if move in ("handoff", "return", "hold"):
+        return move
+    if row.get("selection_method") == "hold_decision":
+        # A new instruction with no reading starts on its configured binding.
+        return "no_reading" if move == "fresh" else "hold"
+    if row.get("selection_method") == "retention_move":
+        return "retention"
+    return "decision"
+
+
+def opportunity_counts(rows, *, legacy=False):
+    """Order by session reach, then decisions. Unkeyed evidence stays useful."""
+    decisions = Counter()
+    sessions = defaultdict(set)
+    for row in rows:
+        name = row.get("decision")
+        decisions[name] += 1
+        if not legacy and row.get("session_sha256"):
+            sessions[name].add(row["session_sha256"])
+    # Encode the two sort keys together so absent lanes still sort as zero.
+    return Counter(
+        {
+            name: len(sessions[name]) * (len(rows) + 1) + count
+            for name, count in decisions.items()
+        }
+    )
+
+
 def _diagnostic_fields(record):
     """Keep trace references and observed input stage without copying prompt text."""
     diagnostics = record.get("route_diagnostics") or {}
-    if not isinstance(diagnostics, dict):
-        raise ValueError("route_diagnostics must be an object")
+    check(isinstance(diagnostics, dict), "route_diagnostics must be an object")
     extra = _provider_bound_demand(diagnostics)
     extra.update(_generation(record))
     extra.update(_incomplete_progress(record))
@@ -274,7 +305,9 @@ def _diagnostic_fields(record):
             )
             for name, reason in errors.items()
         }
-    phase = diagnostics.get("session_phase")
+    phase = diagnostics.get("session_phase") or record_phase_of(
+        {"session_policy": record.get("session_policy")}
+    )
     body = record.get("request_body")
     if phase:
         extra["stage"] = f"session:{phase}"
@@ -329,8 +362,7 @@ def normalize(records, *, client_canceled=frozenset()):
     """Return one packet with the observed routing facts per request."""
     rows, excluded, seen = [], {}, set()
     for record in records:
-        if not isinstance(record, dict):
-            raise ValueError("replay record must be an object")
+        check(isinstance(record, dict), "replay record must be an object")
         request_id = record.get("request_id")
         if not isinstance(request_id, str) or not request_id:
             raise ValueError("replay record lacks a request_id")

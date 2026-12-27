@@ -34,6 +34,7 @@ from recipe_lab.actions.window_action import (
 )
 from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.core.loop_evidence import target as route_target
+from recipe_lab.core.routing_semantics import requires_router
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.signal_evidence import request_key as _row_key
 from recipe_lab.planning.planning_space import native_edits
@@ -206,13 +207,11 @@ def _space(action, schema, base_sha, public, recipe_name, **fields):
 
 
 def _materialize(doc, action, raw, value, *, base_sha, public):
-    check(
-        space_mapping(raw)["action"] == action,
-        "edit action differs from its declaration",
+    space, edit = native_action.bind(
+        doc, raw, public_model=public, config_sha256=base_sha
     )
-    changed, _ = native_action.apply(
-        doc, raw, value, public_model=public, config_sha256=base_sha
-    )
+    check(space["action"] == action, "edit action differs from its declaration")
+    changed, _ = edit(value)
     return changed
 
 
@@ -243,19 +242,24 @@ def _generation_entries(doc, public, base_sha, spaces, frozen):
             )
 
 
-def _window_entries(doc, recipe_name, base_sha, public, spaces):
-    """Declared window uppers that are not the parent's current bound."""
+def _bound_spaces(spaces, loader, recipe_name, base_sha, public):
+    """Keep valid declarations for this parent, preserving manifest order."""
     for raw in spaces:
         try:
-            space = load_space(raw)
+            space = loader(raw)
         except ValueError:
             continue
         if (
-            space["base_config_sha256"] != base_sha
-            or space["public_model"] != public
-            or space["recipe"] != recipe_name
+            space["base_config_sha256"] == base_sha
+            and space["public_model"] == public
+            and space["recipe"] == recipe_name
         ):
-            continue
+            yield raw, space
+
+
+def _window_entries(doc, recipe_name, base_sha, public, spaces):
+    """Declared window uppers that are not the parent's current bound."""
+    for raw, space in _bound_spaces(spaces, load_space, recipe_name, base_sha, public):
         try:
             lower, before = window_bounds(doc, space)
         except ValueError:
@@ -283,17 +287,9 @@ def _window_entries(doc, recipe_name, base_sha, public, spaces):
 def _condition_entries(doc, recipe_name, base_sha, public, spaces):
     """Declared conversation conditions whose opposite state is a candidate."""
     recipe = route_target(doc, public)
-    for raw in spaces:
-        try:
-            space = condition_action.load_space(raw)
-        except ValueError:
-            continue
-        if (
-            space["base_config_sha256"] != base_sha
-            or space["public_model"] != public
-            or space["recipe"] != recipe_name
-        ):
-            continue
+    for raw, space in _bound_spaces(
+        spaces, condition_action.load_space, recipe_name, base_sha, public
+    ):
         try:
             current = condition_action.condition_state(recipe, space)
         except ValueError:
@@ -317,17 +313,9 @@ def _condition_entries(doc, recipe_name, base_sha, public, spaces):
 def _branch_entries(doc, recipe_name, base_sha, public, spaces):
     """Declared disjuncts whose removal is a replayable class."""
     recipe = route_target(doc, public)
-    for raw in spaces:
-        try:
-            space = rule_branch_action.load_space(raw)
-        except ValueError:
-            continue
-        if (
-            space["base_config_sha256"] != base_sha
-            or space["public_model"] != public
-            or space["recipe"] != recipe_name
-        ):
-            continue
+    for raw, space in _bound_spaces(
+        spaces, rule_branch_action.load_space, recipe_name, base_sha, public
+    ):
         try:
             rule_branch_action.branch_state(recipe, space)
         except ValueError:
@@ -698,6 +686,85 @@ def _matches_recorded_route(route, row):
     )
 
 
+def _scoped_rows(rows, scope):
+    if scope is None:
+        return rows
+    check(
+        all(
+            isinstance(key, str) and key and isinstance(value, str) and value
+            for key, value in scope.items()
+        ),
+        "request scope must map request IDs to task names",
+    )
+    return [row for row in rows if _row_key(row) in scope]
+
+
+def _parent_routes(parent, rows, native_reason):
+    """Only compare edits on requests whose original decision we can reproduce."""
+    routes, unknown = [], {}
+    stateful = mismatches = 0
+    for row in rows:
+        decision, uncertain = rule_replay.select_status(parent, row, unknown)
+        if (
+            native_reason
+            or rule_replay.stateful_reason(parent, row)
+            or (uncertain and decision is None)
+        ):
+            stateful += 1
+            continue
+        before = rule_replay.route(decision)
+        if _matches_recorded_route(before, row):
+            routes.append((row, before))
+        else:
+            mismatches += 1
+    return routes, unknown, stateful, mismatches
+
+
+def _edited_routes(child, routes, action, entry, budget, misses, unknown=None):
+    """Use identical edit semantics for the inventory and a single trial."""
+    read = rule_replay.edited_leaf_reader(
+        {entry["signal"]} if action == "semantic_cutoff" else ()
+    )
+    signals = {entry["upper_signal"]} if action == "tool_result_window_upper" else ()
+    for row, before in routes:
+        probe = (
+            _projection_row(child, entry, row)
+            if action == "projection_boundary"
+            else row
+        )
+        if probe is None:
+            misses["unscored"] += 1
+            continue
+        try:
+            decision = rule_replay.select(
+                child,
+                probe,
+                unknown,
+                signals,
+                require_decidable=True,
+                evaluate_leaf=read,
+            )
+        except rule_replay.UndecidableRouteError:
+            misses["undecidable"] += 1
+            continue
+        after = rule_replay.route(decision)
+        changed = before != after or (
+            budget is not None and generation.exposed(row, budget)
+        )
+        yield row, before, after, changed
+
+
+def _change_summary(changes, strong, fast):
+    return {
+        "changed_requests": len(changes),
+        "signature": sorted(row["request_id"] for row, _, _ in changes),
+        "exposure_seconds": round(
+            sum(row.get("duration_ms") or 0 for row, _, _ in changes) / 1000, 3
+        ),
+        "directions": _directions(changes, strong, fast),
+    }
+
+
 def annotate(
     doc,
     space,
@@ -723,18 +790,8 @@ def annotate(
     inventory = space["inventory"]
     has_boundaries = bool(inventory.get("projection_boundaries"))
     raw_packet, rows = load(path, expected_config=base_sha)
-    if scope is not None:
-        check(
-            all(
-                isinstance(key, str) and key and isinstance(value, str) and value
-                for key, value in scope.items()
-            ),
-            "request scope must map request IDs to task names",
-        )
-        rows = [row for row in rows if _row_key(row) in scope]
+    rows = _scoped_rows(rows, scope)
     parent = route_target(doc, public)
-    from recipe_lab.core.routing_semantics import requires_router  # noqa: PLC0415
-
     native_reason = requires_router(parent, doc)
     if "validation" in inventory:
         observed = Counter(row["decision"] for row in rows)
@@ -743,24 +800,9 @@ def annotate(
             rule.update(coverage="observed" if hits else "no_hits", hits=hits)
     limits = prefix_prior.model_limits(doc)
     has_timings = any(row.get("paired_prefix_timings") for row in rows)
-    unknown = {}
-    parent_routes = []
-    stateful = 0
-    mismatches = 0
-    for row in rows:
-        decision, uncertain = rule_replay.select_status(parent, row, unknown)
-        if (
-            native_reason
-            or rule_replay.stateful_reason(parent, row)
-            or (uncertain and decision is None)
-        ):
-            stateful += 1
-            continue
-        before = rule_replay.route(decision)
-        if not _matches_recorded_route(before, row):
-            mismatches += 1
-            continue
-        parent_routes.append((row, before))
+    parent_routes, unknown, stateful, mismatches = _parent_routes(
+        parent, rows, native_reason
+    )
     entries = []
     recorded = {str(key) for row in rows for key in (row.get("signal_values") or {})}
     spaces = [
@@ -810,53 +852,25 @@ def annotate(
             entries.append({**entry, "materialization_blocker": str(error)})
             continue
         child = route_target(changed, public)
-        child_unknown = {}
-        read = rule_replay.edited_leaf_reader(
-            {entry["signal"]} if action == "semantic_cutoff" else ()
-        )
-        changed_signals = (
-            {entry["upper_signal"]} if action == "tool_result_window_upper" else ()
-        )
-        changed_rows, scored, undecidable = [], 0, stateful
+        child_unknown, misses = {}, Counter()
         budget = None
         if action == generation.ACTION:
             space_config = space_mapping(raw)
             if space_config not in inventory.setdefault("generation_spaces", []):
                 inventory["generation_spaces"].append(space_config)
             budget = {"space": space_config, "value": value}
-        for row, before in parent_routes:
-            probe = row
-            if action == "projection_boundary":
-                probe = _projection_row(child, entry, row)
-                if probe is None:
-                    continue
-                scored += 1
-            try:
-                after = rule_replay.select(
-                    child,
-                    probe,
-                    child_unknown,
-                    changed_signals,
-                    require_decidable=True,
-                    evaluate_leaf=read,
-                )
-            except rule_replay.UndecidableRouteError:
-                undecidable += 1
-                continue
-            if rule_replay.route(after) != before or (
-                budget and generation.exposed(row, budget)
-            ):
-                changed_rows.append((row, before, rule_replay.route(after)))
+        changed_rows = [
+            (row, before, after)
+            for row, before, after, changed_route in _edited_routes(
+                child, parent_routes, action, entry, budget, misses, child_unknown
+            )
+            if changed_route
+        ]
+        undecidable = stateful + misses["undecidable"]
         summary = {
             **entry,
-            "changed_requests": len(changed_rows),
+            **_change_summary(changed_rows, strong, fast),
             "unknown_routes": undecidable,
-            "signature": sorted(row["request_id"] for row, _, _ in changed_rows),
-            "exposure_seconds": round(
-                sum(row.get("duration_ms") or 0 for row, _, _ in changed_rows) / 1000,
-                3,
-            ),
-            "directions": _directions(changed_rows, strong, fast),
             "delivery": _delivery(
                 parent,
                 child,
@@ -893,7 +907,8 @@ def annotate(
                 for task, stats in sorted(by_task.items())
             }
         if action == "projection_boundary":
-            unscored = len(parent_routes) - scored
+            unscored = misses["unscored"]
+            scored = len(parent_routes) - unscored
             summary["rows_with_score"] = scored
             summary["unscored_requests"] = unscored
             summary["partial"] = unscored > 0
@@ -1011,25 +1026,12 @@ def changed_requests(
             base_sha=base_sha,
         )
         return {**result, "signal_evidence_sha256": digest(raw_packet)}
-    if scope is not None:
-        check(
-            all(
-                isinstance(key, str) and key and isinstance(value, str) and value
-                for key, value in scope.items()
-            ),
-            "request scope must map request IDs to task names",
-        )
-        rows = [row for row in rows if _row_key(row) in scope]
+    rows = _scoped_rows(rows, scope)
     space = declaration
     decision_name = space.get("decision")
     parent = route_target(doc, public)
-    from recipe_lab.core.routing_semantics import requires_router  # noqa: PLC0415
-
     native_reason = requires_router(parent, doc)
-    unknown = {}
-    parent_routes = []
-    stateful = 0
-    mismatches = 0
+    parent_routes, _, stateful, mismatches = _parent_routes(parent, rows, native_reason)
     by_task = {}
     if scope is not None:
         for task in sorted(set(scope.values())):
@@ -1042,60 +1044,19 @@ def changed_requests(
                 "after_hits": 0,
                 "exposure_seconds": 0.0,
             }
-    for row in rows:
-        task = scope[_row_key(row)] if scope is not None else None
-        if task is not None:
-            by_task[task]["dispatches"] += 1
-        decision, uncertain = rule_replay.select_status(parent, row, unknown)
-        if (
-            native_reason
-            or rule_replay.stateful_reason(parent, row)
-            or (uncertain and decision is None)
-        ):
-            stateful += 1
-            if task is not None:
-                by_task[task]["unknown"] += 1
-            continue
-        before = rule_replay.route(decision)
-        if not _matches_recorded_route(before, row):
-            mismatches += 1
-            if task is not None:
-                by_task[task]["unknown"] += 1
-            continue
-        parent_routes.append((row, before, task))
+        for row in rows:
+            by_task[scope[_row_key(row)]]["dispatches"] += 1
     changed_doc = _materialize(
         doc, action, raw_space, value, base_sha=base_sha, public=public
     )
     child = route_target(changed_doc, public)
-    read = rule_replay.edited_leaf_reader(
-        {space["signal"]} if action == "semantic_cutoff" else ()
-    )
-    changed_signals = (
-        {space["upper_signal"]} if action == "tool_result_window_upper" else ()
-    )
+    budget = {"space": space, "value": value} if action == generation.ACTION else None
     changed_rows = []
-    observed = 0
-    before_hits = after_hits = 0
-    for row, before, task in parent_routes:
-        probe = row
-        if action == "projection_boundary":
-            probe = _projection_row(child, {"mapping": space["mapping"]}, row)
-        try:
-            if probe is None:
-                raise rule_replay.UndecidableRouteError("missing projection score")
-            after = rule_replay.route(
-                rule_replay.select(
-                    child,
-                    probe,
-                    changed_signals=changed_signals,
-                    require_decidable=True,
-                    evaluate_leaf=read,
-                )
-            )
-        except rule_replay.UndecidableRouteError:
-            if task is not None:
-                by_task[task]["unknown"] += 1
-            continue
+    observed = before_hits = after_hits = 0
+    for row, before, after, changed in _edited_routes(
+        child, parent_routes, action, space, budget, Counter()
+    ):
+        task = scope[_row_key(row)] if scope is not None else None
         observed += 1
         if task is not None:
             by_task[task]["observed"] += 1
@@ -1107,10 +1068,7 @@ def changed_requests(
             after_hits += 1
             if task is not None:
                 by_task[task]["after_hits"] += 1
-        if after != before or (
-            action == generation.ACTION
-            and generation.exposed(row, {"space": space, "value": value})
-        ):
+        if changed:
             changed_rows.append((row, before, after))
             if task is not None and action == generation.ACTION:
                 by_task[task].update(added=0, removed=0)
@@ -1121,13 +1079,7 @@ def changed_requests(
                 ) / 1000
     summary = {
         "schema": "recipe-lab-edit-changes-v1",
-        "changed_requests": len(changed_rows),
-        "signature": sorted(row["request_id"] for row, _, _ in changed_rows),
-        "exposure_seconds": round(
-            sum(row.get("duration_ms") or 0 for row, _, _ in changed_rows) / 1000,
-            3,
-        ),
-        "directions": _directions(changed_rows, strong, fast),
+        **_change_summary(changed_rows, strong, fast),
         "delivery": _delivery(
             parent,
             child,
@@ -1174,6 +1126,8 @@ def changed_requests(
             directions=None,
         )
     if scope is not None:
+        for stats in by_task.values():
+            stats["unknown"] = stats["dispatches"] - stats["observed"]
         summary["by_task"] = {
             task: {
                 **stats,

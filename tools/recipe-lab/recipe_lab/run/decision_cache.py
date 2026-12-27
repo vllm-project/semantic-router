@@ -13,6 +13,7 @@ import threading
 import time
 from collections import Counter, OrderedDict
 from contextlib import contextmanager
+from http import HTTPStatus
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -46,7 +47,7 @@ def _complete(path, request, response):
         if path == "/v1/decisions":
             return _answers(query, reply)
         return bool(query["tasks"]) and all(
-            result["status"] == 200
+            result["status"] == HTTPStatus.OK
             and result["id"] == task["id"]
             and not result.get("error")
             and _answers(task["decisions"], result["decisions"])
@@ -105,7 +106,7 @@ class Decisions:
             result = fetch()
             code, media, data = result
             if (
-                code == 200
+                code == HTTPStatus.OK
                 and media.partition(";")[0] == "application/json"
                 and len(data) <= self.capacity
                 and _complete(path, body, data)
@@ -175,7 +176,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    do_POST = do_GET = exchange
+    def do_GET(self):
+        self.exchange()
+
+    def do_POST(self):
+        self.exchange()
 
 
 @contextmanager

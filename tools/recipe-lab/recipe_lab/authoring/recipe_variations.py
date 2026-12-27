@@ -49,14 +49,21 @@ def variants(doc, reference):
     check(
         info["sha256"] == _reference(root, info), "maintained recipe or style changed"
     )
-    # Do not cache endpoints, credentials or the provider document.
-    template, menu = _compile(str(root), _identity(reference))
+    # Match compose_bound's transport inputs without caching any backend
+    # endpoints, credentials, or the rest of the provider document.
+    bound = {m for group in reference["bindings"].values() for m in group}
+    cards = [
+        recipe_template.transport_card(card)
+        for card in doc["providers"]["models"]
+        if card.get("name") in bound
+    ]
+    template, menu = _compile(str(root), _identity(reference), _identity(cards))
     recipe_draft.validate_cards(doc, template, reference["bindings"])
     return menu
 
 
 @lru_cache(maxsize=16)
-def _compile(root, serialized):
+def _compile(root, serialized, transports):
     ref = json.loads(serialized)
     info = ref["template"]
     template = recipe_template.template_info(
@@ -67,10 +74,7 @@ def _compile(root, serialized):
     tree = recipe_template.tree(recipe_template.recipes_root(root))
     original = tree.recipe(template["recipe"])
     levels = template["groups"]
-    cards = [
-        {"name": model}
-        for model in sorted({m for names in bindings.values() for m in names})
-    ]
+    cards = json.loads(transports)
     starts = {name: b for name, b in original["bindings"].items() if b.get("start")}
     menu = {name: [] for name in starts}
     parse = recipe_template.composer(recipe_template.recipes_root(root)).parse_slot
@@ -168,6 +172,9 @@ def choices(doc, recipe, reference):
                     if family in found:
                         continue
                 required = (lane.get("session_policy") or {}).get("fresh_gate") or {}
+                handoff = lane.get("handoff") or {}
+                if handoff and handoff["to"] not in {m["model"] for m in new[1:]}:
+                    continue
                 if any(
                     required[k] not in {m["model"] for m in new}
                     for k in ("model", "otherwise")

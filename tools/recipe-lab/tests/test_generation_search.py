@@ -106,6 +106,30 @@ def test_reject_bad_domains(value):
         gen.normalize({"decisions": ["main"], gen.TOTAL: value})
 
 
+def test_budget_edit_preserves_other_plugins_refs_and_existing_order(parent):
+    from copy import deepcopy
+
+    lane = hard(parent)
+    lane["modelRefs"][0]["reasoning_effort"] = "high"
+    lane["modelRefs"].append({"model": "other"})
+    lane["fallback"] = {"enabled": True}
+    lane["plugins"] = [{"type": "prompt_cache", "configuration": {"enabled": True}}]
+    original = deepcopy(parent)
+    child, _ = apply(parent, proposals(parent, max_tokens_limit=[128])[0])
+    assert parent == original
+    assert hard(child)["plugins"][0] == lane["plugins"][0]
+    assert hard(child)["modelRefs"] == lane["modelRefs"]
+    assert hard(child)["fallback"] == lane["fallback"]
+    clean, _ = apply(child, proposals(child, max_tokens_limit=["inherit"])[0])
+    assert clean == parent
+    hard(child)["plugins"].reverse()
+    tuned, _ = apply(child, proposals(child, max_tokens_limit=[256])[0])
+    assert hard(tuned)["plugins"][1] == lane["plugins"][0]
+    hard(child)["plugins"].append(hard(child)["plugins"][0])
+    with pytest.raises(ValueError, match="unambiguous"):
+        proposals(child, max_tokens_limit=[256])
+
+
 def test_router_does_not_offer_unsupported_reasoning_caps(parent):
     with pytest.raises(ValueError, match="generation"):
         proposals(parent, reasoning_budget_tokens=[128])

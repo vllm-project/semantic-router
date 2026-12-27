@@ -4,11 +4,12 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from recipe_lab.actions import generation
+from recipe_lab.actions import generation, session_edits
 from recipe_lab.actions.window_action import space_mapping
 from recipe_lab.core.loop_evidence import (
     check,
     digest,
+    require_isolated,
 )
 from recipe_lab.core.loop_evidence import sha as checked_sha
 from recipe_lab.evidence.signal_evidence import load_packet, request_key
@@ -16,6 +17,7 @@ from recipe_lab.search import (
     control_map,
     delivery_replay,
     parameter_space,
+    parent_diagnostics,
     prefix_prior,
 )
 
@@ -51,7 +53,7 @@ def _verify(packet, candidates, rows, base, public, strong, fast):
     for sha, state in routes.items():
         if sha != base and candidates[sha]["family"] == generation.ACTION:
             check(
-                state["strong_mask"] == routes[base]["strong_mask"],
+                state["models"] == routes[base]["models"],
                 "a generation limit cannot change model selection",
             )
         if "policy_mask" in state:
@@ -71,6 +73,18 @@ def _verify(packet, candidates, rows, base, public, strong, fast):
             "incomplete delivery vector",
         )
         models = state.get("models")
+        moves = state.get("transitions", {})
+        check(
+            isinstance(moves, dict)
+            and all(
+                isinstance(name, str)
+                and isinstance(counts, dict)
+                and set(counts) <= {"handoff", "return"}
+                and all(type(n) is int and 0 < n <= len(rows) for n in counts.values())
+                for name, counts in moves.items()
+            ),
+            "invalid native transitions",
+        )
         check(
             isinstance(models, list)
             and len(models) == len(rows)
@@ -236,12 +250,20 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
     directions = [k for k, v in counts.items() if v]
     seconds = round(sum(row.get("duration_ms") or 0 for row, _, _ in changes) / 1000, 3)
     proposal = candidate["proposal"]
+    # Adding a ref can change which model protection keeps, even without a
+    # single handoff. Such a change is not evidence for enabling a handoff.
+    transitions = routes[sha].get("transitions", {})
+    missed = (
+        candidate["family"] == session_edits.PLAN
+        and proposal["value"] != "off"
+        and not transitions.get(proposal["space"]["target"][0], {}).get("handoff")
+    )
     # Identical model vectors can still carry different generation policies.
     policy_key = routes[sha].get("policy_digest", "")
     if candidate["family"] == generation.ACTION:
         policy_key = candidate["class_id"]
     route_digest = digest((routes[sha]["behavior"] + policy_key).encode())
-    if interventions is not None and not uncertain:
+    if interventions is not None and not uncertain and not missed:
         interventions.record(route_digest, rows, changes)
     return {
         "family": candidate["family"],
@@ -251,7 +273,8 @@ def _node(candidate, sha, routes, rows, limits, base, strong, fast, intervention
         "config_sha256": sha,
         "source": "native_delivery",
         "proposal": proposal,
-        "editable": True,
+        "editable": not missed,
+        **({"stage_exclusion": "handoff_not_observed"} if missed else {}),
         "direction": (
             directions[0]
             if len(directions) == 1 and not counts["other"]
@@ -405,6 +428,9 @@ def project(
         "scope": {"requests": len(rows), "tasks": sorted(set((scope or {}).values()))},
         "parent_diagnostics": {
             "native_delivery": _summary(routes[base]),
+            "opportunities": parent_diagnostics.decision_opportunities(
+                require_isolated(doc, public), parent_rows, scope
+            ),
             "inventory": profile,
         },
     }

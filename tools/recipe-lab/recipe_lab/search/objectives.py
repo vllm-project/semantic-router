@@ -68,9 +68,21 @@ def objective(name, definitions, *, guards_only=False):
             check(
                 metric not in seen
                 and set(rule)
-                <= {"metric", margin, "currency", "scale", "failure_seconds"},
+                <= {"metric", margin, "currency", "scale", "failure_seconds", "models"},
                 "duplicate metric or unknown objective option",
             )
+            normalized = dict(rule)
+            if "models" in rule:
+                names = rule["models"]
+                check(
+                    metric == "strong_requests"
+                    and isinstance(names, list)
+                    and names
+                    and all(isinstance(v, str) and v and v.strip() == v for v in names)
+                    and len(names) == len(set(names)),
+                    "strong_requests models must be distinct nonempty names",
+                )
+                normalized["models"] = sorted(names)
             if "failure_seconds" in rule:
                 check(
                     metric == PENALIZED_TIME
@@ -106,7 +118,7 @@ def objective(name, definitions, *, guards_only=False):
                 metric not in PAIRED_LOSSES or key == "guards",
                 f"{metric} is a paired guard",
             )
-            result[key].append({**rule, margin: bound})
+            result[key].append({**normalized, margin: bound})
     return result
 
 
@@ -189,7 +201,10 @@ def _values(reference, candidate, left, right, rule, strong):
         if metric == "strong_requests":
             if stats["requests"] is None or "(unknown)" in stats["by_model"]:
                 return None
-            return stats["by_model"].get(strong, {}).get("observed_requests", 0)
+            return sum(
+                stats["by_model"].get(model, {}).get("observed_requests", 0)
+                for model in rule.get("models", [strong])
+            )
         if metric == "amount" and stats["currency"] != rule["currency"]:
             return None
         return stats[metric]

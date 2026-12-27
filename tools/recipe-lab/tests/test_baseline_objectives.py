@@ -19,6 +19,37 @@ def episode(seconds=100, passed=True, repeat=1, task="task", usage=None):
     }
 
 
+def test_strong_requests_can_track_a_declared_group_without_collapsing_models():
+    from recipe_lab.search import ranking
+
+    def group(models):
+        rule = {"metric": "strong_requests", "models": models}
+        return objectives.objective(
+            "usage", {"usage": {"guards": [], "improve_all": [rule]}}
+        )
+
+    def sample(models):
+        raw = "\n".join(
+            json.dumps(
+                {"request_id": str(i), "response_headers": {"x-vsr-selected-model": m}}
+            )
+            for i, m in enumerate(models)
+        )
+        return [episode(usage=execution_usage.receipt(native=raw.encode()))]
+
+    goal = group(["premium", "mid"])
+    fb = objectives.assess(
+        goal, sample(["premium", "mid"]), sample(["small", "mid"]), "premium"
+    )
+    assert fb["improve_all"][0]["gain"] == 1
+    with pytest.raises(ValueError, match="distinct"):
+        group(["mid", "mid"])
+    with pytest.raises(ValueError, match="same models"):
+        ranking.resolve(
+            {}, {"a": {"objective": goal}, "b": {"objective": group(["mid"])}}
+        )
+
+
 def test_penalized_time_charges_frozen_deadlines_and_real_invalid_attempts():
     goal = objectives.objective(
         "delivery",

@@ -6,7 +6,6 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-
 from recipe_lab.core.contract import ContractError, ExperimentSpec
 from recipe_lab.evidence.ledger import Ledger, LedgerRecord
 from tests.fixtures import VALID_SPEC

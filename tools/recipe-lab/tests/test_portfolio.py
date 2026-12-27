@@ -274,6 +274,60 @@ def test_actual_intervention_requires_a_dispatched_change():
         assert verdict[::2] == ("revise", 0)
 
 
+def test_effective_policy_and_held_transitions_need_matching_dispatches():
+    from recipe_lab.evidence.intervention import activated
+
+    lane = {
+        "name": "work",
+        "modelRefs": [{"model": "big", "reasoning_effort": "low"}, {"model": "small"}],
+    }
+    row = {"decision": "work", "selected_model": "big", "reasoning_effort": "low"}
+
+    def hits(a, b, left, right):
+        return activated(
+            {"decisions": [a]}, {"decisions": [b]}, [("same", left)], [("same", right)]
+        )
+
+    high = dict(lane, modelRefs=[{"model": "big", "reasoning_effort": "high"}])
+    assert hits(lane, high, row, dict(row, reasoning_effort="high")) == 1
+    assert hits(lane, high, row, row) == 0
+    plan = dict(lane, handoff={"to": "small"})
+    held = dict(row, selection_method="hold_decision", ladder_move="hold")
+    moved = dict(held, selected_model="small", ladder_move="handoff")
+    assert hits(lane, plan, held, moved) == 1
+    assert hits(lane, plan, row, dict(row, selected_model="small")) == 0
+    assert hits(plan, lane, moved, held) == 1
+    assert hits(plan, dict(plan, priority=1), held, moved) == 0
+    other = dict(held, selected_model="small")
+    assert hits(lane, plan, held, other) == 0
+    back = dict(held, ladder_move="return")
+    retry = dict(lane, handoff={"to": "small", "return_after_failures": 1})
+    assert hits(plan, retry, other, back) == 1
+    assert (
+        hits(
+            lane,
+            high,
+            dict(other, ladder_move="fresh"),
+            dict(held, ladder_move="fresh"),
+        )
+        == 1
+    )
+    limited = dict(
+        lane,
+        plugins=[{"type": "request_params", "configuration": {"max_tokens_limit": 99}}],
+    )
+    assert (
+        hits(
+            lane,
+            limited,
+            dict(row, generation={"output_limit": 200}),
+            dict(row, generation={"output_limit": 99}),
+        )
+        == 1
+    )
+    assert hits(lane, limited, row, row) == 0
+
+
 def test_sensitive_step_reserves_confirmation_without_consuming_last_expansion():
     from recipe_lab.search import parent_comparison, stability
     from tests.test_baseline_objectives import episode

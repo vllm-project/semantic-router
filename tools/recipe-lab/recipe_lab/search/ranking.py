@@ -10,6 +10,13 @@ RESOURCES = ("amount", "strong_requests", "requests")
 def resolve(protocol, baselines):
     """Only required, absolute candidate values can be compared across trials."""
     goals = [b["objective"] for b in baselines.values()]
+    groups = {
+        tuple(rule.get("models", [baseline.get("strong_model")]))
+        for baseline in baselines.values()
+        for rule in objectives.rules(baseline["objective"])
+        if rule["metric"] == "strong_requests"
+    }
+    check(len(groups) <= 1, "strong_requests must use the same models across baselines")
     required = [
         rule
         for goal in goals

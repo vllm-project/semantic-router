@@ -159,6 +159,83 @@ def leaf_value(recipe, row, leaf, sources):
     return rule_replay.leaf_state(recipe, row, leaf)
 
 
+def decision_opportunities(recipe, rows, scope=None):
+    """Describe recorded decisions without simulating session state or claiming causality."""
+    events = Counter(signal_evidence.route_event(r) for r in rows)
+    observed = [
+        r for r in rows if signal_evidence.route_event(r) in ("decision", "retention")
+    ]
+    fresh = [r for r in observed if r.get("ladder_move") == "fresh"]
+    sources = projection_sources(recipe)
+    lanes = {}
+
+    def unit(row):
+        return (scope or {}).get(signal_evidence.request_key(row)) or row.get(
+            "session_sha256"
+        )
+
+    for lane in recipe["decisions"]:
+        name = lane["name"]
+        selected = [r for r in observed if r["decision"] == name]
+        stats = {
+            "decisions": len(selected),
+            "fresh": sum(r["decision"] == name for r in fresh),
+            "requests": sum(r["decision"] == name for r in rows),
+            "units": len({unit(r) for r in selected if unit(r)}),
+        }
+        lanes[name] = stats
+        rules = lane.get("rules") or {}
+        leaves = list(rule_leaves(rules))
+        conditions = [
+            (path, node) for path, node in leaves if node.get("type") == "systemone"
+        ]
+        if not conditions:
+            continue
+        misses = [r for r in fresh if r["decision"] != name]
+        stats["fresh_conditions"] = []
+        for path, leaf in conditions:
+            key = "systemone:" + leaf["name"]
+            counts = Counter()
+            for r in misses:
+                values = r.get("signal_values") or {}
+                labels = (r.get("signals") or {}).get("decision") or []
+                if not any(
+                    k == key or k.startswith(key + ":") for k in values
+                ) and not any(
+                    k == leaf["name"] or k.startswith(leaf["name"] + ":")
+                    for k in labels
+                ):
+                    counts["unknown"] += 1
+                    continue
+                state = leaf_value(recipe, r, leaf, sources)
+                counts[{True: "matched", False: "missed", None: "unknown"}[state]] += 1
+            stats["fresh_conditions"].append(
+                {
+                    "path": list(path),
+                    "signal": key,
+                    "label": leaf.get("label"),
+                    **counts,
+                }
+            )
+        stats["higher_priority_match"] = sum(
+            isinstance(r.get("decision_priority"), (int, float))
+            and r["decision_priority"] > lane.get("priority", 0)
+            and rule_replay.node_state(recipe, r, rules, {}) is True
+            for r in misses
+        )
+        model = single_model(lane)
+        if model:
+            stats["same_model_on_other_rule"] = sum(
+                r.get("selected_model") == model for r in misses
+            )
+    return {
+        "events": events,
+        "fresh": len(fresh),
+        "unit": "task" if scope else "session",
+        "decisions": lanes,
+    }
+
+
 def _stage(row, recipe):
     if row.get("stage"):
         return row["stage"]

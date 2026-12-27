@@ -190,6 +190,19 @@ def template_info(
     }
 
 
+def transport_card(card):
+    """Only the inputs that determine how the composer binds a model."""
+    refs = card.get("backend_refs")
+    first = refs[0] if isinstance(refs, list) and refs else None
+    return {
+        "name": card.get("name"),
+        "api_format": card.get("api_format"),
+        "backend_refs": [
+            {"provider": first.get("provider") if isinstance(first, dict) else None}
+        ],
+    }
+
+
 def compose_bound(
     template: dict[str, Any],
     bindings: dict[str, list[str]],
@@ -247,8 +260,8 @@ def compose_bound(
         kind = template["groups"][name]["kind"]
         style["pools" if kind == "pool" else "levels"][name] = list(models)
         for model in models:
-            entry = entries[model]
-            backend = (entry.get("backend_refs") or [{}])[0]
+            entry = transport_card(entries[model])
+            backend = entry["backend_refs"][0]
             style["models"][model] = {
                 "provider": backend.get("provider") or "vllm",
                 "protocol": PROTOCOLS.get(entry.get("api_format"), "chat"),

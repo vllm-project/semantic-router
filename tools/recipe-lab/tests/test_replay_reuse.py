@@ -7,7 +7,6 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
-
 from recipe_lab import loop
 from recipe_lab.core import durable, workset
 from recipe_lab.run.decision_cache import Decisions
@@ -35,7 +34,7 @@ def test_native_cache_is_shared_across_batches_but_not_inputs(tmp_path):
 
     def batch(keys, runtime="b" * 64):
         return dr.route_vectors(
-            {k: doc for k in keys},
+            dict.fromkeys(keys, doc),
             rows,
             prefixes,
             helper,

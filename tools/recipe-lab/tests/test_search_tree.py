@@ -8,7 +8,6 @@ from unittest import mock
 
 import test_schedule
 import test_window_action
-
 from recipe_lab import loop
 from recipe_lab.actions.window_action import apply_window
 from recipe_lab.search import (

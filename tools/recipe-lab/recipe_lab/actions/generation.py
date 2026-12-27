@@ -71,17 +71,17 @@ def _valid(cfg):
 
 
 def settings(decision):
-    """Leave mixed plugins, automatic output sizing and unknown fields alone."""
-    plugins = decision.get("plugins")
-    if not isinstance(plugins, list) or len(plugins) != 1:
+    """Return the sole editable request_params block, {} for absent, None for unsafe."""
+    plugins = decision.get("plugins", [])
+    if not isinstance(plugins, list) or not all(isinstance(p, dict) for p in plugins):
         return None
-    plugin = plugins[0]
-    if not isinstance(plugin, dict) or set(plugin) != {"type", "configuration"}:
+    params = [p for p in plugins if p.get("type") == "request_params"]
+    if not params:
+        return {}
+    if len(params) != 1 or set(params[0]) != {"type", "configuration"}:
         return None
-    cfg = plugin["configuration"]
-    if plugin["type"] == "request_params" and isinstance(cfg, dict) and _valid(cfg):
-        return cfg
-    return None
+    cfg = params[0]["configuration"]
+    return cfg if isinstance(cfg, dict) and _valid(cfg) else None
 
 
 def _neighbors(cfg, field):
@@ -152,11 +152,11 @@ def proposals(doc, public, base, *, search=None):
     options = normalize(search) if search is not None else None
     sites = []
     for lane in recipe.get("decisions", []):
-        if not single_static(lane):
-            continue
         name = lane["name"]
         cfg = settings(lane)
         if options is None:
+            if not single_static(lane):
+                continue
             for field in (TOTAL,):
                 if cfg and field in cfg:
                     yield from _site(recipe, name, cfg, field, public, base, None)
@@ -165,12 +165,14 @@ def proposals(doc, public, base, *, search=None):
         if name not in options["decisions"]:
             continue
         refs = lane.get("modelRefs") or []
+        if any(lane.get(key) for key in ("action", "algorithm", "retention")):
+            continue
         check(
-            len(refs) == 1
-            and set(refs[0]) == {"model"}
-            and ("plugins" not in lane or cfg is not None)
+            refs
+            and all(ref.get("model") for ref in refs)
+            and cfg is not None
             and (lane.get("rules") or {}).get("type") != "agent",
-            "generation search needs an editable static decision",
+            "generation search needs an unambiguous request_params block",
         )
         cfg = cfg or {}
         for field in FIELDS:
@@ -203,10 +205,18 @@ def apply(doc, space, value, *, public_model, config_sha256):
     lane = matches[0]
     # Replace the list to detach shared YAML anchors, even for a single edit.
     cfg = _updated(settings(lane) or {}, space["field"], value)
-    if cfg:
-        lane["plugins"] = [{"type": "request_params", "configuration": cfg}]
+    plugins = list(lane.get("plugins", []))
+    index = next(
+        (i for i, p in enumerate(plugins) if p["type"] == "request_params"),
+        len(plugins),
+    )
+    plugins[index : index + 1] = (
+        [{"type": "request_params", "configuration": cfg}] if cfg else []
+    )
+    if plugins:
+        lane["plugins"] = plugins
     else:
-        lane.pop("plugins")
+        lane.pop("plugins", None)
     return draft, {
         **{k: space[k] for k in ("action", "decision", "field", "before")},
         "after": value,
