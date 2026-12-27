@@ -63,3 +63,25 @@ func signalUnits(text string) int {
 	runes := []rune(text)
 	return signalUnitPrefix(runes)[len(runes)]
 }
+
+// A long sparse prefix must not push the middle window past the tail window:
+// the sampled text keeps its three parts inside the input instead of panicking.
+func TestSignalWindowClampsASparsePrefix(t *testing.T) {
+	limit := semanticSignalUnitLimit
+	cases := map[string]string{
+		"spaces then digits": strings.Repeat(" ", limit) + strings.Repeat("1", 400),
+		"spaces then CJK":    strings.Repeat(" ", limit) + strings.Repeat("路由", 200),
+		"sparse then dense":  strings.Repeat(" \n", limit) + strings.Repeat("word ", 200),
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := representativeSignalText(text, limit)
+			if got == "" {
+				t.Fatal("representative text is empty")
+			}
+			if len([]rune(got)) > len([]rune(text))+2*len([]rune(signalWindowOmissionMarker)) {
+				t.Fatalf("representative text grew to %d runes from %d", len([]rune(got)), len([]rune(text)))
+			}
+		})
+	}
+}

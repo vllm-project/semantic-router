@@ -49,8 +49,10 @@ func representativeSignalText(text string, maxUnits int) string {
 	headEnd := signalUnitsForward(prefix, 0, part)
 	tailStart := signalUnitsBackward(prefix, len(runes), part)
 	center := len(runes) / 2
-	middleStart := max(signalUnitsBackward(prefix, center, part/2), headEnd)
-	middleEnd := min(signalUnitsForward(prefix, center, part-part/2), tailStart)
+	// A sparse head can put the middle window past the tail window: clamp it
+	// between the two so the slice stays inside the text.
+	middleStart := min(max(signalUnitsBackward(prefix, center, part/2), headEnd), tailStart)
+	middleEnd := max(min(signalUnitsForward(prefix, center, part-part/2), tailStart), middleStart)
 	return string(runes[:headEnd]) +
 		signalWindowOmissionMarker +
 		string(runes[middleStart:middleEnd]) +
