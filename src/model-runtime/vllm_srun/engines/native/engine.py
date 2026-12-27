@@ -5,9 +5,9 @@ from __future__ import annotations
 import itertools
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any, ClassVar, TypeVar, cast
 
@@ -34,6 +34,7 @@ from ...plugins.base import (
     ImageInputs,
     ModelSpec,
     ModuleT,
+    SegmentBatch,
     TreeBatch,
     TreeOutput,
 )
@@ -63,8 +64,15 @@ from .models.lora import attach, fold_scaling
 from .models.packed import Packed, packed_unavailable
 from .models.qwen3_5 import MODEL_TYPE, Qwen3_5Backbone, noncausal_masks, rope_index
 from .models.qwen3_5_decode import greedy, pad_batch
+from .models.segments import Keeper, Kept, Level
 from .models.tree import Tree
-from .reduced import REDUCED_AUTOCAST, linear_bytes, reduced_view, unavailable
+from .reduced import (
+    REDUCED_AUTOCAST,
+    linear_bytes,
+    reduced_view,
+    shared_view,
+    unavailable,
+)
 from .weights import (
     cast_parameters,
     keep_linear_bf16,
@@ -93,6 +101,22 @@ def branch_graph_tokens(backbone: Any) -> int:
     if isinstance(hidden, int) and hidden <= NARROW_HIDDEN:
         return NARROW_BRANCH_GRAPH_TOKENS
     return BRANCH_GRAPH_TOKENS
+
+
+def by_placeholder(
+    shown: Iterable[tuple[torch.Tensor, int]],
+) -> tuple[tuple[torch.Tensor, int] | None, tuple[torch.Tensor, int] | None]:
+    """The media features of a forward's states, given in the states' order, joined for each placeholder token: the
+    two inputs of ``embed``. One state's token may be another's than the next one's (a picture's, a clip's).
+    """
+    found: dict[int, list[torch.Tensor]] = {}
+    for features, token in shown:
+        found.setdefault(token, []).append(features)
+    joined: list[tuple[torch.Tensor, int] | None] = [
+        (torch.cat(parts), token) for token, parts in found.items()
+    ]
+    first, second = joined + [None] * (2 - len(joined))
+    return first, second
 
 
 def graph_receipt(graphs: dict[str | None, EncoderGraphs]) -> dict[str, Any]:
@@ -181,13 +205,15 @@ class NativeEngineModel(EngineModel):
             else {}
         )
         self.route = Route()
-        self.branch_adapters = (
-            attach_branch(
-                backbone, spec.backbone.branch_adapters, self.route, self.device
+        # Branch adapters wrap a view of the backbone (its weights shared) where adapted rows have a forward of their
+        # own (``segments``), so the backbone keeps its fused layers and graphs; else the backbone itself.
+        self.adapted: nn.Module | None = None
+        self.branch_adapters: dict[str, int] = {}
+        if spec.backbone.branch_adapters:
+            self.adapted = shared_view(backbone) if self.supports_segments else backbone
+            self.branch_adapters = attach_branch(
+                self.adapted, spec.backbone.branch_adapters, self.route, self.device
             )
-            if spec.backbone.branch_adapters
-            else {}
-        )
         self.residency = residency
         self.reduced_kind = reduced_kind
         self.reduced_skipped = (
@@ -267,17 +293,19 @@ class NativeEngineModel(EngineModel):
             and self._packed_invariant()
         )
         normalize = self.kernels("rms_norm")
+        views = [] if self.adapted in (None, backbone) else [self.adapted]
         for module in (
             *self.stacks().values(),
             *self.reduced.values(),
             *self.towers.values(),
+            *views,
         ):
             cast(models.Backbone, module).kernels = self.kernels
             for norm in module.modules():
                 if isinstance(norm, RMS_NORMS):
                     norm.normalize = normalize
         # The states kept between branched forwards, made when a batch first names one.
-        self.contexts: Contexts | None = None
+        self.contexts: Contexts[Any] | None = None
         self.masks: fast.Masks | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
@@ -300,7 +328,7 @@ class NativeEngineModel(EngineModel):
         )
         if self.gated:
             self.fast["gated_adapters"] = self.gated
-        if self.branch_adapters:
+        if self.branch_adapters and self.adapted is backbone:
             # Branched forwards run the dynamic layout with their routes.
             self.fast["branch_adapters"] = self.branch_adapters
             if self.device.type == "cuda":
@@ -310,6 +338,15 @@ class NativeEngineModel(EngineModel):
                 self._install_split()
         elif self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
+            if self.adapted is not None:
+                # The view's layers call the wrapped Linears, so they fuse as the backbone's do.
+                self.fast["adapted_fused_layers"] = (
+                    fast.install_fused(self.adapted)
+                    if self.fast.get("fused_layers")
+                    else 0
+                )
+        if self.branch_adapters:
+            self.fast["branch_adapters"] = self.branch_adapters
         if (
             nvfp4
             and self.kernels.allow_approximate
@@ -787,9 +824,11 @@ class NativeEngineModel(EngineModel):
         blocks: list[list[int]],
         owners: list[int],
         order: list[int],
-    ) -> torch.Tensor:
+        keep: Sequence[int] = (),
+    ) -> tuple[torch.Tensor, Kept | None]:
         """Text states and blocks in the static layout of their bucket (``static_layout``), the forward
-        replayed from the bucket's graph once captured; eager runs compute what a replay computes.
+        replayed from the bucket's graph once captured; eager runs compute what a replay computes. With
+        ``keep`` (states by index) it runs eagerly on that same layout and returns what they left too.
 
         Where states and blocks share their mask, a batch whose every state has
         one block runs joined (each state and its block one row), and any other
@@ -835,7 +874,7 @@ class NativeEngineModel(EngineModel):
         pausing = yielding.active() and (
             graphs is None or not flashinfer or shape.rows > graphs.max_tokens
         )
-        if pausing:
+        if pausing or keep:
             graphs = None
         # The readout rows in the batch's order, so the forward's output needs no reordering.
         last = values["last"][:]
@@ -844,12 +883,22 @@ class NativeEngineModel(EngineModel):
         values["last"] = last
         ints32, ints64 = pack_layout(shape, values)
         inputs = (ints32.to(self.device), ints64.to(self.device))
+        keeper = None
+        if keep:
+            starts = values["cu_states"]
+            keeper = Keeper(
+                [(starts[i], starts[i] + len(states[i])) for i in keep],
+                None if joined else [owners.index(i) for i in keep],
+                [len(states[i]) for i in keep],
+                self.device,
+            )
 
         def forward(flat32: torch.Tensor, flat64: torch.Tensor) -> torch.Tensor:
             view = StaticBranches(shape, layout, flat32, flat64, values)
             embeds = backbone.embed(view.ids[None])
             positions = view.positions.expand(3, -1)
-            return backbone.forward_branches(embeds, positions, view, view.last)[0]
+            run = _forward_branches(backbone, keeper)
+            return run(embeds, positions, view, view.last)[0]
 
         with torch.inference_mode(), self.autocast():
             if graphs is not None:
@@ -858,7 +907,7 @@ class NativeEngineModel(EngineModel):
             else:
                 out = forward(*inputs)
             # A replay rewrites the graph's one output buffer, so the blocks' rows are copied out.
-            return out[: len(blocks)].clone()
+            return out[: len(blocks)].clone(), None if keeper is None else keeper.kept
 
     def branch(self, batch: BranchBatch) -> torch.Tensor:
         """Each state once and every block branched from it, in one packed row (``models/branch.py``).
@@ -873,6 +922,178 @@ class NativeEngineModel(EngineModel):
         ``state_reads`` positions read too. A state that no block continues is not encoded: its reads are None.
         """
         return self._branch(batch)
+
+    @property
+    def supports_segments(self) -> bool:
+        return bool(
+            getattr(self.backbone, "state_once", False)
+            and hasattr(self.backbone, "forward_level")
+            and getattr(self.backbone, "split", None) is None
+        )
+
+    def segments(self, batch: SegmentBatch) -> list[torch.Tensor]:
+        """The batch's segments level by level (``models/segments.py``): roots first, then every segment one deeper
+        than its parent, all of a level in one packed row, each adapter on its own segments' rows. A root whose key
+        names a kept state takes no rows."""
+        if not self.supports_segments:
+            raise ValueError(f"the {self.spec.name} backbone runs no segments")
+        count = len(batch.ids)
+        if len(batch.parents) != count or len(batch.reads) != count:
+            raise ValueError("every segment needs a parent or None, and its reads")
+        keys = batch.keys if batch.keys is not None else [None] * count
+        if len(keys) != count:
+            raise ValueError("a batch of segments keeps one key or None per segment")
+        for index, (parent, key) in enumerate(zip(batch.parents, keys, strict=True)):
+            if parent is not None and not 0 <= parent < index:
+                raise ValueError("a segment's parent comes before it")
+            if parent is not None and key is not None:
+                raise ValueError("only a root is kept")
+        return self._sparing(lambda: self._segments(batch))
+
+    def _segments(self, batch: SegmentBatch) -> list[torch.Tensor]:
+        backbone = cast(Qwen3_5Backbone, self.adapted or self.backbone)
+        count = len(batch.ids)
+        media = batch.media or [None] * count
+        keys = batch.keys or [None] * count
+        held = self._held(batch.keys, count)
+        kept = Kept.joined(list(held.values())) if held else Kept()
+        place = {index: number for number, index in enumerate(held)}
+        out: list[torch.Tensor | None] = [
+            held[index].reads if index in held else None for index in range(count)
+        ]
+        needed = {parent for parent in batch.parents if parent is not None}
+        needed |= {index for index, key in enumerate(keys) if key is not None}
+        depths: list[int] = []
+        for parent in batch.parents:
+            depths.append(0 if parent is None else depths[parent] + 1)
+        with torch.inference_mode(), self.autocast():
+            for depth in range(max(depths) + 1):
+                members = [
+                    i for i in range(count) if depths[i] == depth and i not in held
+                ]
+                if not members:
+                    continue
+                ids = [batch.ids[i] for i in members]
+                parents = [
+                    place[p] for i in members if (p := batch.parents[i]) is not None
+                ]
+                if depth == 0:
+                    embeds, positions, after = self._embedded(
+                        backbone, ids, [media[i] for i in members], [], []
+                    )
+                else:
+                    embeds, positions, _ = self._embedded(
+                        backbone, [], [], ids, parents, kept.after
+                    )
+                    after = [
+                        kept.after[p] + len(tokens)
+                        for p, tokens in zip(parents, ids, strict=True)
+                    ]
+                level = Level(
+                    kept,
+                    [len(tokens) for tokens in ids],
+                    parents if depth else None,
+                    [i in needed for i in members],
+                    after,
+                    self.device,
+                )
+                wanted = [
+                    level.cu_blocks_host[slot] + position
+                    for slot, i in enumerate(members)
+                    for position in self._within(batch.reads[i], len(ids[slot]))
+                ]
+                rows, forks = self._level_routes(batch, members, level)
+                with self.route.on(rows, level.total, forks):
+                    hidden, longer = backbone.forward_level(
+                        embeds,
+                        positions,
+                        level,
+                        kept,
+                        torch.tensor(wanted, dtype=torch.long, device=self.device),
+                    )
+                sizes = [len(batch.reads[i]) for i in members]
+                for i, part in zip(members, torch.split(hidden, sizes), strict=True):
+                    out[i] = part
+                for number, slot in enumerate(level.continued, len(kept.rows)):
+                    place[members[slot]] = number
+                kept = longer
+                for i in members:
+                    if keys[i] is not None:
+                        self._keep(keys[i], kept, place[i], cast(torch.Tensor, out[i]))
+        return cast(list[torch.Tensor], out)
+
+    def _held(
+        self, keys: Sequence[Hashable | None] | None, count: int
+    ) -> dict[int, Any]:
+        """The states kept under a batch's ``keys`` (one or None per state), by their place in the batch."""
+        if keys is None:
+            return {}
+        if len(keys) != count:
+            raise ValueError("a branched batch keeps one key or None per state")
+        if self.contexts is None:
+            self.contexts = Contexts(byte_limit(self.device))
+        return {
+            index: context
+            for index, key in enumerate(keys)
+            if key is not None and (context := self.contexts.get(key)) is not None
+        }
+
+    def release(self, keys: Sequence[Hashable]) -> None:
+        if self.contexts is not None:
+            for key in keys:
+                self.contexts.drop(key)
+
+    def _keep(self, key: Hashable, kept: Kept, index: int, reads: torch.Tensor) -> None:
+        """Hold the root ``index`` of ``kept`` under ``key``, with the final hidden states ``reads``."""
+        assert self.contexts is not None
+        self.contexts.put(key, kept.root(index, reads.clone()))
+
+    def _sparing(self, run: Callable[[], _T]) -> _T:
+        """``run()``, and again without the kept states where the device runs out of memory: they are a cache, and
+        their memory goes to the forward first."""
+        try:
+            return run()
+        except torch.OutOfMemoryError:
+            # The second run is outside the handler, whose traceback holds the failed forward's tensors.
+            if not self.contexts:
+                raise
+        self.contexts.clear()
+        torch.cuda.empty_cache()
+        return run()
+
+    @staticmethod
+    def _within(positions: Sequence[int], length: int) -> Sequence[int]:
+        if not all(0 <= position < length for position in positions):
+            raise ValueError(f"a segment of {length} tokens is read outside of it")
+        return positions
+
+    def _level_routes(
+        self, batch: SegmentBatch, members: Sequence[int], level: Level
+    ) -> tuple[dict[str, torch.Tensor], dict[str, tuple[torch.Tensor, int]]]:
+        """The rows of a level each adapter acts on, from the first layer or, with its layer, from a later one."""
+        parts: dict[tuple[str, int], list[torch.Tensor]] = {}
+        for slot, index in enumerate(members):
+            adapter = batch.adapters[index] if batch.adapters else None
+            if adapter is not None:
+                span = torch.arange(*level.cu_blocks_host[slot : slot + 2])
+                parts.setdefault((adapter[0], int(adapter[1])), []).append(span)
+        names = [name for name, _ in parts]
+        unknown = sorted(set(names) - set(self.branch_adapters))
+        if unknown:
+            raise ValueError(f"the model has no branch adapter {unknown[0]!r}")
+        if len(set(names)) != len(names):
+            raise ValueError("one adapter starts at two layers in one level")
+        rows = {
+            name: torch.cat(p).to(self.device)
+            for (name, first), p in parts.items()
+            if first == 0
+        }
+        forks = {
+            name: (torch.cat(p).to(self.device), first)
+            for (name, first), p in parts.items()
+            if first
+        }
+        return rows, forks
 
     def _routes(
         self, batch: BranchBatch, layout: Branches, used: list[int], order: list[int]
@@ -932,16 +1153,21 @@ class NativeEngineModel(EngineModel):
             )
         used = sorted(set(batch.owners))
         if getattr(backbone, "keeps_contexts", False):
-            try:
-                return self._branch_kept(backbone, batch, used)
-            except torch.OutOfMemoryError:
-                # Kept states are a cache: their memory goes to the forward first. Outside the handler, whose
-                # traceback holds the failed forward's tensors.
-                if not self.contexts:
-                    raise
-            self.contexts.clear()
-            torch.cuda.empty_cache()
-            return self._branch_kept(backbone, batch, used)
+            return self._sparing(lambda: self._branch_kept(backbone, batch, used))
+        return self._sparing(lambda: self._branch_rows(backbone, batch, used))
+
+    def _branch_rows(
+        self, backbone: models.StateOnceBackbone, batch: BranchBatch, used: list[int]
+    ) -> BranchReads:
+        """``_branch`` on a backbone that lays every state's rows out in front of its blocks'. The blocks of a kept
+        state run behind it as segments instead (``models/segments.py``), on a backbone that has those.
+        """
+        named: Sequence[Hashable | None] = [None] * len(batch.states)
+        if self.supports_segments and batch.keys is not None:
+            held = self._held(batch.keys, len(batch.states))
+            if any(state in held for state in used):
+                return self._branch_behind(batch, held)
+            named = batch.keys
         renumber = {state: index for index, state in enumerate(used)}
         states = [batch.states[state] for state in used]
         media = [
@@ -959,17 +1185,30 @@ class NativeEngineModel(EngineModel):
         plain = (
             batch.adapters is None and batch.forks is None and batch.state_reads is None
         )
+        if not plain and self.adapted is not None:
+            backbone = cast(models.StateOnceBackbone, self.adapted)
+        keep = [slot for slot, state in enumerate(used) if named[state] is not None]
+
+        def hold(kept: Kept | None, hidden: torch.Tensor) -> None:
+            """Keep the named states, each with its reads, or none of ``hidden``'s rows."""
+            for number, slot in enumerate(keep):
+                found = reads[used[slot]]
+                read = hidden.flatten(0, -2)[:0] if found is None else found
+                self._keep(named[used[slot]], cast(Kept, kept), number, read)
+
         if (
             self.static_branches()
             and all(entry is None for entry in media)
             and readouts is None
             and plain
         ):
-            return BranchReads(
-                self._branch_static(backbone, states, blocks, owners, order), reads
+            hidden, kept = self._branch_static(
+                backbone, states, blocks, owners, order, keep
             )
+            hold(kept, hidden)
+            return BranchReads(hidden, reads)
         with torch.inference_mode(), self.autocast():
-            embeds, positions, _ = self._embedded(
+            embeds, positions, starts = self._embedded(
                 backbone, states, media, blocks, owners
             )
             layout = Branches(
@@ -981,8 +1220,17 @@ class NativeEngineModel(EngineModel):
             )
             layout.question_pass = partial(self.route.after, layout.state_tokens)
             rows, forks = self._routes(batch, layout, used, order)
+            keeper = None
+            if keep:
+                bounds = layout.cu_states_host
+                keeper = Keeper(
+                    [(bounds[slot], bounds[slot + 1]) for slot in keep],
+                    [owners.index(slot) for slot in keep],
+                    [starts[slot] for slot in keep],
+                    self.device,
+                )
             with self.route.on(rows, layout.total, forks):
-                hidden = backbone.forward_branches(embeds, positions, layout)
+                hidden = _forward_branches(backbone, keeper)(embeds, positions, layout)
             for slot, state in enumerate(used):
                 wanted = batch.state_reads[state] if batch.state_reads else None
                 if not wanted:
@@ -995,6 +1243,8 @@ class NativeEngineModel(EngineModel):
                 reads[state] = hidden[
                     0, torch.tensor([start + p for p in wanted], device=hidden.device)
                 ]
+            if keeper is not None:
+                hold(keeper.kept, hidden)
             if readouts is not None:
                 # Each block's readouts (offsets back from its last token), returned in the batch's block order.
                 ends = torch.as_tensor(layout.last, device=hidden.device).tolist()
@@ -1013,6 +1263,53 @@ class NativeEngineModel(EngineModel):
             restored = torch.empty_like(last)
             restored[torch.tensor(order, device=last.device)] = last
         return BranchReads(restored, reads)
+
+    def _branch_behind(
+        self, batch: BranchBatch, held: Mapping[int, Any]
+    ) -> BranchReads:
+        """``_branch_rows`` where the states ``held`` are kept: their blocks as segments behind them, every other
+        state and block in a forward of its own."""
+        behind = [i for i, owner in enumerate(batch.owners) if owner in held]
+        apart = [i for i, owner in enumerate(batch.owners) if owner not in held]
+        offsets = batch.readouts or [(0,)] * len(batch.blocks)
+        roots = sorted({batch.owners[i] for i in behind})
+        place = {state: number for number, state in enumerate(roots)}
+        none: list[Any] = [None] * len(roots)
+        names = [batch.adapters[i] if batch.adapters else None for i in behind]
+        rows = self._segments(
+            SegmentBatch(
+                [batch.states[state] for state in roots]
+                + [batch.blocks[i] for i in behind],
+                none + [place[batch.owners[i]] for i in behind],
+                [()] * len(roots)
+                + [
+                    tuple(len(batch.blocks[i]) - 1 - offset for offset in offsets[i])
+                    for i in behind
+                ],
+                none + [None if name is None else (name, 0) for name in names],
+                keys=[batch.keys[state] if batch.keys else None for state in roots]
+                + [None] * len(behind),
+            )
+        )
+        found = dict(zip(behind, rows[len(roots) :], strict=True))
+        reads: list[torch.Tensor | None] = [None] * len(batch.states)
+        if apart:
+            rest = self._branch(
+                replace(
+                    batch,
+                    blocks=[batch.blocks[i] for i in apart],
+                    owners=[batch.owners[i] for i in apart],
+                    readouts=batch.readouts and [batch.readouts[i] for i in apart],
+                    adapters=batch.adapters and [batch.adapters[i] for i in apart],
+                )
+            )
+            reads = rest.states
+            sizes = [len(offsets[i]) for i in apart]
+            found.update(zip(apart, torch.split(rest.blocks, sizes), strict=True))
+        for state in roots:
+            if batch.state_reads and batch.state_reads[state]:
+                reads[state] = held[state].reads
+        return BranchReads(torch.cat([found[i] for i in range(len(found))]), reads)
 
     def _embedded(
         self,
@@ -1042,9 +1339,7 @@ class NativeEngineModel(EngineModel):
                 offset += len(tokens)
         positions: list[torch.Tensor] = []
         starts = list(kept)
-        image_features: list[torch.Tensor] = []
-        video_features: list[torch.Tensor] = []
-        image_token = video_token = None
+        shown: list[tuple[torch.Tensor, int]] = []
         for tokens, inputs in zip(states, media, strict=True):
             if inputs is None:
                 positions.append(torch.arange(len(tokens)).expand(3, -1))
@@ -1052,11 +1347,7 @@ class NativeEngineModel(EngineModel):
                 continue
             state_ids = torch.tensor(tokens, dtype=torch.long)
             images, videos, merge = self._media_inputs(inputs, state_ids)
-            image_features.append(images[0])
-            image_token = images[1]
-            if videos is not None:
-                video_features.append(videos[0])
-                video_token = videos[1]
+            shown += [images] if videos is None else [images, videos]
             if not getattr(backbone, "mrope", True):
                 # A backbone with one position axis reads a state's media tokens in order.
                 positions.append(torch.arange(len(tokens)).expand(3, -1))
@@ -1082,16 +1373,7 @@ class NativeEngineModel(EngineModel):
         positions.append(torch.from_numpy(after).expand(3, -1))
         embeds = backbone.embed(
             ids[None].to(self.device),
-            (
-                (torch.cat(image_features), image_token)
-                if image_token is not None
-                else None
-            ),
-            (
-                (torch.cat(video_features), video_token)
-                if video_token is not None
-                else None
-            ),
+            *by_placeholder(shown),
             where[None].to(self.device) if where is not None else None,
         )
         return embeds, torch.cat(positions, dim=1).to(self.device), starts
@@ -1104,18 +1386,9 @@ class NativeEngineModel(EngineModel):
         A state whose key an earlier batch kept takes no rows: its blocks
         branch from the kept keys and values, and its reads are the kept ones.
         """
-        if self.contexts is None and batch.keys is not None:
-            self.contexts = Contexts(byte_limit(self.device))
         named = batch.keys if batch.keys is not None else [None] * len(batch.states)
-        if len(named) != len(batch.states):
-            raise ValueError("a branched batch keeps one key or None per state")
-        found = {
-            state: context
-            for state in used
-            if named[state] is not None
-            and self.contexts is not None
-            and (context := self.contexts.get(named[state])) is not None
-        }
+        held = self._held(batch.keys, len(batch.states))
+        found = {state: held[state] for state in used if state in held}
         fresh = [state for state in used if state not in found]
         renumber = {state: index for index, state in enumerate([*found, *fresh])}
         order = sorted(
@@ -1202,7 +1475,9 @@ class NativeEngineModel(EngineModel):
 
     @property
     def keeps_contexts(self) -> bool:
-        return bool(getattr(self.backbone, "keeps_contexts", False))
+        return self.supports_segments or bool(
+            getattr(self.backbone, "keeps_contexts", False)
+        )
 
     def forward(self, batch: ForwardBatch) -> ForwardOutput:
         adapter = batch.adapter
@@ -1704,7 +1979,11 @@ class NativeEngineModel(EngineModel):
         """Every layer of the stacks, towers and reduced copies: the children of their layer lists."""
         layers = {
             id(layer): layer
-            for stack in (*self._modules(), *self.reduced.values())
+            for stack in (
+                *self._modules(),
+                *self.reduced.values(),
+                *([] if self.adapted is None else [self.adapted]),
+            )
             for module in stack.modules()
             if isinstance(module, nn.ModuleList)
             for layer in module
@@ -1713,6 +1992,7 @@ class NativeEngineModel(EngineModel):
 
     def close(self) -> None:
         self.backbone = None  # type: ignore[assignment]  # close() releases the backbone; a closed model runs nothing
+        self.adapted = None
         self.contexts = None
         self.lm_head = None
         self.branches = {}
@@ -1722,6 +2002,15 @@ class NativeEngineModel(EngineModel):
         self.reduced_graphs = {}
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
+
+
+def _forward_branches(
+    backbone: models.StateOnceBackbone, keeper: Keeper | None
+) -> Callable[..., torch.Tensor]:
+    """The backbone's branched forward, which also hands ``keeper`` what its states leave."""
+    if keeper is None:
+        return backbone.forward_branches
+    return partial(cast(Qwen3_5Backbone, backbone).forward_branches, keeper=keeper)
 
 
 @dataclass

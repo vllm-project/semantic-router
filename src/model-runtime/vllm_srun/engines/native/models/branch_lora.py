@@ -120,9 +120,11 @@ class BranchLinear(nn.Module):
             if factors is None or rows is None or not rows.numel():
                 continue
             a, b, scaling = factors
-            selected = x.index_select(dim, rows).to(a.dtype)
-            delta = F.linear(F.linear(selected, a), b) * scaling
-            y = y.index_add(dim, rows, delta.to(y.dtype))
+            # Rows of their own forward (``segments.py``) often run one adapter alone: no row to pick or put back.
+            whole = rows.numel() == route.total
+            selected = (x if whole else x.index_select(dim, rows)).to(a.dtype)
+            delta = (F.linear(F.linear(selected, a), b) * scaling).to(y.dtype)
+            y = y + delta if whole else y.index_add(dim, rows, delta)
         return y
 
 

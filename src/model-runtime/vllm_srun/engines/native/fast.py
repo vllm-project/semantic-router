@@ -25,7 +25,7 @@ four scored panels), so it runs at the published precision by default:
   concurrent traffic forms many distinct large shapes whose captures would cost
   several forwards each. Graphs are captured until there are ``MAX_GRAPHS`` of
   them or the captures have taken ``MAX_GRAPH_BYTES`` of device memory or half
-  of what was free at the first, whichever is less; after that, new shapes run eagerly. A model
+  of what was free at the first, whichever is less, or one ran out of memory; after that, new shapes run eagerly. A model
   with gated adapters (``models/gated_lora.py``) keys its graphs by each adapter's row count too. Captured graphs are never destroyed while serving: on ROCm,
   evicting large graphs from the shared memory pool, between large eager
   batches of Index traffic, led to GPU memory access faults. On CUDA the same
@@ -60,6 +60,7 @@ from .models.branch import (
     is_static,
     question_attention,
     question_gated_delta,
+    question_inputs,
     question_rule,
 )
 from .models.common import AllKeys, attention
@@ -96,6 +97,9 @@ FUSED_SLOTS: dict[str | None, tuple[str, ...]] = {
 MAX_GRAPH_TOKENS = 4096
 MAX_GRAPHS = 512
 MAX_GRAPH_BYTES = 4 << 30
+# A capture runs its forward in memory the pool may not hold yet: with less than this free, or than an eighth of a
+# small device, it is left out.
+CAPTURE_ROOM = 2 << 30
 CAPTURE_AFTER = 2
 MASK_ALIGN = 16
 
@@ -205,6 +209,8 @@ def _install_fused_forest(layer: Qwen3_5Layer) -> None:
             return eager(prefix, blocks, *args)
         try:
             return fused(prefix, blocks, *args)
+        except torch.OutOfMemoryError:  # as ``run_fused``
+            raise
         except RuntimeError:
             self._fused_failed.add(key)
             return eager(prefix, blocks, *args)
@@ -304,6 +310,9 @@ def run_fused(
         return eager(hidden_states, *args)
     try:
         return layer._fused_forward(hidden_states, *args)
+    except torch.OutOfMemoryError:
+        # The device is full; the kernels are not at fault, and the shape may run again once there is room.
+        raise
     except RuntimeError:
         if torch.cuda.is_current_stream_capturing():
             raise
@@ -531,6 +540,8 @@ def _branch_gated_delta(
     )
     if branches.memory is not None:
         branches.memory.leads = branches.block_leads(mixed, window)
+    if branches.keeper is not None:
+        branches.keeper.inputs(mixed, window)
     prep = kernels("gdn_prep")
     args = (p["conv_w"], p["A_log"], p["dt_bias"], m.num_k_heads, m.head_k_dim)
     segments = getattr(prep, "segments", None)
@@ -588,13 +599,13 @@ def _question_gated_delta(
     mixed, z, b, a = project(
         normed, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
     )
-    assert memory.leads is not None
+    gapped = question_inputs(branches, memory, mixed, window)
     # The rule reads no gate of a lead row, so those rows are zeros.
-    blank = b.new_zeros((1, memory.leads.shape[1], b.shape[-1]))
+    blank = b.new_zeros((1, gapped.shape[1] - length, b.shape[-1]))
     q, k, v, g, beta = (
         branches.questions_ungapped(x, window)
         for x in kernels("gdn_prep")(
-            branches.questions_gapped(memory.leads, mixed, window).contiguous(),
+            gapped.contiguous(),
             branches.questions_gapped(blank, b, window).contiguous(),
             branches.questions_gapped(blank, a, window).contiguous(),
             p["conv_w"], p["A_log"], p["dt_bias"], m.num_k_heads, m.head_k_dim,
@@ -934,6 +945,8 @@ class Graphs:
         self.max_tokens = max_tokens
         self.max_bytes = max_bytes
         self.graphs: dict[Hashable, dict[str, Any]] = {}
+        # Captures that failed midway: destroying a graph has led to memory access faults on ROCm.
+        self.broken: list[Any] = []
         self.seen: dict[Hashable, int] = {}
         self.failed: set[Hashable] = set()
         self.budget: int | None = None
@@ -1037,10 +1050,17 @@ class Graphs:
         # Growth of the cache between captures belongs to eager forwards.
         torch.cuda.synchronize()
         torch.cuda.empty_cache()
-        free, _ = torch.cuda.mem_get_info(inputs[0].device)
+        free, total = torch.cuda.mem_get_info(inputs[0].device)
         if self.budget is None:
             # Half of what is free leaves room for eager forwards on a shared card.
             self.budget = min(self.max_bytes, free // 2)
+        if free < min(CAPTURE_ROOM, total // 8):
+            self.failed.add(
+                key
+            )  # this shape stays eager; asking again each time would cost as much
+            self.stats["full"] += 1
+            return None
+        graph = None
         static = tuple(value.clone() for value in inputs)
         try:
             # One capture stream: BLAS keeps a workspace per stream, so a new stream per
@@ -1078,8 +1098,13 @@ class Graphs:
                 ):
                     output = body(*static)
             torch.cuda.synchronize()
-        except Exception:
+        except Exception as error:
             torch.cuda.synchronize()
+            if graph is not None:
+                self.broken.append(graph)
+            if isinstance(error, torch.OutOfMemoryError):
+                # No room for this one, nor for the next: the graphs there are stay, new shapes run eagerly.
+                self.budget = self.spent
             self.failed.add(key)
             self.stats["failed"] += 1
             return None

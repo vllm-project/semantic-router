@@ -652,7 +652,7 @@ class BranchBatch:
     state_reads: list[tuple[int, ...] | None] | None = None
     # Per state, a key that names everything its encoding depends on: an engine that ``keeps_contexts`` keeps the
     # encoded state under it, and a later batch naming it branches its blocks without encoding it again. None:
-    # not kept.
+    # not kept. Keeping a state changes no answer of the batch that encodes it.
     keys: list[Hashable | None] | None = None
 
 
@@ -664,6 +664,29 @@ class BranchReads:
 
     blocks: torch.Tensor
     states: list[torch.Tensor | None]
+
+
+@dataclass
+class SegmentBatch:
+    """Segments of tokens that continue from one another (``EngineModel.segments``).
+
+    Segment ``i`` holds the tokens ``ids[i]`` and continues from segment
+    ``parents[i]``, which comes before it; without one it is a root: a state,
+    read from nothing. It sees its ancestors and its own tokens, both ways,
+    and nothing else, and its positions follow its parent's.
+    """
+
+    ids: list[list[int]]
+    parents: list[int | None]
+    # Per segment, the positions in it whose final hidden states are returned.
+    reads: list[tuple[int, ...]]
+    # Per segment, the branch adapter its rows run and the first layer that adapts them; None: the backbone alone.
+    adapters: list[tuple[str, int] | None] | None = None
+    # Per root, its image (and video) inputs.
+    media: list[ImageInputs | None] | None = None
+    # Per root, a key as ``BranchBatch.keys`` holds them: a state kept under it takes no rows, and one that is not
+    # is encoded and kept. A key names the root's reads and adapter too.
+    keys: list[Hashable | None] | None = None
 
 
 class EngineModel(ABC):
@@ -692,6 +715,9 @@ class EngineModel(ABC):
     def keeps_contexts(self) -> bool:
         """Whether a branched batch's states may be kept for later batches (``BranchBatch.keys``)."""
         return False
+
+    def release(self, keys: Sequence[Hashable]) -> None:  # noqa: B027 - optional hook
+        """Forget the states kept under ``keys``, which no later batch names."""
 
     @property
     def replays_graphs(self) -> bool:
@@ -736,6 +762,15 @@ class EngineModel(ABC):
     def branch_reads(self, batch: BranchBatch) -> BranchReads:
         """``branch``, with the batch's branch adapters routed and its states' ``state_reads`` returned too."""
         raise NotImplementedError(f"{type(self).__name__} reads no state rows")
+
+    @property
+    def supports_segments(self) -> bool:
+        """Whether ``segments`` runs (the backbone's forward allows it)."""
+        return False
+
+    def segments(self, batch: SegmentBatch) -> list[torch.Tensor]:
+        """Each segment's read positions, ``[len(reads[i]), hidden]`` (backbones with a segmented forward)."""
+        raise NotImplementedError(f"{type(self).__name__} runs no segments")
 
     @property
     def supports_packed(self) -> bool:
