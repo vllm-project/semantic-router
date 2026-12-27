@@ -500,6 +500,39 @@ class CasebookStoreTest(unittest.TestCase):
         card.update(overrides)
         return card
 
+    def test_concurrent_publication_is_serialized(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(2) as pool:
+            root = Path(folder)
+            target = root / "cases.json"
+            target.write_bytes(b"[]")
+            pin = digest(target.read_bytes())
+            barrier = Barrier(2)
+
+            def publish(i):
+                src = root / f"{i}.jsonl"
+                src.write_text(json.dumps(self.card(id=f"case-{i}")))
+                barrier.wait(timeout=10)
+                try:
+                    return casebook_store.merge(
+                        src, target, apply=True, expect_sha256=pin
+                    )["applied"]
+                except ValueError as error:
+                    self.assertIn("changed since review", str(error))
+                    return False
+
+            self.assertEqual(sorted(pool.map(publish, range(2))), [False, True])
+            self.assertEqual(len(json.loads(target.read_bytes())), 1)
+
+            def record(_):
+                barrier.wait(timeout=10)
+                return bool(casebook_store.record(root, self.summary()))
+
+            self.assertEqual(sorted(pool.map(record, range(2))), [False, True])
+            self.assertEqual(casebook_store.export(root, root / "out")["cards"], 1)
+
     def test_export_dry_run_then_apply(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

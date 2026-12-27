@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from pathlib import Path
 
+from recipe_lab.core import durable
 from recipe_lab.core.loop_evidence import check, digest
 
 CASEBOOK_FILE = "casebook.jsonl"
@@ -149,6 +148,13 @@ def _record_card(summary):
     }
 
 
+def _lock(path):
+    from recipe_lab.loop import writer_lock  # noqa: PLC0415
+
+    # The data inode is replaced on publication. Lock a stable sibling instead.
+    return writer_lock(path.with_name(path.name + ".lock"))
+
+
 def record(workspace, summary):
     """Append one completed reflection card to the workspace casebook."""
     explanation = summary.get("explanation_class")
@@ -166,19 +172,19 @@ def record(workspace, summary):
         "casebook card needs a card digest",
     )
     path = Path(workspace) / CASEBOOK_FILE
-    existing = _read_jsonl(path) if path.is_file() else []
-    if any(
-        item.get("study") == card["study"]
-        and item.get("card_sha256") == card["card_sha256"]
-        for item in existing
-    ):
-        return None
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(card, sort_keys=True, ensure_ascii=False) + "\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    return card
+    with _lock(path):
+        existing = _read_jsonl(path) if path.is_file() else []
+        if any(
+            item.get("study") == card["study"]
+            and item.get("card_sha256") == card["card_sha256"]
+            for item in existing
+        ):
+            return None
+        previous = path.read_bytes().rstrip(b"\r\n") + b"\n" if existing else b""
+        raw = json.dumps(card, sort_keys=True, ensure_ascii=False).encode() + b"\n"
+        durable.publish(path, previous + raw, replace=True)
+        return card
 
 
 def export(workspace, output):
@@ -189,24 +195,33 @@ def export(workspace, output):
     check(len(ids) == len(set(ids)), "workspace casebook repeats a case id")
     target = Path(output)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        "".join(
-            json.dumps(card, sort_keys=True, ensure_ascii=False) + "\n"
-            for card in cards
-        ),
-        encoding="utf-8",
+    check(
+        target.resolve() != path.resolve(),
+        "export must not overwrite the workspace casebook",
     )
+    raw = "".join(
+        json.dumps(card, sort_keys=True, ensure_ascii=False) + "\n" for card in cards
+    ).encode()
+    with _lock(target):
+        durable.publish(target, raw, replace=True)
     return {
         "schema": "recipe-lab-casebook-export-v1",
         "cards": len(cards),
         "output": str(target),
-        "output_sha256": digest(target.read_bytes()),
+        "output_sha256": digest(raw),
     }
 
 
 def merge(input_path, cases_path, *, apply=False, expect_sha256=None):
     input_path, cases_path = Path(input_path), Path(cases_path)
     check(cases_path.is_file(), f"repository cases file not found: {cases_path}")
+    if not apply:
+        return _merge(input_path, cases_path, apply, expect_sha256)
+    with _lock(cases_path):
+        return _merge(input_path, cases_path, apply, expect_sha256)
+
+
+def _merge(input_path, cases_path, apply, expect_sha256):
     incoming = [_validate(card) for card in _read_jsonl(input_path)]
     incoming_ids = [card["id"] for card in incoming]
     check(
@@ -214,6 +229,12 @@ def merge(input_path, cases_path, *, apply=False, expect_sha256=None):
         "casebook merge input repeats a case id",
     )
     current_raw = cases_path.read_bytes()
+    if apply:
+        check(expect_sha256, "casebook merge apply needs --expect-sha256")
+        check(
+            digest(current_raw) == expect_sha256,
+            "repository cases changed since review",
+        )
     current = json.loads(current_raw)
     check(isinstance(current, list), "repository cases must be a list")
     known = {card.get("id") for card in current}
@@ -230,23 +251,11 @@ def merge(input_path, cases_path, *, apply=False, expect_sha256=None):
             "conflicts": [],
             "cases_sha256": digest(current_raw),
         }
-    check(expect_sha256, "casebook merge apply needs --expect-sha256")
-    check(
-        digest(current_raw) == expect_sha256,
-        "repository cases changed since review",
+    durable.publish(
+        cases_path,
+        (json.dumps(merged, indent=2, ensure_ascii=False) + "\n").encode(),
+        replace=True,
     )
-    cases_path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(
-        dir=cases_path.parent, prefix=".casebook-", suffix=".json"
-    )
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump(merged, stream, indent=2, ensure_ascii=False)
-            stream.write("\n")
-        os.replace(temporary, cases_path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
     return {
         "schema": "recipe-lab-casebook-merge-v1",
         "applied": True,
