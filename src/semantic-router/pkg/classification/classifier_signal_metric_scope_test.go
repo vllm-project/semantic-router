@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -87,5 +88,37 @@ func TestSignalErrorMetricRecordsScopedReason(t *testing.T) {
 	}
 	if got := errorCount(config.SignalTypeComplexity, ruleName, reason) - beforeLocal; got != 0 {
 		t.Fatalf("unscoped error counter moved by %v, want 0", got)
+	}
+}
+
+func TestEvaluateBaseSignalsIncrementsSignalErrorCounter(t *testing.T) {
+	const reason = "image_features_unavailable"
+	classifier := &Classifier{Config: &config.RouterConfig{
+		RoutingScope: "evaluate-base-signals-recipe",
+		IntelligentRouting: config.IntelligentRouting{Projections: config.Projections{
+			Scores: []config.ProjectionScore{{Name: "image", Inputs: []config.ProjectionScoreInput{{
+				Type: config.ProjectionInputImageFeatures, Name: "blur", Weight: 1, ValueSource: "raw",
+			}}}},
+		}},
+	}}
+	scopedBlur := config.RoutingNamespaceKey(classifier.Config.RoutingScope, "blur")
+	beforeScoped := errorCount(config.ProjectionInputImageFeatures, scopedBlur, reason)
+	beforeLocal := errorCount(config.ProjectionInputImageFeatures, "blur", reason)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	image := encodeFeatureTestImage(t, func(x uint8) uint8 { return x })
+	results := classifier.evaluateBaseSignals(SignalEvaluationInput{RequestFacts: RequestFacts{
+		Context: ctx, CurrentUserImages: []string{image},
+	}}, nil, false)
+
+	if results.SignalErrors["image_features:blur"] != reason {
+		t.Fatalf("expected image_features:blur error %q, got %v", reason, results.SignalErrors)
+	}
+	if got := errorCount(config.ProjectionInputImageFeatures, scopedBlur, reason) - beforeScoped; got != 1 {
+		t.Fatalf("evaluateBaseSignals scoped error counter moved by %v, want 1", got)
+	}
+	if got := errorCount(config.ProjectionInputImageFeatures, "blur", reason) - beforeLocal; got != 0 {
+		t.Fatalf("evaluateBaseSignals unscoped error counter moved by %v, want 0", got)
 	}
 }
