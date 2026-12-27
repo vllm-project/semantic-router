@@ -7,6 +7,9 @@ on:
         description: Platform contracts (runtime conformance) with independent verification receipts.
         type: string
         required: true
+      model-cache-restore-only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,13 +43,19 @@ jobs:
         with:
           go-version: "1.25"
           cache-dependency-path: '**/go.sum'
-      - uses: actions/cache@v4
-        with:
+      - name: Cache test models
+        if: ${{ !inputs.model-cache-restore-only }}
+        uses: actions/cache@v4
+        with: &test-model-cache
           path: models/
           key: ${{ runner.os }}-${{ fromJSON(inputs.batch).platform_id }}-models-${{ fromJSON(inputs.batch).id }}-${{ hashFiles('src/model-runtime/vllm_srun/registry/**', 'tools/ci/prepare_model_test_assets.py', 'tools/ci/run_model_tests.py') }}
           restore-keys: |
             ${{ runner.os }}-${{ fromJSON(inputs.batch).platform_id }}-models-${{ fromJSON(inputs.batch).id }}-
             ${{ runner.os }}-${{ fromJSON(inputs.batch).platform_id }}-models-
+      - name: Restore test models
+        if: inputs.model-cache-restore-only
+        uses: actions/cache/restore@v4
+        with: *test-model-cache
       - name: Install the model runtime
         run: make harness-venv-install model-runtime-install
       - name: Execute selected platform contracts
