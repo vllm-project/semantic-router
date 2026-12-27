@@ -7,11 +7,13 @@ Status: **measured on Ascend 910_9362 (199), CANN 9.1.0, torch_npu 2.10.0.post4*
 
 `engines/native/models/branch.py::_sdpa_attention` now asks
 `accel/npu_attention.attention` for each segment first: on the NPU (bf16/fp16,
-head dim <= 256) it calls `torch_npu.npu_fused_infer_attention_score` in the
-packed `[T, H, D]` (TND) layout — `sparse_mode=3` with the op's compressed
-2048x2048 causal mask for a causal segment, `sparse_mode=0` without a mask for
-a non-causal one — and keeps `F.scaled_dot_product_attention` when the op or
-device does not qualify. Inputs and outputs stay `[T, H, D]`, so the transposes
+head dim <= 256) on the measured `ascend910_93` soc_version (Ascend910_9362)
+with the explicit `VLLM_SRUN_FUSED_ATTN` opt-in it calls
+`torch_npu.npu_fused_infer_attention_score` in the packed `[T, H, D]` (TND)
+layout — `sparse_mode=3` with the op's compressed 2048x2048 causal mask for a
+causal segment, `sparse_mode=0` without a mask for a non-causal one — and keeps
+`F.scaled_dot_product_attention` when the device, dtype, opt-in, soc_version,
+or op does not qualify. Inputs and outputs stay `[T, H, D]`, so the transposes
 around the old SDPA call are gone. The per-segment loop and the end-aligned
 causal block contract are unchanged.
 
@@ -55,11 +57,12 @@ causal 2048/8192, 0.000977/0.000488 block causal, 0.000244 block non-causal).
 ## Tests
 
 `tests/test_npu_attention.py` (faked `torch_npu`: TND kwargs, causal mask,
-non-causal, contiguity, fallback) and `tests/test_state_once.py`'s
-`test_sdpa_attention_prefers_the_npu_fused_kernel`: `test_npu_attention.py` +
-`test_state_once.py` give **89 passed** on CPU (vllm-ascend image). On device
-`test_branch_fia_npu.py` checks `_sdpa_attention`/`_attend` against
-`reference_attention` and times 16k/32k/64k.
+non-causal, contiguity, measured-SoC and opt-in gating, fallback) and
+`tests/test_state_once.py`'s `test_sdpa_attention_prefers_the_npu_fused_kernel`:
+`test_npu_attention.py` + `test_state_once.py` give **89 passed** on CPU
+(vllm-ascend image). On device `test_branch_fia_npu.py` checks
+`_sdpa_attention`/`_attend` against `reference_attention` and times
+16k/32k/64k.
 
 ## Reproduction
 
