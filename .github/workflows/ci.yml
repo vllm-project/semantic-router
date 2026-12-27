@@ -207,6 +207,7 @@ jobs:
       && needs.plan.outputs.dashboard != '[]'
     uses: ./.github/workflows/dashboard-test.yml
     with:
+      worker_receipts: ${{ needs.plan.outputs.worker_receipts }}
       verification: ${{ toJSON(fromJSON(needs.plan.outputs.dashboard)[0]) }}
     secrets: inherit
 

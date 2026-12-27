@@ -307,6 +307,18 @@ Dashboard runs both Go tests in the JavaScript/WASM runtime and Node
 assertions against the compiled compiler. Their discovered cases and actual
 results must agree, just like the other required suites.
 
+For Dashboard, a successful previous job on the same authorized PR run can
+supply Go, Vitest and both WASM reports. The worker verifies the receipt,
+the runner and installed toolchain, the complete framework inventory and
+the original report hashes. Missing or changed inputs run the full suite.
+A hit still installs the CLI and locked frontend dependencies, runs lint,
+type checking, module tidy and Playwright, and builds for production.
+The worker builds WASM before Playwright and checks the new inventory
+against the original, including every browser test. The summary and
+receipt identify the prior attempt, and its browser report is kept as
+`prior-browser.xml` for comparison. Results using transferred evidence cannot
+be reused again.
+
 ## Models and artifacts
 
 The model runtime serves every published model: Domain, Guard, PII, FactCheck,
