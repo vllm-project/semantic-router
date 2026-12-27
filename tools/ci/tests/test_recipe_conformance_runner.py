@@ -55,6 +55,7 @@ class RecipePreviewDiagnosticsTests(unittest.TestCase):
                             "TEST_TOKEN": "never-print-this",
                             "FAIL": failure,
                         },
+                        check=False,
                         capture_output=True,
                         text=True,
                         timeout=10,
