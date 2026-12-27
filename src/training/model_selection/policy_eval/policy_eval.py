@@ -273,12 +273,22 @@ def stream_gain(table, name, value, n, draws=100, seed=0, quantiles=QUANTILES):
     return float(np.mean(gains))
 
 
+def _pair_credit(positive, negative):
+    """Twice the pairwise credit (two per win, one per tie) and pair count."""
+    if not len(positive) or not len(negative):
+        return 0, 0
+    ordered = np.sort(negative)
+    left = np.searchsorted(ordered, positive, side="left")
+    right = np.searchsorted(ordered, positive, side="right")
+    return int(left.sum()) + int(right.sum()), len(positive) * len(negative)
+
+
 def auroc(positive, negative):
     """P(score of a positive > score of a negative), ties counted half."""
-    if not len(positive) or not len(negative):
+    credit, pairs = _pair_credit(positive, negative)
+    if not pairs:
         return None
-    diff = positive[:, None] - negative[None, :]
-    return float(((diff > 0).sum() + 0.5 * (diff == 0).sum()) / diff.size)
+    return float(credit / (2 * pairs))
 
 
 def judge_auroc(table):
@@ -289,16 +299,18 @@ def judge_auroc(table):
     """
     fail = table.ok[table.cheap] < SOLVED
     overall = auroc(table.score[fail], table.score[~fail])
-    wins = ties = pairs = 0
-    for t in set(table.task.tolist()):
-        m = table.task == t
-        pos, neg = table.score[m & fail], table.score[m & ~fail]
+    order = np.argsort(table.task, kind="stable")
+    tasks = table.task[order]
+    splits = np.flatnonzero(tasks[1:] != tasks[:-1]) + 1
+    credit = pairs = 0
+    for rows in np.split(order, splits):
+        failed = fail[rows]
+        pos, neg = table.score[rows[failed]], table.score[rows[~failed]]
         if len(pos) and len(neg):
-            diff = pos[:, None] - neg[None, :]
-            wins += (diff > 0).sum()
-            ties += (diff == 0).sum()
-            pairs += diff.size
-    within = float((wins + 0.5 * ties) / pairs) if pairs else None
+            task_credit, task_pairs = _pair_credit(pos, neg)
+            credit += task_credit
+            pairs += task_pairs
+    within = float(credit / (2 * pairs)) if pairs else None
     return overall, within, int(pairs)
 
 

@@ -6,6 +6,7 @@ import itertools
 import json
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 
@@ -19,6 +20,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from src.training.model_selection.policy_eval.policy_eval import (
     Table,
+    auroc,
     cross_validated_gain,
     frontier,
     judge_auroc,
@@ -231,7 +233,36 @@ class ThresholdSelectionTest(unittest.TestCase):
         self.assertIsNone(stream_gain(table, "escalate", 2.0, 4))
 
 
+def pairwise_auroc(positive, negative):
+    if not len(positive) or not len(negative):
+        return None
+    diff = positive[:, None] - negative[None, :]
+    return float(((diff > 0).sum() + 0.5 * (diff == 0).sum()) / diff.size)
+
+
 class AurocTest(unittest.TestCase):
+    def test_matches_the_pairwise_definition_on_ties_and_adjacent_scores(self):
+        cases = [
+            ([0.5, 0.5, 0.9], [0.5, 0.7]),
+            ([0.1, 0.2, 0.2, 0.2, 0.3], [0.2]),
+            (
+                [np.nextafter(0.5, 0.0), 0.5, np.nextafter(0.5, 1.0)],
+                [0.5],
+            ),
+            ([0.2] * 4, [0.2] * 3),
+            ([], [0.3, 0.4]),
+            ([0.3], []),
+        ]
+        for positive, negative in cases:
+            with self.subTest(positive=positive, negative=negative):
+                pos, neg = np.array(positive, dtype=float), np.array(negative, dtype=float)
+                expected = pairwise_auroc(pos, neg)
+                got = auroc(pos, neg)
+                if expected is None:
+                    self.assertIsNone(got)
+                else:
+                    self.assertAlmostEqual(got, expected)
+
     def test_within_task_ignores_what_only_tells_tasks_apart(self):
         # The score only says task H is harder than task E.
         rows, scores = [], {}
@@ -248,6 +279,69 @@ class AurocTest(unittest.TestCase):
         self.assertAlmostEqual(overall, 6 / 9)
         self.assertEqual(within, 0.5)
         self.assertEqual(pairs, 4)
+
+    def test_within_task_pools_interleaved_tasks_by_pair_count(self):
+        # A has 2 failed and 1 solved attempt; B has 1 failed and 3 solved;
+        # C has only solved and D only failed attempts, so neither has pairs.
+        records = [
+            ("A0", "A", 0.0, 0.2),
+            ("B0", "B", 0.0, 0.8),
+            ("A1", "A", 0.0, 0.9),
+            ("C0", "C", 1.0, 0.1),
+            ("B1", "B", 1.0, 0.3),
+            ("A2", "A", 1.0, 0.5),
+            ("D0", "D", 0.0, 0.7),
+            ("B2", "B", 1.0, 0.4),
+            ("C1", "C", 1.0, 0.6),
+            ("B3", "B", 1.0, 0.8),
+        ]
+        rows, scores = [], {}
+        for rid, task, ok, score in records:
+            rows.append(row(rid, task, cheap=(ok, 0.1), strong=(1.0, 1.0)))
+            scores[rid] = score
+        table = Table(rows, "cheap", "strong", scores=scores)
+        overall, within, pairs = judge_auroc(table)
+
+        fail = table.ok["cheap"] < 0.5
+        self.assertAlmostEqual(
+            overall, pairwise_auroc(table.score[fail], table.score[~fail])
+        )
+        expected_credit = expected_pairs = 0
+        for task in ("A", "B", "C", "D"):
+            mask = table.task == task
+            pos, neg = table.score[mask & fail], table.score[mask & ~fail]
+            if len(pos) and len(neg):
+                expected_credit += pairwise_auroc(pos, neg) * len(pos) * len(neg)
+                expected_pairs += len(pos) * len(neg)
+        self.assertAlmostEqual(within, expected_credit / expected_pairs)
+        self.assertEqual(pairs, expected_pairs)
+        self.assertEqual(pairs, 5)
+
+    def test_within_task_is_none_when_no_task_has_both_classes(self):
+        rows = [
+            row("a0", "A", cheap=(0.0, 0.1), strong=(1.0, 1.0)),
+            row("a1", "A", cheap=(0.0, 0.1), strong=(1.0, 1.0)),
+            row("b0", "B", cheap=(1.0, 0.1), strong=(1.0, 1.0)),
+        ]
+        overall, within, pairs = judge_auroc(
+            Table(rows, "cheap", "strong", scores={"a0": 0.9, "a1": 0.8, "b0": 0.1})
+        )
+        self.assertAlmostEqual(overall, 1.0)
+        self.assertIsNone(within)
+        self.assertEqual(pairs, 0)
+
+    def test_large_auroc_does_not_allocate_the_pair_matrix(self):
+        n = 4000
+        positive = np.linspace(1.0, 2.0, n)
+        negative = np.linspace(0.0, 1.0, n)
+        tracemalloc.start()
+        try:
+            value = auroc(positive, negative)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertAlmostEqual(value, ((n * n - 1) + 0.5) / (n * n))
+        self.assertLess(peak, 1_000_000)
 
 
 class ReadScoresTest(unittest.TestCase):
