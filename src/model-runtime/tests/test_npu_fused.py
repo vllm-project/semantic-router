@@ -54,6 +54,33 @@ def test_rotary_half_stays_reference_on_unmeasured_socs(fake_torch_npu):
     assert kernels.select("rotary_half").source == "torch-reference"
 
 
+def test_exact_registration_skips_the_approximate_rms_norm_slot(monkeypatch):
+    """The exact loop never registers rms_norm as exact: it is approximate only."""
+
+    def fake_rms_norm(x, gamma, eps):
+        return x, None
+
+    monkeypatch.setitem(
+        sys.modules,
+        "torch_npu",
+        SimpleNamespace(
+            npu_rotary_mul=fake_rotary_mul,
+            npu_rms_norm=fake_rms_norm,
+            __version__="2.10.0.test",
+        ),
+    )
+    kernels = NPUAccelerator().kernels(
+        SimpleNamespace(label="npu:0", name="Ascend950DT_9572")
+    )
+    rotary = kernels.select("rotary_half")
+    assert rotary.source == "torch-npu-fused"
+    assert rotary.exact is True
+    assert [kernel.source for kernel in kernels.available["rms_norm"]] == [
+        "torch-reference"
+    ]
+    assert kernels.select("rms_norm").source == "torch-reference"
+
+
 def test_rotary_half_stays_reference_without_the_op(monkeypatch):
     """A torch_npu without the op leaves the reference kernel in the slot."""
     monkeypatch.setitem(

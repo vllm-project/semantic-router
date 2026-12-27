@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from vllm_srun.accel import npu_attention
+from vllm_srun.accel import npu_attention, npu_fused
 
 
 @pytest.fixture
@@ -101,3 +101,59 @@ def test_attention_stays_off_the_npu_and_without_the_op(fake_torch_npu, monkeypa
         sys.modules, "torch_npu", SimpleNamespace(__version__="2.10.0.test")
     )
     assert npu_attention._op() is None
+
+
+def _npu_query(*, dtype=torch.bfloat16, head_dim=8):
+    return SimpleNamespace(
+        device=SimpleNamespace(type="npu", index=0),
+        dtype=dtype,
+        shape=(4, 2, head_dim),
+    )
+
+
+def test_attention_requires_the_opt_in(fake_torch_npu, monkeypatch):
+    """A measured SoC alone keeps SDPA until the deployment opts in."""
+    monkeypatch.delenv(npu_fused.FUSED_ATTN_ENV, raising=False)
+    monkeypatch.setattr(npu_attention, "_device_soc", lambda device: "ascend910_93")
+    query = _npu_query()
+    assert npu_attention.attention(query, query, query, causal=True, scale=0.5) is None
+    assert fake_torch_npu == []
+
+
+def test_attention_requires_a_measured_soc(fake_torch_npu, monkeypatch):
+    """The opt-in alone keeps SDPA on an unmeasured SoC."""
+    monkeypatch.setenv(npu_fused.FUSED_ATTN_ENV, "1")
+    monkeypatch.setattr(npu_attention, "_device_soc", lambda device: "ascend910b")
+    query = _npu_query()
+    assert npu_attention.attention(query, query, query, causal=True, scale=0.5) is None
+    assert fake_torch_npu == []
+
+
+def test_attention_uses_the_fused_op_on_a_measured_soc_with_the_opt_in(
+    fake_torch_npu, monkeypatch
+):
+    """Measured SoC plus opt-in reaches the fused TND op."""
+    monkeypatch.setenv(npu_fused.FUSED_ATTN_ENV, "1")
+    monkeypatch.setattr(npu_attention, "_device_soc", lambda device: "ascend910_93")
+    calls = []
+
+    def fake_fused(op, query, key, value, *, causal, scale):
+        calls.append((query, key, value, causal, scale))
+        return "fused-out"
+
+    monkeypatch.setattr(npu_attention, "_fused_infer_attention", fake_fused)
+    query = _npu_query()
+    assert (
+        npu_attention.attention(query, query, query, causal=False, scale=0.25)
+        == "fused-out"
+    )
+    assert calls == [(query, query, query, False, 0.25)]
+
+
+def test_device_soc_reads_the_measured_device_name(monkeypatch):
+    """Ascend910_9362 resolves to the measured ascend910_93 soc_version."""
+    fake_npu = SimpleNamespace(
+        get_device_properties=lambda index: SimpleNamespace(name="Ascend910_9362")
+    )
+    monkeypatch.setattr(torch, "npu", fake_npu, raising=False)
+    assert npu_attention._device_soc(SimpleNamespace(index=0)) == "ascend910_93"

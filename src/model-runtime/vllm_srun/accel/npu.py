@@ -81,9 +81,13 @@ class NPUAccelerator(Accelerator):
         # name's family, is what CANN compiles and loads kernels for.
         soc = npu_soc.of(device.name)
         # Exact only where the fused ops were measured (the rocm.py precedent);
-        # other SoCs run the reference kernels until measured.
+        # other SoCs run the reference kernels until measured. The slots measured
+        # approximate never register here, even where their op ships: they stay
+        # off by default behind their own measured-SoC and opt-in gate.
         if soc is not None and soc in npu_fused.MEASURED_EXACT:
             for name, fn in npu_fused.available_wrappers().items():
+                if name in npu_fused.APPROXIMATE_SLOTS:
+                    continue
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=True))
         # Native CANN ACLNN GDN slot: approximate (BF16 kernel with FP32 Q/K
         # L2 norm; quantized decision3 is unmeasured on 910B2), so it stays
