@@ -194,17 +194,26 @@ type QdrantVectorStoreConfig struct {
 
 // Validate checks the vector store configuration for errors.
 func (c *VectorStoreConfig) Validate() error {
+	return c.validate(false)
+}
+
+func (c *VectorStoreConfig) validate(deferBackend bool) error {
 	if !c.Enabled {
 		return nil
 	}
-	if err := validateVectorStoreBackendType(c.BackendType); err != nil {
-		return err
+	if !deferBackend {
+		if err := validateVectorStoreBackendType(c.BackendType); err != nil {
+			return err
+		}
 	}
 	if err := validateVectorStoreMetadataStore(c); err != nil {
 		return err
 	}
 	if err := validateVectorStoreSupportedFormats(c.SupportedFormats); err != nil {
 		return err
+	}
+	if deferBackend {
+		return nil
 	}
 	return validateVectorStoreBackendConfig(c)
 }

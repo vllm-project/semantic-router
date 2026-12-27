@@ -511,3 +511,15 @@ func TestValidateConfigRefusesUnknownRateLimitUnit(t *testing.T) {
 		t.Fatalf("status %d, report %+v: want the unknown unit refused", status, report)
 	}
 }
+
+// Preflight leaves the backend reference for startup to expand, without
+// reading the preflight process's environment.
+func TestValidateConfigVectorStoreBackendEnvironment(t *testing.T) {
+	t.Setenv("VSR_VECTOR_BACKEND_TEST", "invalid")
+	document := strings.NewReplacer("CONDITION", "wants_text", "OUTPUT", "").Replace(outputValidationConfig)
+	document += "\nglobal:\n  stores:\n    vector_store:\n      enabled: true\n      backend_type: ${VSR_VECTOR_BACKEND_TEST:-memory}\n"
+	status, report := runValidation(t, document)
+	if status != 0 || !report.Valid || report.Error != "" {
+		t.Fatalf("status %d, report %+v: preflight must preserve the backend reference", status, report)
+	}
+}

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -93,5 +95,72 @@ func TestFindValidVectorStoreConfigLoads(t *testing.T) {
 	}
 	if cfg.VectorStore == nil || !cfg.VectorStore.Enabled || cfg.VectorStore.BackendType != "memory" {
 		t.Fatalf("vector store was not loaded: %+v", cfg.VectorStore)
+	}
+}
+
+func TestVectorStoreBackendEnvironmentPreflight(t *testing.T) {
+	t.Setenv("VSR_VECTOR_BACKEND_TEST", "chroma")
+	for _, test := range []struct{ name, fields, want string }{
+		{"default", "backend_type: ${VSR_VECTOR_BACKEND_TEST:-memory}", ""},
+		{"unresolved", "backend_type: ${VSR_VECTOR_BACKEND_TEST}", ""},
+		{"metadata", "backend_type: ${VSR_VECTOR_BACKEND_TEST}\n      metadata_store: typo", "vector_store.metadata_store must be"},
+		{"formats", "backend_type: ${VSR_VECTOR_BACKEND_TEST}\n      supported_formats: [.pdf]", "vector_store.supported_formats must contain only"},
+		{"concrete typo", "backend_type: chroma", "vector_store.backend_type must be"},
+		{"concrete missing config", "backend_type: qdrant", "vector_store.qdrant configuration is required"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data := []byte(strings.Replace(findVectorStoreBaseConfig, "%s", test.fields, 1))
+			cfg, err := ParseYAMLBytesWithoutEnvExpansion(data)
+			if test.want != "" {
+				if err == nil || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("load error = %v, want %q", err, test.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.VectorStore.BackendType != strings.TrimPrefix(test.fields, "backend_type: ") {
+				t.Fatalf("preflight expanded backend: %q", cfg.VectorStore.BackendType)
+			}
+		})
+	}
+}
+
+func TestVectorStoreBackendEnvironmentStartup(t *testing.T) {
+	const variable = "VSR_VECTOR_BACKEND_TEST"
+	t.Setenv(variable, "")
+	for _, test := range []struct{ name, env, want string }{
+		{"valid default", "", ""},
+		{"invalid expanded", "chroma", "vector_store.backend_type must be"},
+		{"reference-shaped expanded value", "${OTHER_BACKEND}", "vector_store.backend_type must be"},
+		{"concrete backend requires settings", "qdrant", "vector_store.qdrant configuration is required"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv(variable, test.env)
+			if test.env == "" {
+				if err := os.Unsetenv(variable); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data := []byte(strings.Replace(findVectorStoreBaseConfig, "%s", "backend_type: ${VSR_VECTOR_BACKEND_TEST:-memory}", 1))
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Parse(path)
+			if test.want != "" {
+				if err == nil || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("load error = %v, want %q", err, test.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.VectorStore.BackendType != "memory" {
+				t.Fatalf("backend = %q, want memory", cfg.VectorStore.BackendType)
+			}
+		})
 	}
 }
